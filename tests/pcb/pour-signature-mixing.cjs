@@ -4,13 +4,32 @@
 // pad read as current. Such evidence counts once, on a board as its file has it (settleSteps).
 const assert = require("node:assert/strict");
 for (const name of ["model", "undo-store", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup",
-  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
+  "net-intent", "signals", "rules", "viastack", "board-shape", "rigid-flex", "polygon-pour", "land-contours", "design-query-record", "design-query-parser", "query-fields", "design-query", "project-session", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const E = require("../support/earlier-copper.cjs"), P = WafflePolygonPour, U = WaffleUndoStore, {boardOf, defsOf, covers} = E;
 const stale = p => P.stale(boardOf(p), defsOf(p), {project: p}), find = (p, id) => boardOf(p).items.find(row => row.id === id);
 // A project as it was read from its files, with the copper of an earlier build.
 function opened(version) { const p = E.sign(E.project(), version); WaffleCopper.reads(boardOf(p)); U.reset(); U.mark(p); return p; }
+const SAID = ["Polygon pours repoured, including 2 last filled by an earlier version of Waffle", "Polygon pours are up to date"];
 const mirror = points => points.map(([x, y]) => [x, -y]);
+// Runs fn(count): count says how often the board was signed since fn began.
+function signings(fn) {
+  const real = globalThis.WafflePCBPours;
+  let n = 0;
+  globalThis.WafflePCBPours = {...real, signScopeLayers: (...a) => { n++; return real.signScopeLayers(...a); }};
+  try { fn(() => n); } finally { globalThis.WafflePCBPours = real; }
+}
+// The editor with this project, its pours filled by hand.
+function editor(p, more = {}) {
+  const doc = boardOf(p), listeners = new Set();
+  let revision = 0;
+  const moved = () => { revision++; for (const fn of listeners) fn({source: "edit"}); };
+  globalThis.WaffleNavHost = {project: () => p, doc: () => doc, defs: () => defsOf(p), revision: () => revision, activeProjectId: () => p.id, on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(fn) { listeners.add(fn); }, info() {},
+    derive(fn, {touched} = {}) { fn(); U.record(p, touched); moved(); }, edit(fn) { fn(); U.record(p); moved(); }, ...more};
+  P.live.reset(); P.live.setMode("manual"); P.live.attach(WaffleNavHost);
+  return {host: WaffleNavHost, moved, close() { P.live.reset(); delete globalThis.WaffleNavHost; }};
+}
+const query = (id, source, more) => ({...WaffleRules.create().list.find(rule => rule.type === "clearance"), id, name: id, enabled: true, priority: 1, scope: {languageVersion: 1, source}, scope2: {languageVersion: 1, source: "object"}, ...more});
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
@@ -128,18 +147,91 @@ test("nothing is decided inside an edit, on a view, or before the library is rea
   }
   {
     const p = opened(5), d = boardOf(p), library = p.library.splice(0);
-    let ready = false, revision = 0;
-    globalThis.WaffleNavHost = {project: () => p, doc: () => d, defs: () => defsOf(p), revision: () => revision, on() {}, onEdit() {}, info() {},
-      derive(fn) { fn(); revision++; }, edit(fn) { fn(); revision++; },
-      folderProject: () => ({standalone: false, ownerReady: () => ready, completeFor: () => ready, on: () => () => {}})};
-    P.live.reset(); P.live.setMode("manual"); P.live.attach(WaffleNavHost);
+    let ready = false;
+    const E = editor(p, {folderProject: () => ({standalone: false, ownerReady: () => ready, completeFor: () => ready, on: () => () => {}})});
     try {
       assert.notEqual(P.inspectCopper(d, new Map(), {project: p}).state, "current");
       assert.equal(d.pcbDrawing.pourSignatures, undefined);
-      p.library.push(...library); ready = true; revision++;
+      p.library.push(...library); ready = true; E.moved();
       assert.deepEqual(P.inspectCopper(d, defsOf(p), {project: p}).stale, []);
-    } finally { P.live.reset(); delete globalThis.WaffleNavHost; }
+    } finally { E.close(); }
   }
+  {
+    // A rule that measures from a part cannot be asked before the part's footprint is there.
+    const p = E.project(), d = boardOf(p);
+    p.rules = {version: 3, units: "mm", list: [query("Near", "object near U1 within 1 mm", {gap: .4})]};
+    P.apply(d, defsOf(p), {project: p, reuse: false}); E.sign(p); WaffleCopper.reads(d); U.reset(); U.mark(p);
+    const [land] = p.library, {footprint} = land;
+    land.footprint = {name: "Land", pads: [], shapes: []};
+    assert.deepEqual(P.polygonSignatures(d, defsOf(p), {project: p}), {top: null, bottom: null});
+    assert.deepEqual(stale(p), ["top", "bottom"]);
+    land.footprint = footprint; U.reset(); U.mark(p);
+    assert.deepEqual(stale(p), []);
+  }
+  {
+    // The board under other rules than its project's.
+    const p = opened(5), d = boardOf(p), rules = {...WaffleRules.create(), defaults: {clearance: 1}};
+    assert.deepEqual(P.inspectCopper(d, defsOf(p), {project: p, rules}).stale, ["top", "bottom"]);
+    assert.equal(d.pcbDrawing.pourSignatures, undefined);
+    assert.deepEqual(stale(p), []);
+  }
+  {
+    // An edit between two steps of the signing.
+    const p = opened(5), d = boardOf(p), t = find(p, "track");
+    signings(count => {
+      const {signScopeLayers} = WafflePCBPours;
+      WafflePCBPours.signScopeLayers = (...a) => { if (count() === 1 && WaffleCopper.isRead(d)) { t.points = mirror(t.points); WaffleCopper.edited(d); } return signScopeLayers(...a); };
+      stale(p);
+    });
+    U.record(p);
+    assert.equal(d.pcbDrawing.pourSignatures, undefined);
+    assert.ok(stale(p).includes("top"));
+  }
+});
+
+test("evidence of other copper than the board has does not count", () => {
+  const p = E.sign(E.project()), d = boardOf(p), full = WafflePCBPours.region([E.rect(-28, -18, 28, 18)], "Top", "GND");
+  d.pcbDrawing.pours = d.pcbDrawing.pours.map(region => region.polygon === "top" ? {...full, polygon: "top"} : region);
+  WaffleCopper.reads(d); U.reset(); U.mark(p);
+  assert.ok(covers(d, "Top", 0, -12), "the copper runs over the track");
+  assert.deepEqual(stale(p), ["top"]);
+  assert.notEqual(P.outputCopper(structuredClone(d), defsOf(p), {project: p, solve: false}).state, "current");
+});
+
+test("the first look in the editor signs the board once in each version, and later looks as often as before", () => {
+  const p = opened(5), {host, close} = editor(p);
+  try {
+    signings(count => {
+      assert.deepEqual(stale(p), []);
+      assert.equal(count(), 2);
+      stale(p);
+      assert.equal(count(), 2);
+      host.edit(() => { const t = find(p, "track"); t.points = mirror(t.points); });
+      assert.deepEqual(stale(p), ["top"]);
+      assert.equal(count(), 3);
+    });
+  } finally { close(); }
+});
+
+test("an import's stamp is verified again without hashing every row", () => {
+  const p = E.project(), d = boardOf(p), defs = defsOf(p);
+  p.rules = {version: 3, units: "mm", list: [query("Net", 'object.net = "S"', {gap: .4})]};
+  d.pcbDrawing.pours = d.pcbDrawing.pours.map(({polygon, ...region}) => region);
+  d.pcbDrawing.sourceFill = true;
+  delete d.pcbDrawing.pourSignatures; delete d.pcbDrawing.pourSignatureVersion;
+  // How often a field of the track is read: to hash it, and to see that it is the same.
+  const t = find(p, "track"), {width} = t;
+  let reads = 0;
+  Object.defineProperty(t, "width", {enumerable: true, configurable: true, get() { reads++; return width; }});
+  const count = () => { reads = 0; const stamp = WafflePCBPours.signature(d, defs, p); return [stamp, reads]; };
+  const [first, all] = count(), [again, few] = count();
+  assert.equal(again, first);
+  assert.ok(few < all, few + " reads of " + all);
+  // What it keeps is not the board's own signing's: that sees the track mirrored.
+  const own = P.polygonSignatures(d, defs, {project: p});
+  assert.ok(Object.values(own).every(signature => signature.startsWith("6:")));
+  t.points = mirror(t.points);
+  assert.notEqual(P.polygonSignatures(d, defs, {project: p}).top, own.top);
 });
 
 test("Repour All fills copper known only by an earlier build's evidence, and says so once", () => {
@@ -152,8 +244,30 @@ test("Repour All fills copper known only by an earlier build's evidence, and say
   assert.ok(!covers(d, "Top", 0, 12) && covers(d, "Top", 0, -12));
   assert.deepEqual(E.inputs(d), ["6:", "6:"]);
   repour();
-  assert.deepEqual(said, ["Polygon pours repoured, including 2 last filled by an earlier version of Waffle", "Polygon pours are up to date"]);
+  assert.deepEqual(said, SAID);
   assert.deepEqual(stale(p), []);
+});
+
+test("so does Repour All in the editor", async () => {
+  const p = opened(5), d = boardOf(p), said = [], t = find(p, "track");
+  t.points = mirror(t.points); U.reset(); U.mark(p);
+  const {host, close} = editor(p);
+  try {
+    assert.deepEqual(P.inspectCopper(d, defsOf(p), {project: p}).stale, []);
+    for (let k = 0; k < 2; k++) await P.repour(d, defsOf(p), {project: p}, host.edit, text => said.push(text));
+    assert.deepEqual(said.filter(text => !text.endsWith("…")), SAID);
+    assert.ok(!covers(d, "Top", 0, 12) && covers(d, "Top", 0, -12));
+    assert.deepEqual(E.inputs(d), ["6:", "6:"]);
+  } finally { close(); }
+});
+
+test("a fill of one pour before anything looked leaves the others as read", async () => {
+  const p = opened(5), d = boardOf(p), {host, close} = editor(p);
+  try {
+    await P.repour(d, defsOf(p), {project: p, only: ["bottom"]}, fn => { WaffleCopper.edited(d); host.edit(fn); }, () => {});
+    assert.deepEqual(E.inputs(d), ["5:", "6:"]);
+    assert.deepEqual(stale(p), []);
+  } finally { close(); }
 });
 
 test("a fill writes the new evidence also where the copper comes out equal", () => {
@@ -181,6 +295,8 @@ test("a board written whole keeps the evidence that holds, looked at before or n
   assert.deepEqual(written(q), [null, null], "edited before anything looked at it");
 });
 
-for (const [name, fn] of tests) { fn(); console.log("ok - " + name); }
-U.reset();
-console.log(tests.length + " pour-signature-mixing tests passed");
+require("../support/async-suite.cjs")(async () => {
+  for (const [name, fn] of tests) { await fn(); console.log("ok - " + name); }
+  U.reset();
+  console.log(tests.length + " pour-signature-mixing tests passed");
+});

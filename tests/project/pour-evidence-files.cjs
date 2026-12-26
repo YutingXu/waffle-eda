@@ -6,52 +6,74 @@ if (!globalThis.process?.versions?.node) return;
 const assert = require("node:assert/strict");
 const path = require("node:path"), root = path.join(__dirname, "../.."), paths = require("../support/app-source-paths.cjs");
 require("../e2e/modules.cjs").load(root);
-for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "collab-crdt", "pour-manager", "command-broker"])
+for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "proposal", "collab-crdt", "pour-manager", "command-broker",
+  "i18n", "leave-project", "project-session", "folder-drafts", "folder-project-ui"])
   require(paths.appFile(name + ".js"));
 require("../../mcp/folder-save.js");
+const {shelf, captureRestore} = require("./folder-drafts.cjs");
 const E = require("../support/earlier-copper.cjs"), F = WaffleFormat2, M = WaffleFormat2Model, P = WafflePolygonPour;
 const {boardOf, defsOf, covers} = E;
 
 // The files of a project as an earlier build wrote them: its evidence is of the project as read from them.
-function written(entry = "pcb") {
-  const p = E.project(), {manifestPath, files} = M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === entry).id});
+function written(entry = "pcb", p = E.project()) {
+  const {manifestPath, files} = M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === entry).id});
   const read = E.sign(open(new Map(files.map(m => [m.path, F.serialize(m.file)])), manifestPath)), rows = boardOf(read).items.filter(i => i.kind === "polygon");
   const bytes = files.map(({path: name, file}) => [name, F.serialize(file.header.kind !== "pcb" ? file :
     F.applyDelta(file, {put: rows.map(row => ({...file.get(row.id), copperBasis: row.copperBasis}))}).file)]);
   return {manifestPath, files: new Map(bytes)};
 }
+// The files of this project as this build writes them.
+const signedNow = p => new Map(M.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === "schematic").id}).files.map(m => [m.path, F.serialize(m.file)]));
 function open(files, manifestPath) {
   const p = M.projectOfFiles(files, manifestPath);
   WaffleSignals.attach(p);
   return p;
 }
 const boardFile = files => [...files.values()].map(bytes => M.parse(bytes)).find(file => file.header.kind === "pcb");
+const boardPath = files => [...files.keys()].find(name => name.endsWith(".wpcb"));
 const evidence = files => ["top", "bottom"].map(id => boardFile(files).get(id).copperBasis?.inputs.slice(0, 2) ?? null);
 
-// The project in the editor's folder session.
-async function folder({files, manifestPath}) {
-  const storage = WaffleBrowserProject.create(manifestPath, files), engine = WaffleFolderProjectEngine.create();
-  const session = await WaffleFolderProject.open(storage, {host: storage.host, workerFactory: () => ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
+// What the editor does with an owner that is read again: the object there is stays.
+const inPlace = ({result, old, list, at}) => { if (!old) list.splice(at, 0, result.owner); return old ? WaffleFolderProject.update(old, result.owner) : result.owner; };
+// The project in the editor's folder session. reads: how the host answers a read of files; more: the session's options.
+async function folder({files, manifestPath}, {reads, more = {}} = {}) {
+  const storage = WaffleBrowserProject.create(manifestPath, files, {temporary: !more.draftStore, draftScope: "folder"}), engine = WaffleFolderProjectEngine.create();
+  const host = {...storage.host, ...(reads && {folderRead: async ask => reads(await storage.host.folderRead(ask))})};
+  const session = await WaffleFolderProject.open(storage, {install: inPlace, ...more, host, workerFactory: () => ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
   const id = [...M.manifest(M.parse(files.get(manifestPath))).members].find(m => m.kind === "pcb").id, S = {
     session, id, project: session.project, get doc() { return session.loadedDocument(id); },
     async load() { await session.ensureDocument(id, {purpose: "test"}); await session.requireClosure({purpose: "copper scopes", only: [id, "land"], assets: false}); return S; },
+    async documents() { for (const ref of session.documents()) await session.ensureDocument(ref.id, {purpose: "test"}); },
     library: () => session.requireClosure({purpose: "copper scopes", only: ["land"], assets: false}),
     stale: () => P.stale(S.doc, defsOf(session.project), {project: session.project}),
     films: () => P.outputCopper(structuredClone(S.doc), defsOf(session.project), {project: session.project, solve: false}).state,
     // The track to another height.
     move(y) { const t = S.doc.items.find(i => i.id === "track"); t.points = [[-20, y], [20, y]]; session.record([{id, kind: "pcb", put: [JSON.stringify(t)]}]); },
     grid(grid) { S.doc.grid = grid; const {items, ...settings} = S.doc; void items; session.record([{id, kind: "pcb", settings: structuredClone(settings)}]); },
-    // The library's pad to the opposite quarter, which the signatures of version 5 do not see.
-    pad() {
+    whole(options) { const {items, ...settings} = S.doc; session.record([{id, kind: "pcb", settings: structuredClone(settings), put: items.map(row => JSON.stringify(row))}], options); },
+    define(edit) {
       const at = session.project.library.findIndex(d => d.id === "land"), owner = structuredClone(session.project.library[at]);
-      Object.assign(owner.footprint.pads[0], {x: 5, y: 5});
+      edit(owner);
       session.project.library[at] = owner;
       session.record([{id: "land", kind: "library", owner, name: owner.name}]);
     },
+    // The library's pad to the opposite quarter, which the signatures of version 5 do not see.
+    pad() { S.define(owner => Object.assign(owner.footprint.pads[0], {x: 5, y: 5})); },
+    // An edit of the library that no copper reads.
+    name() { S.define(owner => { owner.description = "Another word"; }); },
     async files() {
       const {lease} = await storage.host.folderReadLease({grant: storage.grant});
       try { return new Map((await storage.host.folderRead({grant: storage.grant, lease, paths: [...files.keys()]})).files.map(f => [f.path, f.bytes])); }
       finally { await storage.host.folderRelease({grant: storage.grant, lease}); }
+    },
+    // Another program writes these files, null where there is none yet.
+    async outside(changes) {
+      const {lease} = await storage.host.folderReadLease({grant: storage.grant}), held = [...changes.keys()].filter(name => files.has(name));
+      const {files: now} = await storage.host.folderRead({grant: storage.grant, lease, paths: held});
+      await storage.host.folderRelease({grant: storage.grant, lease});
+      await storage.host.folderCommit({grant: storage.grant, manifest: manifestPath, plan: [...changes].map(([name, bytes]) =>
+        ({path: name, expected: now.find(f => f.path === name)?.sha256 ?? null, text: new TextDecoder().decode(bytes)}))});
+      await session.synchronize([...changes.keys()]);
     },
     async save() { assert.ok((await session.save({all: true})).saved); return S.files(); },
     async reopen() { const now = await S.files(); await session.close(); return (await folder({files: now, manifestPath})).load(); }
@@ -119,6 +141,88 @@ const cases = {
       assert.ok((await S.reopen()).stale().includes("top"));
     }
   },
+  async "a host that answers with base64, as the desktop does"() {
+    const reads = answer => ({...answer, files: answer.files.map(({bytes, ...file}) => ({...file, data: WaffleBase64.encode(bytes)}))});
+    const S = await folder(written("schematic"), {reads});
+    await S.library();
+    S.pad();
+    assert.deepEqual(evidence(await S.save()), [null, null]);
+  },
+  async "a board not read here that an earlier build saves again meanwhile"() {
+    const p = E.project(), given = written("schematic", p), S = await folder({...given, files: signedNow(p)});
+    await S.library();
+    S.name();
+    assert.deepEqual(evidence(await S.save()), ["6:", "6:"]);
+    await S.outside(new Map([[boardPath(given.files), given.files.get(boardPath(given.files))]]));
+    assert.ok(!S.doc?.items?.length, "nothing reads it for that");
+    S.pad();
+    assert.deepEqual(evidence(await S.save()), [null, null]);
+  },
+  async "a board open here whose earlier file is put back"() {
+    for (const looked of [true, false]) {
+      const given = written(), S = await (await folder(given)).load(), {doc} = S;
+      if (looked) assert.deepEqual(S.stale(), []);
+      S.pad();
+      assert.deepEqual(evidence(await S.save()), [null, null]);
+      await S.outside(new Map([[boardPath(given.files), given.files.get(boardPath(given.files))]]));
+      assert.equal(S.doc, doc);
+      assert.deepEqual(S.stale(), ["top", "bottom"]);
+      S.name();
+      assert.deepEqual(evidence(await S.save()), [null, null]);
+      assert.ok((await S.reopen()).stale().includes("top"));
+    }
+  },
+  async "a sheet that arrives and is not read when the board is saved"() {
+    const p = E.project();
+    for (const row of boardOf(p).items) if (row.kind === "polygon") row.connectStyle = "auto";
+    P.apply(boardOf(p), defsOf(p), {project: p, reuse: false});
+    const given = written("schematic", p), more = structuredClone(p), sheet = structuredClone(more.documents.find(d => d.kind === "schematic"));
+    more.documents.push(Object.assign(sheet, {id: "second", name: "Second sheet"}));
+    const wider = written("schematic", more).files, S = await (await folder(given)).load(), at = () => P.inspectCopper(S.doc, S.defs, {project: S.project});
+    let revision = 1;
+    S.defs = defsOf(S.project);
+    globalThis.WaffleNavHost = {project: () => S.project, doc: () => S.doc, defs: () => S.defs, revision: () => revision, on() {}, onEdit() {}, info() {}, derive(fn) { fn(); }, edit(fn) { fn(); }, folderProject: () => S.session};
+    P.live.reset(); P.live.setMode("manual"); P.live.attach(WaffleNavHost);
+    try {
+      assert.deepEqual(at().stale, []);
+      await S.outside(new Map([...wider].filter(([name]) => name === given.manifestPath || !given.files.has(name))));
+      S.grid(.5); revision++;
+      assert.equal(at().reason, "project-members");
+      assert.equal(S.session.completeFor("erc"), false);
+      assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
+    } finally { P.live.reset(); delete globalThis.WaffleNavHost; }
+  },
+  async "a board new to the folder"() {
+    const given = written(), S = await (await folder(given)).load(), back = open(given.files, given.manifestPath), owner = Object.assign(boardOf(back), {id: "other", name: "Other board"});
+    await S.documents();
+    S.project.documents.push(owner);
+    S.session.record([{id: owner.id, kind: "pcb", name: owner.name, owner}]);
+    const {files} = await S.session.designFiles(), saved = files.find(f => f.path === "Other board.wpcb");
+    assert.deepEqual(evidence(new Map([["", saved.bytes]])), [null, null], "nothing has checked it");
+  },
+  async "a private draft"() {
+    const given = written();
+    for (const wrong of [false, true]) {
+      const store = shelf(), window = async () => {
+        let S;
+        const host = {project: () => S.project, info() {}, markUnsaved() {}, revision: () => 1, replaceProject: async () => true, touchedAll() {}, edit(fn) { fn(); S.whole({restored: true}); return true; }};
+        const restoreDraft = await captureRestore(host, () => S.session);
+        return S = await (await folder(given, {more: {draftStore: store, restoreDraft}})).load();
+      };
+      const S = await window();
+      assert.deepEqual(S.stale(), []);
+      if (wrong) S.move(12); else S.grid(.5);
+      await S.session.flushDrafts({required: true});
+      const [{members}] = store.data.values(), {owner} = members.get(S.id);
+      assert.deepEqual(E.inputs(owner), [wrong ? null : "5:", "5:"], "an earlier build can recover the draft");
+      const T = await window(), [offer] = await T.session.listDrafts();
+      await T.session.resolveDraft(offer, "restore");
+      assert.deepEqual(T.stale(), wrong ? ["top"] : []);
+      // The library's pad moved after the draft was kept: what it says of the copper is not taken for true.
+      T.pad();
+      assert.deepEqual(T.stale(), ["top", "bottom"]);
+    }
+  },
   async "a library edit leaves a board that this version signed unread"() {
     const {manifestPath, files} = M.fromEditor(E.project()), given = new Map(files.map(m => [m.path, F.serialize(m.file)]));
     assert.deepEqual(evidence(given), ["6:", "6:"]);
@@ -142,7 +246,7 @@ const cases = {
     const S = await (await folder(written())).load();
     assert.deepEqual(S.stale(), []);
     S.move(12);
-    for (const ref of S.session.documents()) await S.session.ensureDocument(ref.id, {purpose: "test"});
+    await S.documents();
     const {files} = await S.session.designFiles();
     assert.deepEqual(evidence(new Map(files.map(f => [f.path, f.bytes]))), [null, "5:"]);
   },

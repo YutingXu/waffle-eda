@@ -607,6 +607,7 @@ globalThis.WaffleFolderProject = (() => {
       owners.set(result.id, owner); saved.set(result.id, {...result,followed}); baseless.delete(result.id);
       if (owner.kind === "pcb") {
         WaffleLayers.signed.reads(owner, project);
+        savedCopper.delete(owner); // (its file is another than the one saved here)
         // (A board that is not as its file has it, or whose library is not, vouches for no copper of an earlier build.)
         if (dirty.has(result.id) || sharesChanged) WaffleCopper.edited(owner); else WaffleCopper.reads(owner);
       }
@@ -1241,11 +1242,13 @@ globalThis.WaffleFolderProject = (() => {
     }
     const definitionIndex = () => new Map(project.library.map(def => [def.id,def]));
     const savedCopper = new WeakMap();
+    // The document a row writes, also one that is new to the folder.
+    const boardOf = row => owners.get(row.id) || row.owner && project.documents.find(d => d.id === row.id);
     function captureSavedCopper(changes) {
       const captured = new Map(), engine = globalThis.WafflePolygonPour;
       let defs;
       for (const row of changes) {
-        const doc = owners.get(row.id), drawing = doc?.pcbDrawing;
+        const doc = boardOf(row), drawing = doc?.pcbDrawing;
         if (doc?.kind !== "pcb" || row.deleted || drawing?.sourceFill) continue;
         const before = WaffleCopper.signedBefore(doc);
         if (row.owner && !before.length) continue;
@@ -1275,16 +1278,35 @@ globalThis.WaffleFolderProject = (() => {
     // A written change of the library or of the project's settings can undo what an earlier build signed on any board. The
     // boards such a write leaves alone go with it where their evidence lapsed since it was saved, which takes it out of
     // their files: those with such evidence have to be read (boardsRead). One that is locked or read-only here is left to its owner.
-    const signedNow = new Set(); // the boards not read whose files hold none
-    const unreadBoards = () => [...membership.values()].filter(ref => ref.kind === "pcb" && !owners.has(ref.id) && !signedNow.has(ref.id) && !dirty.deleted(ref.id));
+    let signedNow = new Set(); // the files of boards not read that hold none (another set after every change from outside)
+    const unreadBoards = () => [...membership.values()].filter(ref => ref.kind === "pcb" && !owners.has(ref.id) && !signedNow.has(ref.path) && !dirty.deleted(ref.id));
     const writesShared = rows => !!sharedEdit || rows.some(isShared);
     async function boardsRead() {
-      if (writesShared(writtenRows())) for (const {id,path} of unreadBoards())
+      const tried = new Set();
+      for (let ref; (ref = unreadBoards().find(ref => !tried.has(ref.id)));) {
+        const known = signedNow;
         try {
-          const [file] = await withLease({purpose:"save"},reader => reader.read([path]));
-          if (/"inputs":\s*"[45]:/.test(new TextDecoder().decode(file.bytes))) await ensureDocument(id,{purpose:"save"});
-          else signedNow.add(id);
-        } catch (error) { if (closed || error?.name === "AbortError") throw error; } // silent: probe (a board that cannot be read is not changed)
+          const before = await withLease({purpose:"save"},async reader => throughRestart(async () => worker.run("signedBefore",{record:(await reader.read([ref.path]))[0]})));
+          if (!before) { known.add(ref.path); continue; } // (read again where its file changed meanwhile)
+          tried.add(ref.id);
+          await ensureDocument(ref.id,{purpose:"save"});
+        } catch (error) { if (closed || error?.name === "AbortError") throw error; tried.add(ref.id); } // silent: probe (a board that cannot be read is not changed)
+      }
+    }
+    // The boards of these rows whose evidence of an earlier build can still be answered for, but only with members that
+    // are not read yet: the evidence of the others is written as it stands here.
+    const boardsWaiting = (rows, shared) => (shared ? project.documents : rows.filter(row => !row.deleted).map(boardOf)).filter(d => d?.kind === "pcb" &&
+      WaffleCopper.signedBefore(d).length && WaffleCopper.answers(d) && globalThis.WafflePolygonPour?.awaitsMembers(d,project));
+    // What has to be read before the old evidence of these rows can be written or taken out. null: nothing.
+    function evidenceRead(rows = writtenRows(), shared = writesShared(rows)) {
+      const boards = boardsWaiting(rows,shared);
+      if (!boards.length && !(shared && unreadBoards().length)) return null;
+      return (async () => {
+        if (shared) await boardsRead();
+        for (const board of boards)
+          try { await globalThis.WafflePolygonPour?.readMembers(board,project); }
+          catch (error) { if (closed || error?.name === "AbortError") throw error; } // silent: probe (without them the evidence goes, and the pour is filled again)
+      })();
     }
     function withLapsed(rows, shared = writesShared(rows)) {
       if (!shared) return rows;
@@ -1309,7 +1331,7 @@ globalThis.WaffleFolderProject = (() => {
       if (baseless.size) await synchronize([],true);
       // A Save under way is this window's own change: the copy starts from what it wrote.
       await writeQueue;
-      await boardsRead();
+      await evidenceRead();
       const base = manifestHash, before = dirty.seq;
       let changes = captureRows(withLapsed(writtenRows()));
       const attachments = [...staged.values()], written = new Set(changes.map(row => row.id));
@@ -1402,8 +1424,12 @@ globalThis.WaffleFolderProject = (() => {
     // save would write it (format-2-model.js heldBytes). originals: the keys of those the settings need. own: the
     // revisions with work of this window (revision-store.js ownWork).
     async function draftSnapshot(changes,capture,existing) {
+      // Copper that an earlier build signed goes in as a save writes it, taken before anything is waited for. What this
+      // window found of it goes with the board: the files have no place for that, and nobody could ask it again.
+      const before = changes.filter(row => row.put && boardOf(row)?.kind === "pcb" && WaffleCopper.signedBefore(boardOf(row)).length);
+      const copper = captureSavedCopper(before), found = new Map(before.map(row => [row.id,WaffleCopper.evidence(boardOf(row))]));
       await writeQueue;
-      const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes)})) :
+      const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureRows([row],copper)[0] : row),attachments:capture.attachments,omit:omitted(changes)})) :
         {rows:[],held:[]};
       const assets = [], previous = new Set(existing);
       const pending = new Map(capture.attachments.map(a => [originalKey(a.ownerId,a.assetRef),a]));
@@ -1426,6 +1452,7 @@ globalThis.WaffleFolderProject = (() => {
         return key;
       }
       for (const row of snapshot.rows) {
+        if (row.owner && found.get(row.id)) row.owner = {...row.owner,pcbDrawing:{...row.owner.pcbDrawing,...found.get(row.id)}};
         row.originals = [];
         for (const raw of row.assetRefs || []) {
           const assetRef = {sha256:raw.sha256,byteLength:raw.byteLength,mediaType:raw.mediaType};
@@ -1737,7 +1764,8 @@ globalThis.WaffleFolderProject = (() => {
       const activeUpgrade = activeOnly && saved.get(documentId)?.upgradePending ? documentId : undefined;
       const ready = writtenRows(), selects = row => all || (only ? only.includes(row.id) : row.id === documentId);
       const own = ready.filter(selects), shared = all && !!sharedEdit || own.some(isShared);
-      if (shared && !read && unreadBoards().length) return boardsRead().then(() => save({documentId, all, only, editorMs, started, read: true}));
+      const reading = read ? null : evidenceRead(own,shared);
+      if (reading) return reading.then(() => save({documentId, all, only, editorMs, started, read: true}));
       const use = withLapsed(own,shared), removed = [...dirty.values()].filter(row => selects(row) && removesDefinition(row) && isListed(row.id));
       const selected = new Set(use.map(row => row.id));
       if (activeUpgrade) selected.add(activeUpgrade);
@@ -2185,6 +2213,7 @@ globalThis.WaffleFolderProject = (() => {
       uncertain ||= baseless.size > 0;
       if (uncertain) wholeRead = "spent";
       synchronizing = true;
+      signedNow = uncertain ? new Set() : new Set([...signedNow].filter(path => !wanted.has(path)));
       try {
         // A lazy read commits its saved cursor when it releases the lease.
         // Finish installation and commit before staging a different revision.
@@ -2795,7 +2824,7 @@ globalThis.WaffleFolderProject = (() => {
     async function plannedFiles(override = {}, {unread} = {}) {
       // Every change as Save All captures it: the pour certification a save computes (captureSavedCopper), and the
       // compact table edits with the full ones as their fallback.
-      await boardsRead();
+      await evidenceRead();
       const rows = withLapsed(writtenRows()), edited = new Set(rows.map(row => row.id));
       for (const id of baseless) if (!edited.has(id) && ownerHere(id)) rows.push({id,kind:member(id)?.kind});
       const use = rows.map(whole), copper = captureSavedCopper(use);

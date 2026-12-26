@@ -159,11 +159,15 @@ globalThis.WaffleCopper = (() => {
   // settleSteps). An edit of the board, or of anything the project shares, ends that. A view of a board is not in it.
   const unedited = new WeakSet();
   const reads = doc => { unedited.add(doc); }, edited = doc => { unedited.delete(doc); }, isRead = doc => unedited.has(doc);
+  // Whether such evidence can still be answered for: it was, or nothing has changed since.
+  const answers = doc => isRead(doc) || !!doc.pcbDrawing?.pourSignatures;
+  // The signatures a board has now, as the fields of its drawing. null: none.
+  const evidence = ({pcbDrawing: d}) => d?.pourSignatures ? {pourSignatures: {...d.pourSignatures}, pourSignatureVersion: d.pourSignatureVersion} : null;
   // The pours whose evidence of an earlier build a file must not keep: their copper is not current on the board now. (A
   // reader could take it for current again.) engine: the pour engine. Where it is not loaded nothing vouches for any.
   function lapsed(doc, defs, project, engine) {
     const before = signedBefore(doc);
-    if (!before.length || !engine || !isRead(doc) && !doc.pcbDrawing?.pourSignatures) return before;
+    if (!before.length || !engine || !answers(doc)) return before;
     const verified = new Set(engine.inspectCopper(doc, defs, {project}).verified);
     return before.filter(id => !verified.has(id));
   }
@@ -173,6 +177,6 @@ globalThis.WaffleCopper = (() => {
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, evidence, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

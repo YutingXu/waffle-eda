@@ -7746,7 +7746,9 @@ globalThis.WafflePolygonPour=(()=>{
   // Per-item signature cache (object -> its hash words, box and layer), checked against one number
   // of the content of every geometry field (rowWord), so a hit equals a fresh hash, also after an
   // in-place change. Undo's new objects simply miss.
-  const itemSigs=new WeakMap(),signatureCerts=new WeakMap();
+  // The stamp of an import (options.sourceInputs) is signed in version 5 for as long as the import's own fill stands, at
+  // every look: it keeps entries of its own.
+  const itemSigs={rows:new WeakMap(),certs:new WeakMap()},stampSigs={rows:new WeakMap(),certs:new WeakMap()};
   // The undo journal certifies a board (what it records changed since a point is all that changed) only
   // when the board, as it is now, is a committed member of the chain it records: a document of the
   // project it records, with no edit, sync or pending change in progress (documentVersions answers
@@ -7785,9 +7787,9 @@ globalThis.WafflePolygonPour=(()=>{
     });
     return out;
   }
-  // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature
-  // words cannot stand for it: they are the same for an object at (x, y) and at (-x, -y), whose boxes
-  // differ, and they round. The shifts carry a number's sign and high bits down before the next one enters.
+  // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature words cannot stand
+  // for it: they round, and those of version 5 are the same for an object at (x, y) and at (-x, -y), whose boxes differ.
+  // The shifts carry a number's sign and high bits down before the next one enters.
   function rowWord(i){
     const A=2654435761,B=1540483477;let a=1,b=2;
     for(let k=0;k<geometryFields.length;k++){
@@ -7905,7 +7907,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!still())return null;
     const list=polygons(doc),map=d?.pourSignatures,before=new Map(list.map(p=>[p.id,map?map[p.id]:p.copperBasis?.inputs]).filter(([,signature])=>/^[45]:/.test(signature)));
     if(!d||!before.size||d.sourceFill||map&&d.pourSignatureVersion===SIGNATURE_VERSION){WaffleCopper.edited(doc);return null;}
-    if(options.rules!==undefined&&options.rules!==pourRules(doc,{project})||ruleDependency(doc,options)||H?.project?.()===project&&folderPourDependencies(H,doc,project))return null;
+    if(options.rules!==undefined&&options.rules!==pourRules(doc,{project})||ruleDependency(doc,options)||awaitsMembers(doc,project))return null;
     const plain={project},now=yield* polygonSignatureSteps(doc,defs,plain,chunk),held={},bases=map?null:copperBases(doc,Object.fromEntries(before),[...before.keys()]);
     if(list.some(p=>now[p.id]===null))return null;
     const open=()=>[...before.keys()].filter(id=>!held[id]&&(!bases||bases.get(id)?.contours===list.find(p=>p.id===id).copperBasis.contours));
@@ -7918,7 +7920,6 @@ globalThis.WafflePolygonPour=(()=>{
     }
     if(!still())return null; // (edited between two steps)
     WaffleCopper.edited(doc);
-    if(live.cache?.doc===doc)live.cache=null;
     if(!Object.keys(held).length)return now;
     d.pourSignatures=held;d.pourSignatureVersion=SIGNATURE_VERSION;
     // (Derived: an open project stays saved. Before the undo store has its baseline there is nothing to tell it.)
@@ -8054,7 +8055,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(ids.size)for(const row of doc.items)if(ids.has(row.id))read(row);
     }else{
       let n=0;for(const row of doc.items||[]){if(++n%chunk===0)yield;read(row);}
-      if(basis.version>5)area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
+      area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
     }
     if(!rows.size)return;
     const h=fastHasher(true,null,basis.version<6);
@@ -8099,9 +8100,10 @@ globalThis.WafflePolygonPour=(()=>{
   function* rowBasisSteps(doc,defs,options,chunk){
     const list=polygons(doc),basis=[];if(!list.length)return basis;
     // A signature sums each pour's rows. Those of earlier builds are read only to verify copper saved with them
-    // (options.signatureVersion, nothing kept): version 5 mixed with foldWord5, version 4 hashed its rows in order.
+    // (options.signatureVersion; nothing is kept but the stamp's): version 5 mixed with foldWord5, version 4 hashed its rows in order.
     const version=options.signatureVersion||SIGNATURE_VERSION,projectPrecision=true,weak=version<6;
-    const mirrored=weak?new WeakMap():options.mirrorSignatures??mirrorBoards.get(doc)??null;
+    const stamp=!!options.sourceInputs,sigs=stamp?stampSigs:itemSigs;
+    const mirrored=stamp?null:weak?new WeakMap():options.mirrorSignatures??mirrorBoards.get(doc)??null;
     // A board mirror keeps the rows' table between passes (with what it signed, options.area.basis):
     // the rows, their boxes, words and layers, the page boxes. While the holder says the list is the
     // one it was but for rows replaced where they were (area.order, a stamp it changes when a row
@@ -8140,7 +8142,7 @@ globalThis.WafflePolygonPour=(()=>{
     // without a field check (its footprint words are still compared), so Undo and Redo after a small
     // edit check only what they changed. Whatever the journal cannot vouch for is checked as before
     // (journalCovers: the journal vouches only for committed boards of the project it records).
-    const J=!mirrored&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&signatureCerts.get(doc);
+    const J=!mirrored&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&sigs.certs.get(doc);
     const now=J?.recordedChanges?.(doc)?.seq,since=cert&&cert.items===doc.items&&now!=null?J.recordedChanges(doc,cert.seq,4096):null;
     const certified=since?.ids?i=>!since.ids.has(i.id):null;
     // The editor's kept signing (keptSigning) goes by what the journal says changed. An item it did
@@ -8156,7 +8158,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(!entry){
         // (A packed row's fields are read once.)
         const i=globalThis.WafflePackedBoard.plain(row);
-        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision,weak):null,old=mirrored?null:itemSigs.get(row);
+        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision,weak):null,old=mirrored?null:sigs.rows.get(row);
         // Ordinary editor rows can be mutated in place; mirror rows are replaced by journal messages.
         if(old&&(certified?.(i)&&(fpw?fpw[0]:0)===old.f0&&(fpw?fpw[1]:0)===old.f1||sigValid(old,i,fpw)))entry=old;
         else{
@@ -8173,17 +8175,17 @@ globalThis.WafflePolygonPour=(()=>{
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(row,entry);}
-          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
+          else{entry=sigEntry(i,fpw,box,layer,w);sigs.rows.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
           const own=landlessHoles(i,defs);if(own)entry.holes=own;
         }
       }
       boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
       if(entry.holes)holes.set(k,entry.holes);else holes.delete(k);
     }
-    if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)signatureCerts.set(doc,{seq:now,items:doc.items});
+    if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)sigs.certs.set(doc,{seq:now,items:doc.items});
     // A pass the journal does not cover (a board in a drag) writes entries of items as they are now. The drag may
     // end with nothing recorded, so the next pass checks every entry instead of taking the journal's word.
-    else if(!J&&!mirrored)signatureCerts.delete(doc);
+    else if(!J&&!mirrored)sigs.certs.delete(doc);
     const paged=list.length>=8&&items.length>=128,pageSize=paged?16:items.length;
     let pages=null;
     if(paged&&held?.pages&&held.pageSize===pageSize){
@@ -8226,7 +8228,7 @@ globalThis.WafflePolygonPour=(()=>{
     //  - otherwise each nearby row that did not change keeps the connect decisions and the scoped
     //    clearance gaps it gave, and only the changed rows are read through the rules again.
     // Automatic connect styles read the rest of a net, so those polygons are always read in full.
-    const kept=weak?null:options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    const kept=options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     const changedRow=changedIds?.size?row=>changedIds.has(row.id):null,tally=options.area?.stats||null;
     let changedAt=null;
     if(changedRow&&held){
@@ -8296,7 +8298,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return basis;
   }
-  // ---- Version 5: a pour's signature is its head (version, board inputs, its settings) and three sums
+  // ---- Versions 5 and 6: a pour's signature is its head (version, board inputs, its settings) and three sums
   // over rows, so a refill pays for the rows that changed, not every row near the pour:
   //   A  the rows in its signature area on its layer: each row's two content words mixed to 53 bits;
   //   D  (connect rules or automatic styles) each such pad, via or part's connect decisions;
@@ -8321,8 +8323,8 @@ globalThis.WafflePolygonPour=(()=>{
     for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul((b<<5|b>>>27)^x,0x9e3779b1);}
     return rowTerm(a,b);
   }
-  // The term of a value. h.value folds words without turning them, so a change of the top bits of two numbers can
-  // cancel out in it: a ring mirrored about an axis, a line moved from 0 to 2. In a term it does not.
+  // The term of a value, the same in every version, for the signatures of earlier builds hold such terms. One of its two
+  // words is turned at each step, so a change of the top bits of two numbers does not cancel out in it as in foldWord5.
   function termOf(v,h=fastHasher()){const words=[];h.record(v,words);return wordsTerm5(words);}
   const sumOf=()=>({n:0,lo:0,hi:0});
   function sumAdd(S,x,sign){const lo=x%SUM_SPLIT;S.n+=sign;S.lo+=sign*lo;S.hi+=sign*((x-lo)/SUM_SPLIT);}
@@ -10115,7 +10117,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // The pours whose basis names the inputs they have now: it says which copper goes with those.
   const basisNames = (doc, now) => polygonRows(doc).filter(p => typeof p.copperBasis?.contours === "string" &&
-    p.copperBasis.inputs?.startsWith(SIGNATURE_VERSION + ":") && signatureHolds(p.copperBasis.inputs, now[p.id]));
+    signatureHolds(p.copperBasis.inputs, now[p.id]));
   // A live refill leaves the basis of a pour as the last repour, import or save wrote it: a basis of other inputs
   // says nothing of the copper there is now. But an object put back brings its inputs back, and the fill made for
   // them can differ from that copper (the import's own, or one solved before a save rounded the board). The pour
@@ -10885,6 +10887,14 @@ globalThis.WafflePolygonPour=(()=>{
     const sheets=needsSheets&&folder.completeFor?.("erc")===false;
     return incomplete.size||sheets?{folder,ids:[...incomplete],sheets}:null;
   }
+  // Whether the copper rules of this board of the open folder read members that are not read yet, and the reading of them.
+  const membersFor=(doc,project)=>pageHost()?.project?.()===project?folderPourDependencies(pageHost(),doc,project):null;
+  const awaitsMembers=(doc,project)=>!!membersFor(doc,project);
+  async function readMembers(doc,project,signal){
+    const deps=membersFor(doc,project);
+    if(deps?.ids.length)await deps.folder.requireClosure({purpose:"copper scopes",only:deps.ids,signal,assets:false});
+    if(deps?.sheets)await deps.folder.requireClosure({purpose:"erc",signal,assets:false});
+  }
   function waitForFolder(host,doc,project){
     const folder=host.folderProject?.();
     if(live.folderWait?.folder!==folder){
@@ -11384,10 +11394,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       // The worker's copy vouches for nothing that an earlier build signed: that is settled here. (Where it changed
       // something the revision moved, and the refill starts again.)
-      if(WaffleCopper.isRead(doc)){
-        await driveSlices(settleSteps(doc,defs,{project},SLICE_CHUNK),still);
-        if(revisionOf(H)!==rev)live.again=true;
-      }
+      if(WaffleCopper.isRead(doc))await driveSlices(settleSteps(doc,defs,{project},SLICE_CHUNK),still);
       if(!still())return;
       const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
       let r=null,promoted=false;
@@ -11871,13 +11878,11 @@ globalThis.WafflePolygonPour=(()=>{
         }
         const project=H?.project?.(), owned=!!H?.folderProject?.()&&project?.documents?.includes(doc);
         const here=!!H&&H.doc?.()===doc,d=here||owned?H.defs?.()||defs:defs;
-        const deps=owned&&folderPourDependencies(H,doc,project);
-        if(deps){
-          // Explicit outputs can read dependencies. Background edits and normal
-          // saves never expand the folder's resident document set.
-          if(deps.ids.length)await deps.folder.requireClosure({purpose:"copper scopes",only:deps.ids,signal,assets:false});
-          if(deps.sheets)await deps.folder.requireClosure({purpose:"erc",signal,assets:false});
-          if(H.project?.()!==project||folderPourDependencies(H,doc,project))
+        if(owned&&awaitsMembers(doc,project)){
+          // Explicit outputs can read dependencies, and a save of copper that an earlier build signed. Background edits
+          // and other saves never expand the folder's resident document set.
+          await readMembers(doc,project,signal);
+          if(H.project?.()!==project||awaitsMembers(doc,project))
             throw Error("The copper rules need unavailable project members. No outputs were made.");
           continue;
         }
@@ -12888,7 +12893,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,padMemo,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
+    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,awaitsMembers,readMembers,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});

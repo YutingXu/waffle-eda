@@ -324,6 +324,15 @@ async function main() {
     assert.deepEqual(P.stale(d, defs, {project: p}), []); assert.equal(P.inspectCopper(d, defs, {project: p}).state, "current");
     move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
   });
+  check("so does that of version 5 as files hold it, for one signing over the names", () => {
+    const old = earlier(.22), {p: before, d: was} = old, inputs = P.polygonSignatures(was, old.defs, {project: before, signatureVersion: 5}).pour;
+    const row = was.items.find(i => i.id === "pour"); row.copperBasis = {...row.copperBasis, inputs};
+    delete was.pcbDrawing.pourSignatures; delete was.pcbDrawing.pourSignatureVersion;
+    const p = opened(old), d = boardOf(p), defs = defsOf(p);
+    WaffleCopper.reads(d);
+    assert.equal(passes(() => assert.deepEqual(P.stale(d, defs, {project: p}), [])), 1);
+    move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
+  });
   check("an edit does not sign the board over its names again", () => {
     const edits = (d, look) => { for (let k = 0; k < 4; k++) { move(d, 5 + k / 4); look(k); } };
     // Copper this session filled, and filled again after each edit, here and as the refill worker does. (Not covered: the
