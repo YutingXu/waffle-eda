@@ -657,17 +657,19 @@ globalThis.WaffleFormat2Model = (() => {
     return data;
   }
   const documentDefaults = kind => ({grid: kind === "pcb" ? 0.25 : 1.27, outline: [], notes: []});
+  // options.lapsed: pours whose copper loses its evidence in this file (WaffleCopper.lapsed).
   function createDocument(doc, options = {}) {
     if (!Object.hasOwn(F.documentSuffix, doc.kind) || typeof doc.id !== "string" || !doc.id || !Array.isArray(doc.items)) fail("Invalid editor document.");
     const {state, blobs} = options, order = initialOrder(doc.items.length);
     const recordId = options.allocate ?? idPool(legacyIds(doc, doc.id), "owner/" + doc.id);
-    const values = documentSettings(doc);
+    const values = documentSettings(doc), unverified = new Set([...G.WaffleCopper.unverified(doc.pcbDrawing) || [], ...options.lapsed || []]);
+    if (options.lapsed && values.pcbDrawing) G.WaffleCopper.setUnverified(values.pcbDrawing, [...unverified]);
     const outside = memberRecords(values, subdocuments, doc.id, recordId, state, blobs);
     const settingsId = recordId();
     const settingsKind = "documentSettings";
     const settings = {kind: settingsKind, id: settingsId,
       value: V.encode(values, "", [], residual(state, doc.id, doc.id, settingsKind))};
-    const sheet = sheetSettings(doc), unverified = new Set(G.WaffleCopper.unverified(doc.pcbDrawing));
+    const sheet = sheetSettings(doc);
     let header = typed(doc.kind, doc.id, sheet ? {sheet} : {});
     if (doc.items.some(tableItem)) header = F.withTable(header,true);
     // An item's record is made as the file takes it, so the document's records are never all held twice. A model the
@@ -1666,6 +1668,7 @@ globalThis.WaffleFormat2Model = (() => {
       else if (ref.kind === "block") blocks.push(block(parse(get(ref.path), {kind: "block", id: ref.id})));
     }
     if (blocks.length) project.layoutBlocks = blocks;
+    project.documents.forEach(G.WaffleCopper.reads);
     return project;
   }
   // chunks: [hash, text] pairs (or a Map). Returns the pack's uncompressed bytes.
@@ -1804,7 +1807,7 @@ globalThis.WaffleFormat2Model = (() => {
       if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
       const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
       if (seededIds) seededIds.owner = doc.id;
-      const file = createDocument(doc, {state, blobs: project.blobs, allocate}), polygons = state.valuesOnly && new Map();
+      const file = createDocument(doc, {state, blobs: project.blobs, allocate, lapsed: currentCopper.lapsed?.get(doc.id)}), polygons = state.valuesOnly && new Map();
       references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[index],
         ...(file.header.requires?.includes(F.tableFeature) ? {requires:[F.tableFeature]} : {})});
       files.push(state.valuesOnly ? {path, header: file.header, polygons, value: document(file, {name, nativeAssets: true,
@@ -1844,12 +1847,12 @@ globalThis.WaffleFormat2Model = (() => {
     certifyCopper(currentCopper, result);
     return result;
   }
-  function copperEngine() {
+  function copperEngine(needed = true) {
     if (!G.WafflePolygonPour && typeof importScripts === "function") {
       if (!G.WaffleTranslatorWorkerModules) importScripts("../../translator-worker-modules.js");
       importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
     }
-    if (!G.WafflePolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");
+    if (!G.WafflePolygonPour && needed) fail("Load the copper geometry verifier before saving a filled polygon.");
     return G.WafflePolygonPour;
   }
   // The owner of the board stamp (pcb-pours.js), which the engine loads. A page that shows stored copper has it.
@@ -1868,19 +1871,23 @@ globalThis.WaffleFormat2Model = (() => {
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
     const certified = project.documents.filter(G.WaffleCopper.certified);
-    if (!certified.length) return current;
+    const before = project.documents.filter(doc => doc.kind === "pcb" && G.WaffleCopper.signedBefore(doc).length);
+    if (!certified.length && !before.length) return current;
     const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
     current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
     current.artwork = new Set(stamped.filter(doc =>
       boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
-    const engine = boards.length ? copperEngine() : null;
+    const engine = boards.length || before.some(G.WaffleCopper.isRead) ? copperEngine(boards.length > 0) : null;
     engine?.letterText(negation);
+    // Current copper that an earlier build signed keeps that evidence. Other copper loses it.
+    current.lapsed = new Map(before.map(doc => [doc.id, G.WaffleCopper.lapsed(doc, defs, project, engine)]).filter(([, ids]) => ids.length));
     for (const board of boards) {
+      const signedBefore = new Set(G.WaffleCopper.signedBefore(board));
       const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
       const owners = new Set(board.pcbDrawing.pours?.map(r => r.polygon));
       for (const item of board.items) if (item.sourcePour != null) owners.add(item.sourcePour);
-      const ids = board.items.filter(p => p.kind === "polygon" && verified.has(p.id) &&
+      const ids = board.items.filter(p => p.kind === "polygon" && verified.has(p.id) && !signedBefore.has(p.id) &&
         board.pcbDrawing.pourSignatures[p.id] && (p.copperBasis || owners.has(p.id))).map(p => p.id);
       current.set(board.id, ids);
     }
@@ -2012,7 +2019,8 @@ globalThis.WaffleFormat2Model = (() => {
   function fromEditor(input, options = {}) {
     const translated = input?.format === "atrium" ? null : input?.model;
     let provenance = input?.provenance ?? options.provenance;
-    let project = options.owned ? translated ?? input : clone(translated ?? input);
+    const source = translated ?? input;
+    let project = options.owned ? source : clone(source);
     if (project?.format !== "atrium" || project.version !== 1 || !Array.isArray(project.documents) ||
         !Array.isArray(project.library)) fail("Expected a Waffle editor model.");
     assignMissingIds(project);
@@ -2029,6 +2037,8 @@ globalThis.WaffleFormat2Model = (() => {
       const credit = credits.get(definition.id);
       if (credit) definition.source = credit;
     }
+    // A copy of a board that is as its file has it is so too.
+    for (const doc of source.documents) if (G.WaffleCopper.isRead(doc) && G.WaffleUndoStore?.atRest?.(doc) !== false) G.WaffleCopper.reads(project.documents.find(copy => copy.id === doc.id));
     const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: options.residuals !== false, owned: options.owned};
     const result = writeProject(project, options, state);
     // The scope of an import's exact values (translator-adapters.js settle) is not its record's: the values themselves are.

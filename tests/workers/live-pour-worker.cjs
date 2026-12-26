@@ -1219,10 +1219,39 @@ async function basisOfOtherCopper(how) {
     console.log("put back ("+how+"): one refill, its copper stored with its own basis");
   } finally {P.live.reset();P.live.useWorker(true);}
 }
+// Copper an earlier build signed is verified on the page, once, before anything is filled: no refill, and one signing in
+// each version however often the canvas asks meanwhile.
+async function earlierCopper(how) {
+  P.live.reset();
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root), copper = doc.pcbDrawing.pours;
+  WaffleCopper.reads(doc);
+  const changed = new Set();
+  let rev = 0, landed = 0;
+  const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
+    on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
+    derive(fn, {touched}) {fn();U.record(root, touched);landed++;rev++;for (const f of changed) f({source:"pours"});}};
+  const real = globalThis.WafflePCBPours;
+  let passes = 0;
+  globalThis.WafflePCBPours = {...real,signScopeLayers:(...a) => {passes++;return real.signScopeLayers(...a);}};
+  const frames = setInterval(() => P.displayState(doc, map), 1);
+  try {
+    U.mark(root);
+    P.live.setMode("live");P.live.useWorker(how !== "page");P.live.attach(H);
+    await until(() => doc.pcbDrawing.pourSignatures && !P.live.busy, "the copper is verified");
+    assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
+    assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
+    assert.deepEqual(P.stale(doc, map, {project:root}), []);
+    assert.equal(landed, 1, "only the verdict is told");
+    assert.ok(passes <= (how === "page" ? 4 : 2), passes + " signings");
+    console.log("copper of an earlier build stays ("+how+")");
+  } finally {clearInterval(frames);globalThis.WafflePCBPours = real;P.live.reset();P.live.useWorker(true);}
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
+  ...["worker","page"].map(how => [earlierCopper, how]),
   [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {

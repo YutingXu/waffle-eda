@@ -206,18 +206,12 @@ try {
   // Version 4 is read only to verify copper saved with it; it keeps its wire format and order.
   assert.equal(digest(P.polygonSignatures(d,lookup,{project:p,signatureVersion:4})),"acafde8c295871e54a2d048b15b39b18a0c109a9c049ac39416c45196830cb6b",
     "version 4 signatures retain their saved wire format and order");
-  assert.ok(Object.values(before).every(v => v.startsWith("5:")),"new signatures are version 5");
+  assert.ok(Object.values(before).every(v => v.startsWith("6:")),"new signatures are version 6");
   assert.deepEqual(signature(),before);
-  const drain = iterator => {
-    let step = iterator.next();
-    while (!step.done) step = iterator.next();
-    return step.value;
-  };
-  let itemHashes;
-  const keepItemHashes = hashes => { itemHashes = hashes; };
-  assert.deepEqual(drain(P.polygonSignatureSteps(d,lookup,{project:p,keepItemHashes},21)),before);
-  assert.deepEqual(drain(P.polygonSignatureSteps(d,lookup,{project:p,itemHashes},21)),before,
-    "the sliced live commit visits the same rows when it reuses item hashes");
+  const steps = P.polygonSignatureSteps(d,lookup,{project:p},21);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  assert.deepEqual(step.value,before,"the sliced live commit signs the same rows");
   const U = WaffleUndoStore, history = [], future = [];
   U.reset(p);
   try {

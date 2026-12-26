@@ -57,7 +57,7 @@ test("answers: two pads of one part and net keep their own gaps", () => {
 
 test("signatures: said without a trace, and changed by whatever the rules read", () => {
   const doc = board(PADS), first = sign(doc);
-  assert.match(first, /^5:[0-9a-f]+r$/, "no gap was traced");
+  assert.match(first, /^6:[0-9a-f]+r$/, "no gap was traced");
   assert.deepEqual(P.stale(doc, defs), []);
   for (const [name, edit] of EDITS) {
     const was = structuredClone(doc.items[0]);
@@ -79,12 +79,14 @@ test("signatures: said without a trace, and changed by whatever the rules read",
 });
 
 test("saved: copper of a build that traced the scopes is current until an edit", () => {
-  const saved = board(PADS), traced = sign(saved, {traced: true});
+  const saved = board(PADS), traced = sign(saved, {traced: true, signatureVersion: 5});
   assert.match(traced, /^5:[0-9a-f]+$/);
-  saved.pcbDrawing.pourSignatures = {ground: traced};
+  Object.assign(saved.pcbDrawing, {pourSignatures: {ground: traced}, pourSignatureVersion: 5});
   for (const p of saved.items) if (p.copperBasis) p.copperBasis.inputs = traced;
   const opened = structuredClone(saved), edited = structuredClone(saved);
+  WaffleCopper.reads(opened); WaffleCopper.reads(edited);
   assert.deepEqual(P.stale(opened, defs), []);
+  assert.deepEqual(P.stale(edited, defs), []);
   edited.items[0].ref = "U9";
   assert.deepEqual(P.stale(edited, defs), ["ground"]);
 });

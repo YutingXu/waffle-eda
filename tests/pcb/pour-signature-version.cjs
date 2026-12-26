@@ -1,13 +1,13 @@
 "use strict";
-// Pour signatures are version 5 (polygon-pour.js sumBasisSteps): each pour's head and sums over the
-// rows near it, the same whatever order the board's items come in. Copper saved with version 4 (each
-// pour's rows hashed in their order) is read as it was: a pour whose version 4 signature still holds
-// is current, and takes the version 5 signature of that moment (polygon-pour.js version4Steps), so
-// opening an old board refills nothing; an edit afterwards stales the pours it reaches; a refill
-// writes version 5.
+// A pour's signature (polygon-pour.js sumBasisSteps) is its head and sums over the rows near it, the
+// same whatever order the board's items come in. Copper saved with version 4 (each pour's rows hashed
+// in their order) is read as it was: a pour whose version 4 signature holds on the board as its file
+// has it is current, and takes the signature of that moment (polygon-pour.js settleSteps), so opening
+// an old board refills nothing; an edit afterwards stales the pours it reaches; a refill writes the
+// version of now. (Version 5: tests/pcb/pour-signature-mixing.cjs.)
 //   order      shuffling the items changes no signature and no stored byte of a full repour
 //   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
-//              writes version 5; a pour whose saved signature no longer holds reads stale
+//              writes version 6; a pour whose saved signature no longer holds reads stale
 //   record     the words fastHasher.record keeps for a value (rowTerms), mixed later, are value() of it
 const assert = require("node:assert/strict");
 for (const name of ["model", "spatial", "pcb-appearance", "pcb-pours", "rules", "board-shape", "polygon-pour"])
@@ -42,7 +42,7 @@ test("order: shuffled items sign and pour as before", () => {
   assert.equal(JSON.stringify(P.repourAll(doc, null, {reuse: false}).regions), copper, "a full repour stores the same bytes");
 });
 
-test("version 4: an old board opens current, an edit stales its pour, a refill writes version 5", () => {
+test("version 4: an old board opens current, an edit stales its pour, a refill writes version 6", () => {
   const doc = board();
   // The board as version 4 saved it: its signatures in that version.
   const v4 = P.polygonSignatures(doc, null, {signatureVersion: 4});
@@ -51,6 +51,7 @@ test("version 4: an old board opens current, an edit stales its pour, a refill w
   saved.pcbDrawing.pourSignatures = v4; saved.pcbDrawing.pourSignatureVersion = 4;
   // (each pour's copper basis names the signature its copper was made from, in that version too)
   for (const p of saved.items) if (p.kind === "polygon" && p.copperBasis) p.copperBasis.inputs = v4[p.id];
+  WaffleCopper.reads(saved);
   assert.deepEqual(P.stale(saved, null), [], "every pour of the old board is current");
   // A via near the supply pour moves: that pour and the ground pour under it read stale, the
   // bottom pour (another layer, a via reaches it too) as well; a far track change reaches only Top.
@@ -62,14 +63,15 @@ test("version 4: an old board opens current, an edit stales its pour, a refill w
   assert.deepEqual(P.stale(saved, null), [], "and current again when the via is back");
   // A pour whose saved version 4 signature no longer holds reads stale.
   const wrong = clone(saved);
-  wrong.pcbDrawing.pourSignatures = {...v4, bottom: "4:0000000000000000"};
+  Object.assign(wrong.pcbDrawing, {pourSignatures: {...v4, bottom: "4:0000000000000000"}, pourSignatureVersion: 4});
+  WaffleCopper.reads(wrong);
   assert.deepEqual(P.stale(wrong, null), ["bottom"]);
-  // A refill writes version 5, keeping the signatures of the pours it did not refill.
+  // A refill writes version 6, keeping the signatures of the pours it did not refill.
   moved.x += 1.3;
   P.apply(saved, null, {reuse: false, only: ["supply"]});
-  assert.equal(saved.pcbDrawing.pourSignatureVersion, 5);
-  assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("5:")), "every stored signature is version 5");
-  assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 5");
+  assert.equal(saved.pcbDrawing.pourSignatureVersion, 6);
+  assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("6:")), "every stored signature is version 6");
+  assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 6");
   assert.ok(!P.stale(saved, null).includes("supply"), "the refilled pour is current");
 });
 

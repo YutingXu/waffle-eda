@@ -1619,7 +1619,9 @@ class Automation:
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
-            head, _ = runner.headless("load", {"digest": server.digest}, src, timeout=120, memory=4 << 30)
+            # Copper that an earlier build of Waffle signed is verified by the pour engine (app/kernel/geometry/copper.js).
+            modules = ("polygon-pour",) if any(key in src for key in (b'"inputs":"4:', b'"inputs":"5:')) else ()
+            head, _ = runner.headless("load", {"digest": server.digest}, src, modules=modules, timeout=120, memory=4 << 30)
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)
             self.loaded_models = models

@@ -152,11 +152,27 @@ globalThis.WaffleCopper = (() => {
     if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
     globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
   }
+  // ---- evidence of an earlier build: a pour whose copper basis names its inputs in an older signature (polygon-pour.js)
+  const SIGNATURE_VERSION = 6;
+  const signedBefore = doc => (doc.items || NONE).filter(p => p.kind === "polygon" && /^[45]:/.test(p.copperBasis?.inputs) && why(p) === null).map(p => p.id);
+  // The boards that are as their file has them: only there does such evidence count, and once (polygon-pour.js
+  // settleSteps). An edit of the board, or of anything the project shares, ends that. A view of a board is not in it.
+  const unedited = new WeakSet();
+  const reads = doc => { unedited.add(doc); }, edited = doc => { unedited.delete(doc); }, isRead = doc => unedited.has(doc);
+  // The pours whose evidence of an earlier build a file must not keep: their copper is not current on the board now. (A
+  // reader could take it for current again.) engine: the pour engine. Where it is not loaded nothing vouches for any.
+  function lapsed(doc, defs, project, engine) {
+    const before = signedBefore(doc);
+    if (!before.length || !engine || !isRead(doc) && !doc.pcbDrawing?.pourSignatures) return before;
+    const verified = new Set(engine.inspectCopper(doc, defs, {project}).verified);
+    return before.filter(id => !verified.has(id));
+  }
+
   // Whether a save has evidence of this board's copper to write again over the values it rounds.
   const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

@@ -86,6 +86,7 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
   if(projectRules)project.rules = projectRules;
   if(signals)project.signals = signals;
   Waffle.validate(project);
+  WaffleCopper.reads(document);
   const definitions = new Map(library.map(d=>[d.id,d]));
   if(tool === "board_connectivity")return JSON.stringify(WaffleConnectivity.inspect(document,definitions,undefined,{project}));
   if(tool === "check_board_rules")

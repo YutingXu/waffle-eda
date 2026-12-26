@@ -89,20 +89,27 @@ test("a pour keeps its clearance from the plotted ink of every text on its coppe
   T.setGlyphSource(null);
 });
 
+// The board as its file has it from a build that signed with version 5.
+function signBefore(b, inputs) {
+  Object.assign(b.doc.pcbDrawing, {pourSignatures: {...inputs}, pourSignatureVersion: 5});
+  for (const id in inputs) find(b, id).copperBasis.inputs = inputs[id];
+  WaffleCopper.reads(b.doc);
+}
+
 test("copper from before reads stale where a text reaches it, and every other pour keeps its signature", () => {
   // ("off" runs away from the bottom pour, 7 mm beside it)
   const b = board([label("text", 10, 10, "WWWWWWWWWW"), label("off", 47, 10, "WWWWWWWWWW", {layer: "Bottom", mirrored: false}), {id: "via", kind: "via", layer: "Multi", net: "A", x: 20, y: 20, diameter: .8, drill: .4}]);
   fill(b);
   // The signatures the engine gave this board while it cleared the guessed box.
-  const before = {"top": "5:926956917f662679", "bottom": "5:714b4a411796af0f", "apart": "5:2aeedba6e63bffe2"}, now = b.doc.pcbDrawing.pourSignatures;
+  const before = {"top": "5:926956917f662679", "bottom": "5:714b4a411796af0f", "apart": "5:2aeedba6e63bffe2"}, now = P.polygonSignatures(b.doc, b.defs, {project: b.project, signatureVersion: 5});
   assert.equal(now.bottom, before.bottom);assert.equal(now.apart, before.apart);
-  b.doc.pcbDrawing.pourSignatures = {...before};
-  for (const id in before) find(b, id).copperBasis.inputs = before[id];
+  signBefore(b, before);
   assert.deepEqual(stale(b), ["top"]);
   assert.equal(P.outputCopper(b.doc, b.defs, {project: b.project, solve: false}).state, "pending", "no film is made of it");
   // The same copper when it came with the board (source) is not this engine's: it is current, and films are made of it.
   const {pours} = b.doc.pcbDrawing;
   for (const r of pours) r.source = "altium";
+  signBefore(b, before);
   assert.deepEqual(stale(b), []);
   const films = P.outputCopper(b.doc, b.defs, {project: b.project, solve: true});
   assert.equal(films.state, "current");assert.ok(films.regions.every((r, n) => r === pours[n]));
@@ -202,14 +209,13 @@ test("a pour that both a one-layer pad's hole and a text reach needs one fill, a
   for (const queried of [false, true]) for (const build of ["neither", "hole"]) {
     const b = drilledBoard(queried), options = {project: b.project}, what = build + (queried ? " under a query's rule" : ""), old = before[build][+queried];
     fill(b);
-    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, late = build === "hole" ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
-    const sign = to => { drawing.pourSignatures = {...to}; for (const id in to) find(b, id).copperBasis.inputs = to[id]; };
-    for (const id in old) assert.equal(here[id] === old[id], !late.includes(id), what + ": the signature of " + id);
-    sign(old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
+    const drawing = b.doc.pcbDrawing, here = drawing.pourSignatures, words = () => P.polygonSignatures(b.doc, b.defs, {...options, signatureVersion: 5}), signed = words(), late = build === "hole" ? ["bottom", "beside"] : ["bottom", "inner", "beside"];
+    for (const id in old) assert.equal(signed[id] === old[id], !late.includes(id), what + ": the signature of " + id);
+    signBefore(b, old);assert.deepEqual(new Set(stale(b)), new Set(late), what);
     // Copper that came with the board is current with the signatures it was adopted with, which no build's words changed.
     for (const r of drawing.pours) r.source = "altium";
-    sign(before.neither[+queried]);
-    assert.deepEqual(P.polygonSignatures(b.doc, b.defs, options), before.neither[+queried], what + ": imported");
+    signBefore(b, before.neither[+queried]);
+    assert.deepEqual(words(), before.neither[+queried], what + ": imported");
     assert.deepEqual(stale(b), [], what + ": imported");
     assert.equal(P.outputCopper(b.doc, b.defs, {...options, solve: true}).state, "current");
     fill(b);assert.deepEqual(b.doc.pcbDrawing.pourSignatures, here);assert.deepEqual(stale(b), [], what + ": once");

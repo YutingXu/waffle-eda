@@ -14,6 +14,7 @@ globalThis.WaffleDiffReport = (() => {
     if (p.documents.length) {
       try { Waffle.validate(p); } catch { throw Error("The " + side + " design is not a supported Waffle project."); }
     }
+    p.documents.forEach(WaffleCopper.reads);
     return p;
   }
   function page(items, h) {
