@@ -21,7 +21,8 @@ async function install(page, name) {
   return installing;
 }
 async function search(page, query) {
-  await page.evaluate(() => globalThis.WafflePalette?.close(false));
+  // The next key comes a frame later, as from a person: in the same turn the closing palette still has it.
+  await page.evaluate(() => { globalThis.WafflePalette?.close(false); return new Promise(done => requestAnimationFrame(() => done())); });
   await page.keyboard.press("/");
   const input = page.locator("#palette[open] [role=combobox]"); await input.fill(query); return input;
 }

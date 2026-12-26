@@ -1447,10 +1447,23 @@ globalThis.WafflePCBPours=(()=>{
     }
     return boxes;
   }
+  // Does a stored region hold any of a polygon? [x0,y0,x1,y1]: the polygon's bounds; at: a point inside it, which answers for
+  // all of it when no edge of the copper runs there; runsIn(a,b): does the edge ab run inside it?
+  function holdsAny(region,[x0,y0,x1,y1],at,runsIn) {
+    const {pouredCopper,inFlatRing}=globalThis.WaffleGeometry,meets=(a,b,c,d)=>a<=x1&&c>=x0&&b<=y1&&d>=y0;
+    let covered=false;
+    for(const q of pouredCopper(api,region).each(meets)){
+      if(!q)continue;
+      for(let i=0,j=q.length-2;i<q.length;j=i,i+=2)
+        if(meets(Math.min(q[i],q[j]),Math.min(q[i+1],q[j+1]),Math.max(q[i],q[j]),Math.max(q[i+1],q[j+1]))&&runsIn([q[j],q[j+1]],[q[i],q[i+1]]))return true;
+      if(inFlatRing(at[0],at[1],q))covered=!covered;
+    }
+    return covered;
+  }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
   const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
-    table,runsOf,ringBoxes,eachRing,cached,view,viewDamage,
+    table,runsOf,ringBoxes,eachRing,holdsAny,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;
 })();

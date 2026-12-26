@@ -53,12 +53,14 @@ globalThis.WaffleGeometryMaterial = (() => {
     if (!substrate || !R?.flexBoard) return null;
     const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
     // The layers that make the body: the dielectrics, or in a stack without any, such as one copper layer between two
-    // coverlays, the films between its copper layers, else those under its copper, else those over it.
+    // coverlays, the films between its copper layers, else those under its copper, else those over it. A stack that
+    // lies turned over (rigid-flex.js stackFacts) has the same body, so there those over it come first.
     const baseOf = r => {
       const d = r.layers.filter(l => l.type === "Dielectric"), cu = r.layers.filter(l => r.copper.includes(l.key));
       if (d.length || !cu.length) return d;
       const film = r.layers.filter(l => (l.type === "Coverlay" || l.type === "Adhesive") && l.z1 > l.z0), first = cu[0], last = cu.at(-1);
-      return [l => l.z0 >= first.z1 && l.z1 <= last.z0, l => l.z0 >= last.z1, l => l.z1 <= first.z0].map(at => film.filter(at)).find(list => list.length) || d;
+      const under = l => l.z0 >= last.z1, over = l => l.z1 <= first.z0;
+      return [l => l.z0 >= first.z1 && l.z1 <= last.z0, ...(r.turned ? [over, under] : [under, over])].map(at => film.filter(at)).find(list => list.length) || d;
     };
     for (const r of R.regions) {
       let s = stacks.get(r.stack);
