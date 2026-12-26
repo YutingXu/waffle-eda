@@ -1439,7 +1439,7 @@ globalThis.WaffleSourceCopy = (() => {
         const forceModernArcs=activeDoc.kind==="pcb"&&addedParts.size>0&&plan.replacements.has("arcs6/data")&&!base.streams.has("arcs6/data");
         const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed,forceModernArcs});
         diagnostics.push(...verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project,{removedRefs,rotatedParts,addedParts}));
-        verifyAddedTexts(activeDoc,currentDefs,addedParts,plan.appended,()=>readSource(fileName,{...activeDoc,sourceRecordVersion:1},bytes,{forceModernArcs}));
+        verifyAddedTexts(activeDoc,currentDefs,addedParts,plan.appended,()=>readSource(fileName,{...activeDoc,sourceRecordVersion:WafflePCB.recordVersion},bytes,{forceModernArcs}));
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           diagnostics.push(...plan.notes||[]);

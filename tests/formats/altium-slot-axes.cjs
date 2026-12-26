@@ -271,7 +271,7 @@ for (const [transposed, side] of [[false, "TOP"], [true, "TOP"], [true, "BOTTOM"
 // Copper off a drilled pad's hole is kept while the whole hole is inside its land, in any shape.
 {
   const read = row => { const out = WafflePCB.read("Off.PcbDoc", null, ["|RECORD=Board|VX0=0mm|VY0=0mm|VX1=20mm|VY1=0mm|VX2=20mm|VY2=20mm|VX3=0mm|VY3=20mm",
-    "|RECORD=Component|ID=0|SOURCEDESIGNATOR=J1|PATTERN=F|X=5mm|Y=5mm|LAYER=TOP|ROTATION=0", "|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=MULTILAYER|X=5mm|Y=5mm|ROTATION=0|" + row].join("\r\n"));
+    "|RECORD=Component|ID=0|SOURCEDESIGNATOR=J1|PATTERN=F|X=5mm|Y=5mm|LAYER=TOP|ROTATION=0", "|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=MULTILAYER|X=5mm|Y=5mm|ROTATION=0|" + row].join("\r\n"), {fullRecords: 1});
     const p = out.library[0].footprint.pads[0]; return [p.padStack ? Math.round((p.padStack.Top.x - p.x) * 1e3) / 1e3 : 0, out.notes.some(n => /^Drilled pads with a hole that is not inside/.test(n))]; };
   const off = mm => Array.from({length: 32}, (_, k) => "|PADXOFFSET" + k + "=" + mm + "mm").join("");
   const round = "XSIZE=4mm|YSIZE=4mm|SHAPE=ROUND|HOLESIZE=3mm", rect = "XSIZE=4mm|YSIZE=2mm|SHAPE=RECTANGLE|HOLESIZE=1mm", long = "XSIZE=4mm|YSIZE=2mm|SHAPE=ROUND|HOLESIZE=1mm";
