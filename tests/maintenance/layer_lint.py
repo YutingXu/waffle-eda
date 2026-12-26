@@ -33,7 +33,6 @@ DECORATIONS = [("packages/insights/naming.js", "nm-ghost", "ghost"), ("packages/
 # on (the expression before .setPointerCapture), with the code that ends that drag however its capture
 # ends. Any other site, in these files or elsewhere, is a handle and drags through WafflePointerDrag.follow
 # (splitters, sashes, grips, title bars, dividers): a sash added beside a listed canvas fails.
-WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
 CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
     "shell/canvas-host/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
@@ -45,7 +44,6 @@ CAPTURE_TOOLS = {
     "shell/extension-host/extensions.js": {"svg": ("a lost capture drops the zoom band", CANCEL_OR_LOST.format("svg"))},
     "packages/notebook-authoring/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
     "packages/history-diff-merge/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},
-    "packages/pcb-editing/pcb-draw-ui.js": {"H.canvas()": WINDOW_UP},
     "packages/review/review-annotate.js": {"pane.canvas": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)')},
     "packages/editor-tools/lasso.js": {"pane.canvas": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"')},
 }

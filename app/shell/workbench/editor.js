@@ -915,8 +915,14 @@
   //   again            what Escape offers next, where the tool stays;
   //   enter(p)         takes a typed point, or the pointer's by key; false when it cannot. For the module's tool, or
   //                    while it is live where the editor has no tool of that name.
-  //   press(p,e)       a press at board point p with Select and nothing in the hand, before the design's own objects get
-  //                    it: true when it is this one's. What is drawn last is asked first;
+  //   press(p,e)       a press at board point p with Select or its own tool and nothing in the hand, before the design's
+  //                    own objects get it: true when it is this one's. One with a grip there is asked first,
+  //                    then what is drawn last;
+  //   double(p,e)      a double click, whatever the tool: true when it took it;
+  //   at(p,scale,e)    what of its own lies at p, or is selected where there is no p, for the menu, touch and Zoom:
+  //                    {item, box, label, pick, remove, tool}, each as it applies. grip: a press, or the press e with its
+  //                    keys, takes hold of it at once, also under a marker or a label. "press": not by a finger while it
+  //                    is not selected. It is asked often and changes nothing;
   //   drag             true while the pointer holds it. It can only be put back, so cancel() stands for back, finish and
   //                    Delete. The shell follows the pointer of its press: move(p,e) once it has gone far enough to mean
   //                    it, on a design that takes edits, then drop(p,e), or cancel() for a pointer that was lost;
@@ -3012,7 +3018,7 @@
         const s=screen(e);
         if(!live()||!moved&&Math.hypot(s[0]-from[0],s[1]-from[1])<=3)return;
         if(!moved&&readOnly()){t.cancel();return;}
-        moved=true;pointer=view.screenToWorld(s);showCoords(pointer);t.move(pointer,e);draw();
+        moved=true;pointer=view.screenToWorld(s);keyboardPoint=false;showCoords(pointer);t.move(pointer,e);pcbEdit?.pointerMove(pointer);draw();
       },
       end(e){hold=null;if(live())e?.type==="pointerup"?t.drop(view.screenToWorld(screen(e)),e):t.cancel();}
     })};
@@ -3025,7 +3031,9 @@
     if(document.activeElement!==canvas)canvas.focus();
     const s=screen(e),p=view.screenToWorld(s);pointer=p;
     if(!globalThis.WaffleCanvasInput?.isReplay(e))canvas.setPointerCapture(e.pointerId);
-    const taker=own&&tool==="select"&&e.button===0&&!drag&&!held.live()&&!panHeld()&&liveTools.find(t=>t.press?.(p,e));
+    // Which module loaded first decides what is drawn last, so a grip is asked for before the presses.
+    const asked=own&&e.button===0&&!drag&&!held.live()&&!panHeld()?liveTools.filter(t=>t.press&&(tool==="select"||t.tool===tool)):[];
+    const taker=asked.find(t=>t.at?.(p,view.scale(),e)?.grip&&t.press(p,e))||asked.find(t=>t.press(p,e));
     if(taker){e.stopPropagation();if(taker.live()&&taker.drag)holdPress(taker,e);return;}
     if(tool==="pan"||e.button===1||e.altKey&&e.pointerType!=="touch"||panHeld()){beginPan(e,false);return;}
     // Move Selection / Drag (M S, M D): the objects follow the pointer and this click places them.
@@ -3580,6 +3588,8 @@
       if(!mine()){activatePane(pane());return;}
       if(drag?.sticky){endDrag(true);info("Move cancelled.");return;}
       if(routeSession&&e.ctrlKey&&!e.metaKey&&e.button===0)return;
+      // (A shape that this finishes may leave Select in hand: the menu is not for this click.)
+      const place=toolCommand("place-at-pointer");if(place){e.stopPropagation();place();return;}
       if(finishStage())return;
       if(tool!=="select"||drag||keyboardPoint||blockOverlay())setTool("select");
       else{
@@ -3590,7 +3600,9 @@
         info("Ready");
       }
     });
-    c.addEventListener("dblclick",e=>{if(!mine()||tool!=="select")return;const p=view.screenToWorld(screen(e));
+    c.addEventListener("dblclick",e=>{if(!mine())return;const p=view.screenToWorld(screen(e));
+      if(liveTools.some(t=>t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
+      if(tool!=="select")return;
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;
       if(pcb()){const hit=pickAt(p);if(hit){pointer=p;choose(hit.id);act("board-properties");e.preventDefault();}return;}if(globalThis.WaffleSchObjects?.dblclick(pickAt(p),p,schCtx()))e.preventDefault();});
@@ -4078,6 +4090,7 @@
       liveTools.unshift(t);takeUp(t);
       if(t.mode){toolNewest=false;focusCanvas();}
     },
+    toolAt(p,scale,e){for(const t of liveTools){const hit=t.at?.(p,scale,e);if(hit)return hit;}return null;},
     // (In a second window, what it laid shows once the promise it gives settles.)
     liveTool,settle(){submitted=null;settle();return submitted;},
     focusMoved,watchFocus,afterWait,
