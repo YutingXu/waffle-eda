@@ -75,7 +75,7 @@ globalThis.WaffleInsights = (() => {
   const t = I18N.define({
     "insights.group": "Design Insights",
     "insights.source": "Insight · {title}",
-    "insights.summary": "{count} design insights · advice only: insights never fail DRC, ERC or Release",
+    "insights.summary_one": "{count} design insight · advice only: insights never fail DRC, ERC or Release", "insights.summary": "{count} design insights · advice only: insights never fail DRC, ERC or Release",
     "insights.summary_none": "No design insights on this document",
     "insights.dismissed_summary": "{count} dismissed (Preferences › Design Insights shows them again)"
   });
@@ -1116,7 +1116,7 @@ globalThis.WaffleInsights = (() => {
   function messages(list, doc, o = {}) {
     const time = new Date(), rows = list.map(x => ({class: "Info", source: t("insights.source", {title: x.title}), text: x.message, document: doc?.name || "", documentId: doc?.id,
       objectId: x.objects[0] || null, point: x.at, time, insight: x}));
-    rows.push({class: "Info", source: t("insights.group"), text: list.length ? t("insights.summary", {count: list.length}) : t("insights.summary_none"), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
+    rows.push({class: "Info", source: t("insights.group"), text: list.length ? t(list.length === 1 ? "insights.summary_one" : "insights.summary", {count: list.length}) : t("insights.summary_none"), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
     if (o.dismissed) rows.push({class: "Info", source: t("insights.group"), text: t("insights.dismissed_summary", {count: o.dismissed}), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
     return rows;
   }

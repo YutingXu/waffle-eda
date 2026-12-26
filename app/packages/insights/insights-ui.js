@@ -48,7 +48,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.ui.refresh_title": "Run every insight check on this document again",
     "insights.ui.prefs": "Preferences…",
     "insights.ui.prefs_title": "Design insights preferences",
-    "insights.ui.restored": "{count} dismissed insights shown again.",
+    "insights.ui.restored_one": "{count} dismissed insight shown again.", "insights.ui.restored": "{count} dismissed insights shown again.",
     "insights.ui.shown": "Design insights markers shown.",
     "insights.ui.hidden": "Design insights markers hidden. Tools › List design insights still lists them.",
     "insights.ui.not_advice": "Advice only: insights never fail DRC, ERC or Release.",
@@ -725,7 +725,7 @@ globalThis.WaffleInsightsUI = (() => {
           let restored = 0;
           try { host.edit(() => { restored = E().restore(host.project()); }, t("insights.pref.restore", {count: n}), [{fields: ["insights"]}]); } catch (e) { host.info?.(e.message); return; }
           shown.clear(); host.invalidate?.(); restore.disabled = true; count.textContent = "0";
-          host.info?.(t("insights.ui.restored", {count: restored}));
+          host.info?.(t(restored === 1 ? "insights.ui.restored_one" : "insights.ui.restored", {count: restored}));
         }, "prf-button");
         restore.disabled = !n;
         control.append(restore);
