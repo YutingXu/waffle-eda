@@ -517,7 +517,7 @@ globalThis.WafflePCB = (() => {
   // streams, the same properties and holes, and the same extent and area within the resolution its arcs were divided at.
   // A board cutout has its own rule, above. Altium divides arcs at half a mil; a file may not ask for much more.
   const twinResolution=.0254;
-  function rowTwins(flat,shape){
+  function rowTwins(flat,shape,report){
     const keys=Object.keys(flat.p);
     if(flat.meta!==shape.meta||keys.length!==Object.keys(shape.p).length||!keys.every(k=>flat.p[k]===shape.p[k])||
        regionKind(flat.p,flat.layer,flat.keep)==="board cutout")return false;
@@ -528,9 +528,9 @@ globalThis.WafflePCB = (() => {
         const box=A.bounds(ring),other=A.bounds(b[i]);
         return box.every((v,j)=>Math.abs(v-other[j])<=slack)&&Math.abs(area(ring)-area(b[i]))<=2*slack*(box[2]-box[0]+box[3]-box[1]);
       });
-    }catch{return false;}
+    }catch(error){report("Region records that could not be compared: "+error.message);return false;}
   }
-  function pairedRegions(flat,extended,byRow=true){
+  function pairedRegions(flat,extended,byRow,report){
     const byKey=new Map(),used=new Set(),out=[];
     const key=(s,x,y)=>s.meta+"|"+x+"|"+y;
     for(const s of extended){const k=key(s,...s.anchor);if(!byKey.has(k))byKey.set(k,[]);byKey.get(k).push(s);}
@@ -551,7 +551,7 @@ globalThis.WafflePCB = (() => {
       const s=byOrdinal.get(pair.flat.index);
       if(!s||used.has(s))continue;
       if(cutoutTwins(pair.flat,s))pair.shape=s;
-      else if(byRow&&rowTwins(pair.flat,s)){pair.shape=s;pair.byRow=true;}
+      else if(byRow&&rowTwins(pair.flat,s,report)){pair.shape=s;pair.byRow=true;}
       if(pair.shape)used.add(s);
     }
     for(const s of extended)if(!used.has(s))out.push({shape:s});
@@ -2475,7 +2475,7 @@ globalThis.WafflePCB = (() => {
         const flats=regionRecords(raw,false,report,damaged("regions")),shapes=regionRecords(authored,true,report,damaged("shapebasedregions"));
         const byLayer=new Map(),stored=[],fillSources=[];let free=0,boards=0,cutouts=0,keepouts=0,pairs=0;
         let complete=!!(raw?.length&&!flats.damaged || authored?.length&&!shapes.damaged);
-        for(const {flat,shape,byRow} of pairedRegions(flats.rows,shapes.rows,!!fullRecords)){
+        for(const {flat,shape,byRow} of pairedRegions(flats.rows,shapes.rows,!!fullRecords,report)){
           const r=flat||shape,{p,net,owner,poly}=r;
           if(byRow)doc.sourceRecordVersion=Number(fullRecords);
           if(flat&&shape)pairs++;
@@ -2720,7 +2720,7 @@ globalThis.WafflePCB = (() => {
     const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
     const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
     if(flats.damaged||shapes.damaged)return null;
-    return pairedRegions(flats.rows,shapes.rows,!!fullRecords).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
+    return pairedRegions(flats.rows,shapes.rows,!!fullRecords,()=>{}).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
   }
   return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();
