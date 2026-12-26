@@ -220,7 +220,7 @@ async function everyKind() {
     asked.push(...["STACK", "WIDE", "SIG"].map(net => ["query-search", {query: 'net where name = "' + net + '"', documentId: board.id, limit: 9, fields: ["length"]}]));
     await W.each(w => w.open(p));
     const length = async net => { const {result} = await W.packed.ask(...asked.find(([, a]) => a.query?.includes('"' + net + '"') && a.fields?.length === 1)); return result.rows[0].fields.length?.magnitude ?? null; };
-    assert.equal(await length("STACK"), null, "a land no wider than its hole joins nothing"); assert.ok(await length("WIDE") > 0);
+    assert.equal(await length("STACK"), null, "a land no wider than its hole joins nothing beside the hole"); assert.ok(await length("WIDE") > 0);
     // A path of one point has no length, which is not a length of 0.
     const {result: short} = await W.packed.ask("query-search", {query: "track where length < 100 mm", documentId: board.id, limit: 200, fields: []}), found = JSON.stringify(short.rows), points = n => board.items.filter(i => i.kind === "track" && i.points.length === n && !i.arc);
     assert.ok(found.includes('"' + points(2)[0].id + '"') && points(1).length && points(1).every(i => !found.includes('"' + i.id + '"')));

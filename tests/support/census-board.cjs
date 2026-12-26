@@ -79,11 +79,11 @@ function census() {
   // Paths that join the pads and vias of one net, so it has a length.
   const at = id => { const {x, y} = all.find(i => i.id === id); return [x, y]; };
   all.push({id: "join-1", kind: "track", layer: "Top", width: .2, net: "SIG", points: [at("pad-1"), at("pad-2")]}, {id: "join-2", kind: "track", layer: "Bottom", width: .2, net: "SIG", points: [at("pad-2"), at("via-1")]},
-    // Stacked pads with a track of their own. STACK's land on Top is no wider than its hole, so nothing is routed there.
+    // Stacked pads, each with a track that ends .7 mm from its middle. STACK's land on Top is no wider than its hole, so the track ends beside its copper.
     ...[["STACK", LANDS.tmb, 5], ["WIDE", {...LANDS.tmb, Top: {w: 3, h: 3}}, 25]].flatMap(([net, padStack, x]) => [
       {id: net + "-pad", kind: "pad", number: "1", layer: "Multi", net, x, y: 120, w: 2, h: 2, drill: 1, shape: "round", angle: 0, stackMode: "tmb", padStack},
       {id: net + "-far", kind: "pad", number: "2", layer: "Top", net, x: x + 10, y: 120, w: 1, h: 1, shape: "round", angle: 0},
-      {id: net + "-track", kind: "track", layer: "Top", width: .2, net, points: [[x + .2, 120.2], [x + 5, 125], [x + 10, 120]]}]));
+      {id: net + "-track", kind: "track", layer: "Top", width: .2, net, points: [[x + .7, 120], [x + 5, 125], [x + 10, 120]]}]));
   board.outline = [[0, 0], [95, 0], [95, 130], [0, 130]]; board.items = all;
   board.rooms = [{id: "room-a", name: "A", points: [[0, 0], [30, 0], [30, 20], [0, 20]], layer: "Top"}];
   board.componentClasses = {Supplies: ["R1", "R2"]};
