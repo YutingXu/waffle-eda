@@ -130,12 +130,15 @@ globalThis.WaffleODBData = (() => {
     if (!components.length) return;
     const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters;
     for (const {variant,token} of assemblyModel.rows) {
-      const bom=B.collect(assemblyModel.project,{source:"pcb",board:board.id,variant:variant.id});
+      // A panel step holds the parts of the boards it draws itself, the flipped ones.
       const included=new Map();
-      for (const entry of bom.parts) for (const instance of entry.instances||[entry]) included.set(instance.id,entry);
+      for (const id of new Set(components.map(c=>c.board))) {
+        const bom=B.collect(assemblyModel.project,{source:"pcb",board:id,variant:variant.id});
+        for (const entry of bom.parts) for (const instance of entry.instances||[entry]) included.set(id+"\0"+instance.id,entry);
+      }
       const grouped=new Map(), refs=[], numbers=new Set();
       for (const c of components) {
-        const entry=included.get(c.item.id);
+        const entry=included.get(c.board+"\0"+c.item.id);
         if (!entry) continue;
         const {mpn,manufacturer,comment,params}=entry;
         const cpn=params.CPN||params["CUSTOMER PART NUMBER"]||mpn||comment||c.partNumber;
@@ -241,7 +244,7 @@ globalThis.WaffleODBData = (() => {
       const members=assemblyModel.rows.filter(({fits})=>fits[G.WaffleVariants.keyOf(item)]?.fitted).map(row=>row.token).join(":");
       if (assemblyModel.rows.length&&!variantLists.has(members)) variantLists.set(members,variantLists.size);
       const attributes=[...(dnp?["0"]:[]),...(variantLists.has(members)?["1="+variantLists.get(members)]:[])];
-      const component={item, pkg, ref, partNumber,dnp,
+      const component={item, board:model.panel?.instances[part.instance-1].board.id??model.doc.id, pkg, ref, partNumber,dnp,
         row:["CMP "+[pkg.number,pos(xy.raw([item.x,item.y])),rotation,orientation,ref,partNumber].join(" ")+
           (attributes.length?" ;"+attributes.join(","):""),
           "PRP VALUE '"+prop(item.value)+"'"]};

@@ -524,6 +524,8 @@ globalThis.WafflePanel = (() => {
     if (f.layer) g.layer = layer(f.layer);
     return g;
   }
+  // How the outputs tell the parts of a panel's boards apart: R1 of board 2 is R1_2.
+  const refSuffix = index => "_" + index;
   const VCUT = Object.freeze({key: "vcut", ext: "GM2", title: "Mechanical 2 (V-Cut)", group: "Mechanical", fileFunction: "Vcut", polarity: "Positive"});
   // What a mirrored copy of a board made with these copper layers (rigid-flex.js builtStack) lacks in a panel, or "".
   const mirrorProblem = (board, stack, {layer}) => stack.some(l => !stack.includes(layer(l))) ? board.name + " has copper on one side only, so a mirrored copy has it on a layer the panel does not have." : "";
@@ -632,11 +634,20 @@ globalThis.WafflePanel = (() => {
     const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: flexNotes(project, G, modelOf, drawing), coverOpenings: {}} : null;
     // A side has a solder mask film when any board has a solder mask there.
     if (flex) for (const side of ["Top", "Bottom"]) if (G.instances.every(i => modelOf(i.board).flex?.coverOpenings[inSide(i, side)])) flex.coverOpenings[side] = [];
-    const drills = [], parts = [], dnp = new Set();
+    // A panel repeats the nets and designators of its boards, which are apart on it: each instance has its own
+    // (B2_GND, R1_2). boardNets: the name of each on its board, by which the board's rules know it.
+    const drills = [], parts = [], dnp = new Set(), boardNets = new Map();
+    const ownNames = inst => {
+      const nets = new Map();
+      return {ref: ref => ref + refSuffix(inst.index), net(net) {
+        if (net && !nets.has(net)) { nets.set(net, "B" + inst.index + "_" + net); boardNets.set(nets.get(net), net); }
+        return nets.get(net) ?? net;
+      }};
+    };
     let pourRegions = 0;
     for (const inst of G.instances) {
       if (options.odbRepeat && !inst.mirror) continue;
-      const m = modelOf(inst.board);
+      const m = modelOf(inst.board), own = ownNames(inst), named = f => ({...(f.net && {net: own.net(f.net)}), ...(f.ref && {ref: own.ref(f.ref)})});
       for (const [msg, n] of m.notes) if (!notes.has(msg)) notes.set(msg, n);
       for (const [key, list] of m.layers) {
         const target = layers.get(inst.transform.layer(key));
@@ -644,7 +655,7 @@ globalThis.WafflePanel = (() => {
         for (const f of list) {
           if (f.text) continue; // labels and notes are written for the panel below
           const placed = xf(f, inst.transform);
-          placed.instance = inst.index;
+          Object.assign(placed, named(f), {instance: inst.index});
           if (inst.mirror && Array.isArray(f.span)) {
             placed.span = [m.stack.length - 1 - f.span[1], m.stack.length - 1 - f.span[0]];
           }
@@ -652,15 +663,17 @@ globalThis.WafflePanel = (() => {
         }
       }
       if (flex) for (const [side, open] of Object.entries(flex.coverOpenings)) for (const f of m.flex.coverOpenings[inSide(inst, side)]) open.push({...xf(f, inst.transform), instance: inst.index});
-      for (const h of m.drills) drills.push({...h, at: inst.T(h.at), instance: inst.index,
+      for (const h of m.drills) drills.push({...h, ...named(h), at: inst.T(h.at), instance: inst.index,
         ...(inst.mirror && {span: [m.stack.length - 1 - h.span[1], m.stack.length - 1 - h.span[0]],
           ...(Array.isArray(h.viaSpan) ? {viaSpan: [m.stack.length - 1 - h.viaSpan[1], m.stack.length - 1 - h.viaSpan[0]]} : {}),
           ...(h.backdrill && {backdrill: h.backdrill === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
-        ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {}),
-        ...(h.ref ? {ref: h.ref + "_" + inst.index} : {})});
+        ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {})});
       for (const p of m.parts) {
         const at = inst.T([p.item.x, p.item.y]);
-        const item = {...p.item, x: at[0], y: at[1], angle: inst.transform.angle(p.item.angle), ref: (p.item.ref || "?") + "_" + inst.index};
+        const item = {...p.item, x: at[0], y: at[1], angle: inst.transform.angle(p.item.angle), ref: own.ref(p.item.ref || "?")};
+        // Its pins' nets, with those only the footprint names.
+        const pins = Object.entries({...Object.fromEntries((p.fp?.pads || []).filter(q => q.net).map(q => [String(q.number ?? ""), q.net])), ...p.item.pinNets});
+        if (pins.length) item.pinNets = Object.fromEntries(pins.map(([pin, net]) => [pin, own.net(net)]));
         let fp = p.fp;
         if (inst.mirror) {
           item.layer = inst.transform.layer(p.item.layer || "Top");
@@ -711,7 +724,7 @@ globalThis.WafflePanel = (() => {
       }
       layers.set("vcut", list);
       extraLayers.push(vcut);
-      note("V-score lines are on " + vcut.title.replace(" (V-Cut)", "") + " (" + vcut.ext + ", X2 file function Vcut). Tell the fab they are V-cut lines when you order.");
+      note("V-score lines are on " + layer + " (" + vcut.ext + " in Gerber, document_vcut in ODB++, V_CUT in IPC-2581). Tell the fab they are V-cut lines when you order.");
     }
     for (const w of G.warnings) note("Panel: " + w);
     for (const w of warnings) note("Panel: " + w.message);
@@ -724,7 +737,7 @@ globalThis.WafflePanel = (() => {
     const copper = joinedCopper(G.instances.map(i => modelOf(i.board).copper), pourRegions);
     return Fo.prepareDrills({doc: pdoc, defs: base.defs, project, stack: base.stack, stackStored: base.stackStored,
       physicalStack:base.physicalStack, getDrillPairs:base.getDrillPairs, expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
-      outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex, extraLayers, panel: G,
+      outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex, extraLayers, panel: G, boardNets,
       ...(options.odbRepeat && {odbBoards:new Map(G.instances.map(i => [i.board.id, modelOf(i.board)]))})});
   }
   const baseName = s => (F()?.baseName ? F().baseName(s) : String(s || "Panel").replace(/[\\/:*?"<>|]/g, "-"));
@@ -1035,8 +1048,12 @@ globalThis.WafflePanel = (() => {
       instances?.set(inst.instancePath[0], inst);
       for (const source of inst.board.items) {
         const item=occurrenceItem(source,inst,defs,projectedDefs);
-        // STEP needs unique occurrence IDs and the original key for variant lookups.
-        if (!options.canvas && item.kind === "part" && !source.link) item[A().partParameters.occurrenceSource] = source.id;
+        // STEP needs unique occurrence IDs and the original key for variant lookups. Its parts have the names of the
+        // other outputs (R1_2); the designator stays, as the rules name it.
+        if (!options.canvas && item.kind === "part") {
+          item.refSuffix = refSuffix(inst.index);
+          if (!source.link) item[A().partParameters.occurrenceSource] = source.id;
+        }
         records?.set(item.id,{item,owner:{kind:"item",documentId:inst.board.id,instancePath:inst.instancePath,id:source.id}});
         items.push(item);
       }
@@ -1057,7 +1074,8 @@ globalThis.WafflePanel = (() => {
     if (shape) flat.boardShape = shape;
     const {stackup, note} = options.canvas ? {stackup: first?.stackup} : placedStack(G, outer, defs);
     if (stackup) flat.stackup = stackup;
-    if (note) flat.stackNote = note;
+    const notes = [note, !options.canvas && G.vlines.length && "The model shows the panel before it is scored: it has no V-score grooves."].filter(Boolean);
+    if (notes.length) flat.stackNote = notes.join(" ");
     const rules = first && globalThis.WaffleRules?.stored?.(first, project);
     if (rules) flat.rules = rules;  // the flattened panel is a board outside the project: it carries its rules
     if (pours.length) {
@@ -1567,6 +1585,6 @@ globalThis.WafflePanel = (() => {
   }
   if (hasDOM()) install();
 
-  return Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, requireCells, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
+  return Object.freeze({requireCells, VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
     check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
 })();

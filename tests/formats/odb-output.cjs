@@ -430,6 +430,13 @@ function panelCheck() {
   });
   const shapes = nonPlatedLayers.flatMap(layer => R.panelLayer(product,layer.name).shapes), expected = holeShapes(nonPlated);
   bitmapDiff({shapes,bbox:bboxOf(shapes)},{shapes:expected,bbox:bboxOf(expected)},"Panel non-plated tooling and slots");
+  // Flipped boards are drawn in the panel step itself, where each keeps nets of its own.
+  Object.assign(panel.panel,{cols:3,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  const flipped = R.read(G.WaffleODB.build(project,board.id,options).bytes), nets = step => flipped.entries.get("steps/"+step+"/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).map(row => row.split(" ")[1]).filter(name => name !== "$NONE$");
+  const own = R.read(G.WaffleODB.build(project,board.id,{...options,panelId:undefined}).bytes).entries.get("steps/pcb/netlists/cadnet/netlist").match(/^\$\d+ \S+/gm).length - 1;
+  assert.ok(own > 1); assert.equal(nets("panel").length, 2*own, "two flipped boards, two sets of nets");
+  assert.ok(nets("panel").every(name => /^B[12]_/.test(name)));
+  assert.deepEqual([...flipped.entries].filter(([name]) => /^steps\/panel\/boms\/.+\/bom$/.test(name)).map(([,text]) => (text.match(/^REF R1_[12]$/gm) || []).length).sort(),[0,2],"each variant lists the parts of both");
   console.log("Panel STEP-REPEAT, mixed rotation, rails/cutouts, unplated tooling and four artwork films verified");
 }
 

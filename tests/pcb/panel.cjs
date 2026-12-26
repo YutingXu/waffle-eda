@@ -569,6 +569,32 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   assert.equal(arcs(gm1),2,"the arc of each board is an arc of the panel");
   const traced=P.layout(p,d).profile;assert.equal(contours(gm1),traced.outer.length+traced.holes.length+4,"each void and each island is a contour of its own");
   assert.deepEqual(gerberCheck(gm1).issues,[]);
+  assert.ok(WaffleIPC2581.build(p,b.id,{date}).warnings.some(w=>/no islands/.test(w)));
+}
+// ---- the names and layers of a panel in the other formats ----
+{
+  const X=WaffleIPC2581,{p,b,d}=withPanel({rows:1,cols:2,separation:"vscore"});rectangular(b);
+  // A part really called R1_1 must not take the pads of R1 on the first board.
+  const r1=b.items.find(i=>i.ref==="R1");b.items.push({...JSON.parse(JSON.stringify(r1)),id:"twin",ref:"R1_1",y:r1.y+4});
+  const single=X.build(p,b.id,{date}),model=P.analyse(p,d,{date}),r=X.build(p,d.id,{date,model}),c=X.check(r.content);
+  assert.deepEqual(c.errors,[]);
+  const named=(xml,el)=>new Set([...xml.matchAll(new RegExp("<"+el+" name=\"([^\"]*)\"","g"))].map(m=>m[1]));
+  const own=named(single.content,"LogicalNet"),nets=named(r.content,"LogicalNet");
+  assert.ok(own.size>2);assert.deepEqual([...nets].sort(),[1,2].flatMap(k=>[...own].map(n=>"B"+k+"_"+n)).sort(),"the nets of the boards are apart");
+  assert.deepEqual([...named(r.content,"PhyNet")].filter(n=>!/^B[12]_/.test(n)),[]);
+  const pins=t=>[...t.matchAll(/<Pad>.*?<\/Pad>/g)].map(m=>/<PinRef[^>]*componentRef="([^"]*)"/.exec(m[0])?.[1]).filter(Boolean);
+  assert.ok(pins(single.content).length>0);assert.equal(pins(r.content).length,2*pins(single.content).length,"each pad names its pin");
+  const count=ref=>pins(r.content).filter(x=>x===ref).length;
+  assert.equal(count("R1_1"),count("R1_2"));assert.equal(count("R1_1_1"),count("R1_1"));
+  // V-score lines are a layer of the file, and every format's note names its own.
+  assert.match(r.content,/<Layer name="V_CUT"[^>]*layerFunction="V_CUT"/);assert.match(r.content,/<LayerFeature layerRef="V_CUT">/);
+  assert.ok(r.warnings.some(w=>/V_CUT in IPC-2581/.test(w)));
+  assert.match(P.step(p,d).notes.join(),/before it is scored/);
+  // STEP names the parts as the pick and place file does; the designator the rules use stays.
+  const step=text(P.step(p,d).data);
+  for(const ref of ["U1_1","U1_2"])assert.equal(step.split("PRODUCT('"+ref+"'").length,2,ref);
+  assert.ok(!step.includes("PRODUCT('U1'"));
+  assert.ok(P.flatten(p,d).doc.items.some(i=>i.ref==="U1"));
 }
 // ---- the panel inspector reuses one check until the panel, the project or the fab profiles change ----
 {
