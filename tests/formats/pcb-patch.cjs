@@ -216,7 +216,7 @@ function check(streams,real=false){
         main.writeInt32LE(100000,13);main.writeInt32LE(50000,17);
         main.writeInt32LE(60000,21);main.writeInt32LE(60000,25);main.writeInt32LE(70000,29);main.writeInt32LE(70000,33);main.writeInt32LE(80000,37);main.writeInt32LE(80000,41);
         main.writeInt32LE(30000,45);main[49]=1;main[50]=1;main[51]=2;main.writeDoubleLE(15,52);main[62]=1;
-        main.writeUInt32LE(0x01000001,114);
+        main.writeUInt32LE(0x01000001,114);main[1]|=0xa0;  // tented and a test point on top
         const det=Buffer.alloc(596,0);
         det[262]=2;det.writeInt32LE(20000,263);det.writeDoubleLE(30,267);
         det[532]=3;det[564]=4;
@@ -238,7 +238,7 @@ function check(streams,real=false){
       const flatC=Buffer.alloc(4+16*4);flatC.writeUInt32LE(4,0);pts.forEach(([x,y],i)=>{flatC.writeDoubleLE(x,4+16*i);flatC.writeDoubleLE(y,4+16*i+8);});
       const shapeC=Buffer.alloc(4+37*5);shapeC.writeUInt32LE(4,0);for(let i=0;i<=4;i++){const [x,y]=pts[i%4];shapeC.writeInt32LE(x,4+37*i+1);shapeC.writeInt32LE(y,4+37*i+5);}
       const mkReg=c=>{const h=Buffer.alloc(22,0);h[0]=1;h[1]=12;h.writeUInt16LE(0xffff,3);h.writeUInt16LE(0xffff,5);h.writeUInt16LE(0,7);h.writeUInt32LE(rProps.length,18);return frame(11,Buffer.concat([h,Buffer.from(rProps,'latin1'),c]));};
-      const bProps='|V7_LAYER=MECHANICAL1|BODYPROJECTION=0|MODEL.2D.X=10mil|MODEL.2D.Y=20mil|MODEL.2D.ROTATION=30.000|MODEL.3D.ROTX=10|MODEL.3D.ROTY=20|MODEL.3D.ROTZ=30|MODELID={11111111-1111-1111-1111-111111111111}|\0';
+      const bProps='|V7_LAYER=MECHANICAL1|BODYPROJECTION=0|MODEL.2D.X=10mil|MODEL.2D.Y=20mil|MODEL.MODELTYPE=1|MODEL.2D.ROTATION=0.000|MODEL.3D.ROTX=10|MODEL.3D.ROTY=20|MODEL.3D.ROTZ=30.000|MODELID={11111111-1111-1111-1111-111111111111}|\0';
       const bh=Buffer.alloc(22,0);bh[0]=57;bh[1]=12;bh.writeUInt16LE(0xffff,3);bh.writeUInt16LE(0xffff,5);bh.writeUInt16LE(0,7);bh.writeUInt32LE(bProps.length,18);
       const bodyRec=frame(12,Buffer.concat([bh,Buffer.from(bProps,'latin1'),flatC]));
       const flipStreams=new Map(streams);
@@ -257,7 +257,10 @@ function check(streams,real=false){
       assert.ok(Buffer.from(flippedMap.get('regions6/data')).toString('latin1').includes('BOTTOMSOLDER'));
       assert.ok(Buffer.from(flippedMap.get('componentbodies6/data')).toString('latin1').includes('BODYPROJECTION=1'));
       assert.ok(Buffer.from(flippedMap.get('componentbodies6/data')).toString('latin1').includes('MECHANICAL1'));
+      // The turn over takes the part's 90 degrees along: the model's own ROTZ holds it, as Altium writes it.
+      assert.match(Buffer.from(flippedMap.get('componentbodies6/data')).toString('latin1'),/MODEL\.2D\.ROTATION=0\.000\|.*MODEL\.3D\.ROTZ=210\.000/);
       const padOut=Buffer.from(flippedMap.get('pads6/data')),padGeom=26;
+      assert.deepEqual([padOut[padGeom+1],padOut[padGeom+2]],[12|0x40,1],'tenting and the test point change sides');
       assert.equal(padOut.readInt32LE(padGeom+21),80000);assert.equal(padOut.readInt32LE(padGeom+37),60000);
       assert.equal(padOut[padGeom+49],2);assert.equal(padOut[padGeom+51],1);
       const flip2=WafflePCBPatch.plan(flippedMap,[{before:p1,after:{...clone(p1),layer:'Top',angle:-(p1.angle||0)}}],{beforeDoc:f1.documents[0],afterDoc:f1.documents[0]});

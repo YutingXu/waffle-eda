@@ -332,13 +332,7 @@ globalThis.WaffleSyncStatus = (() => {
       if (labelDoc) { labels.length = 0; labelDoc = null; }
       return null;
     });
-    if (typeof window !== "undefined") {
-      window.addEventListener("pointerdown", onDown, true);
-      window.addEventListener("pointermove", onMove, true);
-      window.addEventListener("pointerup", onUp, true);
-      window.addEventListener("pointercancel", e => { if (drag?.pointerId === e.pointerId) held.cancel(); }, true);
-      host.addLiveTool?.(held);
-    }
+    if (typeof window !== "undefined") host.addLiveTool?.(held);
     schedule(1500);
   }
 
@@ -428,37 +422,21 @@ globalThis.WaffleSyncStatus = (() => {
     }
     ctx.restore();
   }
-  const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }}; // editor.js liveTools
-  function screenPoint(e) {
-    const c = H.canvas?.(); if (!c) return null;
-    const b = c.getBoundingClientRect(); if (e.clientX < b.left || e.clientY < b.top || e.clientX > b.right || e.clientY > b.bottom) return null;
-    return {s: [e.clientX - b.left, e.clientY - b.top], c};
-  }
-  function onDown(e) {
-    if (e.button !== 0 || !labels.length || H.doc() !== labelDoc || document.querySelector("dialog[open]")) return;
-    const p = screenPoint(e); if (!p) return;
-    const hit = labels.find(l => p.s[0] >= l.rect[0] && p.s[0] <= l.rect[0] + l.rect[2] && p.s[1] >= l.rect[1] && p.s[1] <= l.rect[1] + l.rect[3]);
-    if (!hit) return;
-    e.preventDefault(); e.stopPropagation();
-    const w = H.view().screenToWorld(p.s);
-    drag = {doc: labelDoc, pointerId: e.pointerId, group: hit.name, ids: hit.ids, start: w, delta: [0, 0], moved: false};
-    H.select(hit.ids, hit.ids[0]);
-    H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");
-  }
-  function onMove(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    if (H.doc() !== drag.doc) { drag = null; return; }
-    const p = screenPoint(e) || {s: (() => { const c = H.canvas(), b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; })()};
-    const w = H.view().screenToWorld(p.s), g = 0.5;
-    drag.delta = [Math.round((w[0] - drag.start[0]) / g) * g, Math.round((w[1] - drag.start[1]) / g) * g];
-    drag.moved = drag.moved || Math.hypot(drag.delta[0], drag.delta[1]) > 0.2;
-    e.stopPropagation(); H.redraw();
-  }
-  function onUp(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    if (H.doc() !== drag.doc) { drag = null; return; }
-    const d = drag; drag = null; e.stopPropagation();
-    if (!d.moved) { H.redraw(); return; }
+  const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }, // editor.js liveTools
+    press(p) {
+      const [x, y] = H.view().worldToScreen(p), hit = H.doc() === labelDoc && labels.find(({rect: [l, t, w, h]}) => x >= l && x <= l + w && y >= t && y <= t + h);
+      if (!hit) return false;
+      drag = {group: hit.name, ids: hit.ids, start: p, delta: [0, 0]};
+      H.select(hit.ids, hit.ids[0]);
+      H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");
+      return true;
+    },
+    move(p) {
+      const g = 0.5;
+      drag.delta = [Math.round((p[0] - drag.start[0]) / g) * g, Math.round((p[1] - drag.start[1]) / g) * g];
+    },
+    drop() { const d = drag; drag = null; if (d.delta.some(Boolean)) place(d); else H.redraw(); }};
+  function place(d) {
     const doc = H.doc(), set = new Set(d.ids), all = doc.items.filter(i => set.has(i.id)), free = all.filter(i => !A().locks.is(i)), n = free.length, locked = all.length - n;
     let touched;
     H.edit(() => { touched = WaffleBoardEdit.place(doc, H.project(), free.map(i => ({id: i.id, to: {x: i.x + d.delta[0], y: i.y + d.delta[1]}})), H.defs()); }, undefined, () => [touched]);

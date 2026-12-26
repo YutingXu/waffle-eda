@@ -1565,6 +1565,10 @@ globalThis.WafflePCB = (() => {
       obj={kind:"pad",x,y,shape,...land,...hole,number:p.NAME||p.DESIGNATOR||"",angle:-Number(p.ROTATION||0),layer:l};
       if(obj.shape==="roundrect" && p.CRPERCENTAGE!=null && Number.isFinite(+p.CRPERCENTAGE) && +p.CRPERCENTAGE>=0 && +p.CRPERCENTAGE<=100)
         obj.roundrectRadiusRatio=+p.CRPERCENTAGE/200;
+      for(const [k,row] of Object.entries(obj.padStack||{})){
+        const percent=p[(k==="Top"?"TOPLAYER":k==="Bottom"?"BOTTOMLAYER":"MIDLAYER"+(k==="Mid"?1:k.slice(6)))+"CRPCT"];
+        if(row.shape==="roundrect"&&percent!=null&&+percent>=0&&+percent<=100)row.roundrectRadiusRatio=+percent/200;
+      }
       if(land.holeOnly && p.PLATED!=null)obj.plated=yes(p.PLATED);
       offsetAt=k=>[boardLength(p["PADXOFFSET"+k],report)||0,-boardLength(p["PADYOFFSET"+k],report)||0];
     } else if(type==="via"){
@@ -1715,9 +1719,9 @@ globalThis.WafflePCB = (() => {
   // a component with Footprint rows is counted in the notes.
   // The values go on the placement's own footprint definition, as a schematic symbol keeps its
   // parameters on its definition, so the ECO does not see them as per-placement edits.
+  const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
   function componentParameters(rows,placed,report) {
     let target=null,left=0;
-    const field=(r,key)=>r["UNICODE__"+key]!=null&&/^\d+(,\d+)*$/.test(r["UNICODE__"+key])?String.fromCharCode(...r["UNICODE__"+key].split(",").map(Number)):r[key];
     for(const r of rows){
       if(r.PRIMITIVEID!=null){
         const m=/^Component#(\d+)$/i.exec(r.ID||"");
@@ -1971,6 +1975,7 @@ globalThis.WafflePCB = (() => {
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
       evidence?.("Coverlay outline",src,"dropped",null,"Waffle draws the coverlay from the layer stack and the board regions.");
     };
+    const sharedNet=()=>report("Nets with the name of another net of the board, numbered to keep them apart");
     // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
     const unionOf=n=>"union:"+(ids?ids.link("union:"+n):"altium-"+n);
     const evidence=fidelity && ((kind,ref,status,target,reason)=>{
@@ -2047,6 +2052,12 @@ globalThis.WafflePCB = (() => {
     }
     function component(p,i,sourceRecord,ref=sourceRecord){
       let heightError=false;
+      const exact=fullRecords?["PATTERN","SOURCEDESIGNATOR","SOURCECOMMENT"].map(k=>[k,field(p,k)?.trim()]).filter(([k,v])=>v!==p[k]):[];
+      if(fullRecords){
+        const plain=exact.find(([k])=>k==="PATTERN")?.[1]??p.PATTERN??"",full=R.fullName(plain,field(p,"FOOTPRINTDESCRIPTION"));
+        if(full!==plain)exact.push(["PATTERN",full]);
+      }
+      if(exact.length){p={...p,...Object.fromEntries(exact)};if(streams&&!isLib)doc.sourceRecordVersion=1;}
       const part=newPart(p,i);part.def.sourceName=name;
       if(p.HEIGHT!=null&&p.HEIGHT!==""){
         try{
@@ -2166,6 +2177,7 @@ globalThis.WafflePCB = (() => {
           classLines.push(...pinPairLines(boardFields));}
       }
       let compIndex=0,netIndex=0;
+      const netName=netNamer(sharedNet);
       for(const p of data){
         const t=p.RECORD?.toLowerCase();
         if(t==="component")component(p,compIndex++,null,at(p));
@@ -2177,7 +2189,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,p.NAME||"Net "+netIndex);netIndex++;}
+        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName(p.NAME||"Net "+netIndex));netIndex++;}
       }
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2198,7 +2210,14 @@ globalThis.WafflePCB = (() => {
       }
       const customPads=new Map();
       for(const p of data){
-        const t=p.RECORD?.toLowerCase();if(!t||["board","component","net","library","rule","dxprule","class","differentialpair","polygon","componentbody"].includes(t))continue;
+        const t=p.RECORD?.toLowerCase(),part=t==="paramitem"&&!isLib&&parts.get(+/^Component#(\d+)$/i.exec(p.PRIMITIVEINDEX||"")?.[1]);
+        if(part&&p.NAME){
+          // A parameter of a component, kept where the binary board's are (componentParameters).
+          (part.def.parameters??={})[p.NAME]=p.VALUE??"";
+          evidence?.("Component parameter",at(p),"kept");
+          continue;
+        }
+        if(!t||["board","component","net","library","rule","dxprule","class","differentialpair","polygon","componentbody"].includes(t))continue;
         const owned=p.POLYGON!=null&&+p.POLYGON!==noOwner&&+p.POLYGON!==-1;
         const zone=owned?asciiZones.get(+p.POLYGON):null;
         if(["pad","arc","track","fill","text","via","dimension"].includes(t)){
@@ -2324,7 +2343,7 @@ globalThis.WafflePCB = (() => {
           if(!wideStrings.size)wideStrings=null;
         }
         const owner = parameters.ID == null ? parts.size : Number(parameters.ID);
-        const part=component({...parameters,PATTERN:parameters.PATTERN||fpName},parts.size,null,root+"/parameters");
+        const part=component({...parameters,PATTERN:R.fullName(parameters.PATTERN||fpName,field(parameters,"DESCRIPTION"))},parts.size,null,root+"/parameters");
         for(let index=0;c.i<bytes.length;index++){
           if(bodyGeometry && bytes[c.i]===12){
             const start=c.i++; block(bytes,c);
@@ -2351,7 +2370,11 @@ globalThis.WafflePCB = (() => {
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
-      netNames(streams).forEach((net,i)=>{nets.set(i,net);evidence?.("Net",dataPath("nets")+"#"+i,"kept");});
+      const plainNets=fullRecords&&netNames(streams,false);
+      netNames(streams,fullRecords,sharedNet).forEach((net,i)=>{
+        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=1;
+        evidence?.("Net",dataPath("nets")+"#"+i,"kept");
+      });
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){
         try{drillMap=drillManager(get("drillmanager"));}catch{ /* Unknown framing keeps the native drill drawing. */ }
       }
@@ -2710,8 +2733,21 @@ globalThis.WafflePCB = (() => {
     doc.notes=notes.slice();
     return {documents:isLib?[]:[doc],library,notes,...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
   }
-  function netNames(streams){
-    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>p.NAME||"Net "+i);
+  // Two net records are two nets, also where their stored names read the same: the second is "NAME (2)".
+  function netNamer(shared){
+    const taken=new Set(),numbers=new Map();
+    return name=>{
+      let own=name,n=numbers.get(name)||1;
+      while(taken.has(own))own=name+" ("+(++n)+")";
+      numbers.set(name,n);taken.add(own);
+      if(own!==name)shared?.();
+      return own;
+    };
+  }
+  // The net of each net record. exact: as an import with fullRecords names them.
+  function netNames(streams,exact=true,shared=undefined){
+    const apart=netNamer(shared);
+    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>exact?apart(field(p,"NAME")||"Net "+i):p.NAME||"Net "+i);
   }
   // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
   // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged. fullRecords: as the

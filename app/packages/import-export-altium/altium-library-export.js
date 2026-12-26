@@ -166,7 +166,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return stripInstanceNoise(s);
   }
-  function canonicalBody(b, bodyModels) {
+  function canonicalBody(b, bodyModels, digest) {
     if (!b || typeof b !== "object") return stripInstanceNoise(b);
     const copy = {...b};
     delete copy.ownerSide;
@@ -183,7 +183,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const rawAsset = bodyModels.get(copy.modelId);
         const actual = rawAsset?.assetId ? bodyModels.get(rawAsset.assetId) : rawAsset;
         const payload = actual?.zlib || actual?.stepText;
-        if (typeof payload === "string") copy._payloadDigest = uniqueId(payload) + ":" + payload.length;
+        if (typeof payload === "string") copy._payloadDigest = digest(payload);
       }
     }
     return stripInstanceNoise(copy);
@@ -223,12 +223,29 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
+  // The name every Altium file gives a footprint of `def`, {name, fullName}: the one it has in the PcbLib, by which Altium
+  // and KiCad find it, and its own. `patterns` is the map of deduplicateFootprints.
+  const namedBy = patterns => (def, fp) => {
+    const own = String(fp?.name || def?.name || ""), plain = AR.plainName(own);
+    const name = patterns?.get(fp) || patterns?.get((def?.mirrorOf || def?.id) + "\u0000" + plain.toLowerCase()) || patterns?.get("\u0000" + clean(own).trim()) || plain;
+    return name ? {name, fullName: plain ? AR.numberedName(own, name) : name} : null;
+  };
+  // namedBy for the board and the sheets of a project, made at its first use. A note names each footprint that changes its name.
+  function footprintNames(project, report) {
+    let named;
+    return (def, fp) => {
+      named ||= namedBy(deduplicateFootprints(extractDefs(project, "footprint"), project).defToPattern);
+      const out = named(def, fp), own = clean(fp?.name || def?.name || "").trim();
+      if (out && own && out.name !== own) report?.("Footprint \"" + own + "\" is named \"" + out.name + "\", its name in the Altium library of this project.");
+      return out;
+    };
+  }
   function deduplicateFootprints(defs, project, report) {
     const boardExtras = collectBoardFootprintExtras(project);
     const byBase = new Map(); // baseLower -> [{pattern, sig}]
     const usedPatterns = new Set();
     const entries = [];
-    const defToPattern = new Map();
+    const defToPattern = new Map(); // by definition id, footprint, id and plain name, and the footprint's own name
     const allFor = def => {
       const list = [];
       const seen = new Set();
@@ -243,50 +260,57 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       if (Array.isArray(def.footprints)) for (const alt of def.footprints) pushFp(alt, !def.footprint && !list.length);
       return list;
     };
-    for (const [idx, def] of defs.entries()) {
-      const extra = boardExtras.get(def.id);
-      const mapKey = def.id || def;
-      for (const [fi, {fp, primary}] of allFor(def).entries()) {
-        const useExtra = primary ? extra : null;
-        const bodies = fp.bodies3d?.length ? fp.bodies3d : useExtra?.bodies3d || [];
-        const bodyModels = bodies.length ? new Map([...(useExtra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
-        const m3 = (primary ? def.model3d : null) || fp.model3d || useExtra?.model3d || null;
-        const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(useExtra?.height) || 0;
-        const base = clean(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim() || "Footprint_" + (idx + 1);
-        const baseKey = base.toLowerCase();
-        const m3Digest = m3 ? (
-          m3.sha256 || m3.model?.sha256 ||
-          (typeof m3.stepText === "string" ? uniqueId(m3.stepText) + ":" + m3.stepText.length : "") ||
-          (typeof m3.zlib === "string" ? uniqueId(m3.zlib) + ":" + m3.zlib.length : "") ||
-          (typeof m3.model?.zlib === "string" ? uniqueId(m3.model.zlib) + ":" + m3.model.zlib.length : "")
-        ) : "";
-        const sig = JSON.stringify([
-          canonSet(fp.pads),
-          canonSet(fp.shapes, canonicalShape),
-          canonSet(bodies, b => canonicalBody(b, bodyModels)),
-          m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
-          round4(height)
-        ]);
-        const group = byBase.get(baseKey);
-        const hit = group?.find(x => x.sig === sig);
-        const altKey = (typeof mapKey === "string" ? mapKey : "") + "\u0000" + baseKey;
-        if (hit) {
-          if (primary) defToPattern.set(mapKey, hit.pattern);
-          defToPattern.set(fp, hit.pattern);
-          if (typeof mapKey === "string") defToPattern.set(altKey, hit.pattern);
-          continue;
-        }
-        let pattern = base, n = 1;
-        while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
-        if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
-        usedPatterns.add(pattern.toLowerCase());
-        const rec = {def, fp, pattern, sig, extra: useExtra, primary};
-        entries.push(rec);
+    const rows = defs.flatMap((def, idx) => allFor(def).map(({fp, primary}, fi) => {
+      const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
+      const base = AR.plainName(name) || "Footprint_" + (idx + 1);
+      return {def, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
+    }));
+    const sharing = new Map();
+    for (const {baseKey} of rows) sharing.set(baseKey, (sharing.get(baseKey) || 0) + 1);
+    const digests = new Map(), digest = payload => {
+      if (!digests.has(payload)) digests.set(payload, uniqueId(payload) + ":" + payload.length);
+      return digests.get(payload);
+    };
+    // What tells two footprints of one name apart.
+    const signature = ({def, fp, primary, extra}) => {
+      const bodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
+      const ownModels = new Map((fp.bodyModels || []).map(a => [a.id, a])), bodyModels = {get: id => ownModels.get(id) || extra?.bodyModels?.get(id)};
+      const m3 = (primary ? def.model3d : null) || fp.model3d || extra?.model3d || null;
+      const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
+      const m3Digest = m3 ? (
+        m3.sha256 || m3.model?.sha256 ||
+        (typeof m3.stepText === "string" ? digest(m3.stepText) : "") ||
+        (typeof m3.zlib === "string" ? digest(m3.zlib) : "") ||
+        (typeof m3.model?.zlib === "string" ? digest(m3.model.zlib) : "")
+      ) : "";
+      return JSON.stringify([
+        canonSet(fp.pads),
+        canonSet(fp.shapes, canonicalShape),
+        canonSet(bodies, b => canonicalBody(b, bodyModels, digest)),
+        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
+        round4(height)
+      ]);
+    };
+    for (const row of rows) {
+      const {def, fp, primary, name, base, baseKey, extra} = row, mapKey = def.id || def;
+      const sig = sharing.get(baseKey) > 1 ? signature(row) : "";
+      const group = byBase.get(baseKey), hit = group?.find(x => x.sig === sig);
+      const own = clean(name).trim(), known = pattern => {
         if (primary) defToPattern.set(mapKey, pattern);
         defToPattern.set(fp, pattern);
-        if (typeof mapKey === "string") defToPattern.set(altKey, pattern);
-        if (group) group.push(rec); else byBase.set(baseKey, [rec]);
-      }
+        if (typeof mapKey === "string") defToPattern.set(mapKey + "\u0000" + baseKey, pattern);
+        if (!defToPattern.has("\u0000" + own)) defToPattern.set("\u0000" + own, pattern);
+      };
+      if (hit) { known(hit.pattern); continue; }
+      let pattern = base, n = 1;
+      while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
+      if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+      if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in at most 255 Windows-1252 characters. Its description starts with its own name.");
+      usedPatterns.add(pattern.toLowerCase());
+      const rec = {def, fp, pattern, fullName: base === AR.plainName(name) ? AR.numberedName(name, pattern) : pattern, sig, extra, primary};
+      entries.push(rec);
+      known(pattern);
+      if (group) group.push(rec); else byBase.set(baseKey, [rec]);
     }
     return {entries, defToPattern};
   }
@@ -302,12 +326,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const counts = {components: 0, pins: 0, shapes: 0, parameters: 0};
     const libName = options.name || project?.name || "Library";
 
-    // Resolve disambiguated footprint pattern names if a companion PcbLib map is provided or derivable.
-    let patternMap = options.patternMap || null;
-    if (!patternMap) {
-      const fpDefs = extractDefs(project || input, "footprint");
-      if (fpDefs.length) patternMap = deduplicateFootprints(fpDefs, project).defToPattern;
-    }
+    // The footprint names of the PcbLib written with this library, or of the one that would be.
+    const named = namedBy(options.patternMap || deduplicateFootprints(extractDefs(project || input, "footprint"), project, report).defToPattern);
 
     const usedNames = new Set();
     const namedDefs = defs.map((def, idx) => {
@@ -513,14 +533,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries),
       // under the footprint names the PcbLib written with this library uses.
-      const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
-      const origFpBase = String(def.footprint?.name || def.name || "").trim();
-      const renamedFootprintName = mappedFp && String(def.footprintName || "").trim().toLowerCase() === origFpBase.toLowerCase();
+      const link = (fp, pinMap) => fp ? {...named(def, fp), pinMap} : null;
       AR.modelRecords((owner, fields) => pushText([fields[0], ["OWNERINDEX", owner], ["OWNERPARTID", -1], ...fields.slice(1)]), 0, def, [
-        {name: mappedFp || def.footprint?.name, pinMap: def.footprint?.pinMap || def.pinMap},
-        ...(renamedFootprintName ? [] : [{name: def.footprintName, pinMap: def.pinMap}]),
-        ...(def.footprints || []).map(alt => alt?.name ? {name: patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + String(alt.name).trim().toLowerCase()) : null) || alt.name, pinMap: alt.pinMap} : null),
-        ...(def.footprintModels || [])]);
+        link(def.footprint, def.footprint?.pinMap || def.pinMap),
+        link(def.footprintName && {name: def.footprintName}, def.pinMap),
+        ...(def.footprints || []).map(alt => alt?.name ? link(alt, alt.pinMap) : null),
+        ...(def.footprintModels || []).map(m => m?.name ? {...m, ...link(m, m.pinMap)} : m)]);
 
       totalWeight += frames.length;
       streams.push([key + "/Data", concatBytes(frames)]);
@@ -557,6 +575,10 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     else if (o.stackMode === "tmb" && ["Top", "Mid", "Bottom"].every(k => stack?.[k])) rows = {top: stack.Top, mid: stack.Mid, bottom: stack.Bottom, tmb: true};
     else if (o.stackMode === "full" && stack?.Top && stack?.Bottom) rows = {top: stack.Top, mid: Object.entries(stack).find(([k]) => /^Inner /.test(k))?.[1] || stack.Top, bottom: stack.Bottom, tmb: true};
     else rows = {top: {w: o.holeOnly ? 0 : o.w, h: o.holeOnly ? 0 : o.h, shape: String(o.shape || "round").toLowerCase()}};
+    if (anchor == null) {
+      if (Object.values(rows).some(r => r.shape && !AR.PAD_SHAPE_TO_BYTE[String(r.shape).toLowerCase()])) report?.("Custom-shaped pads export as rectangles of their extent; redraw them in Altium.");
+      if (Object.values(rows).some(r => AR.isRoundRectShape(r.shape) && !AR.wholeCornerPercent(o, r))) report?.(AR.CORNER_NOTE);
+    }
     if (anchor == null && o.stackMode === "full") report?.("Full per-layer pad stacks export as Top/Middle/Bottom stacks in binary .PcbLib.");
     return AR.padRecord(o, rows, layerByte);
   }
@@ -633,8 +655,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       } catch (e) { report("Embedded STEP model omitted: " + e.message); return null; }
     }
 
+    // A drilled custom pad has its copper on every signal layer of the project's boards.
+    const S = globalThis.WaffleStackup, boards = S ? (project?.documents || []).filter(d => d.kind === "pcb") : [], library = new Map(boards.length ? project.library.map(d => [d.id, d]) : []);
+    const mids = Math.min(30, Math.max(0, ...boards.map(d => S.copperOf(S.get(d, library)).filter(l => l.type === "Signal" && /^Inner /.test(l.key)).length)));
+    const drilledLayers = ["Top", ...Array.from({length: mids}, (_, k) => "Inner " + (k + 1)), "Bottom"];
     const fpStreams = [], tocLines = [];
-    entries.forEach(({def, fp, pattern, extra, primary}, idx) => {
+    entries.forEach(({def, fp, pattern, fullName, extra, primary}, idx) => {
       const key = keys[idx], primitives = [], wideStrings = [];
       const addWide = s => {
         const wIdx = wideStrings.length;
@@ -645,7 +671,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       let customPadSeq = 0;
 
       // Footprint graphics
-      for (const s of fp.shapes || []) {
+      for (const s of (fp.shapes || []).flatMap(s => [s, ...AR.edgeStrokes(s)])) {
         const isKeepoutLayer = /^keep-?out/i.test(s.layer || "");
         const keep = s.keepout === true || isKeepoutLayer;
         const raw = s.layer || (s.style === "package" ? "Mechanical 13" : "Silk");
@@ -662,21 +688,20 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         }
         if (s.kind === "circle") {
           if (s.fill && s.r > 0) {
-            const ring = [];
+            const ring = [], r = s.r + (s.width > 0 ? s.width / 2 : 0);
             for (let k = 0; k < 32; k++) {
               const a = (k / 32) * Math.PI * 2;
-              ring.push([s.x + s.r * Math.cos(a), s.y + s.r * Math.sin(a)]);
+              ring.push([s.x + r * Math.cos(a), s.y + r * Math.sin(a)]);
             }
             const rec = regionRecord(11, layerByte, [ring], [
               ["V7_LAYER", layerName], ["KIND", 0], ["SUBPOLYINDEX", -1],
               ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
-              ...(Number.isFinite(s.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(s.maskExpansion)]] : []),
-              ...(Number.isFinite(s.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(s.pasteExpansion)]] : [])
+              ...AR.expansionFields(s)
             ], report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
           } else {
-            primitives.push(AR.arcRecord([s.x, s.y], s.r, 0, 360, layerByte, s.width || .12, keepOpts));
+            primitives.push(AR.arcRecord([s.x, s.y], s.r, 0, 360, layerByte, s.width ?? .12, keepOpts));
             counts.arcs++;
           }
           continue;
@@ -686,7 +711,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const start = mod(arc.ccw ? arc.start : arc.end, 360);
           const full = Math.abs(Atr.arcSweep(arc)) === 360;
           const end = full ? start + 360 : mod(arc.ccw ? arc.end : arc.start, 360);
-          primitives.push(AR.arcRecord(arc.c, arc.r, start, end, layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.arcRecord(arc.c, arc.r, start, end, layerByte, s.width ?? .1, keepOpts));
           counts.arcs++;
           continue;
         }
@@ -718,8 +743,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               ["V7_LAYER", layerName], ["KIND", s.cutout ? 1 : 0], ["SUBPOLYINDEX", -1],
               ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
-              ...(Number.isFinite(s.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(s.maskExpansion)]] : []),
-              ...(Number.isFinite(s.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(s.pasteExpansion)]] : [])
+              ...AR.expansionFields(s)
             ];
             const rec = regionRecord(11, layerByte, rings, propsFields, report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
@@ -730,7 +754,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         // A two-point stroke on one spot is a dot (a zero-length track, as Altium draws one).
         for (let k = 1; k < closed.length; k++) {
           if (closed.length > 2 && Atr.same(closed[k - 1], closed[k])) continue;
-          primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width > 0 ? s.width : .1, keepOpts));
+          primitives.push(AR.trackRecord(closed[k - 1], closed[k], layerByte, s.width ?? .1, keepOpts));
           counts.tracks++;
         }
       }
@@ -742,15 +766,15 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const padRef = (def.id || pattern) + "/Pad[" + padIdx + "] " + (p.number || p.id || "");
         if (p.kind === "via") {
           if (!(p.diameter > 0 && p.drill > 0)) { counts.skippedVias++; onFeature?.("Via", "dropped", padRef, "Footprint via has invalid diameter or drill."); continue; }
-          const simplified = (p.stackMode && p.stackMode !== "simple") || p.backdrill || (p.shape && p.shape !== "round");
+          const simplified = p.backdrill || [p, ...Object.values(p.padStack || {})].some(row => row?.shape && row.shape !== "round");
           if (simplified) {
             counts.simplifiedVias++;
-            report("Footprint via stack, shape or backdrill settings were simplified in the binary .PcbLib record.");
+            report("Footprint via shape or backdrill settings were simplified in the binary .PcbLib record.");
           }
           primitives.push(AR.viaRecord(p, [p.x, p.y]));
           counts.vias++;
           fpPadIdx++;
-          onFeature?.("Via", simplified ? "approximated" : "kept", padRef, simplified ? "Footprint via stack, shape or backdrill simplified in binary .PcbLib." : undefined);
+          onFeature?.("Via", simplified ? "approximated" : "kept", padRef, simplified ? "Footprint via shape or backdrill simplified in binary .PcbLib." : undefined);
           continue;
         }
         const drill = p.drill || 0;
@@ -777,15 +801,15 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           const tag = "fpcp" + (++customPadSeq);
           const padFrame = {x: p.x, y: p.y, angle: p.angle || 0};
           const ring = customPoly.map(q => Atr.world(q, padFrame));
-          const targetLayers = drill > 0 ? ["Top", "Bottom"] : [p.layer || "Top"];
+          if (drill > 0 && !boards.length) report("Drilled custom pads have their shape on the top and bottom layers only: no board says how many inner layers there are.");
+          const targetLayers = drill > 0 ? drilledLayers : [p.layer || "Top"];
           for (const tl of targetLayers) {
             const lb = pcbLayerByte(tl), ln = pcbLayerName(tl);
             const rec = regionRecord(11, lb, [ring], [
               ["V7_LAYER", ln], ["KIND", 0], ["SUBPOLYINDEX", -1], ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ["WAFFLE.CUSTOMPAD", tag], ["WAFFLE.CUSTOMPADINDEX", localPadIdx],
               ["WAFFLE.CUSTOMPADW", mil(pw)], ["WAFFLE.CUSTOMPADH", mil(ph)],
-              ...(Number.isFinite(p.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(p.maskExpansion)]] : []),
-              ...(Number.isFinite(p.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(p.pasteExpansion)]] : [])
+              ...AR.expansionFields(p)
             ], report);
             if (rec) { primitives.push(rec); counts.regions++; }
           }
@@ -815,8 +839,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           ["MODELID", embedded?.id || b.modelId || guid(pattern + "/body/" + counts.bodies3d)],
           ["MODEL.MODELTYPE", modelType],
           ["MODEL.2D.X", mil((b.at?.[0]) || 0)], ["MODEL.2D.Y", mil(-(b.at?.[1] || 0))],
-          ["MODEL.2D.ROTATION", n4(b.angle || 0)],
-          ["MODEL.3D.ROTX", n4(b.rotation?.[0] || 0)], ["MODEL.3D.ROTY", n4(b.rotation?.[1] || 0)], ["MODEL.3D.ROTZ", n4(b.rotation?.[2] || 0)],
+          ["MODEL.2D.ROTATION", 0],
+          ["MODEL.3D.ROTX", n4(b.rotation?.[0] || 0)], ["MODEL.3D.ROTY", n4(b.rotation?.[1] || 0)], ["MODEL.3D.ROTZ", n4(AR.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0))],
           ["MODEL.3D.DZ", mil(b.dz || 0)]
         ];
         if (b.type === "extruded") fields.push(["MODEL.EXTRUDED.MINZ", mil(b.minZ || 0)], ["MODEL.EXTRUDED.MAXZ", mil(b.maxZ || 0)]);
@@ -899,16 +923,17 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       }
 
       const heightVal = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
-      const paramStr = record([
+      const said = clean(fp.description || def.description || ""), description = fullName === pattern ? said : AR.nameFirst(fullName, said);
+      const paramStr = AR.pcbRecord([
         ["PATTERN", pattern],
         ...(heightVal > 0 ? [["HEIGHT", mil(heightVal)]] : []),
-        ["DESCRIPTION", clean(fp.description || def.description || "")]
+        ["DESCRIPTION", description]
       ], report);
       fpStreams.push([key + "/Header", u32Bytes(primitives.length)]);
       fpStreams.push([key + "/Parameters", textBlock(paramStr)]);
       fpStreams.push([key + "/WideStrings", wideStrings.length ? textBlock(record(wideStrings, report)) : textBlock("|")]);
       fpStreams.push([key + "/Data", concatBytes([shortStringBlock(pattern), ...primitives])]);
-      tocLines.push("Name=" + clean(pattern) + "|Pad Count=" + fpEmittedPads + "|Height=" + n4(heightVal / MIL) + "|Description=" + clean(fp.description || def.description || ""));
+      tocLines.push("Name=" + clean(pattern) + "|Pad Count=" + fpEmittedPads + "|Height=" + n4(heightVal / MIL) + "|Description=" + description);
       counts.footprints++;
     });
 
@@ -950,5 +975,5 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     };
   }
 
-  return Object.freeze({exportSchLib, exportPcbLib, zlibCompress});
+  return Object.freeze({exportSchLib, exportPcbLib, footprintNames, zlibCompress});
 })();

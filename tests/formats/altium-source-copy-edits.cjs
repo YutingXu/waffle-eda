@@ -7,12 +7,14 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
-  "sch-import", "pcb-pours", "pcb-import", "pcb-edit",
-  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit"
+  "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "board-edit",
+  "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text"
 ]) require(appFile(mod));
 
 const clone = structuredClone;
 const close = (a, b, tol = 2e-5) => Math.abs(a - b) <= tol;
+// Altium keeps a body's turn on the board in its model's ROTZ, so only the two together are its pose on the part.
+const bodyPose = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle, b.rotation[2]);
 const closeAng = (a, b, tol = 1e-4) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= tol;
 
 function readPcb(name, bytes) {
@@ -32,6 +34,14 @@ function streamCount(bytes, section) {
   assert.ok(hdr && hdr.length === 4, "missing header for " + section);
   return new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength).getUint32(0, true);
 }
+
+// The older shape bytes of a pad (top, middle, bottom), in which Altium writes a rounded rectangle as round.
+const olderShapes = (bytes, n) => {
+  const data = WaffleIO.streams(bytes).get("pads6/data"), view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const at = [];
+  for (let pos = 0; pos < data.length;) { pos++; for (let b = 0; b < 6; b++) { if (b === 4) at.push(pos + 4); pos += 4 + view.getUint32(pos, true); } }
+  return [...data.subarray(at.at(n) + 49, at.at(n) + 52)];
+};
 
 const pidpPcbPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
 const pidpSchPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
@@ -74,11 +84,25 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     for (let k = 0; k < u1.bodies3d.length; k++) {
       assert.ok(close(rU1.bodies3d[k].at[0], u1.bodies3d[k].at[0], 1e-5));
       assert.ok(close(rU1.bodies3d[k].at[1], u1.bodies3d[k].at[1], 1e-5));
-      assert.ok(closeAng(rU1.bodies3d[k].angle, u1.bodies3d[k].angle, 2e-3));
+      assert.ok(closeAng(bodyPose(rU1.bodies3d[k]), bodyPose(u1.bodies3d[k]), 2e-3));
     }
     // Follow-up no-op save on rotated board produces byte-identical output.
     const noop = WaffleSourceCopy.prepare(re.documents[0], re.library, out.bytes, {project: re});
     assert.deepEqual(Buffer.from(noop.bytes), Buffer.from(out.bytes));
+  }
+  // A board an earlier Waffle wrote has a part's turn in MODEL.2D.ROTATION. It opens as before, an unedited copy is
+  // byte-identical, and the next turn leaves the whole of it in the model's own ROTZ.
+  {
+    const text = Buffer.from(pidpPcbBytes).toString("latin1"), earlier = Buffer.from(text.replaceAll("MODEL.2D.ROTATION=0.000", "MODEL.2D.ROTATION=33.30"), "latin1");
+    const prj = readPcb("Earlier.PcbDoc", earlier), doc = prj.documents[0], u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+    const plain = base.documents[0].items.find(i => i.ref === "U1");
+    assert.ok(closeAng(bodyPose(u1.bodies3d[0]), bodyPose(plain.bodies3d[0]) + 33.3));
+    assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(doc, prj.library, earlier, {project: prj}).bytes), earlier);
+    u1.angle = (u1.angle || 0) - 20;
+    const out = WaffleSourceCopy.prepare(doc, prj.library, earlier, {project: prj}), rU1 = readPcb(out.name, out.bytes).documents[0].items.find(i => i.sourceRecord === u1.sourceRecord);
+    assert.ok(closeAng(bodyPose(rU1.bodies3d[0]), bodyPose(u1.bodies3d[0]), 2e-3));
+    const rows = Buffer.from(WaffleIO.streams(out.bytes).get("componentbodies6/data")).toString("latin1").match(/MODEL\.2D\.ROTATION=[^|]*/g);
+    assert.equal(rows.filter(r => r.endsWith("=0.00")).length, 1, "only the turned part's body changed");
   }
   console.log("PASS PCB arbitrary-angle rotations (30°, 45°, 135°, 217.5°) on PiDP11IOExpander.PcbDoc");
 }
@@ -161,6 +185,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.equal(rp0.number, "P101");
   assert.equal(rp0.layer, "Bottom");
   assert.equal(rp0.shape, "roundrect");
+  assert.deepEqual(olderShapes(out.bytes, 0), [1, 1, 1]);
+  assert.deepEqual(olderShapes(out.bytes, 1), [1, 1, 1], "a rounded bottom land of a pad stack");
   assert.ok(close(rp0.roundrectRadiusRatio, 0.3, 0.005));
   assert.ok(close(rp0.x, 6.25) && close(rp0.y, -7.5) && close(rp0.w, 1.6) && close(rp0.h, 1.1));
   assert.ok(closeAng(rp0.angle, 37.5));
@@ -271,7 +297,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
         {kind: "path", points: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]], closed: true, fill: false, width: 0.15, layer: "Silk", style: "silk"},
         {kind: "circle", x: -2.5, y: -1.0, r: 0.25, width: 0.12, layer: "Silk", style: "silk"},
         {kind: "path", points: [[0, -0.5], [0.8, -0.5], [0.8, 0.5], [0, 0.5]], closed: true, fill: true, fillRect: true, width: 0.05, layer: "Top", style: "body"},
-        {kind: "path", points: [[-1.0, 0.8], [0, 1.3], [1.0, 0.8]], closed: true, fill: true, width: 0, layer: "Silk", style: "silk"},
+        {kind: "path", points: [[-1.0, 0.8], [0, 1.3], [1.0, 0.8]], closed: true, fill: true, width: 0, layer: "Silk", style: "silk", maskExpansion: 0.07},
         {kind: "text", x: 0, y: 2.2, text: "PIN1", size: 0.8, width: 0.12, angle: 0, layer: "Silk", style: "silk"}
       ]
     }
@@ -309,6 +335,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const rDef = re.library.find(d => d.id === rJ99.def);
   assert.equal(rDef.footprint.pads.length, 2);
   assert.equal(rDef.footprint.pads[0].shape, "roundrect");
+  assert.deepEqual(olderShapes(out.bytes, -2), [1, 1, 1]);
+  assert.match(Buffer.from(WaffleIO.streams(out.bytes).get("regions6/data")).toString("latin1"), /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=2\.7559mil/);
   assert.ok(close(rDef.footprint.pads[1].slotLength, 1.4));
   assert.equal(rJ99.bodies3d.length, 1);
   assert.ok(close(rJ99.bodies3d[0].maxZ, 2.5));
@@ -899,7 +927,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
         pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Bottom"}],
         shapes: [],
         bodies3d: [{
-          type: "extruded", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+          type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
           rings: asymRings, identifier: "ASYM_LIB_BODY", modelId: R.guid("w5-bot-asym"),
           at: [1.2, -0.5], angle: 25, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1.8, color: 0x224466, opacity: 1
         }]
@@ -918,7 +946,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.equal(rb.side, "Bottom");
     assert.equal(rb.ownerSide, "Bottom");
     assert.ok(close(rb.at[0], -1.2, 1e-4) && close(rb.at[1], -0.5, 1e-4), "X-reflected at (not Y-reflected)");
-    assert.ok(closeAng(rb.angle, 155, 0.01), "angle reflected to 180 - 25 = 155°");
+    assert.ok(closeAng(-bodyPose(rb), 155, 0.01), "angle reflected to 180 - 25 = 155°, seen from above");
     assert.ok(close(rb.rings[0][1][0], -2.0, 1e-4) && close(rb.rings[0][1][1], -0.5, 1e-4), "rings X-reflected");
     console.log("PASS Finding 5: Bottom-side added part with library fp.bodies3d reflects X cleanly");
   }
@@ -1263,6 +1291,166 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
     assert.ok(close(rFp.pads[1].drill, 0.8, 1e-3), "TH custom pad preserves drill");
     console.log("PASS B7b: W3 custom polygon pads (SMD + TH, rotated) round-trip cleanly through binary PcbDoc addFootprints");
   }
+}
+
+// ============================================================================
+// Added footprints keep their copper and lettering, and what an edit does not touch does not refuse it
+// ============================================================================
+{
+  const R = WaffleAltiumRecords, pidp = WaffleSourceFile.open(pidpPcbBytes), stream = name => Buffer.from(WaffleIO.streams(pidpPcbBytes).get(name));
+  const altered = rows => pidp.write(new Map(Object.entries(rows)));
+  const framed = text => R.binaryFrame(Buffer.from(text, "latin1"), 0);
+  // Top, a plane, Mid 1 and Bottom.
+  const fourLayers = data => framed(data.subarray(4).toString("latin1").replace(/\|LAYER1NEXT=\d+/, "|LAYER1NEXT=39").replace(/\|LAYER39NEXT=\d+/, "|LAYER39NEXT=2").replace(/\|LAYER2NEXT=\d+/, "|LAYER2NEXT=32"));
+  const place = (bytes, footprint, part = {}) => {
+    const prj = readPcb("Added.PcbDoc", bytes), doc = prj.documents[0], id = Waffle.id();
+    prj.library.push({id, name: footprint.name, category: "PCB footprints", prefix: "U", value: "", footprint});
+    doc.items.push({id: Waffle.id(), kind: "part", def: id, ref: "U901", value: "", x: 40, y: -30, angle: 0, layer: "Top", ...part});
+    const out = WaffleSourceCopy.prepare(doc, prj.library, bytes, {project: prj}), re = readPcb(out.name, out.bytes);
+    return {out, fp: re.library.find(d => d.id === re.documents[0].items.find(i => i.ref === "U901").def).footprint};
+  };
+  const pad = {kind: "pad", number: "1", x: 0, y: 0, w: 2, h: 1, shape: "rect", angle: 0, layer: "Top"}, r3 = v => +v.toFixed(3);
+  const {out, fp} = place(pidpPcbBytes, {name: "KEPT", pads: [
+    {kind: "via", x: 4, y: 0, diameter: .6, drill: .3, layer: "Multi", fromLayer: "Top", toLayer: "Bottom"},
+    {...pad, shape: "roundrect", roundrectRadiusRatio: .123}, {...pad, number: "2", y: 3, drill: .5, layer: "Multi", pasteExpansion: -.1}
+  ], shapes: [
+    {kind: "path", layer: "Silk", width: 0, points: [[0, 0], [2, 0]]},
+    {kind: "path", layer: "Silk", width: .3, points: [[1, 1], [1, 1]]},
+    {kind: "path", layer: "MECHANICAL20", width: .1, points: [[0, 0], [2, 0]]},
+    {kind: "path", layer: "Top", width: .4, fill: true, closed: true, strokeOutline: true, points: [[10, 0], [14, 0], [12, 3]]},
+    {kind: "circle", layer: "Silk", x: 20, y: 0, r: 1, width: .2, fill: true},
+    {kind: "text", layer: "Bottom silk", text: "AB", x: 0, y: 0, size: 1, width: .1},
+    {kind: "text", layer: "Silk", text: "ABCD", x: 5, y: 5, size: 1, width: .1, align: "right"}
+  ]});
+  assert.deepEqual(fp.pads.map(p => [p.kind, p.number]), [["pad", "1"], ["pad", "2"], ["via", ""]]);
+  assert.equal(fp.pads[0].roundrectRadiusRatio, .125);
+  assert.ok(out.diagnostics.includes("Rounded pad corners are written as a whole percent, as Altium keeps them."));
+  const lines = fp.shapes.filter(s => s.kind === "path" && !s.fill);
+  assert.deepEqual(lines.map(s => [s.layer, r3(s.width)]).sort(), [["MECHANICAL20", .1], ["Silk", 0], ["Silk", .3], ["Top", .4], ["Top", .4], ["Top", .4]]);
+  const fills = fp.shapes.filter(s => s.fill).map(s => Waffle.bounds(s.points).map(r3));
+  assert.deepEqual(fills.sort((a, b) => a[0] - b[0]), [[10, 0, 14, 3], [18.9, -1.1, 21.1, 1.1]]);
+  assert.deepEqual(fp.shapes.filter(s => s.kind === "text").map(s => [s.text, r3(s.x), s.justify, !!s.mirrored]), [["AB", 0, undefined, true], ["ABCD", 5, "bottom-right", false]]);
+  assert.throws(() => place(pidpPcbBytes, {name: "V", pads: [{kind: "via", x: 0, y: 0, diameter: .6, drill: .3, stackMode: "tmb", padStack: {}}], shapes: []}), /Make it a plain via/);
+
+  // A drilled custom pad has its copper on every signal layer, by the source's own layer names.
+  const custom = place(altered({"board6/data": fourLayers(stream("board6/data"))}), {name: "THC", shapes: [], pads: [{...pad, shape: "custom", poly: [[-1, -1], [1, -1], [0, 1]], w: 2, h: 2, drill: .5, layer: "Multi"}]});
+  const regions = Buffer.from(WaffleIO.streams(custom.out.bytes).get("regions6/data")).toString("latin1");
+  assert.deepEqual([...regions.matchAll(/V7_LAYER=(\w+)[^\0]*?WAFFLE\.CUSTOMPAD=/g)].map(m => m[1]), ["TOP", "MID1", "BOTTOM"]);
+  assert.equal(custom.fp.pads[0].poly.length, 3);
+
+  // The links from vias to their templates follow the vias.
+  const vias = streamCount(pidpPcbBytes, "vias6"), link = i => framed("|PRIMITIVEINDEX=" + i + "|PRIMITIVEOBJECTID=Via|TEMPLATELINK.TEMPLATEID={" + i + "}\0");
+  const linked = altered({"padvialibrarylinks/data": R.concatBytes(Array.from({length: vias}, (_, i) => link(i))), "padvialibrarylinks/header": R.u32Bytes(vias)});
+  const edit = (bytes, change) => {
+    const prj = readPcb("Edited.PcbDoc", bytes), doc = prj.documents[0];
+    change(doc, prj);
+    const copy = WaffleSourceCopy.prepare(doc, prj.library, bytes, {project: prj});
+    return {copy, streams: WaffleIO.streams(copy.bytes), doc: readPcb(copy.name, copy.bytes).documents[0]};
+  };
+  const cut = edit(linked, doc => doc.items.splice(doc.items.findIndex(i => i.sourceRecord === "vias6/data#3"), 1));
+  assert.equal(streamCount(cut.copy.bytes, "padvialibrarylinks"), vias - 1);
+  const rows = [...Buffer.from(cut.streams.get("padvialibrarylinks/data")).toString("latin1").matchAll(/PRIMITIVEINDEX=(\d+)[^\0]*TEMPLATEID=\{(\d+)\}/g)].map(m => [+m[1], +m[2]]);
+  assert.deepEqual(rows, Array.from({length: vias - 1}, (_, i) => [i, i < 3 ? i : i + 1]));
+
+  // Newer files repeat a 3D body's outline as edges after its points. Moving the part moves both.
+  const twice = data => {
+    const out = [];
+    for (let at = 0; at < data.length;) {
+      const size = data.readUInt32LE(at + 1), body = data.subarray(at + 5, at + 5 + size), points = 22 + body.readUInt32LE(18), n = body.readUInt32LE(points);
+      const edges = Buffer.alloc(4 + 37 * (n + 1));
+      edges.writeUInt32LE(n);
+      for (let k = 0; k <= n; k++) for (const axis of [0, 1]) edges.writeInt32LE(Math.round(body.readDoubleLE(points + 4 + 16 * (k % n) + 8 * axis)), 5 + 37 * k + 4 * axis);
+      out.push(R.typedRecord(12, R.concatBytes([body, edges])));
+      at += 5 + size;
+    }
+    return R.concatBytes(out);
+  };
+  const moved = edit(altered({"componentbodies6/data": twice(stream("componentbodies6/data"))}), doc => { doc.items.find(i => i.ref === "U1").x += 2.54; });
+  const edgeOff = data => { let worst = 0; for (let at = 0; at < data.length;) { const size = data.readUInt32LE(at + 1), b = data.subarray(at + 5, at + 5 + size), p = 22 + b.readUInt32LE(18), n = b.readUInt32LE(p), e = p + 4 + 16 * n + 4;
+    for (let k = 0; k < n; k++) worst = Math.max(worst, Math.abs(b.readDoubleLE(p + 4 + 16 * k) - b.readInt32LE(e + 37 * k + 1))); at += 5 + size; } return worst; };
+  assert.ok(edgeOff(Buffer.from(moved.streams.get("componentbodies6/data"))) <= 1);
+
+  // A dimension on a track refuses the removal of a track, which would move its index, and no other edit.
+  const dimension = "|DIMENSIONKIND=1|REFERENCES_COUNT=1|REFERENCE0OBJECTID=4|REFERENCE0PRIM=2|\0";
+  const measured = altered({"dimensions6/data": R.concatBytes([Buffer.from([1, 0]), framed(dimension)]), "dimensions6/header": R.u32Bytes(1)});
+  const more = edit(measured, doc => { const {sourceRecord, ...via} = doc.items.find(i => i.kind === "via"); doc.items.push({...via, id: Waffle.id(), x: via.x + 1}); });
+  assert.equal(streamCount(more.copy.bytes, "vias6"), vias + 1);
+  assert.equal(streamCount(edit(measured, doc => doc.items.splice(doc.items.findIndex(i => i.kind === "via"), 1)).copy.bytes, "vias6"), vias - 1);
+  assert.throws(() => edit(measured, doc => doc.items.splice(doc.items.findIndex(i => i.kind === "track"), 1)), /Undo the removal, or remove the object in Altium/);
+
+  // A part with a cutout in its footprint turns over: the reader gives the mirrored outline the other way round.
+  const hole = place(pidpPcbBytes, {name: "CUT", pads: [pad], shapes: [{kind: "path", layer: "Top", cutout: true, closed: true, width: 0, points: [[5, 0], [7, 0], [7, 1]]}]});
+  const over = edit(hole.out.bytes, (doc, prj) => WaffleBoardEdit.flip(doc, prj, [doc.items.find(i => i.ref === "U901").id], {}));
+  assert.equal(over.doc.items.find(i => i.ref === "U901").layer, "Bottom");
+  console.log("PASS added footprints keep copper and lettering; via links and 3D body outlines follow an edit");
+
+  // Text beyond ASCII. Altium ends such a component's record with the character codes of each of those fields and
+  // UNICODE=EXISTS, beside a plain field with question marks.
+  const codes = text => Array.from({length: text.length}, (_, k) => text.charCodeAt(k)).join(",");
+  const components = bytes => { const data = Buffer.from(WaffleIO.streams(bytes).get("components6/data")), rows = [];
+    for (let at = 0; at < data.length;) { const size = data.readUInt32LE(at); rows.push(data.subarray(at + 4, at + 4 + size).toString("latin1").replace(/\0$/, "")); at += 4 + size; } return rows; };
+  const twins = "|UNICODE__FOOTPRINTDESCRIPTION=" + codes("贴片 ±5%") + "|UNICODE__PATTERN=" + codes("基板_Ω") + "|UNICODE=EXISTS";
+  const parts = components(pidpPcbBytes), u1 = parts.findIndex(r => /\|SOURCEDESIGNATOR=U1(?:\||$)/.test(r)), plain = parts[u1].match(/\|PATTERN=([^|]*)/)[1];
+  parts[u1] = parts[u1].replace("|PATTERN=" + plain, "|PATTERN=??_?") + twins;
+  const wide = altered({"components6/data": R.concatBytes(parts.map(r => framed(r + "\0")))});
+  const nameOf = (project, ref) => project.library.find(d => d.id === project.documents[0].items.find(i => i.ref === ref).def).footprint.name;
+  const streams = bytes => new Map([...WaffleIO.streams(bytes)]);
+  // A project imported before these fields were read has the plain name and no stamp, and stays as it is.
+  const earlier = bytes => { const read = WafflePCB.read("Edited.PcbDoc", streams(bytes), null, {fullRecords: false}), project = Waffle.project("Edited", read.library); project.documents = read.documents; project.documents[0].sourceSha256 = WaffleSourceFile.sha256(bytes); return project; };
+  for (const [open, name, stamp] of [[bytes => readPcb("Edited.PcbDoc", bytes), "基板_Ω", 1], [earlier, "??_?", undefined]]) {
+    const project = open(wide), board = project.documents[0];
+    assert.deepEqual([nameOf(project, "U1"), board.sourceRecordVersion], [name, stamp]);
+    assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(board, project.library, wide, {project}).bytes), Buffer.from(wide), "an unedited copy is the source");
+    board.items.find(i => i.ref === "U1").x += 2.54;
+    const copy = WaffleSourceCopy.prepare(board, project.library, wide, {project});
+    assert.ok(components(copy.bytes)[u1].endsWith(twins), "an edited part keeps its exact texts");
+    assert.equal(nameOf(readPcb(copy.name, copy.bytes), "U1"), "基板_Ω");
+  }
+  assert.equal(readPcb("Plain.PcbDoc", pidpPcbBytes).documents[0].sourceRecordVersion, undefined, "a board without such text has no stamp");
+
+  // An added part is written the same way. Its name survives this import, an edited copy of that and the next import.
+  const added = place(pidpPcbBytes, {name: "电容_Ω", pads: [pad], shapes: [{kind: "text", layer: "Silk", text: "Ω测", x: 0, y: 2, size: 1, width: .1}]}, {value: "贴片"});
+  const last = components(added.out.bytes).at(-1);
+  assert.match(last, /\|PATTERN=U\+7535U\+5BB9_U\+03A9\|FOOTPRINTDESCRIPTION=\?\?_\?\|.*\|SOURCECOMMENT=\?\?\|/);
+  assert.ok(last.endsWith("|UNICODE__FOOTPRINTDESCRIPTION=" + codes("电容_Ω") + "|UNICODE__SOURCECOMMENT=" + codes("贴片") + "|UNICODE=EXISTS"), last);
+  assert.equal(added.fp.name, "电容_Ω");
+  const again = edit(added.out.bytes, doc => { doc.items.find(i => i.ref === "U901").x += 1; });
+  assert.equal(nameOf(readPcb(again.copy.name, again.copy.bytes), "U901"), "电容_Ω");
+  assert.ok(components(again.copy.bytes).at(-1).endsWith("|UNICODE=EXISTS"));
+  console.log("PASS component texts beyond ASCII survive import, an edited copy and import again");
+
+  // What a part was given and the copy does not hold is refused, also by an import that reads no exact texts itself.
+  for (const value of ["測\0試", "a\0b"]) assert.throws(() => place(pidpPcbBytes, {name: "F", pads: [pad], shapes: []}, {value}), /did not reproduce/);
+  assert.throws(() => place(pidpPcbBytes, {name: "Ω|1", pads: [pad], shapes: []}), /did not reproduce the texts of/);
+  const noted = readPcb("Added.PcbDoc", pidpPcbBytes);
+  noted.library.push({id: "tab", name: "TAB", prefix: "U", value: "", parameters: {Note: "one\ttwo"}, footprint: {name: "TAB", pads: [pad], shapes: []}});
+  noted.documents[0].items.push({id: "u9", kind: "part", def: "tab", ref: "U901", value: "v", x: 40, y: -30, angle: 0, layer: "Top"});
+  assert.ok(WaffleSourceCopy.prepare(noted.documents[0], noted.library, pidpPcbBytes, {project: noted}).diagnostics.some(n => /tabs and other control characters .* are written as spaces/.test(n)));
+
+  // Net names beyond Windows-1252 read the same in their plain field: they stay two nets, by the exact names beside it.
+  const records = (bytes, name) => { const data = Buffer.from(WaffleIO.streams(bytes).get(name)), rows = []; for (let at = 0; at < data.length;) { const size = data.readUInt32LE(at); rows.push(data.subarray(at + 4, at + 4 + size).toString("latin1").replace(/\0$/, "")); at += 4 + size; } return rows; };
+  const nets = records(pidpPcbBytes, "nets6/data"), named = nets.map(r => r.match(/\|NAME=([^|]*)/)[1]), rename = change => altered({"nets6/data": R.concatBytes(nets.map((r, k) => framed(change(r, k) + "\0")))});
+  const twoNets = rename((r, k) => k > 1 ? r : r.replace(/\|NAME=[^|]*/, "|NAME=??") + "|UNICODE__NAME=" + codes(["电源", "接地"][k]) + "|UNICODE=EXISTS");
+  const uses = (doc, net) => doc.items.reduce((n, i) => n + (i.net === net) + Object.values(i.pinNets || {}).filter(v => v === net).length, 0), source = readPcb("Plain.PcbDoc", pidpPcbBytes).documents[0];
+  const own = edit(twoNets, () => {});
+  assert.deepEqual(Buffer.from(own.copy.bytes), Buffer.from(twoNets));
+  assert.deepEqual(["电源", "接地"].map(n => uses(own.doc, n)), named.slice(0, 2).map(n => uses(source, n)));
+  assert.equal(own.doc.sourceRecordVersion, 1);
+  const track = doc => doc.items.find(i => i.kind === "track" && !i.arc && i.net !== "电源");
+  const joined = edit(twoNets, doc => { track(doc).net = "电源"; });
+  assert.equal(uses(joined.doc, "电源"), uses(own.doc, "电源") + 1);
+  const old = earlier(twoNets);
+  assert.equal(old.documents[0].sourceRecordVersion, undefined);
+  assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(old.documents[0], old.library, twoNets, {project: old}).bytes), Buffer.from(twoNets), "an earlier project copies as before");
+  // Two records of one name are two nets as well.
+  const twins2 = readPcb("Twins.PcbDoc", rename((r, k) => k === 1 ? r.replace(/\|NAME=[^|]*/, "|NAME=" + named[0]) : r));
+  assert.deepEqual([named[0], named[0] + " (2)"].map(n => uses(twins2.documents[0], n)), named.slice(0, 2).map(n => uses(source, n)));
+  assert.ok(twins2.documents[0].notes.some(n => /numbered to keep them apart/.test(n)));
+  // A net the copy adds is written as Altium writes one.
+  const wired = place(pidpPcbBytes, {name: "F", pads: [pad, {...pad, number: "2", x: 3}], shapes: []}, {pinNets: {1: "新网", 2: "两网"}});
+  assert.ok(records(wired.out.bytes, "nets6/data").at(-1).endsWith("|UNICODE__NAME=" + codes("两网") + "|UNICODE=EXISTS"));
+  assert.deepEqual({...readPcb(wired.out.name, wired.out.bytes).documents[0].items.find(i => i.ref === "U901").pinNets}, {1: "新网", 2: "两网"});
+  console.log("PASS net names beyond Windows-1252 stay apart, and an added part's texts are read back exactly");
 }
 
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");

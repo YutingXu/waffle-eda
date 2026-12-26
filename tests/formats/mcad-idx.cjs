@@ -526,4 +526,229 @@ let saved;
   }
 }
 
+// ---- a change file speaks only of its own objects ----------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d, {date: DATE});
+  const part = (key, x) => ({ident: {scope: "ATRIUM", number: key, version: 2}, ref: null, x, y: 10, angle: 0, side: "Top"});
+  const send = (kind, o = {}) => MC.receive(p, d, {source: "idx", kind, full: kind === "baseline", parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [], ...o}, {file: kind});
+  const waiting = () => MC.pending(d).map(x => (x.key || x.ident.number) + "@" + x.after?.x);
+  send("changes", {parts: [part("pR1", 12)], holes: [{ident: {scope: "MCAD", number: "h9", version: 1}, x: 30, y: 5, d: 2, plated: false}]});
+  assert.deepEqual(waiting(), ["pR1@12", "h9@30"]);
+  send("changes", {parts: [{...part("pU1", 42), y: 12, angle: 90, side: "Bottom"}]});
+  assert.deepEqual(waiting(), ["pR1@12", "h9@30", "pU1@42"], "another object's change leaves the first waiting");
+  send("response", {responses: [{ident: {scope: "ATRIUM", number: "pJ1"}, accepted: true, comment: ""}]});
+  assert.equal(waiting().length, 3, "a response answers, it proposes nothing");
+  send("changes", {parts: [part("pR1", 13)]});
+  assert.deepEqual(waiting(), ["h9@30", "pU1@42", "pR1@13"], "a newer change of the same object replaces the older");
+  send("changes", {parts: [part("pR1", 10)]});
+  assert.deepEqual(waiting(), ["h9@30", "pU1@42"], "MCAD put it back: nothing is left to decide");
+  // An edit made here after the import is allowed to be overwritten, and is pointed out.
+  assert.deepEqual([...MC.changedHere(p, d)], []);
+  d.items.find(i => i.id === "pU1").x = 41;
+  assert.deepEqual([...MC.changedHere(p, d)], [MC.pending(d).find(x => x.key === "pU1").id]);
+  send("baseline", {parts: MC.snapshot(p, d).parts.map(x => ({ident: null, ref: x.ref, x: x.x, y: x.y, angle: x.angle, side: x.side}))});
+  assert.deepEqual(waiting().filter(x => /^(pU1|h9)/.test(x)), [], "a whole board replaces everything");
+}
+// ---- pin and via holes that were sent once stay in the exchange ----------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({id: "v1", kind: "via", x: 25, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const own = I.baseline(p, d, {date: DATE, pinHoles: true, vias: true});
+  assert.ok(MC.compare(p, d, I.read(own.text)).every(x => x.kind === "info"), "our own file proposes no hole");
+  const now = MC.status(p, d).changes_since_baseline;
+  assert.deepEqual([now.added, now.changed, now.removed], [0, 0, 0]);
+  d.items.find(i => i.id === "pR1").x = 11;
+  const {stats} = I.changes(p, d, {date: DATE});
+  assert.deepEqual([stats.added, stats.changed, stats.removed], [0, 1, 0]);
+  assert.deepEqual([d.mcad.baseline.pinHoles, d.mcad.baseline.vias], [true, true]);
+  I.baseline(p, d, {date: DATE});
+  assert.ok(!("pinHoles" in d.mcad.baseline) && !("vias" in d.mcad.baseline));
+}
+// ---- accepted areas keep out what they are for -----------------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], square = x => [[x, 2], [x + 3, 2], [x + 3, 5], [x, 5]];
+  const kinds = ["component", "keepin", "via", "route", "other"];
+  const {proposals} = MC.receive(p, d, {source: "idx", kind: "changes", full: false, keepouts: kinds.map((kind, i) => ({ident: {scope: "MCAD", number: kind, version: 1}, kind, points: square(2 + 5 * i), z0: 0, z1: null}))});
+  const made = Object.fromEntries(proposals.map(x => [x.after.kind, (MC.accept(p, d, x.id), d.items.at(-1))]));
+  assert.deepEqual(kinds.map(k => made[k].keepoutRestrictions), [0, 0, 1, undefined, undefined]);
+  assert.ok(!Waffle.keepoutBlocks(made.keepin, "copper") && !Waffle.keepoutBlocks(made.via, "track") && Waffle.keepoutBlocks(made.via, "via") && Waffle.keepoutBlocks(made.route, "copper"));
+  // One drawn here keeps what it blocks when MCAD only reshapes it.
+  const k1 = d.items.find(i => i.id === "k1");
+  MC.apply(p, d, {kind: "keepout-change", key: "k1", after: {points: square(30), kind: "component", z0: 0, z1: 2.5}});
+  assert.ok(!("keepoutRestrictions" in k1));
+  MC.apply(p, d, {kind: "keepout-change", key: "k1", after: {points: square(30), kind: "keepin", z0: 0, z1: 2.5}});
+  assert.equal(k1.keepoutRestrictions, 0);
+}
+// ---- exact arcs, xs:boolean 1, versions, notes, another board ---------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], BS = WaffleBoardShape, q = mcadBoard(), e = q.documents[0];
+  BS.apply(e, {contour: [BS.line([0, 0], [57, 0]), BS.arc([57, 3], 3, 90, 0, false), BS.line([60, 3], [60, 40]), BS.line([60, 40], [0, 40]), BS.line([0, 40], [0, 0])],
+    cutouts: [d.boardShape.cutouts[0], [BS.arc([45, 20], 2, 0, 360, true)], MC.slotContour([10, 35], [14, 35], 2)]}, "test");
+  const text = I.baseline(q, e, {date: DATE}).text.replaceAll("<pdm:Inverted>true<", "<pdm:Inverted>1<");
+  const [out] = MC.compare(p, d, I.read(text)), cut = JSON.stringify(d.boardShape.cutouts[0]);
+  assert.equal(out.kind, "outline");
+  MC.apply(p, d, out);
+  const radii = c => c.filter(g => g.kind === "arc").map(g => Math.round(g.r * 1e5) / 1e5);
+  assert.deepEqual([d.boardShape.contour, ...d.boardShape.cutouts].map(radii), [[3], [], [2], [1, 1]]);
+  assert.equal(JSON.stringify(d.boardShape.cutouts[0]), cut);
+}
+{
+  const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text;
+  const say = change => { const des = I.read(text); change(des); return MC.compare(p, d, des).map(x => x.kind + ": " + x.label); };
+  assert.match(say(x => { x.board.thickness = .8; }).join("|"), /^info: MCAD has a board thickness of 0\.8 mm; this board is 1\.6 mm[^|]*$/);
+  assert.match(say(x => { x.parts[0].height = 9; }).join("|"), /^info: MCAD has another component height: R1 0\.5 → 9 mm[^|]*$/);
+  assert.match(say(x => { x.keepouts.find(k => k.kind === "route").layer = "Bottom"; }).join("|"), /^info: MCAD has keep-out \(route\) on Bottom, not Top[^|]*$/);
+  assert.match(say(x => { x.parts.shift(); }).join("|"), /^info: MCAD's file does not have R1[^|]*$/);
+  // The version after MCAD's is one more than MCAD's.
+  MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [{ident: {scope: "ATRIUM", number: "pR1", version: 5}, ref: "R1", x: 12, y: 10, angle: 0, side: "Top"}]});
+  MC.accept(p, d, MC.pending(d)[0].id);
+  d.items.find(i => i.id === "pR1").x = 14;
+  const sent = [...I.changes(p, d, {date: DATE}).text.matchAll(/<foundation:Number>pR1<\/foundation:Number>\s*<foundation:Version>(\d+)</g)].map(m => +m[1]);
+  assert.deepEqual(sent.sort(), [5, 6]);
+  const other = mcadBoard().documents[0];
+  other.id = "pcb2"; other.items = other.items.filter(i => i.id === "h1").map(i => ({...i, id: "zz"})); p.documents.push(other);
+  assert.match(MC.compare(p, other, I.read(text))[0].label, /may belong to another board/);
+}
+// ---- thousands of mapped identifiers and equal designators are matched without a scan for each -------
+{
+  const N = 4000, p = mcadBoard(), d = p.documents[0], at = i => [1 + (i % 100) * .5, 1 + Math.floor(i / 100) * .4];
+  d.items = Array.from({length: N}, (_, i) => ({id: "r" + i, kind: "part", def: "res", ref: "REF**", x: at(i)[0], y: at(i)[1], angle: 0}));
+  const ids = MC.store(d).ids = {}, holes = [];
+  for (let i = 0; i < N; i++) {
+    d.items.push({id: "h" + i, kind: "pad", number: "", x: at(i)[0] + .2, y: at(i)[1], w: .3, h: .3, drill: .3, shape: "round", layer: "Multi", net: "", plated: false});
+    ids["h" + i] = {s: "MCAD", n: "H" + i}; holes.push({ident: {scope: "MCAD", number: "H" + i}, x: at(i)[0] + .2, y: at(i)[1], d: .3, plated: false});
+  }
+  const parts = MC.snapshot(p, d).parts.map(x => ({ident: null, ref: x.ref, x: x.x + .01, y: x.y, angle: x.angle, side: x.side})).reverse();
+  const hypot = Math.hypot; let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "idx", kind: "changes", parts, holes});
+  Math.hypot = hypot;
+  assert.equal(out.length, N);
+  assert.ok(out.every(x => x.kind === "place" && Math.abs(x.after.x - x.before.x - .01) < 1e-9), "each part takes the one beside it");
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
+}
+// ---- a change file without identifiers, read again -----------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], square = [[2, 2], [4, 2], [4, 4], [2, 4]];
+  const send = (o = {}) => MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [{ident: null, ref: "R1", x: 12, y: 10, angle: 0, side: "Top"}],
+    holes: [{ident: null, x: 30, y: 5, d: 2, plated: false}], keepouts: [{ident: null, kind: "component", points: square, z0: 0, z1: null}], ...o});
+  const waiting = () => MC.pending(d).map(x => x.kind);
+  for (let i = 0; i < 3; i++) send();
+  assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add"]);
+  send({parts: [], keepouts: [], holes: [{ident: null, x: 30, y: 9, d: 2, plated: false}]});
+  assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add", "hole-add"], "another hole leaves the first waiting");
+  send({parts: [{ident: null, ref: "R1", x: 10, y: 10, angle: 0, side: "Top"}], holes: [], keepouts: []});
+  assert.deepEqual(waiting(), ["hole-add", "keepout-add", "hole-add"], "the part is back in place");
+  // One moved or resized still overlaps the hole it was.
+  const hole = (x, y, d = 2) => ({parts: [], keepouts: [], holes: [{ident: null, x, y, d, plated: false}]});
+  send(hole(30.5, 5)); send(hole(30.5, 9, 3));
+  assert.deepEqual(MC.pending(d).filter(x => x.kind === "hole-add").map(x => [x.after.x, x.after.y, x.after.d]), [[30.5, 5, 2], [30.5, 9, 3]]);
+  // An outline put back takes its proposal along, with or without an identifier.
+  const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
+  assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
+}
+// ---- new holes without identifiers replace waiting ones one to one, the closest first -------------------
+{
+  const H = (x, d, o) => ({ident: null, x, y: 5, d, plated: false, ...o}), slot = H(32.5, 2, {slot: [[31, 5], [34, 5]]}), named = (h, number) => ({...h, ident: {scope: "MCAD", number}});
+  const after = (files, between = () => {}) => {
+    const p = mcadBoard(), d = p.documents[0];
+    files.forEach((holes, i) => { if (i) between(p, d); MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [], keepouts: [], holes}); });
+    return MC.pending(d).map(x => (x.after.slot ? "slot " : "") + x.after.x + "/" + x.after.d).sort();
+  };
+  for (const [name, files, left] of [
+    ["a keyhole, its round repeated", [[H(30, 4), slot], [H(30, 4)]], ["30/4", "slot 32.5/2"]],
+    ["a keyhole, its round moved", [[H(30, 4), slot], [H(30.5, 4)]], ["30.5/4", "slot 32.5/2"]],
+    ["a keyhole, its round repeated twice", [[H(30, 4), slot], [H(30, 4)], [H(30, 4)]], ["30/4", "slot 32.5/2"]],
+    ["a keyhole, its round under an identifier", [[named(H(30, 4), "7"), slot], [named(H(30, 4), "7")]], ["30/4", "slot 32.5/2"]],
+    ["a hole inside another", [[H(30, 6), H(31, 3)], [H(31, 3)]], ["30/6", "31/3"]],
+    ["the outer hole resized", [[H(30, 6), H(31, 3)], [H(30, 6.5), H(31, 3)]], ["30/6.5", "31/3"]],
+    ["two that touch", [[H(30, 2), H(32, 2)], [H(32, 2)]], ["30/2", "32/2"]],
+    ["one that touches", [[H(30, 2)], [H(32, 2)]], ["30/2", "32/2"]],
+    ["two equal ones", [[H(30, 2), H(30, 2)], [H(30, 2), H(30, 2)]], ["30/2", "30/2"]]
+  ]) for (const order of [files, files.map(f => [...f].reverse())]) assert.deepEqual(after(order), left, name);
+  const reject = (p, d) => MC.reject(p, d, MC.pending(d).find(x => !x.after.slot).id);
+  assert.deepEqual(after([[H(30, 4), slot], [H(30, 4)]], reject), ["30/4", "slot 32.5/2"], "a rejected hole, stated again, is no other");
+}
+// ---- thousands of holes in one place are one search ----------------------------------------------------
+{
+  const N = 2000, p = mcadBoard(), d = p.documents[0], hypot = Math.hypot, holes = Array.from({length: N}, () => ({ident: null, x: 30, y: 5, d: 1, plated: false}));
+  d.items = holes.map((h, i) => ({id: "h" + i, kind: "pad", number: "", x: h.x, y: h.y, w: 1, h: 1, drill: h.d, shape: "round", layer: "Multi", net: "", plated: false}));
+  let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "idx", kind: "changes", full: false, parts: [], holes});
+  Math.hypot = hypot;
+  assert.deepEqual(out.filter(x => x.kind !== "info"), []);
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
+}
+// ---- thousands of new objects without identifiers, read again ------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], near = Waffle.nearSegment, N = 1500, at = i => [1 + (i % 50) * .9, 1 + Math.floor(i / 50) * .9];
+  const des = () => ({source: "idx", kind: "changes", full: false, parts: [], holes: Array.from({length: N}, (_, i) => ({ident: null, x: at(i)[0], y: at(i)[1], d: .3, plated: false})),
+    keepouts: Array.from({length: N}, (_, i) => ({ident: null, kind: "component", points: [[0, 0], [.4, 0], [.4, .4], [0, .4]].map(([x, y]) => [x + at(i)[0], y + at(i)[1]]), z0: 0, z1: null}))});
+  MC.receive(p, d, des());
+  let calls = 0;
+  globalThis.Waffle = {...Waffle, nearSegment: (...a) => { calls++; return near(...a); }};
+  MC.receive(p, d, des());
+  globalThis.Waffle = {...Waffle, nearSegment: near};
+  assert.equal(MC.pending(d).length, 2 * N);
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
+}
+// ---- objects in one place: the identifier decides, then the best fit, whatever the order of the file ----
+{
+  const p = mcadBoard(), d = p.documents[0], pad = (id, x, o) => ({id, kind: "pad", number: "", x, y: 32, w: 2, h: 2, drill: .9, shape: "round", layer: "Multi", net: "", ...o});
+  d.items.push(pad("bare", 46, {plated: false}), pad("twin1", 30, {plated: false}), pad("twin2", 30), {id: "v1", kind: "via", x: 30, y: 32, diameter: 1.5, drill: .9, net: "GND"});
+  const des = I.read(I.baseline(p, d, {date: DATE, record: false, pinHoles: true, vias: true}).text), offers = o => MC.compare(p, d, {...des, ...o}).filter(x => x.kind !== "info").map(x => x.kind + ":" + x.key);
+  assert.ok(des.holes.some(h => h.ident.number === "pJ1/1" && h.x === 46), "a pin lies on the free pad");
+  for (const holes of [des.holes, des.holes.map(h => ({...h, ident: null}))]) for (const order of [holes, [...holes].reverse()]) assert.deepEqual(offers({holes: order}), []);
+  assert.deepEqual(offers({kind: "changes", full: false, holes: des.holes.filter(h => h.ident.number === "pJ1/1")}), [], "a file about the pin alone");
+}
+// ---- a baseline recorded before it said which holes it has ------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], now = () => { const c = MC.status(p, d).changes_since_baseline; return [c.added, c.changed, c.removed]; };
+  d.items.push({id: "v1", kind: "via", x: 25, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const old = o => { I.baseline(p, d, {date: DATE, ...o}); d.mcad.baseline = {...d.mcad.baseline}; delete d.mcad.baseline.pinHoles; delete d.mcad.baseline.vias; };
+  old({pinHoles: true, vias: true});
+  assert.deepEqual(now(), [0, 0, 0]);
+  assert.deepEqual([I.changes(p, d, {date: DATE}).stats.removed, d.mcad.baseline.pinHoles, d.mcad.baseline.vias], [0, true, true]);
+  old({});
+  assert.deepEqual(now(), [0, 0, 0]);
+  // A non-plated footprint hole was always sent. Plated since then, it does not mean that pin holes were.
+  // What an old baseline shows is read from the board as it is: an edit and its undo leave no trace.
+  old({vias: true});
+  const via = d.items.pop();
+  assert.deepEqual(now(), [0, 0, 1]);
+  d.items.push(via);
+  assert.deepEqual(now(), [0, 0, 0]);
+  const pads = p.library.find(x => x.id === "conn").footprint.pads, bare = {number: "M", x: 3, y: 0, w: 1, h: 1, drill: 1, shape: "round", plated: false};
+  pads.push(bare); old({}); delete bare.plated;
+  assert.deepEqual(now(), [0, 0, 1]);
+}
+// ---- pin and via holes missing from a full file are counted, never proposed ---------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  for (const x of [25, 27]) d.items.push({id: "v" + x, kind: "via", x, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const said = (all, change) => { const des = I.read(I.baseline(p, d, {date: DATE, pinHoles: all, vias: all}).text); change(des); return MC.compare(p, d, des).map(x => x.kind + ": " + x.label).filter(x => !/nothing to propose/.test(x)); };
+  assert.deepEqual(said(true, () => {}), []);
+  // A via under another tool's identifier, or none, is the board's via at its place; one elsewhere is not.
+  const unnamed = by => x => { assert.equal(x.vias.length, 2); x.vias.forEach((v, i) => { v.ident = i ? null : {scope: "MCAD", number: "7"}; v.x += by; }); };
+  assert.deepEqual(said(true, unnamed(0)), []);
+  assert.match(said(true, unnamed(1)).join("|"), /^info: MCAD's file does not have 2 footprint or via holes[^|]*$/);
+  assert.deepEqual(said(true, x => { x.vias?.pop(); x.holes = x.holes.filter(h => h.ident.number !== "pJ1/1"); }), ["info: MCAD's file does not have 2 footprint or via holes sent before (not applied; edit the board if intended)."]);
+  assert.deepEqual(said(false, () => {}), [], "holes that were never sent are not missed");
+}
+// ---- equal designators far from all of the file's components, or all in one place ----------------------
+{
+  const N = 3000, p = mcadBoard(), d = p.documents[0], hypot = Math.hypot;
+  for (const [name, on, at] of [["far", i => [1 + (i % 100) * .5, 1 + Math.floor(i / 100) * .4], i => [1e6 + i, 1e6]], ["one place", () => [1, 1], () => [1, 1]]]) {
+    d.items = Array.from({length: N}, (_, i) => ({id: "r" + i, kind: "part", def: "res", ref: "REF**", x: on(i)[0], y: on(i)[1], angle: 0}));
+    const parts = d.items.map((_, i) => ({ident: null, ref: "REF**", x: at(i)[0], y: at(i)[1], angle: 0, side: "Top"}));
+    let calls = 0;
+    Math.hypot = (...a) => { calls++; return hypot(...a); };
+    const out = MC.compare(p, d, {source: "idf", parts, holes: []});
+    Math.hypot = hypot;
+    assert.equal(new Set(out.map(x => x.key)).size, name === "far" ? N : 0);
+    assert.ok(calls < 300 * N, name + ": " + calls);
+  }
+}
 console.log("SHIM-OK");

@@ -81,19 +81,26 @@ async function test() {
   assert.ok(new TextDecoder().decode(sheetFile.bytes).includes('LINK'));
   const placed=board.items.find(item=>item.kind==='part');
   const definition=p.library.find(def=>def.id===placed.def);
-  // Altium has 32 mechanical layers: a drawing on the 17th is written there, one on a layer past them is counted as lost.
+  // Altium sets no limit to mechanical layers, but its layer ID counts them up to 32767: a drawing on one of those comes
+  // back on its layer, and one on a layer past them is counted as lost.
   const drawnOn=async layer=>{
     const footprint={...definition.footprint,shapes:[{kind:'path',layer,points:[[0,0],[1,0]],width:.1}]};
     const project=Waffle.project('Footprint artwork');
     project.documents=project.documents.filter(d=>d.kind==='pcb');
     project.documents[0].items=[placed];
     project.library=[{...definition,footprint}];
-    return (await E.prepare({format:'altium',project})).summary;
+    const {summary,files}=await E.prepare({format:'altium',project}), file=files.find(f=>f.name.endsWith('.PcbDoc'));
+    const again=await C.import([{name:file.name,bytes:file.bytes}]);
+    return {...summary,layers:again.model.library.flatMap(def=>def.footprint.shapes).map(s=>s.layer)};
   };
-  assert.deepEqual((await drawnOn('Mechanical 17')).lost,[]);
-  const altiumArtwork=await drawnOn('Mechanical 33');
+  for(const n of [17,33]){
+    const drawn=await drawnOn('Mechanical '+n);
+    assert.deepEqual(drawn.lost,[]);assert.deepEqual([...drawn.layers],['MECHANICAL'+n]);
+  }
+  const altiumArtwork=await drawnOn('Mechanical 32768');
+  assert.equal(altiumArtwork.layers.length,0);
   assert.deepEqual(altiumArtwork.lost,[{label:'Footprint graphic',count:1,
-    detail:'Graphics on layers Altium has no equivalent for (Mechanical 33) omitted.'}]);
+    detail:'Graphics on layers Altium has no equivalent for (Mechanical 32768) omitted.'}]);
   assert.ok(altiumArtwork.kept.some(row=>row.label==='Component' && row.count===1));
 
   // The ordinary worker's source-format action also handles EAGLE pairs. Its verified

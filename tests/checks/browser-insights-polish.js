@@ -235,6 +235,11 @@ async function groupedMarkers(browser) {
     assert.deepEqual(await quiet.locator(".ui-tooltip-list strong").allTextContents(),
       ["Board advice", "First grouped tip", "Second grouped tip"]);
     assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), ["Advice", "Tip", "Tip"]);
+    // The object under the marker takes the first click; a click on it while selected opens the marker.
+    const under = await page.evaluate(({x, y}) => { const h = WaffleNavHost, i = h.hit(h.canvas(), x, y, true)[0]; return i?.id; }, result.click);
+    await page.mouse.click(result.click.x, result.click.y);
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.selection()), [under]);
+    await page.waitForTimeout(550);
     await page.mouse.click(result.click.x, result.click.y);
     await page.locator(".insight-card:visible .insight-title").filter({hasText:/^Board advice$/}).waitFor();
     await page.evaluate(() => WaffleInsightsUI.open(WaffleInsightsUI.current().find(x => x.check === "band-tip")));
