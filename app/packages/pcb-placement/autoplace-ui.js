@@ -89,7 +89,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       if (!alt.moves.length) moves.append(K.empty({text: "No footprints move in this alternative."}));
       if (alt.moves.length > 2000) moves.append(el("p", "… and " + (alt.moves.length - 2000) + " more"));
       const u = alt.stats.unplaced.length;
-      d.update({status: alt.moves.length + " footprints move." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.map(userNote).join(" ") : "")});
+      d.update({status: WaffleI18n.plural(alt.moves.length, "footprint moves", "footprints move") + "." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.map(userNote).join(" ") : "")});
     }
     // Placing runs after the status has painted "Placing…".
     const compute = async () => {
