@@ -33,6 +33,14 @@ function streamCount(bytes, section) {
   return new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength).getUint32(0, true);
 }
 
+// The older shape bytes of a pad (top, middle, bottom), in which Altium writes a rounded rectangle as round.
+const olderShapes = (bytes, n) => {
+  const data = WaffleIO.streams(bytes).get("pads6/data"), view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const at = [];
+  for (let pos = 0; pos < data.length;) { pos++; for (let b = 0; b < 6; b++) { if (b === 4) at.push(pos + 4); pos += 4 + view.getUint32(pos, true); } }
+  return [...data.subarray(at.at(n) + 49, at.at(n) + 52)];
+};
+
 const pidpPcbPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc");
 const pidpSchPath = path.join(__dirname, "../fixtures/altium/pidp11-io-expander/PiDP11IOExpander.SchDoc");
 const pairsPcbPath = path.join(__dirname, "../fixtures/altium/pairs-xsignals/PairsXSignals.PcbDoc");
@@ -161,6 +169,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   assert.equal(rp0.number, "P101");
   assert.equal(rp0.layer, "Bottom");
   assert.equal(rp0.shape, "roundrect");
+  assert.deepEqual(olderShapes(out.bytes, 0), [1, 1, 1]);
+  assert.deepEqual(olderShapes(out.bytes, 1), [1, 1, 1], "a rounded bottom land of a pad stack");
   assert.ok(close(rp0.roundrectRadiusRatio, 0.3, 0.005));
   assert.ok(close(rp0.x, 6.25) && close(rp0.y, -7.5) && close(rp0.w, 1.6) && close(rp0.h, 1.1));
   assert.ok(closeAng(rp0.angle, 37.5));
@@ -271,7 +281,7 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
         {kind: "path", points: [[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]], closed: true, fill: false, width: 0.15, layer: "Silk", style: "silk"},
         {kind: "circle", x: -2.5, y: -1.0, r: 0.25, width: 0.12, layer: "Silk", style: "silk"},
         {kind: "path", points: [[0, -0.5], [0.8, -0.5], [0.8, 0.5], [0, 0.5]], closed: true, fill: true, fillRect: true, width: 0.05, layer: "Top", style: "body"},
-        {kind: "path", points: [[-1.0, 0.8], [0, 1.3], [1.0, 0.8]], closed: true, fill: true, width: 0, layer: "Silk", style: "silk"},
+        {kind: "path", points: [[-1.0, 0.8], [0, 1.3], [1.0, 0.8]], closed: true, fill: true, width: 0, layer: "Silk", style: "silk", maskExpansion: 0.07},
         {kind: "text", x: 0, y: 2.2, text: "PIN1", size: 0.8, width: 0.12, angle: 0, layer: "Silk", style: "silk"}
       ]
     }
@@ -309,6 +319,8 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const rDef = re.library.find(d => d.id === rJ99.def);
   assert.equal(rDef.footprint.pads.length, 2);
   assert.equal(rDef.footprint.pads[0].shape, "roundrect");
+  assert.deepEqual(olderShapes(out.bytes, -2), [1, 1, 1]);
+  assert.match(Buffer.from(WaffleIO.streams(out.bytes).get("regions6/data")).toString("latin1"), /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=2\.7559mil/);
   assert.ok(close(rDef.footprint.pads[1].slotLength, 1.4));
   assert.equal(rJ99.bodies3d.length, 1);
   assert.ok(close(rJ99.bodies3d[0].maxZ, 2.5));

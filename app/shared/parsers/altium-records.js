@@ -452,6 +452,12 @@ globalThis.WaffleAltiumRecords = (() => {
     35: 0x01030008, 36: 0x01030009, 37: 0x0103000a, 38: 0x0103000b,
     55: 0x0103000c, 56: 0x0103000d, 73: 0x0103000e, 74: 0x0103000f
   });
+  // An object's own solder and paste mask expansions, under the property names Altium writes.
+  function expansionFields(o) {
+    return [["maskExpansion", "SOLDERMASK"], ["pasteExpansion", "PASTEMASK"]].flatMap(([field, key]) => Number.isFinite(o[field]) ?
+      [[key + "EXPANSIONMODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]] : []);
+  }
+
   // A layer code from pcbLayerToByte: the layer byte, with the number of a mechanical layer above 16 over it.
   function v7LayerId(layerByte) {
     if (layerByte > 255) return 0x01020000 + (layerByte >> 8);
@@ -549,11 +555,11 @@ globalThis.WaffleAltiumRecords = (() => {
     return Math.min(100, Math.max(0, Math.round(ratio * 200)));
   }
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
-  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is a
-  // rect there, with its shape and corner in the details block (532 + layer, 564 + layer).
+  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is
+  // round there, with its shape and corner in the details block (532 + layer, 564 + layer).
   const legacyPadShape = shape => {
     const b = PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] || 2;
-    return b === 9 ? 2 : b;
+    return b === 9 ? 1 : b;
   };
   // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}); `tmb` sets Top-Middle-Bottom mode.
   function padRecord(o, {top, mid = top, bottom = top, tmb = false}, layerByte, head = {}, u = ticks) {
@@ -885,7 +891,7 @@ globalThis.WaffleAltiumRecords = (() => {
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel,
+    inscribedPadSize, resolveStepModel, expansionFields,
     typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
   });
 })();

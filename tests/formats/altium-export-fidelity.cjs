@@ -148,6 +148,8 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.match(pcbText, /\|LAYERPAIR\d+LOW=TOP\|LAYERPAIR\d+HIGH=PLANE1\|/);
   assert.match(pcbText, /\|BACKDRILLPAIRCOUNT=1\|BACKDRILLPAIR0FROM=Bottom\|BACKDRILLPAIR0TOLAYER=PLANE1\|/);
   assert.match(pcbText, /\|DIAMETERSTACKMODE=1\|/);
+  assert.match(pcbText, /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=[^|]+\|PASTEMASKEXPANSIONMODE=Manual\|PASTEMASKEXPANSION_MANUAL=/,
+    "manual expansions use the property names Altium writes");
   assert.match(pcbText, /\|DIAMETERSTACKMODE=2\|/);
   assert.match(pcbText, /\|BACKDRILL=TRUE\|BACKDRILLFROM=Bottom\|BACKDRILLTOLAYER=PLANE1\|/);
   assert.ok(!out.diagnostics.some(m => /Via stacks \(per-layer lands, back-drill\) export at the nominal diameter/.test(m)), "no via stack loss warning");
@@ -421,7 +423,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
         padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, Mid: {w: 1, h: 1, shape: "rect"}, Bottom: {w: 1.2, h: 1.2, shape: "roundrect", roundrectRadiusRatio: .2}}},
       {...pad, number: "5", x: 2, w: 1.4, h: 1.4, drill: .7, layer: "Multi", stackMode: "full",
         padStack: {Top: {w: 1.4, h: 1.4, shape: "round"}, "Inner 1": {w: 1.1, h: 1.1, shape: "round"}, Bottom: {w: 1.3, h: 1.3, shape: "round"}}},
-      {...pad, number: "6", x: 3, y: 2, w: 2, h: 2, shape: "custom", poly: [[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]]},
+      {...pad, number: "6", x: 3, y: 2, w: 2, h: 2, maskExpansion: .05, shape: "custom", poly: [[-1, -1], [1, -1], [1, 0], [0, 0], [0, 1], [-1, 1]]},
       {...pad, number: "7", x: 3, y: -2, drill: .8, holeOnly: true, plated: false, layer: "Multi"},
       {kind: "via", number: "", x: 0, y: 2, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Bottom", maskExpansion: .02}
     ],
@@ -453,6 +455,11 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
       if (v7) assert.notEqual(new DataView(blocks[0].buffer, blocks[0].byteOffset).getUint32(v7, true), 0, "record type " + type + " carries its V7 layer id");
     }
   }
+  // A rounded rectangle is round (1) in the older shape bytes, as in every Altium file counted: a rectangle
+  // there makes other readers draw square corners. Its own shape and corner are in the details block.
+  const olderShapes = records.filter(r => r.type === 2).map(r => [...r.blocks[4].subarray(49, 52)]);
+  assert.deepEqual([olderShapes[0], olderShapes[1], olderShapes[3]], [[2, 2, 2], [1, 1, 1], [1, 2, 1]]);
+  assert.match(Buffer.from(records.find(r => r.type === 11).blocks[0]).toString("latin1"), /\|SOLDERMASKEXPANSIONMODE=Manual\|SOLDERMASKEXPANSION_MANUAL=/);
   assert.deepEqual(kinds, {1: 3, 2: 7, 3: 1, 4: 2, 5: 2, 6: 1, 11: 1}, "every primitive kind written once per source primitive");
 
   // The independent reader and Waffle's importer read the same primitives the model holds (Altium is Y up).
@@ -805,7 +812,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const compB45s = (compB1.models || []).filter(m => /^pcblib$/i.test(m.type || ""));
   assert.ok(!compB1.footprints && compB45s.length <= 1, "no spurious second RECORD=45 emitted on disambiguated footprint");
 
-  // .PcbLib non-CP1252 footprint name uses pure ASCII CFB key + SectionKeys, roundrect legacy shape byte=2, Bottom & mirrorOf 3D bodies, fidelity accuracy
+  // .PcbLib non-CP1252 footprint name uses pure ASCII CFB key + SectionKeys, Bottom & mirrorOf 3D bodies, fidelity accuracy
   const p5 = A.project("PcbLibEdge");
   p5.library.push(
     {
@@ -846,7 +853,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   for (const k of pcb5Streams.keys()) if (k !== "\u0001sh33tj5") assert.ok(/^[\x20-\x7e/]+$/.test(k), "CFB stream path is pure ASCII: " + k);
   const pcb5Back = WaffleIO.read(pcb5File.name, pcb5File.bytes);
   const cjkBack = pcb5Back.library.find(d => d.footprint.name === "基板_Ω_テスト");
-  assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad (legacy shape=2) survive round-trip");
+  assert.ok(cjkBack && cjkBack.footprint.pads[0].shape === "roundrect", "non-CP1252 footprint & roundrect pad survive round-trip");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
   assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");

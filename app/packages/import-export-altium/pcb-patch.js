@@ -2040,8 +2040,7 @@ globalThis.WafflePCBPatch = (() => {
               ["V7_LAYER",ln],["KIND",0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
               ["WAFFLE.CUSTOMPAD",tag],["WAFFLE.CUSTOMPADINDEX",localPadIdx],
               ["WAFFLE.CUSTOMPADW",R.mil(pw)],["WAFFLE.CUSTOMPADH",R.mil(ph)],
-              ...(Number.isFinite(p.maskExpansion)?[["SOLDERMASKEXPANSION_MODE","Manual"],["SOLDERMASKEXPANSION_MANUAL",R.mil(p.maskExpansion)]]:[]),
-              ...(Number.isFinite(p.pasteExpansion)?[["PASTEMASKEXPANSION_MODE","Manual"],["PASTEMASKEXPANSION_MANUAL",R.mil(p.pasteExpansion)]]:[])
+              ...R.expansionFields(p)
             ]).slice(1);
             const flatRec=buildContourRecord(11,lb,owner,netIdx,[ring],null,rProps,false,false,label);
             if(flatRec){const rIdx=pushPrim("regions6",flatRec);noteGuid("regions6",rIdx,"reg/"+item.id+"/"+rIdx);}
@@ -2126,8 +2125,7 @@ globalThis.WafflePCBPatch = (() => {
             const rFields=[
               ["V7_LAYER",layerName],["KIND",s.cutout?1:0],["SUBPOLYINDEX",-1],["ISBOARDCUTOUT","FALSE"],
               ...(keep?[["KEEPOUT","TRUE"],...(s.keepoutRestrictions!=null?[["KEEPOUTRESTRICTIONS",s.keepoutRestrictions]]:[])]:[]),
-              ...(Number.isFinite(s.maskExpansion)?[["SOLDERMASKEXPANSION_MODE","Manual"],["SOLDERMASKEXPANSION_MANUAL",R.mil(s.maskExpansion)]]:[]),
-              ...(Number.isFinite(s.pasteExpansion)?[["PASTEMASKEXPANSION_MODE","Manual"],["PASTEMASKEXPANSION_MANUAL",R.mil(s.pasteExpansion)]]:[])
+              ...R.expansionFields(s)
             ];
             const rProps=R.record(rFields).slice(1);
             const flatRec=buildContourRecord(11,layerByte,owner,netIdx,[outerRing,...holeRings],null,rProps,false,keep,label);

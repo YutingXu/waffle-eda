@@ -671,8 +671,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               ["V7_LAYER", layerName], ["KIND", 0], ["SUBPOLYINDEX", -1],
               ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
-              ...(Number.isFinite(s.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(s.maskExpansion)]] : []),
-              ...(Number.isFinite(s.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(s.pasteExpansion)]] : [])
+              ...AR.expansionFields(s)
             ], report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
           } else {
@@ -718,8 +717,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               ["V7_LAYER", layerName], ["KIND", s.cutout ? 1 : 0], ["SUBPOLYINDEX", -1],
               ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ...(keep ? [["KEEPOUT", "TRUE"], ...(s.keepoutRestrictions != null ? [["KEEPOUTRESTRICTIONS", s.keepoutRestrictions]] : [])] : []),
-              ...(Number.isFinite(s.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(s.maskExpansion)]] : []),
-              ...(Number.isFinite(s.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(s.pasteExpansion)]] : [])
+              ...AR.expansionFields(s)
             ];
             const rec = regionRecord(11, layerByte, rings, propsFields, report, keepOpts);
             if (rec) { primitives.push(rec); counts.regions++; }
@@ -784,8 +782,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               ["V7_LAYER", ln], ["KIND", 0], ["SUBPOLYINDEX", -1], ["ISBOARDCUTOUT", "FALSE"], ["ISSHAPEBASED", "FALSE"],
               ["WAFFLE.CUSTOMPAD", tag], ["WAFFLE.CUSTOMPADINDEX", localPadIdx],
               ["WAFFLE.CUSTOMPADW", mil(pw)], ["WAFFLE.CUSTOMPADH", mil(ph)],
-              ...(Number.isFinite(p.maskExpansion) ? [["SOLDERMASKEXPANSION_MODE", "Manual"], ["SOLDERMASKEXPANSION_MANUAL", mil(p.maskExpansion)]] : []),
-              ...(Number.isFinite(p.pasteExpansion) ? [["PASTEMASKEXPANSION_MODE", "Manual"], ["PASTEMASKEXPANSION_MANUAL", mil(p.pasteExpansion)]] : [])
+              ...AR.expansionFields(p)
             ], report);
             if (rec) { primitives.push(rec); counts.regions++; }
           }

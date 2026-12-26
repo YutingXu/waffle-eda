@@ -1158,23 +1158,16 @@ globalThis.WaffleAltiumExport = (() => {
         const signalLayers = chain.filter(k => !planes.has(k)).map(copperLayerOf).filter(Boolean);
         const layers = drill > 0 ? (signalLayers.length ? signalLayers : ["TOP", "BOTTOM"]) : [layer];
         for (const targetLayer of layers) {
-          regionRecord(worldPts, null, targetLayer, net, owner, "region", [["WAFFLE.CUSTOMPAD", customTag], ...expansionFields(o)]);
+          regionRecord(worldPts, null, targetLayer, net, owner, "region", [["WAFFLE.CUSTOMPAD", customTag], ...AR.expansionFields(o)]);
         }
       }
-    }
-    function expansionFields(o) {
-      const fields = [];
-      for (const [field, key] of [["maskExpansion", "SOLDERMASK"], ["pasteExpansion", "PASTEMASK"]]) {
-        if (Number.isFinite(o[field])) fields.push([key + "EXPANSION_MODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]);
-      }
-      return fields;
     }
     function maskFields(o) {
       const fields=[];
       for(const [side,key] of [["top","TENTINGTOP"],["bottom","TENTINGBOTTOM"]]){
         if(typeof o.tent?.[side]==="boolean")fields.push([key,TRUE(o.tent[side])]);
       }
-      fields.push(...expansionFields(o));
+      fields.push(...AR.expansionFields(o));
       return fields;
     }
     function via(o, p, net, owner = null) {
