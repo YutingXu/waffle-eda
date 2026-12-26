@@ -1596,10 +1596,10 @@ globalThis.WaffleAltiumExport = (() => {
     if (highLayers.size) {
       // Altium's table of these layers, Mechanical 17 first, with the names the designer gave them.
       const named = k => doc.layerNames?.["Mechanical " + k] || doc.layerNames?.["MECHANICAL" + k];
-      for (let k = 17; k <= 32; k++) board.push(["LAYERV7_" + (k - 17) + "LAYERID", AR.v7LayerId(AR.pcbLayerToByte("Mechanical " + k))],
-        ["LAYERV7_" + (k - 17) + "NAME", text(named(k) || "Mechanical " + k)], ["LAYERV7_" + (k - 17) + "MECHENABLED", TRUE(highLayers.has("MECHANICAL" + k))]);
-      lines[boardLine] = record(board, report);
       const used = [...highLayers.keys()].map(AR.highMechanical).sort((a, b) => a - b);
+      for (const [n, k] of [...Array.from({length: 16}, (_, i) => i + 17), ...used.filter(k => k > 32)].entries()) board.push(["LAYERV7_" + n + "LAYERID", AR.v7LayerId(AR.pcbLayerToByte("Mechanical " + k))],
+        ["LAYERV7_" + n + "NAME", text(named(k) || "Mechanical " + k)], ["LAYERV7_" + n + "MECHENABLED", TRUE(highLayers.has("MECHANICAL" + k))]);
+      lines[boardLine] = record(board, report);
       report(used.map(k => "Mechanical " + k + (named(k) ? " \"" + named(k) + "\"" : "")).join(", ") +
         ": written on the same layers in Altium. A program that knows only 16 mechanical layers shows them on Mechanical 16.");
       for (const [name, keys] of highLayers) if (keys.size > 1) report([...keys].join(" and ") + " are one layer in Altium, " + name + ".");

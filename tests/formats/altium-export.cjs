@@ -286,7 +286,7 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
 // The keys are those of a KiCad board: User.1 is Mechanical 32, User.11 and up Mechanical 20 and up, adhesive and Margin 17 to 19.
 {
   const project = A.project("Mechanical layers"), board = project.documents.find(d => d.kind === "pcb");
-  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32], key = n => "Mechanical " + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
+  const numbers = [2, 9, 16, 17, 18, 19, 20, 21, 22, 31, 32, 46], key = n => (n > 32 ? "MECHANICAL" : "Mechanical ") + n, name = n => n > 16 ? "MECHANICAL" + n : key(n);
   board.items.push(...numbers.flatMap(n => [
     {id: "line" + n, kind: "graphic", layer: key(n), width: .1, points: [[1, n], [4, n]]},
     {id: "text" + n, kind: "label", layer: key(n), text: "On " + n, x: 6, y: n, size: 1, width: .1, angle: 0},
@@ -306,8 +306,10 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.match(out.content, /\|RECORD=Track\|LAYER=MECHANICAL16\|LAYER_V7=MECHANICAL32\|/);
   assert.match(out.content, /\|LAYERV7_15LAYERID=16908320\|LAYERV7_15NAME=F\.Stiffener\|LAYERV7_15MECHENABLED=TRUE/);
   assert.ok(doc.notes.some(n => /MECHANICAL20 "Fold lines".*MECHANICAL32 "F\.Stiffener"/.test(n)), "the import reads the names");
-  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener": written on the same layers/.test(n)), "the notes name the layers");
+  assert.ok(out.diagnostics.some(n => /^Mechanical 17, .*Mechanical 32 "F\.Stiffener", Mechanical 46: written on the same layers/.test(n)), "the notes name the layers");
   assert.ok(!out.diagnostics.some(n => /omitted/.test(n)), out.diagnostics.join("\n"));
+  // One above 32 comes only from an Altium board, and has its row in the same table.
+  assert.match(out.content, /\|LAYERV7_16LAYERID=16908334\|LAYERV7_16NAME=Mechanical 46\|LAYERV7_16MECHENABLED=TRUE/);
   // What came from Altium goes back on the same layer.
   const again = X.exportBoard(back, doc);
   assert.deepEqual(new Set(again.content.match(/LAYER_V7=MECHANICAL\d+/g)), new Set(out.content.match(/LAYER_V7=MECHANICAL\d+/g)));

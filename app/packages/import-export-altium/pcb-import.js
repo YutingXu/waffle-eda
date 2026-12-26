@@ -106,7 +106,7 @@ globalThis.WafflePCB = (() => {
   }
   // Per-sheet classes are settled after linking: import-link.js settleComponentClasses.
   function props(s) { return WaffleAltiumRecords.properties(s, true, true); }
-  // An object on Mechanical 17 to 32 has Mechanical 16 as its LAYER and its own layer in LAYER_V7.
+  // An object on a mechanical layer above 16 has Mechanical 16 as its LAYER and its own layer in LAYER_V7.
   function asciiProps(s) {
     const p = WaffleAltiumRecords.asciiPropertyRecord(s, true, true);
     for (const k of ["LAYER", "DIMENSIONLAYER"]) if (WaffleAltiumRecords.highMechanical(p[k + "_V7"])) p[k] = p[k + "_V7"];
@@ -726,14 +726,14 @@ globalThis.WafflePCB = (() => {
       const key=layer(id),raw=String(p["LAYER"+id+"NAME"]??"").replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
       if(raw&&WaffleLayers.key(raw)!==key)out[key]=raw;
     }
-    // Mechanical 17-32 have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
+    // Mechanical 17 and up have no V7 slot; the V8 table names them by LAYERID 0x1020000 + k. Their objects keep the
     // source layer name (MECHANICAL26), so their names are reported with them (highMechanical), not kept.
     // A file without that table names them in LAYERV7_<n>.
     const table=p.LAYER_V8_0NAME!=null?"LAYER_V8_":"LAYERV7_";
     for(let n=0;p[table+n+"NAME"]!=null;n++){
       const k=Number(p[table+n+"LAYERID"])-0x1020000,key="Mechanical "+k;
       const raw=String(p[table+n+"NAME"]).replace(/[\x00-\x1f\x7f]/g,"").trim().slice(0,64);
-      if(k>=17&&k<=32&&raw&&raw.toLowerCase()!==key.toLowerCase())(out[HIGH]||={})["MECHANICAL"+k]=raw;
+      if(WaffleAltiumRecords.highMechanical(key)&&raw&&raw.toLowerCase()!==key.toLowerCase())(out[HIGH]||={})["MECHANICAL"+k]=raw;
     }
     return out;
   }
@@ -920,7 +920,7 @@ globalThis.WafflePCB = (() => {
     for(let id=57;id<=72;id++)if(truth(p["LAYER"+id+"MECHENABLED"])&&p["LAYER"+id+"MECHKIND"])kinds.set(id-56,p["LAYER"+id+"MECHKIND"]);
     for(let n=0;p["LAYER_V8_"+n+"NAME"]!=null;n++){
       const k=Number(p["LAYER_V8_"+n+"LAYERID"])-0x1020000;
-      if(k>=1&&k<=32&&truth(p["LAYER_V8_"+n+"MECHENABLED"])&&p["LAYER_V8_"+n+"MECHKIND"]&&!kinds.has(k))kinds.set(k,p["LAYER_V8_"+n+"MECHKIND"]);
+      if((k>=1&&k<=16||WaffleAltiumRecords.highMechanical("MECHANICAL"+k))&&truth(p["LAYER_V8_"+n+"MECHENABLED"])&&p["LAYER_V8_"+n+"MECHKIND"]&&!kinds.has(k))kinds.set(k,p["LAYER_V8_"+n+"MECHKIND"]);
     }
     const mech=s=>{const m=/^MECHANICAL(\d+)$/i.exec(String(s||"").trim());return m?"Mechanical "+m[1]:null;};
     for(let n=0;p["MECHPAIR"+n+"L1"]!=null;n++){const a=mech(p["MECHPAIR"+n+"L1"]),b=mech(p["MECHPAIR"+n+"L2"]);if(a&&b)pairs.push(a+" and "+b);}
@@ -930,12 +930,12 @@ globalThis.WafflePCB = (() => {
     if(p.V9_STACKCUSTOMDATA||Object.keys(p).some(k=>/COPPERORIENTATION$/.test(k)))
       notes.push(managerStack?"Altium's copper orientation and impedance properties are not imported.":"The layer stack comes from the board's layer table. Altium's Layer Stack Manager data is not imported: surface finish, copper orientation and the material and impedance properties it stores.");
   }
-  // Objects on Mechanical 17-32 keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
+  // Objects on Mechanical 17 and up keep the source layer name (MECHANICAL26): Waffle's "Mechanical 17".."19" are
   // KiCad's and Eagle's technical layers (adhesive, margin, glue), and every earlier import kept the raw name,
   // which an Altium copy of it compares. The notes name each such layer, its Altium name and its object count.
-  const HIGH=Symbol("mechanical 17-32 names");
+  const HIGH=Symbol("mechanical layer names above 16");
   function highMechanical(doc,library,names,notes){
-    const counts=new Map(),take=o=>{const m=/^MECHANICAL(1[7-9]|2\d|3[0-2])$/i.exec(o?.layer||"");if(m)counts.set("MECHANICAL"+m[1],(counts.get("MECHANICAL"+m[1])||0)+1);};
+    const counts=new Map(),take=o=>{const l=/^MECHANICAL\d/i.test(o?.layer||"")&&o.layer.toUpperCase();if(l&&WaffleAltiumRecords.highMechanical(l))counts.set(l,(counts.get(l)||0)+1);};
     doc.items.forEach(take);(doc.bodies3d||[]).forEach(take);for(const i of doc.items)(i.bodies3d||[]).forEach(take);
     for(const def of library){def.footprint?.pads?.forEach(take);def.footprint?.shapes?.forEach(take);}
     if(!counts.size)return;
@@ -1150,11 +1150,12 @@ globalThis.WafflePCB = (() => {
     box.writingOffset=[mirrored?-q[0]:q[0],q[1]].map(v=>Number(v.toFixed(9)));
     box.sourceJustify=obj.justify;
   }
-  // The layer byte ends at Mechanical 16. An object on Mechanical 17 to 32 has 72 there and its own layer in its V7 layer ID.
+  // The layer byte ends at Mechanical 16. An object on a mechanical layer above it has 72 there and its own layer in its V7 layer ID.
   const v7LayerOffset={1:52,2:114,4:41,5:226,6:42};
   function binaryLayer(geom,type){
     const at=v7LayerOffset[type],number=at&&geom.length>=at+4?view(geom).getUint32(at,true)-0x01020000:0;
-    return number>16&&number<=32?"MECHANICAL"+number:layer(geom[0]);
+    if(number>16){const own="MECHANICAL"+number;if(WaffleAltiumRecords.highMechanical(own))return own;}
+    return layer(geom[0]);
   }
   function binaryObject(bytes,c,report,textPlacement,legacyArcPaths=false,nativeText=false,keepoutExtension=true,wideStrings=null,highLayers=true) {
     const type=bytes[c.i++], b=block(bytes,c);

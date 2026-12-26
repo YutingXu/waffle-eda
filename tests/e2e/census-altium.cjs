@@ -475,8 +475,8 @@ const lockRule = H((v, e, o, M) => {
 });
 const layerRule = H((v, e, o) => !o || waffleLayer(v) === o.layer || ("layer " + waffleLayer(v) + " ≠ " + o.layer));
 // A layer named in record text (MID2, PLANE1) is a slot of Altium's fixed table; M.layerKey places it in the stack.
-// Mechanical 17-32 keep their source layer name in Waffle (MECHANICAL26), which an import note names.
-const highMech = name => { const m = /^MECHANICAL(1[7-9]|2\d|3[0-2])$/i.exec(String(name || "").trim()); return m ? "MECHANICAL" + m[1] : null; };
+// Mechanical layers above 16 keep their source layer name in Waffle (MECHANICAL26), which an import note names.
+const highMech = name => { const m = /^MECHANICAL([1-9]\d+)$/i.exec(String(name || "").trim()); return m && m[1] > 16 && m[1] < 32768 ? "MECHANICAL" + m[1] : null; };
 const highMechNoted = (M, raw, name) => noted(M, "highMech", s => s.split(/, (?=MECHANICAL)/).some(x => x.startsWith(raw + (name ? " \"" + name + "\"" : "") + " ")));
 const textLayerRule = H((v, e, o, M) => !o || (highMech(v) ? o.layer !== highMech(v) ? "layer " + highMech(v) + " ≠ " + o.layer
   : highMechNoted(M, highMech(v)) ? {reported:true} : "layer " + highMech(v) + " keeps its source name, and no import note says so"

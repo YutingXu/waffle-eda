@@ -716,12 +716,13 @@ globalThis.WaffleAltiumRecords = (() => {
     if (/^MECHANICAL([2-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
     return n || "Unknown";
   }
-  // The number of a mechanical layer above 16, else 0. Waffle's own key is "Mechanical 20"; an Altium import keeps
+  // The number of a mechanical layer above 16, else 0. Altium sets no limit to them; its layer ID counts them in 16 bits,
+  // whose upper half names other layers (the coverlays). Waffle's own key is "Mechanical 20"; an Altium import keeps
   // MECHANICAL20. The one-byte layer ends at Mechanical 16, so Altium writes such an object there and names its
   // own layer beside it: LAYER_V7 in a text record, the V7 layer ID in a binary one.
   function highMechanical(l) {
-    const m = /^(?:Mechanical |MECHANICAL)(1[7-9]|2\d|3[0-2])$/.exec(l || "");
-    return m ? Number(m[1]) : 0;
+    const m = /^(?:Mechanical |MECHANICAL)([1-9]\d{1,4})$/.exec(l || ""), n = m ? Number(m[1]) : 0;
+    return n > 16 && n <= 32767 ? n : 0;
   }
   function pcbLayerToName(l) {
     if (LAYER_TO_NAME[l]) return LAYER_TO_NAME[l];
