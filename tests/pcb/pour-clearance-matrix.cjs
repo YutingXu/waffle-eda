@@ -222,6 +222,38 @@ function scopedBoard(source){
   PP.apply(doc, null);
   edge(15);
 }
+// 6c. So does an unplated hole, alone or in a land, inside the pour or outside it. Copper that an earlier build poured
+//     up to its own clearance there reads stale.
+for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f47fbc63b7f"], [17, 3, "5:8a168fe3e0054b9b"]]) {
+  const hole = {id:"h", kind:"pad", shape:"circle", x, y:20, w:land, h:land, drill:3, layer:"Multi", plated:false, net:"", ...(land === 3 && {holeOnly:true})};
+  const p = PP.make(rect(20, 5, 50, 35), {id:"p", net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false});
+  const doc = {id:"npth", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":2}), items:[hole, p]};
+  PP.apply(doc, null);
+  const regs = doc.pcbDrawing.pours, at = x + 1.5 + 2;
+  assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from an unplated hole at " + x);
+  assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
+  assert.deepEqual(PP.stale(doc, null), []);
+  doc.pcbDrawing.pourSignatures.p = was;
+  assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
+}
+// 6d. A hole cell for one net leaves the holes of the others to the pour's own clearance.
+{
+  const p = PP.make(rect(5, 5, 55, 35), {net:"GND", layer:"Top", clearance:.3, removeDeadCopper:false}), set = rules(), base = set.list.find(r => r.type === "clearance");
+  set.list.unshift({...base, id:"far", name:"Far", priority:1, objects:{"poly-hole":2}, scope:WaffleDesignQueryRecord.selector("net", "SIG"), scope2:WaffleDesignQueryRecord.selector("all")}); base.priority = 2;
+  const doc = {id:"scoped", kind:"pcb", outline:rect(0, 0, 60, 40), rules:set, items:[via(20, 20, "SIG"), via(40, 20, "OTHER"), p]};
+  PP.apply(doc, null);
+  for (const [x, edge] of [[20, .15 + 2], [40, .3 + .3]]) assert.ok(!copperAt(x + edge - .03, 20, doc.pcbDrawing.pours) && copperAt(x + edge + .03, 20, doc.pcbDrawing.pours), "the hole at " + x);
+}
+// 6e. A power plane keeps its own clearance from every hole, and a hole beyond that does not make it stale.
+{
+  const relief = {expansion:.2, airGap:.25, width:.25, entries:4}, p = {...PP.make(rect(20, 5, 50, 35), {net:"GND", layer:"Inner 1", clearance:.3, removeDeadCopper:false}),
+    powerPlane:{pad:{style:"relief", ...relief}, via:{style:"direct", ...relief}}}, v = via(16, 20, "SIG");
+  const doc = {id:"plane", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[v, via(35, 20, "SIG"), p]};
+  PP.apply(doc, null);
+  assert.ok(copperAt(20.03, 20, doc.pcbDrawing.pours) && copperAt(35 + .15 + .33, 20, doc.pcbDrawing.pours) && !copperAt(35 + .15 + .27, 20, doc.pcbDrawing.pours));
+  v.x = 15;
+  assert.deepEqual(PP.stale(doc, null), []);
+}
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {
   const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');

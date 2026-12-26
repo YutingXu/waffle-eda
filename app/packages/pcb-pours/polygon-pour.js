@@ -3829,11 +3829,13 @@ globalThis.WafflePolygonPour=(()=>{
     return {gap:typeof options.clearanceFor==="function"?Infinity:gap,override:finite(options.clearance)?options.clearance:null,relief,minimum,hole};
   }
   // How far a pour with settings s can keep from copper or a hole. Its own clearance does not replace a rule's hole
-  // cell (clearanceFor). Two minimum clearances: the larger counts for both pours.
+  // cell, but for a power plane (clearanceFor). Two minimum clearances: the larger counts for both pours.
   function clearanceReach(s,reach){
     const own=replacingClearance(s);
-    return reach.override??(own!=null?Math.max(own,reach.hole):s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap);
+    return reach.override??(keepsHoleCell(s,reach)?reach.hole:own??(s.clearanceMode?Math.max(reach.minimum,reach.gap):reach.gap));
   }
+  // Whether a rule's hole cell is larger than the pour's own clearance and holds beside it.
+  const keepsHoleCell=(s,reach)=>reach.override==null&&!s.powerPlane&&reach.hole>(replacingClearance(s)??Infinity);
   function reliefReach(p,reach){
     let m=Math.max(reach.relief,p.reliefAirGap+p.reliefConductorWidth);
     for(const g of Object.values(p.powerPlane||{}))if(g&&typeof g==="object")
@@ -3847,8 +3849,8 @@ globalThis.WafflePolygonPour=(()=>{
   // As rules.js clearanceLimit and Altium: a hole keeps a clearance of its own only where the
   // winning rule names the Hole cell (Altium has no Hole object before AD20, and its single-value
   // rules never put a barrel farther out than its land). The polygon's own clearance replaces the
-  // rule's gaps, not its hole cell. A minimum clearance (replacingClearance) only raises them, but for a rule
-  // that goes below another (rules.js replaces).
+  // rule's gaps, not its hole cell (a power plane's replaces both, as in drc-pours.js pair). A minimum clearance
+  // (replacingClearance) only raises them, but for a rule that goes below another (rules.js replaces).
   const noHoleCell=()=>null;
   // The board's pours by id: once a job (with the rule set it holds, which is the job's), not once a pour.
   function pourOwners(doc,options){
@@ -3871,7 +3873,7 @@ globalThis.WafflePolygonPour=(()=>{
     const unknown=native?unanswered(compiled,["clearance"]):null;if(unknown)throw unknown;
     const winner=(a,b)=>{try{return compiled.clearanceRule(a,b);}catch(e){throw ruleError(e);}};
     // (An object's outline and box are made only for a scope that can read them.)
-    const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!(K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
+    const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!((fixed==null||!poly.powerPlane)&&K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
     const subject=hasHoleCell||fixed==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon",undefined,outlined):null;
     let owners;
     const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
@@ -3887,7 +3889,7 @@ globalThis.WafflePolygonPour=(()=>{
     const minimumOf=p=>p?.clearanceMode==="minimum"?p.clearance||0:0,least=minimumOf(poly);
     const raised=poly.clearanceMode!=="minimum"?gap=>gap:(gap,kind,item)=>Math.max(gap,least,
       kind==="poly"&&item?minimumOf(item.kind==="polygon"?item:(owners??=pourOwners(doc,options)).get(item.polygon)):0);
-    if(fixed!=null)gapFn=()=>fixed;
+    if(fixed!=null)gapFn=hasHoleCell?(net,kind,...at)=>kind==="hole"?Math.max(fixed,holeCell(net,...at)??0):fixed:()=>fixed;
     else if(!compiled?.clearanceReady&&!native){
       const base=ruleValue(rules,poly.net)??.2;
       gapFn=(net,kind,item)=>raised(Math.max(base,ruleValue(rules,net)??base),kind,item);
@@ -7777,13 +7779,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return fps.get(g);
   }
-  // The drills a row brings that may be without a land on some copper layer (WaffleResolvedLand.mayBeBare): {row, index,
-  // layer, box}, the pad's place in its footprint, the layer of its one land (oneLand; null for any other) and the box
-  // of the hole on the board. null for none.
+  // The drills a row brings that are unplated, or may be without a land on some copper layer
+  // (WaffleResolvedLand.mayBeBare): {row, index, layer, box}, the pad's place in its footprint, the layer of its one
+  // land (oneLand; null for any other) and the box of the hole on the board. null for none.
   function landlessHoles(i,defs){
     const part=i.kind==="part"?i:null;let out=null;
     (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
-      if(!WaffleResolvedLand.mayBeBare(p))return;
+      if(!(p.drill>0&&p.plated===false)&&!WaffleResolvedLand.mayBeBare(p))return;
       const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=WafflePCBAppearance.padCenter({x:+p.x||0,y:+p.y||0},part);
       (out||=[]).push({row:i,index,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
     });
@@ -8246,6 +8248,10 @@ globalThis.WafflePolygonPour=(()=>{
     Object.assign(basis,{version,changed:changedIds,holes,measured:WafflePCBPours.measuredCopper(rules),byRow});
     const cutouts=boardCutouts(doc);
     if(cutouts.list.length)/** @type {any} */(basis).beside=new Set(list.filter(p=>cutoutBeside(doc,settings(p),cutouts)).map(p=>p.id));
+    if(holes.size&&reach.hole)/** @type {any} */(basis).holed=new Set(list.filter(p=>{
+      const s=settings(p),area=keepsHoleCell(s,reach)&&signatureArea(s,reach);
+      return area&&[...holes.values()].some(own=>own.some(q=>!missesSignatureArea(q.box,0,area)));
+    }).map(p=>p.id));
     if(splitBoard(doc))/** @type {any} */(basis).ends=new Map(list.map(p=>[p.id,signedEnds(layerEnds(doc,defs,settings(p)))]));
     if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
@@ -8526,6 +8532,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(here&&necks&&nestedIslands(stored))h.value("necks of nested islands");
       // A pour used to keep no board clearance from a cutout outside the box it works in.
       if(here&&stored?.length&&basis.beside?.has(p.id))h.value("clearance from cutouts beside the pour");
+      // A pour's own clearance used to replace a rule's hole cell at a hole without a land.
+      if(here&&stored?.length&&basis.holed?.has(p.id))h.value("hole cell beside own clearance");
       // A pour that meets a region without its layer (it used to fill it): the regions it was cut by.
       const ends=basis.ends?.get(p.id);
       if(ends){h.value("layer ends");h.value(ends);}
