@@ -33,9 +33,9 @@ Object.assign(globalThis.WaffleIO ??= {}, (() => {
   }
   // A browser opens the file chooser only for a click made in the same window. A tool torn off
   // into its own window passes its document, so the hidden input is clicked where the user clicked.
-  // multiple: gives a list of files. A host's own picker opens one, so the input stands in for it.
+  // multiple: gives a list of files.
   function pickFile(exts,{doc,multiple=false}={}){
-    if(globalThis.WaffleHost?.pickFile&&!multiple)return WaffleHost.pickFile(exts);
+    if(globalThis.WaffleHost?.pickFile)return WaffleHost.pickFile(exts,{multiple});
     // A host picker needs no document, so look one up only for the browser input.
     const d=doc||document;
     return new Promise(resolve=>{const f=d.createElement("input");f.type="file";f.accept=exts.join(",");f.multiple=multiple;f.hidden=true;d.body.append(f);

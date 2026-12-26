@@ -64,7 +64,8 @@ interface WaffleHostAPI {
   gitHistory(): Promise<unknown>;
   gitRevision(revision: string): Promise<unknown>;
   gitRefs?(): Promise<unknown>;
-  pickFile(extensions: string[]): Promise<HostFile | null>;
+  pickFile(extensions: string[], options?: {multiple?: false}): Promise<HostFile | null>;
+  pickFile(extensions: string[], options: {multiple: boolean}): Promise<HostFile[] | HostFile | null>;
   /** Text exports travel as UTF-8; binary ones (zip, xlsx) as bytes. */
   exportFile(name: string, data: string | Uint8Array, options?: {diagnostics?: boolean}): Promise<unknown>;
   printPDF(name: string, bytes: Uint8Array): Promise<unknown>;
@@ -561,7 +562,8 @@ interface WaffleIOAPI {
     IterableIterator<{asset: {id: string; file: string; stepText?: string; zlib?: string}, f: F, parsed: ImportResult}>;
   modelNotes(parsed: ImportResult, count: number): void;
   serializer(): Promise<any>;
-  pickFile(exts: string[], options?: {doc?: Document}): Promise<File | null>;
+  pickFile(exts: string[], options?: {doc?: Document; multiple?: false}): Promise<File | null>;
+  pickFile(exts: string[], options: {doc?: Document; multiple: boolean}): Promise<File[] | File | null>;
   exportFile(name: string, text: string | Uint8Array, options?: {diagnostics?: boolean; manufacturing?: boolean}): Promise<unknown>;
   exportBinaryCopy(name: string, bytes: Uint8Array, sourceFile: File | null | undefined): Promise<unknown>;
 }

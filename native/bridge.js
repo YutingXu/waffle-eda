@@ -851,7 +851,8 @@
         branches:list.filter(x=>x.kind==="branch").map(x=>({name:x.short,revision:x.revision,current:x.name===r.ref})),
         tags:list.filter(x=>x.kind==="tag").map(x=>({name:x.short,revision:x.revision}))};
     },
-    async pickFile(extensions){const files=await request("pick",{extensions});return files.length?makeFile(files[0]):null;},
+    // multiple: more files than one can be chosen; the answer is a list.
+    async pickFile(extensions,{multiple=false}={}){const files=(await request("pick",{extensions,...(multiple&&{multiple})})).map(makeFile);return multiple?files:files[0]??null;},
     // Text exports travel as UTF-8 text; binary ones (zip, xlsx) as base64 data.
     exportFile(name,data,options){return request("export",data instanceof Uint8Array?{name,data:encodeBytes(data)}:{name,text:data},
       undefined,options?.diagnostics!==true);},
