@@ -399,6 +399,7 @@ globalThis.WafflePaneHost = (() => {
     if (!stage?.getBoundingClientRect || !card.offsetWidth) return;
     cardAnchors.set(card, anchor);
     card.style.maxBlockSize = "";
+    card.style.setProperty("--ui-popover-room", "100%");
     const sb = stage.getBoundingClientRect(), W = stage.clientWidth, H = stage.clientHeight, w = card.offsetWidth, h = card.offsetHeight;
     // Controls floating over the stage, in stage pixels: those in its upper half push the card down, the rest
     // end the card above them.
