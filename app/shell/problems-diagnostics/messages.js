@@ -454,7 +454,6 @@ globalThis.WaffleMessages = (() => {
     function placeExport() {
       // Fixed positioning needs the summary's own coordinates when the dock header has scrolled.
       const anchor = exportSummary.getBoundingClientRect(), viewport = document.documentElement, gap = 4;
-      exportItems.style.maxHeight = "";
       const width = exportItems.offsetWidth, height = exportItems.offsetHeight;
       const left = Math.max(gap, Math.min(anchor.left, viewport.clientWidth - width - gap));
       const below = anchor.bottom + gap;

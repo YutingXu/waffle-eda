@@ -421,7 +421,7 @@ globalThis.WaffleContextMenu = (() => {
   // level with the row, shifted up to fit. A menu taller than the window scrolls (.menu-scroll shadows).
   // The top edge stays below the macOS title bar (--window-caption-height, docs/ui-library.md).
   const captionTop = (d = document) => (parseFloat((winOf(d)?.getComputedStyle || getComputedStyle)(d.documentElement).getPropertyValue("--window-caption-height")) || 0);
-  const shifted = new WeakMap(); // menu -> [its own left, the left that brought it inside]
+  const shifted = new WeakSet(); // the menus moved sideways: their own right end is off
   function fitMenu(menu, row) {
     const d = docOf(menu) || document, w = winOf(d);
     const s = menu.style, M = 4, W = w.innerWidth, H = w.innerHeight, T = M + captionTop(d);
@@ -435,7 +435,7 @@ globalThis.WaffleContextMenu = (() => {
         for (const a of n.getAnimations?.() || []) a.finish();
       }
       s.position = "fixed"; s.left = s.top = "0px"; s.right = s.bottom = "auto";
-    } else if (s.left && s.left === shifted.get(menu)?.[1]) {s.left = shifted.get(menu)[0]; s.right = "";}
+    } else if (shifted.delete(menu)) s.right = "";
     // Use the menu's settled dimensions to fit it even while its entrance scales the box.
     const box = menu.getBoundingClientRect(), r = {left:box.left, top:box.top, width:menu.offsetWidth || box.width, height:menu.offsetHeight || box.height};
     r.right = r.left + r.width; r.bottom = r.top + r.height;
@@ -451,7 +451,7 @@ globalThis.WaffleContextMenu = (() => {
       const top = menu.closest(".appbar") ? M : T;
       if (r.top < top || r.bottom > H - M) s.maxHeight = (r.top < top ? r.bottom - top : H - r.top - M) + "px";
       const dx = Math.max(M - r.left, Math.min(0, W - M - r.right));
-      if (dx) {const own = s.left; s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; shifted.set(menu, [own, s.left]);}
+      if (dx) {s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; shifted.add(menu);}
     }
     menu.classList.toggle("menu-scroll", menu.scrollHeight > menu.clientHeight + 1);
   }
@@ -895,7 +895,6 @@ globalThis.WaffleContextMenu = (() => {
     if (pointer) {x -= POINTER_INSET; y -= POINTER_INSET;}
     const menu = root;
     globalThis.WaffleLayer.placed(menu, () => {
-      menu.style.maxHeight = "";
       const width = menu.offsetWidth, height = menu.offsetHeight;
       const left = Math.max(4, Math.min(x, targetWin.innerWidth - width - 4));
       const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - height : y, targetWin.innerHeight - height - 4));

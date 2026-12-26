@@ -109,18 +109,23 @@ globalThis.WaffleLayer = (() => {
   }
   // A menu, popover or picker that its feature puts in the window (under a button, at the pointer). put() runs now, and
   // again whenever the window itself changes size while node is shown: a window made smaller never leaves it outside,
-  // and one made larger gives it its own place back.
+  // and one made larger gives it its own place back. put() finds the node without the place it had: beside the old one
+  // there may be less room than its content wants, and it would be measured too narrow.
   const puts = new WeakMap();
   function placed(node, put) {
     puts.set(node, put);
     node.dataset.placed = "";
-    put();
+    place(node);
+  }
+  function place(node) {
+    node.style.left = node.style.top = node.style.maxHeight = "";
+    puts.get(node)?.();
   }
   // After everything else that hears the resize: what a popover hangs from may move with it (a floating panel).
   // (The dock sends a resize event of its own after a sash step; the window is then as large as before.)
   function sized(e) {
     if (e.isTrusted) e.currentTarget.requestAnimationFrame(() => {
-      for (const node of this.document.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) puts.get(node)?.();
+      for (const node of this.document.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) place(node);
     });
   }
   onDoc(({type, doc: d, win}) => {
