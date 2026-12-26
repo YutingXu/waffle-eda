@@ -4,11 +4,12 @@
 // placement IDs, never project names, board IDs or array positions. Working
 // designs are borrowed for this read. Use snapshots to compare across edits.
 // A placement may name the one board of its project it installs, by document ID.
+// designs: a Map the caller keeps to decode each frozen revision once across several reads of the same projects.
 if (!globalThis.WaffleRevisionStore && typeof require === "function") require("./revision-store.js");
 globalThis.WaffleProjectSelection = (() => {
   const R = globalThis.WaffleRevisionStore;
 
-  function resolve(root, {children, release = false} = {}) {
+  function resolve(root, {children, release = false, designs = new Map()} = {}) {
     const sources = new Map(), ancestors = new Set(), result = [];
     const pending = [{link: root, path: []}];
     // A frozen design is decoded once even when several placements use it
@@ -29,7 +30,8 @@ globalThis.WaffleProjectSelection = (() => {
       if (!versions) sources.set(owner, versions = new Map());
       let state = versions.get(entry);
       if (!state) {
-        const source = entry ? R.designOf(owner, entry) : owner;
+        if (entry && !designs.has(entry)) designs.set(entry, R.designOf(owner, entry));
+        const source = entry ? designs.get(entry) : owner;
         versions.set(entry, state = {source, views: new Map()});
       }
       const {source, views} = state;
