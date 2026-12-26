@@ -249,7 +249,10 @@ globalThis.WaffleMCAD = (() => {
         if (!def?.footprint) continue;
         if (!include || include(i, def)) {
           const {altDef: alt, item: modelItem} = G.WaffleSTEP?.modelPart(project, doc, i, defs, variant) || {item: i};
-          const body = alt ? G.WafflePCBAppearance.readDefinition(defs, alt.id, doc, i) : def;
+          // An alternate turned over with its part has an outline of its own.
+          const altId = alt && (defs.get(alt.id) === alt ? alt.id : alt.id + "|" + (i.layer || "Top") + (A().pcbMirror.turned(alt, defs) ? "|over" : ""));
+          if (alt && !defs.has(altId)) defs.set(altId, {...alt, id: altId});
+          const body = alt ? G.WafflePCBAppearance.readDefinition(defs, altId, doc, i) : def;
           parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(modelItem.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
             side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(modelItem, body, project, defs), package: String(body.footprint?.name || body.name || body.id), def: body.id,
             get body() { return packageBody(this); }, model: modelName(modelItem, body), locked: i.locked === true, ...(i.mirror === true && {mirror: true}), ...seatOf(i, i.layer === "Bottom" ? "Bottom" : "Top")});

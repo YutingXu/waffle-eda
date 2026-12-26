@@ -343,10 +343,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
   // The placed model (including its height) belongs to the original package.
-  // Keep variant values and parameters when switching to an alternate body.
+  // Keep variant values and parameters when switching to an alternate body, which lies as the part's own would.
   function modelPart(project, doc, item, defs, variant) {
     const variants = globalThis.WaffleVariants;
-    const altDef = variants?.modelDef(project, item, defs, variant);
+    const altDef = globalThis.Waffle.pcbMirror.inPlaceOf(variants?.modelDef(project, item, defs, variant), defs.get(item.def), defs, item.layer === "Bottom");
     const display = variants?.displayItem(project, doc, item, defs, variant) || item;
     return {altDef, item: altDef && item.model3d ? Object.create(globalThis.WafflePackedBoard.plain(display), {model3d: {value: null}}) : display};
   }
@@ -757,7 +757,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
         const ownM3 = dispItem.model3d;
-        const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, def, defM3, defs);
+        const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, mDef, defM3, defs);
         const generatedBody = () => {
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
           const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);

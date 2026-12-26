@@ -1324,6 +1324,17 @@ globalThis.Waffle = (() => {
         return {...out,...bodiesDrawn({model3d:def.model3d},def,defs,bottom),footprint:draw(def.footprint),...(def.footprints&&{footprints:def.footprints.map(draw)})};
       };
     }
+    // def turned over to the other side. modelTurned says that the model's half turn is added when it is read (modelOn).
+    const mirrored=(def,inner=0)=>({...def,mirrorOf:def.id,modelTurned:!def.mirrorOf||def.modelTurned===false,footprint:footprint(def.footprint,inner),
+      ...(Array.isArray(def.footprints)&&{footprints:def.footprints.map(fp=>footprint(fp,inner))})});
+    // other as it lies in the place of a part of def: on the part's side, and in the drawing the part's angle counts from.
+    function inPlaceOf(other,def,defs,bottom){
+      if(!other?.footprint)return other;
+      const on=(facing(other)==="Bottom")===bottom?other:mirrored(other),over=turned(def,defs);
+      if(turned(on,defs)===over)return on;
+      const out=standalone(on,defs),model=out.model3d&&{model3d:turnedPose(out.model3d)};
+      return {...out,...model,turnedOver:over,footprint:halfTurned(out.footprint),...(out.footprints&&{footprints:out.footprints.map(halfTurned)})};
+    }
     // The definition others are mirrors of: a part and its flipped twin have one drawing.
     const original=(def,defs,depth=0)=>{const from=def?.mirrorOf&&depth<=8?definitionOf(defs,def.mirrorOf):null;return from?.footprint?original(from,defs,depth+1):def;};
     // A PCB part's own `mirror` flag reflects its footprint about the local Y axis and keeps every
@@ -1333,7 +1344,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,facing,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,libraryDrawings,original,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,facing,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock
