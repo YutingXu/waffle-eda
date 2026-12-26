@@ -29,10 +29,10 @@ test("the registry covers every engine under namespaced ids", () => {
   for (const type of Object.keys(R.types)) assert.ok(WaffleFindings.check("layout." + type), "rule type " + type);
   for (const c of E.CHECKS) assert.ok(WaffleFindings.check("schematic." + c.id), "ERC check " + c.id);
   assert.ok(WaffleFindings.check("schematic.pinMatrix"));
-  for (const c of WaffleDFM.CHECKS) assert.equal(WaffleFindings.check("layout.fab." + c.id)?.origin, "fab", "DFM check " + c.id);
+  for (const c of WaffleDFM.CHECKS) assert.equal(WaffleFindings.check("layout.fab." + c.id)?.source, "dfm", "DFM check " + c.id);
   for (const c of WaffleInsights.checks()) {
     const e = WaffleFindings.check((c.kind === "pcb" ? "layout" : "schematic") + ".hint." + c.id);
-    assert.ok(e, "insight " + c.id); assert.deepEqual([...e.tiers], ["hint"]); assert.equal(e.incremental, c.scope);
+    assert.ok(e, "insight " + c.id); assert.equal(e.source, "insights");
   }
   for (const k of Object.keys(WaffleDRCFixes.EXTRA)) assert.ok(WaffleFindings.check("layout." + k), "extra " + k);
   assert.throws(() => WaffleFindings.provide({id: "x", finding: x => x, checks: [{id: "clearance"}]}), /namespaced/);
