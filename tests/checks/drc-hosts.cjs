@@ -188,10 +188,11 @@ require("../support/async-suite.cjs")(async () => {
     const without = (name, fn) => { const was = globalThis[name]; delete globalThis[name]; try { return fn(); } finally { globalThis[name] = was; } };
     for (const name of WaffleDRCPours.NEEDS) for (const check of [WaffleDRCPours.verify, (...a) => WaffleDRCPours.session().steps(...a).next()])
       assert.throws(() => without(name, () => check(board, defs, rules, {project: after})), {message: "Poured copper cannot be checked: " + name + " is not loaded."});
-    // No other module loaded here has a part in its answer, but for the compiler of rule scopes, which the check waits for.
-    const others = Object.keys(globalThis).filter(name => /^Waffle/.test(name) && !WaffleDRCPours.NEEDS.includes(name) && !/^WaffleD(RCPours|esignQuery)/.test(name));
+    // No other module loaded here has a part in its answer, but for the compiler of rule scopes (two modules), which the
+    // check waits for. (Each check reads the project afresh: copper once decoded is kept.)
+    const others = Object.keys(globalThis).filter(name => /^Waffle/.test(name) && !WaffleDRCPours.NEEDS.includes(name) && !/^WaffleD(RCPours|esignQuery(Context)?)$/.test(name));
     assert.ok(others.length > 9, others.join());
-    for (const name of others) assert.deepEqual(without(name, () => found(after, globalThis)), manual, "without " + name);
+    for (const name of others) assert.deepEqual(without(name, () => found(JSON.parse(JSON.stringify(after)), globalThis)), manual, "without " + name);
     const result = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true})), {changes, stats} = result;
     const failed = ["The design rule check failed for 5 boards: their violations are not compared."];
     assert.equal(changes.filter(c => c.category === "drc").length, 0);
