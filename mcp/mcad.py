@@ -14,6 +14,7 @@ reader in app/shared/parsers/mcad-xml.js (no DTD, no entities) and STEP by the b
 Nothing referenced by a file (3D models, schema locations) is fetched.
 """
 from pathlib import Path
+import codecs
 import re
 
 from board_runner import MODULES, HERE
@@ -23,9 +24,11 @@ MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "
 TOOLS = ("mcad_status", "import_mcad_changes", "export_idx")
 FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|idf|brd)$", re.I), "step": re.compile(r"\.(step|stp)$", re.I)}
 CAPS = {"idx": 64 * 2**20, "idf": 32 * 2**20, "step": 32 * 2**20}
-COVERAGE = {"export-idx-baseline": ("tool", "export_idx"), "export-idx-changes": ("tool", "export_idx"), "export-idx-response": ("tool", "export_idx"),
-            "export-idf": ("tool", "export_idx"), "import-idx": ("tool", "import_mcad_changes"), "import-step-outline": ("tool", "import_mcad_changes"),
-            "import-enclosure": ("tool", "mcad_status"), "mcad-panel": ("tool", "mcad_status")}
+# Encodings an IDX file may declare, as the app's TextDecoder reads them (WHATWG Encoding: ISO-8859-1 is windows-1252, GB2312 is GB18030).
+XML_CODECS = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "iso8859-11": "cp874", "tis-620": "cp874", "gb2312": "gb18030", "gbk": "gb18030",
+              "gb_2312": "gb18030", "gb_2312-80": "gb18030", "shift_jis": "cp932", "euc_kr": "cp949", "big5": "big5hkscs", "big5hkscs": "big5hkscs", "windows-949": "cp949", "x-sjis": "cp932", "x-gbk": "gb18030",
+              **{c: c for c in ("cp1250", "cp1251", "cp1252", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp866", "cp874", "cp932", "cp949", "gb18030", "euc_jp",
+                                "iso2022_jp", "koi8-r", "koi8-u", "mac-roman", *(f"iso8859-{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16)))}}
 
 
 def tools(T, edit, page):
@@ -36,7 +39,7 @@ def tools(T, edit, page):
     ids = {"type": ["string", "array"], "pattern": "^all$", "maxLength": 3, "items": {"type": "string", "maxLength": 32}, "maxItems": 5000,
            "description": "Proposal IDs (p1, p2, ...) or \"all\"."}
     T.append(("mcad_status", "ECAD-MCAD status of a board (read-only): the IDX baseline and what changed since it, pending MCAD proposals with their "
-              "before/after, the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
+              "before/after (changed_here: the object was edited in Waffle since the import), the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
               "between every component body and the enclosure (gap mm, default the board's setting or 1); derive also lists the outline and keep-out "
               "proposals a section or face of the enclosure would make." + note,
               dict(document_id=doc, enclosure=path, gap={"type": "number", "minimum": 0, "maximum": 100},
@@ -46,7 +49,7 @@ def tools(T, edit, page):
                                                                                          "up": {"type": "boolean"}, "inset": {"type": "number", "minimum": 0, "maximum": 50}}},
                    list={"type": "boolean", "description": "List pending proposals (default true)."}), [], "read"))
     T.append(("import_mcad_changes", "Read an MCAD file and return its changes as proposals: IDX (.idx, .xml; SendInformation, SendChanges or a response), "
-              "IDF 3.0 (.emn) or a STEP board (.step: outline, cutouts, holes). Components moved, rotated or flipped, the board outline, new or changed "
+              "IDF 3.0 or 2.0 (.emn) or a STEP board (.step: outline, cutouts, holes). Components moved, rotated or flipped, the board outline, new or changed "
               "holes and keep-outs (with heights) are matched to Waffle objects by IDX identifier, then designator or position. The proposals are stored "
               "with the board (the MCAD panel lists them); accept and reject take proposal IDs or \"all\". Applying them finishes like every edit." + note,
               dict(path=path, text={"type": "string", "maxLength": 64 * 2**20, "description": "The file's text instead of path."},
@@ -60,8 +63,14 @@ def tools(T, edit, page):
               "which finishes as a proposal or write like an edit.",
               dict(kind={"enum": ["baseline", "changes", "response", "idf"]}, document_id=doc, record={"type": "boolean"},
                    batch={"type": "string", "maxLength": 32, "description": "Response: the received batch (default the last decided one)."},
-                   pin_holes={"type": "boolean", "description": "Also every plated footprint hole (default false: free holes and non-plated footprint holes)."},
-                   vias={"type": "boolean", "description": "Also via holes (default false)."}, output_dir=AU.OUTPUT, date=AU.DATE, **edit), ["kind"], "edit"))
+                   pin_holes={"type": "boolean", "description": "Also every plated footprint hole (default false: free holes and non-plated footprint holes). Later change sets keep to it."},
+                   vias={"type": "boolean", "description": "Also via holes (default false). Later change sets keep to it."}, output_dir=AU.OUTPUT, date=AU.DATE, **edit), ["kind"], "edit"))
+
+# The five bytes windows-1252 leaves open are control characters to a TextDecoder.
+WESTERN = "".join(bytes((b,)).decode("cp1252", "ignore") or chr(b) for b in range(256))
+COVERAGE = {"export-idx-baseline": ("tool", "export_idx"), "export-idx-changes": ("tool", "export_idx"), "export-idx-response": ("tool", "export_idx"),
+            "export-idf": ("tool", "export_idx"), "import-idx": ("tool", "import_mcad_changes"), "import-step-outline": ("tool", "import_mcad_changes"),
+            "import-enclosure": ("tool", "mcad_status"), "mcad-panel": ("tool", "mcad_status")}
 
 
 def _read(au, rel, kinds):
@@ -78,11 +87,34 @@ def _read(au, rel, kinds):
         raise ValueError("File not found: " + rel + ".")
     if source.stat().st_size > CAPS[kind]:
         raise ValueError("The file is larger than " + str(CAPS[kind] // 2**20) + " MB.")
-    raw = source.read_bytes()
+    return _text(source.read_bytes(), kind), kind, source.name
+
+
+def _text(raw, kind):
+    """The file in its own encoding, as the app reads it (WaffleImportFormats.decodeText). A STEP file is ASCII, whatever its strings hold."""
+    if raw[:2] in (b"\xff\xfe", b"<\0"):
+        return raw.decode("utf-16-le", "replace").removeprefix("\ufeff")
+    if raw[:2] in (b"\xfe\xff", b"\0<"):
+        return raw.decode("utf-16-be", "replace").removeprefix("\ufeff")
     try:
-        return raw.decode("utf-8-sig"), kind, source.name
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return raw.decode("latin-1"), kind, source.name
+        if kind == "step":
+            return raw.decode("latin-1")
+    declared = re.match(rb"\s*<\?xml\s[^>]*?\bencoding\s*=\s*[\"']([A-Za-z0-9._:-]{1,40})[\"']", raw[:256])
+    label = declared[1].decode().lower() if declared else "utf-8"
+    if re.match("utf|ucs|.*10646", label):
+        text = raw.decode("utf-8", "replace")
+        damaged = text.count("\ufffd")
+        if sum(c > "\x7f" for c in text) >= 2 * damaged:
+            return text.removeprefix("\ufeff")
+    try:
+        codec = XML_CODECS.get(label) or XML_CODECS.get(codecs.lookup(label).name)
+    except LookupError:
+        codec = None
+    if codec and codec != "cp1252":
+        return raw.decode(codec, "replace")
+    return codecs.charmap_decode(raw, "strict", WESTERN)[0]
 
 
 def mcad_status(au, a):

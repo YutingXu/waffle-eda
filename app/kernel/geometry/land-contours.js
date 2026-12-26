@@ -37,24 +37,12 @@ globalThis.WaffleLandContours=(()=>{
     const curves=globalThis.WaffleGeometryCurves;
     return curves.flatten(edges,tolerance).slice(0,-1);
   }
-  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
-  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, and by region-limits.js.
-  function offsetPoly(pts, e) {
-    const n = pts.length;
-    if (n < 3) return null;
-    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
-    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
-    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
-    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
-    const a1 = area(out);
-    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
-  }
   function expandPad(g, e) {
     if (!e) return g.w > 0 && g.h > 0 ? g : null;
     const w = g.w + 2 * e, h = g.h + 2 * e, min = Math.min(w, h);
     if (!(min > 1e-6)) return null;
     if (g.shape === "custom") {
-      const poly = offsetPoly(g.poly, e);
+      const poly = WafflePCBAppearance.offsetPoly(g.poly, e);
       return poly ? {...g, poly, w, h, min} : null;
     }
     const clamp = v => Math.max(0, Math.min(min / 2, v));
@@ -545,5 +533,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:WafflePCBAppearance.offsetPoly,placedCopper,taper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();

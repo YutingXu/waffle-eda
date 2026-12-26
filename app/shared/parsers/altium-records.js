@@ -32,7 +32,10 @@ globalThis.WaffleAltiumRecords = (() => {
   function decodeCp1252(bytes) { return cp1252.decode(bytes); }
   function encodeCp1252(text, allowRawBytes = false) {
     const s = String(text ?? ""), out = new Uint8Array(s.length);
+    // Most of a whole file is ASCII, whose UTF-8 bytes are the same ones. Any other character takes more bytes than units.
+    const step = 1024;
     for (let i = 0; i < s.length; i++) {
+      if (i % step === 0 && s.length - i >= step && utf8Enc.encodeInto(s.slice(i, i + step), out.subarray(i, i + step)).read === step) { i += step - 1; continue; }
       const c = s.charCodeAt(i);
       out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || (allowRawBytes && UNDEFINED_CP1252.has(c)) ? c : CP1252[c] ?? 0x3f;
     }
@@ -151,23 +154,96 @@ globalThis.WaffleAltiumRecords = (() => {
     return line;
   }
   const cleanField = s => String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
+  const PLAIN_TEXT = /^[ -{}~]*$/; // printable ASCII without "|": cleanField and Windows-1252 leave it as it is
   function record(fields, report) {
     const out = [];
     for (const [k, raw] of fields) {
       if (raw === undefined || raw === null) continue;
-      const v = typeof raw === "string" ? cleanField(raw) : String(raw);
-      if (v !== String(raw)) report?.("Text with a line break, a tab or a | was changed, as an Altium record cannot hold them: a space or a \u00a6 is written instead.");
-      if (typeof raw !== "string" || Array.from(v).every(ch => isCp1252Char(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
+      if (typeof raw !== "string" || PLAIN_TEXT.test(raw)) { out.push(k + "=" + raw); continue; }
+      const v = cleanField(raw);
+      if (v !== raw) report?.("Text with a line break, a tab or a | was changed, as an Altium record cannot hold them: a space or a \u00a6 is written instead.");
+      if (Array.from(v).every(ch => isCp1252Char(ch.codePointAt(0)))) { out.push(k + "=" + v); continue; }
       out.push(k + "=" + Array.from(v, ch => isCp1252Char(ch.codePointAt(0)) ? ch : "?").join(""));
       out.push("%UTF8%" + k + "=" + Array.from(utf8Enc.encode(v), b => b < 0x80 || b >= 0xa0 ? String.fromCharCode(b) : BYTE_CHAR.get(b) ?? String.fromCharCode(b)).join(""));
       report?.("Text outside the Windows-1252 code page is written as %UTF8% fields, with \"?\" in the plain field.");
     }
     return "|" + out.join("|");
   }
+  // A text with "?" for each character outside Windows-1252, as an 8-bit field has it.
+  const plainText = s => decodeCp1252(encodeCp1252(s));
+  // A property row of a binary PCB file. Altium ends one that has text beyond ASCII with the character codes of each such
+  // field (UNICODE__<key>) and UNICODE=EXISTS. KiCad takes the name of a net and a footprint's description from the %UTF8% form instead.
+  function pcbRecord(fields, report) {
+    const wide = fields.filter(([, v]) => typeof v === "string" && /[^\x00-\x7e]/.test(v));
+    if (!wide.length) return record(fields, report);
+    return record([...fields.map(([k, v]) => [k, typeof v !== "string" || k === "NAME" || k === "DESCRIPTION" ? v : plainText(v)]),
+      ...wide.map(([k, v]) => ["UNICODE__" + k, encodeWideText(cleanField(v))]), ["UNICODE", "EXISTS"]], report);
+  }
+  // A footprint library names its patterns in Windows-1252 only, and a reader finds the footprint by that name. Any
+  // other character is written there as its code point (U+57FA), and the name itself stands first in the description.
+  const plainChar = ch => isCp1252Char(ch.codePointAt(0)) ? ch : "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+  // A library holds a name in at most 255 bytes. A longer one keeps its start and ends in a code of the whole name, with
+  // room for the number that keeps two footprints apart and for the ending of the file KiCad makes of each.
+  const NAME_LENGTH = 220, nameStem = NAME_LENGTH - 9;
+  function plainName(name) {
+    const own = cleanField(name).trim(), plain = Array.from(own, plainChar).join("").trim();
+    return plain.length > NAME_LENGTH ? plain.slice(0, nameStem) + "_" + uniqueId(own) : plain;
+  }
+  // The full name of a footprint written as `pattern` (plainName), with the number that keeps two apart.
+  const numberedName = (name, pattern) => cleanField(name).trim() + pattern.slice(plainName(name).length);
+  const nameFirst = (name, description) => !description ? name : (description + ": ").startsWith(name + ": ") ? description : name + ": " + description;
+  // The name that plainName wrote as `plain`, from its description; `plain` itself where that does not start with it.
+  function fullName(plain, description) {
+    const text = String(description ?? "");
+    if (/U\+[0-9A-F]{4}/.test(plain)) {
+      let name = "", spelled = "";
+      for (const ch of text) {
+        name += ch; spelled += plainChar(ch);
+        if (spelled === plain) return name;
+        if (!plain.startsWith(spelled)) break;
+      }
+    }
+    const [, stem, number = ""] = /^(.*_[A-Z]{8})(_\d+)?$/.exec(plain) || [];
+    // Names of more than a thousand characters are not looked for: each ": " of the text can end the name.
+    if (stem?.length === NAME_LENGTH) for (let end = text.indexOf(": "); ; end = text.indexOf(": ", end + 1)) {
+      const name = end < 0 ? text : text.slice(0, end);
+      if (name.length > 1024) break;
+      if (name.endsWith(number) && plainName(name.slice(0, name.length - number.length)) === stem) return name;
+      if (end < 0) break;
+    }
+    return plain;
+  }
   function encodeWideText(s) {
     const str = String(s ?? ""), out = new Array(str.length);
     for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i);
     return out.join(",");
+  }
+  // WideStrings6: the exact text of each Texts6 row that names its number. A row is its number (its own place in the stream),
+  // its length in bytes with the closing zero, and the UTF-16 text; an empty text has the length 2 and no bytes.
+  // Where each text is, or null for another framing.
+  function wideStringRows(bytes) {
+    const rows = [];
+    if (!bytes?.length) return null;
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let pos = 0; pos < bytes.length;) {
+      if (pos + 8 > bytes.length || v.getUint32(pos, true) !== rows.length) return null;
+      const size = v.getUint32(pos + 4, true), length = size > 2 ? size : 0;
+      pos += 8;
+      if (size & 1 || pos + length > bytes.length) return null;
+      rows.push({pos, size, length});
+      pos += length;
+    }
+    return rows;
+  }
+  function wideStrings(bytes) {
+    const rows = wideStringRows(bytes), v = rows && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return rows && new Map(rows.map(({pos, length}, i) => {
+      const codes = Array.from({length: length / 2}, (_, k) => v.getUint16(pos + 2 * k, true)), end = codes.indexOf(0);
+      if (end >= 0) codes.length = end;
+      let text = "";
+      for (let k = 0; k < codes.length; k += 8192) text += String.fromCharCode(...codes.slice(k, k + 8192));
+      return [i, text];
+    }));
   }
   function decodeWideText(raw) {
     if (!raw || !/^(?:\d{1,5},)*\d{1,5}$/.test(raw)) return null;
@@ -305,8 +381,10 @@ globalThis.WaffleAltiumRecords = (() => {
     const named = new Map(), described = new Map();
     for (const fm of def.footprintModels || []) if (fm?.name && fm.description) described.set(String(fm.name).trim().toLowerCase(), fm.description);
     for (const fp of footprints) {
-      const name = String(fp?.name || "").trim(), lower = name.toLowerCase();
-      if (name && !named.has(lower)) named.set(lower, {name, pinMap: fp.pinMap || null, description: fp.description || described.get(lower) || name});
+      const name = fp?.fullName ? fp.name : plainName(fp?.name ?? ""), lower = name.toLowerCase();
+      if (!name || named.has(lower)) continue;
+      const full = fp.fullName || cleanField(fp.name).trim(), description = fp.description || described.get(full.toLowerCase());
+      named.set(lower, {name, pinMap: fp.pinMap || null, description: full === name ? description || name : nameFirst(full, description)});
     }
     if (!named.size && !models.length && !def.spiceModel && !def.ibisModel) return;
     const list = push(owner, [["RECORD", 44]]);
@@ -488,6 +566,30 @@ globalThis.WaffleAltiumRecords = (() => {
     35: 0x01030008, 36: 0x01030009, 37: 0x0103000a, 38: 0x0103000b,
     55: 0x0103000c, 56: 0x0103000d, 73: 0x0103000e, 74: 0x0103000f
   });
+  // An object's own solder and paste mask expansions, under the property names Altium writes.
+  function expansionFields(o) {
+    return [["maskExpansion", "SOLDERMASK"], ["pasteExpansion", "PASTEMASK"]].flatMap(([field, key]) => Number.isFinite(o[field]) ?
+      [[key + "EXPANSIONMODE", "Manual"], [key + "EXPANSION_MANUAL", mil(o[field])]] : []);
+  }
+
+  // The drawn edge of a filled shape (artworkInk, strokeOutline) as open lines and arcs of its width: a fill or a
+  // region of Altium's has no edge of its own.
+  function edgeStrokes(s) {
+    if (!s.fill || s.cutout || !s.strokeOutline || !(s.width > 0) || !(s.points?.length >= 3)) return [];
+    const {fill, fillRect, strokeOutline, regionShape, arc, ...edge} = s, contour = globalThis.WaffleBoardShape?.regionOf?.(s)?.contour;
+    if (!contour?.some(e => e.kind === "arc")) return [{...edge, closed: true}];
+    return contour.map(e => e.kind === "arc" ? {...edge, closed: false, arc: e, points: [globalThis.Waffle.arcPoint(e, e.start), globalThis.Waffle.arcPoint(e, e.end)]} :
+      {...edge, closed: false, points: [e.a, e.b]});
+  }
+
+  // MODEL.3D.ROTZ of a 3D body turned by `turn` degrees in the board plane. Altium keeps that turn here and leaves
+  // MODEL.2D.ROTATION at 0. The model of a body on the bottom is turned over, so there it runs the other way. The
+  // outline of an extruded body is drawn already turned.
+  function bodyRotZ(extruded, side, turn, rotZ) {
+    turn = mod(turn, 360);
+    return extruded || !turn ? rotZ : mod(Math.round((rotZ + (side === "Bottom" ? -turn : turn)) * 1e6) / 1e6, 360);
+  }
+
   // A layer code from pcbLayerToByte: the layer byte, with the number of a mechanical layer above 16 over it.
   function v7LayerId(layerByte) {
     if (layerByte > 255) return 0x01020000 + (layerByte >> 8);
@@ -533,7 +635,7 @@ globalThis.WaffleAltiumRecords = (() => {
     dv.setInt32(17, u(-a[1]), true);
     dv.setInt32(21, u(b[0]), true);
     dv.setInt32(25, u(-b[1]), true);
-    dv.setInt32(29, Math.max(1, u(width)), true);
+    dv.setInt32(29, Math.max(width > 0 ? 1 : 0, u(width)), true);
     setV7(dv, 41, layerByte);
     if (mask != null) geom[45] = mask;
     return typedRecord(4, geom);
@@ -545,7 +647,7 @@ globalThis.WaffleAltiumRecords = (() => {
     dv.setInt32(21, Math.max(1, u(r)), true);
     dv.setFloat64(25, startDeg, true);
     dv.setFloat64(33, endDeg, true);
-    dv.setInt32(41, Math.max(1, u(width)), true);
+    dv.setInt32(41, Math.max(width > 0 ? 1 : 0, u(width)), true);
     setV7(dv, 52, layerByte);
     if (mask != null) geom[56] = mask;
     return typedRecord(1, geom);
@@ -562,7 +664,8 @@ globalThis.WaffleAltiumRecords = (() => {
     return typedRecord(6, geom);
   }
   const testHead = o => ({tentTop: !!o.tent?.top, tentBottom: !!o.tent?.bottom, testTop: !!o.fabTestpoint && o.fabTestpoint !== "Bottom", testBottom: !!o.fabTestpoint && o.fabTestpoint !== "Top"});
-  // A via with one diameter on every layer (geom[74] 0 = simple stack, 32 per-layer diameters from 75).
+  // A via: geom[74] is the stack mode (0 one diameter, 2 a diameter for each layer, as Altium's boards have it), with the
+  // diameters of Top, Mid 1 to 30 and Bottom from 75. 0 is a layer without a land.
   function viaRecord(o, pos, head = {}, u = ticks) {
     const geom = new Uint8Array(316), dv = primitiveHeader(geom, 74, {...head, ...testHead(o)});
     const dia = u(o.diameter, true), drill = u(o.drill, true);
@@ -576,22 +679,28 @@ globalThis.WaffleAltiumRecords = (() => {
       dv.setInt32(54, u(o.maskExpansion), true);
       geom[66] = 2;
     }
-    for (let i = 0; i < 32; i++) dv.setInt32(75 + i * 4, dia, true);
+    const first = o.fromLayer || "Top", last = o.toLayer || "Bottom", stacked = (o.stackMode === "tmb" || o.stackMode === "full") && o.padStack;
+    if (stacked) geom[74] = 2;
+    for (let i = 0; i < 32; i++) {
+      const key = i === 0 ? "Top" : i === 31 ? "Bottom" : "Inner " + i;
+      const land = stacked?.[o.stackMode === "full" ? key : key === first ? "Top" : key === last ? "Bottom" : "Mid"]?.diameter;
+      dv.setInt32(75 + i * 4, land >= 0 ? u(land) : dia, true);
+    }
     return typedRecord(3, geom);
   }
-  // Rounded-rectangle corner as Altium's percentage of the short side's half.
-  function padCornerPercent(pad, row) {
-    const ratio = globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad);
-    return Math.min(100, Math.max(0, Math.round(ratio * 200)));
-  }
+  // Rounded-rectangle corner as Altium's percentage of the short side's half, which binary files hold as a whole number.
+  const cornerPercent = (pad, row) => globalThis.Waffle.padCornerRatio(Number.isFinite(row?.roundrectRadiusRatio) ? row : pad) * 200;
+  const padCornerPercent = (pad, row) => Math.min(100, Math.max(0, Math.round(cornerPercent(pad, row))));
+  const wholeCornerPercent = (pad, row) => Math.abs(cornerPercent(pad, row) - padCornerPercent(pad, row)) < .005;
+  const CORNER_NOTE = "Rounded pad corners are written as a whole percent, as Altium keeps them.";
   const isRoundRectShape = shape => PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] === 9;
-  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is a
-  // rect there, with its shape and corner in the details block (532 + layer, 564 + layer).
+  // Pads6 legacy shape byte (geom 49 to 51: 1 round, 2 rect, 3 octagonal); a rounded rectangle is
+  // round there, with its shape and corner in the details block (532 + layer, 564 + layer).
   const legacyPadShape = shape => {
     const b = PAD_SHAPE_TO_BYTE[String(shape || "round").toLowerCase()] || 2;
-    return b === 9 ? 2 : b;
+    return b === 9 ? 1 : b;
   };
-  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}); `tmb` sets Top-Middle-Bottom mode.
+  // A pad from its Top, Mid and Bottom rows ({w, h, shape, roundrectRadiusRatio}, and x and y for a land off its hole); `tmb` sets Top-Middle-Bottom mode.
   function padRecord(o, {top, mid = top, bottom = top, tmb = false}, layerByte, head = {}, u = ticks) {
     const drill = o.drill > 0 ? o.drill : 0, geom = new Uint8Array(120), dv = primitiveHeader(geom, layerByte, {...head, ...testHead(o)});
     dv.setInt32(13, u(o.x), true);
@@ -619,8 +728,13 @@ globalThis.WaffleAltiumRecords = (() => {
     }
     setV7(dv, 114, layerByte);
     const slot = drill > 0 && Number.isFinite(o.slotLength) && o.slotLength > drill, rounded = [top, mid, bottom].some(r => isRoundRectShape(r.shape));
+    // Offsets are in the pad's own turned axes, for each of the 32 signal layers.
+    const offset = r => {
+      const [x, y] = Number.isFinite(r.x) && Number.isFinite(r.y) ? globalThis.Waffle.rotate([r.x - o.x, r.y - o.y], -(o.angle || 0)) : [0, 0];
+      return [u(x), u(-y)];
+    }, offsets = [offset(top), ...Array(30).fill(offset(mid)), offset(bottom)], shifted = offsets.some(q => q[0] || q[1]);
     let details = new Uint8Array(0);
-    if (slot || rounded) {
+    if (slot || rounded || shifted) {
       details = new Uint8Array(596);
       const ddv = new DataView(details.buffer);
       if (slot) {
@@ -634,6 +748,7 @@ globalThis.WaffleAltiumRecords = (() => {
           details[564 + k] = padCornerPercent(o, row);
         }
       };
+      offsets.forEach(([x, y], k) => { ddv.setInt32(275 + 4 * k, x, true); ddv.setInt32(403 + 4 * k, y, true); });
       corner(0, top);
       for (let k = 1; k <= 30; k++) corner(k, mid);
       corner(31, bottom);
@@ -643,23 +758,41 @@ globalThis.WaffleAltiumRecords = (() => {
     return typedRecord(2, shortStringBytes(o.number ?? ""), none, shortStringBytes("|&|0"), none, geom, details);
   }
   const TEXT_JUSTIFICATIONS = ["top-left", "middle-left", "bottom-left", "top-center", "center", "bottom-center", "top-right", "middle-right", "bottom-right"];
+  // How Altium holds a text: `code` is its justification about [o.x, o.y] (1 to 9, 0 for none) and `at` the lower-left
+  // point where its writing starts. `box` is the source's own text box while it still belongs to this text, `ink` the
+  // width and height of a justified text laid out here.
+  function textPlacement(o, bottom, shown = o.text) {
+    const mirrored = o.mirrored ?? bottom, saved = o.sourceTextBox, T = globalThis.WafflePCBText;
+    const justify = o.justify || (o.align === "center" ? "bottom-center" : o.align === "right" ? "bottom-right" : undefined);
+    const style = saved && (o.font === "truetype" ? saved.font !== "stroke" && saved.family === (o.family || "Arial") && !!saved.bold === !!o.bold && !!saved.italic === !!o.italic :
+      saved.font === "stroke" && saved.strokeFont === (o.strokeFont || "default") && saved.strokeWidth === (o.width || 0));
+    const box = style && saved.text === shown && saved.size === (o.size > 0 ? o.size : 1) ? saved : null, code = TEXT_JUSTIFICATIONS.indexOf(justify) + 1;
+    let offset = null, ink = null;
+    if (code && box?.sourceJustify === justify && Array.isArray(box.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) offset = box.writingOffset;
+    else if (code && T) {
+      // Changed lettering and earlier projects have no matching saved pen offset.
+      // Align their actual ink to the same box in the native lower-left writing frame.
+      const item = {...o, text: shown, mirrored: false, justify}, placed = T.layoutItem(item).box;
+      const writing = T.layoutItem({...item, justify: "bottom-left", sourceTextBox: saved ? {...saved, mode: "baseline"} : undefined}).box;
+      if (placed && writing) {
+        offset = [placed[0] - writing[0], placed[1] - writing[1]];
+        ink = {width: placed[2] - placed[0], height: placed[3] - placed[1]};
+      }
+    }
+    const v = offset ? globalThis.Waffle.rotate([mirrored ? -offset[0] : offset[0], offset[1]], o.angle || 0) : [0, 0];
+    return {mirrored, code, box, ink, at: [o.x + v[0], o.y + v[1]]};
+  }
   // A text; `role` "designator" or "comment" marks a component's own strings.
   function textRecord(o, layerByte, wideIdx, role = null, head = {}, u = ticks) {
     const size = o.size > 0 ? o.size : 1, width = o.width > 0 ? o.width : Math.min(.25, size / 8);
-    const ttf = o.font === "truetype", mirrored = !!o.mirrored, angle = o.angle || 0;
+    const ttf = o.font === "truetype", angle = o.angle || 0;
+    const {mirrored, code, box, ink, at: [bx, by]} = textPlacement(o, /^Bottom/.test(LAYER_BY_BYTE[layerByte]));
     const geom = new Uint8Array(252), dv = primitiveHeader(geom, layerByte, head);
-    let bx = o.x, by = o.y;
-    const justify = o.justify ? TEXT_JUSTIFICATIONS.indexOf(o.justify) : -1, box = o.sourceTextBox;
-    if (justify >= 0) {
-      geom[132] = justify + 1;
+    if (code) {
+      geom[132] = code;
       geom[240] = 1;
       dv.setInt32(244, u(o.x), true);
       dv.setInt32(248, u(-o.y), true);
-      if (Array.isArray(box?.writingOffset) && box.writingOffset.length === 2 && box.writingOffset.every(Number.isFinite)) {
-        const v = globalThis.Waffle.rotate([mirrored ? -box.writingOffset[0] : box.writingOffset[0], box.writingOffset[1]], angle);
-        bx = o.x + v[0];
-        by = o.y + v[1];
-      }
     }
     dv.setInt32(13, u(bx), true);
     dv.setInt32(17, u(-by), true);
@@ -682,11 +815,12 @@ globalThis.WaffleAltiumRecords = (() => {
       }
     }
     dv.setUint32(115, wideIdx >>> 0, true);
-    if (box && box.width > 0 && box.height > 0) {
-      const pen = ttf ? 0 : (o.width || 0);
-      dv.setInt32(124, u(box.width + pen), true);
-      dv.setInt32(128, u(box.height + pen), true);
-      if (box.mode === "frame") {
+    const extent = box || ink;
+    if (extent && extent.width > 0 && extent.height > 0) {
+      const pen = ttf ? 0 : (box ? o.width || 0 : width);
+      dv.setInt32(124, u(extent.width + pen), true);
+      dv.setInt32(128, u(extent.height + pen), true);
+      if (box?.mode === "frame") {
         geom[230] = 1;
         if (box.margin > 0) {
           geom[231] = 1;
@@ -752,12 +886,13 @@ globalThis.WaffleAltiumRecords = (() => {
     if (/^MECHANICAL([2-9]|1[0-6])$/.test(s)) return "Mechanical " + /\d+/.exec(s)[0];
     return n || "Unknown";
   }
-  // The number of a mechanical layer above 16, else 0. Waffle's own key is "Mechanical 20"; an Altium import keeps
+  // The number of a mechanical layer above 16, else 0. Altium sets no limit to them; its layer ID counts them in 16 bits,
+  // whose upper half names other layers (the coverlays). Waffle's own key is "Mechanical 20"; an Altium import keeps
   // MECHANICAL20. The one-byte layer ends at Mechanical 16, so Altium writes such an object there and names its
   // own layer beside it: LAYER_V7 in a text record, the V7 layer ID in a binary one.
   function highMechanical(l) {
-    const m = /^(?:Mechanical |MECHANICAL)(1[7-9]|2\d|3[0-2])$/.exec(l || "");
-    return m ? Number(m[1]) : 0;
+    const m = /^(?:Mechanical |MECHANICAL)([1-9]\d{1,4})$/.exec(l || ""), n = m ? Number(m[1]) : 0;
+    return n > 16 && n <= 32767 ? n : 0;
   }
   function pcbLayerToName(l) {
     if (LAYER_TO_NAME[l]) return LAYER_TO_NAME[l];
@@ -909,10 +1044,10 @@ globalThis.WaffleAltiumRecords = (() => {
 
   return Object.freeze({
     MIL, DXP, TICK, TICK_SQ, TICK_GRID,
-    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field,
+    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field, pcbRecord, plainText, plainName, numberedName, nameFirst, fullName,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
-    cleanField, record, encodeWideText, decodeWideText, encodeParamText, decodeParamText,
+    cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,
     concatBytes, u32Bytes, binaryFrame, textBlock, shortStringBytes, shortStringBlock, readShortString,
     schLibSectionKeys, pcbLibSectionKeys, parseSwapIdPart, formatSwapIdPart, readBinaryPin, writeBinaryPin, modelRecords, componentValue, componentParameters, placedPart, pinLeads, colorRef, lineWidthCode, justCode, textOrient, strokeFields, fillFields, fontTable,
     uniqueId, guid,
@@ -921,8 +1056,8 @@ globalThis.WaffleAltiumRecords = (() => {
     PAD_SHAPE_TO_NAME, PAD_SHAPE_TO_BYTE, padShapeFromAltium,
     pinElectricalCode, COMPONENT_KIND_TO_CODE, COMPONENT_KIND_FROM_CODE,
     DIM_UNIT_TO_ALTIUM, DIM_UNIT_FROM_ALTIUM,
-    inscribedPadSize, resolveStepModel,
-    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, padCornerPercent, legacyPadShape, isRoundRectShape, textRecord, contourRecord
+    inscribedPadSize, resolveStepModel, expansionFields, edgeStrokes, bodyRotZ,
+    typedRecord, trackRecord, arcRecord, fillRecord, viaRecord, padRecord, cornerPercent, padCornerPercent, wholeCornerPercent, CORNER_NOTE, legacyPadShape, isRoundRectShape, textPlacement, textRecord, contourRecord
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAltiumRecords;
