@@ -157,7 +157,9 @@ globalThis.WaffleFolderProject = (() => {
         return new Promise((resolve, reject) => {
           const id = ++seq;
           requests.set(id,{resolve,reject,read,readBatch,items:[],texts:new Map()});
-          try { worker.postMessage({...value,op,requestId:id,batch:!!readBatch}); }
+          // A conversion certifies copper, which is poured round text as this preference letters it.
+          const lettering = op === "convert" && {negation:WaffleSchAppearance.singleNegation()};
+          try { worker.postMessage({...value,...lettering,op,requestId:id,batch:!!readBatch}); }
           catch (error) { requests.delete(id); reject(error); }
         });
       },

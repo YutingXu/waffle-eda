@@ -140,7 +140,7 @@ globalThis.WaffleZClearance = (() => {
       const owner = owners?.get(id);
       // Unlinked imported copper still has its evaluated net, layer, and bounds.
       const source = owner && owner.net === P.net && owner.layer === P.layer ? owner :
-        {...(owner || P.reg), id: owner?.id ?? id ?? P.reg.id, net: P.net, layer: P.layer};
+        {...globalThis.WafflePackedBoard.plain(owner || P.reg), id: owner?.id ?? id ?? P.reg.id, net: P.net, layer: P.layer};
       const subject = kit.copperSubject(source, null, "polygon"), rp = rulesFor(subject);
       for (const f of F) {
         if (f.net === P.net) continue;

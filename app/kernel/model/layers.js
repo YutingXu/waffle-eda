@@ -320,12 +320,52 @@ globalThis.WaffleLayers = (() => {
   }
   // The copper layers the drill of a pad or via passes through, whether or not it has a land there: a via's span, and
   // every layer for a pad on Multi or on one copper layer (its land is there, its hole goes through the board). null
-  // without a drill, and for a pad on a layer that is no copper. What a back-drill takes away is WaffleViaStack's.
+  // without a drill, and for a pad on a layer that is no copper. What a back-drill takes away is backdrillOn's.
   function holeSpan(item,parent){
     if(!(item.drill>0))return null;
     if(item.kind==="via")return copperSpan(item);
     const layer=padLayer(parent,item);
     return layer==="Multi"||index(layer)>=0?copperSpan(null):null;
+  }
+  // The back-drill that takes the barrel of `via` away on a copper layer, {side, stopLayer, drill, stubMax}, or null: of
+  // two the wider one. It bores BACKDRILL_OVERSIZE mm wider than the drill where it names no diameter. (Asked of every
+  // back-drilled via on every layer: nothing is allocated but the answer.)
+  const BACKDRILL_OVERSIZE=.2;
+  const plain=o=>o!==null&&typeof o==="object"&&!Array.isArray(o),sixDigits=v=>Math.round(v*1e6)/1e6+0;
+  function backdrillReach(via,raw,side,i){
+    if(!plain(raw))return null;
+    const stop=index(raw.toLayer);
+    if(stop<0||!crossesSpan(via,stop)||(side==="bottom"?i<=stop:i>=stop))return null;
+    return {side,stopLayer:raw.toLayer,drill:sixDigits(Number.isFinite(raw.diameter)&&raw.diameter>0?raw.diameter:(via.drill||0)+BACKDRILL_OVERSIZE),
+      stubMax:Number.isFinite(raw.stubMax)&&raw.stubMax>=0?sixDigits(raw.stubMax):.2};
+  }
+  function crossesSpan(via,i){const span=copperSpan(via);return span===null||span[0]<=i&&i<=span[1];}
+  function backdrillOn(via,layer){
+    const bd=via?.backdrill,i=index(layer);
+    if(!bd||i<0||!crossesSpan(via,i))return null;
+    if(!Array.isArray(bd)){
+      if(!plain(bd))return null;
+      if(!plain(bd.top)&&!plain(bd.bottom))return backdrillReach(via,bd,bd.from==="bottom"?"bottom":"top",i);
+      const top=backdrillReach(via,bd.top,"top",i),bottom=backdrillReach(via,bd.bottom,"bottom",i);
+      return top&&bottom?(bottom.drill>top.drill?bottom:top):top||bottom;
+    }
+    let best=null,seenTop=false,seenBottom=false;
+    for(const raw of bd){
+      if(!plain(raw))continue;
+      const side=(raw.side??raw.from)==="bottom"?"bottom":"top";
+      if(side==="bottom"?seenBottom:seenTop)continue;
+      if(index(raw.toLayer)>=0){if(side==="bottom")seenBottom=true;else seenTop=true;}
+      const hit=backdrillReach(via,raw,side,i);
+      if(hit&&(!best||hit.drill>best.drill))best=hit;
+    }
+    return best;
+  }
+  // Whether the drill of a pad or via has its wall on a copper layer, with a land there or without: the drill passes the
+  // layer (holeSpan) and no back-drill took the barrel away. Every reader that asks which layers a hole meets asks
+  // this. `board` is the board the hole is in, for an answer that depends on where on it the hole lies.
+  function holeOn(item,parent,layer,board){
+    const span=holeSpan(item,parent),i=index(layer);
+    return span!==null&&i>=span[0]&&i<=span[1]&&!(item.backdrill&&backdrillOn(item,layer));
   }
   function onLayer(layer,active,item){
     if(layer===active)return true;
@@ -343,5 +383,5 @@ globalThis.WaffleLayers = (() => {
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   return Object.freeze({index,copperExtension,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
-    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,onLayer,throughSpan,partialSpan,isKeepout});
+    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,onLayer,throughSpan,partialSpan,isKeepout});
 })();

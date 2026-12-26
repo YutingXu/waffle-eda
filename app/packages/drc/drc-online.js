@@ -876,11 +876,12 @@ globalThis.WaffleDRCOnline = (() => {
         if (!types().includes("polygonConnect")) return violations;
         const held = state.thermals, regions = regionsBy(doc);
         const kept = !!held?.regions && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig;
-        let ids = null, nets = null;
+        let ids = null, nets = null, list;
+        const polygons = () => list ??= globalThis.WafflePackedBoard.ofKind(doc.items, "polygon");
         if (kept) {
           ids = new Set([...held.due.polygons, ...due.polygons, ...repouredPolygons(held.regions, regions)]);
           nets = new Set([...held.due.nets, ...due.nets]);
-          if (nets.size) for (const i of doc.items) if (i.kind === "polygon" && nets.has(i.net || "")) ids.add(i.id);
+          if (nets.size) for (const i of polygons()) if (nets.has(i.net || "")) ids.add(i.id);
         }
         const by = new Map(), P = globalThis.WafflePolygonPour;
         // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
@@ -895,7 +896,7 @@ globalThis.WaffleDRCOnline = (() => {
           // The polygons due on a board of their own with the objects on their nets (their possible targets,
           // rules.js thermalTargets), in board order; the rules read the whole board (scopeDoc).
           const targets = R().kit.thermalTargets(doc, defs, state.netIndex), items = new Set(), rank = i => state.netIndex.rank.get(i.id) ?? Infinity;
-          for (const i of doc.items) if (i.kind === "polygon" && ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
+          for (const i of polygons()) if (ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
           runDrc(WaffleCopper.part(doc, [...items].sort((a, b) => rank(a) - rank(b))), defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, scopeDoc: doc, thermalsBy: by, thermalPolygons: ids});
         } else runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by});
         // The list's starved thermals are this check's alone: any finding of the type another pass put there (a

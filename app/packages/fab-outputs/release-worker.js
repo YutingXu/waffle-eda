@@ -4,7 +4,8 @@
 // time with WaffleOutputJobs.session, so the fabrication model is built once per release.
 // Messages in:  {type: "init", globals: ["Waffle", ...]}
 //               {type: "project", project}   (replaces the project; the next runs start fresh)
-//               {type: "run", id, set, out, opts: {date, revision}}
+//               {type: "run", id, set, out, opts: {date, revision}, negation}   (negation: the editor's
+//                Single "\" negation preference, which letters text on the board)
 // Messages out: {type: "ready", globals: [...]}  (release.js compares them with the page's)
 //               {type: "result", id, result} | {type: "result", id, error}
 globalThis.WaffleReleaseWorker = (() => {
@@ -27,7 +28,8 @@ globalThis.WaffleReleaseWorker = (() => {
   async function run(msg) {
     const J = globalThis.WaffleOutputJobs;
     if (!J || !project) throw Error("The output worker is not ready.");
-    const set = msg.set, key = JSON.stringify([set.name, set.board, set.panel, set.fabProfile, set.folder, set.revision, set.package, msg.opts?.date, msg.opts?.revision]);
+    const set = msg.set, key = JSON.stringify([set.name, set.board, set.panel, set.fabProfile, set.folder, set.revision, set.package, msg.opts?.date, msg.opts?.revision, msg.negation]);
+    globalThis.WaffleSchAppearance?.singleNegation(msg.negation, true);
     let s = sessions.get(key);
     if (!s) { s = J.session(project, {...set, outputs: []}, {date: msg.opts?.date, revision: msg.opts?.revision}); sessions.set(key, s); }
     const r = await s.generate(msg.out);
