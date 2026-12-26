@@ -448,9 +448,16 @@ const named = (name, text = baselineFile) => text.replace('"UTF-8"', '"' + name 
 for (const name of ["utf-16", "GB2312", "Shift_JIS", "Big5", "windows-1254", "x-none"]) assert.ok(refs(named(name)).includes("R1"), name);
 assert.ok(refs(named("windows-1254", accented)).includes("R\xe41"), "UTF-8 whatever is declared");
 assert.ok(refs(latin(named("utf-16", accented))).includes("R\xe41") && refs(latin(named("x-none", accented))).includes("R\xe41"));
+// A damaged character costs itself, not the file's others.
+for (const name of ["UTF-8", "x"]) {
+  const text = baselineFile.replace(/>R1</g, ">\u7535\u963b<").replace(/>U1</g, ">R!<"), bytes = new TextEncoder().encode(name === "x" ? text.replace(' encoding="UTF-8"', "") : text);
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0x21 && bytes[i - 1] === 0x52) bytes[i] = 0xff;
+  assert.deepEqual(refs(bytes).filter(r => /[^ -~]/.test(r)).sort(), ["R\ufffd", "\u7535\u963b"]);
+}
 let chinese = true;
 try { new TextDecoder("gbk"); } catch { chinese = false; } // the JavaScriptCore shim has no such table
-if (chinese) assert.ok(refs(latin(named("GB2312", baselineFile.replace(/>R1</g, ">\xd6\xd0<")))).includes("\u4e2d"));
+if (chinese) for (const [name, raw, text] of [["GB2312", "\xd6\xd0", "\u4e2d"], ["GB_2312-80", "\xd6\xd0", "\u4e2d"], ["cp936", "\xd6\xd0", "\u4e2d"], ["cp932", "\x92\xef", "\u62b5"], ["CP949", "\xc0\xfa", "\uc800"]])
+  assert.ok(refs(latin(named(name, baselineFile.replace(/>R1</g, ">" + raw + "<")))).includes(text), name);
 const base = T.export("idx", mc, {date, captureBaseline:true});
 assert.ok(base.details.baseline.seq === 1 && Object.keys(base.details.baseline.objects).length > 1);
 const placed = structuredClone(mc), boardForChanges = placed.documents.find(d => d.kind === "pcb");

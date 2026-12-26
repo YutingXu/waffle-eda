@@ -769,7 +769,8 @@ globalThis.WaffleImportFormats = (() => {
   }
   // The bytes of a text file another tool wrote: UTF-16 by its byte order mark (or the zero bytes of its first "<"),
   // else UTF-8 when it is valid. Only then does the encoding an XML declaration names count, since tools copy or
-  // guess it; a file without one, or with one that cannot be true, is in the Windows code page.
+  // guess it. A file without one, or with one that cannot be true, is UTF-8 with damaged characters when at least as
+  // many others are sound (no other encoding reads as UTF-8 by chance that often), else in the Windows code page.
   function decodeText(bytes) {
     if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
     const [a, b] = bytes, wide = a === 0xff && b === 0xfe || a === 0x3c && b === 0 ? "utf-16le" : a === 0xfe && b === 0xff || a === 0 && b === 0x3c ? "utf-16be" : null;
@@ -778,8 +779,15 @@ globalThis.WaffleImportFormats = (() => {
     catch { // silent: probe (not UTF-8: the declared encoding below)
       const western = new TextDecoder("windows-1252");
       const declared = /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(western.decode(bytes.subarray(0, 256)))?.[1];
-      if (!declared || /^utf|^ucs|10646/i.test(declared)) return western.decode(bytes);
-      try { return new TextDecoder(declared).decode(bytes); }
+      if (!declared || /^utf|^ucs|10646/i.test(declared)) {
+        const text = new TextDecoder("utf-8", {ignoreBOM: true}).decode(bytes);
+        let sound = 0;
+        for (const c of text) if (c > "\x7f") sound += c === "\ufffd" ? -1 : 1;
+        return sound >= 0 ? text.replace(/^\uFEFF/, "") : western.decode(bytes);
+      }
+      // TextDecoder knows these Windows code pages by other names.
+      const page = {932: "shift_jis", 936: "gbk", 949: "euc-kr"}[/^(?:cp|ms)?(\d{3})$/i.exec(declared)?.[1]];
+      try { return new TextDecoder(page || declared).decode(bytes); }
       catch { return western.decode(bytes); /* silent: probe (the runtime does not decode this encoding) */ }
     }
   }

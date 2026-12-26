@@ -26,7 +26,7 @@ FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|id
 CAPS = {"idx": 64 * 2**20, "idf": 32 * 2**20, "step": 32 * 2**20}
 # Encodings an IDX file may declare, as the app's TextDecoder reads them (WHATWG Encoding: ISO-8859-1 is windows-1252, GB2312 is GB18030).
 XML_CODECS = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "iso8859-11": "cp874", "tis-620": "cp874", "gb2312": "gb18030", "gbk": "gb18030",
-              "shift_jis": "cp932", "euc_kr": "cp949", "big5": "big5hkscs", "big5hkscs": "big5hkscs", "windows-949": "cp949", "x-sjis": "cp932", "x-gbk": "gb18030",
+              "gb_2312": "gb18030", "gb_2312-80": "gb18030", "shift_jis": "cp932", "euc_kr": "cp949", "big5": "big5hkscs", "big5hkscs": "big5hkscs", "windows-949": "cp949", "x-sjis": "cp932", "x-gbk": "gb18030",
               **{c: c for c in ("cp1250", "cp1251", "cp1252", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp866", "cp874", "cp932", "cp949", "gb18030", "euc_jp",
                                 "iso2022_jp", "koi8-r", "koi8-u", "mac-roman", *(f"iso8859-{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16)))}}
 
@@ -102,7 +102,12 @@ def _text(raw, kind):
         if kind == "step":
             return raw.decode("latin-1")
     declared = re.match(rb"\s*<\?xml\s[^>]*?\bencoding\s*=\s*[\"']([A-Za-z0-9._:-]{1,40})[\"']", raw[:256])
-    label = declared[1].decode().lower() if declared else "windows-1252"
+    label = declared[1].decode().lower() if declared else "utf-8"
+    if re.match("utf|ucs|.*10646", label):
+        text = raw.decode("utf-8", "replace")
+        damaged = text.count("\ufffd")
+        if sum(c > "\x7f" for c in text) >= 2 * damaged:
+            return text.removeprefix("\ufeff")
     try:
         codec = XML_CODECS.get(label) or XML_CODECS.get(codecs.lookup(label).name)
     except LookupError:

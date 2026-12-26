@@ -110,6 +110,10 @@ class MCADTools(unittest.TestCase):
             (self.dir / "odd.idx").write_bytes(body)
             r = self.call("import_mcad_changes", {"path": "odd.idx"})
             self.assertEqual([p for p in r["proposals"] if p["status"] == "pending"], [], label)
+        read = lambda label, raw: sys.modules["mcad"]._text(b'<?xml version="1.0" encoding="' + label.encode() + b'"?><a>' + raw + b"</a>", "idx").split("<a>")[1][:-4]
+        for label, raw, said in (("GB_2312-80", b"\xd6\xd0", "\u4e2d"), ("cp936", b"\xd6\xd0", "\u4e2d"), ("cp932", b"\x92\xef", "\u62b5"), ("CP949", b"\xc0\xfa", "\uc800"),
+                                 ("UTF-8", "\u7535\u963b".encode() + b"\xff", "\u7535\u963b\ufffd"), ("UTF-8", b"R\xe4", "R\u00e4")):
+            self.assertEqual(read(label, raw), said, label)
 
     def test_a_pending_proposal_over_a_later_edit_is_marked(self):
         text = (FIX / "baseline.idx").read_text()
