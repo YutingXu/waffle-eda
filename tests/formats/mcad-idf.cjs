@@ -211,4 +211,55 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.deepEqual(MC.snapshot(p, d).parts.filter(q => /^X/.test(q.ref)).map(q => q.height), [2, 4, 1]);
   assert.match(F.write(p, d, {date: DATE}).emp.text, /"M0" "[^"]*" MM 2\n/);
 }
+// An accepted outline keeps the file's arcs exactly, and what the file did not change stays the board's own, byte for byte.
+{
+  const BS = WaffleBoardShape, p = mcadBoard(), d = p.documents[0], arcs = c => c.filter(g => g.kind === "arc");
+  BS.apply(d, {contour: d.boardShape.contour, cutouts: [...d.boardShape.cutouts, [BS.arc([45, 20], 2, 0, 360, true)]]}, "test");
+  const w = F.write(p, d, {date: DATE}).emn.text, outline = JSON.stringify([d.outline, d.boardShape.contour, d.boardShape.sig, d.boardShape.cutouts[1]]);
+  // MCAD moves the rectangular cutout only.
+  const [cut] = MC.compare(p, d, F.read(w.replace(/^1 (\S+) (\S+) 0$/gm, (_, x, y) => "1 " + (+x + 2) + " " + y + " 0")));
+  assert.equal(cut.label, "Board cutouts changed (2 cutouts)");
+  MC.apply(p, d, cut);
+  assert.equal(JSON.stringify([d.outline, d.boardShape.contour, d.boardShape.sig, d.boardShape.cutouts[1]]), outline);
+  assert.equal(BS.contourBounds(d.boardShape.cutouts[0])[0], 22);
+  assert.equal(BS.fresh(d), d.boardShape);
+  // MCAD makes the corner fillet 5 -> 3 mm and the round cutout 2 -> 1 mm.
+  const edited = w.replace(/60 -5 (\S+)/, "60 -3 $1").replace(/55 0 (\S+)/, "57 0 $1").replace(/^2 47 -20 360$/m, "2 46 -20 360");
+  const [out] = MC.compare(p, d, F.read(edited)).filter(x => x.kind === "outline");
+  MC.apply(p, d, out);
+  const [fillet] = arcs(d.boardShape.contour);
+  assert.equal(d.boardShape.contour.length, 5); assert.ok(Math.abs(fillet.r - 3) < 1e-5 && Math.hypot(fillet.c[0] - 57, fillet.c[1] - 3) < 1e-5, JSON.stringify(fillet));
+  assert.deepEqual(d.boardShape.cutouts[1].map(g => [g.kind, g.r]), [["arc", 1]]);
+}
+// IDF 2.0 (KiCad 8, utils/idftools): a hole is diameter, x, y, type, component; a placement has no height. Later or unknown versions are refused.
+{
+  const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}).emn.text;
+  const v2 = w.replace("BOARD_FILE 3.0", "BOARD_FILE 2.0").replace(/^(\.\w+) ECAD$/gm, "$1")
+    .replace(/^(\S+ \S+ \S+) N?PTH (\S+) (\S+) ECAD$/gm, "$1 $3 $2").replace(/^(\S+ \S+) 0 (\S+ (?:TOP|BOTTOM)) \w+$/gm, "$1 $2 PLACED");
+  const des = F.read(v2.replace(".END_DRILLED_HOLES", "0.9 44 -32 PIN J1\n0.3 25 -5 VIA NOREFDES\n.END_DRILLED_HOLES"));
+  assert.deepEqual(des.parts.map(q => [q.ref, q.x, q.y, q.angle, q.side]), [["R1", 10, 10, 0, "Top"], ["U1", 40, 12, 90, "Bottom"], ["J1", 45, 32, 180, "Top"]]);
+  assert.deepEqual(MC.compare(p, d, des).map(x => x.label), [], "the same board in IDF 2.0 proposes nothing");
+  for (const v of ["4.0", "1.0", "20"]) assert.throws(() => F.read(w.replace("BOARD_FILE 3.0", "BOARD_FILE " + v)), /IDF version .* can't be read/);
+}
+// Nothing goes missing in silence, with or without the app's trace: an unplaced component, a short drill record, a section not read,
+// the side of a keep-out, a part the file lacks and another board thickness.
+{
+  const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}).emn.text, say = t => MC.compare(p, d, F.read(t));
+  const one = (t, words) => { const s = say(t); assert.deepEqual([s.length, s[0]?.kind], [1, "info"], s.map(x => x.label).join("; ")); assert.match(s[0].label, words); };
+  one(w.replace(/^10 -10 0 0 TOP PLACED$/m, "0 0 0 0 TOP UNPLACED"), /Not placed in the file.*R1/);
+  one(w.replace(/^3 56 -36 PTH BOARD MTG ECAD$/m, "3 56 -36"), /1 incomplete \.DRILLED_HOLES/);
+  one(w + ".OTHER_OUTLINE MCAD\nX 1 TOP\n.END_OTHER_OUTLINE\n", /not read: \.OTHER_OUTLINE/);
+  one(w.replace(/^"R0603" .*\n.*\n/m, ""), /does not have R1/);
+  one(w.replace(/(\.BOARD_OUTLINE ECAD\n)\S+/, "$10.8"), /thickness of 0\.8 mm/);
+  const [top] = say(w.replace(".PLACEMENT", ".PLACE_KEEPOUT MCAD\nTOP 3\n0 50 -10 0\n0 55 -10 0\n0 55 -5 0\n0 50 -10 0\n.END_PLACE_KEEPOUT\n.PLACEMENT"));
+  assert.deepEqual([top.kind, top.after.layer], ["keepout-add", "Top"]);
+}
+// Areas an IDF section can't state in full ("other", heights off the board, a route or via height) come back unchanged, as do
+// plated pin holes and slots when they were written.
+{
+  const p = mcadBoard(), d = p.documents[0], area = (id, x, mcadKind, mcadZ) => d.items.push({id, kind: "graphic", layer: "Keepout", points: [[x, 2], [x + 4, 2], [x + 4, 6], [x, 6]], fill: true, closed: true, width: 0, mcadKind, mcadZ});
+  area("a1", 2, "other", [0, 3]); area("a2", 8, "component", [2, 5]); area("a3", 14, "via", [0, 1]); area("a4", 20, "keepin", [1, 4]);
+  p.library.find(x => x.id === "conn").footprint.pads.push({number: "3", x: 0, y: -1.5, w: 2, h: 1, drill: .6, slotLength: 1.6, shape: "oval"});
+  for (const o of [{}, {pinHoles: true, vias: true}]) { const w = F.write(p, d, {date: DATE, ...o}); assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), []); }
+}
 console.log("SHIM-OK");

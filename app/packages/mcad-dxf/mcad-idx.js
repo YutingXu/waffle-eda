@@ -351,6 +351,7 @@ globalThis.WaffleIDX = (() => {
       byId.set(id, c);
     }
     const ref = (node, q) => { const t = x.text(x.child(node, q)); return t ? byId.get(t) || null : null; };
+    const yes = n => /^(?:true|1)$/.test(x.text(n)); // xsd:boolean
     const val = n => { const v = x.num(n); return v == null ? null : v; };
     const pt = n => { if (!n) return null; const X0 = val(x.child(n, "X")), Y0 = val(x.child(n, "Y")); return X0 == null || Y0 == null ? null : [X0 * k, Y0 * k]; };
     // A curve -> {loops: [[x,y]...] in its own frame (Y up), circle?: {c, d}, arcs: count}
@@ -374,7 +375,7 @@ globalThis.WaffleIDX = (() => {
         if (cc) r = {circle: {c: cc.c, d: 2 * cc.r}, pts: ring(cc.c, cc.r), closed: true};
       } else if (kind === "Arc" || /Arc$/.test(type)) {
         const a = pt(ref(node, "StartPoint")), m = pt(ref(node, "MidPoint")), b = pt(ref(node, "EndPoint"));
-        if (a && m && b) r = {pts: arcPoints(a, m, b), arc: {a, m, b}, closed: false};
+        if (a && m && b) { const pts = arcPoints(a, m, b); r = {pts, arcs: [{a, m, b, from: 0, to: pts.length - 1}], closed: false}; }
       } else if (kind === "Line" || /Line$/.test(type)) {
         const a = pt(ref(node, "Point")) || pt(ref(node, "StartPoint")), b = pt(ref(node, "EndPoint"));
         if (a && b) r = {pts: [a, b], closed: false};
@@ -384,8 +385,9 @@ globalThis.WaffleIDX = (() => {
           const s = curve(byId.get(x.text(c)), depth + 1);
           if (!s) continue;
           const seq = s.pts.slice();
-          if (pts.length && Math.hypot(pts.at(-1)[0] - seq[0][0], pts.at(-1)[1] - seq[0][1]) < 1e-6) seq.shift();
-          if (s.arc) arcs.push({...s.arc, from: pts.length ? pts.length - 1 : 0});
+          const joined = pts.length && Math.hypot(pts.at(-1)[0] - seq[0][0], pts.at(-1)[1] - seq[0][1]) < 1e-6, from = joined ? pts.length - 1 : pts.length;
+          if (joined) seq.shift();
+          for (const a of s.arcs || []) arcs.push({...a, from: from + a.from, to: from + a.to});
           pts.push(...seq);
           if (pts.length > 100000) throw Error("An IDX curve has more than 100000 points.");
         }
@@ -402,7 +404,7 @@ globalThis.WaffleIDX = (() => {
         let se = byId.get(x.text(s));
         if (!se) continue;
         let inverted = false, cs = se;
-        if (se.local === "ShapeElement") { inverted = x.text(x.child(se, "Inverted")) === "true"; cs = ref(se, "DefiningShape"); }
+        if (se.local === "ShapeElement") { inverted = yes(x.child(se, "Inverted")); cs = ref(se, "DefiningShape"); }
         if (!cs) continue;
         const z0 = (val(x.child(cs, "LowerBound")) ?? 0) * k, z1 = (val(x.child(cs, "UpperBound")) ?? 0) * k;
         const elems = x.children(cs, "DetailedGeometricModelElement");
@@ -412,7 +414,7 @@ globalThis.WaffleIDX = (() => {
           if ((budget -= c.pts.length) < 0) throw Error("The IDX file's shapes expand to more than 4000000 outline points.");
           let pts = c.pts.slice();
           if (c.closed && pts.length > 3) pts.pop();
-          out.push({pts, circle: c.circle || null, arcs: c.arcs || (c.arc ? [c.arc] : []), inverted, z0, z1});
+          out.push({pts, circle: c.circle || null, arcs: c.arcs || [], inverted, z0, z1});
         }
       }
       return out;
@@ -435,6 +437,22 @@ globalThis.WaffleIDX = (() => {
     };
     const apply = (T, p) => [T.xx * p[0] + T.xy * p[1] + T.tx, T.yx * p[0] + T.yy * p[1] + T.ty];
 
+    // A shape's exact contour on the board (Y down): the arcs as the file states them, straight edges between.
+    function contourOf(s, T) {
+      const at = p => { const q = apply(T, p); return [q[0], -q[1]]; };
+      if (s.circle) return [G.WaffleBoardShape.arc(at(s.circle.c), s.circle.d / 2, 0, 360, true)];
+      const edges = [], point = i => at(s.pts[i % s.pts.length]);
+      let i = 0;
+      for (const arc of s.arcs) {
+        for (; i < arc.from; i++) edges.push({a: point(i), b: point(i + 1)});
+        const a = point(arc.from), b = point(arc.to);
+        edges.push({a, b, arc: G.WaffleImportFormats.geom.arcFrom3(a, at(arc.m), b)});
+        i = arc.to;
+      }
+      for (; i < s.pts.length - 1; i++) edges.push({a: point(i), b: point(i + 1)});
+      return M().contourOf(edges);
+    }
+
     // The change list (SendChanges): which items are new, which were removed.
     const instr = x.child(root, "ProcessInstruction"), itype = instr ? x.typeOf(instr, NS) : "";
     const kind = /SendChanges/.test(itype) ? "changes" : /SendInformation/.test(itype) || !itype ? "baseline" : /Accept|Response/i.test(itype) ? "response" : "baseline";
@@ -446,7 +464,7 @@ globalThis.WaffleIDX = (() => {
     const listed = new Set(), removed = [], responses = [];
     for (const r of rows) {
       const nw = ref(r, "NewItem"), pred = ref(r, "PredecessorItem"), acc = x.child(r, "Accepted");
-      if (acc) { const it = nw || pred; responses.push({ident: it ? ident(it) : null, accepted: x.text(acc) === "true", comment: x.text(x.child(r, "Comment")).slice(0, 500)}); continue; }
+      if (acc) { const it = nw || pred; responses.push({ident: it ? ident(it) : null, accepted: yes(acc), comment: x.text(x.child(r, "Comment")).slice(0, 500)}); continue; }
       if (nw) listed.add(nw);
       else if (pred) { const i = ident(pred); if (i) removed.push(i); }
     }
@@ -477,9 +495,9 @@ globalThis.WaffleIDX = (() => {
         if (t === "BOARD_OUTLINE") {
           const solids = sh.filter(s => !s.inverted), outer = solids.map(s => ({s, a: Math.abs(area(s.pts))})).sort((a, b) => b.a - a.a)[0]?.s;
           if (!outer) { opts.trace?.omitted("Mechanical board profile", source, "No closed outline could be read."); notes.push("The board outline item has no closed outline."); continue; }
-          const cutouts = [...sh.filter(s => s.inverted), ...solids.filter(s => s !== outer)].map(s => down(world(s)));
-          design.board = {ident: id0, outline: down(world(outer)), cutouts, thickness: Math.max(0, outer.z1 - outer.z0) || null};
-          if (opts.trace && sh.some(s => s.circle || s.arcs.length)) opts.trace.approximate(design.board, "Curved edges were sampled into the proposal outline.");
+          const cuts = [...sh.filter(s => s.inverted), ...solids.filter(s => s !== outer)];
+          design.board = {ident: id0, outline: down(world(outer)), cutouts: cuts.map(s => down(world(s))), thickness: Math.max(0, outer.z1 - outer.z0) || null,
+            contour: contourOf(outer, pl.T), cutoutContours: cuts.map(s => contourOf(s, pl.T))};
         } else if (t === "COMPONENT" || t === "COMPONENT_MECHANICAL" || (!t && x.child(pl.single, "PackageName"))) {
           const T = pl.T, det = T.xx * T.yy - T.xy * T.yx, theta = Math.atan2(T.yx, T.xx) / D2R;
           const side = det < 0 || /^BOT/i.test(pl.props.SIDE || "") ? "Bottom" : "Top";

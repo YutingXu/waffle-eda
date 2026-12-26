@@ -526,4 +526,106 @@ let saved;
   }
 }
 
+// ---- a change file speaks only of its own objects ----------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d, {date: DATE});
+  const part = (key, x) => ({ident: {scope: "ATRIUM", number: key, version: 2}, ref: null, x, y: 10, angle: 0, side: "Top"});
+  const send = (kind, o = {}) => MC.receive(p, d, {source: "idx", kind, full: kind === "baseline", parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [], ...o}, {file: kind});
+  const waiting = () => MC.pending(d).map(x => (x.key || x.ident.number) + "@" + x.after?.x);
+  send("changes", {parts: [part("pR1", 12)], holes: [{ident: {scope: "MCAD", number: "h9", version: 1}, x: 30, y: 5, d: 2, plated: false}]});
+  assert.deepEqual(waiting(), ["pR1@12", "h9@30"]);
+  send("changes", {parts: [{...part("pU1", 42), y: 12, angle: 90, side: "Bottom"}]});
+  assert.deepEqual(waiting(), ["pR1@12", "h9@30", "pU1@42"], "another object's change leaves the first waiting");
+  send("response", {responses: [{ident: {scope: "ATRIUM", number: "pJ1"}, accepted: true, comment: ""}]});
+  assert.equal(waiting().length, 3, "a response answers, it proposes nothing");
+  send("changes", {parts: [part("pR1", 13)]});
+  assert.deepEqual(waiting(), ["h9@30", "pU1@42", "pR1@13"], "a newer change of the same object replaces the older");
+  send("changes", {parts: [part("pR1", 10)]});
+  assert.deepEqual(waiting(), ["h9@30", "pU1@42"], "MCAD put it back: nothing is left to decide");
+  // An edit made here after the import is allowed to be overwritten, and is pointed out.
+  assert.deepEqual([...MC.changedHere(p, d)], []);
+  d.items.find(i => i.id === "pU1").x = 41;
+  assert.deepEqual([...MC.changedHere(p, d)], [MC.pending(d).find(x => x.key === "pU1").id]);
+  send("baseline", {parts: MC.snapshot(p, d).parts.map(x => ({ident: null, ref: x.ref, x: x.x, y: x.y, angle: x.angle, side: x.side}))});
+  assert.deepEqual(waiting().filter(x => /^(pU1|h9)/.test(x)), [], "a whole board replaces everything");
+}
+// ---- pin and via holes that were sent once stay in the exchange ----------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({id: "v1", kind: "via", x: 25, y: 35, diameter: .6, drill: .3, net: "GND"});
+  const own = I.baseline(p, d, {date: DATE, pinHoles: true, vias: true});
+  assert.ok(MC.compare(p, d, I.read(own.text)).every(x => x.kind === "info"), "our own file proposes no hole");
+  const now = MC.status(p, d).changes_since_baseline;
+  assert.deepEqual([now.added, now.changed, now.removed], [0, 0, 0]);
+  d.items.find(i => i.id === "pR1").x = 11;
+  const {stats} = I.changes(p, d, {date: DATE});
+  assert.deepEqual([stats.added, stats.changed, stats.removed], [0, 1, 0]);
+  assert.deepEqual([d.mcad.baseline.pinHoles, d.mcad.baseline.vias], [true, true]);
+  I.baseline(p, d, {date: DATE});
+  assert.ok(!("pinHoles" in d.mcad.baseline) && !("vias" in d.mcad.baseline));
+}
+// ---- accepted areas keep out what they are for -----------------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], square = x => [[x, 2], [x + 3, 2], [x + 3, 5], [x, 5]];
+  const kinds = ["component", "keepin", "via", "route", "other"];
+  const {proposals} = MC.receive(p, d, {source: "idx", kind: "changes", full: false, keepouts: kinds.map((kind, i) => ({ident: {scope: "MCAD", number: kind, version: 1}, kind, points: square(2 + 5 * i), z0: 0, z1: null}))});
+  const made = Object.fromEntries(proposals.map(x => [x.after.kind, (MC.accept(p, d, x.id), d.items.at(-1))]));
+  assert.deepEqual(kinds.map(k => made[k].keepoutRestrictions), [0, 0, 1, undefined, undefined]);
+  assert.ok(!Waffle.keepoutBlocks(made.keepin, "copper") && !Waffle.keepoutBlocks(made.via, "track") && Waffle.keepoutBlocks(made.via, "via") && Waffle.keepoutBlocks(made.route, "copper"));
+  // One drawn here keeps what it blocks when MCAD only reshapes it.
+  const k1 = d.items.find(i => i.id === "k1");
+  MC.apply(p, d, {kind: "keepout-change", key: "k1", after: {points: square(30), kind: "component", z0: 0, z1: 2.5}});
+  assert.ok(!("keepoutRestrictions" in k1));
+  MC.apply(p, d, {kind: "keepout-change", key: "k1", after: {points: square(30), kind: "keepin", z0: 0, z1: 2.5}});
+  assert.equal(k1.keepoutRestrictions, 0);
+}
+// ---- exact arcs, xs:boolean 1, versions, notes, another board ---------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], BS = WaffleBoardShape, q = mcadBoard(), e = q.documents[0];
+  BS.apply(e, {contour: [BS.line([0, 0], [57, 0]), BS.arc([57, 3], 3, 90, 0, false), BS.line([60, 3], [60, 40]), BS.line([60, 40], [0, 40]), BS.line([0, 40], [0, 0])],
+    cutouts: [d.boardShape.cutouts[0], [BS.arc([45, 20], 2, 0, 360, true)], MC.slotContour([10, 35], [14, 35], 2)]}, "test");
+  const text = I.baseline(q, e, {date: DATE}).text.replaceAll("<pdm:Inverted>true<", "<pdm:Inverted>1<");
+  const [out] = MC.compare(p, d, I.read(text)), cut = JSON.stringify(d.boardShape.cutouts[0]);
+  assert.equal(out.kind, "outline");
+  MC.apply(p, d, out);
+  const radii = c => c.filter(g => g.kind === "arc").map(g => Math.round(g.r * 1e5) / 1e5);
+  assert.deepEqual([d.boardShape.contour, ...d.boardShape.cutouts].map(radii), [[3], [], [2], [1, 1]]);
+  assert.equal(JSON.stringify(d.boardShape.cutouts[0]), cut);
+}
+{
+  const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text;
+  const say = change => { const des = I.read(text); change(des); return MC.compare(p, d, des).map(x => x.kind + ": " + x.label); };
+  assert.match(say(x => { x.board.thickness = .8; }).join("|"), /^info: MCAD has a board thickness of 0\.8 mm; this board is 1\.6 mm[^|]*$/);
+  assert.match(say(x => { x.parts[0].height = 9; }).join("|"), /^info: MCAD has another component height: R1 0\.5 → 9 mm[^|]*$/);
+  assert.match(say(x => { x.keepouts.find(k => k.kind === "route").layer = "Bottom"; }).join("|"), /^info: MCAD has keep-out \(route\) on Bottom, not Top[^|]*$/);
+  assert.match(say(x => { x.parts.shift(); }).join("|"), /^info: MCAD's file does not have R1[^|]*$/);
+  // The version after MCAD's is one more than MCAD's.
+  MC.receive(p, d, {source: "idx", kind: "changes", full: false, parts: [{ident: {scope: "ATRIUM", number: "pR1", version: 5}, ref: "R1", x: 12, y: 10, angle: 0, side: "Top"}]});
+  MC.accept(p, d, MC.pending(d)[0].id);
+  d.items.find(i => i.id === "pR1").x = 14;
+  const sent = [...I.changes(p, d, {date: DATE}).text.matchAll(/<foundation:Number>pR1<\/foundation:Number>\s*<foundation:Version>(\d+)</g)].map(m => +m[1]);
+  assert.deepEqual(sent.sort(), [5, 6]);
+  const other = mcadBoard().documents[0];
+  other.id = "pcb2"; other.items = other.items.filter(i => i.id === "h1").map(i => ({...i, id: "zz"})); p.documents.push(other);
+  assert.match(MC.compare(p, other, I.read(text))[0].label, /may belong to another board/);
+}
+// ---- thousands of mapped identifiers and equal designators are matched without a scan for each -------
+{
+  const N = 4000, p = mcadBoard(), d = p.documents[0], at = i => [1 + (i % 100) * .5, 1 + Math.floor(i / 100) * .4];
+  d.items = Array.from({length: N}, (_, i) => ({id: "r" + i, kind: "part", def: "res", ref: "REF**", x: at(i)[0], y: at(i)[1], angle: 0}));
+  const ids = MC.store(d).ids = {}, holes = [];
+  for (let i = 0; i < N; i++) {
+    d.items.push({id: "h" + i, kind: "pad", number: "", x: at(i)[0] + .2, y: at(i)[1], w: .3, h: .3, drill: .3, shape: "round", layer: "Multi", net: "", plated: false});
+    ids["h" + i] = {s: "MCAD", n: "H" + i}; holes.push({ident: {scope: "MCAD", number: "H" + i}, x: at(i)[0] + .2, y: at(i)[1], d: .3, plated: false});
+  }
+  const parts = MC.snapshot(p, d).parts.map(x => ({ident: null, ref: x.ref, x: x.x + .01, y: x.y, angle: x.angle, side: x.side})).reverse();
+  const hypot = Math.hypot; let calls = 0;
+  Math.hypot = (...a) => { calls++; return hypot(...a); };
+  const out = MC.compare(p, d, {source: "idx", kind: "changes", parts, holes});
+  Math.hypot = hypot;
+  assert.equal(out.length, N);
+  assert.ok(out.every(x => x.kind === "place" && Math.abs(x.after.x - x.before.x - .01) < 1e-9), "each part takes the one beside it");
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
+}
 console.log("SHIM-OK");

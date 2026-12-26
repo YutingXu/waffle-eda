@@ -98,6 +98,27 @@ class MCADTools(unittest.TestCase):
         for f in idf["files"]:
             self.assertIn(' 2026/11/19.12:00:00 1\n', Path(f["path"]).read_text(), "the IDF header date is the UTC time given")
 
+    def test_encodings_and_local_edits(self):
+        text = re.sub(r">R1<", ">R\u00e41<", (FIX / "baseline.idx").read_text())
+        (self.dir / "latin.idx").write_bytes(text.replace('"UTF-8"', '"ISO-8859-1"').encode("latin-1"))
+        (self.dir / "wide.idx").write_bytes(text.replace('"UTF-8"', '"UTF-16"').encode("utf-16"))
+        for name in ("latin.idx", "wide.idx"):
+            r = self.call("import_mcad_changes", {"path": name})
+            self.assertEqual([p for p in r["proposals"] if p["status"] == "pending"], [], name)
+        (self.dir / "none.idx").write_bytes(text.replace('"UTF-8"', '"x-none"').encode())
+        self.assertIn("encoding that cannot be read: x-none", self.server.tool("import_mcad_changes", {"path": "none.idx"}, error=True))
+
+    def test_a_pending_proposal_over_a_later_edit_is_marked(self):
+        text = (FIX / "baseline.idx").read_text()
+        item = re.search(r'<foundation:Item id="IT_\d+" geometryType="COMPONENT">\s*<foundation:Name>R1</foundation:Name>[\s\S]*?</foundation:Item>', text).group(0)
+        moved = text.replace(item, re.sub(r"(<pdm:tx>\s*<property:Value>)10<", r"\g<1>13<", item))
+        self.call("import_mcad_changes", {"text": moved, "format": "idx", "mode": "write"})
+        waiting = lambda: self.call("mcad_status", {})["untrusted_design_text"]["proposals"]
+        self.assertEqual([p.get("changed_here") for p in waiting()], [None])
+        idf = next(Path(f["path"]) for f in self.call("export_idx", {"kind": "idf", "date": DATE})["files"] if f["path"].endswith(".emn")).read_text()
+        self.call("import_mcad_changes", {"text": re.sub(r"(?m)^10 (-10 0 0 TOP)", r"11 \1", idf), "format": "idf", "accept": "all", "mode": "write"})
+        self.assertEqual([(p["key"], p["after"]["x"], p.get("changed_here")) for p in waiting()], [("pR1", 13, True)])
+
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')
         for args, pattern in [({"path": "../outside.idx"}, "inside"), ({"path": "/etc/hosts"}, "inside"), ({"path": "tray.txt"}, "path tray.txt is not a supported file"),
