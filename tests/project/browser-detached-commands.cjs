@@ -59,11 +59,14 @@ const commandsOf = w => w.page.evaluate(() => [...new Set([...[...document.query
 async function handedOver(t, w) {
   const commands = (await commandsOf(w)).filter(c => c.over);
   assert.ok(commands.length > 50, "the declared commands are in the app's own lists: " + commands.length);
-  await t.main.evaluate(() => {
-    const h = WaffleNavHost, act = h.act;
+  await t.main.evaluate(async () => {
+    const h = WaffleNavHost, act = h.act, [rules, history] = [await WaffleLazy.need("WaffleRulesEditor"), await WaffleLazy.need("WaffleHistoryEntry")];
     window.__asked = [];
+    // (What a menu row's own function names: the subject of the rules, or of the history.)
+    window.WaffleRulesEditor = {...rules, rulesFor: subject => { window.__subject = subject.component; }};
+    window.WaffleHistoryEntry = {...history, open: ({target}) => { window.__subject = target.item?.ref; window.__asked.push({action: "object-history", document: h.currentId()}); }};
     h.act = action => { window.__asked.push({action, document: h.currentId(), selection: [...h.selection()], label: h.docById(h.currentId())?.items.some(i => i.text === action)}); };
-    window.__runAgain = () => { h.act = act; };
+    window.__runAgain = () => { window.WaffleRulesEditor = rules; window.WaffleHistoryEntry = history; h.act = act; };
   });
   const start = await t.main.evaluate(() => WaffleNavHost.currentId());
   assert.notEqual(start, w.tab, "the main window shows another document");
@@ -105,11 +108,12 @@ async function handedOver(t, w) {
   }, [menu, w.tab, press]);
   const compared = [];
   for (const menu of ["doc", "tab", "object"]) for (const [n, action] of (await rows(menu)).entries()) {
-    await t.main.evaluate(async id => { await WaffleNavHost.selectDocument(id); window.__asked.length = 0; }, start);
+    await t.main.evaluate(async id => { await WaffleNavHost.selectDocument(id); window.__asked.length = 0; window.__subject = ""; }, start);
     await rows(menu, n);
     await later(t.main, () => window.__asked.length > 0, null, action + " of the " + menu + " menu reaches the main window");
     const asked = await t.main.evaluate(() => window.__asked[0]);
     assert.deepEqual([asked.action, asked.document], [action, await w.page.evaluate(a => WaffleKeymap.wholeProject(a, "here"), action) ? w.tab : start]);
+    if (menu === "object" && /^(?:rules|object-history)$/.test(action)) assert.equal(await t.main.evaluate(() => window.__subject), await w.page.evaluate(() => WaffleNavHost.doc().items.find(i => i.kind === "part").ref), action + " is about the object of the menu");
     compared.push(menu + " " + action);
   }
   for (const row of ["doc diff-compare-with", "tab diff-compare-with", "object object-history"]) assert.ok(compared.includes(row), row + ": " + compared);

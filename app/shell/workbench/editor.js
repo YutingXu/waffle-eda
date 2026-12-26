@@ -2788,15 +2788,15 @@
     return span?span.run(dispatchAction,a):dispatchAction(a);
   }
   // The main window runs a command about the whole project, after what is typed here, for this document and selection.
-  function inMainWindow(action){
-    const asked={action,document:current,selection:[...selectedIds]};
+  function inMainWindow(action,row){
+    const asked={action,row,document:current,selection:[...selectedIds]};
     return Promise.resolve(commitFields()||true).then(ok=>ok&&afterWorkspaceGesture(()=>forwardMirror("tool-action",asked)),e=>info(e.message));
   }
-  // In a detached window: whether the main window runs this command. It is asked to.
-  function handOver(a){
+  // In a detached window: whether the main window runs this command. It is asked to. row: a menu row with a function of its own.
+  function handOver(a,row=false){
     if(!mirrorWorkspace()||!WaffleKeymap.handsOver(a,doc()?.kind))return false;
     // (A report open here is printed here.)
-    if(!((a==="print"||a==="export-pdf")&&printTarget(a))&&!refused(a))inMainWindow(a);
+    if(!((a==="print"||a==="export-pdf")&&printTarget(a))&&!refused(a))inMainWindow(a,row);
     return true;
   }
   function dispatchAction(a){
