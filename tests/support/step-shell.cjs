@@ -9,7 +9,7 @@ function checkStepShell(f,{genus,folded=false}={}){
   const known=new Set(["APPLICATION_CONTEXT","APPLICATION_PROTOCOL_DEFINITION","PRODUCT_CONTEXT","PRODUCT_DEFINITION_CONTEXT","UNCERTAINTY_MEASURE_WITH_UNIT",
     "DIRECTION","CARTESIAN_POINT","AXIS2_PLACEMENT_3D","COLOUR_RGB","FILL_AREA_STYLE_COLOUR","FILL_AREA_STYLE","SURFACE_STYLE_FILL_AREA","SURFACE_SIDE_STYLE",
     "SURFACE_STYLE_USAGE","PRESENTATION_STYLE_ASSIGNMENT","STYLED_ITEM","VECTOR","VERTEX_POINT","EDGE_CURVE","LINE","CIRCLE","PLANE","CYLINDRICAL_SURFACE",
-    "ORIENTED_EDGE","EDGE_LOOP","FACE_OUTER_BOUND","FACE_BOUND","ADVANCED_FACE","CLOSED_SHELL","MANIFOLD_SOLID_BREP","PRODUCT","PRODUCT_DEFINITION_FORMATION",
+    "ORIENTED_EDGE","EDGE_LOOP","FACE_OUTER_BOUND","FACE_BOUND","ADVANCED_FACE","CLOSED_SHELL","MANIFOLD_SOLID_BREP","BREP_WITH_VOIDS","ORIENTED_CLOSED_SHELL","PRODUCT","PRODUCT_DEFINITION_FORMATION",
     "PRODUCT_DEFINITION","PRODUCT_DEFINITION_SHAPE","PRODUCT_RELATED_PRODUCT_CATEGORY","ADVANCED_BREP_SHAPE_REPRESENTATION","SHAPE_DEFINITION_REPRESENTATION",
     "SHAPE_REPRESENTATION","ITEM_DEFINED_TRANSFORMATION","NEXT_ASSEMBLY_USAGE_OCCURRENCE","CONTEXT_DEPENDENT_SHAPE_REPRESENTATION",
     "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"]);
@@ -17,13 +17,15 @@ function checkStepShell(f,{genus,folded=false}={}){
     if(e.complex){const t=e.complex.map(p=>p.type);assert.deepEqual(t,t.slice().sort(),"complex entity #"+id+" parts must be in alphabetical order");continue;}
     assert.ok(known.has(e.type),"unexpected entity "+e.type);
   }
-  const solids=[...E].filter(([,e])=>e.type==="MANIFOLD_SOLID_BREP");
+  // Each shell of each solid: the outer one, then those of its voids.
+  const solids=[...E].filter(([,e])=>e.type==="MANIFOLD_SOLID_BREP"||e.type==="BREP_WITH_VOIDS");
+  const shells=solids.flatMap(([id,s])=>[[id,s.args[1]],...(s.args[2]||[]).map(v=>{const o=get(v);assert.equal(o.args[3].enum,"T","the faces of a void face into it");return [id,o.args[2]];})]);
   const vec=(a,b)=>[b[0]-a[0],b[1]-a[1],b[2]-a[2]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
   const placement=r=>{const a=get(r).args;return {o:P(a[1]),z:get(a[2]).args[1],x:get(a[3]).args[1]};};
   const vpos=r=>P(get(r).args[1]);
   const genera=[];let planes=0,cyl=0;
-  for(const [id,s] of solids){
-    const shell=get(s.args[1]);assert.equal(shell.type,"CLOSED_SHELL");
+  for(const [id,ref] of shells){
+    const shell=get(ref);assert.equal(shell.type,"CLOSED_SHELL");
     const uses=new Map(),verts=new Set();let loops=0;
     let topHoles=0;
     for(const fr of shell.args[1]){
@@ -85,6 +87,6 @@ function checkStepShell(f,{genus,folded=false}={}){
     genera.push(g);
   }
   if(genus!=null)assert.equal(genera[0],genus);
-  return folded?{solids:solids.length,planes,cyl,entities:E.size}:{f,E,solids:solids.length,genera};
+  return folded?{solids:solids.length,shells:shells.length,planes,cyl,entities:E.size}:{f,E,solids:solids.length,genera};
 }
 module.exports={checkStepShell};

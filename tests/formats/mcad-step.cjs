@@ -199,8 +199,8 @@ async function workerClearance() {
   assert.ok(des.holes.some(h => h.x === 52 && h.y === 22 && h.d === 2.5), "the mounting hole is written, not the via inside it");
   assert.deepEqual(MC.compare(p, d, des).map(x => x.label), []);
 }
-// Holes the STEP file shows otherwise than the board: one on the board edge and one over another are left out, and slots
-// that cross each other, a hole, a cutout or the edge are one opening. None of it is a change; a change made in MCAD is.
+// Holes the STEP file shows otherwise than the board: holes and slots that cross each other, a cutout or the edge are one
+// opening. None of it is a change; a change made in MCAD is.
 {
   const hole = (id, x, y, d) => ({id, kind: "pad", number: "", x, y, w: d, h: d, drill: d, shape: "round", layer: "Multi", net: "", plated: false});
   const slot = (id, x, y, angle) => ({...hole(id, x, y, 1), w: 8, shape: "oval", slotLength: 8, angle});
@@ -209,7 +209,8 @@ async function workerClearance() {
   const edge = hole("edge", 60, 20, 0.6), a = hole("a", 30, 6, 1), b = hole("b", 30.5, 6, 1), x = slot("x", 12, 20, 0), y = slot("y", 12, 20, 90), key = hole("key", 16, 20, 2), open = slot("open", 25, 40, 90);
   for (const set of [[edge], [a, b], [x, y], [x, key], [open], [edge, a, b, x, y, key, open]]) assert.deepEqual(labels(set, set), [], set.map(i => i.id).join(" "));
   assert.deepEqual(labels([edge, a], [edge]), ["Remove hole Ø1 mm at 30, 6"]);
-  assert.deepEqual(labels([edge], [hole("edge", 57, 20, 0.6)]), ["New non-plated hole Ø0.6 mm at 57, 20"]);
+  assert.deepEqual(labels([edge], [hole("edge", 57, 20, 0.6)]), ["New non-plated hole Ø0.6 mm at 57, 20", "Remove hole Ø0.6 mm at 60, 20"]);
+  assert.deepEqual(labels([edge], []), ["Remove hole Ø0.6 mm at 60, 20"]);
   assert.deepEqual(labels([a, b], []), ["Remove hole Ø1 mm at 30, 6", "Remove hole Ø1 mm at 30.5, 6"]);
   assert.deepEqual(labels([x, y], [x]), ["Remove slot 1x8 mm at 12, 20"]);
   assert.deepEqual(labels([x, key], [x]), ["Remove hole Ø2 mm at 16, 20"]);
@@ -218,7 +219,7 @@ async function workerClearance() {
   // A slot outside the board or inside a cutout shows nowhere; a hole a hair wider than the slot over it is part of the slot.
   const outside = slot("outside", 25, 42, 0), wide = hole("wide", 12, 20, 1.01);
   for (const set of [[outside], [x, wide]]) assert.deepEqual(labels(set, set), [], set.map(i => i.id).join(" "));
-  // The STEP model of the board is not built for the comparison, nor for the holes its file leaves out.
+  // The STEP model of the board is not built for the comparison.
   const model = S.model; let built = 0;
   globalThis.WaffleSTEP = {...S, model: (...o) => { built++; return model(...o); }};
   try {

@@ -342,13 +342,15 @@ globalThis.WaffleGeometryMaterial = (() => {
     }
     // Each opening goes to the island it lies in, the largest first: an opening can hold only smaller ones.
     const size = ({box}) => (box[2] - box[0]) * (box[3] - box[1]);
-    for (const hole of voids.sort((a, b) => size(b) - size(a))) {
+    const order = new Map(voids.map((v, i) => [v.loop, i]));
+    for (const hole of [...voids].sort((a, b) => size(b) - size(a))) {
       const p = spotOf(hole), at = [...p, ...p], into = homes.query(at).find(h => covers(h, p) && !h.own.query(at).some(o => covers(o, p)));
       if (!into) continue;
       into.area.holes.push(hole.loop);
       into.own.insert(hole);
       hole.islands?.forEach(loop => home(rimOf(loop)));
     }
+    for (const {holes} of out) holes.sort((a, b) => order.get(a) - order.get(b));
     return out;
   }
   // The boolean works on chords. Those of an arc of the given contours become that arc again, from corner to corner.

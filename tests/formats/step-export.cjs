@@ -171,13 +171,13 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   const m=S.model(p,d,{components:false});
   assert.equal(m.board.exact,true);
   const text=S.export(p,d,{components:false,deterministic:true});
-  const {E}=checkStepShell(S.parse(text),{genus:m.board.holes.length+m.board.cutouts});
+  const {E}=checkStepShell(S.parse(text),{genus:m.board.bodies[0].prism.loops.length-1}); // a drill meets the cutout
   const cyl=byType(E,"CYLINDRICAL_SURFACE");
   assert.ok(cyl.some(c=>Math.abs(c.args[2]-2)<1e-9),"rounded corners are cylinders");
   assert.ok(byType(E,"CIRCLE").length>=2*(4+m.board.holes.length));
 }
 
-// ---- Bottom-side parts, height parameters, holes that must be dropped -------------
+// ---- Bottom-side parts, height parameters, a hole across the edge and one outside -------------
 {
   const p=WaffleParts.example(),d=p.documents.find(x=>x.kind==="pcb"),part=d.items.find(i=>i.kind==="part"&&/^R/.test(i.ref));
   part.layer="Bottom";part.parameters={Height:"1.2mm"};part.angle=90;
@@ -188,8 +188,43 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   assert.equal(b.height,1.2);assert.equal(b.body.z0,-1.2);assert.equal(b.body.z1,0);
   assert.equal(b.placement.origin[2],-.035,"bottom part seats on the default 35 µm outer foil");
   assert.ok(Math.abs(b.placement.refDir[1]+1)<1e-12,"angle 90 on screen is -90 about +Z");
-  assert.ok(m.notes.some(n=>/outside/.test(n))&&m.notes.some(n=>/edge/.test(n)));
+  assert.deepEqual(m.notes.filter(n=>/drill hole/.test(n)),["1 drill hole lies outside the board or in a cutout and was omitted."]);
   checkStepShell(S.parse(S.export(p,d,{deterministic:true})));
+}
+
+// ---- Holes that meet the edge, a cutout or each other, and holes of part of the depth ----------
+// One solid with the volume of what the drills leave, whatever they meet. Expected values are plain geometry.
+{
+  const board=(...items)=>{const p=A.project("Drills",[]),d=p.documents.find(x=>x.kind==="pcb");d.outline=[[0,0],[20,0],[20,10],[0,10]];d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
+    items.forEach((v,i)=>d.items.push({id:"v"+i,kind:"via",diameter:v.drill+.3,layer:"Multi",...v}));return {p,d};};
+  const volume=t=>WaffleSTEPImport.tessellate(t,{tolerance:1e-5}).parts.reduce((v,{positions:P,indices:I})=>{for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>3*I[i+k]);
+    v+=(P[a]*(P[b+1]*P[c+2]-P[b+2]*P[c+1])-P[a+1]*(P[b]*P[c+2]-P[b+2]*P[c])+P[a+2]*(P[b]*P[c+1]-P[b+1]*P[c]))/6;}return v;},0);
+  const names=E=>byType(E,"NEXT_ASSEMBLY_USAGE_OCCURRENCE").map(n=>n.args[1].str);
+  function drills(label,items,removed,{shells=1,faces}={}){
+    const {p,d}=board(...items),m=S.model(p,d,{}),text=S.step(m,{deterministic:true}),file=S.parse(text),E=file.entities,found=checkStepShell(file,{folded:true}),full=200*m.board.thickness;
+    assert.deepEqual([found.solids,found.shells,names(E)],[1,shells,["PCB"]],label);
+    near(full-volume(text),removed(m),2e-3,label);
+    assert.deepEqual(m.notes,[],label);
+    if(faces)assert.equal(byType(E,"ADVANCED_FACE").length,faces,label);
+  }
+  function near(a,b,e,label){assert.ok(Math.abs(a-b)<e,label+": "+a+" for "+b);}
+  const disk=r=>Math.PI*r*r,lens=(r,d)=>2*r*r*Math.acos(d/2/r)-d/2*Math.sqrt(4*r*r-d*d),t=m=>m.board.thickness;
+  drills("half holes on the edge",[{x:5,y:0,drill:1},{x:10,y:0,drill:1}],m=>disk(.5)*t(m),{faces:2+4+4});
+  drills("a hole on a corner, its centre outside",[{x:20.1,y:10,drill:1}],m=>t(m)*(disk(.5)/4-.1*.5+.1**3/6),{faces:2+4+1});
+  drills("two holes that overlap",[{x:5,y:5,drill:1},{x:5.6,y:5,drill:1}],m=>t(m)*(2*disk(.5)-lens(.5,.6)));
+  drills("one hole twice, and one inside another",[{x:5,y:5,drill:1},{x:5,y:5,drill:1},{x:12,y:5,drill:2},{x:12.2,y:5,drill:.5}],m=>t(m)*(disk(.5)+disk(1)),{faces:2+4+4});
+  // Depths: from either side, stacked with another width, buried (a void of its own shell), and drilled back.
+  const {copper}=WaffleGeometryMaterial.datum(board().d,new Map()),[top,in1,in2,bottom]=copper.keys(),z=k=>copper.get(k);
+  const deep=(m,a,b)=>Math.min(m.board.z1,z(a)[1])-Math.max(m.board.z0,z(b)[0]);
+  drills("a blind hole",[{x:5,y:5,drill:.4,fromLayer:top,toLayer:in1},{x:9,y:5,drill:.6}],m=>disk(.2)*deep(m,top,in1)+disk(.3)*t(m),{faces:6+3+2});
+  drills("blind holes from both sides on one axis",[{x:5,y:5,drill:.4,fromLayer:top,toLayer:in1},{x:5,y:5,drill:.6,fromLayer:in2,toLayer:bottom}],m=>disk(.2)*deep(m,top,in1)+disk(.3)*deep(m,in2,bottom));
+  drills("a buried hole",[{x:5,y:5,drill:.4,fromLayer:in1,toLayer:in2},{x:9,y:5,drill:.6}],m=>disk(.2)*deep(m,in1,in2)+disk(.3)*t(m),{shells:2,faces:6+2+4});
+  drills("a wide hole from the top on a narrow one through",[{x:5,y:5,drill:.4},{x:5,y:5,drill:.8,fromLayer:top,toLayer:in1}],m=>disk(.2)*t(m)+(disk(.4)-disk(.2))*deep(m,top,in1),{faces:6+4+1});
+  // Two blind holes from opposite sides that overlap beside each other have no common wall: the board is cut there, in solids with names of their own.
+  {
+    const {p,d}=board({x:5,y:5,drill:.6,fromLayer:top,toLayer:in1},{x:5.3,y:5,drill:.6,fromLayer:in1,toLayer:bottom}),file=S.parse(S.export(p,d,{deterministic:true})),E=file.entities,{solids}=checkStepShell(file,{folded:true});
+    assert.ok(solids>1);assert.equal(new Set(names(E)).size,solids);assert.equal(new Set(byType(E,"PRODUCT").map(x=>x.args[0].str)).size,solids+1);
+  }
 }
 
 // ---- Embedded component model: merged with renumbered IDs ------------------------
@@ -260,10 +295,11 @@ function meshCheck(part,holes){
   const t0=now(),m=S.model(p,d,{}),t1=now(),text=S.step(m,{deterministic:true}),t2=now(),ms=S.mesh(m),t3=now();
   log("synthetic: "+m.parts.length+" parts, "+m.board.holes.length+" holes kept; model "+(t1-t0).toFixed(0)+" ms, STEP "+(t2-t1).toFixed(0)+" ms ("+(text.length/1048576).toFixed(1)+" MB), mesh "+(t3-t2).toFixed(0)+" ms ("+ms.stats.triangles+" triangles); notes: "+m.notes.join(" | "));
   assert.ok(m.board.holes.length>=9000);
-  const t4=now(),{solids}=checkStepShell(S.parse(text),{genus:m.board.holes.length}),t5=now();
+  const drilled=m.board.bodies[0].prism.loops.length-1;assert.ok(m.board.holes.length-drilled<100,"some vias meet a pin's hole");
+  const t4=now(),{solids}=checkStepShell(S.parse(text),{genus:drilled}),t5=now();
   assert.equal(solids,1+m.parts.length);
   log("synthetic check (parse + topology): "+(t5-t4).toFixed(0)+" ms");
-  meshCheck(ms.parts.find(x=>x.kind==="board"),m.board.holes.length);
+  meshCheck(ms.parts.find(x=>x.kind==="board"),drilled);
   // Without vias the file is small.
   const t6=now(),small=S.export(p,d,{deterministic:true,vias:false}),t7=now();
   log("synthetic without vias: "+(small.length/1048576).toFixed(2)+" MB, "+(t7-t6).toFixed(0)+" ms");
