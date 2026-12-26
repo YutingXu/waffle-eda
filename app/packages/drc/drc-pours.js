@@ -352,13 +352,13 @@ globalThis.WaffleDRCPours = (() => {
   }
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
-  // unplated hole, or one with no land to carry it), each after its object's copper, in board order.
+  // unplated hole, or one that may have no land on a layer to carry it), each after its object's copper, in board order.
   // A hole has the spans of its pad's lands (LANDS: extract keeps only lands wider than the drill; a via
   // cleared as a hole has none), whose own finding covers it.
   const LANDS = new WeakMap();
   function ordered(copper, all) {
     if (!all.length) return copper;
-    const out = [], holes = all.filter(h => !(h.ring > 0)), lands = new Map();
+    const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
     for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
     for (const f of copper) if (f.kind === "pad") lands.get(f.obj)?.push(f.span);
     let k = 0;
@@ -412,14 +412,15 @@ globalThis.WaffleDRCPours = (() => {
     const net = region.net || "";
     if (f.net === net && !(hole && f.plated === false) || idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return null;
     // (a hole of another net with a land on this layer: the land's finding covers it)
-    if (hole && f.net !== net && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1])) return null;
+    const landless = hole && !LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]);
+    if (hole && f.net !== net && !landless) return null;
     if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return null;
     const r = C.clearanceRule(pour, f); if (!r) return null;
     // A drilled object passing through an internal plane has no land there: the plane keeps its own
     // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
     // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
     const plane = planeIds.has(region.polygon) && f.planeHole ? polygons.get(region.polygon) : null;
-    const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : K.clearanceGap(r, "poly", f.ck);
+    const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : landless && f.kind === "pad" ? K.landlessGap(r) : K.clearanceGap(r, "poly", f.ck);
     const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
     const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
