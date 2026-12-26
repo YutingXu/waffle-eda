@@ -120,6 +120,7 @@ globalThis.WaffleDiffView = (() => {
     "diff.view.rename": "Net rename: {before} → {after}",
     "diff.view.netlist_source": "Netlist source: before {before}, after {after}.",
     "diff.view.show_net": "Show the changes on {net}",
+    "diff.view.drc_failed": "The design rule check failed on {boards}: the violations are not compared.",
     "diff.view.drc_skipped": "Skipped on large boards ({boards}\u0029: the check runs on request.",
     "diff.view.swapped": "Sides swapped: {from} → {to}",
     "diff.view.copied": "Link copied: {link}",
@@ -1202,8 +1203,8 @@ globalThis.WaffleDiffView = (() => {
     if (!drc && S.drcToken === S.token) { S.drcBtn.hidden = false; S.drcBtn.textContent = "DRC Δ"; S.drcBtn.classList.remove("is-bad"); }
     else if (drc === "busy") { S.drcBtn.hidden = false; S.drcBtn.textContent = "DRC Δ …"; }
     else if (drc && typeof drc === "object") {
-      S.drcBtn.hidden = !drc.boards && !drc.skipped.length;
-      S.drcBtn.textContent = drc.boards ? T("diff.view.drc", {added: drc.added.length, fixed: drc.fixed.length}) : "Run DRC delta";
+      S.drcBtn.hidden = !drc.boards && !drc.skipped.length && !drc.failed.length;
+      S.drcBtn.textContent = (drc.failed.length ? "⚠ " : "") + (drc.boards ? T("diff.view.drc", {added: drc.added.length, fixed: drc.fixed.length}) : drc.skipped.length ? "Run DRC delta" : "DRC Δ");
       S.drcBtn.classList.toggle("is-bad", drc.added.length > 0);
     }
     // Identical revisions: a calm empty state on the stage instead of a wall of zeroed filters.
@@ -1582,6 +1583,7 @@ globalThis.WaffleDiffView = (() => {
     const d = S.model.drc, body = [];
     if (!d || d === "busy") body.push(K.empty({text: "Running the design rule check on both revisions…"}));
     else {
+      if (d.failed.length) body.push(K.empty({text: T("diff.view.drc_failed", {boards: d.failed.join(", ")})}));
       if (d.skipped.length) body.push(K.empty({text: T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), actions: [K.button("Run DRC on both revisions", {size: "sm",
         run: async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }})]}));
       // Each group: its count (neutral at 0) and the violations as rows that show the spot.

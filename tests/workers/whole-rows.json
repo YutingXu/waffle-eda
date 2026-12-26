@@ -82,7 +82,7 @@
    "why": "Parameter tables, voltages, pairs of features and options, not rows."
   },
   "packages/drc/drc-certs.js": {
-   "count": 2,
+   "count": 3,
    "why": "Findings, not rows."
   },
   "packages/drc/drc-fixes.js": {

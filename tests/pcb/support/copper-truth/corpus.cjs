@@ -39,7 +39,9 @@ function check(file, seed) {
   if (one.body !== two.body) fails.push({relation: 4, consumer: "DRC", says: "changes the board it reads", detail: `${name}: a picture of ${one.body.length} characters before, ${two.body.length} after`});
   for (const x of pairs(p, random(seed))) {
     let q; try { q = typeof x.b === "function" ? x.b() : x.b; } catch (e) { fails.push(V.refusal(e, x.says.replace("change when ", ""))); continue; }
-    for (const f of V.compare(V.observe(x.a, b), V.observe(q, b), "")) if (!(f.consumer === "connectivity" && /ALONE/.test(f.detail))) fails.push({...f, relation: x.relation, says: x.says, detail: `${name}: ${f.detail}`});
+    // (Copper of a net of its own is short to the net it touches; copper of no net is not.)
+    const named = f => x.says.endsWith("nothing else has") && (f.consumer === "connectivity" && /ALONE/.test(f.detail) || f.consumer === "DRC" && f.detail.startsWith("-short "));
+    for (const f of V.compare(V.observe(x.a, b), V.observe(q, b), "")) if (!named(f)) fails.push({...f, relation: x.relation, says: x.says, detail: `${name}: ${f.detail}`});
   }
   return fails;
 }

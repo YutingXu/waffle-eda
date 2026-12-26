@@ -54,7 +54,7 @@ globalThis.WafflePourManager = (() => {
         connectStyle: s.connectStyle, clearance: s.clearance, minWidth: s.minPrimLength, fill: s.fillMode, removeIslands: s.removeDeadCopper,
         islandArea: s.islandAreaThreshold, neckWidth: s.neckWidth || 0, arcApproximation: s.arcApproximation, locked: p.locked === true,
         enabled: !p.shelved, cutout: !!p.cutout, regions: regions.length, islands: regions.length, dead, area: regions.length ? area(regions) : 0, state,
-        reason: failed[p.id]?.reason || null, warning: p.cutout || p.shelved ? "" : P.regionsWarning(doc, defs, [p]), refill: refills[p.id] || null};
+        reason: failed[p.id]?.reason || null, warning: p.cutout || p.shelved ? "" : P.regionsWarning(doc, defs, {project: o.project}, [p]), refill: refills[p.id] || null};
     });
   }
   const find = (doc, id) => (doc.items || []).find(i => i.id === id && i.kind === "polygon") || fail("No polygon pour has the ID " + id + ".");
@@ -87,7 +87,7 @@ globalThis.WafflePourManager = (() => {
   // Pour order (priority 1 pours first and wins) follows `ids`; pours not listed keep their
   // relative order after them. Cutouts have no order. Throws when a locked pour would lose or gain copper.
   function reorder(doc, ids, touched) {
-    const list = PP().pourOrder(doc), pos = new Map(ids.map((id, i) => [id, i]));
+    const list = WafflePCBPours.pourOrder(doc), pos = new Map(ids.map((id, i) => [id, i]));
     const sorted = [...list.filter(p => pos.has(p.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)), ...list.filter(p => !pos.has(p.id))];
     PP().checkOrder(list, sorted);
     let changed = false;

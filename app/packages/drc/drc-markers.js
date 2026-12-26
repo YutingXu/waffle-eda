@@ -1089,7 +1089,8 @@ globalThis.WaffleDRCMarkers = (() => {
       if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
       lit = null;
     }
-    if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
+    // (a short of poured copper is none of connectivity's: it has no island to light)
+    if (!v || v.type !== "short" || v.poured || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
     if (typeof host.on === "function" && !following.has(host)) {
       following.add(host);
       host.on("change", () => {if (lit?.host === host && lit.copper !== false) {clearTimeout(lit.timer); lit.tries = 0; lit.go();}});

@@ -206,7 +206,7 @@ try {
 
 // The manufacturing report keeps waived width findings and counts a stale pour.
 {
-  require(require("../support/app-source-paths.cjs").appFile("design-query.js"));
+  for (const m of ["design-query", "drc-pours"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const Q = WaffleDesignQueryRecord, P = WafflePolygonPour;
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const track = (id, net, width, y) => ({id, kind:"track", layer:"Top", net, width, points:[[1, y], [6, y]]});
@@ -227,13 +227,13 @@ try {
   const ids = list => [...list].map(v => v.id).sort();
   const limits = [];
   let passed, inspects = 0;
-  const run = WaffleDRC.run, batch = WaffleDRC.batch, inspect = WaffleConnectivity.inspect, savedW = WaffleDRCWaivers;
+  const inspect = WaffleConnectivity.inspect, savedW = WaffleDRCWaivers, savedP = WaffleDRCPours;
   WaffleConnectivity.inspect = () => { inspects++; return {shorts:[], airwires:[], ties:[]}; };
-  WaffleDRC.batch = () => { throw Error("The manufacturing check retains its existing DRC entry point."); };
-  WaffleDRC.run = function(doc, lib, set, options) {
+  // The manufacturing check reads poured copper as Manual DRC does.
+  WaffleDRCPours = {...savedP, verify(doc, lib, set, options) {
     passed = options; limits.push(options.limit); assert.equal(options.checkMode, "all");
-    return run.call(this, doc, lib, set, options);
-  };
+    return savedP.verify(doc, lib, set, options);
+  }};
   try {
     const host = {connections:null};
     const prepared = rules.reportInput(board, {project, limit:2000, cache:host});
@@ -266,7 +266,7 @@ try {
     assert.deepEqual(ids(hidden.result.violations), ids(hidden.all.violations));
     assert.equal(hidden.waived.length, 0);
   } finally {
-    WaffleDRC.batch = batch; WaffleDRC.run = run; WaffleConnectivity.inspect = inspect; WaffleDRCWaivers = savedW;
+    WaffleConnectivity.inspect = inspect; WaffleDRCWaivers = savedW; WaffleDRCPours = savedP;
   }
   console.log("PASS physical DRC findings: scoped width, stale pour, waived error");
 }

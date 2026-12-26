@@ -176,7 +176,8 @@ globalThis.WafflePCBAppearance = (() => {
     }
     const row=padStackRow(p,layer,copperLayers);
     if(!row)return null;
-    return {w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
+    // A row of a footprint's via, which the DRC reads as a pad, has a diameter.
+    return {w:row.w??row.diameter??p.w??p.diameter,h:row.h??row.diameter??p.h??p.diameter,
       shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
       x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
   }
