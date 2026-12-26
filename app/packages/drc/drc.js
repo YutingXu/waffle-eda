@@ -5,8 +5,6 @@
 // them on the board and exports an HTML report.
 globalThis.WaffleDRC = (() => {
   const R=()=>globalThis.WaffleRules;
-  // WaffleDRC.run(board, defs, rules?, options?) — same as WaffleRules.drc.
-  const run=(doc,defs,rules,options)=>R().drc(doc,defs,rules,options);
 
   // The modules an editor-thread check of these rules needs: the rule query compiler and the
   // optional rule modules (WaffleRules.modulesFor). Undefined when everything is loaded. An optional
@@ -23,8 +21,8 @@ globalThis.WaffleDRC = (() => {
   }
 
   function batch(doc, defs, rules, options) {
-    const span = globalThis.WaffleDiagnostics?.performance?.begin("drc", "check");
-    return span ? span.run(checkBoard, doc, defs, rules, options) : checkBoard(doc, defs, rules, options);
+    const span = globalThis.WaffleDiagnostics?.performance?.begin("drc", "check"), check = R().checkBoard;
+    return span ? span.run(check, doc, defs, rules, options) : check(doc, defs, rules, options);
   }
   function emptyNetResult(nets) {
     return {violations: [], rules: [], total: 0, complete: true, diagnostics: [], notes: [], unassigned: 0, excluded: 0, emptyScopes: [],
@@ -39,39 +37,6 @@ globalThis.WaffleDRC = (() => {
     const types = options.netWideOnly ? (options.types ? options.types.filter(t => rulesApi.NET_WIDE.has(t)) : netWide) : options.types;
     const result = batch(doc, defs, rules, {...options, ...(types ? {types} : null), netFilter: list, scopes: false});
     result.nets = list;
-    return result;
-  }
-  function checkBoard(doc, defs, rules, options = {}) {
-    const result = run(doc, defs, rules, options);
-    const checkPourClearance = !options.types || options.types.includes("clearance");
-    if (!checkPourClearance || !R().checkSelected(doc,"clearance",options) || !globalThis.WaffleDRCPours) {
-      options.onPours?.([]);
-      return result;
-    }
-    const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
-    const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
-    let netIdx = options.netIndex ?? null, byId, count = 0;
-    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, onViolation(v) {
-      if (netSet && !R().violationNets(v, netIdx ??= R().itemNetIndex(doc)).some(n => netSet.has(n))) return;
-      byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
-      const rule = byId.get(v.ruleId);
-      if (!rule) return;
-      count++;
-      if (++rule.count > cap) return;
-      if (rule.ruleSet) v.ruleSet = rule.ruleSet;
-      result.violations.push(v);
-      pours?.push(v);
-    }});
-    if (checked.pending) {
-      result.complete = false;
-      result.notes.push("Poured clearance checks are waiting for the design rules.");
-    }
-    if (pours) options.onPours(pours);
-    if (count) {
-      result.total += count;
-      result.notes.push("Poured copper checked against the Clearance rules: " +
-        count + " violation" + (count === 1 ? "" : "s") + ".");
-    }
     return result;
   }
 
@@ -112,5 +77,5 @@ globalThis.WaffleDRC = (() => {
       "<p class=total>Rule violations: <b>"+result.total+"</b></p><table><thead><tr><th>Rule</th><th class=n>Count</th></tr></thead><tbody>"+rows+"</tbody></table>"+
       (result.notes.length?"<ul>"+result.notes.map(n=>"<li>"+esc(n)+"</li>").join("")+"</ul>":"")+sections+"</body></html>";
   }
-  return {run,batch,checkNets,prepare,report,message};
+  return {batch,checkNets,prepare,report,message};
 })();

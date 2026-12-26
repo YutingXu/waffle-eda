@@ -141,16 +141,18 @@ function lettered() {
   project.documents.push({...A.sheet("schematic", "Far"), id: "far", items: [item("part", "far part", {def: "std-r", ref: "R9", value: "1k", x: 0, y: 0})]});
   return signed(project);
 }
-// A board with a clearance rule measured from one of its parts, and one measured from a hole.
-function measured() {
+// A board with a clearance rule measured from one of its parts, and one measured from a hole. (edge: the board outline
+// clearance is measured from the part instead, and keeps the pours farther from the edge than they were drawn.)
+function measured(edge) {
   const project = dense(16), [board] = project.documents, of = type => WaffleRules.create().list.find(t => t.type === type), all = {languageVersion: 1, source: "object"};
   board.items.push({id: "hole", name: "MH1", kind: "pad", layer: "Multi", net: "", x: 30, y: 20, w: 2, h: 2, shape: "circle", drill: 2, plated: false, holeOnly: true, number: "MH1"});
   board.items.find(i => i.kind === "part").ref = "U1";
   const near = (name, priority, gap) => ({...of("clearance"), id: name, name: "Near " + name, enabled: true, priority, scope: {languageVersion: 1, source: "object near " + name + " within 3 mm"}, scope2: all, gap});
-  WaffleRules.store(board, project, {...WaffleRules.create(), netClasses: {}, diffPairs: [], list: [near("U1", 1, .4), near("MH1", 2, .5), {...of("clearance"), id: "gap", name: "Gap", enabled: true, priority: 3, scope: all, scope2: all, gap: .2}]});
+  const first = edge ? {type: "boardOutlineClearance", id: "U1", name: "Near U1", enabled: true, priority: 1, scope: near("U1").scope, gap: 1.5} : near("U1", 1, .4);
+  WaffleRules.store(board, project, {...WaffleRules.create(), netClasses: {}, diffPairs: [], list: [first, near("MH1", 2, .5), {...of("clearance"), id: "gap", name: "Gap", enabled: true, priority: 3, scope: all, scope2: all, gap: .2}]});
   return signed(project);
 }
-const boards = [["generated", () => dense(24), 30], ["lettered", lettered, 34], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["measured", measured, 20], ["example", () => WaffleParts.example(), 14],
+const boards = [["generated", () => dense(24), 30], ["lettered", lettered, 34], ["census", census, 32], ["named", named, 20], ["imported", imported, 24], ["measured", () => measured(false), 20], ["edge", () => measured(true), 12], ["example", () => WaffleParts.example(), 14],
   ...["import/demo.kicad_pcb", "census/kicad/census.kicad_pcb"].map(f => [f, () => load(path.join(__dirname, "../fixtures", f)), 14]),
   ...(quick ? [] : ["oak-bw1097/PCB/BW1097.PcbDoc", "imx8m-mini-som/iMX8M_CPU.PcbDoc", "odrive-v3/PCB.PcbDoc"].map(f => path.join(corpus, f)).filter(f => fs.existsSync(f)).map(f => [path.basename(f), () => load(f), 8]))];
 
@@ -277,14 +279,14 @@ async function session(name, project, steps) {
       assert.ok(answers.slice(filled).some(m => m.type === "result" && m.result?.ids.some(id => id.startsWith("text "))), "the worker fills again for " + what);
       if (/^a (shown part|value)/.test(what) && k) assert.deepEqual(sent.slice(from).filter(m => m.rows).flatMap(m => m.rows.map(i => i.id)), ["cap"], what + ": that row alone is sent");
     }
-    if (name === "lettered" || ["generated", "imported", "measured"].includes(name) && k % 5 === 0) whole(what);
+    if (name === "lettered" || ["generated", "imported", "measured", "edge"].includes(name) && k % 5 === 0) whole(what);
     if (name === "lettered" && !k) {
       const by = (x, y) => i => { if (i.points) i.points = i.points.map(p => [p[0] + x, p[1] + y]); else { i.x += x; i.y += y; } }, near = kind => board.items.filter(i => i.kind === kind && !i.keepout).find(i => (i.x ?? i.points[0][0]) > 6 && (i.y ?? i.points[0][1]) > 6).id;
       await drag("cap", "moved", by(-7.123, 0)); await drag("cap", "turned", i => { i.angle = 90; }); await drag("cap", "flipped", i => { i.layer = "Bottom"; }); await drag("cap", "flipped back", i => { i.layer = "Top"; });
       for (const how of ["the preference switched", "the preference switched back"]) await drag("cap", how, by(.4, .3), true);
       for (const id of ["tabbed", "shows", "own field", "void", "text Top", near("via"), near("pad"), near("track"), near("part"), board.items.find(i => i.keepout).id]) await drag(id, "moved", by(.4, .3));
     }
-    if (name === "measured" && [2, 8].includes(k)) {
+    if (["measured", "edge"].includes(name) && [2, 8].includes(k)) {
       for (const id of [anchor.id, "hole"]) assert.equal(await held(id, i => { i.x += 1.5; i.y += .5; }), 0);
       assert.ok(await held(board.items.filter(i => i.kind === "part")[1].id, i => { i.ref = "U1"; }));
       await stopped(k === 8 ? 1 : 0);

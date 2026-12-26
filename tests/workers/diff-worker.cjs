@@ -135,9 +135,14 @@ require("../support/async-suite.cjs")(async () => {
   clearance.origin = {kind: "import", tool: "Altium", board: clear.documents[1].id};
   const near = Waffle.clone(clear);
   near.documents[1].items.find(item => item.id === "thin").points = [[3.8, 11.12], [9.1, 11.12]];
+  // (and copper poured over both nets, which the check reads with modules of its own)
+  for (const m of ["pcb-pours", "spatial", "drc-pours"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  near.documents[1].sourcePourSignature = "0".repeat(16);
+  near.documents[1].pcbDrawing = {annotations: {}, ...near.documents[1].pcbDrawing, pours: [...near.documents[1].pcbDrawing?.pours || [], WafflePCBPours.region([[[3, 10], [10, 10], [10, 13], [3, 13]]], "Top", "POURED", {})]};
   const newViolations = result => JSON.parse(JSON.stringify(result.changes.filter(change => change.kind === "drc.new")));
   const expectedViolations = newViolations(D.compare(clear, near, {drc: true}));
   assert.ok(expectedViolations.length, "the imported clearance rule reports violations in the editor");
+  assert.ok(expectedViolations.some(change => /Poured copper POURED/.test(change.text)), "and what poured copper breaks");
   let coldReply;
   cold.postMessage = reply => { if (!reply.progress) coldReply = reply; };
   for (const opts of [{drc: true}, {drc: true, validate: false}]) {

@@ -22,7 +22,7 @@ globalThis.WaffleAIProviders = (() => {
     query: {args:["scope"], required:["scope"], fields:["documentId","instanceId","id","ownerId","kind","pin","padIndex"]},
     inspect_component: {args:["component_id"], required:["component_id"], fields:["id","document_id","kind","ref","value","x","y","angle"]},
     run_erc: {args:[], required:[], fields:["id","document_id","object_id","class","rule","severity"]},
-    run_drc: {args:[], required:[], fields:["id","document_id","object_id","rule","severity","actual","required"]},
+    run_drc: {args:[], required:[], fields:["id","document_id","object_id","rule","severity","actual","required","title"]},
     evaluate_calculation: {args:["calculation_id"], required:["calculation_id"], fields:["id","document_id","status","value","unit"]},
     compare_revisions: {args:["before","after"], required:["before","after"], fields:["id","kind","added","removed","changed","identical"]},
     list_library: {args:["query"], required:["query"], fields:["id","kind","name","footprint","pins","pads"]},

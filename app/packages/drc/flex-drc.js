@@ -296,7 +296,7 @@ globalThis.WaffleFlexDRC = (() => {
         // Pads under one drawn opening share it.
         if (!(gap > EPS && gap < r.minWeb - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
         flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
-          at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning});
+          at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
       });
     }
   }

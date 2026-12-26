@@ -218,14 +218,14 @@ globalThis.WafflePCBPours=(()=>{
     return out.length-at;
   }
   const COPPER_RULES=new Set(["clearance","polygonConnect","width"]);
-  // Whether an active rule that shapes a pour has a scope measured from an object ("near U1 within 3 mm"). Read from
+  // Whether an active rule of these types has a scope measured from an object ("near U1 within 3 mm"). Read from
   // the record alone, so a stamp is the same whether or not the query compiler is loaded. (A board's own rules keep
   // their sets in `keys`, the compiled ones do not.)
   const NEAR=/\bnear\s+(?:origin\s+of\s+)?\S+\s+within\b/i;
-  function measuredCopper(rules){
+  function measuredCopper(rules,types=COPPER_RULES){
     if(!Array.isArray(rules?.list))return false;
     const off=new Set((rules.ruleSets||rules.keys?.ruleSets||[]).filter(s=>s.enabled===false).map(s=>String(s.name).toLowerCase()));
-    return rules.list.some(r=>COPPER_RULES.has(r.type)&&r.enabled&&!off.has(String(r.set||"default").toLowerCase())&&
+    return rules.list.some(r=>types.has(r.type)&&r.enabled&&!off.has(String(r.set||"default").toLowerCase())&&
       [r.scope,r.scope2].some(s=>typeof s?.source==="string"&&NEAR.test(s.source.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gs," _ "))));
   }
   // The names other than keys that copper rules give the layer they are for (on layer "Top Layer"). An earlier build found
@@ -1476,7 +1476,10 @@ globalThis.WafflePCBPours=(()=>{
   }
   // The rings of a region and their boxes are cached (at most decoded again from their runs to be read).
   const cached=region=>{const e=decoded.get(region);return !!e&&sameGeometry(e,region)||cachedShare(region)===1;};
-  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,
+  // Where a pour comes in the order they are filled, and every pour of a board in it, shelved ones too.
+  const pourIndexOf=p=>Number.isFinite(+p.pourIndex)?+p.pourIndex:Number.isFinite(+p.priority)?+p.priority:0;
+  const pourOrder=doc=>globalThis.WafflePackedBoard.ofKind(doc.items||[],"polygon").filter(i=>!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
+  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,pourIndexOf,pourOrder,
     table,runsOf,ringBoxes,eachRing,holdsAny,cached,view,viewDamage,
     copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
   return api;

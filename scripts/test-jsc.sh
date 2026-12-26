@@ -47,6 +47,7 @@ for test_path in $test_paths; do
     copper-truth) reason="reads downloaded boards from the home directory and waits for scripts with Node timers (the Node inventory runs it)" ;;
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
+    drc-hosts) reason="runs each host in its own Node vm context and child process (the Node inventory runs it)" ;;
     cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
     module-closure|silent-fallbacks|guarded-edits|code-size|headless-code) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
@@ -62,7 +63,7 @@ for test_path in $test_paths; do
     browser-format-2-git|browser-butter-history) reason="requires Node child processes, Playwright, Chromium, Python 3 and Git (runs in Chromium CI)" ;;
     browser-dialog-geometry|browser-dialog-safe-area|browser-titlebar-safe-area|browser-surface-motion|browser-workbench-spatial|browser-dock-beta|browser-ui-gallery|browser-ui-snapshots) reason="requires Node and real Chromium layout, focus and animations" ;;
     browser-gpu-pour-lod) reason="runs in the GPU CI step with Node, Playwright and hardware WebGL2" ;;
-    browser-pour-damage) reason="requires Node, Playwright and Chromium (runs in the Chromium CI step)" ;;
+    browser-pour-damage|browser-profile) reason="requires Node, Playwright and Chromium (runs in the Chromium CI step)" ;;
     browser-declared-edits-*) reason="requires Node, Playwright and Chromium (the declared-edits browser group)" ;;
     native-palette-extension-detail) reason="requires Node to build and drive the macOS AppKit/WKWebView harness" ;;
     window-workspace) reason="requires Web Crypto's crypto.randomUUID, which WKWebView has and the JavaScriptCore shell lacks (the Node inventory runs it)" ;;

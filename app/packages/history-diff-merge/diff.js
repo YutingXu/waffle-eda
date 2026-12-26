@@ -1991,14 +1991,15 @@ globalThis.WaffleDiff = (() => {
     phase("project");
 
     // ---------------- DRC delta
+    const unchecked = new Set();   // the boards whose rule check failed
     if (o.drc && globalThis.WaffleRules?.check) {
       for (const [id, B] of boardsB) {
         const Aa = boardsA.get(id); if (!Aa?.doc) continue;
-        const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { return null; } };
+        const run = (ix, d, p) => { try { return WaffleRules.check(d, ix.defs, WaffleRules.stored(d, p) || WaffleRules.defaults()).issues; } catch { unchecked.add(id); return null; } };
         const ia = run(IA, Aa.doc, before), ib = run(IB, B.doc, after);
         if (!ia || !ib) continue;
-        const keyA = v => [v.rule, [canonA(v.id), v.otherId ? canonA(v.otherId) : ""].sort().join("+")].join("|");
-        const keyB = v => [v.rule, [v.id, v.otherId || ""].sort().join("+")].join("|");
+        const keyA = v => [v.rule, [v.id ? canonA(v.id) : "", v.otherId ? canonA(v.otherId) : "", v.copper || ""].sort().join("+")].join("|");
+        const keyB = v => [v.rule, [v.id || "", v.otherId || "", v.copper || ""].sort().join("+")].join("|");
         const ca = new Map(); for (const v of ia) { const k = keyA(v); ca.set(k, (ca.get(k) || []).concat([v])); }
         const cb = new Map(); for (const v of ib) { const k = keyB(v); cb.set(k, (cb.get(k) || []).concat([v])); }
         const shapeFor = (ix, objId, docKind) => { const e = ix.items.get(objId); return e ? shapeOf(e.item, geom(ix, e.item, docKind), docKind) : null; };
@@ -2017,7 +2018,7 @@ globalThis.WaffleDiff = (() => {
         yield;
       }
       phase("drc");
-    }
+    } else if (o.drc) for (const id of boardsB.keys()) if (boardsA.get(id)?.doc) unchecked.add(id);
 
     // ---------------- ordering, indexes, summary
     const catRank = Object.fromEntries(CATEGORIES.map((c, i) => [c, i]));
@@ -2058,6 +2059,7 @@ globalThis.WaffleDiff = (() => {
       prepared:{before:{signatures:IA.prepared.signatures-previously.signatures,footprints:IA.prepared.footprints-previously.footprints},after:IB.prepared},
       confidence: matchConfidence(M), suppressed, options: publicOptions(o),
       netlistSource: {before: netLists.a.schematic.source || "none", after: netLists.b.schematic.source || "none"}, warnings: []};
+    if (unchecked.size) stats.warnings.push("The design rule check failed for " + unchecked.size + " board" + (unchecked.size === 1 ? "" : "s") + ": their violations are not compared.");
     const {before: from, after: to} = stats.netlistSource;
     if (from !== to) stats.warnings.push("The schematic netlists come from different sources (before: " + sourceLabel(from) + ", after: " + sourceLabel(to) + "), so connectivity changes may reflect that.");
     const routing = changes.filter(c => c.kind === "routing.changed").map(c => ({net: c.target.net, doc: c.target.doc, docName: c.target.docName,
@@ -2447,10 +2449,12 @@ globalThis.WaffleDiff = (() => {
     const s=r.stats?.components;
     return s && (s.review || s.unpairedReview) ? "Component review covers " + plural(s.review, "proposed pair") + " and " + plural(s.unpairedReview, "unpaired component") + "." : "";
   }
+  // What a report says before its changes.
+  const notesOf = r => [reviewNote(r), ...r.stats.warnings].filter(Boolean);
   function toMarkdown(r, opts = {}) {
     const limit = opts.limit ?? 500, s = r.summary, out = ["# " + mdEsc(opts.title || "Design changes"), ""];
     if (opts.from || opts.to) out.push(mdEsc(opts.from || "before") + " → " + mdEsc(opts.to || "after"), "");
-    if (reviewNote(r)) out.push(reviewNote(r), "");
+    for (const note of notesOf(r)) out.push(note, "");
     if (s.identical) return out.concat("No design changes.", "").join("\n");
     out.push("**" + s.total + " changes:** " + SEVERITIES.map(k => s.bySeverity[k] + " " + k).join(" · "), "");
     const n = s.nets, nb = [n.renamed && n.renamed + " renamed", n.merged && n.merged + " merged", n.split && n.split + " split", n.added && n.added + " added", n.removed && n.removed + " removed",
@@ -2543,7 +2547,7 @@ globalThis.WaffleDiff = (() => {
     return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
       "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>" + htmlEsc(title) + "</title><style>" + css + "</style></head><body><main>" +
       "<h1>" + htmlEsc(title) + "</h1><p class=\"meta\">" + htmlEsc((opts.from || "before") + " → " + (opts.to || "after")) + " · " + htmlEsc(s.text) + "</p>" +
-      (reviewNote(r) ? "<p>" + htmlEsc(reviewNote(r)) + "</p>" : "") +
+      notesOf(r).map(note => "<p>" + htmlEsc(note) + "</p>").join("") +
       (s.identical ? "<p>No design changes.</p>" : "<div class=\"cards\">" + cards + "</div>" + maps.join("") + rows.join("")) +
       "<p class=\"meta\">Waffle diff v" + VERSION + " · matched " + r.stats.matched.total + " objects · " + r.stats.ms + " ms</p></main></body></html>\n";
   }

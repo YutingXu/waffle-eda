@@ -872,6 +872,16 @@ async function runRegressionTests() {
       G.WaffleNavHost = folderHost;
       PP.live.attach(folderHost);
       assert.equal(PP.stateOf(doc, defs, {project}).reason, "project-members", `folderPourDependencies waits for sheets under rule-driven auto (kinds=${kindAuto})`);
+      // Nor is a pour made before the sheets that say which nets a Board Outline Clearance rule is for.
+      const kept = structuredClone(project.rules);
+      const reason = source => {
+        PR.edit(project, book => { book.list = [...book.list.filter(r => !["polygonConnect", "boardOutlineClearance"].includes(r.type)),
+          {type: "boardOutlineClearance", id: "r-edge", name: "Edge", enabled: true, priority: 1, gap: 1, scope: {languageVersion: 1, source}}]; });
+        return PP.stateOf(doc, defs, {project}).reason;
+      };
+      assert.notEqual(reason('object on layer "Top Layer"'), "project-members");
+      assert.equal(reason('object in signal "SIG_TEST"'), "project-members", "a pour waits for the sheets a Board Outline Clearance rule reads");
+      project.rules = kept;
     } finally {
       PP.live.reset();
       G.WaffleNavHost = savedHost;

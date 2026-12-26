@@ -113,5 +113,24 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(gnd(), kept, "the ground pour keeps the source copper");
     assert.equal(P.state(d4, f4, {project:p4}), "source");
   }
+  // A Board Outline Clearance rule shapes the copper too: when it alone has a scope to compile, the copper is unverified and
+  // the outputs wait, instead of failing on a scope that could not be compiled.
+  {
+    const R = WaffleRules, project = Waffle.project("Edge"), doc = Waffle.sheet("pcb", "Edge"), defs = new Map(), rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+    project.documents = [doc]; doc.outline = rect(0, 0, 40, 30);
+    doc.items = [P.make(rect(1, 1, 39, 29), {id: "pour", net: "GND", layer: "Top", removeDeadCopper: false})];
+    WaffleSignals.attach(project);
+    R.store(doc, project, {...R.create(), list: [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap: 2, scope: {languageVersion: 1, source: 'object in net "GND"'}}]});
+    P.apply(doc, defs, {project});
+    const seen = () => { const {state, reason} = P.inspectCopper(doc, defs, {project}); return [state, reason ?? null]; };
+    assert.deepEqual(seen(), ["current", null]);
+    globalThis.WaffleLazy = {need: () => new Promise(() => {})};
+    delete globalThis.WaffleDesignQuery;
+    try {
+      assert.deepEqual(seen(), ["pending", "WaffleDesignQuery"]);
+      assert.throws(() => P.outputCopper(doc, defs, {project}), /still loading/);
+    } finally { globalThis.WaffleDesignQuery = compiler; delete globalThis.WaffleLazy; }
+    assert.deepEqual(seen(), ["current", null]);
+  }
   console.log("pour-query-compiler: source copper verified only with its scoped rules (" + verdicts.join(" -> ") + "), ground joined, a real break shown, outputs and rule acceptance wait for the compiler, a bare source pour leaves its neighbour's copper OK");
 });

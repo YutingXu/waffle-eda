@@ -416,19 +416,20 @@ globalThis.WaffleDiffModel = (() => {
       const pos = i != null && n != null ? "Change " + (i + 1) + " of " + n + ". " : "";
       return pos + SEVERITY_LABEL[c.severity] + ", " + STATUS_LABEL[c.status].toLowerCase() + ". " + (c.sentence || c.name) + (c.docName ? ". On " + c.docName : "") + (c.layer ? ", layer " + c.layer : "") + ".";
     };
-    // DRC delta: violations new in "after" and fixed since "before", per board both sides have.
+    // DRC delta: violations new in "after" and fixed since "before", per board both sides have. skipped: the boards
+    // left out for their size; failed: those whose check failed on either side.
     m.drcDelta = async ({active = () => true, limit = 9000} = {}) => {
       const R = globalThis.WaffleRules;
       if (typeof R?.drc !== "function") return null;
-      const out = {added: [], fixed: [], boards: 0, skipped: []};
+      const out = {added: [], fixed: [], boards: 0, skipped: [], failed: []};
       for (const d of m.docs) {
         if (d.kind !== "pcb" || d.side !== "both") continue;
         const s = m.sides(d.id);
         if (s.before.items.length + s.after.items.length > limit) { out.skipped.push(d.name); continue; }
-        const run = (doc, defs, P) => { try { return R.drc(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
+        const run = (doc, defs, P) => { try { return R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
         const r0 = run(s.before, defs0, P0); await idle(); if (!active()) return null;
         const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
-        if (!r0 || !r1) continue;
+        if (!r0 || !r1) { out.failed.push(d.name); continue; }
         out.boards++;
         const key = v => [v.type, v.ruleId || "", v.title || "", ...(Array.isArray(v.at) ? v.at.map(x => Math.round(x * 100)) : [])].join("|");
         const k0 = new Set((r0.violations || []).map(key)), k1 = new Set((r1.violations || []).map(key));
