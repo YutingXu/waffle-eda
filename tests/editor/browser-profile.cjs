@@ -73,6 +73,10 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
       assert.match(lost.text, /\njob test\.sum \(test, user\), cancelled, \d+ ms\n {2}request add \(test\), cancelled, \d+ ms, lost 1\n/);
       assert.match(lost.text, /\nsearch \(library\), cancelled, \d+ ms\n/);
     }
+    { // An action is over only when its last piece of work is, however quiet the page is until then.
+      const late = await run("late work", () => { const search = WaffleDiagnostics.performance.queue("library", "search"); setTimeout(() => search.end("completed"), 1500); });
+      assert.deepEqual(late.open, [], late.text); assert.match(late.text, /\nsearch \(library\), completed, \d+ ms/);
+    }
     { // An action that does not end is named when the time is up.
       const stuck = await (await profiler(page, {most: 1500})).run("stuck", () => { globalThis.stuckSpan = WaffleDiagnostics.performance.queue("library", "load"); });
       runs.push(stuck);
