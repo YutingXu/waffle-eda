@@ -59,7 +59,17 @@ async function walks(page, open, measure, most, name, {forward = 4, back: backwa
   }
 }
 
-async function confirmBulk(page, owner, label, title, read, reopen) {
+// Another window's refresh: the project as new objects, its board with another name and its pours filled again, and
+// changed by change(board).
+const refresh = async (page, change = () => {}) => assert.ok(await page.evaluate(change => {
+  const h = WaffleNavHost, next = structuredClone(h.project()), board = next.documents.find(d => d.id === h.currentId());
+  board.name += " 2"; (board.pcbDrawing ||= {}).pourSignatures = {refilled: "5:0"};
+  eval(change)(board);
+  return h.replaceProject(next, {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
+}, String(change)));
+
+// change(board) edits what the confirmation is about; restore(board) puts it back.
+async function confirmBulk(page, owner, label, title, read, {change, restore, reopen}) {
   const action = owner.getByRole("button", {name: label, exact: true});
   const ask = page.getByRole("dialog", {name: title, exact: true});
   const accept = async () => {
@@ -76,18 +86,20 @@ async function confirmBulk(page, owner, label, title, read, reopen) {
   assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");
   assert.equal(await steps(), initial);
 
-  // Another window refreshes the same board during confirmation. Neither board may be edited.
-  await action.click();
-  await ask.waitFor();
-  assert.ok(await page.evaluate(() => {
-    const h = WaffleNavHost;
-    return h.replaceProject(structuredClone(h.project()), {force: true, dirty: false, workspaceMirror: true, document: h.currentId()});
-  }));
-  await accept();
-  assert.deepEqual(await read(), before, label + " leaves the refreshed board alone");
-  assert.equal(await steps(), initial, label + " does not record an edit to the old board");
-  if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
-  else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+  // After a refresh during confirmation the edit lands on the new objects. What is no longer as it was reviewed is left
+  // alone.
+  for (const changed of [false, true]) {
+    await action.click();
+    await ask.waitFor();
+    await refresh(page, changed ? change : undefined);
+    await accept();
+    assert.equal(await steps(), changed ? initial : initial + 1, label + (changed ? " leaves a changed board alone" : " edits the refreshed board"));
+    if (changed) await refresh(page, restore);
+    else { assert.notDeepEqual(await read(), before); await page.evaluate(() => WaffleNavHost.act("undo")); }
+    assert.deepEqual(await read(), before);
+    if (reopen) { await owner.waitFor({state: "detached"}); await reopen(); }
+    else assert.ok(await owner.isVisible(), "the manager follows the refresh");
+  }
 
   await action.click();
   await accept();
@@ -161,6 +173,12 @@ async function waiving(browser) {
     assert.deepEqual(await waivers(page), [], "Cancel stores nothing");
     await open();
     await waive.getByRole("textbox", {name: "Note"}).fill("checked with the fab");
+    // The waiver holds what was measured: another width refuses it and says so, a refilled pour does not.
+    await refresh(page, board => { board.items.find(i => i.id === "qa-width").width = .026; });
+    await waive.getByRole("button", {name: "Waive", exact: true}).click();
+    await waive.getByText("The board changed. Run the design rule check again.").waitFor();
+    assert.deepEqual(await waivers(page), []);
+    await refresh(page, board => { board.items.find(i => i.id === "qa-width").width = .025; });
     await waive.getByRole("button", {name: "Waive", exact: true}).click();
     await waive.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), ["checked with the fab"], "Waive stores the waiver with its note");
@@ -207,7 +225,8 @@ async function waiving(browser) {
     await list.waitFor({state: "detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await manage();
-    await confirmBulk(page, list, "Remove all", "Remove all DRC waivers?", () => waivers(page), manage);
+    await confirmBulk(page, list, "Remove all", "Remove all DRC waivers?", () => waivers(page), {reopen: manage,
+      change: board => { board.items.find(i => i.id === "qa-width").width = .026; }, restore: board => { board.items.find(i => i.id === "qa-width").width = .025; }});
     await list.waitFor({state: "detached"});
     assert.deepEqual(await waivers(page), [], "Remove all removes every waiver");
     await page.evaluate(() => WaffleNavHost.act("undo"));
@@ -341,7 +360,9 @@ async function testpoints(browser) {
     const lines = csv.text.split("\r\n");
     assert.equal(lines[0], "Net,Type,Object,Side,X (mm),Y (mm),Diameter (mm),Drill (mm)", "the CSV header");
     assert.ok(lines.length > 2 && lines.slice(1, -1).every(l => /^[^,]+,(Fabrication|Assembly),/.test(l)), "one comma-separated line per testpoint");
-    const assigned = await confirmBulk(page, tpm, "Clear all", "Clear all fabrication testpoints?", items);
+    const assigned = await confirmBulk(page, tpm, "Clear all", "Clear all fabrication testpoints?", items, {
+      change: board => { const via = board.items.find(i => i.fabTestpoint); [via.was, via.fabTestpoint] = [via.fabTestpoint, "Both"]; },
+      restore: board => { const via = board.items.find(i => i.was); via.fabTestpoint = via.was; delete via.was; }});
     assert.match(await summary.textContent(), /^Cleared [1-9]\d* testpoint assignment/, "Clear all clears them");
     assert.equal(await items(), before, "and the board is as it was");
     await tpm.getByRole("button", {name: "Close", exact: true}).click();

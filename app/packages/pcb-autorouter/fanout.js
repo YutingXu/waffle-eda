@@ -656,7 +656,7 @@ globalThis.WaffleFanout = (() => {
       const components = scope.value === "all" ? undefined : scope.value === "selected" ? selectedParts.map(p => p.id) : [comp.value];
       const o = {components, style: pick(style.value), direction: pick(direction.value), viaPlacement: pick(placement.value),
         connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project};
-      return engine.value === "v2" ? planV2(doc, defs, o) : plan(doc, defs, o);
+      return engine.value === "v2" ? planV2(ctx.doc, ctx.defs, o) : plan(ctx.doc, ctx.defs, o);
     }
     for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg?.classList.remove("ar-reviewing"); });
     // Preview and Fanout leave the dialog open (their runs return false): the log shows what they did.
@@ -665,13 +665,18 @@ globalThis.WaffleFanout = (() => {
         last = {result: compute(), revision: ctx.revision?.()};
         const r = last.result.report;
         out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + " microvias)" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
-        if (PV()) { PV().show(doc, last.result); dlg.classList.add("ar-reviewing"); }
+        if (PV()) { PV().show(ctx.doc, last.result); dlg.classList.add("ar-reviewing"); }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
       return false;
     };
     const fanout = () => {
       try {
-        const result = last && last.revision === ctx.revision?.() ? last.result : compute();
+        const held = last && last.revision !== ctx.revision?.() ? last.result : null, result = held || !last ? compute() : last.result;
+        const placed = r => JSON.stringify(r.add.map(({id, ...item}) => item));
+        if (held && placed(held) !== placed(result)) {
+          preview(); out.prepend(el("p", "The board changed. Review the preview again.", "ar-warn"));
+          return false;
+        }
         last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing");
         out.replaceChildren();
         const r = result.report;
@@ -690,6 +695,7 @@ globalThis.WaffleFanout = (() => {
           out.append(b);
         }
         if (result.add.length) {
+          const {doc} = ctx;
           Waffle.editOrThrow(ctx, () => { for (const item of result.add) doc.items.push(item); }, undefined, [{doc, items: result.add}]);
           ctx.info?.("Fanout added " + r.vias + " vias.");
         }

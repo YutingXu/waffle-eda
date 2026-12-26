@@ -270,9 +270,9 @@ globalThis.WaffleSchObjectTools = (() => {
         }
         if (s.mode === "frame") {
           const answer = await ask("Place frame", [{key:"name", label:"Name", value:"Frame", required:true, maxLength:300}]);
-          if (!answer?.name || ctx.doc() !== doc || state !== s) return;
+          if (!answer?.name || state !== s) return;
           const item = make("frame", [r.x, r.y], {...r, text:answer.name});
-          ctx.edit(() => doc.items.push(item), "Place frame", [item]);
+          ctx.edit(() => ctx.doc().items.push(item), "Place frame", [item]);
           ctx.setTool("select"); ctx.choose?.(item.id); break;
         }
         if (s.mode === "rect") {push({id:A.id(), kind:"graphic", points:[[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h], [r.x, r.y]], closed:true}); break;}

@@ -246,13 +246,10 @@ globalThis.WafflePartInspector = (() => {
       if (canEdit) {
         const spAct = el("div", null, "ui-prop-row");
         const spBtn = WaffleUI.nativeButton(sp ? "Map / replace SPICE…" : "Import SPICE model…", null, null, null, {size: "sm", run: async () => {
-          const current = captureEditor();
+          const cmd = globalThis.WaffleProjectSession.command(host, {edit: ctx.edit});
           if (!globalThis.WaffleSpiceImportUI && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSpiceImportUI");
-          if (!current() || !spBtn.isConnected) return;
-          globalThis.WaffleSpiceImportUI?.open({project: proj, def, part, info: ctx.info, edit: (...args) => {
-            if (!current()) throw Error("The component changed. Reopen the SPICE importer.");
-            return ctx.edit(...args);
-          }});
+          if (!cmd.isCurrent() || !spBtn.isConnected) return;
+          globalThis.WaffleSpiceImportUI?.open({get project() { return cmd.project; }, def, part, info: ctx.info, edit: cmd.edit});
         }});
         spAct.append(el("span", sp ? "" : "SPICE model"), spBtn);
         section.append(spAct);

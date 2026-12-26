@@ -331,7 +331,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         item: () => item,
         fields: () => similarProps(d, defs, item).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: fmt(p)})),
         initial: p => p.key === "footprint" || p.key === "layer" && item.kind !== "track" ? "same" : "any",
-        match: (choice, within) => findSimilar(d, defs, item, choice, {within, selectable: i => ctx.selectable(i)}),
+        match: (choice, within) => findSimilar(ctx.doc(), ctx.defs(), item, choice, {within, selectable: i => ctx.selectable(i)}),
         summary: ids => ids.length + " matching " + (LABELS[item.kind] || item.kind).toLowerCase() + ".",
         commit(ids, zoom) {
           ctx.select(ids, item.id);

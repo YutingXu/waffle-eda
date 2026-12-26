@@ -563,14 +563,14 @@ globalThis.WaffleFabPresets = (() => {
     const up = update(ctx.project, doc, {defs: ctx.defs});
     const tier = p => { const t = val(p.costTier) || "base"; return t === "base" ? "Lowest-cost options" : t === "extra" ? "Extra-cost option" : "Standard option"; };
     const rows = () => presets.map(p => ({id: p.id, group: p.vendor + " · " + p.layers + " layers", title: p.variant ? p.variant : p.name,
-      detail: tier(p) + (p.stackup?.name ? " · " + p.stackup.name : ""), meta: doc.fabPreset?.id === p.id ? K.badge("Applied") : null}));
+      detail: tier(p) + (p.stackup?.name ? " · " + p.stackup.name : ""), meta: ctx.doc.fabPreset?.id === p.id ? K.badge("Applied") : null}));
     let pl = null;
     function paintMain() {
       const p = get(current), uv = unverified(p);
       const outdated = up?.outdated && up.recorded.id === p.id ? " The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it." : "";
       main.replaceChildren(K.section(p.name, {quiet: true, note: p.summary || ""}, K.notice({tone: "warning", title: "Read from " + p.vendor + "'s pages on " + p.retrieved + ".",
         text: uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering." + outdated})));
-      try { pl = plan(ctx.project, doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
+      try { pl = plan(ctx.project, ctx.doc, p, {defs: ctx.defs}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
       // Rule changes: the kind as a badge, changed fields as before → after; the whole rule as the row's tooltip.
       const rules = table(["Rule", "Kind", "Change"], pl.rules.rows.map(r => {
         const what = r.kind !== "changed" ? r.text : el("span");
@@ -613,9 +613,13 @@ globalThis.WaffleFabPresets = (() => {
     const applyAction = {label: "Apply profile", role: "primary", default: false, run() {
       if (!pl || pl.noop) return false;
       try {
+        // The changes are worked out again on the board as it is now; what was not on show is shown first.
+        const shown = JSON.stringify(pl), next = plan(ctx.project, ctx.doc, pl.preset, {defs: ctx.defs});
+        if (JSON.stringify(next) !== shown) { pick(current); throw Error("The board changed. Review the changes again."); }
+        pl = next;
         let out;
         const touched = [];
-        Waffle.editOrThrow(ctx, () => { out = apply(ctx.project, doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
+        Waffle.editOrThrow(ctx, () => { out = apply(ctx.project, ctx.doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
         ctx.info?.(pl.preset.name + ": " + out.summary + ".");
         ctx.refresh?.();
       } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
@@ -631,7 +635,7 @@ globalThis.WaffleFabPresets = (() => {
   function attach(host) {
     host.registerAction("fab-preset", () => {
       const ctx = WaffleProjectSession.command(host);
-      return loadAll().then(() => ctx.isCurrent() && open({...ctx, act: host.act, refresh: () => host.invalidate?.()}), e => host.info?.(e.message));
+      return loadAll().then(() => ctx.isCurrent() && open(Object.assign(ctx, {act: host.act, refresh: () => host.invalidate?.()})), e => host.info?.(e.message));
     });
     // A board whose preset data changed since it was applied: say so once per session.
     const seen = new WeakSet();

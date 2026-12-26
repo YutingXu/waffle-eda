@@ -180,9 +180,11 @@ globalThis.WaffleBlocks = (() => {
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
-  function placement(project,doc,defs,block,mapping) {
-    const {items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+  // It lands on the board as it is when it is placed.
+  function placement(ctx,block,mapping) {
+    const {project,doc,defs}=ctx,{items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
     return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+      const {project,doc}=ctx;
       project.library.push(...library);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
@@ -259,7 +261,7 @@ globalThis.WaffleBlocks = (() => {
       if(ctx.isCurrent?.()===false)return;
       if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
       dlg.close();
-      try{ctx.placePlan(placement(ctx.project,ctx.doc,ctx.defs,block,mapping));}catch(error){ctx.info(error.message);return;}
+      try{ctx.placePlan(placement(ctx,block,mapping));}catch(error){ctx.info(error.message);return;}
       ctx.info("Click to place the block’s top-left corner. Escape cancels.");
     }));show(dlg);
   }

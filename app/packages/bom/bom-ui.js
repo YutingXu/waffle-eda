@@ -252,7 +252,11 @@ globalThis.WaffleBOMUI = (() => {
     const currentCollection = source => d.open && ctx.isCurrent?.() !== false && source === collected &&
       live() === owner && designRevision() === revision;
     async function currentReport() {
-      if (!currentCollection(collected)) throw Error(staleLines);
+      if (!currentCollection(collected)) {
+        // The lines of an older design are collected again, and shown before they are used.
+        recollect();
+        throw Error(currentCollection(collected) ? "The bill of materials changed. Review the lines again." : staleLines);
+      }
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
       const matches = await request?.promise;

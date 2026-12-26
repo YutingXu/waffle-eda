@@ -148,7 +148,7 @@ globalThis.WaffleToolSurface = (() => {
   function open(firstSpec) {
     let spec = firstSpec;
     // isCurrent: whether the project and draft the tool was opened for are still the ones in front
-    // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that re-reads the design).
+    // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that goes with the person to another tab).
     if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function" || typeof spec.isCurrent !== "function") {
       throw Error("WaffleShell.openTool requires { id, build, isCurrent }.");
     }

@@ -80,9 +80,9 @@ globalThis.WaffleSpiceImportUI = (() => {
   }
 
   function open(ctx = {}) {
-    const doc = ctx.doc || document, host = globalThis.WaffleNavHost, project = ctx.project || host?.project?.();
-    if (!project) throw Error("Open a project before importing a SPICE model.");
-    const defs = (project.library || []).filter(d => d?.symbol);
+    const doc = ctx.doc || document, host = globalThis.WaffleNavHost, project = () => ctx.project || host?.project?.();
+    if (!project()) throw Error("Open a project before importing a SPICE model.");
+    const defs = (project().library || []).filter(d => d?.symbol);
     if (!defs.length) throw Error("The project library has no schematic symbols.");
     const selectedItem = ctx.part || host?.selectedItems?.()?.find(i => i?.kind === "part");
     const allowEmbed = ctx.allowEmbed !== false;
@@ -126,13 +126,16 @@ globalThis.WaffleSpiceImportUI = (() => {
       else if (mods.length) { state.kind = "model"; if (!mods.some(m => m.name === state.selectedModel)) state.selectedModel = mods[0].name; }
       if (autoMap) await autoMapNow();
     };
+    // Save writes the component of the project shown then, which must still be as it was loaded here.
+    let unchanged;
+    const component = () => project().library.find(d => d.id === state.def.id);
     const loadFromDef = async def => {
-      state.def = def;
+      state.def = def; unchanged = WaffleProjectSession.holdValue(component);
       const existing = globalThis.WaffleLibraryStore?.readSpiceModel?.(def) || def?.spiceModel;
       state.file = existing?.file || "";
       state.kind = existing?.kind === "model" ? "model" : "subckt";
       state.selectedModel = existing?.subckt || existing?.name || "";
-      state.rawText = existing?.modelText || (existing?.modelRef ? project.simulation?.models?.[existing.modelRef]?.text || "" : "");
+      state.rawText = existing?.modelText || (existing?.modelRef ? project().simulation?.models?.[existing.modelRef]?.text || "" : "");
       state.pinMap = {...(existing?.pinMap || {})}; state.pinTies = {...(existing?.pinTies || {})};
       state.units = existing?.units === "whole-part" ? "whole-part" : "per-unit";
       state.embedInProject = state.shareAck = allowEmbed && !!existing?.modelRef;
@@ -170,16 +173,18 @@ globalThis.WaffleSpiceImportUI = (() => {
     const say = text => { failure = text; statusText.textContent = failure || state.file || (state.rawText.trim() ? "Pasted text" : "No file loaded"); };
     const save = {label: "Save SPICE model", role: "primary", disabled: true, run: () => {
       try {
-        const touched = [];
-        const doSave = () => applyImport(project, state.def, {
+        if (!unchanged()) throw Error("The component changed. Reopen the SPICE importer.");
+        const touched = [], def = component();
+        const doSave = () => applyImport(project(), def, {
           parsed: state.parsed, kind: state.kind, name: state.selectedModel, subckt: state.kind === "subckt" ? state.selectedModel : "",
           file: state.file, pinMap: state.pinMap, pinTies: state.pinTies, units: state.units,
           embedInProject: allowEmbed && state.embedInProject, allowEmbed, shareAck: state.shareAck
         }, touched);
         const edit = typeof ctx.edit === "function" ? ctx.edit : host?.edit;
-        if (edit) edit(doSave, "Import vendor SPICE model", () => touched); else doSave();
-        ctx.onSaved?.(state.def);
-        (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (state.def.name || state.def.id) + ".");
+        if (!edit) doSave();
+        else if (edit(doSave, "Import vendor SPICE model", () => touched) === false) return false;
+        ctx.onSaved?.(def);
+        (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (def.name || def.id) + ".");
       } catch (e) { say(e.message || String(e)); return false; }
     }};
     const d = WaffleShell.dialog({title: "Import vendor SPICE model", size: "large", frame: "banded", labelWidth: 120, className: "spice-import-dialog", doc,
@@ -286,7 +291,8 @@ globalThis.WaffleSpiceImportUI = (() => {
   }
 
   globalThis.WaffleNavCommon?.ready?.(h => h.registerAction?.("import-spice-model", () => {
-    try { open({project: h.project?.(), edit: h.edit, info: h.info}); } catch (e) { h.info?.(e.message); }
+    const cmd = WaffleProjectSession.command(h, {document: false});
+    try { open({get project() { return cmd.project; }, edit: cmd.edit, info: h.info}); } catch (e) { h.info?.(e.message); }
   }));
 
   return Object.freeze({open, applyImport, uniqueSymbolPins});

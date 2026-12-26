@@ -240,8 +240,8 @@ globalThis.WaffleContextMenu = (() => {
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
     const P = globalThis.WafflePolygonPourUI, h = ctx.host;
-    if (!P?.open) {h.act("polygon-pour"); return;}
-    P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
+    if (!P) {h.act("polygon-pour"); return;}
+    P.openOn(h, {polygon:ctx.item});
   }
   function runPourOp(ctx, action) {
     const targetId = ctx.item?.id || null, focusMoved = ctx.host.watchFocus();

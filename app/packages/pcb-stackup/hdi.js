@@ -123,12 +123,13 @@ globalThis.WaffleHDI = (() => {
   }
 
   async function open(ctx) {
-    const doc = ctx.doc;
+    let doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to set up HDI vias."); return null;}
     if (!VS()?.hdi) {ctx.info?.("The via stack module is not loaded."); return null;}
     const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const defs = ctx.defs, keys = VS().keysOf(doc, null, defs), n = keys.length;
+    let defs = ctx.defs;
+    const keys = VS().keysOf(doc, null, defs), n = keys.length, unchanged = WaffleProjectSession.holdValue(() => [ctx.doc.hdi, VS().keysOf(ctx.doc, null, ctx.defs)]);
     let state = {...(H().cleanConfig(doc.hdi) || {version:1, top:0, bottom:0})};
     let writePairs = true, writeRules = true, d = null;
     document.querySelectorAll("dialog.hdi-dialog").forEach(x => x.close());
@@ -226,6 +227,8 @@ globalThis.WaffleHDI = (() => {
     const save = () => {
       try {
         read();
+        if (!unchanged()) throw Error("The board's build-up or layers changed. Reopen HDI via setup.");
+        ({doc, defs} = ctx);
         let out;
         // The undo journal is told the build-up and the layer stack's drill pairs and, when rules were added, the
         // rule book: fields of the board and of the project, no object's content.
@@ -247,7 +250,7 @@ globalThis.WaffleHDI = (() => {
 
   // Design › HDI via setup… (registered with the editor host; lazy.js loads this file).
   function attach(host) {
-    host.registerAction("hdi-setup", () => open({...WaffleProjectSession.command(host), refresh:() => host.invalidate?.()}));
+    host.registerAction("hdi-setup", () => open(Object.assign(WaffleProjectSession.command(host), {refresh:() => host.invalidate?.()})));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, apply, addRules, attach, PRESETS});

@@ -1804,7 +1804,7 @@ globalThis.WaffleDiffView = (() => {
   function attach(h) {
     host = h;
     h.on?.("change", workingChanged);
-    h.on?.("replace", () => { if (S?.a.working || S?.b.working || outdated) close(true); });
+    h.on?.("replace", detail => { if (detail?.sameProject) workingChanged(); else if (S?.a.working || S?.b.working || outdated) close(true); });
     h.registerAction("diff-compare", () => open());
     h.registerAction("diff-compare-with", () => open({doc: h.currentId?.()}));
   }

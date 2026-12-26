@@ -112,7 +112,7 @@ globalThis.WafflePrintUI = (() => {
     d.addEventListener("atrium-print", e => { e.stopPropagation(); actions.find(a => a.label === (e.detail?.mode === "pdf" ? "Export PDF…" : "Print…")).button.click(); });
   }
   async function open(ctx, how = {}) {
-    const project = ctx.project, host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
+    let {project} = ctx; const host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
     // A folder project lists every document of its manifest; the preview and the output read the chosen ones.
     const docs = (folder ? folder.documents() : project.documents).filter(d => d.kind === "schematic" || d.kind === "pcb" || d.kind === "drawing" && globalThis.WaffleDrawing);
     const loaded = id => project.documents.find(doc => doc.id === id);
@@ -204,7 +204,7 @@ globalThis.WafflePrintUI = (() => {
     }
     async function refresh() {
       if (!d.open || ctx.isCurrent?.() === false) return;
-      const ticket=revision, selected=options();
+      project=ctx.project; const ticket=revision, selected=options();
       preview=new AbortController();
       const opened=preview, current=()=>!opened.signal.aborted && ticket===revision && d.open && ctx.isCurrent?.() !== false;
       let result, pages;
@@ -237,7 +237,7 @@ globalThis.WafflePrintUI = (() => {
         (result.notes.length ? " · " + result.notes.join(" ") : "")});
     }
     const actions = outputActions(how.mode, async (which, signal) => {
-      const ticket = revision;
+      project = ctx.project; const ticket = revision;
       const unchanged = host?.project?.() === project && WaffleProjectSession.capture(host, {revision:true});
       const isCurrent = () => !signal.aborted && ticket === revision && ctx.isCurrent?.() !== false && (!unchanged || unchanged());
       if (!isCurrent()) return "";

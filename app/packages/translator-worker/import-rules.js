@@ -105,8 +105,8 @@ globalThis.WaffleImportRules = (() => {
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
       if (host.project() !== project || host.doc() !== x.doc) return;
-      await WaffleRulesEditor.open({...WaffleProjectSession.command(host, {document:false}), units:host.units?.(),
-        exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
+      await WaffleRulesEditor.open(Object.assign(WaffleProjectSession.command(host, {document:false}), {units:host.units?.(),
+        exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"}));
     } catch (error) {host.info(error.message);}
   }
 

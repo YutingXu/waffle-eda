@@ -614,8 +614,9 @@ globalThis.WaffleQueryUI = (() => {
     actions = K.el("div", "intel-query-actions");
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
+    const changed = () => tab === "saved" ? render() : refreshSearch();
     subscriptions = [
-      h.on("change", () => tab === "saved" ? render() : refreshSearch()),
+      h.on("change", changed),
       h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
       h.on("folder-owner", () => {
         completeFolder = undefined;
@@ -624,7 +625,8 @@ globalThis.WaffleQueryUI = (() => {
           else refreshSearch();
         }
       }),
-      h.on("replace", () => {
+      h.on("replace", detail => {
+        if (detail?.sameProject) return changed();
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
         completeFolder = undefined; lastLint = null; pendingLint = null;
         clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();

@@ -280,7 +280,7 @@ globalThis.WaffleRuleSets = (() => {
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return null;
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
-    const project = () => ctx.project, board = () => doc;
+    const project = () => ctx.project, board = () => ctx.doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null, d = null;
     const hasGroups = !!globalThis.WaffleRuleGroups, F = globalThis.WaffleRuleGroups;
     let activeTab = hasGroups ? "board" : "library";

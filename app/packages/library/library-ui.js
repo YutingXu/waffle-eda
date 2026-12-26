@@ -1116,7 +1116,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       // the command on access so pending dialogs keep their original guard.
       get ctx() {
         if (ctx.isCurrent && !ctx.isCurrent() && N.project() === project()) {
-          ctx = {...ctx, ...WaffleProjectSession.command(N), folderProject: N.folderProject()};
+          ctx = Object.defineProperties({...ctx}, Object.getOwnPropertyDescriptors(Object.assign(WaffleProjectSession.command(N), {folderProject: N.folderProject()})));
           needsRender = true;
         }
         return ctx;

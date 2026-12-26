@@ -101,9 +101,9 @@ globalThis.WaffleLengthUI = (() => {
   // The section head's muted meta before its actions (kind, target, result).
   const meta = text => el("span", text, "ui-split-meta");
   async function open(ctx) {
-    const board = Waffle.currentBoard(ctx.project, ctx.doc);
-    if (!board) { ctx.info?.("Open a board layout first."); return; }
-    const K = await WaffleLazy.need("WaffleUIKit"), defs = ctx.defs;
+    const board = () => Waffle.currentBoard(ctx.project, ctx.doc);
+    if (!board()) { ctx.info?.("Open a board layout first."); return; }
+    const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter nets or groups"; search.setAttribute("aria-label", "Filter nets or groups");
     const style = K.select(Object.entries(STYLE_NAMES), {label: "Pattern"});
@@ -123,12 +123,12 @@ globalThis.WaffleLengthUI = (() => {
     // Two columns of rows, filled across: Pattern beside Amplitude, Sides beside Gap, Mitre beside Rounding.
     const pattern = el("div", null, "length-pattern");
     pattern.append(...[["Pattern", style], ["Amplitude", amp], ["Sides", sided], ["Gap", gap], ["Mitre", miter], ["Rounding", rounding]].map(([label, control]) => K.propRow(label, control)));
-    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => ctx.project || globalThis.WaffleNavHost?.project?.(), doc: () => board, onReady: () => paint(), onAccept: () => paint()});
+    const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project: () => ctx.project || globalThis.WaffleNavHost?.project?.(), doc: board, onReady: () => paint(), onAccept: () => paint()});
     const head = K.section("Meander pattern", {}, pattern);
     const report = el("div"); report.setAttribute("aria-live", "polite");
     let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
     const opts = () => ({vias: viaBox.checked, revision: ctx.revision?.()});
-    const cacheKey = () => (ctx.revision?.() ?? board.items?.length ?? 0) + "|" + viaBox.checked;
+    const cacheKey = () => (ctx.revision?.() ?? board().items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
     // The result of a tune or a meander edit: a sentence and the members it could not fix.
@@ -137,12 +137,12 @@ globalThis.WaffleLengthUI = (() => {
       if (failures.length) { const ul = el("ul"); for (const f of failures.slice(0, 60)) ul.append(el("li", f)); body.append(ul); }
       report.replaceChildren(K.notice({tone: failures.length ? "warning" : undefined, text: body}));
     }
-    const targets = button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board, defs, null, opts()), undefined, targetsHint(board)); invalidate(board); paint(); }, "Use the longest length or slowest delay in each group");
+    const targets = button("Set group targets", () => { ctx.edit(() => setTargetFromLongest(board(), ctx.defs, null, opts()), undefined, targetsHint(board())); invalidate(board()); paint(); }, "Use the longest length or slowest delay in each group");
     const tuneAll = button("Auto-tune all", () => runTune(null));
     function paint() {
       const ck = cacheKey();
       if (!evalCache || evalCache.key !== ck) {
-        evaluated = evaluate(board, defs, opts());
+        evaluated = evaluate(board(), ctx.defs, opts());
         evalCache = {key: ck, data: evaluated};
       } else {
         evaluated = evalCache.data;
@@ -152,7 +152,7 @@ globalThis.WaffleLengthUI = (() => {
       const focusGroup = action && document.activeElement.closest("[data-group]")?.dataset.group;
       const rawQ = search.value.trim(), q = rawQ.toLowerCase(), list = [];
       let focus = null;
-      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project || globalThis.WaffleNavHost?.project?.(), board, {defs, domain: "nets"}) : null;
+      const qf = rawQ ? globalThis.WaffleQueryFilter?.compile?.(rawQ, ctx.project || globalThis.WaffleNavHost?.project?.(), board(), {defs: ctx.defs, domain: "nets"}) : null;
       const useQuery = !!(qf && (qf.mode === "query" || qf.mode === "error"));
       let visible = 0, members = 0, fails = 0;
       for (const g of evaluated) {
@@ -165,7 +165,7 @@ globalThis.WaffleLengthUI = (() => {
         visible++; members += rows.length; fails += rows.filter(m => m.status !== "pass").length;
         const timed = g.basis === "delay", unit = timed ? "ps" : "mm", prec = timed ? 2 : 3;
         const target = timed ? g.targetDelay : g.target, tolerance = timed ? g.delayTolerance : g.tolerance;
-        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); clearEvalCache(); paint(); }, "Store this group's largest measured value as its target");
+        const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board(), ctx.defs, [g.key], opts()), undefined, targetsHint(board())); invalidate(board()); clearEvalCache(); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
         fromMax.dataset.groupAction = "target"; tuneGroup.dataset.groupAction = "tune";
         const trs = rows.slice(0, 400).map(m => {
@@ -194,9 +194,9 @@ globalThis.WaffleLengthUI = (() => {
         report.replaceChildren();
         const changed = hasPlanChanges(p);
         if (changed) {
-          const touched = touchedOf(board, p);
-          if (ctx.edit(() => applyPlan(board, p, touched), label, planHint(board, touched)) === false) return;
-          invalidate(board);
+          const touched = touchedOf(board(), p);
+          if (ctx.edit(() => applyPlan(board(), p, touched), label, planHint(board(), touched)) === false) return;
+          invalidate(board());
           clearEvalCache();
           paint();
         }
@@ -207,7 +207,7 @@ globalThis.WaffleLengthUI = (() => {
         } else if (okMsg) ctx.info?.(okMsg);
       };
       if (!placedCache || placedCache.key !== ck) {
-        placedCache = {key: ck, data: meanderStatus(board, defs, {project: ctx.project})};
+        placedCache = {key: ck, data: meanderStatus(board(), ctx.defs, {project: ctx.project})};
       }
       const allPlaced = placedCache.data;
       const placed = allPlaced.filter(m => {
@@ -222,14 +222,14 @@ globalThis.WaffleLengthUI = (() => {
           : placed.length + " of " + allPlaced.length + " editable tuning object" + (allPlaced.length === 1 ? "" : "s");
         const regenerate = button("Regenerate all", () => {
           const ids = placed.map(x => x.id);
-          applyMeanderEdit(retune(board, defs, ids, {project: ctx.project}), "Regenerate meanders", "Regenerated placed meanders");
+          applyMeanderEdit(retune(board(), ctx.defs, ids, {project: ctx.project}), "Regenerate meanders", "Regenerated placed meanders");
         }, "Regenerate all visible placed meanders");
         const trs = placed.map(m => {
           const r = el("tr"), stTd = el("td"), actTd = el("td"), acts = el("span", null, "ui-row-actions"); acts.dataset.reveal = "";
           stTd.append(K.badge(m.stale ? "Stale" : "Up to date", m.stale ? "warning" : "success"));
           acts.append(
-            K.button("Regenerate", {size: "sm", run: () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")}),
-            K.button("Remove", {size: "sm", run: () => applyMeanderEdit(removeMeanderPlan(board, [m.id]), "Remove meander", "Meander removed")}));
+            K.button("Regenerate", {size: "sm", run: () => applyMeanderEdit(retune(board(), ctx.defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")}),
+            K.button("Remove", {size: "sm", run: () => applyMeanderEdit(removeMeanderPlan(board(), [m.id]), "Remove meander", "Meander removed")}));
           actTd.append(acts);
           r.append(cell(m.name), cell(m.partner ? m.net + " / " + m.partner : m.net), cell(STYLE_NAMES[m.style] || m.style),
             cell(amount(m.added || 0, 3, "mm"), true), stTd, actTd);
@@ -250,12 +250,12 @@ globalThis.WaffleLengthUI = (() => {
       const fields=globalThis.WaffleNumericFields;
       if(fields?.pending(d) && !await fields.flush(d))return;
       for (const field of [amp.input, gap.input, miter.input]) if (!field.disabled && !field.reportValidity()) return;
-      const res = autoTune(board, defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.input.value || undefined, gap: +gap.input.value || undefined,
+      const res = autoTune(board(), ctx.defs, {...opts(), keys, requireAll: !!keys, style: style.value, amplitude: +amp.input.value || undefined, gap: +gap.input.value || undefined,
         sides: +sided.value, miter: miter.input.valueAsNumber / 100, rounding: +rounding.value || 0, ...(phaseBox.checked ? {phase: {tolerance: .025, distance: 5}} : {})});
-      const touched = touchedOf(board, res.plan);
+      const touched = touchedOf(board(), res.plan);
       const netCount = new Set(touched.map(i => i.net)).size;
-      if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board, res.plan, touched), "Tune matched group", planHint(board, touched)) === false) return;
-      invalidate(board);
+      if (hasPlanChanges(res.plan) && ctx.edit(() => applyPlan(board(), res.plan, touched), "Tune matched group", planHint(board(), touched)) === false) return;
+      invalidate(board());
       clearEvalCache();
       const result = keys && res.failed.length ? "Group unchanged" + Waffle.locks.kept(res.locked.length) + "." : "Tuned " + netCount + " net" + (netCount === 1 ? "" : "s") + Waffle.locks.kept(res.locked.length) + " in " + res.ms.toFixed(0) + " ms.";
       say(result + (res.failed.length ? " " + res.failed.length + " could not be fixed:" : ""), res.failed.map(f => f.group + " · " + f.name + ": " + f.reason));
@@ -268,7 +268,7 @@ globalThis.WaffleLengthUI = (() => {
     };
     viaBox.onchange = () => { clearEvalCache(); paint(); };
     paint();
-    const exportCsv = async () => { try { await ctx.exportFile?.((board.name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } return false; };
+    const exportCsv = async () => { try { await ctx.exportFile?.((board().name || "board") + " lengths.csv", csv(evaluated)); } catch (e) { ctx.info?.(e.message); } return false; };
     // Enter in a field changes it, never closes the manager.
     d = WaffleShell.dialog({title: "Length tuning", size: "large", labelWidth: 120, className: "length-dialog",
       toolbar: [WaffleUI.searchField(search), vias, phase, "->", targets, tuneAll],

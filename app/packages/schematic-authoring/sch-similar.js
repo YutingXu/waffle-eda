@@ -107,7 +107,7 @@ globalThis.WaffleSchSimilar = (() => {
       },
       fields: () => props(project, d, defs, item, {pin, instanceId}).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: p.value === "" ? "—" : String(p.value)})),
       initial: p => p.key === "sheet" || (pin ? p.key === "pinName" : p.key === "libRef" || p.key === "footprint") ? "same" : "any",
-      match: (choice, within) => find(project, d, defs, item, choice, {pin, instanceId, within, selectable: i => ctx.selectable ? ctx.selectable(i) : true}),
+      match: (choice, within) => find(ctx.project(), ctx.doc(), ctx.defs(), item, choice, {pin, instanceId, within, selectable: i => ctx.selectable ? ctx.selectable(i) : true}),
       summary(hits) {
         const {here, other} = split(hits), what = pin ? "pin" : singular();
         let text = here.length + " matching " + what + (here.length === 1 ? "" : "s") + " on this sheet";

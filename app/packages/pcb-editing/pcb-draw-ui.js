@@ -246,15 +246,15 @@ globalThis.WafflePCBDrawUI = (() => {
     s.pts = []; s.refs = [];
     if (s.def.group === "pour") {
       const PP = globalThis.WafflePolygonPour, PU = globalThis.WafflePolygonPourUI;
-      if (!PU?.open) { H.info("Polygon pours are unavailable in this build."); return; }
-      const base = pourBase(), d = H.doc(), count = () => d.items.filter(i => i.kind === "polygon").length, before = count();
+      if (!PU) { H.info("Polygon pours are unavailable in this build."); return; }
+      const layer = activeCopper(), d = H.doc(), count = () => H.doc().items.filter(i => i.kind === "polygon").length, before = count();
       if (leaving) {
         const net = PP.defaultNet(d, H.defs()), hint = pouring(d); let r;
-        try { if (H.edit(() => { r = PP.place(d, H.defs(), pts, {layer: base.layer, net}, base.options); }, undefined, () => hint(r.item, PP.affected(d, [r.item.id], H.defs()))) === false) return; }
+        try { if (H.edit(() => { r = PP.place(d, H.defs(), pts, {layer, net}, {project: H.project()}); }, undefined, () => hint(r.item, PP.affected(d, [r.item.id], H.defs()))) === false) return; }
         catch (e) { s.pts = pts; s.said = e.message; H.info(e.message); return; }
-        placed("Polygon pour placed on " + layerName(base.layer) + (net ? " · net " + net : "") + r.why); return;
+        placed("Polygon pour placed on " + layerName(layer) + (net ? " · net " + net : "") + r.why); return;
       }
-      const dlg = PU.open({...base, doc: d, defs: H.defs(), outline: pts});
+      const dlg = PU.openOn(H, {layer, outline: pts});
       // Cancel keeps the drawn outline so it can be closed again or edited.
       dlg?.addEventListener?.("close", () => { if (count() === before && active() === s && !s.pts.length) { s.pts = pts; s.kept = true; H.info("Pour cancelled; the outline is kept.[ {place-at-pointer} reopens the properties.] Esc discards it."); H.redraw(); } }, {once: true});
       H.info("Polygon outline drawn: set its properties. Then click to draw another, or Esc."); H.redraw(); return;
@@ -524,9 +524,6 @@ globalThis.WafflePCBDrawUI = (() => {
   const describe = i => i.kind === "part" ? i.ref : i.kind === "track" ? "Track" + (i.net ? " " + i.net : "") : i.kind === "via" ? "Via" + (i.net ? " " + i.net : "") :
     i.kind === "pad" ? "Pad" + (i.net ? " " + i.net : "") : i.kind === "polygon" ? (i.cutout ? "Polygon cutout" : "Polygon" + (i.net ? " " + i.net : "")) : isKeepout(i) ? "Keep-out" : i.kind[0].toUpperCase() + i.kind.slice(1);
   function nearScreen(a, b, px) { const v = H.view(), s = v.worldToScreen(a), t = v.worldToScreen(b); return Math.hypot(s[0] - t[0], s[1] - t[1]) <= px; }
-  function pourBase() {
-    return {doc: H.doc(), defs: H.defs(), unit: H.project().units || "mm", edit: H.edit, info: H.info, layer: activeCopper(), options: {project: H.project()}};
-  }
 
   // ---------- the live operation (editor.js liveTools): the points of a shape, or a handle being dragged
   const closable = s => s.def.kind === "poly" ? s.pts.length >= 3 : s.def.kind === "line" && s.pts.length >= 2;
@@ -958,9 +955,9 @@ globalThis.WafflePCBDrawUI = (() => {
     if (!isPcb() || H.tool() !== "select") return false;
     if (plannedNow() && (plannedAt(p, 6 / H.view().scale()) || plannedAround(p))) { globalThis.WaffleWorkbench.revealPanel("properties"); return true; }
     const hit = H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
-    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI?.open) return false;
+    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI) return false;
     H.select([hit.id], hit.id);
-    WafflePolygonPourUI.open({...pourBase(), polygon: hit});
+    WafflePolygonPourUI.openOn(H, {polygon: hit});
     return true;
   }
   // ---------- rendering (navigation host renderer: world-space overlay + board handles)
@@ -1396,7 +1393,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (s.def.group === "pour") {
       const b = el("button", "Pour the board outline…"); b.type = "button";
       globalThis.WaffleUI?.button(b, "secondary");
-      b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPourUI?.open({...pourBase(), doc: d, outline: d.outline.map(p => [...p])}); };
+      b.onclick = () => { const d = H.doc(); if (!d.outline?.length) { H.info("Set the board perimeter first."); return; } globalThis.WafflePolygonPourUI?.openOn(H, {layer: activeCopper(), outline: d.outline.map(p => [...p])}); };
       sec.append(b);
     }
     sec.append(hintOf(prompt(s)));

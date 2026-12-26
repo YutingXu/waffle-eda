@@ -7,7 +7,7 @@ globalThis.WaffleMacrosUI = (() => {
   const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
   const host = () => G.WaffleNavHost;
   const ownerOfPanel = () => {
-    const current = G.WaffleProjectSession.capture(host()), workspace = host().fileSession?.();
+    const current = G.WaffleProjectSession.capture(host(), {object:false}), workspace = host().fileSession?.();
     return () => current() && host().fileSession?.() === workspace && B.state("macros").enabled;
   };
   const P = "butter.macros.";
@@ -382,7 +382,7 @@ globalThis.WaffleMacrosUI = (() => {
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
-    host().on?.("replace", () => { editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
+    host().on?.("replace", detail => { if (detail?.sameProject) return; editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
   }
   async function open() {
     if (!panel) build();

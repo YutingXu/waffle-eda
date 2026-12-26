@@ -197,7 +197,7 @@ globalThis.WaffleViaStackUI = (() => {
     const doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit via stacks."); return null;}
     const ids = new Set(ctx.via ? [ctx.via.id] : ctx.selection?.() || []);
-    const vias = doc.items.filter(i => i.kind === "via" && ids.has(i.id));
+    const selected = () => ctx.doc.items.filter(i => i.kind === "via" && ids.has(i.id)), vias = selected();
     if (!vias.length) return templatesDialog(ctx);
     const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return null;
@@ -212,19 +212,21 @@ globalThis.WaffleViaStackUI = (() => {
       return editor.node;
     };
     tplSel.onchange = () => {
-      const t = find(doc, tplSel.value, ctx.project);
+      const t = find(ctx.doc, tplSel.value, ctx.project);
       if (t) applyTemplate(state, t); else delete state.template;
       d.update({body:[mount()]}); tplSel.value = t ? t.id : "";
     };
     const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
       const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
       if (!name) return;
-      try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(doc, fromVia(state, {name}));}, undefined, TEMPLATES(doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
+      try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(e.message);}
     }});
     const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
+      const doc = ctx.doc, vias = selected();
+      if (!vias.length) {ctx.info?.("These vias are no longer on the board."); return false;}
       try {
         Waffle.editOrThrow(ctx, () => {
           for (const v of vias) {
@@ -248,7 +250,8 @@ globalThis.WaffleViaStackUI = (() => {
     const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return null;
     const u = unitsFor(ctx), P = physical(doc, ctx.defs);
-    let lib = cleanLibrary(plain(doc.viaTemplates) ? doc.viaTemplates : null), dirty = false, d = null;
+    const stored = () => ctx.doc.viaTemplates;
+    let lib = cleanLibrary(plain(stored()) ? stored() : null), unchanged = WaffleProjectSession.holdValue(stored), dirty = false, d = null;
     const all = () => [...lib.list.map(t => Object.defineProperty({...t}, "source", {value:"board"})), ...templates(null, ctx.project).filter(t => !lib.list.some(x => x.id === t.id))];
     let current = lib.list[0]?.id || BUILTIN[0].id, query = "";
     const collapsed = new Set();
@@ -281,9 +284,9 @@ globalThis.WaffleViaStackUI = (() => {
       if (t.ipc4761 && t.ipc4761 !== "none") return "IPC " + ipcCode(t);
       return round(t.diameter) + "/" + round(t.drill);
     }
-    const sel = (ctx.selection?.() || []).map(id => doc.items.find(i => i.id === id)).filter(i => i?.kind === "via");
+    const ids = new Set(ctx.selection?.() || []), selected = () => ctx.doc.items.filter(i => i.kind === "via" && ids.has(i.id)), sel = selected();
     const applyAction = {label:"Apply to " + sel.length + " selected via" + (sel.length === 1 ? "" : "s"), role:"utility", run:() => {
-      try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); Waffle.editOrThrow(ctx, () => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
+      try {const tt = all().find(x => x.id === current); if (!tt) return false; commit(); const doc = ctx.doc, sel = selected(); Waffle.editOrThrow(ctx, () => {for (const v of sel) {applyTemplate(v, tt); if (modeOf(v) !== "simple") sync(v, keysOf(doc, v, ctx.defs));}}, undefined, [{doc, items:sel}]); ctx.info?.("Template " + tt.name + " applied to " + sel.length + " via" + (sel.length === 1 ? "" : "s"));}
       catch (e) {ctx.info?.(e.message);}
       return false;
     }};
@@ -400,7 +403,7 @@ globalThis.WaffleViaStackUI = (() => {
         return K.propRow(label, s);
       };
       let classes = [];
-      try {classes = Object.keys(globalThis.WaffleRules?.netClasses(doc, {project:ctx.project}) || {});} catch {classes = [];}
+      try {classes = Object.keys(globalThis.WaffleRules?.netClasses(ctx.doc, {project:ctx.project}) || {});} catch {classes = [];}
       const rail = el("div", null, "ui-workspace-controls"), blocks = el("div");
       blocks.append(K.section("Board defaults", {},
         row("Via tool", lib.defaults.via, v => {lib.defaults.via = v;}),
@@ -435,9 +438,10 @@ globalThis.WaffleViaStackUI = (() => {
     }
     function commit() {
       if (!dirty) return;
-      const next = cleanLibrary(lib);
+      if (!unchanged()) throw Error("The board's via templates changed. Reopen Via templates.");
+      const next = cleanLibrary(lib), doc = ctx.doc;
       Waffle.editOrThrow(ctx, () => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
-      dirty = false;
+      unchanged = WaffleProjectSession.holdValue(stored); dirty = false;
     }
     // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
     let escaping = false;

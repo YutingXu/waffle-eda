@@ -184,11 +184,13 @@ globalThis.WaffleEditorFiles = (() => {
     },"Add");
   }
   function renameDocument(host) {
-    const doc = host.doc();
+    const doc = host.doc(), {id} = doc;
     if (host.folderProject()?.standalone) { host.info("Rename this document in the file manager after closing it."); return; }
-    promptValue("Rename document",doc.name,name => {
-      // (A change read from disk while the dialog was open replaced the document: nothing is renamed, and it says so.)
-      if (host.docById(doc.id) !== doc) { host.info(doc.name + " was not renamed: the project changed in another window while the dialog was open. Rename it again."); host.canvas().focus(); return; }
+    const held = globalThis.WaffleProjectSession.capture(host,{object:false}), was = doc.name;
+    promptValue("Rename document",was,name => {
+      // (A document renamed or removed elsewhere while the dialog was open is not renamed, and it says so.)
+      const doc = held() && host.docById(id);
+      if (doc?.name !== was) { host.info(was + " was not renamed: the project changed in another window while the dialog was open. Rename it again."); host.canvas().focus(); return; }
       if (doc.name !== name && validName(host,name,doc.kind,doc.id))
         host.edit(() => {doc.name = name;},"Rename document",[{doc,items:[],fields:["name"]}],{documents:[doc.id]});
       host.canvas().focus();

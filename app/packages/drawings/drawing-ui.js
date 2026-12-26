@@ -597,7 +597,7 @@ globalThis.WaffleDrawingUI = (() => {
       const createOpts = o.preset?.startsWith("tpl:")
         ? {name: o.name, board: o.board, template: o.preset.slice(4), size: o.size, date: new Date()}
         : {...o, date: new Date()};
-      const doc = create(p, createOpts);
+      const p = cmd.project, doc = create(p, createOpts);
       if (cmd.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return;
       host.selectDocument(doc.id);
       fitTo(doc);

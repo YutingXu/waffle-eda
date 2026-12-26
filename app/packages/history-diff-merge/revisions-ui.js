@@ -73,8 +73,7 @@ globalThis.WaffleRevisionsUI = (() => {
   function ctxOf(ctx) {
     const live = () => ctx?.currentProject?.() || host?.project?.() || ctx?.project;
     // The dialog can span several edits. Each asynchronous action also binds the authored revision.
-    const project = host.project(), owner = G.WaffleProjectSession.capture(host, {draft: false});
-    const current = () => owner() && live() === project;
+    const current = G.WaffleProjectSession.capture(host, {draft: false, object: false});
     const guard = () => {
       const mark = G.WaffleProjectSession.mark(host);
       return Object.assign(() => {

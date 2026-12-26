@@ -501,18 +501,24 @@ globalThis.WaffleXSignals = (() => {
     return svg;
   }
   let dlg = null;
+  const val = v => typeof v === "function" ? v() : v;
+  // The board as it is now: the project can come back as new objects while the dialog is open.
+  function boardNow(host, id) {
+    const project = val(host.project), board = project.documents.find(d => d.id === id);
+    return board && {project, board, defs: val(host.defs)};
+  }
   async function open(host) {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
-    const val = v => typeof v === "function" ? v() : v;
-    const project = val(host.project), cur = val(host.doc);
-    const board = Waffle.currentBoard(project, cur);
+    let project = val(host.project), board = Waffle.currentBoard(project, val(host.doc)), defs = val(host.defs);
     if (!board) { host.info?.("Open a board layout first."); return null; }
-    const capture = () => typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, revision: true}) : host.isCurrent;
-    let owner = capture();
+    const owner = typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, object: false}) : host.isCurrent;
     const K = await WaffleLazy.need("WaffleUIKit");
     if (owner?.() === false || dlg?.open) return dlg;
-    const active = () => dialog.open && owner?.() !== false && project.documents.includes(board);
-    const defs = val(host.defs);
+    const active = () => {
+      const now = dialog.open && owner?.() !== false && boardNow(host, board.id);
+      if (now) ({project, board, defs} = now);
+      return !!now;
+    };
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
     const pool = ics.length ? ics : parts;
@@ -564,6 +570,9 @@ globalThis.WaffleXSignals = (() => {
     let current = null;
     const create = {label: "Create xSignals", role: "primary", title: "Write the xSignals, classes and rules to the board", run: () => {
       if (!current?.xSignals.length || !active()) return false;
+      const shown = JSON.stringify(current);
+      preview();
+      if (JSON.stringify(current) !== shown) { statusSr.textContent = "The board changed. Review the changes again."; host.info?.(statusSr.textContent); return false; }
       let res = null;
       try {
         if (host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board)) === false) return false;
@@ -574,14 +583,12 @@ globalThis.WaffleXSignals = (() => {
     const importDelays = {label: "Import pin delays…", role: "utility", title: "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)", run: async () => {
       try {
         if (!active()) return false;
-        const start = owner;
         const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.([".csv", ".tsv", ".txt"]);
         const text = typeof f === "string" ? f : await f?.text?.();
-        if (!text || start !== owner || !active()) return false;
+        if (!text || !active()) return false;
         const touched = [];
         let r;
         if (host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]) === false) return false;
-        owner = capture();
         preview();
         const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + Waffle.locks.kept(r.locked.length) + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);

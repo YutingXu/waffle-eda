@@ -1666,6 +1666,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : Waffle.boardSelection(project, {}).board;
+    const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb");
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
@@ -1679,7 +1680,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return input;
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
-      doc = boards.find(b => b.id === v); syncFold();
+      doc = board(v) || doc; syncFold();
       form.closest("dialog").update({title: title()});
     }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
@@ -1712,10 +1713,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     sync();
     // Export… makes the model in the worker; the dialog closes once the file is saved.
     async function exportModel(d, signal) {
-      const {variant, ...settings} = o, selected = doc;
+      const {variant, ...settings} = o, {project} = ctx, selected = doc = board(doc.id) || doc;
       const revision = WaffleProjectSession.authoredRevision(ctx);
       const current = () => !signal.aborted && ctx.isCurrent?.() !== false && WaffleProjectSession.authoredRevision(ctx) === revision &&
-        selected === doc && project.documents.includes(selected);
+        selected === doc && ctx.project.documents.includes(selected);
       if (!current()) return;
       d.update({status: "Generating…"});
       try {
