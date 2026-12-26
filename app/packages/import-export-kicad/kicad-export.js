@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionRings,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
   const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
@@ -586,9 +586,8 @@ globalThis.WaffleKiCad = (() => {
     // Net-assigned filled copper (fills, regions, teardrops) has no KiCad graphic with a net:
     // it becomes a top-priority solid zone whose stored fill is exactly the source copper.
     function copperZone(o,l,key,place){
-      const outline=openRing(o);
-      if(outline.length<3)return false;
-      const pts=place(outline),holes=regionHoles(o).map(place);
+      const [outline,...voids]=regionRings(o),pts=place(openRing({points:outline})),holes=voids.map(place);
+      if(pts.length<3)return false;
       const teardrop=o.teardrop===true||/^teardrop:/.test(o.groupId||"");
       boardObjects.push(zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
         minThickness:.01,outline:pts,holes,fills:[[l,fracture([pts,...holes])]],fill:{island:1}}));
