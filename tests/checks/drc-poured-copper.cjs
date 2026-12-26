@@ -10,7 +10,7 @@ const {resolve} = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "net-ties", "connectivity", "altium-rules", "component-classes", "net-intent", "signals", "design-query-record", "rules", "project-rules", "drc", "drc-findings", "checks", "drc-online", "drc-view",
   "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw",
-  "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "z-clearance"]) require(appFile(m + ".js"));
+  "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "z-clearance", "more-rules"]) require(appFile(m + ".js"));
 const PP = WafflePolygonPour, C = WafflePCBPours, U = WaffleUndoStore, R = WaffleRules, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -323,6 +323,58 @@ test("a component's via with a land no wider than its hole has no annular ring, 
   more = {};
   assert.deepEqual(seen(false, .4), [], "an ordinary pad");
   assert.deepEqual(seen(false, every(.4)), [], "an ordinary pad without a wider land");
+});
+
+test("a blind, buried or back-drilled via of a component has copper only on the layers it reaches, as a free via has", () => {
+  const layers = ["Top", "Inner 1", "Inner 2", "Bottom"], stackup = WaffleStackup.build(Array(4).fill("Signal"));
+  const via = {kind: "via", x: 0, y: 0, diameter: .8, drill: .4, shape: "round", layer: "Multi"};
+  const make = (own, fields, items, pours, more = []) => own
+    ? board([{id: "v", kind: "part", def: "drop", ref: "V1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "V"}}, ...items], pours, more, {stackup, defs: [{id: "drop", name: "Via", pins: [], footprint: {shapes: [], pads: [{...via, number: "1", w: .8, h: .8, ...fields}]}}]})
+    : board([{...via, ...fields, id: "v", net: "V", x: 10, y: 10}, ...items], pours, more, {stackup});
+  const seen = b => {
+    const [manual, release] = [batch(b), R.reportInput(b.d, {project: b.p}).result.violations].map(list => list.map(v => [v.type, v.what, v.layer, v.actual == null ? "" : +v.actual.toFixed(3)].join(" ")).sort());
+    assert.deepEqual(release, manual, "the release check finds what Manual DRC does");
+    return manual;
+  };
+  const stack = (mode, rows) => ({stackMode: mode, padStack: Object.fromEntries(Object.entries(rows).map(([layer, diameter]) => [layer, {diameter}]))});
+  const blind = {fromLayer: "Top", toLayer: "Inner 1"}, buried = {fromLayer: "Inner 1", toLayer: "Inner 2"}, back = {backdrill: {bottom: {toLayer: "Inner 1", diameter: .6}}}, wide = .2;
+  // What it is, the layers it has a land on, its annular ring, and a layer that is not asked about.
+  const cases = [["blind", blind, ["Top", "Inner 1"], wide], ["buried", buried, ["Inner 1", "Inner 2"], wide], ["back-drilled", back, ["Top", "Inner 1"], wide],
+    ["back-drilled from both sides", {backdrill: {top: {toLayer: "Inner 1"}, bottom: {toLayer: "Inner 2"}}}, ["Inner 1", "Inner 2"], wide],
+    ["blind, with rows for layers it does not reach", {...blind, ...stack("full", {"Inner 1": .7, "Inner 2": 1.2, Bottom: .3})}, ["Top", "Inner 1"], .15],
+    ["back-drilled, with a narrow row there", {...back, ...stack("full", {"Inner 2": 1.2, Bottom: .3})}, ["Top", "Inner 1"], wide],
+    ["blind, its last land smaller", {...blind, toLayer: "Inner 2", ...stack("tmb", {Top: .8, Mid: .8, Bottom: .6})}, ["Top", "Inner 1", "Inner 2"], .1],
+    ["blind, with a land no wider than the hole", {...blind, ...stack("full", {Top: .3})}, ["Inner 1"], 0, "Top"]];
+  for (const own of [true, false]) for (const [name, fields, lands, ring, but] of cases) {
+    const what = (own ? "a component's via, " : "a free via, ") + name;
+    const filled = fill(make(own, fields, layers.map(layer => pour("g " + layer, "G", [2, 2, 18, 18], {layer})), []));
+    assert.equal(filled.d.pcbDrawing.pours.length, 4);
+    assert.deepEqual(seen(filled), [], what + ": copper filled round it");
+    for (const layer of layers) if (layer !== but) {
+      const on = lands.includes(layer);
+      assert.deepEqual(seen(make(own, fields, [], [region("G", [10.2, 8, 14, 12], {layer})])).filter(v => !v.includes("Hole")), on ? [`pourClearance Pour clearance ${layer} 0`, "short  " + layer + " "] : [], `${what}: poured copper on ${layer}`);
+      assert.equal(batch(make(own, fields, [track("t", "G", [[5, 10.3], [15, 10.3]], layer)], [])).some(v => v.type === "clearance"), on, `${what}: a track on ${layer}`);
+    }
+    const rings = min => batch(make(own, fields, [], [], [["annularRing", {min}]])).map(v => [v.type, +v.actual.toFixed(3)]);
+    if (ring) assert.deepEqual(rings(ring), [], what + ": its ring is no less");
+    assert.deepEqual(rings(ring + .05), [["annularRing", ring]], what + ": its ring");
+  }
+});
+
+test("a component's via opens the solder mask only on the sides it reaches, and round its back-drill", () => {
+  const silk = x => ({id: "s", kind: "graphic", layer: "Bottom silk", width: .1, points: [[x, 8], [x, 12]]});
+  const found = (fields, x, beside = silk(x)) => {
+    const pad = {kind: "via", number: "1", x: 0, y: 0, w: .8, h: .8, diameter: .8, drill: .4, shape: "round", layer: "Multi", ...fields};
+    return batch(board([{id: "v", kind: "part", def: "drop", ref: "V1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "V"}}, beside], [], [["silkToMask", {gap: .1, exposedCopper: false}], ["solderMaskSliver", {min: .1}], ["solderMask", {expansion: .05}]],
+      {stackup: WaffleStackup.build(Array(4).fill("Signal")), defs: [{id: "drop", name: "Via", pins: [], footprint: {shapes: [], pads: [pad]}}]})).map(v => [v.type, +v.actual.toFixed(3)]);
+  };
+  const back = {backdrill: {bottom: {toLayer: "Inner 1", diameter: .6}}};
+  assert.deepEqual(found({}, 10.55), [["silkToMask", .05]]);
+  const blind = {fromLayer: "Top", toLayer: "Inner 1"};
+  for (const more of [{}, {stackMode: "full", padStack: {Top: {diameter: .7}}}]) assert.deepEqual(found({...blind, ...more}, 10), [], "a blind via");
+  assert.deepEqual([found(back, 10.45), found(back, 10.55)], [[["silkToMask", .05]], []], "0.3 mm of back-drill and 0.05 mm of expansion");
+  const pad = x => ({id: "p", kind: "pad", net: "V", layer: "Bottom", shape: "rect", w: 1, h: 1, x, y: 10});
+  assert.deepEqual([found(back, 0, pad(10.95)), found(back, 0, pad(11.05))], [[["solderMaskSliver", .05]], []], "the web to the opening of a pad");
 });
 
 test("checking the rules of one net finds a component's pads on it, beside copper and beside poured copper", () => {

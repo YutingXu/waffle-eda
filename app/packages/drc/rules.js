@@ -1926,7 +1926,9 @@ globalThis.WaffleRules = (() => {
       if(holesOnly&&!(drill>0))return;
       // A drilled pad on a layer the board does not have (a name no layer has) is a hole through it; one
       // put on a non-copper layer of the board (a mechanical layer) is not copper.
-      const PCB=globalThis.WafflePCBAppearance,named=layerSpan(i,parent,kind);
+      const PCB=globalThis.WafflePCBAppearance,authored=layerSpan(i,parent,kind);
+      // A component's via goes through the layers of a free via with its fields, and has the lands of one.
+      const via=partVia&&authored&&authored[0]!==authored[1]?{...plainRow(i),kind:"via",diameter:i.diameter??i.w}:null,named=via?layerSpan(via,parent):authored;
       const sp=named||(kind==="pad"&&drill>0&&!WaffleLayers.keys([]).includes(WaffleLayers.padLayer(parent,i))?[0,127]:null);if(!sp)return;
       const obj=geo.objects++;
       const subject=copperSubject(i,parent,kind==="track"?undefined:kind,undefined,true,sp),{id,net}=subject;
@@ -1969,10 +1971,10 @@ globalThis.WaffleRules = (() => {
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
       let lands=named?[i]:[];
-      if(named&&stackedPad(i)){
-        const layers=sp[0]===sp[1]?[i.layer]:stackLayers();
+      if(named&&(stackedPad(i)||via?.backdrill)){
+        const layers=sp[0]===sp[1]?[i.layer]:stackLayers().filter(layer=>sp[0]<=copperIndex(layer)&&copperIndex(layer)<=sp[1]);
         lands=layers.map(layer=>{
-          return {...plainRow(WaffleResolvedLand.effective(i,layer)),layer};
+          return {...plainRow(WaffleResolvedLand.effective(via??i,layer)),kind,layer};
         });
       }
       const widths=lands.filter(p=>!p.holeOnly&&p.w>0&&p.h>0).map(p=>Math.min(p.w,p.h));
@@ -1985,7 +1987,7 @@ globalThis.WaffleRules = (() => {
         const ring=!base.plated||drill>=wide-EPS?null
           :!widths.length?0
           :axis.length===2?slotRing(axis,drill/2,lands,parent):(size-drill)/2;
-        geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(i,parent)??sp,ck:"hole",item:i,ring,
+        geo.holes.push(feature({...base,span:WaffleLayers.holeSpan(via??i,parent)??sp,ck:"hole",item:i,ring,
           what:"Pad",...(parent?{padIndex:slot,padCount}:null)},axis,drill/2));
       }
       if(!net&&lands.some(p=>p.w>0&&p.h>0&&!WaffleResolvedLand.taken(i,p)))geo.unassigned++;
@@ -1997,7 +1999,8 @@ globalThis.WaffleRules = (() => {
       for(const land of lands){
         const face=land===i?base:{...base,layer:land.layer,span:sideSpan(land.layer)};
         if(land.holeOnly||!(land.w>0&&land.h>0)){
-          if(lists&&drill>0)geo.pads.push(feature({...face,parent,item:land,maskOnly:true},[center],0));
+          // (On a side it is back-drilled from, the mask opens round that hole.)
+          if(lists&&drill>0)geo.pads.push(feature({...face,parent,item:land,maskOnly:true},[center],(via&&WaffleLayers.backdrillOn(via,land.layer)?.drill||0)/2));
           continue;
         }
         if(WaffleResolvedLand.taken(i,land))continue;
@@ -2813,7 +2816,7 @@ globalThis.WaffleRules = (() => {
           if(tent)continue;
           // Placed as the land itself and the fabricated mask are (WaffleMaskOpenings): a mirrored part's pad is mirrored.
           const placed=p.maskOnly?null:WaffleResolvedLand.place(p.item,p.parent);
-          const shape=p.maskOnly?(expansion>0?{core:[p.at],radius:expansion}:null):padCore(p.item,placed.at,placed.angle,expansion,placed.mirror);
+          const shape=p.maskOnly?(p.radius+expansion>0?{core:[p.at],radius:p.radius+expansion}:null):padCore(p.item,placed.at,placed.angle,expansion,placed.mirror);
           if(!shape)continue;
           const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
           if(!aperture)continue;
