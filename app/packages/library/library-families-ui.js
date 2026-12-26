@@ -76,6 +76,8 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
   }
 
   function manage(ctx, {initial, done} = {}) {
+    // Save writes back the members of a family as it was opened on.
+    const current = WaffleLibraryPanelUI.holdProject(ctx, project => project.componentFamilies);
     const owner = projectOf(ctx), defs = owner.library.filter(d => !d.mirrorOf && (d.symbol || d.footprint));
     const definitions = new Map(defs.map(d => [d.id, d])), membership = F.memberships(owner);
     const families = F.browse(owner, defs.filter(d => membership.has(d.id))).filter(row => row.kind === "family");
@@ -92,14 +94,15 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
 
     function save(dialog, ungroup) {
       try {
-        if (projectOf(ctx) !== owner) throw Error("Open the component families for the current project.");
+        if (!current()) throw Error("The component families changed. Reopen Component families.");
+        const project = projectOf(ctx);
         const id = family.value;
         const members = [...draft.members].map(([defId, part]) => ({defId, part: part.trim()}));
         let changed = false;
         ctx.edit(() => {
-          if (ungroup) F.ungroup(owner, id);
-          else if (id) F.update(owner, id, name.value.trim(), members);
-          else F.create(owner, name.value.trim(), members);
+          if (ungroup) F.ungroup(project, id);
+          else if (id) F.update(project, id, name.value.trim(), members);
+          else F.create(project, name.value.trim(), members);
           changed = true;
         }, ungroup ? "Ungroup component family" : "Save component family", [{fields: ["componentFamilies"]}]);
         if (!changed) return false;
@@ -163,7 +166,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
   }
 
   function attach(ctx, def, {variant = false, done} = {}) {
-    const owner = projectOf(ctx), selectFootprint = !!def.symbol;
+    const owner = projectOf(ctx), current = WaffleLibraryPanelUI.holdProject(ctx), selectFootprint = !!def.symbol;
     const assets = owner.library.filter(d => d.id !== def.id && !d.mirrorOf && (selectFootprint ? d.footprint : d.symbol && !d.footprint));
     const noun = selectFootprint ? "footprint" : "symbol", action = variant ? "Add package" : "Attach " + noun;
     const preview = K().el("div"), name = K().field({label: "Component name"}), mpn = K().field({label: "Manufacturer part number", placeholder: "Optional"});
@@ -172,14 +175,15 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       try {
         const asset = assetPicker.selected();
         if (!valid || !asset) return false;
-        if (projectOf(ctx) !== owner) throw Error("Open the component in the current project.");
+        if (!current()) throw Error("Open the component in the current project.");
+        const project = projectOf(ctx);
         let exact, replaced = null;
         ctx.edit(() => {
-          if (variant) exact = F.addPackage(owner, def.id, asset.id, {name: name.value.trim(), mpn: mpn.value.trim()});
+          if (variant) exact = F.addPackage(project, def.id, asset.id, {name: name.value.trim(), mpn: mpn.value.trim()});
           else {
             const symbolId = selectFootprint ? def.id : asset.id;
-            replaced = owner.library.find(d => d.id === symbolId);
-            exact = F.bindFootprint(owner, symbolId, selectFootprint ? asset.id : def.id);
+            replaced = project.library.find(d => d.id === symbolId);
+            exact = F.bindFootprint(project, symbolId, selectFootprint ? asset.id : def.id);
           }
         }, action, () => [{fields: true}, {library: [replaced, exact].filter(Boolean)}]);   // the families, a hoisted 3D model (project.blobs) and the definition added, or replaced (old and new)
         if (!exact) return false;
