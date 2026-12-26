@@ -143,11 +143,11 @@ async function boardRevisions(page) {
 async function oneRuleCheck(page) {
   await page.evaluate(async () => {
     const h = WaffleNavHost;
-    await WaffleLazy.need(["WaffleOutputJobs", "WaffleDRC"]);
+    await WaffleLazy.need(["WaffleOutputJobs", "WaffleRules"]);
     h.edit(() => WaffleOutputJobs.save(h.project(), {name: "Checks", outputs: [{kind: "drc"}]}), "Save job", [{fields: ["outputJobs"]}]);
-    const D = WaffleDRC;
+    const R = WaffleRules;
     window.ruleChecks = 0; window.asked = [];
-    globalThis.WaffleDRC = {...D, run: (...a) => { ruleChecks++; return D.run(...a); }};
+    globalThis.WaffleRules = {...R, reportInput: (...a) => { ruleChecks++; return R.reportInput(...a); }};
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === "solve") asked.push(m.work); return post.call(this, m, ...rest); };
   });
