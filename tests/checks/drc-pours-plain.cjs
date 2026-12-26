@@ -1,5 +1,5 @@
 "use strict";
-// The pour clearance check (app/packages/drc/drc-pours.js) against a plain one written here: every edge of every
+// The Clearance check of poured copper (app/packages/drc/drc-pours.js) against a plain one written here: every edge of every
 // region against every feature, with no map, grid, point table or pruning, and with its own distances. The findings
 // must be the same to the bit, their places too, on random boards through edits, refills and whole checks. Before that,
 // the check's table of points (pointTable) against the crossing of every edge, and what it does between two steps.
@@ -8,10 +8,13 @@ const assert = require("node:assert/strict"), root = require("node:path").resolv
 require(root + "/tests/e2e/modules.cjs").load(root);
 if (!globalThis.WaffleDRCPours) require(require(root + "/tests/support/app-source-paths.cjs").appFile("drc-pours.js"));
 const D = WaffleDRCPours, P = WafflePolygonPour, P0 = WafflePCBPours, R = WaffleRules, K = R.kit;
+const types = ["clearance"];
 const run = it => { let r = it.next(); while (!r.done) r = it.next(); return r.value; };
 const random = seed => { let s = seed * 7919 + 1; const r = () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; r(); r.int = n => Math.floor(r() * n); r.pick = a => a[r.int(a.length)]; r.range = (a, b) => a + (b - a) * r(); return r; };
 
 // ---- the plain check
+// Which of two gaps counts: the nearer and, of equal ones, the place of the least x, then y.
+const nearer = (a, b) => !b?.at || (a.d - b.d || a.at[0] - b.at[0] || a.at[1] - b.at[1]) < 0;
 // The nearest point of a-b to p, and how far. A point on the line between the ends is at 0.
 function foot(p, a, b) {
   const x = p[0] - a[0], y = p[1] - a[1], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;
@@ -40,41 +43,38 @@ function gap(f, rings, need, cell) {
     if ((!p.bore || axis(c).d >= p.bore) && covers(...c)) return {d: 0, at: c};
     const first = rings[0][0];
     if (p.core.length > 2 && (!p.bore || axis(first).d >= p.bore) && K.containsConvex(first, p.core)) return {d: 0, at: first};
-    // (Of equal gaps the first counts, by the columns of the cells an edge lies in, then the rows, then the rings.)
     const at = w => Math.floor(w / cell), x0 = at(p.box[0] - need), y0 = at(p.box[1] - need), x1 = at(p.box[2] + need), y1 = at(p.box[3] + need), edges = [];
     rings.forEach(ring => ring.forEach((a, i) => {
-      const b = ring[(i + 1) % ring.length], x = Math.max(x0, at(Math.min(a[0], b[0]))), y = Math.max(y0, at(Math.min(a[1], b[1])));
-      if (x <= x1 && y <= y1 && at(Math.max(a[0], b[0])) >= x0 && at(Math.max(a[1], b[1])) >= y0) edges.push({a, b, x, y});
+      const b = ring[(i + 1) % ring.length];
+      if (at(Math.min(a[0], b[0])) <= x1 && at(Math.min(a[1], b[1])) <= y1 && at(Math.max(a[0], b[0])) >= x0 && at(Math.max(a[1], b[1])) >= y0) edges.push({a, b});
     }));
-    edges.sort((a, b) => a.x - b.x || a.y - b.y);
     for (const {a, b} of edges) {
       const da = p.bore && axis(a), db = p.bore && axis(b);
       if (p.bore && da.d < p.bore && db.d < p.bore) {
-        const [q, far] = da.d >= db.d ? [a, da] : [b, db], d = p.bore - far.d;
-        if (d < best.d) best = {d, at: out(q, far, (p.bore + far.d) / 2)};
+        const [q, far] = da.d >= db.d ? [a, da] : [b, db], g = {d: p.bore - far.d, at: out(q, far, (p.bore + far.d) / 2)};
+        if (nearer(g, best)) best = g;
         continue;
       }
-      for (let e = 0; e < K.sideCount(p); e++) { const c = between(K.sideA(p, e), K.sideB(p, e), a, b), d = Math.max(0, c.d - p.radius); if (d < best.d) best = {d, at: c.at}; }
+      for (let e = 0; e < K.sideCount(p); e++) { const c = between(K.sideA(p, e), K.sideB(p, e), a, b), g = {d: Math.max(0, c.d - p.radius), at: c.at}; if (nearer(g, best)) best = g; }
     }
     if (!best.d) return best;
   }
   return best;
 }
-// The findings as text, one for each polygon and object (and its hole): the least gap, of equal ones the first met.
+// The findings as text, one for each polygon and object (and its hole).
 function plain({doc, defs, rules, p}) {
-  const C = R.compiled(doc, {rules, defs, project: p}), CR = C.byType.clearance, reach = Math.max(...CR.map(K.clearanceMax)), wide = Math.max(1, reach * 4), out = new Map();
+  const C = R.compiled(doc, {rules, defs, project: p}), CR = C.byType.clearance, reach = Math.max(...CR.map(K.clearanceMax)), out = new Map();
   const features = K.extract(doc, defs, {planeHoles: true, copperOnly: true}).copper;
   for (const r of WaffleCopper.regions(doc)) {
     if (!r.count) continue;
     const idx = K.copperIndex(r.layer), polygon = doc.items.find(i => i.id === r.polygon), pour = K.copperSubject(polygon, null, "polygon"), b = r.bounds;
-    const rings = P0.contours(r).map(c => Array.from({length: c.length >> 1}, (_, i) => [c[2 * i], c[2 * i + 1]])), from = (v, low) => Math.max(Math.floor(v / wide), Math.floor((low - reach) / wide));
-    const near = features.map((f, n) => ({f, n})).filter(({f}) => f.net !== r.net && idx >= f.span[0] && idx <= f.span[1] && !(f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach));
-    near.sort((x, y) => from(x.f.box[0], b[0]) - from(y.f.box[0], b[0]) || from(x.f.box[1], b[1]) - from(y.f.box[1], b[1]) || x.n - y.n);
-    for (const {f} of near) {
+    const rings = P0.contours(r).map(c => Array.from({length: c.length >> 1}, (_, i) => [c[2 * i], c[2 * i + 1]]));
+    const near = features.filter(f => f.net !== r.net && idx >= f.span[0] && idx <= f.span[1] && !(f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach));
+    for (const f of near) {
       const rule = C.clearanceRule(pour, f), need = K.clearanceGap(rule, "poly", f.ck), holeNeed = f.planeHole && K.clearanceLimit(rule, "poly", "hole") || 0;
       const g = gap(f, rings, need, Math.max(.5, reach * 2)), less = g.d + K.EPS < need, h = !less && holeNeed > need + K.EPS ? gap(f.planeHole, rings, holeNeed, Math.max(.5, reach * 2)) : null;
       const v = less ? {...g, need} : h && h.d + K.EPS < holeNeed ? {...h, need: holeNeed, hole: true} : null, key = r.polygon + "|" + f.obj + "|" + !!v?.hole;
-      if (v && !(out.get(key)?.d <= v.d)) out.set(key, {...v, id: r.polygon, otherId: f.id});
+      if (v && nearer(v, out.get(key))) out.set(key, {...v, id: r.polygon, otherId: f.id});
     }
   }
   return [...out.values()].map(v => JSON.stringify([v.id, v.otherId, v.hole ? "Hole clearance" : "Pour clearance", v.d, v.need, v.at])).sort();
@@ -133,12 +133,12 @@ for (const clear of [.2, .35]) {
     doc.pcbDrawing = {...doc.pcbDrawing, pours: [P0.regionLike(null, [[at(near, -5), at(near + 9, -5), at(near + 9, 5), at(near, 5)]], "Top", "GND", {polygon: "P"})]};
     const session = D.session(), ids = new Set(["v"]), items = new Map([["v", doc.items[1]]]);
     let r;
-    for (let seq = 0; seq < 3; seq++) r = run(session.steps(doc, new Map(), rules, {key: "k", seq, changes: {ids, items}}));
+    for (let seq = 0; seq < 3; seq++) r = run(session.steps(doc, new Map(), rules, {types, key: "k", seq, changes: {ids, items}}));
     assert.equal(r.mode, "incremental");
     assert.deepEqual(text(r), plain({doc, defs: new Map(), rules}), "side " + [ux, uy] + " at " + x);
     assert.equal(r.violations.length, 1); checks++;
     items.set("v", {...doc.items[1], net: "GND"});
-    const own = run(session.steps({...doc, items: [doc.items[0], items.get("v")]}, new Map(), rules, {key: "k", seq: 3, changes: {ids, items}}));
+    const own = run(session.steps({...doc, items: [doc.items[0], items.get("v")]}, new Map(), rules, {types, key: "k", seq: 3, changes: {ids, items}}));
     assert.deepEqual([own.violations.length, own.checked], [0, 1], "copper of the pour's own net: the region counts as checked");
   }
   console.log("ok - an edge just inside the clearance is found on every side (" + checks + " at a clearance of " + clear + ")");
@@ -220,7 +220,7 @@ for (let seed = 1; seed <= 90; seed++) {
   const near = ids => { const features = K.extract(doc, defs, {planeHoles: true, copperOnly: true}).copper.filter(f => ids.includes(f.id)), reach = Math.max(...R.compiled(doc, {rules: b.rules, defs, project: p}).byType.clearance.map(K.clearanceMax));
     return WaffleCopper.regions(doc).filter(({bounds: q}) => features.some(({box}) => box[0] <= q[2] + reach && box[2] >= q[0] - reach && box[1] <= q[3] + reach && box[3] >= q[1] - reach)).length; };
   const check = (ids, what, poured = true) => {
-    const got = run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}})), want = plain(b);
+    const got = run(b.session.steps(doc, defs, b.rules, {types, project: p, key: "k", seq: b.seq++, changes: {ids: new Set(ids), items: new Map(doc.items.filter(i => ids.includes(i.id)).map(i => [i.id, i]))}})), want = plain(b);
     assert.deepEqual(text(got), want, "seed " + seed + ": " + what);
     if (got.mode === "incremental" && !poured) assert.equal(got.checked, near(ids), "seed " + seed + ": " + what + ": regions read");
     totals.findings += want.length; totals.holes += want.filter(v => v.includes("Hole")).length; totals[got.mode]++;
@@ -235,13 +235,11 @@ for (let seed = 1; seed <= 90; seed++) {
     check(ids, "step " + step + ", " + ids.length + " objects changed", pour);
   }
   doc.pcbDrawing = {...doc.pcbDrawing, pours: WaffleCopper.regions(doc).map((r, k) => k === 2 ? copper(b, "under", k) : r)};
-  assert.ok(run(b.session.steps(doc, defs, b.rules, {project: p, key: "k", seq: b.seq, changes: {ids: new Set(), items: new Map()}})).checked <= 1, "one pour changed: no other is read");
+  assert.ok(run(b.session.steps(doc, defs, b.rules, {types, project: p, key: "k", seq: b.seq, changes: {ids: new Set(), items: new Map()}})).checked <= 1, "one pour changed: no other is read");
   // (another clearance: the arrays of the run before are of another cell)
   b.rules = R.migrate({...b.rules, list: b.rules.list.map(x => x.type === "clearance" ? {...x, gap: x.gap * 3} : x)});
   check([], "a clearance three times as wide");
-  // (which of an object's lands at one gap it meets first depends on a hash of their cells: its places are not compared)
-  const gaps = list => list.map(v => JSON.stringify(JSON.parse(v).slice(0, 5))).sort();
-  assert.deepEqual(gaps(text(D.verify(doc, defs, b.rules, {project: p}))), gaps(plain(b)), "seed " + seed + ": the whole check");
+  assert.deepEqual(text(D.verify(doc, defs, b.rules, {project: p, types})), plain(b), "seed " + seed + ": the whole check");
 }
 assert.ok(totals.findings > 5000 && totals.holes > 100 && totals.incremental > 300 && totals.full >= 180, JSON.stringify(totals));
 console.log("ok - the check finds what a plain one finds, to the bit: " + JSON.stringify(totals));

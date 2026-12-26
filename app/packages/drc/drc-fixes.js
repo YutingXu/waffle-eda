@@ -651,7 +651,7 @@ globalThis.WaffleDRCFixes = (() => {
   const fixLabel = v => hasFix(v) ? LABEL[v.type] : "";
 
   // Runs a fix on copies and re-checks the region it changed.
-  // A finding's identity across two checks of a board: its type and the objects and pads it names (fix previews, run_drc's change).
+  // A finding's identity across two checks of a board: its type and the objects, pads and poured copper it names (fix previews, run_drc's change).
   const findingKey = x => x.type + "|" + A().aboutKey(x);
   function preview(doc, defs, rules, v, fix) {
     const d = {...doc, items: doc.items.map(i => clone(i))}, lib = new Map();

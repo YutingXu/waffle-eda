@@ -30,10 +30,10 @@ function editor(p, more = {}) {
   return {host: WaffleNavHost, moved, close() { P.live.reset(); delete globalThis.WaffleNavHost; }};
 }
 const query = (id, source, more) => ({...WaffleRules.create().list.find(rule => rule.type === "clearance"), id, name: id, enabled: true, priority: 1, scope: {languageVersion: 1, source}, scope2: {languageVersion: 1, source: "object"}, ...more});
-// Its clearance is that of nets of some length, or of the pins of one part.
-function ruled(source, version = 5) {
+// Its clearance is that of nets of some length, or of the pins of one part. more: a rule of another type.
+function ruled(source, version = 5, more = {}) {
   const p = E.project();
-  p.rules = {version: 3, units: "mm", list: [query("Scoped", source, {gap: .8})]};
+  p.rules = {version: 3, units: "mm", list: [query("Scoped", source, {gap: .8, ...more})]};
   P.apply(boardOf(p), defsOf(p), {project: p, reuse: false}); E.sign(p, version); WaffleCopper.reads(boardOf(p)); U.reset(); U.mark(p);
   return p;
 }
@@ -233,8 +233,9 @@ test("nothing is decided before the modules that a signature reads are loaded", 
   }
   // The measuring of nets, where a rule asks for their length.
   const {WaffleLength: length} = globalThis;
-  for (const [source, reads] of [["net where length > 14 mm", true], ["net where length > 100 mm", true], ['object.net = "S"', false]]) for (const version of [4, 5]) {
-    const p = ruled(source, version), d = boardOf(p), look = () => P.inspectCopper(d, defsOf(p), {project: p});
+  const edge = {type: "boardOutlineClearance", scope2: undefined, gap: 3};
+  for (const [source, reads, more] of [["net where length > 14 mm", true], ["net where length > 100 mm", true], ["net where length < 14 mm", true, edge], ['object.net = "S"', false]]) for (const version of [4, 5]) {
+    const p = ruled(source, version, more), d = boardOf(p), look = () => P.inspectCopper(d, defsOf(p), {project: p});
     globalThis.WaffleLength = undefined;
     globalThis.WaffleLazy = {need: async name => { globalThis[name] = length; }};
     try {

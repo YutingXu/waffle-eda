@@ -1,5 +1,5 @@
 "use strict";
-// What the pour clearance check costs (app/packages/drc/drc-pours.js session(), edgeTable, pointTable, reachOf) once a refill has
+// What the check of poured copper costs (app/packages/drc/drc-pours.js session(), edgeTable, pointTable, reachOf) once a refill has
 // replaced the copper everywhere, and that its search near many objects misses nothing. The boards are generated.
 // Run: node tests/checks/drc-pours-work.cjs
 const assert = require("node:assert/strict"), root = require("node:path").resolve(__dirname, "../..");
@@ -123,7 +123,7 @@ function inARow() {
     doc.items = [...doc.items, via("a", 15), via("b", 45)];
     const r = two.check(["a", "b"]);
     assert.equal(r.mode, "incremental");
-    assert.deepEqual(r.violations.map(v => v.id + " " + v.otherId), ["island0 a", "island30 b"]);
+    assert.deepEqual(r.violations.map(v => [v.type, v.id, v.otherId].join(" ")), ["pourClearance island0 a", "pourClearance island30 b", "short island0 a", "short island30 b"]);
     assert.deepEqual(r.violations, two.verify().violations);
     // (each region's edges are numbered from 0 in the arrays of the run: many regions need no more room than the largest)
     const first = [];
