@@ -13,6 +13,9 @@
 // view configuration title bar, the visual comparison's change-list sash and swipe divider, the
 // scripting console sash, the PCB List grip, the minimap and the notebook table column grip.
 //
+// A release the page never hears, for the same handles and for a part on both canvases: the pointer comes back with no
+// button held, and nothing follows it.
+//
 // A drag with nothing to show for itself until its release (a dock tab, a slide) commits on that release alone: a
 // lost release, a cancel and Escape (a dock tab) leave everything as it was, and another pointer neither steers nor
 // ends it. A tool's tab dragged out of the window still takes the tool with it.
@@ -95,8 +98,32 @@ async function stolen(page, name, selector, [dx, dy], {where = null, live = true
   const crossed = await at();
   if (live) assert.notEqual(dragged, start, name + ": the drag moves it (" + start + " → " + dragged + ")");
   assert.equal(crossed, released, name + ": once its capture is taken, the drag is over and a hover or release no longer moves it (" + released + " → " + crossed + ")");
+  await unheard(page, name, await reach(page, selector), [dx, dy], at);
   return name;
 }
+
+// Press at (x, y); the pointer comes back with no button held, before Chromium has reported the capture (it then
+// reports no lost one either). at() reads what the press drives.
+async function unheard(page, name, {x, y}, [dx, dy], at) {
+  const cdp = await page.context().newCDPSession(page);
+  await page.mouse.move(x, y); await page.mouse.down();
+  const pressed = await at();
+  for (const k of [1, 2]) await cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved", x:x + dx * k, y:y + dy * k, button:"none", buttons:0});
+  await frames(page);
+  assert.equal(await at(), pressed, name + ": the pointer back with no button held moves nothing");
+  await page.mouse.up(); await cdp.detach(); await frames(page);
+}
+
+// The centre of a part that a press on the canvas would take, in the document of that kind.
+const partOn = (page, kind) => page.evaluate(async kind => {
+  const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === kind).id);
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const c = h.canvas(), b = c.getBoundingClientRect();
+  for (const i of h.doc().items) if (i.kind === "part") {
+    const s = h.view().worldToScreen([i.x, i.y]), x = b.left + s[0], y = b.top + s[1];
+    if (document.elementFromPoint(x, y) === c && h.pressTakes({target:c, clientX:x, clientY:y, pointerType:"mouse"})?.item === i) return {id:i.id, x, y};
+  }
+}, kind);
 
 // A drag from (x, y) by dx, dy with a mouse, a pen or a touch, as real input through the DevTools protocol.
 async function press(page, cdp, kind, {x, y}, [dx, dy]) {
@@ -177,6 +204,13 @@ async function pointerDrag(browser) {
     const page = await demo(browser);
     pages.push(page);
     const done = name => covered.push(name);
+
+    // A part on each canvas: the canvas follows the pointer itself.
+    for (const kind of ["schematic", "pcb"]) {
+      const part = await partOn(page, kind), at = () => page.evaluate(id => { const i = WaffleNavHost.doc().items.find(i => i.id === id); return i.x + "," + i.y + (WaffleNavHost.undoSteps().history.length ? " edited" : ""); }, part.id);
+      await unheard(page, kind + " part", part, [40, 30], at);
+      done(kind + " part");
+    }
 
     // The UI kit splitter between two panes.
     await page.evaluate(async () => {
