@@ -252,17 +252,24 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const text = o => JSON.stringify(stripInstanceNoise(o, OF_PART));
     const pad = p => text({...p, at: at(p.x || 0, p.y || 0), x: 0, y: 0,
       angle: p.shape === "round" && p.w === p.h ? 0 : angle(p.angle, p.poly || p.padStack ? 360 : 180)});
+    const arcKey = arc => {
+      const ends = arc.ccw ? [arc.start, arc.end] : [arc.end, arc.start], open = mod(near(ends[1] - ends[0]), 360);
+      return [...at(...arc.c), near(arc.r), ...(open ? ends.map(a => angle(a)) : [])];
+    };
+    // The edges of an outline, each from either end.
+    const edges = contour => contour.map(g => g.kind === "arc" ? arcKey(g).join() : [at(...g.a).join(), at(...g.b).join()].sort())
+      .filter(e => typeof e === "string" || e[0] !== e[1]).map(String).sort();
     const shape = ({points, arc, ...s}) => {
       if (/^mechanical ?\d+$/i.test(s.layer || "")) s.layer = "Mechanical";
       if (s.kind === "text") Object.assign(s, {x: 0, y: 0, angle: 0});
       else if (s.x != null) { s.at = at(s.x, s.y); s.x = s.y = 0; }
-      if (arc?.kind === "arc") {
-        const ends = arc.ccw ? [arc.start, arc.end] : [arc.end, arc.start], open = mod(near(ends[1] - ends[0]), 360);
-        s.arc = [...at(...arc.c), near(arc.r), ...(open ? ends.map(a => angle(a)) : [])];
-      } else if (points) { // Its edges, each from either end.
-        const ends = points.map(q => at(...q).join()), edges = ends.slice(1).map((q, k) => [ends[k], q]);
-        if (s.closed || s.fill || s.cutout) edges.push([ends.at(-1), ends[0]]);
-        s.points = edges.filter(([a, b]) => a !== b).map(e => e.sort().join(" ")).sort();
+      // A region is its outline and its holes: how the plain polygon is cut open to reach a hole depends on how the part lies.
+      const region = globalThis.WaffleBoardShape?.regionOf?.({...s, points});
+      if (arc?.kind === "arc") s.arc = arcKey(arc);
+      else if (region) s.points = [edges(region.contour), (region.cutouts || []).map(edges).map(String).sort()];
+      else if (points) {
+        const lines = points.map((b, k) => ({kind: "line", a: points.at(k - 1), b}));
+        s.points = edges(s.closed || s.fill || s.cutout ? lines : lines.slice(1));
       }
       return text(s);
     };

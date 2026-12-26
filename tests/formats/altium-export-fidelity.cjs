@@ -1234,6 +1234,14 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const [a, b, c, d] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
   assert.equal(libraryOf([drawn(a, b, c, d), drawn(d, c, b, a)]).read.length, 1);
   assert.equal(libraryOf([drawn(a, b, c, d), drawn(a, b, d, c)]).read.length, 2, "a box is not a Z");
+  // A region is its outline and its holes, however its plain polygon is cut open to reach them.
+  const ring = (list, dx = 0) => list.map((q, k) => ({kind: "line", a: [q[0] + dx, q[1]], b: [list[(k + 1) % 4][0] + dx, list[(k + 1) % 4][1]]}));
+  const region = (cutouts, points = [a, b, c, d]) => ({def: {footprint: {...copyOf(0).footprint, shapes: [{kind: "path", layer: "Top", width: 0, closed: true, fill: true, points,
+    regionShape: {version: 1, contour: ring([a, b, c, d]), cutouts, sig: WaffleBoardShape.signature(points)}}]}}});
+  const small = [a, b, c, d].map(q => q.map(v => v / 4)), cut = [[1, .25], [.25, .25], [-.25, .25], [-.25, -.25], [.25, -.25], [.25, .25], [1, .25]];
+  assert.equal(libraryOf([region([ring(small)]), region([ring(small, .5)])]).read.length, 2, "a hole in another place");
+  assert.equal(libraryOf([region([ring(small)]), region([])]).read.length, 2, "a hole or none");
+  assert.equal(libraryOf([region([ring(small)]), region([ring(small)], [a, b, ...cut, c, d]), region([ring([...small.slice(2), ...small.slice(0, 2)])])]).read.length, 1);
   // Footprints of one name from two library files: the board names the one its part has in the library.
   const two = libraryOf([{def: {sourceName: "One.PcbLib"}}, {w: 1.4, def: {sourceName: "Two.PcbLib"}}]);
   assert.deepEqual(["d0", "d1"].map(id => two.made.patternMap.get(id)), ["CHIP", "CHIP_2"]);
