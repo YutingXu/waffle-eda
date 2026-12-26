@@ -843,6 +843,7 @@ const groups={
     "./pcb/browser-polygon-actions.cjs",
     "./pcb/browser-live-tools.cjs",
     "./editor/browser-live-commands.cjs",
+    "./editor/browser-catalogue-commands.cjs",
     "./editor/browser-command-edits.cjs",
     "./editor/browser-panel-edits.cjs",
     "./pcb/browser-board-cutouts.cjs",

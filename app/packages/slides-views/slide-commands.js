@@ -92,7 +92,7 @@
     const old = deckOf(context), host = editor(context);
     // Capture a return point only for an actual presentation start on a live design.
     const deck = S.start(context.project, args, old, null);
-    if (!deck) return {...snapshotOf(context, null), status:"empty"};
+    if (!deck) return {...snapshotOf(context, null), status:"empty", message:"Add a slide before presenting."};
     if (!old && host && writing(context)) deck.prior = V.captureLive(context, {transient:true});
     return visit(deck, context, args.presenter === true);
   }
