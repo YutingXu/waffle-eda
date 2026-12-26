@@ -828,8 +828,8 @@ globalThis.WaffleSTEPImport = (() => {
         for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) { if (P[i + k] < lo[k]) lo[k] = P[i + k]; if (P[i + k] > hi[k]) hi[k] = P[i + k]; }
         parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I)});
       }
-      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn as their boundary polygon.");
-      if (stats.skipped) notes.push(stats.skipped + " faces had no readable boundary and were skipped.");
+      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + (stats.faces === 1 ? " face " : " faces ") + (stats.approximated === 1 ? "uses a surface other than a plane or cylinder and is drawn as its boundary polygon." : "use surfaces other than planes and cylinders and are drawn as their boundary polygon."));
+      if (stats.skipped) notes.push(stats.skipped + (stats.skipped === 1 ? " face had no readable boundary and was skipped." : " faces had no readable boundary and were skipped."));
       if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
@@ -1066,7 +1066,7 @@ globalThis.WaffleSTEPImport = (() => {
     const s = r.stats, b = r.bbox;
     const size = b ? " · " + [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(2)).join(" × ") + " mm" : "";
     if (!r.parts.length) return "No supported faces; shown as its bounding box" + size;
-    return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
+    return s.faces + (s.faces === 1 ? " face" : " faces") + " (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
   return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, load, cached, remember, ensure, loadAsset, readAssets, cachedAsset, assetsLoaded, decodeAsset, summary, core: STEPCore});
