@@ -475,13 +475,9 @@ globalThis.WaffleInsightsUI = (() => {
     } else if (!ins) leaveHover(true);
   }
   function onDown(e) {
-    if (!host || !enabled || e.defaultPrevented) return;
-    if (card && !card.hidden && card.contains(e.target)) return;
-    if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || host.panHeld?.() || WaffleNavCommon.onGrip(host, e)) return;
-    const p = paneOf(e.target), ins = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
-    if (!ins) { if (cardFor) closeCard({later: true}); return; }
-    e.preventDefault(); e.stopPropagation();
-    openCard(ins, p, {pinned: true});
+    if (!host || !enabled) return;
+    const p = paneOf(e.target), ins = p && markerAt(p, e.clientX, e.clientY);
+    if (WaffleNavCommon.press(host, e, ins && (() => openCard(ins, p, {pinned: true}))) === false && cardFor) closeCard({later: true});
   }
 
   // ---------------------------------------------------------------- the card
@@ -498,7 +494,7 @@ globalThis.WaffleInsightsUI = (() => {
     // A rebuilt card (followCard) can leave a hover preview on with the pointer off its new Fix.
     card.addEventListener("pointerover", e => { if (card.dataset.preview === "1" && !e.target.closest?.(".insight-fix") && !doc.activeElement?.matches?.(".insight-fix")) { card.dataset.preview = ""; host.invalidate?.(); } });
     card.addEventListener("focusout", e => { if (!card.contains(e.relatedTarget) && !card.matches(":hover")) leaveHover(true); });
-    card.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCard({focus: true}); } });
+    card.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeCard({focus: true}); } });
     doc.body.append(card);
     return card;
   }
@@ -788,7 +784,7 @@ globalThis.WaffleInsightsUI = (() => {
       doc.addEventListener("pointerdown", onDown, true);
       doc.addEventListener("wheel", () => { if (cardFor && pinned) setTimeout(() => cardFor && place(cardFor), 0); }, {passive: true, capture: true});
       doc.addEventListener("keydown", e => {
-        if (e.key === "Escape" && cardFor && !e.defaultPrevented && !e.isComposing && !e.target.closest?.("dialog[open], [role=dialog]")) closeCard();
+        if (e.key === "Escape" && cardFor && !e.defaultPrevented && !e.target.closest?.("dialog[open], [role=dialog]")) closeCard();
       });
       G.addEventListener?.("atrium-theme", () => { schematicInk = null; host?.invalidate?.(); });
     }

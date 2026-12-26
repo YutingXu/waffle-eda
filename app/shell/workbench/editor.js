@@ -375,11 +375,11 @@
     const t=drag?.kind==="text"&&drag.t.key&&drag.t;
     return pcb()?null:t?{id:t.item.id,key:t.key,mode:"drag"}:fieldSel?{...fieldSel,mode:"selected"}:fieldHover&&tool==="select"&&!drag?{...fieldHover,mode:"hover"}:null;
   }
-  function textAt(p){
-    const d=doc();
+  function textAt(p,q=activePane){
+    const d=paneDoc(q),opts=paneOpts(q);
     if(d.kind!=="schematic"&&d.kind!=="pcb")return null;
     if(!SF())globalThis.WaffleLazy?.need?.("WaffleSchFields").catch(()=>{});
-    return tool==="select"?SF()?.pick(view,d,defs,p,{...lineOpts(),selectable:i=>selectable(i)}):null;
+    return tool==="select"?SF()?.pick(q.view,d,defs,p,{...opts,selectable:i=>selectable(i,opts,q)}):null;
   }
   const routing=()=>tool==="route"||tool==="route-diffpair";
   const useRouter=()=>pcb()&&routing()&&!!globalThis.WaffleRouter;
@@ -1792,18 +1792,38 @@
   }
   const boxOf=(a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
   const pastePoint=p=>touchFree()?p:p.map(v=>A.snap(v,A.snapStep(doc())));
-  function selectable(i,opts=lineOpts()){return view.selectable(i,doc(),opts,defs)&&(!pcbEdit||pcbEdit.selectable(i));}
+  // The document a pane shows and how it is drawn there. Of the active pane: opts, the picking options where asked.
+  const paneDoc=q=>q===activePane?doc():docById(q.docId);
+  const paneOpts=(q,opts=lineOpts)=>q===activePane?opts():{hidden:q.state.hidden,layer:q.state.layer,layerMode:q.state.layerMode};
+  function selectable(i,opts=lineOpts(),q=activePane){return q.view.selectable(i,paneDoc(q),opts,defs)&&(q!==activePane||!pcbEdit||pcbEdit.selectable(i));}
   // What picking these objects selects: each with its whole union and group, less what the filter or a hidden layer
   // keeps out. Every route that picks by place asks it; navHost.select takes the ids as given.
   // allowed: what may be picked, where the 2D view does not decide it (the 3D view has layers of its own).
-  function picked(items,allowed){
-    const opts=lineOpts(),may=allowed||(i=>selectable(i,opts)),hits=[].concat(items??[]).filter(i=>may(i));
+  function picked(items,allowed,q=activePane){
+    const opts=paneOpts(q),may=allowed||(i=>selectable(i,opts,q)),hits=[].concat(items??[]).filter(i=>may(i));
     if(!pcbEdit||!hits.some(i=>i.groupId||i.unionId))return hits.map(i=>i.id);
-    return pcbEdit.mates(doc(),hits).filter(i=>may(i)).map(i=>i.id);
+    return pcbEdit.mates(paneDoc(q),hits).filter(i=>may(i)).map(i=>i.id);
   }
   // The object a pick at p takes: one the filter keeps out never hides what is under it.
   const pickOpts=()=>({...lineOpts(),only:i=>!pcbEdit||pcbEdit.selectable(i)});
   const pickAt=p=>view.hit(doc(),defs,p,pickOpts());
+  const gripRadius=()=>6/view.scale(); // of a wire's end
+  // What a press at p with Select takes in a pane: {item, ids: all that picking it selects, text: when it is a part's
+  // text}, or null where nothing is. The editor acts on it (pointerDown); an overlay there asks it first
+  // (WaffleNavCommon.press). The end of the selected wire comes before what it ends on.
+  function pressTakes(p,e,q=activePane){
+    const d=paneDoc(q),opts=paneOpts(q,pickOpts),touch=e.pointerType==="touch";
+    const wire=q===activePane&&!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
+    if(WaffleWireEdit.endpointAt(wire,p,gripRadius())!==null)return {item:wire,ids:[wire.id]};
+    // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
+    // (unless the part is one of several selected objects, which then move together).
+    const text=!e.shiftKey&&!touch?textAt(p,q):null;
+    if(text&&!(selectedIds.size>1&&selectedIds.has(text.item.id)))return {item:text.item,ids:[text.item.id],text};
+    // A finger that starts on any selected object under it moves the selection (docs/design-system.md, Touch).
+    const list=touch&&selectedIds.size?hitList(q.view,d,p,opts):null;
+    const item=list?list.find(i=>selectedIds.has(i.id))||list[0]:q.view.hit(d,defs,p,opts),ids=picked(item,null,q);
+    return ids.length?{item,ids}:null;
+  }
   function pruneSelection(){const opts=lineOpts();assignSelection(doc().items.filter(i=>selectedIds.has(i.id)&&selectable(i,opts)).map(i=>i.id),selected,true);}
   // (The selected objects by id, not by a pass over the document: a nudge costs what it moves. Inside an edit the
   // journal's index waits for the edit, so a caller there looks them up before it: nudgeSelection.)
@@ -3091,7 +3111,7 @@
     globalThis.WaffleCollabLive?.flush?.();
     // Altium: Ctrl+click (⌘+click on macOS) on copper highlights its net and dims the rest.
     if(pcb()&&e.pointerType!=="touch"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.button===0){act("net-click");return;}
-    const gripRadius=6/view.scale(),selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
+    const selectedWire=!pcb()&&!e.shiftKey&&selectedIds.size===1?active():null;
     const copy=e.pointerType==="touch"&&e.ctrlKey&&globalThis.WaffleTouchPrecision;
     // Schematic: clicking any grip of the selected resizable card resizes it even on the grip's outer half.
     const gripResize=!pcb()&&!e.shiftKey&&!copy&&selectedWire&&!(e.ctrlKey||e.metaKey)&&gripAt(selectedWire,p);
@@ -3104,17 +3124,12 @@
       const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision});
       if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};takeUp(held);setCursor("editor-gesture",meanderGripCursor(meanderGrip),{layer:"gesture"});info("Drag handle to resize meander. Escape cancels.");return;}
     }
-    const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;
-    // Altium: a press on a part's Designator, Comment or visible parameter takes that text, not the part
-    // (unless the part is one of several selected objects, which then move together).
-    const t=!onGrip&&!e.shiftKey&&e.pointerType!=="touch"?textAt(p):null;
-    if(t&&!(selectedIds.size>1&&selectedIds.has(t.item.id))){
+    const {item:hit=null,ids,text:t}=pressTakes(p,e)||{};
+    if(t){
       if(t.key){assignSelection([]);fieldSel={id:t.item.id,key:t.key};syncTools();inspect();draw();info(SF().label(t.key)+" of "+(t.item.ref||"the part")+". Drag to move it.[ {rotate-ccw} rotates it.]");}
       else choose(t.item.id);
       drag={kind:"text",id:e.pointerId,t,item:t.item,start:s,origin:p,before:null};return;
     }
-    // A finger that starts on any selected object under it moves the selection (docs/design-system.md, Touch).
-    let hit=onGrip?selectedWire:e.pointerType==="touch"&&selectedIds.size?(l=>l.find(i=>selectedIds.has(i.id))||l[0])(hitList(view,doc(),p,pickOpts())):pickAt(p);const ids=onGrip?[hit.id]:picked(hit);if(!ids.length)hit=null;
     if(!hit){
       if(!e.shiftKey&&clearHighlight())info("Net highlight cleared.");
       const previous=new Set(selectedIds);
@@ -3141,7 +3156,7 @@
     if(copy&&readOnly())return;
     if(copy){drag={kind:"copy",id:e.pointerId,start:s,copy:copy.duplicate(navHost,p,(ids,at)=>pcb()&&pcbEdit?.commitHeld(ids,at)||[])};return;}
     const wire=hit.kind==="wire" && selectedIds.size===1;
-    const pick={tolerance:gripRadius,snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})};
+    const pick={tolerance:gripRadius(),snap:at=>touchFree()?at:view.snapPoint(doc(),defs,at,{...lineOpts(),grid:true,exclude:hit.id})};
     const segment=wire?WaffleWireEdit.begin(doc(),hit,defs,p,b=>view.query(doc(),defs,b),pick):null;
     if(wire&&!segment){info("Edit this wire in Properties → Vertices.");return;}
     beginMoveDrag({kind:"move",id:e.pointerId,item:hit,frameOnly,start:s,origin:p,anchor:WaffleEditSelection.originOf(hit).slice(),segment,pick,before:null,shift:!!e.shiftKey});
@@ -4194,12 +4209,13 @@
     allowsHover:c=>tool==="select"&&!drag&&!pan&&!panHeld()&&!in3D(panes.find(p=>p.canvas===c))&&!dialog?.open,
     hit(c,x,y,all){
       const p=panes.find(q=>q.canvas===c);if(!p?.view)return null;
-      const b=c.getBoundingClientRect(),pt=p.view.screenToWorld([x-b.left,y-b.top]),d=p===activePane?doc():docById(p.docId);if(!d)return null;
-      const o=p===activePane?(all?pickOpts:lineOpts)():{hidden:p.state.hidden,layer:p.state.layer,layerMode:p.state.layerMode};
+      const b=c.getBoundingClientRect(),pt=p.view.screenToWorld([x-b.left,y-b.top]),d=paneDoc(p);if(!d)return null;
+      const o=paneOpts(p,all?pickOpts:lineOpts);
       // all: every object under the point, topmost first (touch taps cycle through them).
       if(all)return hitList(p.view,d,pt,o);
       return {doc:d,item:p.view.hit(d,defs,pt,o),point:pt,pane:paneInfo(p)};
     },
+    pressTakes(e){const q=panes.find(q=>q.canvas===e.target);return q?.view&&paneDoc(q)?pressTakes(q.view.screenToWorld(screen(e,q.canvas)),e,q):null;},
     zoomTo(box,options){if(!box||!globalThis.WaffleNavCommon)return;glide(()=>view.restoreCamera(WaffleNavCommon.cameraFor(box,canvas.clientWidth||800,canvas.clientHeight||600,view.camera(),options)));draw();},
     centerOn(p){glide(()=>view.restoreCamera({...view.camera(),cx:p[0],cy:p[1]}));pointer=p;keyboardPoint=true;writeCoords(p);canvas.focus();draw();},
     // Taken as a command starts: focusMoved then tells Messages whether to take the keyboard.

@@ -411,9 +411,9 @@ globalThis.WaffleRooms = (() => {
   }
   // The drag of a name tab (editor.js liveTools) moves the room. What Move Room picks up is the editor's own pickPoint.
   const held = {name:"room move", drag:true, live:() => !!drag && !drag.follow, cancel() {drag = null; H.redraw(); return H.info("Room move cancelled.");},
-    press(p) {
+    press(p, e) {
       const room = shown && isPcb() && tabAt(p);
-      if (!room) return false;
+      if (!room || WaffleNavCommon.objectUnder(H, e)) return false;
       if (room.locked) {H.info("Room " + room.name + " is locked."); return true;}
       drag = {room:room.id, start:H.snapAt(p), delta:[0, 0]};
       H.info("Moving room " + room.name + ". Release to place, Esc cancels.");
@@ -431,9 +431,10 @@ globalThis.WaffleRooms = (() => {
     H.info(("Moved room " + room.name + " with " + plan.parts.length + " component" + (plan.parts.length === 1 ? "" : "s") + " and " + plan.copper.length + " copper object" + (plan.copper.length === 1 ? "" : "s") +
       (plan.skipped.length ? " · locked, left in place: " + plan.skipped.join(", ") : "") + (plan.pours?.why || "") + ". " + A().lostMeanders(plan.dropped)).trim());
   }
+  function show(on) {shown = on; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", on); H.redraw();}
   // One room pick for the room commands: the editor's pickPoint, then the room under the pointer.
   async function pickRoom(doc, what) {
-    shown = true; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", true); H.redraw();
+    show(true);
     const p = await H.pickPoint(what + ": click inside a room. Escape cancels.");
     if (!p || H.doc() !== doc) return null;
     const room = roomFor(doc, {point:H.pointer?.() || p});
@@ -454,7 +455,7 @@ globalThis.WaffleRooms = (() => {
   }
   function command(a) {
     const doc = H.doc(), rooms = list(doc);
-    if (a === "rooms-show") {shown = !shown; globalThis.WaffleNavCommon?.setChecked?.("rooms-show", shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); H.redraw(); return;}
+    if (a === "rooms-show") {show(!shown); H.info(shown ? "Rooms shown." : "Rooms hidden."); return;}
     if (!rooms.length) {H.info("This board has no rooms. Place one with Design › Rooms › Place rectangular room, or use Design › Update board from channels for channel rooms."); return;}
     if (a === "room-move") return moveRoom(doc);
     if (a === "rooms-fit") {

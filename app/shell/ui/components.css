@@ -1063,15 +1063,16 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .dock-float :is(.ui-tool-surface) > :is(.ui-tool-foot) {padding-inline:var(--s-12) var(--s-16)}
 
 /* ---- Splitter: a 1 px divider with a 4 px hit area that lights on hover, drag and keyboard focus - */
-:is(.ui-splitter) {position:relative;flex:none;inline-size:1px;align-self:stretch;background:var(--divider);touch-action:none;cursor:ew-resize}
+:is(.ui-splitter) {position:relative;flex:none;inline-size:1px;align-self:stretch;background:var(--divider);cursor:ew-resize}
 :is(.ui-splitter)[aria-orientation=horizontal] {inline-size:auto;block-size:1px;cursor:ns-resize}
 :is(.ui-splitter)::after {content:"";position:absolute;inset:0 calc(-1 * var(--s-2))}
 :is(.ui-splitter)[aria-orientation=horizontal]::after {inset:calc(-1 * var(--s-2)) 0}
 /* Every resize handle in the app lights like the splitter: --focus on hover, drag and keyboard focus,
-   with the same short fade. Feature sashes and column grips are listed here, not styled locally
-   (tests/maintenance/css-tokens.py checks that every resize cursor belongs to this list). */
+   with the same short fade. A finger drags it instead of panning the page. Feature sashes and column
+   grips are listed here, not styled locally (tests/maintenance/layer_lint.py checks that every resize
+   cursor belongs to this list, and that the list keeps its touch-action). */
 :is(.ui-splitter,.dock-sash,.split-sash,.dv-side-sash,.ui-sheet-resize,.table-resize,.msg-col-grip,.msg-grip,.script-sash,.bom-panel-edge) {
-  transition:background-color var(--motion-instant) var(--ease-standard)}
+  touch-action:none;transition:background-color var(--motion-instant) var(--ease-standard)}
 :is(.ui-splitter,.dock-sash,.split-sash,.dv-side-sash,.ui-sheet-resize,.table-resize,.msg-col-grip,.msg-grip,.script-sash,.bom-panel-edge):is(:hover,.is-dragging,:focus-visible) {
   background-color:var(--focus);outline:none}
 @media (any-pointer:coarse) {:is(.ui-splitter)::after {inset:0 calc(-1 * var(--s-8))} :is(.ui-splitter)[aria-orientation=horizontal]::after {inset:calc(-1 * var(--s-8)) 0}}

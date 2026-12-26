@@ -13,7 +13,7 @@ globalThis.WaffleCanvasInput = (() => {
   const HOLD = TOUCH.hold, TAP = TOUCH.doubleTap, SLOP = TOUCH.slop, SWIPE = TOUCH.swipe;
   const clock = {now: () => performance.now(), later: (f, ms) => setTimeout(f, ms), clear: id => clearTimeout(id)};
   const keys = {shiftKey: false, ctrlKey: false, altKey: false};
-  const replayed = new WeakSet(), grips = new WeakSet(), surfaces = new WeakMap(), coasting = new WeakMap();
+  const replayed = new WeakSet(), grips = new WeakSet(), drags = new WeakSet(), surfaces = new WeakMap(), coasting = new WeakMap();
   const sketches=new WeakSet(),tools=new WeakSet(),claimed=new WeakMap();
   let touchEvent=null;
   function arm(set,canvas,on){
@@ -33,7 +33,7 @@ globalThis.WaffleCanvasInput = (() => {
   function dispatch(c, type, detail) {
     return !c.dispatchEvent(new CustomEvent(type, {detail, bubbles: true, composed: true, cancelable: true}));
   }
-  function editEvent(c, e, type, at = client(e), grip = false) {
+  function editEvent(c, e, type, at = client(e), grip = false, drag = false) {
     const touch = e.pointerType === "touch";
     const init = {bubbles: true, cancelable: true, composed: true, view: window,
       clientX: at[0], clientY: at[1], pointerType: e.pointerType, pointerId: e.pointerId, isPrimary: true,
@@ -45,6 +45,7 @@ globalThis.WaffleCanvasInput = (() => {
     if(!("pointerType" in next))for(const key of ["pointerType","pointerId","isPrimary","pressure","tiltX","tiltY","width","height"])Object.defineProperty(next,key,{value:init[key]});
     replayed.add(next);
     if (grip && touch) grips.add(next);
+    if (drag) drags.add(next);
     const prior=touchEvent;touchEvent=touch?next:null;
     try{c.dispatchEvent(next);}finally{touchEvent=prior;}
   }
@@ -173,7 +174,7 @@ globalThis.WaffleCanvasInput = (() => {
       try {
         at ??= client(e);
         if(s.offset) at=[at[0]+s.offset[0],at[1]+s.offset[1]];
-        editEvent(s.pane.canvas,e,type,at,s.grip);
+        editEvent(s.pane.canvas,e,type,at,s.grip,s.mode==="drag");
       } finally { entering = null; }
     }
     function rollback(s) {
@@ -652,5 +653,5 @@ globalThis.WaffleCanvasInput = (() => {
     return {handle:traced,clear,prune,stopMotion,needsTouchPrecision};
   }
   return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, cancelSketch, setSketchActive:(c,on)=>arm(sketches,c,on),setToolActive:(c,on)=>arm(tools,c,on),
-    ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), setModifiers, modifiers:()=>({...keys})};
+    ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), isDrag:e=>drags.has(e), setModifiers, modifiers:()=>({...keys})};
 })();

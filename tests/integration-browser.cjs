@@ -819,6 +819,7 @@ const groups={
     "./editor/browser-touch-gestures.js",
     "./editor/browser-touch-scheme.js",
     ["./checks/browser-problem-hover.js",browser=>[browser,{screenshotDir:snapshot()}]],
+    "./checks/browser-overlay-press.js",
     "./editor/browser-canvas-hover.js",
     "./editor/browser-cursor-ownership.js",
     "./editor/browser-command-targets.cjs",
@@ -904,6 +905,7 @@ const groups={
     "./editor/browser-panel-chrome.js",
     "./ui/browser-owner-layers.cjs",
     "./ui/browser-pointer-drag.js",
+    "./ui/browser-composition.js",
     "./editor/browser-scripting-console.cjs",
   ],
   audits:[

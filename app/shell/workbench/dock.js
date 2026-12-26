@@ -1280,16 +1280,17 @@ globalThis.WaffleDock = (() => {
   const HANDLE = ".dock-tab, [data-dock-panel] > .ui-tool-head, [data-dock-panel] > .ui-split-head, [data-dock-panel] > header, [data-dock-panel] > .pane-heading, [data-dock-panel] > .script-bar";
   const NOT_HANDLE = "input,select,textarea,a,[contenteditable],[role=tab],[data-no-drag],.dock-tab-close,button:not(.dock-tab)";
   function startDrag(e) {
-    if (e.button !== 0 || drag || matchMedia("(max-width:620px)").matches) return;
+    if (e.button !== 0 || e.pointerType === "touch" || drag || matchMedia("(max-width:620px)").matches) return;
     const h = e.target.closest?.(HANDLE); if (!h || (e.target.closest(NOT_HANDLE) && !e.target.closest(".dock-tab"))) return;
     const id = h.dataset.dockTab || h.closest("[data-dock-panel]")?.dataset.dockPanel;
     const p = id && reg.get(id);
     if (!p) return;
     if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(e => info(e.message));
     const fw = h.closest(".dock-float"), fr = fw?.getBoundingClientRect();
-    drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null, outsideDetach: false,
+    drag = {id, x: e.clientX, y: e.clientY, started: false, target: null, outsideDetach: false,
       baseTitle: title(p), offX: fr ? e.clientX - fr.left : 40, offY: fr ? e.clientY - fr.top : 12};
-    addEventListener("pointermove", dragMove, true); addEventListener("pointerup", dragEnd, true); addEventListener("pointercancel", dragCancel, true);
+    // On what was pressed, not on the handle around it: a plain click keeps its target.
+    drag.stop = globalThis.WafflePointerDrag.follow(e.target, e, {move: dragMove, end: dragEnd});
     addEventListener("keydown", dragKey, true);
   }
   function setGhostDetach(ghost, baseTitle, detach) {
@@ -1312,7 +1313,6 @@ globalThis.WaffleDock = (() => {
     preview.dataset.mode = t?.target?.mode || t?.target?.area || "";
   }
   function dragMove(e) {
-    if (!drag) return;
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
       drag.started = true; D.body.classList.add("dock-dragging");
@@ -1447,15 +1447,14 @@ globalThis.WaffleDock = (() => {
       arrivals.takeRecords(); bodyObserver.takeRecords();
     }
   }
-  function dragStop() {
-    removeEventListener("pointermove", dragMove, true); removeEventListener("pointerup", dragEnd, true); removeEventListener("pointercancel", dragCancel, true);
-    removeEventListener("keydown", dragKey, true);
-    globalThis.WaffleMotion?.placeBox(drag?.preview,null);
-    drag?.ghost?.remove(); drag?.preview?.remove(); D.body.classList.remove("dock-dragging");
-    const d = drag; drag = null; return d;
-  }
+  // Only a release drops the panel; a cancel, a lost release and Escape leave it where it was.
   function dragEnd(e) {
-    const d = dragStop(); if (!d?.started) return;
+    const d = drag; drag = null;
+    removeEventListener("keydown", dragKey, true);
+    if (!d.started) return;
+    globalThis.WaffleMotion?.placeBox(d.preview, null);
+    d.ghost.remove(); d.preview.remove(); D.body.classList.remove("dock-dragging");
+    if (e?.type !== "pointerup") return;
     e.preventDefault();
     // The click that follows a drag must not activate a tab or a header button.
     const eat = ev => {ev.stopPropagation(); ev.preventDefault();};
@@ -1481,8 +1480,7 @@ globalThis.WaffleDock = (() => {
     }
     if (d.target) moveTo(d.id, d.target);
   }
-  function dragCancel() {dragStop();}
-  function dragKey(e) {if (e.key === "Escape" && drag) {e.preventDefault(); e.stopPropagation(); dragStop(); info("Move cancelled.");}}
+  function dragKey(e) {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); drag.stop(); info("Move cancelled.");}}
 
   // ---- sashes
   const sizeOf = a => {const n = areaEl(a); return n ? (a === "bottom" ? n.getBoundingClientRect().height : n.getBoundingClientRect().width) : 0;};
@@ -1679,7 +1677,7 @@ globalThis.WaffleDock = (() => {
   // Escape in a panel that did not handle it: a filled search field clears first; then the Library (a
   // picker, like Altium's Components panel) or a transient tool closes, and the keyboard goes back to the editor.
   function panelEscape(e) {
-    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "Escape" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const t = e.target, node = t.closest?.("[data-dock-panel]");
     if (!node || t.closest("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
     if (t.matches("input[type=search], .ui-search input") && t.value) {

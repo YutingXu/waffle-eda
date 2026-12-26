@@ -5,7 +5,16 @@
 globalThis.WaffleHostDocuments = (() => {
   const docs = new Set();
   const listeners = new Set();
-  if (globalThis.document) docs.add(globalThis.document);
+  // While an input method composes, Enter, Escape, Tab and the arrows in a text field are its own: no listener of the
+  // app hears them, and the default stays, so the input method works on. keyCode 229 marks the key that ends a
+  // composition in WebKit, where isComposing is off again by then. Only in text fields: a dead key on a canvas also
+  // carries 229, and the key map reads it. Added to a window before its other key listeners (main page: this script
+  // loads ahead of them; a tool window: tool-window.js).
+  function holdComposition(e) {
+    if ((e.isComposing || e.keyCode === 229) && e.target.closest?.("input,textarea,[contenteditable]")) e.stopImmediatePropagation();
+  }
+  const gateComposition = win => win?.addEventListener?.("keydown", holdComposition, true);
+  if (globalThis.document) { docs.add(globalThis.document); gateComposition(globalThis); }
 
   function notify(type, doc) {
     const win = doc?.defaultView || globalThis.window || null;
@@ -48,6 +57,7 @@ globalThis.WaffleHostDocuments = (() => {
   return Object.freeze({
     attach,
     detach,
+    gateComposition,
     onDocument,
     has,
     list: () => [...docs],

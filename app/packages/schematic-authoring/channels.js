@@ -3129,7 +3129,7 @@ globalThis.WaffleSchChannels = (() => {
 
     // Enter repeats from any field, as the Repeat button does.
     card.addEventListener("keydown", e => {
-      if (e.key !== "Enter" || e.isComposing || e.target?.closest?.("button,select")) return;
+      if (e.key !== "Enter" || e.target?.closest?.("button,select")) return;
       e.preventDefault();
       commit();
     });
@@ -3153,6 +3153,7 @@ globalThis.WaffleSchChannels = (() => {
     host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
     if (unbindEvents) return;
+    const NC = G.WaffleNavCommon;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
     // group card follow it onto the new project, else they end.
     const onDocChange = follow => {
@@ -3183,7 +3184,7 @@ globalThis.WaffleSchChannels = (() => {
       labelQueued = true;
       queueMicrotask(() => {
         labelQueued = false;
-        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+        NC?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
       });
     };
     const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
@@ -3209,37 +3210,23 @@ globalThis.WaffleSchChannels = (() => {
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
       const onDown = e => {
-        const panHeld = !!HOST.panHeld?.();
-        if (explosion && !explosion.reduced) {
-          const pane = activePane();
-          if (pane && e.target === pane.canvas) stopExplosion();
-        }
-        const openCard = groupPopover?.card || session?.card;
+        const panHeld = !!HOST.panHeld?.(), pane = activePane(), onCanvas = !!pane && e.target === pane.canvas;
+        if (onCanvas && explosion && !explosion.reduced) stopExplosion();
+        const pill = !picker && onCanvas ? pillAt(pane, e) : null, openCard = groupPopover?.card || session?.card;
+        const took = NC.press(HOST, e, pill && (() => {
+          if (pill.action === "toggle-collapse") toggleGroupCollapse(pill.groupId);
+          else openGroupPopover(pill.groupId, pill.channelId);
+        }));
+        if (took) return;
         if (openCard && !insideCard(openCard, e.target)) {
-          const pane = activePane();
-          const onCanvas = !!pane && e.target === pane.canvas;
           // A press that pans or zooms the canvas (another button, touch, the Pan tool or its key) leaves the card open.
           const panning = onCanvas && (panHeld || e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
-          if (!panning && !(onCanvas && pillAt(pane, e))) {
+          if (!panning) {
             if (groupPopover) closeGroupPopover();
             if (session) closeSession();
           }
         }
-        if (!picker && e.button === 0 && !panHeld) {
-          const pane = activePane();
-          if (pane && e.target === pane.canvas) {
-            const hitPill = pillAt(pane, e);
-            if (hitPill) {
-              e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-              if (hitPill.action === "toggle-collapse") toggleGroupCollapse(hitPill.groupId);
-              else openGroupPopover(hitPill.groupId, hitPill.channelId);
-              return;
-            }
-          }
-        }
-        if (!picker) return;
-        const pane = activePane();
-        if (!pane || e.target !== pane.canvas) return;
+        if (!picker || !onCanvas) return;
         if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stopPicker(false); return; }
         if (e.button !== 0 || panHeld) return;
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();

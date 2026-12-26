@@ -201,7 +201,7 @@ globalThis.WaffleViewsPanel = (() => {
       {label: many ? "Remove " + views.selected.size + " views" : "Remove", action: "views-remove", run: () => removeSelectedViews()}
     ]), v.name, x, y, anchor, {pointer});
   }
-  const menuKey = e => !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
+  const menuKey = e => !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
   function viewKeys(e) {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;
@@ -625,17 +625,16 @@ globalThis.WaffleViewsPanel = (() => {
       line ||= K.el("div", "ui-drop-line");
       tiles[target] ? tiles[target].before(line) : strip.append(line);
     };
-    const up = () => {
-      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+    const end = ev => {
       tile.classList.remove("ui-drag-lift"); line?.remove();
-      if (!dragging) return;
+      if (!dragging || ev?.type !== "pointerup") return;
       const ids = slides.rows.map(s => s.id), from = ids.indexOf(id);
       if (target < 0 || target === from || target === from + 1) return;
       ids.splice(from, 1); ids.splice(target > from ? target - 1 : target, 0, id);
       tile.addEventListener("click", ev => ev.stopPropagation(), {capture: true, once: true});
       void reorderSlides(ids);
     };
-    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    G.WafflePointerDrag.follow(e.target, e, {move, end});
   }
 
   function syncTitle() {
