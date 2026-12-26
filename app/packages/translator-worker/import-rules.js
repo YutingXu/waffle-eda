@@ -17,7 +17,7 @@
 // source records and no such rule is pending.
 //
 //   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?, unchecked?}; the board's rules in the
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?, unchecked?, defaults?}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
@@ -57,7 +57,7 @@ globalThis.WaffleImportRules = (() => {
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
-    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why, ...(unchecked&&{unchecked})};
+    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why, ...(unchecked&&{unchecked, defaults:r.defaults})};
   }
 
   async function mode() {
@@ -75,7 +75,7 @@ globalThis.WaffleImportRules = (() => {
   const used = (host, project, done) => done.flatMap(x => [
     ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + plural(x.types, "rule type") + " replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
-    ...(x.unchecked ? row(host, project, [x], "Warning", x.unchecked) : [])]);
+    ...(x.unchecked ? row(host, project, [x], "Warning", C().defaultsNote(x.defaults, host.units?.())) : [])]);
   const row = (host, project, list, cls, text) => list.map(x => ({
     class:cls, source:"Import", text:typeof text === "function" ? text(x) : text, document:x.doc.name, documentId:x.doc.id,
     activate:() => review(host, x, project)

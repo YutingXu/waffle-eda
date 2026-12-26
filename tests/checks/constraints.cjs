@@ -318,10 +318,10 @@ assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
 // ---- the Spacing tab's Check clearance counts what poured copper breaks, by the classes of its nets -------------
 {
   const {appFile} = require("../support/app-source-paths.cjs"), dom = require("../library/support/mini-dom.cjs").createMiniDOM({syncRaf: true});
-  const before = Object.fromEntries(["document", "requestAnimationFrame", "ResizeObserver"].map(k => [k, globalThis[k]]));
+  const before = Object.fromEntries(["document", "requestAnimationFrame", "ResizeObserver", "WaffleNavHost"].map(k => [k, globalThis[k]]));
   globalThis.document = dom.doc; globalThis.requestAnimationFrame = fn => { fn(); return 0; };
   try {
-    for (const m of ["nav-common", "dialog", "shell/ui/kit", "windowed-table", "pcb-pours", "drc-pours", "constraints-view"]) require(appFile(m + ".js"));
+    for (const m of ["i18n", "nav-common", "dialog", "shell/ui/kit", "windowed-table", "pcb-pours", "drc-pours", "constraints-view"]) require(appFile(m + ".js"));
     const box = (x, y, X, Y) => [[[x, y], [X, y], [X, Y], [x, Y]]], set = R.create();
     set.netClasses = {Power: ["VCC"], Fast: ["CLK"]};
     // Copper of VCC over a track of CLK, and beside copper of a net in no class.
@@ -330,6 +330,7 @@ assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
     const p = {name: "P", library: [], documents: [board]};
     R.store(board, p, set);
     const tool = WaffleConstraintsView.open({project: p, doc: board, defs, info() {}, edit: fn => { fn(); return true; }});
+    globalThis.WaffleNavHost = {units: () => "mm"};   // for the kit's redraw; the window itself has no editor here
     const press = text => tool.querySelectorAll("button").find(b => b.textContent === text).onclick();
     press("Spacing"); press("Check clearance");
     const table = tool.querySelectorAll("table").find(t => t.getAttribute("aria-label") === "Class-to-class clearance"), rows = table.querySelectorAll("tr"), names = rows[0].querySelectorAll("th").map(x => x.textContent);

@@ -430,10 +430,11 @@ globalThis.WaffleDiffModel = (() => {
         const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
         if (!r0 || !r1) { out.failed.push(d.name); continue; }
         out.boards++;
+        const titleOf = v => globalThis.Waffle.units.told(v, "title", o.unit) || v.type;
         const key = v => [v.type, v.ruleId || "", v.title || "", ...(Array.isArray(v.at) ? v.at.map(x => Math.round(x * 100)) : [])].join("|");
         const k0 = new Set((r0.violations || []).map(key)), k1 = new Set((r1.violations || []).map(key));
-        for (const v of r1.violations || []) if (!k0.has(key(v))) out.added.push({doc: d.id, docName: d.name, title: String(v.title || v.type), type: v.type, at: v.at || null});
-        for (const v of r0.violations || []) if (!k1.has(key(v))) out.fixed.push({doc: d.id, docName: d.name, title: String(v.title || v.type), type: v.type, at: v.at || null});
+        for (const v of r1.violations || []) if (!k0.has(key(v))) out.added.push({doc: d.id, docName: d.name, title: titleOf(v), type: v.type, at: v.at || null});
+        for (const v of r0.violations || []) if (!k1.has(key(v))) out.fixed.push({doc: d.id, docName: d.name, title: titleOf(v), type: v.type, at: v.at || null});
       }
       m.drc = out; m.version++;
       return out;

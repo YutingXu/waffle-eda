@@ -31,7 +31,7 @@ const WRAPPER = /^(?:String|Number|number|num|fmt|format|toLocaleString|toString
 // Words that end the noun's phrase, and words in -s that are not plural nouns.
 const BREAK = /^(?:of|the|a|an|in|to|from|with|and|or|on|at|for|by|that|are|were|have|not|per|is|was|has|does|its|as|always|no|mm|vs|canvas|needs|appears|applies|belongs|declares|extends|requires|returns|takes|overlaps)$/;
 const phrase = text => { // "copper layers" from " copper layers, …", or null
-  const words = /^ ?((?:[\w+-]+(?:\.\w+)*(?:\((?:s|es)\))?(?: |$|(?=\W))){1,4})/.exec(text)?.[1].trim().split(" ") || [];
+  const words = /^ ?((?:\.?[\w+-]+(?:\.\w+)*(?:\((?:s|es)\))?(?: |$|(?=\W))){1,4})/.exec(text)?.[1].trim().split(" ") || [];
   for (let k = 0; k < words.length && !BREAK.test(words[k]); k++)
     if (/\((?:s|es)\)$/.test(words[k]) || /^[A-Za-z-]*[a-hj-rtv-z]s$/.test(words[k])) return words.slice(0, k + 1).join(" ");
     else if (/[^\w-]$/.test(words[k])) return null;
@@ -129,8 +129,8 @@ function joins(src) {
 const of = src => joins(src).map(c => c.text);
 assert.deepEqual(of('a.textContent = pins.length + " pins"; b(`${doc.items.length} open pads, ${r.count} vias`); c("Placed " + made.length + " pins.");'),
   ["pins.length pins", "doc.items.length open pads", "r.count vias", "made.length pins"]);
-assert.deepEqual(of('let moved = 0; say(moved + " locked parts"); say((r.nets || []).length + " net(s)"); say(s.layers + " layers"); say(n + " " + (all ? "nets" : "parts"));'),
-  ["moved locked parts", "(r.nets||[]).length net(s)", "s.layers layers", "n nets", "n parts"]);
+assert.deepEqual(of('let moved = 0; say(moved + " locked parts"); say((r.nets || []).length + " net(s)"); say(moved + " short .HOLES line(s) were"); say(s.layers + " layers"); say(n + " " + (all ? "nets" : "parts"));'),
+  ["moved locked parts", "(r.nets||[]).length net(s)", "moved short .HOLES line(s)", "s.layers layers", "n nets", "n parts"]);
 assert.deepEqual(of('say("Place " + s.placed + " vias"); say(stats.records + " test points"); say(`${v.done} iterations`); const hits = m.get(k) || 0; say(hits + " violations");'),
   ["s.placed vias", "stats.records test points", "v.done iterations", "hits violations"]);
 assert.deepEqual(of('define({"a.row": "{count} rows", "a.net_one": "{count} net", "a.net_other": "{count} nets", "a.name": "{name} has pins"});'), ["{count} rows"]);

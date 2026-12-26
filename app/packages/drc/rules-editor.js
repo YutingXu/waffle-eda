@@ -875,7 +875,7 @@ globalThis.WaffleRulesEditor = (() => {
           checkSel=readCheckSel(withoutDefaults(sourceCheckSelection(sourceView())??normalizeCheckSel(checkSel),r.defaults));
         }
         sourceAdoption=originalSet&&r.converted?{rules:JSON.stringify(normalize(working)),extras:JSON.stringify([...extras])}:null;
-        status.textContent=r.converted+" of "+WaffleI18n.plural(r.total, "source rule")+" converted. "+WaffleI18n.plural(r.types, "rule type")+" replaced."+(sources===openedSources&&r.defaults.length?" "+defaultsNote(r.defaults):"");paintTree();paintPane();
+        status.textContent=r.converted+" of "+WaffleI18n.plural(r.total, "source rule")+" converted. "+WaffleI18n.plural(r.types, "rule type")+" replaced."+(sources===openedSources&&r.defaults.length?" "+defaultsNote(r.defaults,unit):"");paintTree();paintPane();
       }),button("Export source .RUL",safe(async()=>{await ctx.exportFile((doc.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".RUL",D.write(sources));})));
       const conversions=sourceConversions(sources,sourceView()),search=el("input"),list=el("div",null,"work-list rules-sources");
       search.type="search";search.placeholder="Find by name, kind or scope";search.setAttribute("aria-label","Find Altium rules");search.value=sourceQuery;
@@ -908,7 +908,7 @@ globalThis.WaffleRulesEditor = (() => {
               status.textContent=rule.name+" added at priority "+rule.priority+".";paintTree();paintSources();
             }));
           }else card.append(el("small","Not converted: "+converted.reason,"rules-note"));
-          if(converted.warning)card.append(el("small",converted.warning,"rules-note"));
+          if(converted.warning)card.append(el("small",Waffle.units.told(converted,"warning",unit),"rules-note"));
           if(actions.childElementCount)card.append(actions);
           const raw=disclosure("Source fields"),pairsList=el("dl",null,"rule-properties");raw.append(pairsList);
           raw.ontoggle=()=>{if(!raw.open||pairsList.childElementCount)return;for(const [key,value] of Object.entries(r.fields))pairsList.append(el("dt",key),el("dd",value||"—"));};

@@ -48,7 +48,7 @@ globalThis.__bareMm = (root = document.body) => {
 
 // A rigid-flex board in mil that breaks nearly every rule: least lengths too long (long), or greatest ones too short.
 const faultyBoard = () => { globalThis.__faultyBoard = async long => {
-  await WaffleLazy.need(["WaffleTemplates", "WaffleRules", "WaffleViaStack", "WafflePolygonPour", "WaffleSignals", "WaffleDFM", "WaffleInsights", "WaffleDRC", "WaffleDRCMarkers"]);
+  await WaffleLazy.need(["WaffleTemplates", "WaffleRules", "WaffleViaStack", "WafflePolygonPour", "WaffleSignals", "WaffleDFM", "WaffleInsights", "WafflePCBDraw", "WaffleDiffModel", "WaffleDRC", "WaffleDRCWaivers", "WaffleDRCMarkers"]);
   const p = await WaffleTemplates.build("rigid-flex", {}), d = p.documents.find(d => d.kind === "pcb"), R = WaffleRules, nets = ["A", "B", "CLK_P", "CLK_N", "GND", "VCC", "A", "B"];
   const def = (id, n, pitch, w) => ({id, name:id, category:"R", prefix:"R", value:"1k", symbol:{pins:Array.from({length:n}, (_, k) => ({number:String(k + 1), name:String(k + 1), x:k * 5, y:0})), shapes:[]},
     footprint:{height:9, shapes:[], pads:Array.from({length:n}, (_, k) => ({number:String(k + 1), name:String(k + 1), x:(k - (n - 1) / 2) * pitch, y:0, w, h:w * 1.5, shape:"rect", layer:"Top"}))}});
@@ -148,23 +148,66 @@ module.exports = async function commandEdits(browser) {
     assert.ok(process.env.COMMAND_EDITS_ONLY || kind === "faulty" || (await run(kind, "delete")).edited, "control: after the last command of the " + kind + " sweep, Delete still edits");
   }
   // Every finding of that board, as each reader words it: the rule check's two ways of breaking a limit, DFM and Insights.
-  const found = !/^(?:|findings)$/.test(process.env.COMMAND_EDITS_ONLY || "") ? null : await page.evaluate(async () => {
+  const findings = /^(?:|findings)$/.test(process.env.COMMAND_EDITS_ONLY || ""); if (findings) await load();
+  const found = !findings ? null : await page.evaluate(async () => {
     const U = Waffle.units, MM = /(?:\d\s?|\b)mm\b/, kinds = new Set(), metric = [];
     const read = (kind, ...texts) => { kinds.add(kind); for (const text of texts) if (MM.test(text || "")) metric.push(kind + ": " + text); };
     for (const long of [true, false]) {
-      const {p, d, defs} = await __faultyBoard(long), rules = WaffleRules.effective(d, p), drc = WaffleRules.drc(d, defs, rules, {project:p, limit:5000});
-      for (const v of drc.violations) read("drc " + v.type, WaffleDRC.message(v, "mil"), WaffleDRC.describe(v, rules, "mil"), WaffleDRCMarkers.statusText(v, "mil"), JSON.stringify(WaffleDRCMarkers.describe(v, "mil")));
+      const {p, d, defs} = await __faultyBoard(long);
+      // Drawn after the pour was filled: what its copper then shorts, a keep-out in it and an edge across it.
+      d.items.push({id:"t8", kind:"track", layer:"Top", net:"A", width:.2, points:[[5, 20], [15, 20]]}, WafflePCBDraw.keepoutItem({type:"fill", a:[5, 23], b:[9, 26]}, {layer:"Top"}));
+      d.outline = d.outline.map(([x, y]) => [Math.max(x, 2), y]);
+      const rules = WaffleRules.effective(d, p), drc = WaffleRules.checkBoard(d, defs, rules, {project:p, limit:5000});
+      for (const v of drc.violations) read((v.poured ? "poured " : "drc ") + v.type, WaffleDRC.message(v, "mil"), WaffleDRC.describe(v, rules, "mil"), WaffleDRCMarkers.statusText(v, "mil"), JSON.stringify(WaffleDRCMarkers.describe(v, "mil")));
       for (const k of drc.notes.keys()) read("drc note", U.told(drc.notes, k, "mil"));
       // The saved report, with a note whose one length is 0.
       read("drc report", ...WaffleDRC.report({...drc, notes:U.record([["The cut is at ", 0, "."]], 0)}, {unit:"mil", rules}).split(/(?=<(?:p|h2|td|li)\b)/));
+      read("waived in the report", ...WaffleDRCWaivers.reportSection(drc.violations.map(violation => ({violation, waiver:{}})), "mil").split("<td>"));
       for (const i of WaffleDFM.run(d, defs, {project:p}).issues) read("dfm " + i.check, i.title, U.told(i, "text", "mil"), U.told(i, "fix", "mil"));
+      // What two revisions of it have newly broken or put right, as the comparison lists it.
+      const other = Waffle.clone(p); for (const i of other.documents.find(x => x.id === d.id).items) if (i.kind === "polygon") i.clearance = 5;
+      for (const [before, after] of [[p, other], [other, p]]) {
+        const model = WaffleDiffModel.create(before, after, {unit:"mil"}); await model.run({});
+        const {added, fixed} = await model.drcDelta({limit:Infinity});
+        for (const v of [...added, ...fixed]) read("compared " + v.type, v.title);
+        for (const c of WaffleDiff.compare(before, after, {drc:true, validate:false}).changes) if (c.category === "drc") read("compared " + c.kind, U.told(c, "text", "mil"));
+      }
       for (const x of WaffleInsights.analyze(p, d, defs, {}).insights) read("insight " + x.check, U.told(x, "message", "mil"), U.sentence(x.fix?.label || "", "mil"));
     }
+    // The source rules of an import whose limits are not taken as they are: in Messages, and in the rules window that a row opens.
+    const h = WaffleNavHost, {p, d} = await __faultyBoard(true), source = (kind, name, priority, rest) => "|RECORD=Rule|RULEKIND=" + kind + "|NAME=" + name + "|ENABLED=TRUE|PRIORITY=" + priority + "|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|" + rest;
+    d.sourceRules = [source("Clearance", "Odd", 1, "GAP=4mil").replace("=All|", "=Unknown(1)|"), source("Clearance", "Wide", 2, "GAP=10mil"),
+      source("RoutingVias", "Vias", 1, "MINWIDTH=50mil|WIDTH=50mil|MAXWIDTH=50mil|MINHOLEWIDTH=28mil|HOLEWIDTH=28mil|MAXHOLEWIDTH=28mil|USEVIATEMPLATES=TRUE|VIATEMPLATEGUID#1={1}|VIATEMPLATENAME#1=70u/200u")];
+    await h.replaceProject(p, {force:true, copy:true}); h.selectDocument(d.id);
+    await WaffleLazy.need(["WaffleImportRules", "WaffleImportReports", "WaffleMessages"]); await WaffleImportRules.offer(h); h.act("messages");
+    const shown = async (kind, selector, text) => {
+      for (let k = 0; k < 100; k++) {
+        for (const card of document.querySelectorAll(".source-rule:not([open]), .import-report-details details:not([open])")) card.open = true;
+        const e = [...document.querySelectorAll(selector)].find(e => e.checkVisibility() && e.textContent.includes(text));
+        // (The unit's own name stands on the choice of a unit, and in the help of a length field.)
+        if (e) { read(kind, ...[...__bareMm()].filter(t => !/^(?:Switch to )?mm$|Suffixes such as/.test(t))); return e; }
+        await new Promise(r => setTimeout(r, 50));
+      }
+      throw Error("not shown: " + text);
+    };
+    (await shown("imported rules in Messages", "[role=row], tr, li", "“Wide” asks for")).dispatchEvent(new MouseEvent("dblclick", {bubbles:true}));
+    await shown("source rules", ".source-rule .rules-note", "It asks for");
+    [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Replace with supported rules").click();
+    await shown("source rules replaced", "dialog[open] *", "“Wide” asks for");
+    document.querySelectorAll("dialog[open]").forEach(d => d.close());
+    // The import's report, as it opens and after the units were changed under it.
+    WaffleImportReports.remember(h.fileSession(), {report:{translator:"altium", kinds:[]}, provenance:{}}, [d.id], ["Board.PcbDoc"]);
+    await WaffleImportReports.openDocument(); const reason = ".import-report-details details details > p";
+    await shown("import report", reason, "It asks for");
+    h.act("toggle-units"); if (![...document.querySelectorAll(reason)].some(e => /It asks for [\d.]+ mm/.test(e.textContent))) throw Error("the open import report keeps the units it had");
+    h.act("toggle-units"); await shown("import report in changed units", reason, "It asks for");
     return {kinds:[...kinds], metric:[...new Set(metric)]};
   });
   await page.close();
   assert.deepEqual(found?.metric || [], [], "findings that give millimetres on a mil board");
   assert.ok(!found || found.kinds.length >= 40, "control: the board breaks many kinds of rule: " + found?.kinds.join(", "));
+  assert.ok(!found || ["clearance", "short", "pourClearance", "boardOutlineClearance"].every(k => found.kinds.includes("poured " + k)), "control: poured copper breaks rules too: " + found?.kinds.join(", "));
+  assert.ok(!found || ["pourClearance", "drc.new", "drc.fixed"].every(k => found.kinds.includes("compared " + k)), "control: two revisions break different rules: " + found?.kinds.join(", "));
   assert.deepEqual(missing, [], "commands that change the design without an edits field in their registry row");
   assert.deepEqual([...new Set(metric)], [], "commands that show millimetres on a mil board");
   assert.ok(process.env.COMMAND_EDITS_ONLY || process.env.COMMAND_EDITS_KIND || ["delete", "align-left", "mirror-x", "unroute-all", "grid-next"].every(a => seen.has(a)), "control: commands that edit are seen to: " + [...seen].join(" "));

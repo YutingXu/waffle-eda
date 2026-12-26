@@ -2021,7 +2021,7 @@ globalThis.WaffleDiff = (() => {
         for (const [k, vs] of ca) for (const v of vs.slice((cb.get(k) || []).length)) {
           const s = shapeFor(IA, v.id, "pcb");
           push({kind: "drc.fixed", category: "drc", severity: "mechanical", target: {type: "violation", id: v.id, beforeId: v.id, otherId: v.otherId ?? null, rule: v.rule, doc: id, docName: B.doc.name},
-            before: {actual: v.actual, required: v.required}, after: null, idSuffix: k, text: "Fixed DRC violation on " + B.doc.name + ": " + (v.title || v.rule),
+            before: {actual: v.actual, required: v.required}, after: null, idSuffix: k, text: ["Fixed DRC violation on " + B.doc.name + ": ", v.said?.title || v.title || v.rule],
             geometry: s ? {doc: id, box: s.box, before: s, after: null} : null, match: null, fields: []});
         }
         yield;

@@ -88,7 +88,7 @@ globalThis.WaffleDRCWaivers = (() => {
     const at = v => v.at ? fmt(unit === "mil" ? v.at[0] / .0254 : v.at[0]) + ", " + fmt(unit === "mil" ? v.at[1] / .0254 : v.at[1]) : "";
     return "<h2>Waived violations <small>(" + waived.length + ")</small></h2><p class=meta>Accepted by a reviewer and saved with the board; not counted above. A waiver holds while the measured value is no worse (or, for an unmeasured one, while its objects are unchanged).</p>" +
       "<table><thead><tr><th>Rule</th><th>Objects</th><th>Note</th><th>Waived</th><th>Location (" + unit + ")</th></tr></thead><tbody>" +
-      waived.map(({violation:v, waiver:w}) => "<tr><td>" + esc(v.ruleName || v.type) + " <small>(waived)</small></td><td>" + esc(v.title) + "</td><td>" + esc(w.note) + "</td><td>" + esc(w.created) +
+      waived.map(({violation:v, waiver:w}) => "<tr><td>" + esc(v.ruleName || v.type) + " <small>(waived)</small></td><td>" + esc(Waffle.units.told(v, "title", unit)) + "</td><td>" + esc(w.note) + "</td><td>" + esc(w.created) +
         "</td><td class=n>" + esc(at(v)) + "</td></tr>").join("") + "</tbody></table>";
   }
 

@@ -5,13 +5,17 @@ if (!globalThis.WaffleRules && typeof require === "function") require("./rules.j
 // The rule engine is rules.js (WaffleRules), which loads first; altium-rules.js reads the records' text and board limits
 // without it. Import (import-rules.js), the Altium exporter and the Rules editor's Altium Source Rules load this file.
 //   fromAltium(line, board?)                  -> {rule} or {rule: null, reason}
-//   sourceReport(lines, board?)               -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
+//   sourceReport(lines, board?, unit?)        -> [{record, name, status: "supported" | "partial" | "source-only", reason, …}]
 //   replaceWithSource(set, lines, board?, adopted?) -> {set, origins, above, report, converted, total, types, defaults, fallback?: the rule for what no converted Clearance rule holds}
-//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults) -> what the user is told
+//   withoutDefaults(selection, defaults) -> doc.ruleCheckSelection with those checks off for what only Waffle's default rules of the kind govern; defaultsNote(defaults, unit?) -> what the user is told
 //   followRenamedLayers(records, lines, board, rules, layerName) -> the board to read records with after a layer got another name
 //   sourceCheckSelection(board), sourceConversions(lines, board), sourceLayerOf(board), sourceOrigin(board, record, rule, above?), sourceOrigins(board, what replaceWithSource gave), adoptSourcePours(doc, project, defs, commit, options)
 globalThis.WaffleAltiumRuleConversion = (() => {
   const {MAX_LENGTH, TO_MM, MIL, ORDER, TOPOLOGY, types: TYPES, clearanceKey: clearKey, layerValueKey, own, make, checkRule, stockRule, leastClearance, looseObjects, looseText, WHILE_DEFAULT} = globalThis.WaffleRules;
+
+  const U = globalThis.Waffle.units;
+  // One text of several, where there are: each may be parts with lengths (Waffle.units).
+  const joined = (list, by = " ") => list.filter(Boolean).flatMap((x, i) => i ? [by, x] : [x]);
 
   // ---------------------------------------------------------------- Altium source records
   function altiumLength(text,signed,upper=MAX_LENGTH){
@@ -265,8 +269,8 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       if(sizes.length&&sizes.every(Boolean)){
         const least=k=>round(Math.min(...sizes.map(s=>s[k]-s.within))),most=k=>round(Math.max(...sizes.map(s=>s[k]+s.within)));
         Object.assign(props,{diameterMin:least("diameter"),diameterPreferred:sizes[0].diameter,diameterMax:most("diameter"),holeMin:least("hole"),holePreferred:sizes[0].hole,holeMax:most("hole")});
-        warnings.push("The source allows the vias of named templates. The limits are the sizes in the names of these templates: "+
-          names.slice(0,4).map((n,i)=>"“"+n+"” is a "+sizes[i].hole+" mm hole in a "+sizes[i].diameter+" mm via, read in "+sizes[i].units).join("; ")+(names.length>4?"; and "+(names.length-4)+" more":"")+".");
+        warnings.push(["The source allows the vias of named templates. The limits are the sizes in the names of these templates: ",
+          joined(names.slice(0,4).map((n,i)=>["“"+n+"” is a ",U.length(sizes[i].hole,6)," hole in a ",U.length(sizes[i].diameter,6)," via, read in "+sizes[i].units]),"; "),(names.length>4?"; and "+(names.length-4)+" more":"")+"."]);
       }else warnings.push("The source allows the vias of named templates, and the names do not give their sizes. The preferred size places vias, and via sizes are not checked.");
     }
     if(type==="silkToSilk"&&props.gap>0)warnings.push("Checks overlay lines between different owners. Text and additional legend geometry are retained in the source rule.");
@@ -388,7 +392,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     }
     const name=String(row.name||t.altium).trim().slice(0,128)||t.altium,r=make(type,name,props);
     try{checkRule(r,new Set(),new Set());}catch(e){return notMapped(e.message);}
-    return {rule:r,reason:null,priority:Number(row.priority)||0,...(roomless&&{roomless}),...(warnings.length?{warning:warnings.join(" ")}:null)};
+    return U.record({rule:r,reason:null,priority:Number(row.priority)||0,...(roomless&&{roomless}),...(warnings.length?{warning:joined(warnings)}:null)},"warning");
   }
   function fromAltium(line,board){
     if(!globalThis.WaffleAltiumRules)return notMapped("Altium rule support is unavailable.");
@@ -420,7 +424,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const [scope,scope2]=[r.first,r.second].map(s=>readableScope(s,layerOf)),pairs=pairNets(r),{allScope}=WaffleRules.kit;
     return pairs||!allScope(scope)||!allScope(scope2)?{scope,scope2,...(pairs&&{pairs})}:null;
   }
-  const mm=gap=>Number(gap.toFixed(4))+" mm";
+  const spacing=gap=>U.length(gap,4);
   // The greatest cut a Clearance rule has where the least gap of it and others holds: [its gap, the least], or null.
   function cut(rule,least){
     const at=(r,k)=>r.objects&&own(r.objects,k)?r.objects[k]:r.gap,cuts=[[rule.gap,least.gap],...Object.keys({...rule.objects,...least.objects}).filter(k=>!k.endsWith("-hole")||own(rule.objects||{},k)).map(k=>[at(rule,k),at(least,k),true])].filter(([a,b])=>b<a-1e-6);
@@ -483,8 +487,8 @@ globalThis.WaffleAltiumRuleConversion = (() => {
             if(less)cuts.push({by:[x],less,some:true});
           }
           if(cuts.length){
-            r.cuts=cuts.map(({by,less:[was,is,kinds],some})=>mm(is)+(some?" where "+namesOf(by)+" can apply, and ":", as "+namesOf(by)+" can apply to the same objects, in place of ")+mm(was)+(some?" elsewhere":"")+(kinds?" (some kinds of object)":""));
-            r.warning=[r.warning,"It asks for "+r.cuts.join("; ")+"."].filter(Boolean).join(" ");
+            r.cuts=joined(cuts.map(({by,less:[was,is,kinds],some})=>[spacing(is),some?" where "+namesOf(by)+" can apply, and ":", as "+namesOf(by)+" can apply to the same objects, in place of ",spacing(was),(some?" elsewhere":"")+(kinds?" (some kinds of object)":"")]),"; ");
+            r.warning=joined([r.said?.warning??r.warning,["It asks for ",r.cuts,"."]]);U.record(r,"warning");
           }
           continue;
         }
@@ -534,13 +538,14 @@ globalThis.WaffleAltiumRuleConversion = (() => {
       })));
     return {...board,stackup:{...board.stackup,layers:board.stackup.layers.map(l=>was.has(l.key)?{...l,name:was.get(l.key)}:l)}};
   }
-  function reportRows(rows){
-    return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,scopeDiagnostics,checks})=>({
+  // Plain rows, as a reply and a saved import keep them: the reasons in mm, or in the unit of a reader.
+  function reportRows(rows,unit){
+    return rows.map(({index,name,kind,first,second,enabled,priority,line,rule,reason,warning,said,scopeDiagnostics,checks})=>({
       record:index+1,name,kind,scope:first,scope2:second,enabled,priority,status:rule?(warning?"partial":"supported"):"source-only",
-      ...(reason||warning?{reason:reason||warning,text:line}:{}),...(scopeDiagnostics.length?{scopeDiagnostics}:{}),...(checks?{checks}:{})
+      ...(reason||warning?{reason:reason||U.told({warning,said},"warning",unit),text:line}:{}),...(scopeDiagnostics.length?{scopeDiagnostics}:{}),...(checks?{checks}:{})
     }));
   }
-  const sourceReport=(sources,board)=>reportRows(sourceConversions(sources,board));
+  const sourceReport=(sources,board,unit)=>reportRows(sourceConversions(sources,board),unit);
   // Altium makes these checks only where the board has a rule for them. Clearance, short circuits and unrouted nets are
   // checked in any case.
   const BY_RULE=["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"];
@@ -561,11 +566,11 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const add=(list=[])=>[...new Set([...list,...off.filter(t=>!list.includes(t)).map(t=>t+WHILE_DEFAULT)])].sort();
     return {batch:add(selection?.batch),online:add(selection?.online)};
   }
-  function defaultsNote(defaults){
+  function defaultsNote(defaults,unit){
     const say=d=>TYPES[d.type].title+" ("+(d.disabled?"disabled in the source":d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
     const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type)&&!d.note);
-    return [off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Rules › Check Selection turns the whole check on.",
-      kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+".",...defaults.map(d=>d.note)].filter(Boolean).join(" ");
+    return U.sentence(joined([off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Rules › Check Selection turns the whole check on.",
+      kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+".",...defaults.map(d=>d.note)]),unit);
   }
   // The kinds of object that Clearance rules leave apart, for objects of no class and no name, as text.
   function ungoverned(rules){
@@ -582,10 +587,10 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   function clearanceLeft(set,rows){
     const ours=rows.filter(r=>r.kind.toLowerCase()==="clearance"&&differentNets(r)),enabled=ours.filter(r=>r.enabled),taken=ours.some(r=>r.rule),all=r=>WaffleRules.kit.allScope(r.scope)&&WaffleRules.kit.allScope(r.scope2);
     const missing=enabled.filter(r=>!r.rule&&!r.inert),general=enabled.find(r=>r.rule&&all(r.rule)),they=missing.length>1;
-    const less=enabled.filter(r=>r.rule&&r.cuts),told=[...less.slice(0,6).map(r=>"“"+r.name+"” asks for "+r.cuts.join("; ")+"."),...(less.length>6?[less.length-6===1?"So does 1 more rule.":"So do "+(less.length-6)+" more rules."]:[])];
-    const say=held=>({note:"Clearance: "+[missing.length&&namesOf(missing)+(they?" were":" was")+" not converted."+(held&&" "+held),...told].filter(Boolean).join(" ")});
+    const less=enabled.filter(r=>r.rule&&r.cuts),told=[...less.slice(0,6).map(r=>["“"+r.name+"” asks for ",r.cuts,"."]),...(less.length>6?[less.length-6===1?"So does 1 more rule.":"So do "+(less.length-6)+" more rules."]:[])];
+    const say=held=>({note:["Clearance: ",joined([missing.length&&joined([namesOf(missing)+(they?" were":" was")+" not converted.",held]),...told])]});
     if(general)return told.length||missing.some(r=>r.priority<=general.priority)?say(told.length?"":"The rules below "+(they?"them":"it")+" hold what "+(they?"they":"it")+" can apply to."):{};
-    if(!missing.length)return taken?{note:[told.length&&say("").note,"No Clearance rule of this board holds all "+ungoverned(ours.filter(r=>r.rule).map(r=>r.rule))+": the spacing of those that none governs is not checked. Add a Clearance rule for all objects to check it."].filter(Boolean).join(" ")}:{};
+    if(!missing.length)return taken?{note:joined([told.length&&say("").note,"No Clearance rule of this board holds all "+ungoverned(ours.filter(r=>r.rule).map(r=>r.rule))+": the spacing of those that none governs is not checked. Add a Clearance rule for all objects to check it."])}:{};
     const inPairs=missing.filter(r=>r.reach?.pairs&&r.stated),stated=missing.filter(r=>!inPairs.includes(r)).map(r=>r.stated).filter(s=>s?.gap>0),kept=set.list.filter(r=>r.type==="clearance");
     if(!taken&&(!stated.length&&!inPairs.length||!kept.every(stockRule)))return {};
     const ruled=stated.length>0;
@@ -594,12 +599,12 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     const {id}=kept[0]||{},rule=make("clearance","Clearance",{gap,...(objects&&{objects}),...(ignoreFootprintPadPairs&&{ignoreFootprintPadPairs}),comment:"Holds what no other Clearance rule governs, at the least gap the source rules that were not converted state."});
     const above=inPairs.filter(r=>cut(rule,leastClearance([rule,r.stated])));
     if(!taken&&!ruled&&!above.length)return {};
-    told.push(...above.map(r=>"Between "+(r.reach.pairs==="same"?"the two nets of a pair":"two pairs")+" “"+r.name+"” asks for "+mm(r.stated.gap)+"."));
-    return {rule:id?{...rule,id}:rule,above:above.map(r=>({...r.stated,...r.reach})),...say("What "+(they?"they govern":"it governs")+" is held to "+mm(gap)+(ruled?", the least gap these rules and those below them state.":", Waffle's clearance."))};
+    told.push(...above.map(r=>["Between "+(r.reach.pairs==="same"?"the two nets of a pair":"two pairs")+" “"+r.name+"” asks for ",spacing(r.stated.gap),"."]));
+    return {rule:id?{...rule,id}:rule,above:above.map(r=>({...r.stated,...r.reach})),...say(["What "+(they?"they govern":"it governs")+" is held to ",spacing(gap),ruled?", the least gap these rules and those below them state.":", Waffle's clearance."])};
   }
   function replaceWithSource(set,sources,board,adopted){
     const rows=sourceConversions(sources,board,adopted),converted=rows.filter(x=>x.rule),types=new Set(converted.map(x=>x.rule.type)),origins=new Map(),above=new Map(),priorities=new Map();
-    /** @type {{type:string,record?:string,disabled?:boolean,note?:string}[]} */
+    /** @type {{type:string,record?:string,disabled?:boolean,note?:any[]}[]} */
     const defaults=converted.length?defaultsLeft(set,rows,types):[],{rule:fallback,above:within,note:clearance}=converted.length?clearanceLeft(set,rows):{};
     if(clearance){const at=defaults.findIndex(d=>d.type==="clearance");if(at>=0)defaults.splice(at,1);defaults.push({type:"clearance",note:clearance});}
     set.list=set.list.filter(r=>!types.has(r.type)&&!(fallback&&r.type==="clearance"));
