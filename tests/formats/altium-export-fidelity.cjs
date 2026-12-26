@@ -1176,6 +1176,42 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(WafflePCB.read("Old.PcbDoc", null, line).library[0].footprint.name, "基板");
 }
 
+// A board file holds a footprint for every part. Exported again, each part keeps its name, which the user's own library
+// has. Copies that differ in what belongs to the part are one footprint of the library; of others the one of most
+// parts has the plain name. A footprint made in Waffle is numbered beside them, alike in all files.
+{
+  // The same land pattern as a file holds it for one part: on either side, with a line drawn from either end.
+  const copyOf = (k, {below = false, reversed = false, w = 1, mask, bodies3d} = {}) => {
+    const s = below ? -1 : 1, line = [[-2, s * 1], [2, s * 1]], side = below ? "Bottom" : "Top", silk = below ? "Bottom silk" : "Silk";
+    return {id: "d" + k, name: "CHIP", prefix: "R", value: "", sourceName: "Old.PcbDoc", footprint: {name: "CHIP", ...(bodies3d && {bodies3d}),
+      pads: [["1", -1, .25], ["2", 1, -.25]].map(([number, x, y]) => ({number, x, y: s * y, w, h: .8, shape: "rect", angle: below ? 180 : 0, layer: side, ...(mask && {maskExpansion: mask})})),
+      shapes: [{kind: "path", layer: silk, width: .1, points: reversed ? line.reverse() : line},
+        {kind: "text", layer: below ? "Mechanical 3" : "Mechanical 2", text: ".Designator", x: k / 10, y: 0, size: 1, width: .1, angle: k * 90}]}};
+  };
+  const body = [{id: "b", type: "extruded", side: "Top", ownerSide: "Top", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 1, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}];
+  const project = A.project("Again"), board = project.documents.find(d => d.kind === "pcb");
+  board.sourceName = "Old.PcbDoc"; board.outline = [[0, 0], [90, 0], [90, 50], [0, 50]];
+  const copies = [{w: 1.4}, {}, {reversed: true}, {below: true}, {mask: .1}, {bodies3d: body}];
+  project.library.push(...copies.map((c, k) => copyOf(k, c)));
+  copies.forEach((c, k) => board.items.push({id: "p" + k, kind: "part", def: "d" + k, ref: "R" + k, value: "v", x: 10 + 8 * k, y: 10, angle: 0, layer: c.below ? "Bottom" : "Top", pinNets: {}}));
+  const patterns = file => [...file.content.matchAll(/\|PATTERN=([^|\r\n]*)/g)].map(m => m[1]);
+  const out = X.exportBoard(project, board), lib = X.exportPcbLib(project, {name: "Again"});
+  assert.deepEqual(patterns(out), copies.map(() => "CHIP"));
+  assert.ok(!out.diagnostics.some(n => /is named/.test(n)));
+  const read = WaffleIO.read(lib.name, lib.bytes).library.map(d => [d.footprint.name, +d.footprint.pads[0].w.toFixed(3)]).sort();
+  assert.deepEqual(read, [["CHIP", 1], ["CHIP_2", 1.4]], "the footprint of most parts is the library's");
+  assert.ok(lib.diagnostics.some(n => /^Parts with the footprint "CHIP" differ\..* and 1 other as "CHIP_2"\.$/.test(n)), lib.diagnostics.join("\n"));
+  assert.deepEqual(copies.map((c, k) => lib.patternMap.get("d" + k)), ["CHIP_2", ...copies.slice(1).map(() => "CHIP")]);
+  // The same land pattern made in Waffle is that footprint; another one of the name is numbered.
+  for (const [w, name] of [[1, "CHIP"], [1.8, "CHIP_3"]]) {
+    const {sourceName, ...made} = copyOf(9, {w});
+    made.footprint.shapes[1].angle = 0;
+    const more = {...project, library: [...project.library, made], documents: project.documents.map(d => d === board ? {...board, items: [...board.items, {...board.items[1], id: "p9", def: "d9", ref: "R9", x: 80}]} : d)};
+    assert.equal(patterns(X.exportBoard(more, more.documents.find(d => d.kind === "pcb"))).at(-1), name);
+    assert.equal(X.exportPcbLib(more, {name: "Again"}).patternMap.get("d9"), name);
+  }
+}
+
 // A footprint via keeps its land on each layer in the library, and a pad its corner on each layer in a text board.
 {
   const lands = {Top: {diameter: .8}, Mid: {diameter: .5}, Bottom: {diameter: .9}}, row = (shape, ratio) => ({w: 2, h: 1.6, shape, ...(ratio && {roundrectRadiusRatio: ratio})});

@@ -223,6 +223,45 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
+  // How many placed parts of a project have each footprint, and the definitions a board file holds, one for each of its
+  // parts: those of them that lie on the bottom are stored as they lie there (below).
+  function footprintUse(project) {
+    const defs = new Map((project?.library || []).filter(Boolean).map(d => [d.id, d])), parts = new Map(), below = new Set();
+    const boards = (project?.documents || []).filter(d => d?.kind === "pcb"), files = new Set(boards.map(d => d.sourceName).filter(Boolean));
+    for (const d of boards) for (const item of d.items || []) {
+      if (item.kind !== "part") continue;
+      const placed = defs.get(item.def), def = placed?.mirrorOf && defs.get(placed.mirrorOf) || placed, fp = def && A().resolveFootprint(def, item);
+      if (!fp) continue;
+      parts.set(fp, (parts.get(fp) || 0) + 1);
+      if (files.has(def.sourceName) && (item.layer === "Bottom") !== (placed !== def)) below.add(def);
+    }
+    return {parts, below, ofBoard: def => files.has(def.sourceName)};
+  }
+  // The copy of a footprint that a board file holds for one part, as a text that is the same for every part of one library
+  // footprint. A part on the bottom is turned back over about its x axis, as Altium turned it. What belongs to the
+  // placed part is left out: its 3D bodies and height, its mask and paste openings, the place of lettering that is
+  // turned to be read, the mechanical layer of its side, and where and in which direction a line or ring starts.
+  const OF_PART = new Set(["tent", "maskExpansion", "pasteExpansion", "style", "mirrored", "justify", "regionShape", "ccw"]);
+  function placedSignature(fp, below) {
+    const own = below ? A().pcbMirror.footprint(fp) : fp, sign = below ? -1 : 1, turn = below ? 180 : 0; // about y, then half a turn
+    // To a micrometre, as turning a part rounds; the steps lie between the points of a grid in mil or mm.
+    const near = v => Math.floor(v * 1000 + .49) / 1000 + 0, at = (x, y) => [near(sign * x), near(sign * y)];
+    const angle = (a, full = 360) => mod(near((a || 0) + turn), full);
+    const text = o => JSON.stringify(stripInstanceNoise(o, OF_PART));
+    const pad = p => text({...p, at: at(p.x || 0, p.y || 0), x: 0, y: 0,
+      angle: p.shape === "round" && p.w === p.h ? 0 : angle(p.angle, p.poly || p.padStack ? 360 : 180)});
+    const shape = ({points, arc, ...s}) => {
+      if (/^mechanical ?\d+$/i.test(s.layer || "")) s.layer = "Mechanical";
+      if (s.kind === "text") Object.assign(s, {x: 0, y: 0, angle: 0});
+      else if (s.x != null) { s.at = at(s.x, s.y); s.x = s.y = 0; }
+      if (arc?.kind === "arc") {
+        const ends = arc.ccw ? [arc.start, arc.end] : [arc.end, arc.start], open = mod(near(ends[1] - ends[0]), 360);
+        s.arc = [...at(...arc.c), near(arc.r), ...(open ? ends.map(a => angle(a)) : [])];
+      } else if (points) s.points = points.map(q => at(...q).join()).sort();
+      return text(s);
+    };
+    return JSON.stringify([(own.pads || []).map(pad).sort(), (own.shapes || []).map(shape).sort()]);
+  }
   // The name every Altium file gives a footprint of `def`, {name, fullName}: the one it has in the PcbLib, by which Altium
   // and KiCad find it, and its own. `patterns` is the map of deduplicateFootprints.
   const namedBy = patterns => (def, fp) => {
@@ -230,20 +269,20 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const name = patterns?.get(fp) || patterns?.get((def?.mirrorOf || def?.id) + "\u0000" + plain.toLowerCase()) || patterns?.get("\u0000" + clean(own).trim()) || plain;
     return name ? {name, fullName: plain ? AR.numberedName(own, name) : name} : null;
   };
-  // namedBy for the board and the sheets of a project, made at its first use. A note names each footprint that changes its name.
+  // namedBy for the board and the sheets of a project, made at its first use. A part that came from a file keeps its name,
+  // which is the one in the user's own library: Altium lets two parts of one name differ. A note names each footprint that changes its name.
   function footprintNames(project, report) {
-    let named;
+    const own = namedBy(null), files = new Set((project.library || []).filter(d => d?.sourceName).map(d => d.id));
+    let made;
     return (def, fp) => {
-      named ||= namedBy(deduplicateFootprints(extractDefs(project, "footprint"), project).defToPattern);
-      const out = named(def, fp), own = clean(fp?.name || def?.name || "").trim();
-      if (out && own && out.name !== own) report?.("Footprint \"" + own + "\" is named \"" + out.name + "\", its name in the Altium library of this project.");
+      const out = (files.has(def?.mirrorOf || def?.id) ? own : made ||= namedBy(deduplicateFootprints(extractDefs(project, "footprint"), project).defToPattern))(def, fp);
+      const before = clean(fp?.name || def?.name || "").trim();
+      if (out && before && out.name !== before) report?.("Footprint \"" + before + "\" is named \"" + out.name + "\", its name in the Altium library of this project.");
       return out;
     };
   }
   function deduplicateFootprints(defs, project, report) {
-    const boardExtras = collectBoardFootprintExtras(project);
-    const byBase = new Map(); // baseLower -> [{pattern, sig}]
-    const usedPatterns = new Set();
+    const boardExtras = collectBoardFootprintExtras(project), use = footprintUse(project);
     const entries = [];
     const defToPattern = new Map(); // by definition id, footprint, id and plain name, and the footprint's own name
     const allFor = def => {
@@ -265,8 +304,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const base = AR.plainName(name) || "Footprint_" + (idx + 1);
       return {def, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
     }));
-    const sharing = new Map();
-    for (const {baseKey} of rows) sharing.set(baseKey, (sharing.get(baseKey) || 0) + 1);
+    const bases = new Map(); // The rows of one name, in lower case.
+    for (const row of rows) { const list = bases.get(row.baseKey); if (list) list.push(row); else bases.set(row.baseKey, [row]); }
     const digests = new Map(), digest = payload => {
       if (!digests.has(payload)) digests.set(payload, uniqueId(payload) + ":" + payload.length);
       return digests.get(payload);
@@ -291,27 +330,42 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         round4(height)
       ]);
     };
-    for (const row of rows) {
-      const {def, fp, primary, name, base, baseKey, extra} = row, mapKey = def.id || def;
-      const sig = sharing.get(baseKey) > 1 ? signature(row) : "";
-      const group = byBase.get(baseKey), hit = group?.find(x => x.sig === sig);
-      const own = clean(name).trim(), known = pattern => {
-        if (primary) defToPattern.set(mapKey, pattern);
-        defToPattern.set(fp, pattern);
-        if (typeof mapKey === "string") defToPattern.set(mapKey + "\u0000" + baseKey, pattern);
-        if (!defToPattern.has("\u0000" + own)) defToPattern.set("\u0000" + own, pattern);
-      };
-      if (hit) { known(hit.pattern); continue; }
-      let pattern = base, n = 1;
-      while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
-      if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
-      if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in at most 255 Windows-1252 characters. Its description starts with its own name.");
-      usedPatterns.add(pattern.toLowerCase());
-      const rec = {def, fp, pattern, fullName: base === AR.plainName(name) ? AR.numberedName(name, pattern) : pattern, sig, extra, primary};
-      entries.push(rec);
-      known(pattern);
-      if (group) group.push(rec); else byBase.set(baseKey, [rec]);
+    const patterns = new Set(bases.keys());
+    for (const [baseKey, same] of bases) {
+      const placed = same.some(row => use.ofBoard(row.def)), variants = new Map();
+      for (const row of same) {
+        const below = row.primary && use.below.has(row.def), sig = same.length < 2 ? "" : placed ? placedSignature(row.fp, below) : signature(row);
+        let variant = variants.get(sig);
+        if (!variant) variants.set(sig, variant = {rows: [], parts: 0, shown: row, below});
+        else if (variant.below && !below) Object.assign(variant, {shown: row, below});
+        variant.rows.push(row); variant.parts += use.parts.get(row.fp) || 0;
+      }
+      // Of the footprints a board file has under one name, the one of most parts is the library's.
+      const list = placed ? [...variants.values()].sort((a, b) => b.parts - a.parts) : [...variants.values()], numbered = [];
+      let n = 1;
+      for (const variant of list) {
+        const {def, fp, primary, name, base, extra} = variant.shown;
+        let pattern = base;
+        if (variant !== list[0]) {
+          do pattern = base + "_" + (++n); while (patterns.has(pattern.toLowerCase()));
+          patterns.add(pattern.toLowerCase());
+          numbered.push(pattern);
+          if (!placed) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+        }
+        if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in at most 255 Windows-1252 characters. Its description starts with its own name.");
+        variant.entry = {def, fp, pattern, fullName: base === AR.plainName(name) ? AR.numberedName(name, pattern) : pattern, extra, primary};
+        for (const row of variant.rows) {
+          const mapKey = row.def.id || row.def, own = "\u0000" + clean(row.name).trim();
+          row.variant = variant;
+          if (row.primary) defToPattern.set(mapKey, pattern);
+          defToPattern.set(row.fp, pattern);
+          if (typeof mapKey === "string") defToPattern.set(mapKey + "\u0000" + baseKey, pattern);
+          if (!defToPattern.has(own)) defToPattern.set(own, pattern);
+        }
+      }
+      if (placed && numbered.length) report?.("Parts with the footprint \"" + list[0].shown.base + "\" differ. The library has the one that most of them use under this name, and " + numbered.length + " other" + (numbered.length > 1 ? "s" : "") + " as \"" + numbered[0] + (numbered.length > 1 ? "\" to \"" + numbered.at(-1) : "") + "\".");
     }
+    for (const {variant} of rows) if (variant.entry) { entries.push(variant.entry); variant.entry = null; }
     return {entries, defToPattern};
   }
 
