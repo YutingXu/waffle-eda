@@ -310,15 +310,23 @@ if (!isMainThread) {
       assert.equal(api.mode,"worker");assert.deepEqual(stats.opened,[bundle?"embedded":"static"]);
       await assert.rejects(api.read("bad.PcbDoc",new Uint8Array([0])),/header/);
       assert.equal(stats.fallback,0,"parse errors do not retry on the UI thread");
-      const [, imported] = await api.readSet(kiCadFiles);
-      const [board] = imported.documents, defs = new Map(imported.library.map(def => [def.id, def]));
+      const progress = [], [, imported] = await api.readSet(kiCadFiles, {onProgress: p => progress.push(p.done)});
+      assert.deepEqual(progress, [0, 1, 2], "progress after each file");
+      await assert.rejects(api.readSet([{name:"bad.kicad_pcb",bytes:Buffer.from("(kicad_pcb")}]), /bad\.kicad_pcb.*truncated/);
+      require(appFile("import-link.js"));
+      // The project the read joins signs the source's fill, over its own rules.
+      const joined = ({documents, library}) => {
+        const project = Object.assign(Waffle.project("Joined"), {documents, library});
+        WaffleImportLink.reconcile(project, documents);
+        return WafflePCBPours.matchesSignature(documents[0], new Map(library.map(def => [def.id, def])), project);
+      };
+      const [board] = imported.documents;
       assert.equal(board.pcbDrawing.pours.length, 1);
-      assert.equal(board.sourcePourSignature, WafflePCBPours.signature(board, defs), "the worker preserves KiCad's fill after installing project rules");
+      assert.ok(joined(imported), "the worker preserves KiCad's fill after installing project rules");
       const [, withRules] = await api.readSet([{...kiCadFiles[0],bytes:Buffer.from(JSON.stringify(projectWithMinimum))},kiCadFiles[1],viaRules]);
-      const [constrained] = withRules.documents, ruleDefs = new Map(withRules.library.map(def => [def.id, def]));
+      const [constrained] = withRules.documents;
       assert.deepEqual(constrained.rules.list.filter(rule => rule.diameterMin != null).map(rule => rule.diameterMin), [.7,.15]);
-      assert.equal(constrained.sourcePourSignature, WafflePCBPours.signature(constrained, ruleDefs),
-        "the worker preserves KiCad's fill after linking board and custom via limits");
+      assert.ok(joined(withRules), "the worker preserves KiCad's fill after linking board and custom via limits");
       // The KiCad importer samples Béziers through sch-curves.js, which each worker must carry.
       const [curved] = await api.readSet([{name:"curve.kicad_sch",bytes:Buffer.from(`(kicad_sch (version 20231120) (generator eeschema) (uuid "11111111-1111-1111-1111-111111111111") (paper "A4")
   (bezier (pts (xy 30 30) (xy 31 28) (xy 33 28) (xy 34 30)) (stroke (width 0.2) (type default)) (fill (type none)) (uuid "33333333-3333-3333-3333-333333333333")))`)}]);

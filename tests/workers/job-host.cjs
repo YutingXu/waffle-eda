@@ -49,7 +49,7 @@ kind("silent", "silent", "packages/thermal/thermal-worker.js"); kind("throws", "
 const settled = handle => Promise.race([handle.done.then(({value, revision}) => ({value, revision}), error => ({error: error.message, cancelled: !!error.cancelled})), new Promise(give => wait(give, 10000, "never ended").unref())]);
 const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing left open"); assert.equal(page.alive(), 0, label + ": no worker left"); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   {
     const said = [], a = H.run("good", [1, 2, -1], {revision: 5});
     a.subscribe(p => said.push([p.done, p.total, p.detail?.phase || ""].join()));
@@ -180,4 +180,4 @@ const quiet = label => { assert.deepEqual(T.openSpans(), [], label + ": nothing 
   await Promise.all(page.started.map(w => w.ended));
   page.restore(); globalThis.setTimeout = wait;
   console.log("job host: one worker per job or session, cancel, replacement, loss and start faults OK on " + page.started.length + " threads");
-})().catch(error => { console.error(error); process.exit(1); });
+}, {exit: true});

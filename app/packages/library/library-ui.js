@@ -950,7 +950,7 @@ globalThis.WaffleLibraryDockUI = (() => {
     function run(fn, message, touched, ctx = getCtx()) {
       try {
         if (ctx.edit(fn, undefined, touched) === false) return;
-        if (message) ctx.info?.(message);
+        if (message) ctx.info?.(typeof message === "function" ? message() : message);
         render();
       } catch (e) { ctx.info?.(e.message); }
     }
@@ -988,9 +988,9 @@ globalThis.WaffleLibraryDockUI = (() => {
       }
       const p = project(), linked = p.library.find(d => api.linksEntry(lib, d.libraryRef, def.id));
       if (linked) return linked;
-      let exact;
-      run(() => { exact = api.addFromLibrary(lib, def, p); }, def.name + " added to the project from " + lib.name, LIBRARY(() => [exact]));
-      return exact;
+      let added;
+      run(() => { added = api.addComponent(lib, def, p); }, () => [def.name + " added to the project from " + lib.name, added.said].filter(Boolean).join(". "), LIBRARY(() => [added.def]));
+      return added?.def;
     }
     function placeFromSource(lib, def, kind) {
       if (!ROWS().lifecycleInfo(def).placeable) { getCtx().info?.(ROWS().obsoleteMsg(def)); return; }

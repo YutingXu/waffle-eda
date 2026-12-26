@@ -78,7 +78,7 @@ async function check([kind, input, requests]) {
   }
 }
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   for (const run of RUNS) await check(run);
   assert.ok(page.started.every(w => !w.source.includes("importScripts(")), "each worker came from the solvers' own text");
   refuse = true; // a page that blocks the solver's own text: the packaged files answer the same
@@ -130,4 +130,4 @@ async function check([kind, input, requests]) {
   await Promise.all(page.started.map(w => w.ended));
   page.restore();
   console.log("analysis jobs: the page solves nothing and equals MCP; edits, cancels and lost workers OK on " + page.started.length + " threads");
-})().catch(error => { console.error(error); process.exit(1); });
+}, {exit: true});

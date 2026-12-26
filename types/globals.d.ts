@@ -177,6 +177,8 @@ interface WaffleModelAPI {
     fieldOf(params: Record<string, string>): Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", string>;
     FIELD_KEYS: Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", RegExp>;
     fallbackParameters(params: Record<string, string>, fallback?: Record<string, string>): Record<string, string>;
+    isDnp(item: object, def?: object): boolean;
+    notInBOM(item: object, def?: object, params?: Record<string, string>): boolean;
   };
   projectNumber(value: number): number;
   id(): string;
@@ -334,6 +336,8 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  /** A new schematic sheet that joins its nets as the sheet beside it does (its parent, else the project's first). */
+  projectSheet(project: Project, name: string, beside?: DocumentBase): DocumentBase & {kind: "schematic"};
   findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
   boardSelection(project: Project, set: {board?: string; panel?: string},
     panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
@@ -971,6 +975,7 @@ declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
+declare var WaffleKiCadFootprint: WaffleGen<"WaffleKiCadFootprint">; // app/packages/import-export-kicad/kicad-footprint.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
 declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js
 declare var WaffleKiCadLibraryUI: WaffleGen<"WaffleKiCadLibraryUI">; // app/packages/import-export-kicad/kicad-library-ui.js

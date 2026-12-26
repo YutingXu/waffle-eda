@@ -22,6 +22,8 @@ globalThis.WaffleKiCadLibraryUI = (() => {
     }
     if (await (host.exportFile || WaffleIO.exportFile)(outName, outData)) {
       host.info?.("Exported " + outName);
+      const notes = result.details?.diagnostics || [];
+      if (notes.length) (await globalThis.WaffleLazy.need("WaffleEditorFiles")).report(notes, "Export notes");
     }
     return result;
   }

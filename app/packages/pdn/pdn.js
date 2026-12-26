@@ -947,7 +947,8 @@ globalThis.WafflePDN = (() => {
   }
   // The rail that an upstream link to a net means: its first enabled setup, else its first.
   const feeder = (nets, net) => nets.find(n => n.net === net && n.enabled) || nets.find(n => n.net === net);
-  // Auto-detect upstream regulator links between rails in setup.nets.
+  // Auto-detect upstream regulator links between rails in setup.nets (assumed: not the user's choice). A part that is
+  // the source of a setup of the other net too, such as a connector with both supplies, does not make one from the other.
   function detectTree(doc, defs, setup, opts = {}) {
     const S = normalize(setup);
     const variantState = resolveVariants(doc, opts), fitOpts = {...opts, defs, variantState};
@@ -959,11 +960,11 @@ globalThis.WafflePDN = (() => {
       if (!part?.pinNets) return n;
       const fit = partVariantState(part, defs?.get?.(part.def), fitOpts);
       if (!fit.fitted) return n;
-      const parentNet = Object.values(part.pinNets).find(pn => pn && pn !== n.net && pn !== n.returnNet && feeder(S.nets, pn)?.voltage > n.voltage);
+      const parentNet = Object.values(part.pinNets).find(pn => pn && pn !== n.net && pn !== n.returnNet && feeder(S.nets, pn)?.voltage > n.voltage && !S.nets.some(x => x.net === pn && x.source?.ref === srcRef));
       if (!parentNet) return n;
       const label = [fit.value, part.def, fit.def?.name, fit.def?.description].filter(Boolean).join(" ");
       const isLdo = /ldo|ams1117|lm1117|mic5|ap2112|tps7/i.test(label);
-      return {...n, upstream: {net: parentNet, ref: srcRef, topology: isLdo ? "ldo" : "buck", efficiency: isLdo ? 1 : .88, iq: 0}};
+      return {...n, upstream: {net: parentNet, ref: srcRef, topology: isLdo ? "ldo" : "buck", efficiency: isLdo ? 1 : .88, iq: 0, assumed: true}};
     });
   }
 
@@ -1060,7 +1061,7 @@ globalThis.WafflePDN = (() => {
     if (hatched) notes.push("Hatched polygons are treated as solid copper.");
     const termOf = new Map();   // "ref\u0001pin\u0001net" & "ref\u0001pin" -> [pad indices]
     const addPad = (p, parent, ref, pin, id, padNet) => {
-      const L0 = padLayer(parent, p), plated = p.drill > 0 && p.plated !== false && !(p.drill >= Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0) - 1e-9);
+      const L0 = padLayer(parent, p), plated = p.drill > 0 && p.plated !== false && !WaffleResolvedLand.geometry(p)?.holeOnly;
       let ls;
       if (L0 === "Multi") ls = p.kind === "via" ? spanFor(padNet, p.fromLayer, p.toLayer) : spanFor(padNet, null, null);
       else { const li = layerOf(padNet, L0); if (li < 0) return; ls = [li]; }
@@ -1654,6 +1655,7 @@ globalThis.WafflePDN = (() => {
   const solvePlanned = (j, tempField) => CS.step("pdn.solve", {...j, ...(tempField ? {tempField} : {}), meta: {...j.meta, notes: [...j.meta.notes]}});
   // Progress of a run by itself: its solves, counted. A larger run passes its own tell(label).
   const counted = total => { let done = 0; return label => ({progress: {label, done: done++, total}}); };
+  const cutNote = (rails, net) => rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + net + " to its supply and is not counted.";
   const returnNote = (net, message) => "Return net " + net + " not analysed: " + message;
 
   // One rail: its supply net, its return net and the AC impedance.
@@ -1698,10 +1700,11 @@ globalThis.WafflePDN = (() => {
     return {loads, texts};
   }
   // What to say of nets with more than one setup: [{rails, text}].
-  function repeatedNets(enabled, parentOf) {
+  function linkNotes(enabled, parentOf) {
     const out = [];
     for (const n of enabled) {
       const same = enabled.filter(x => x.net === n.net), up = parentOf.get(n.id);
+      if (up && n.upstream.assumed) out.push({rails: [n], text: "No upstream net is chosen for " + n.net + ". Its source " + n.upstream.ref + " also has a pin on " + up.net + ", so " + n.upstream.ref + " is assumed to make " + n.net + " from " + up.net + ", and its input current is counted in " + up.net + "."});
       if (same.length > 1 && same[0] === n) out.push({rails: same, text: n.net + " has more than one setup: their currents are added in the copper they share, and each drop in " + n.net + " counts the loads of its own setup."});
       if (up && enabled.some(x => x.net === up.net && x !== up)) out.push({rails: [n, up], text: n.net + " is fed by " + up.net + ", which has more than one setup: its input current is counted in the first, with source " + up.source.ref + "."});
     }
@@ -1780,7 +1783,7 @@ globalThis.WafflePDN = (() => {
       }
       supplyJobs.set(n.id, {setup: n, job: sj, loads, disc, ac: opts.includeAC ? planAC(doc, defs, n, rawSetup, {...runOpts, stopNets, loads}) : null});
     }
-    remarks.push(...repeatedNets(enabled, parentOf));
+    remarks.push(...linkNotes(enabled, parentOf));
     for (const {rails, text} of remarks) for (const n of rails) supplyJobs.get(n.id).job.meta.notes.push(text);
     const byRet = new Map();
     for (const n of railsOrder) {
@@ -1888,7 +1891,7 @@ globalThis.WafflePDN = (() => {
       net.open--;
       if (!res && !net.lost) { net.lost = true; if (job.meta.which === "return") left.push({net: job.meta.net, reason}); }
       if (net.lost) { net.sum = null; return null; }
-      if (job.meta.which === "return" && res.unreached.length) notes?.push(rails.map(n => n.net).join(", ") + ": part of the return current has no copper path on " + job.meta.net + " to its supply and is not counted.");
+      if (job.meta.which === "return" && res.unreached.length) notes?.push(cutNote(rails, job.meta.net));
       if (single) return res;
       net.sum = addSolve(net.sum, res, sign);
       return net.open ? null : finishSum(net.sum);
@@ -2074,6 +2077,6 @@ globalThis.WafflePDN = (() => {
   const {ramp, rgb, gradient} = paletteRamp(RAMP);
 
   return Object.freeze({VERSION, DEFAULTS, NET_DEFAULTS, AC_DEFAULTS, RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, ipc2221, normalize, normalizeNet, uniqueIds, read, write, nets, partsOn, guess, voltageOf, isGround, isSupply,
-    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
+    fmtFreq, discoverSeries, detectTree, sampleVectors, copperStack, padRing, padLayer, world, flat, readPourRings, netCurrent, trackSharedViolation, job: (...a) => decorate(job(...a)), jobSharedReturn: (...a) => decorate(jobSharedReturn(...a)), solve, analyze, prepareSystem, returnNote, cutNote, currentsOf, solveCurrents, analyzeSystem, analyzeAC, report, violations, headless, paletteRamp, ramp, rgb, gradient, core,
     worker, coreFactory: WafflePDNCore});
 })();
