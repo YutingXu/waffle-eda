@@ -640,6 +640,35 @@ let saved;
   assert.deepEqual(waiting(), ["place", "hole-add", "keepout-add", "hole-add"], "another hole leaves the first waiting");
   send({parts: [{ident: null, ref: "R1", x: 10, y: 10, angle: 0, side: "Top"}], holes: [], keepouts: []});
   assert.deepEqual(waiting(), ["hole-add", "keepout-add", "hole-add"], "the part is back in place");
+  // One moved or resized still overlaps the hole it was, which no second hole could.
+  const hole = (x, y, d = 2) => ({parts: [], keepouts: [], holes: [{ident: null, x, y, d, plated: false}]});
+  send(hole(30.5, 5)); send(hole(30.5, 9, 3));
+  assert.deepEqual(MC.pending(d).filter(x => x.kind === "hole-add").map(x => [x.after.x, x.after.y, x.after.d]), [[30.5, 5, 2], [30.5, 9, 3]]);
+  // An outline put back takes its proposal along, with or without an identifier.
+  const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
+  assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
+}
+// ---- thousands of new objects without identifiers, read again ------------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], near = Waffle.nearSegment, N = 1500, at = i => [1 + (i % 50) * .9, 1 + Math.floor(i / 50) * .9];
+  const des = () => ({source: "idx", kind: "changes", full: false, parts: [], holes: Array.from({length: N}, (_, i) => ({ident: null, x: at(i)[0], y: at(i)[1], d: .3, plated: false})),
+    keepouts: Array.from({length: N}, (_, i) => ({ident: null, kind: "component", points: [[0, 0], [.4, 0], [.4, .4], [0, .4]].map(([x, y]) => [x + at(i)[0], y + at(i)[1]]), z0: 0, z1: null}))});
+  MC.receive(p, d, des());
+  let calls = 0;
+  globalThis.Waffle = {...Waffle, nearSegment: (...a) => { calls++; return near(...a); }};
+  MC.receive(p, d, des());
+  globalThis.Waffle = {...Waffle, nearSegment: near};
+  assert.equal(MC.pending(d).length, 2 * N);
+  assert.ok(calls < 60 * N, "distance checks: " + calls);
+}
+// ---- objects in one place: the identifier decides, then the best fit, whatever the order of the file ----
+{
+  const p = mcadBoard(), d = p.documents[0], pad = (id, x, o) => ({id, kind: "pad", number: "", x, y: 32, w: 2, h: 2, drill: .9, shape: "round", layer: "Multi", net: "", ...o});
+  d.items.push(pad("bare", 46, {plated: false}), pad("twin1", 30, {plated: false}), pad("twin2", 30), {id: "v1", kind: "via", x: 30, y: 32, diameter: 1.5, drill: .9, net: "GND"});
+  const des = I.read(I.baseline(p, d, {date: DATE, record: false, pinHoles: true, vias: true}).text), offers = o => MC.compare(p, d, {...des, ...o}).filter(x => x.kind !== "info").map(x => x.kind + ":" + x.key);
+  assert.ok(des.holes.some(h => h.ident.number === "pJ1/1" && h.x === 46), "a pin lies on the free pad");
+  for (const holes of [des.holes, des.holes.map(h => ({...h, ident: null}))]) for (const order of [holes, [...holes].reverse()]) assert.deepEqual(offers({holes: order}), []);
+  assert.deepEqual(offers({kind: "changes", full: false, holes: des.holes.filter(h => h.ident.number === "pJ1/1")}), [], "a file about the pin alone");
 }
 // ---- a baseline recorded before it said which holes it has ------------------------------------------
 {
@@ -652,6 +681,12 @@ let saved;
   old({});
   assert.deepEqual(now(), [0, 0, 0]);
   // A non-plated footprint hole was always sent. Plated since then, it does not mean that pin holes were.
+  // What an old baseline shows is read from the board as it is: an edit and its undo leave no trace.
+  old({vias: true});
+  const via = d.items.pop();
+  assert.deepEqual(now(), [0, 0, 1]);
+  d.items.push(via);
+  assert.deepEqual(now(), [0, 0, 0]);
   const pads = p.library.find(x => x.id === "conn").footprint.pads, bare = {number: "M", x: 3, y: 0, w: 1, h: 1, drill: 1, shape: "round", plated: false};
   pads.push(bare); old({}); delete bare.plated;
   assert.deepEqual(now(), [0, 0, 1]);

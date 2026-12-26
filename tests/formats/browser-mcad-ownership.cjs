@@ -44,6 +44,16 @@ async function ownership(browser) {
       active = left;
       click("Accept"); finish();
       check(board(left).items.find(i => i.id === "br").x === 11 && revision === 1, "fresh row was not applied");
+      // The board is measured once for each revision, however often the panel is painted.
+      const mcad = WaffleMCAD, painted = async () => { events.document(); await new Promise(resolve => setTimeout(resolve, 100)); return reads; };
+      let reads = 0;
+      globalThis.WaffleMCAD = {...mcad, status: (...a) => { reads++; return mcad.status(...a); }};
+      const first = await painted(), again = await painted();
+      revision++;
+      const edited = await painted();
+      revision--;
+      globalThis.WaffleMCAD = mcad;
+      check(first === 1 && again === 1 && edited === 2, "status was measured " + [first, again, edited] + " times");
       index = 0; events.document();
       await new Promise(resolve => setTimeout(resolve, 100));
       check(index === 0, "delayed paint switched back to a layout");

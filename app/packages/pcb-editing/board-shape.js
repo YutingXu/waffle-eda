@@ -101,6 +101,7 @@ globalThis.WaffleBoardShapeAuthoring = (() => {
     if (closed && out.length > 1 && dist(out[0], out.at(-1)) <= 1e-9) out.pop();
     return out;
   }
+  // chordTolerance: a run of lines becomes an arc only when all of it stays within that of the arc, points and chords alike.
   function polySegments(points, closed, opt = {}) {
     let q = dedupe(points, closed);
     if (q.length < 2) return [];
@@ -123,6 +124,10 @@ globalThis.WaffleBoardShapeAuthoring = (() => {
       if (j - i >= 3) {
         const full = closed && i === 0 && j === L;
         const k = full ? circle3(q[0], q[Math.floor(L / 3)], q[Math.floor(2 * L / 3)]) : runCircle(q, i, j);
+        if (k && opt.chordTolerance != null && !chordsWithin(q, i, j, k, opt.chordTolerance)) {
+          for (; i < j; i++) out.push(line(q[i], q[i + 1]));
+          continue;
+        }
         if (k) {
           const s = angleOf(k.c, q[i]);
           if (full) { const h = s + (k.ccw ? 180 : -180); out.push(arc(k.c, k.r, s, h, k.ccw), arc(k.c, k.r, h, s, k.ccw)); }
@@ -161,6 +166,15 @@ globalThis.WaffleBoardShapeAuthoring = (() => {
       if (!strict) break;
     }
     return j;
+  }
+  // Whether the arc and the lines i..j it replaces lie within tol of each other once the arc is flattened again (to TOL).
+  function chordsWithin(q, i, j, k, tol) {
+    const off = p => Math.abs(dist(p, k.c) - k.r), limit = tol - 2e-4; // both sides are rounded to 0.1 um
+    for (let n = i; n < j; n++) {
+      const a = off(q[n]), b = off(q[n + 1]), half = dist(q[n], q[n + 1]) / 2;
+      if (Math.max(a, b) + Math.max(TOL, k.r - Math.sqrt(Math.max(0, k.r * k.r - half * half))) > limit) return false;
+    }
+    return true;
   }
   function runCircle(q, i, j) {
     return j - i >= 5 ? circle3(q[i + 1], q[(i + j) >> 1], q[j - 1]) : circle3(q[i], q[(i + j) >> 1], q[j]);

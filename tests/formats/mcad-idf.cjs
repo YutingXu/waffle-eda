@@ -285,4 +285,30 @@ const DATE = "2026-11-19T12:00:00Z";
   const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}).emn.text;
   for (const v of ["V3.0", "3,0"]) assert.equal(MC.compare(p, d, F.read(w.replace("BOARD_FILE 3.0", "BOARD_FILE " + v))).length, 0);
 }
+// An accepted outline is the file's shape: lines too coarse for an arc stay lines, and the same file has nothing more to propose.
+{
+  const BS = WaffleBoardShape, turn = (n, r, c, from = 0, to = 360) => Array.from({length: n + (to - from < 360)}, (_, i) => (from + (to - from) * i / n) * Math.PI / 180).map(t => [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)].map(MC.r4));
+  const lines = P => BS.polySegments(P, true), arcs = c => c.filter(g => g.kind === "arc").length;
+  const coarse = lines([[55, 5, -90], [55, 35, 0], [5, 35, 90], [5, 5, 180]].flatMap(([x, y, a]) => turn(5, 5, [x, y], a, a + 90)));
+  const wave = lines([[0, 40], ...turn(60, 1, [0, 0]).map((_, i) => [i, MC.r4(3 * Math.sin(i / 5))]), [60, 40]]), hole = lines(turn(18, 6, [30, 20]));
+  for (const [name, contour, cutouts] of [["18-gon", lines(turn(18, 20, [30, 25])), []], ["corners", coarse, [hole]], ["wave", wave, []], ["cutout", mcadBoard().documents[0].boardShape.contour, [hole]]]) {
+    const q = mcadBoard(), e = q.documents[0];
+    BS.apply(e, {contour, cutouts}, "test");
+    for (const des of [F.read(F.write(q, e, {date: DATE}).emn.text), WaffleIDX.read(WaffleIDX.baseline(q, e, {date: DATE, record: false}).text)]) {
+      const p = mcadBoard(), d = p.documents[0], offered = () => MC.compare(p, d, des).filter(x => x.kind === "outline");
+      MC.apply(p, d, offered()[0]);
+      assert.equal(offered().length, 0, name + " " + des.source);
+      assert.equal(arcs(d.boardShape.contour), arcs(contour), name);
+      assert.deepEqual(d.boardShape.cutouts.map(c => [c.length, arcs(c)]), cutouts.map(c => [c.length, 0]), name);
+    }
+  }
+  // A STEP model's curves arrive as the chords of its mesh, up to 0.02 mm off: they are arcs again.
+  const mesh = g => { const P = BS.arcPoints(g, .02); return P.slice(1).map((b, i) => BS.line(P[i].map(MC.r4), b.map(MC.r4))); };
+  const outline = [BS.line([0, 0], [57, 0]), ...mesh(BS.arc([57, 5], 5, 90, 0, false)), BS.line([62, 5], [62, 40]), BS.line([62, 40], [0, 40]), BS.line([0, 40], [0, 0])].map(g => g.a);
+  for (const source of ["step", "enclosure"]) {
+    const p = mcadBoard(), d = p.documents[0], offered = () => MC.receive(p, d, {source, full: true, board: {ident: null, outline, cutouts: null}}).proposals.filter(x => x.kind === "outline");
+    MC.accept(p, d, offered()[0].id);
+    assert.deepEqual([arcs(d.boardShape.contour), offered().length], [1, 0], source);
+  }
+}
 console.log("SHIM-OK");
