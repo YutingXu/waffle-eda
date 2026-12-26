@@ -136,6 +136,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   { // The frozen copy: the edit that the page makes of it leaves the project that freezing on the page leaves.
     const S = WaffleRevisionStore, date = "2026-12-25", opts = {date, time: Date.UTC(2026, 11, 25), checks: [{id: "drc", status: "pass", summary: "OK"}], outputs: "Outputs/", release: "r1", notes: "First"};
+    p.datasheets = [{id: A.id(), sha256: "ab".repeat(32), byteLength: 2048, title: "Sensor", version: "2", sourceURL: "https://example.com/sensor.pdf", pageCount: 12}];
     const one = JSON.parse(JSON.stringify({...p, revision: {id: A.id(), letter: "A", status: "draft", date}}));
     const files = q => { const {manifestPath, files, payloads} = WaffleFormat2Model.revisionFiles({...q, revision: undefined}); return {manifestPath, files, payloads}; };
     const s = session(p), freeze = async (q, more) => (await s.run("release.freeze", {options: {...opts, ...more}, revision: q.revision, chunks: q.revisionStore && Object.keys(q.revisionStore)}).done).value;
@@ -148,6 +149,12 @@ require("../support/async-suite.cjs")(async () => {
     const given = files(one), second = await freeze(theirs, {files: given}); S.freeze(mine, {...opts, files: given}); S.applyFreeze(theirs, second);
     assert.deepEqual(theirs, mine); assert.ok(second.packed.chunks.size < plan.packed.chunks.size, "the chunks it has are not sent again");
     await assert.rejects(freeze({revision: {...next, letter: "bad letter!"}}), /./); s.close();
+    // With a parked draft and files of the project's own (3D models) and its datasheets, as freezing here leaves them.
+    S.newFrom(mine, "B", {letter: "C", date, files: files(mine)}); S.newFrom(mine, "A", {letter: "D", date, files: files(mine)});
+    Object.assign(theirs, structuredClone(mine)); assert.ok(mine.revisions.some(r => r.letter === "C" && r.status === "draft"));
+    const more = session(theirs), given2 = files(mine), third = (await more.run("release.freeze", {options: {...opts, files: given2}, revision: theirs.revision, chunks: Object.keys(theirs.revisionStore)}).done).value; more.close();
+    assert.ok(third.packed.assets.length > 1);
+    S.freeze(mine, {...opts, files: given2}); S.applyFreeze(theirs, third); assert.deepEqual(theirs, mine); assert.equal(theirs.revisions.find(r => r.letter === "C").status, "draft");
   }
 
   { // A file of the worker may read something else of the browser one day: it is sent (import-worker-client.js userSettings;
