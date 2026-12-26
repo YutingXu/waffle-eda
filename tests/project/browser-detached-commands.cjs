@@ -11,7 +11,7 @@
 //      open editor, and Close document gives the tab back.
 // Run: node tests/project/browser-detached-commands.cjs (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
-const {twoWindows} = require("../support/browser-two-windows.cjs");
+const {twoWindows} = require("../support/browser-two-windows.cjs"), S = require("../support/docs-family-ui.cjs");
 
 // what: names the wait when it fails, with what the window said.
 const later = (page, test, arg, what = String(test)) => page.waitForFunction(test, arg, {timeout: 15000})
@@ -50,14 +50,16 @@ async function documents(t) {
   });
 }
 
-// 1: each command, as its menu row starts it. The main window's own start of it is recorded, not run.
+// 1: each command, as its menu row starts it, and as Quick Search and a key do where it runs itself. The main window's
+// own start of it is recorded, not run.
 async function handedOver(t, w) {
   const commands = await w.page.evaluate(() => {
     const ids = new Set([...document.querySelectorAll(".menu-items [data-action]")].map(b => b.dataset.action));
     for (const c of WaffleKeymap.commands()) ids.add(c.action || c.id);
-    return [...ids].filter(a => WaffleKeymap.wholeProject(a, "main")).map(action => ({action, here: WaffleKeymap.wholeProject(action, "here")}));
+    return [...ids].filter(a => WaffleKeymap.wholeProject(a, "main")).flatMap(action =>
+      [false, true].filter(own => !own || WaffleKeymap.command(action)?.run).map(own => ({action, own, here: WaffleKeymap.wholeProject(action, "here")})));
   });
-  assert.ok(commands.length > 50, "the declared commands are in the app's own lists: " + commands.length);
+  assert.ok(commands.length > 60 && commands.filter(c => c.own).length > 8, "the declared commands are in the app's own lists: " + commands.length);
   await t.main.evaluate(() => {
     const h = WaffleNavHost, act = h.act;
     window.__asked = [];
@@ -67,11 +69,11 @@ async function handedOver(t, w) {
   const start = await t.main.evaluate(() => WaffleNavHost.currentId());
   assert.notEqual(start, w.tab, "the main window shows another document");
   const third = new Set(commands.filter((_, n) => n % 3 === 0).map(c => c.action));
-  for (const {action, here} of commands) {
+  for (const {action, own, here} of commands) {
     await t.main.evaluate(async id => { await WaffleNavHost.selectDocument(id); window.__asked.length = 0; }, start);
     t.log.length = 0;
     // Two edits first, the second of which waits for the first: the command waits for both. (Every third command.)
-    const [selection, refused] = await w.page.evaluate(({action, edited}) => {
+    const [selection, refused] = await w.page.evaluate(({action, own, edited}) => {
       const h = WaffleNavHost, chosen = h.doc().items.find(i => i.kind === "part");
       for (const text of edited ? ["first", action] : []) {
         const label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -50.8, text};
@@ -79,9 +81,9 @@ async function handedOver(t, w) {
       }
       h.select([chosen.id], chosen.id);
       const refused = h.refusal(action);
-      h.act(action);
+      if (own) WaffleKeymap.command(action).run(); else h.act(action);
       return [[chosen.id], refused];
-    }, {action, edited: here && third.has(action)});
+    }, {action, own, edited: here && third.has(action)});
     if (refused) continue;
     await later(t.main, () => window.__asked.length > 0, null, action + " reaches the main window");
     const [asked] = await t.main.evaluate(() => window.__asked);
@@ -92,6 +94,10 @@ async function handedOver(t, w) {
     if (here && third.has(action)) assert.ok(asked.label, action + " runs after the edits made before it");
   }
   await t.main.evaluate(id => { window.__runAgain(); return WaffleNavHost.selectDocument(id); }, start);
+  // The main window's action switch has the catalogue's commands too.
+  await t.said(t.main);
+  await w.page.evaluate(() => WaffleKeymap.command("butter.slides.export-pdf").run());
+  await later(t.main, () => window.__said.includes("Choose at least one slide to export."));
   await agree(t, w, "after the commands");
 }
 
@@ -132,7 +138,7 @@ async function closedThere(t, w, own) {
 // 3: the project's records of the work on a document are the window's to change, on a sheet and on a board. The project's
 // other fields and documents are not, and the refusal takes the change back.
 const RECORDS = {review: {version: 1, threads: []}, signals: {version: 1}, insights: {seen: "x"}, simulation: {version: 1}, numericExpressions: {version: 1, entries: []},
-  ruleSets: {version: 1, sets: []}, componentFamilies: [], blobs: {}};
+  ruleSets: {version: 1, sets: []}, componentFamilies: [], blobs: {}, savedViews: [], slides: [], savedQueries: [], links: {}, linkAnchors: {}, datasheets: [], datasheetAnnotations: []};
 async function records(t, w, others) {
   await w.page.evaluate(() => WaffleLazy.need(["WaffleProjectRules", "WaffleRuleSets", "WaffleSignals"]));
   for (const [field, value] of Object.entries(RECORDS)) {
@@ -278,6 +284,7 @@ module.exports = async function detachedCommands(browser) {
   const t = await twoWindows(browser, {example: "mcp/examples/sensor-interface"});
   try {
     const ids = await documents(t), sheet = await t.detach(ids.second), board = await t.detach(ids.other);
+    for (const page of [t.main, sheet.page, board.page]) await S.enable(page, await page.evaluate(() => Object.keys(WaffleButterCatalog)));
     await handedOver(t, sheet);
     await handedOver(t, board);
     await blocked(t, sheet);

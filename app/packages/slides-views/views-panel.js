@@ -297,6 +297,7 @@ globalThis.WaffleViewsPanel = (() => {
     } catch (error) { deck?.end("error"); showNotice(views, {tone: "danger", text: error.message}); }
   }
   async function exportViews() {
+    if (host.handOver("butter.savedViews.export-pdf")) return;
     await paintViews();
     const ids = views.selected.size > 1 ? views.rows.filter(v => views.selected.has(v.id)).map(v => v.id) : views.rows.map(v => v.id);
     if (!ids.length) return;
@@ -531,6 +532,7 @@ globalThis.WaffleViewsPanel = (() => {
     return "";
   }
   async function presentSlides(fromId) {
+    if (host.handOver("butter.slides.present")) return;
     const index = Math.max(0, fromId ? slides.rows.findIndex(s => s.id === fromId) : 0);
     let deck, startedAt = Date.now(), at = index;
     const render = r => {
@@ -582,6 +584,7 @@ globalThis.WaffleViewsPanel = (() => {
     ]));
   }
   async function exportSlides() {
+    if (host.handOver("butter.slides.export-pdf")) return;
     const total = slides.total;
     if (!total) return;
     slides.notice = null; ui.slides.notice();

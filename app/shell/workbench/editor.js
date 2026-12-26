@@ -4115,7 +4115,7 @@
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,handOver,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
     // Whether a key sequence has begun and waits for its next key.
     sequencePending:shortcuts.pending,
     // Whether the key for Pan is held, or a presentation runs: a press then pans, so a tool leaves it alone. A surface

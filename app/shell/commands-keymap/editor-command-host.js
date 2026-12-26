@@ -140,6 +140,11 @@
   const surfaceRuns = {
     "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(() => L.need("WaffleMacrosUI")).then(ui => ui.stopRecording())
   };
+  // A command, and its action by the same name: a detached window hands an action over (editor.js handOver).
+  function register(spec) {
+    G.WaffleNavCommon?.ready?.(host => host.registerAction?.(spec.id, spec.run));
+    return G.WaffleKeymap.registerCommand({...spec, action:spec.id});
+  }
   function sync(feature) {
     intelSurfaces(feature);
     if (feature === "slides" || feature === "savedViews") syncViewsPanel();
@@ -154,8 +159,7 @@
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
       const id = key(feature) + "." + spec.id, acts = actsAlone(feature, spec);
-      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
-        palette:acts, run() {
+      handles.push(register({id, title:spec.title, category:descriptor.title, palette:acts, run() {
         if (!enabled(feature)) return;
         const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
         if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
@@ -189,8 +193,7 @@
         const current = G.WaffleProjectSession.capture(G.WaffleNavHost, {document:true});
         L.need(action.module).then(m => current() && handle(m, current)).catch(error => G.WaffleNavHost?.info(error.message));
       };
-      G.WaffleNavCommon?.ready?.(host => host.registerAction?.(id, run));
-      handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
+      handles.push(register({id, title:action.title, category:title, run}));
     }
   }
 

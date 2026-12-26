@@ -47,7 +47,8 @@ globalThis.WaffleProjectWindowClient = (() => {
   // What a detached window may edit: its own document, the library, and the project's records of the work on them. A
   // sheet symbol may bring its new sheet.
   const NOT_OWN = "This changes more than the document in this window. Do it in the main window.";
-  const OWN_RECORDS = new Set(["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies"]);
+  const OWN_RECORDS = new Set(["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies",
+    "savedViews", "slides", "savedQueries", "links", "linkAnchors", "datasheets", "datasheetAnnotations"]);
   function ownChanges(ops, document) {
     const own = op => op.target === "item" && op.document === document;
     const sheets = new Set(ops.filter(own).map(op => op.op === "add" ? op.value?.sheet : op.path?.[0] === "sheet" && op.after));
