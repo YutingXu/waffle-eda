@@ -62,7 +62,7 @@ exports.activate = function (api, context) {
     if (r?.unknown) { st.notice = {level: "error", text: r.error}; await render(); return {key, applied: null, unknown: true}; }
     if (r?.declined || r?.applied === 0) { st.notice = {level: "info", text: "The IBIS file was not added."}; await render(); return {key, applied: 0}; }
     parsed.set(key, ibis);
-    st.notice = {level: "info", text: "Added " + value.name + ": " + summary.components.map(c => c.name).join(", ") + " (" + summary.models.length + " models" + (ibis.warnings.length ? ", " + ibis.warnings.length + " notes" : "") + ")."};
+    st.notice = {level: "info", text: "Added " + value.name + ": " + summary.components.map(c => c.name).join(", ") + " (" + summary.models.length + (summary.models.length === 1 ? " model" : " models") + (ibis.warnings.length ? ", " + ibis.warnings.length + (ibis.warnings.length === 1 ? " note" : " notes") : "") + ")."};
     await render();
     return {key, applied: r?.applied ?? 1, summary, warnings: ibis.warnings};
   }
@@ -434,7 +434,7 @@ exports.activate = function (api, context) {
       const corner0 = r.stats.corners[r.corners[0]] || {};
       view.push({type: "heading", text: "Waveforms · " + r.net + (st.preLayout ? " (pre-layout)" : "")});
       view.push({type: "text", muted: true, text: (st.preLayout ? "Pre-layout Manhattan estimate · " : "") + "Driver " + r.driver.ref + "." + r.driver.pin + " (" + (r.driver.source === "ibis" ? r.driver.model + " · " + r.driver.file : "generic " + r.driver.model) + ") · " +
-        r.receivers.length + " receiver" + (r.receivers.length === 1 ? "" : "s") + " · edge " + fmt(r.tr, "s") + " · step " + fmt(r.dt, "s") + " · " + corner0.nodes + " nodes · " + (r.stats.totalMs ?? r.stats.ms) + " ms (" + r.stats.fieldSolves + " cross-sections, " + r.stats.freshSolves + " solved now)"});
+        r.receivers.length + " receiver" + (r.receivers.length === 1 ? "" : "s") + " · edge " + fmt(r.tr, "s") + " · step " + fmt(r.dt, "s") + " · " + corner0.nodes + (corner0.nodes === 1 ? " node" : " nodes") + " · " + (r.stats.totalMs ?? r.stats.ms) + " ms (" + r.stats.fieldSolves + (r.stats.fieldSolves === 1 ? " cross-section" : " cross-sections") + ", " + r.stats.freshSolves + " solved now)"});
       view.push(plotData(false));
       view.push({type: "buttons", items: [
         {label: "Zoom in", command: "si.view", args: ["in"]}, {label: "Zoom out", command: "si.view", args: ["out"]}, {label: "◀", command: "si.view", args: ["left"]}, {label: "▶", command: "si.view", args: ["right"]},
