@@ -284,7 +284,7 @@ globalThis.WaffleODBData = (() => {
       if (f.t==="flash" && f.use==="pad" && !f.thermalVia) {
         const type=layer.key==="Top"?"T":layer.key==="Bottom"?"D":"I";
         const location=JSON.stringify([key,layer.number,net.number]);
-        if (!surfacePads.has(location)) surfacePads.set(location,{at,net,type,layer,key});
+        if (!surfacePads.has(location)) surfacePads.set(location,{at,place:f.at,net,type,layer,key});
       }
       if (f.use==="via"||f.thermalVia) {appendRefs(viaSubnet(net,at),"C",layer,first,end);return;}
       if (toe) {appendRefs(toe,"C",layer,first,end);return;}
@@ -308,12 +308,15 @@ globalThis.WaffleODBData = (() => {
       // Buried holes remain linked to their copper in eda/data.
       if (!top && !bottom) return;
       const type=top&&bottom?"B":top?"T":"D";
-      holePoints.push({at,net,type,layer,via:isVia,drill:hit.d});
+      holePoints.push({at,place:hit.at,net,type,layer,via:isVia,drill:hit.d});
     }
-    function cadPoint({at,net,type,layer,via,drill}) {
+    // Open where a mask film has a flash at the point, or a part of the board without a mask has it open; everywhere on a
+    // side without such a film.
+    const bare={T:F.exposedAt(model,"Top"),D:F.exposedAt(model,"Bottom")};
+    const reached=(side,at,place)=>!maskFilms[side].length||maskFilms[side].some(points=>points.has(at))||bare[side](place);
+    function cadPoint({at,place,net,type,layer,via,drill}) {
       const radius=drill>0?xy.dimension(drill/2):"0.002";
-      const top=type!=="D"&&(maskFilms.T.length ? maskFilms.T.some(points=>points.has(at)) : true);
-      const bottom=type!=="T"&&(maskFilms.D.length ? maskFilms.D.some(points=>points.has(at)) : true);
+      const top=type!=="D"&&reached("T",at,place), bottom=type!=="T"&&reached("D",at,place);
       const exposure=type==="I"?"e":type==="B"&&top!==bottom?(top?"s":"p"):top||bottom?"e":"c";
       const uid=(type==="B"||type==="I")&&featureIds.get(layer);
       return [net.number,radius,at,type,via?"m":"e",exposure,
