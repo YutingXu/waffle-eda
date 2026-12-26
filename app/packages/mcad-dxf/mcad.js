@@ -490,10 +490,12 @@ globalThis.WaffleMCAD = (() => {
     // The box is widened by more than the rounding of h ± r and of the distance (8 units in the last
     // place of |h| + r, Goldberg 1991), so the distance check alone decides, as the linear scan did.
     const slack = (v, r) => 4 * Number.EPSILON * (Math.abs(v) + r);
-    const posTol = Math.max(tol, 0.02), around = h => {
+    const posTol = Math.max(tol, 0.02), around = (h, ok = () => true) => {
       const mx = slack(h.x, posTol), my = slack(h.y, posTol);
-      return holeGrid().query([h.x - posTol - mx, h.y - posTol - my, h.x + posTol + mx, h.y + posTol + my])
-        .map(x => ({x, off: seen.has(x.key) ? Infinity : Math.hypot(x.x - h.x, x.y - h.y)})).filter(n => n.off <= posTol);
+      return holeGrid().query([h.x - posTol - mx, h.y - posTol - my, h.x + posTol + mx, h.y + posTol + my], null, x => {
+        const off = seen.has(x.key) ? Infinity : Math.hypot(x.x - h.x, x.y - h.y);
+        return off <= posTol && ok(x, off);
+      });
     };
     // Pin and via holes take part too, so a file that carries them never proposes them as new holes. A board can have tens
     // of thousands and most files none: only those the file names, or that lie where one of its holes is left over, are added.
@@ -516,20 +518,28 @@ globalThis.WaffleMCAD = (() => {
       return (d ? !!h.slot === !!x.slot ? 0 : 8 : 16) + (!ignorePlating && !h._fromCutout && !!x.plated !== !!h.plated ? 4 : 0) + (inner(x) ? 2 : 0) +
         (off > same || slots && !sameSlot(h.slot, x.slot, Math.max(tol, EPS)) ? 1 : 0);
     }
-    // Pairs the holes left with those of the board that misfit by less than the limit.
+    // Pairs the holes left with those of the board that misfit by less than the limit. Equal holes share one search.
     function place(holes, limit) {
-      const fits = h => around(h).map(({x, off}) => ({x, by: misfit(h, x, off)})).filter(n => n.by < limit);
-      const single = [], contested = [], claims = new Map(), levels = new Set();
+      const alike = new Map(), fits = [];
       for (const h of holes) if (!keys.has(h)) {
-        const list = fits(h);
-        for (const n of list) { claims.set(n.x, (claims.get(n.x) || 0) + 1); levels.add(n.by); }
-        if (list.length === 1) single.push([h, list[0].x]); else if (list.length) contested.push(h);
+        const name = JSON.stringify([h.x, h.y, h.d, !!h.plated, h.slot, !!h._fromCutout]);
+        if (!alike.has(name)) alike.set(name, []);
+        alike.get(name).push(h);
       }
-      for (const [h, x] of single) if (claims.get(x) === 1) take(h, x.key); else contested.push(h);
-      const named = contested.map(h => [JSON.stringify([h.x, h.y, h.d, !!h.plated, h.slot, h.ident]), h]).sort((a, b) => a[0] < b[0] ? -1 : +(a[0] > b[0]));
-      if (named.length) for (const by of [...levels].sort((a, b) => a - b)) for (const [, h] of named) {
-        const n = !keys.has(h) && fits(h).find(n => n.by === by);
-        if (n) take(h, n.x.key);
+      for (const [name, group] of alike) {
+        const [h] = group, levels = new Set(), found = new Map();
+        const hits = around(h, (x, off) => {
+          const by = misfit(h, x, off);
+          if (by < limit && levels.add(by) && found.size <= 64) found.set(x, by);
+          return by < limit;
+        });
+        if (group.length > 1) group.sort((a, b) => byText(JSON.stringify(a.ident), JSON.stringify(b.ident)));
+        // Thousands in reach are looked up again instead of kept.
+        for (const by of levels) fits.push({by, name, group, few: found.size <= 64 && hits.filter(x => found.get(x) === by)});
+      }
+      for (const {by, group, few} of fits.sort((a, b) => a.by - b.by || byText(a.name, b.name))) if (group.length) {
+        const [h] = group;
+        for (const x of few || around(h, (x, off) => misfit(h, x, off) === by)) if (group.length && !seen.has(x.key)) take(group.shift(), x.key);
       }
     }
     // IDF 3.0 carries a slotted hole as a board cutout, and a STEP section reads a hole wider than 6.5 mm as one:
@@ -570,7 +580,7 @@ globalThis.WaffleMCAD = (() => {
       if (moved.length) design = {...design, holes, board: {...design.board, cutouts: [...design.board.cutouts, ...moved]}};
     }
     place(design.holes || [], Infinity);
-    return {design, keyOf: h => keys.get(h), near: h => around(h).map(n => n.x), holeGrid, covered};
+    return {design, keyOf: h => keys.get(h), near: around, holeGrid, covered};
   }
   // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes}
   // Each design object carries ident {scope, number} (or null) and, for parts, ref.
@@ -712,25 +722,51 @@ globalThis.WaffleMCAD = (() => {
     }
     return {design: {...design, board}, covered};
   }
+  const byText = (a, b) => a < b ? -1 : +(a > b);
   const fmt = v => String(Math.round(v * 1000) / 1000);
   // The identifiers of every object a design speaks of.
   const objectsOf = design => [design.board, ...["parts", "holes", "keepouts", "flex"].flatMap(k => design[k] || [])].map(o => o?.ident).concat(design.removed || []).filter(Boolean);
 
   // ---------------------------------------------------------------- inbox
-  // The new objects of a file that state one an earlier file proposed. Without an identifier a new object is known by its
-  // kind and place: a keep-out by its shape, a hole by the material it takes, since two holes never overlap. So one moved
-  // or resized is still itself; one moved clear of its old place can't be told from another.
-  function restated(list) {
-    const ends = h => h.slot || [[h.x, h.y]], reach = h => h.d / 2 + 0.01;
-    const box = a => { const P = a.points || ends(a), m = a.points ? 0.01 : reach(a); return P.reduce((b, [x, y]) => [Math.min(b[0], x - m), Math.min(b[1], y - m), Math.max(b[2], x + m), Math.max(b[3], y + m)], [Infinity, Infinity, -Infinity, -Infinity]); };
-    const span = (p, h) => { const s = ends(h); return A().nearSegment(p, s[0], s.at(-1)); };
-    const overlap = (a, b) => Math.min(Math.hypot(a.x - b.x, a.y - b.y), ...ends(a).map(p => span(p, b)), ...ends(b).map(p => span(p, a))) <= (a.d + b.d) / 2;
-    const alike = (a, b) => a.kind === b.kind && box(a).every((v, i) => Math.abs(v - box(b)[i]) <= 0.01) && samePoly(a.points, b.points);
-    const grids = new Map();
-    return p => {
-      if (!grids.has(p.kind)) grids.set(p.kind, G.WaffleSpatial.create(list.filter(q => q.kind === p.kind && !q.key && q.after), q => box(q.after), 1));
-      return grids.get(p.kind).query(box(p.after)).some(({ident, after}) => !(p.ident?.number && ident?.number) && (after.points ? alike(after, p.after) : overlap(after, p.after)));
+  // Which proposals of earlier files, each without an object of the board, the new ones of a file replace. Without an
+  // identifier a new object is known by its kind and place: a keep-out by its shape, a hole by the material it takes.
+  // Holes are paired one to one with those of each earlier file, the closest first: one repeated as it was is that hole
+  // and no other, one moved or resized is the hole it overlaps most nearly. What is left was not spoken of.
+  function restated(list, earlier) {
+    const out = new Set(), named = p => !!p.ident?.number, of = (from, kind) => from.filter(p => p.kind === kind && !p.key && p.after);
+    const boxOf = (points, m) => points.reduce((b, [x, y]) => [Math.min(b[0], x - m), Math.min(b[1], y - m), Math.max(b[2], x + m), Math.max(b[3], y + m)], [Infinity, Infinity, -Infinity, -Infinity]);
+    const outline = p => boxOf(p.after.points, 0.01), areas = G.WaffleSpatial.create(of(list, "keepout-add"), outline, 1);
+    for (const p of of(earlier, "keepout-add")) if (areas.query(outline(p)).some(q => !(named(p) && named(q)) && q.after.kind === p.after.kind &&
+      outline(p).every((v, i) => Math.abs(v - outline(q)[i]) <= 0.01) && samePoly(q.after.points, p.after.points))) out.add(p);
+    const ends = h => h.slot ? [h.slot[0], h.slot.at(-1)] : [[h.x, h.y], [h.x, h.y]], reach = ({after}) => boxOf(ends(after), after.d / 2);
+    const span = (p, h) => h.slot ? A().nearSegment(p, ...ends(h)) : Math.hypot(p[0] - h.x, p[1] - h.y);
+    // Holes that only touch are two.
+    const overlap = (a, b) => Math.min(span([a.x, a.y], b), ...a.slot ? ends(a).map(p => span(p, b)) : [], ...b.slot ? ends(b).map(p => span(p, a)) : []) < (a.d + b.d) / 2 - 0.01;
+    const apart = (a, b) => {
+      const [p, q] = ends(a), [r, s] = ends(b), d = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
+      return Math.min(Math.max(d(p, r), d(q, s)), Math.max(d(p, s), d(q, r))) + Math.abs(a.d - b.d) / 2 + (!!a.plated === !!b.plated ? 0 : 0.01);
     };
+    // Equal new holes are one entry.
+    const equal = new Map(), nameOf = ({after: h}) => JSON.stringify([h.x, h.y, h.d, !!h.plated, h.slot]);
+    for (const p of of(list, "hole-add")) { const name = nameOf(p) + named(p), e = equal.get(name); if (e) e.count++; else equal.set(name, {name, after: p.after, named: named(p), count: 1, used: new Map(), repeated: 0}); }
+    const pair = (p, e, same) => {
+      const n = Math.max(e.used.get(p.batch) || 0, same ? 0 : e.repeated);
+      if (out.has(p) || n >= e.count) return;
+      out.add(p); e.used.set(p.batch, n + 1);
+      if (same) e.repeated = Math.max(e.repeated, n + 1);
+    };
+    const waiting = equal.size ? of(earlier, "hole-add").map(p => ({p, name: nameOf(p)})) : [];
+    for (const {p, name} of waiting) for (const other of [true, false]) { const e = !(other && named(p)) && equal.get(name + other); if (e) pair(p, e, true); }
+    const left = waiting.filter(({p}) => !out.has(p)).sort((a, b) => byText(a.name, b.name)), holes = G.WaffleSpatial.create([...equal.values()], reach, 1), pairs = [];
+    // Holes overlap few others. Of thousands in one heap not all are compared: one left over only waits on.
+    let work = 0;
+    for (const {p, name} of left) if (work < 500000) {
+      const near = holes.query(reach(p));
+      work += near.length;
+      for (const e of near) if (!(e.named && named(p)) && overlap(e.after, p.after)) pairs.push({by: apart(e.after, p.after), name, p, e});
+    }
+    for (const {by, p, e} of pairs.sort((a, b) => a.by - b.by || byText(a.name, b.name) || byText(a.e.name, b.e.name))) pair(p, e, by <= 0.02);
+    return out;
   }
   // Store a received design's proposals (call inside edit()). meta: {file, at, source}.
   function receive(project, doc, design, meta = {}) {
@@ -742,9 +778,10 @@ globalThis.WaffleMCAD = (() => {
     // states the whole board, else only those of the objects it speaks of (a response speaks of none).
     const id = i => identKey(i.scope || "", i.number), spoken = new Set(objectsOf(design).map(id));
     for (const p of list) if (p.key) seen.add(p.key);
-    const again = restated(list);
-    const superseded = p => design.source === "idx" && !design.full ? (p.key ? seen.has(p.key) : p.after && again(p)) || p.ident?.number && spoken.has(id(p.ident)) : true;
-    for (const p of m.inbox) if (p.status === "pending" && p.source === (design.source || meta.source) && superseded(p)) p.status = "superseded";
+    const mine = m.inbox.filter(p => p.source === (design.source || meta.source)), told = p => p.ident?.number && spoken.has(id(p.ident));
+    const known = new Set(mine.filter(told).map(p => id(p.ident)));
+    const again = design.source === "idx" && !design.full ? restated(list.filter(p => !(told(p) && known.has(id(p.ident)))), mine.filter(p => !told(p))) : null;
+    for (const p of mine) if (p.status === "pending" && (!again || told(p) || (p.key ? seen.has(p.key) : again.has(p)))) p.status = "superseded";
     m.inbox = m.inbox.filter(p => p.status !== "superseded");
     const proposals = list.map(p => ({id: "p" + (++n), batch, source: design.source || meta.source || "idx", ...p, status: p.kind === "info" ? "info" : "pending"}));
     m.inbox.push(...proposals);
