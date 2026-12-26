@@ -1899,13 +1899,15 @@
   globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspectInBackground();for(const p of panes)p.version++;draw();});
   // Theme and appearance changes repaint every pane, not just the active one.
   globalThis.addEventListener?.("atrium-theme",()=>{for(const p of panes)p.version++;draw();});
-  let shortcutTitlesPending=false;
+  let shortcutTitlesPending=false,shownKeys=globalThis.WaffleKeymap?.revision;
   globalThis.WaffleKeymap?.onChange?.(()=>{
     if(shortcutTitlesPending)return;
     shortcutTitlesPending=true;
     queueMicrotask(()=>{
       shortcutTitlesPending=false;
-      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();inspectInBackground();
+      syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
+      // A lazy module's command changes no key that Properties names, so what is shown can stand.
+      const keys=WaffleKeymap.revision;inspectInBackground(keys===shownKeys);shownKeys=keys;
     });
   });
   const isCopperLayer=k=>WaffleLayers.index(k)>=0;
