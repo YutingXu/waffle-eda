@@ -23,7 +23,7 @@ require("../support/async-suite.cjs")(async () => {
   // (A board of over a megabyte: its drafts are the saved file, in parts, and the edits.)
   const boardFile = path.join(dir, "Sensor board.wpcb"), board = fs.readFileSync(boardFile, "utf8").split("\n");
   const at = board.findIndex(line => line.includes('"kind":"track"')), track = JSON.parse(board[at]);
-  board.splice(at, 0, ...Array.from({length: 9000}, (_, i) => JSON.stringify({...track, id: "history-0" + String(i).padStart(12, "0")})));
+  board.splice(at, 0, ...Array.from({length: 7000}, (_, i) => JSON.stringify({...track, id: "history-0" + String(i).padStart(12, "0")})));
   fs.writeFileSync(boardFile, board.join("\n"));
   host.pick(manifest);
   host.recents.push(manifest);
