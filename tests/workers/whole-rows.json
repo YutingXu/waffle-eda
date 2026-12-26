@@ -10,8 +10,8 @@
    "why": "Segments of a contour and the region they bound, not rows."
   },
   "kernel/geometry/land-contours.js": {
-   "count": 2,
-   "why": "A pad's outline as computed, not its row."
+   "count": 3,
+   "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."
   },
   "kernel/geometry/mask-openings.js": {
    "count": 1,
@@ -198,8 +198,8 @@
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
-   "count": 4,
-   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText), which takes plain(item)."
+   "count": 5,
+   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText, twice), which takes plain(item)."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 4,
@@ -250,8 +250,8 @@
    "why": "A via's display copy and stack mode edits, and stackup rows. The workers ask for neither."
   },
   "packages/pdn/pdn.js": {
-   "count": 2,
-   "why": "Parameter tables and current vectors, not rows."
+   "count": 4,
+   "why": "Parameter tables and current vectors, and solver jobs compared by value; not rows."
   },
   "packages/query/design-query-context.js": {
    "count": 2,

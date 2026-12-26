@@ -361,7 +361,10 @@
     }
     if (rows.length || runs.length) post({type:"regions", id, rows, runs});
   }
-  function ensureServices(variant, length) {
+  // Text on copper is lettered as the editor letters it: a refill clears that ink, and a check asks whether the copper
+  // was poured round it.
+  const letterText = ({negation}) => G.WafflePolygonPour?.letterText(negation);
+  function ensureServices({variant, length}) {
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
     if (length && !G.WaffleLength) importScripts("../pcb-routing/length-tuning.js");
@@ -412,31 +415,33 @@
     else delete d.sourcePourSignature;
   }
   async function speculateRefill(message) {
-    const {id, overlay, removed = [], known, failed, variant, length} = message;
+    const {id, overlay, removed = [], known, failed} = message;
     specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
       return;
     }
-    ensureServices(variant, length);
-    const doc = project.documents[board], P = G.WafflePolygonPour;
-    const savedItems = doc.items, byId = index(savedItems), rows = [];
-    doc.items = savedItems.slice();
+    letterText(message);ensureServices(message);
+    // The drop is another board: its own document in its own project. The journal has no versions for it, so no reader takes
+    // what it keeps of the board at rest for this one, and what is made here is kept for no other. Its list is frozen: no
+    // row changes, so a reader may keep what it made of the list (WaffleNoteFields).
+    const rest = project.documents[board], P = G.WafflePolygonPour;
+    const byId = index(rest.items), rows = [], items = rest.items.slice();
+    for (const entry of overlay || []) {
+      if (!entry || !entry.item) continue;
+      const pos = byId.get(entry.id);
+      if (pos == null) continue;
+      const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
+      items[pos] = row;
+      rows.push(row);
+    }
+    if (!rows.length) {
+      G.postMessage({type:"result", id, speculative:true, skipped:true});
+      return;
+    }
+    const doc = {...rest, items:Object.freeze(removed.length ? items.filter(i => !removed.includes(i.id)) : items)};
+    const scratchProject = {...project, documents:project.documents.map(d => d === rest ? doc : d)};
     try {
-      for (const entry of overlay || []) {
-        if (!entry || !entry.item) continue;
-        const pos = byId.get(entry.id);
-        if (pos == null) continue;
-        const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
-        doc.items[pos] = row;
-        rows.push(row);
-      }
-      if (!rows.length) {
-        G.postMessage({type:"result", id, speculative:true, skipped:true});
-        return;
-      }
-      if (removed.length) doc.items = doc.items.filter(i => !removed.includes(i.id));
-      const scratchProject = {...project, documents:project.documents.slice()};
       G.WaffleSignals?.attach?.(scratchProject);
       const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
       const scratchArea = {sessions:new Map(), basis:new Map()};
@@ -453,13 +458,12 @@
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
-      doc.items = savedItems;
       G.WaffleSignals?.attach?.(project);
     }
   }
   async function refill(message) {
-    const {id, known, failed, incremental, variant, length} = message;
-    ensureServices(variant, length);
+    const {id, known, failed, incremental} = message;
+    letterText(message);ensureServices(message);
     versions = null;
     if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
@@ -630,6 +634,7 @@
           if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
+          letterText(m);
           versions = m.version ?? null;
           // Without an edit summary journal on this thread, give a delta its own item array.
           if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();

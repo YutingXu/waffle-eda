@@ -132,7 +132,7 @@ globalThis.WafflePackedStore = (() => {
   function create(project, doc) {
     const s = {project, doc, v: null, resolve: null, defs: new Map(), rows: 0, count: 0, slots: new Map(), ids: [], free: [],
       cols: {}, fcols: {}, used: {}, garbage: {}, tables: {}, revision: 0, next: 0, floor: 0, log: new Uint32Array(2048), logged: 0,
-      counts: {rebuilds: 0, derived: 0, moved: 0}, shown: G.WaffleNoteFields?.shownIndex() ?? null};
+      counts: {rebuilds: 0, derived: 0, moved: 0}, shown: G.WaffleNoteFields.shownIndex()};
     for (const name of INTERNED) s.tables[name] = {list: [name === "aperture" ? new Float64Array(0) : ""], index: new Map([["", 0]]), at: [0]};
     s.lists = Object.fromEntries(INTERNED.map(name => [name, s.tables[name].list]));
     for (const P of POOLS) {
@@ -466,7 +466,7 @@ globalThis.WafflePackedStore = (() => {
     // The objects whose text shows a field of an edited object (both its sides), or every such object after
     // a library change or another document's edit: the same index and rule as resolved geometry's.
     let every = !!defs?.size || v.others !== was.others;
-    if (s.shown?.size && (change || every)) {
+    if (s.shown.size && (change || every)) {
       const sides = [], queued = new Set(ops.map(([item, slot]) => item ? item.id : s.ids[slot]));
       // Each edited object as it was and is (WaffleEditSummary reads the facts of an object as it was).
       const edited = every ? null : G.WaffleEditSummary.of(s.doc, was.seq, {store: U, defs: s.defs});
@@ -500,11 +500,11 @@ globalThis.WafflePackedStore = (() => {
     s.next = clock + 1;
     const logged = s.logged;
     try {
-      if (p.rebuild) { s.counts.rebuilds++; s.shown?.clear(); if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
+      if (p.rebuild) { s.counts.rebuilds++; s.shown.clear(); if (s.doc.items.length > s.cols.kind.length) resize(s, s.doc.items.length); }
       if (restart) for (const t of Object.values(T)) { t.list.length = t.at.length = 1; t.index = new Map([["", 0]]); }
       p.ops.forEach(([item, slot], k) => {
-        if (item) { s.counts.derived++; write(s, item, rows[k]); s.shown?.file(item, s.defs, s.doc); }
-        else { s.shown?.drop(s.ids[slot]); remove(s, slot); }
+        if (item) { s.counts.derived++; write(s, item, rows[k]); s.shown.file(item, s.defs, s.doc); }
+        else { s.shown.drop(s.ids[slot]); remove(s, slot); }
       });
     } catch (error) {
       stores.delete(doc);

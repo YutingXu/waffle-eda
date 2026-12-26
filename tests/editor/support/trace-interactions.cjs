@@ -132,7 +132,7 @@ async function canvasInputs(page, cdp, measure, kind) {
       const [sx, sy] = h.view().worldToScreen(point);
       const x = Math.round(r.left + sx), y = Math.round(r.top + sy);
       if (sx < 50 || sy < 50 || sx > r.width - 50 || sy > r.height - 50 || document.elementFromPoint(x,y) !== canvas) continue;
-      const hit = drawing ? WaffleDrawingUI.inputAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
+      const hit = drawing ? h.toolAt(h.view().screenToWorld([x-r.left,y-r.top]), h.view().scale()) : h.hit(canvas, x, y);
       if (hit?.item?.id === item.id) return {x, y, id:item.id};
     }
     throw Error("No visible " + kind + " object to select");

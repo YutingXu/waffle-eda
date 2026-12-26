@@ -2,8 +2,8 @@
 // Whole-row expressions in the files the workers' board mirrors run. A row of a packed board
 // (app/kernel/model/packed-board.js) has its fields on its prototype, so {...row}, Object.keys, values,
 // entries, hasOwn, getOwnPropertyNames or assign, Reflect.ownKeys, JSON.stringify, structuredClone,
-// for (key in row) and "key" in row all answer as if it were empty, and an object made on it by Object.create
-// throws at the first field read. Running a mirror with its rows guarded
+// for (key in row) and "key" in row all answer as if it were empty, and an object made on it (Object.create(row),
+// {__proto__: row}) throws at the first field read through it. Running a mirror with its rows guarded
 // (tests/support/packed-mirror.cjs) refuses most of them where a test goes; this counts them in the source,
 // for the paths no test reaches: every such expression whose operand is named as a row is (ROW, or an element
 // of an items list), per file, against whole-rows.json. ROW is every name that held a packed row when the design
@@ -55,6 +55,7 @@ function wholeRows(src) {
     else if (I(k, "structuredClone") && P(k + 1, "(")) found(k, "structuredClone", k + 2);
     else if (I(k, "hasOwnProperty") && P(k + 1, ".") && I(k + 2, "call") && P(k + 3, "(")) found(k, "hasOwnProperty.call", k + 4);
     else if (I(k, "in")) found(k, "in", k + 1);
+    else if (I(k, "__proto__") && P(k + 1, ":")) found(k, "__proto__", k + 2);
   }
   return out;
 }
@@ -65,7 +66,9 @@ function wholeRows(src) {
   assert.deepEqual(of('Object.keys(item); Object.assign({}, row); Object.assign(row, o); Object.keys(item.parameters); JSON.stringify(i, null); structuredClone(part); for (const k in track) {} "x" in via; own.hasOwnProperty.call(pad, k); Reflect.ownKeys(was); Object.create(item, {})'),
     ["Object.keys item", "Object.assign row", "Object.assign row", "JSON.stringify i", "structuredClone part", "in track", "in via", "hasOwnProperty.call pad", "Reflect.ownKeys was", "Object.create item"]);
   assert.deepEqual(of("const {x, ...rest} = item; const {...o} = options; ({x, ...p}); f({y, ...p} = a)"), ["...rest of item", "{...} p", "...rest of a"]);
-  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); Object.create(plain(item)); ({...plain(item)}); item + 1 in y"), []);
+  assert.deepEqual(of("Object.create(item); Object.assign(Object.create(part), {text}); ({__proto__: row, x}); ({__proto__: null}); Object.create(plain(item)); ({__proto__: plain(item)})"),
+    ["Object.create item", "Object.create part", "__proto__ row"]);
+  assert.deepEqual(of("// {...item}\nplain(item); Object.keys(plain(item)); ({...plain(item)}); item + 1 in y"), []);
 }
 
 const BASELINE = path.join(__dirname, "whole-rows.json"), root = path.join(__dirname, "../.."), {source} = appScripts();
@@ -79,6 +82,8 @@ const hosts = [["index.html", fs.readFileSync(path.join(root, "app/index.html"),
 assert.equal(hosts.length, 5);
 for (const [f, text] of hosts) { const at = text.indexOf("kernel/model/packed-board.js"); assert.ok(at >= 0 && at < text.indexOf("kernel/model/model.js\""), f + " loads model.js without packed-board.js before it"); }
 for (const [name, list] of Object.entries(lists)) assert.ok(list.includes("kernel/model/packed-board.js") && list.indexOf("kernel/model/packed-board.js") < list.indexOf("kernel/model/model.js"), name + " loads the module");
+require("../../app/translator-worker-modules.js");
+for (const [name, list] of Object.entries(WaffleTranslatorWorkerModules)) assert.ok(!list.some(f => f.endsWith("/pcb-text.js")) || list.includes("kernel/model/packed-board.js"), name + " loads pcb-text.js without packed-board.js");
 const known = JSON.parse(fs.readFileSync(BASELINE, "utf8"));
 assert.deepEqual(Object.keys(known.mirrors), Object.keys(lists), "the workers that mirror a board");
 const over = [], fallen = [];

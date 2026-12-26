@@ -36,7 +36,8 @@ globalThis.WaffleImport = (() => {
             const timer = setTimeout(() => stop("Translation took longer than " + Math.round(timeout / 1000) + " s and was stopped."), timeout);
             jobs.set(id, {resolve(value) {clearTimeout(timer); resolveJob(value);}, reject(error) {clearTimeout(timer); rejectJob(error);},
               progress: typeof options.onProgress === "function" ? options.onProgress : null});
-            try { worker.postMessage({id, ...payload}, transfers); }
+            // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
+            try { worker.postMessage({id, negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}, transfers); }
             catch (error) { stop(error?.message || "Could not send the translation to the worker."); }
           });
         }

@@ -208,7 +208,13 @@ function WaffleThermalCore(pdn) {
     }
     progress({phase: "solve", done: 0, unknowns: m});
     const tol = opts.tol > 0 ? opts.tol : 1e-8, maxIter = opts.maxIter > 0 ? opts.maxIter : 20000;
-    const sol = pdn.pcg(m, urow, col, val, dp, f, b, tol, maxIter, progress);
+    // opts.start: the rise per layer to start at, that of the same board with nearly the same heat.
+    let from = null;
+    if (opts.start) {
+      from = new Float64Array(m);
+      for (let l = 0; l < nl; l++) for (let c = 0; c < n; c++) { const u = uid[c * nl + l], v = opts.start[l][c]; if (u >= 0 && v === v) from[u] = v; }
+    }
+    const sol = pdn.pcg(m, urow, col, val, dp, f, b, tol, maxIter, progress, from);
     if (m && sol.bn > 0 && !(sol.res < Math.max(tol, 1e-5))) notes.push("The solver stopped at a relative residual of " + sol.res.toExponential(1) + ".");
     const tSolved = now();
     progress({phase: "post"});
@@ -902,7 +908,7 @@ globalThis.WaffleThermal = (() => {
       const sources = {parts: baseSourcesParts.map(p => ({...p})), pdn: 0, pdnSeries: 0, pdnNets: [], pdnFailed: failed, pdnLeft: left};
       addPDNSources(doc, defs, S, out, q, G, index, tempField, ctx, sources, tMap);
       const meta = {...baseJob.meta, notes: [...baseNotes, ...notes], sources};
-      return {...baseJob, q, meta};
+      return {...baseJob, q, ...(prevRise ? {start: prevRise} : {}), meta};
     }
     function step(iter, pdn, pdnReports, res, iterJob) {
       let maxDeltaT = 0;

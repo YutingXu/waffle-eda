@@ -4,6 +4,10 @@
 // Every script name below comes from the packaged build. Selected files are always data.
 (() => {
   const loaded = new Set();
+  // The editor's Single "\" negation preference, sent with each request: it letters text on a board. The module that
+  // reads it is told when it is loaded, and again with each request.
+  let negation;
+  const letterText = () => globalThis.WaffleSchAppearance?.singleNegation(negation, true);
   function scripts(names) {
     for (const name of names) {
       if (loaded.has(name)) continue;
@@ -14,6 +18,7 @@
       } else importScripts("../../" + name);
       loaded.add(name);
     }
+    letterText();
   }
   // Native format modules can demand other packaged scripts from inside a blob worker.
   if (globalThis.WaffleEmbeddedTranslatorScripts) globalThis.importScripts = (...names) => scripts(names.map(name => name.replace(/^(?:\.\.\/)+/, "")));
@@ -98,6 +103,7 @@
     const id = data?.id;
     try {
       if (!data || !Number.isSafeInteger(id)) throw Error("Invalid translation request.");
+      negation = data.negation; letterText();
       const progress = message => self.postMessage({type: "progress", id, ...message});
       let value;
       if (data.operation === "detect") {
