@@ -895,8 +895,9 @@ globalThis.WafflePCBPours=(()=>{
       dropRun(k,x);
     }
   }
+  // gone: levels built for it from now on belong to their region alone, and are not counted.
   function dropRun(key,e){
-    runCache.delete(key);runVertices-=e.vertices;
+    runCache.delete(key);runVertices-=e.vertices;e.gone=true;lodBuilt.delete(e);
     if(e.path){runPathVertices-=e.vertices;e.path=null;}
     for(const l of e.lod)if(l)lodVertices-=l.count;
   }
@@ -1128,7 +1129,7 @@ globalThis.WafflePCBPours=(()=>{
   // LOD_MIN. Built in idle slices from the stored rings. Display only: hit tests, DRC, Gerber and data
   // never see them; print/PDF fill the stored rings, a raster export its own resolution's level.
   // A canvas keeps the board layer it painted while LOD.version stays, so what the idle slices build is held
-  // in lodBuilt (by run) and lodDone (jobs) until the queue is empty, and published with a new version.
+  // in lodBuilt (by cached run) and lodDone (jobs) until the queue is empty, and published with a new version.
   const LOD_BASE=.002,LOD_MIN=4,LOD_MAX=10,LOD_REGION_MIN=1500,LOD_BUDGET=1000000;
   const lodCache=new Map(),lodQueue=[],lodDone=[],lodBuilt=new Map();
   let lodVertices=0,lodScheduled=false;
@@ -1164,22 +1165,24 @@ globalThis.WafflePCBPours=(()=>{
     if(!l){
       const tol=LOD_BASE*2**L,stored=ringsOf(e),rings=new Array(stored.length);let count=0;
       for(let i=0;i<rings.length;i++){rings[i]=simplify(stored[i],tol);count+=rings[i].length>>1;}
-      l=e.lod[L]={rings,count,path:null};lodVertices+=count;LOD.built++;
+      l=e.lod[L]={rings,count,path:null};LOD.built++;if(!e.gone)lodVertices+=count;
     }
     return l;
   }
   const lodRunPath=l=>l.path??=ringsPath(l.rings);
-  function lodAssemble(region,e,L,runs){
-    const rings=[],parts=[];let count=0;
-    for(const r of runs){const l=r.lod[L];for(const xy of l.rings)rings.push(xy);parts.push(l);count+=l.count;}
+  // parts: its runs' levels L, in order.
+  function lodAssemble(region,e,L,parts){
+    const rings=[];let count=0;
+    for(const l of parts){for(const xy of l.rings)rings.push(xy);count+=l.count;}
     LOD.saved+=verticesOf(region)-count;
     return e.lv[L]={rings,parts,count,path:null,level:L};
   }
   // The coarsest built level within L (L queued for building when it is not), or null. A region some
-  // of whose runs already have level L (a new version of a region on screen) builds the runs it lacks
-  // at once: the frame then fills the level the frame before it filled, so an edit repaints only where
-  // the copper changed. A region that shares no run with one on screen waits for idle time as before, and
-  // a region that waits is drawn as it is until its level is published.
+  // of whose runs already have level L, or a finer one (a new version of a region on screen, which may
+  // itself wait for L), builds the runs it lacks at once: the frame then fills the level the frame before
+  // it filled, so an edit repaints only where the copper changed. A region that shares no run with one on
+  // screen waits for idle time as before, and a region that waits is drawn as it is until its level is
+  // published.
   function lodAt(L,region){
     if(L<0||!(region?.count>0)||verticesOf(region)<LOD_REGION_MIN)return null;
     let e=lodCache.get(region);
@@ -1189,10 +1192,11 @@ globalThis.WafflePCBPours=(()=>{
     e.used=Date.now();
     if(!e.lv[L]&&!e.want.has(L)){
       let runs=null;try{runs=runEntries(region);}catch{runs=null;}
-      if(runs?.some(r=>r.lod[L])){for(const r of runs)lodRun(r,L);lodAssemble(region,e,L,runs);lodTrim();}
+      let l=runs?L:-1;while(l>=LOD_MIN&&!runs.some(r=>r.lod[l]))l--;
+      if(l>=LOD_MIN&&!e.lv[l]){lodAssemble(region,e,l,runs.map(r=>lodRun(r,l)));lodTrim();}
     }
     let best=null;for(let l=L;l>=LOD_MIN&&!best;l--)best=e.lv[l]||null;
-    if(!e.lv[L]&&!e.want.has(L)){e.want.add(L);lodQueue.push({region,e,L,runs:null,j:0,i:0,out:null,n:0});}
+    if(!e.lv[L]&&!e.want.has(L)){e.want.add(L);lodQueue.push({region,e,L,runs:null,parts:[],j:0,i:0,out:null,n:0});}
     if(lodQueue.length||lodDone.length)lodSchedule();
     return best;
   }
@@ -1220,19 +1224,19 @@ globalThis.WafflePCBPours=(()=>{
       if(!j.runs){try{j.runs=runEntries(j.region);}catch{lodQueue.shift();continue;}}
       const tol=LOD_BASE*2**j.L;
       while(j.j<j.runs.length&&left()>.5){
-        const r=j.runs[j.j];
-        if(!r.lod[j.L]&&!lodBuilt.get(r)?.[j.L]){
+        const r=j.runs[j.j];let l=r.lod[j.L]||lodBuilt.get(r)?.[j.L];
+        if(!l){
           const rings=ringsOf(r);
           j.out??=new Array(rings.length);
           while(j.i<rings.length&&left()>.5){const x=simplify(rings[j.i],tol);j.out[j.i++]=x;j.n+=x.length>>1;}
           if(j.i<rings.length)break;
-          let built=lodBuilt.get(r);if(!built)lodBuilt.set(r,built=[]);
-          built[j.L]={rings:j.out,count:j.n,path:null};LOD.built++;
+          l={rings:j.out,count:j.n,path:null};LOD.built++;
+          if(!r.gone){let built=lodBuilt.get(r);if(!built)lodBuilt.set(r,built=[]);built[j.L]=l;}
         }
-        j.j++;j.i=0;j.out=null;j.n=0;
+        j.parts.push(l);j.j++;j.i=0;j.out=null;j.n=0;
       }
       if(j.j<j.runs.length)break;
-      lodQueue.shift();lodDone.push(j);
+      lodQueue.shift();j.runs=null;lodDone.push(j);
     }
     LOD.buildMs+=clock()-p0;
     if(!lodQueue.length&&lodDone.length){
@@ -1247,7 +1251,8 @@ globalThis.WafflePCBPours=(()=>{
     for(const [r,built] of lodBuilt)built.forEach((l,L)=>{if(!r.lod[L]){r.lod[L]=l;lodVertices+=l.count;}});
     for(const j of lodDone.splice(0)){
       j.e.want.delete(j.L);
-      if(lodCache.get(j.region)===j.e&&j.runs.every(r=>r.lod[j.L]))lodAssemble(j.region,j.e,j.L,j.runs);
+      // Used from now on, however long the build took: lodTrim() keeps what the next frame draws.
+      if(lodCache.get(j.region)===j.e){lodAssemble(j.region,j.e,j.L,j.parts);j.e.used=Date.now();}
     }
     lodTrim();
   }

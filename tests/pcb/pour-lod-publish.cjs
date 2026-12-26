@@ -63,4 +63,53 @@ function build(regions, between) {
   assert.ok(P.lodRingsAt(kept, K)); assert.equal(P.lod.version, version + 1); assert.equal(redraws, before + 1);
   P.release([kept], []);
 }
+// An edit while its pour waits for a coarser level: it is drawn at the finer one it had, and so is its new version.
+{
+  const region = pour(1200), far = 1;
+  drawn([region]); build([region]);
+  const level = P.lodRingsAt(region, K).level;
+  assert.equal(P.lodRingsAt(region, far).level, level, "the finer level stays while the coarser one is built");
+  const next = pour(1200, .1);
+  assert.equal(P.lodRingsAt(next, far)?.level, level, "a new version is drawn at the level its pour had");
+  while (jobs.length) slice();
+  assert.ok(P.lodRingsAt(region, far).level > level && P.lodRingsAt(next, far).level > level);
+  P.release([region, next], []);
+}
+
+// 192,000 vertices: small circles, or stars whose every point the display levels here keep.
+const big = (at, star) => P.regionLike([], Array.from({length: 400}, (_, k) => {
+  const cx = at + (k % 20) * 2, cy = Math.floor(k / 20) * 2;
+  return round(cx, cy, star ? 8 : .5, 480).map(([x, y], i) => star && i % 2 ? [cx + (x - cx) * .6, cy + (y - cy) * .6] : [x, y]);
+}), "Top", "B" + at);
+const row = (n, at, star) => Array.from({length: n}, (_, i) => big(at + 100 * i, star));
+// More copper than the cache of decoded runs holds: the first pours' runs are gone when the build is published. The pours
+// are drawn simplified all the same, and what is counted goes with the runs that hold it.
+{
+  const regions = row(8, 2000);
+  build(regions);
+  assert.ok(drawn(regions).every(Boolean), "every pour is published");
+  P.release(regions, []);
+  const others = row(8, 4000);
+  for (const r of others) P.eachRing(r, () => {});
+  assert.equal(P.lod.stats().vertices, 0, "no vertices are counted for runs that are gone");
+  P.release(others, []);
+}
+// More simplified copper than its budget, built for longer than an unused level is kept: published, it is drawn and stays.
+{
+  const regions = row(6, 6000, true), now = Date.now;
+  drawn(regions);
+  while (jobs.length) slice();
+  const version = P.lod.version;
+  P.release(regions, []);
+  const again = row(6, 8000, true);
+  drawn(again);
+  Date.now = () => now() + 5000;
+  while (jobs.length && P.lod.version === version) slice();
+  assert.equal(P.lod.version, version + 1);
+  assert.equal(P.lod.stats().regions, 6, "what was just published is kept");
+  assert.ok(drawn(again).every(Boolean), "what was just published is drawn");
+  assert.equal(P.lod.stats().queued, 0, "and is not built again");
+  Date.now = now;
+  P.release(again, []);
+}
 console.log("PASS simplified pour outlines change only with their version");
