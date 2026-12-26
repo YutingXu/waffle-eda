@@ -48,7 +48,6 @@
   "packages/import-export-altium/io.js|CFB": 1,
   "packages/import-export-altium/io.js|WaffleSourceFile": 2,
   "packages/import-export-eagle-easyeda/import-easyeda.js|WaffleSourceFile": 1,
-  "packages/import-export-kicad/import-kicad.js|WaffleDesignQueryRecord": 2,
   "packages/import-export-kicad/import-kicad.js|WaffleRules": 3,
   "packages/insights/insights-pcb.js|WafflePCBPours": 1,
   "packages/insights/insights-pcb.js|WaffleReturnPath": 1,

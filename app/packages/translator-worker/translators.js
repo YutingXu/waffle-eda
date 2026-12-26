@@ -52,6 +52,9 @@ globalThis.WaffleTranslators = (() => {
     const rows = new Map(), producedRows = new Map(), notes = new Set();
     let omitted = 0;
     let budget = 64 * 1048576;
+    // Past these the objects are counted without their addresses: first those kept, then those changed or dropped.
+    // The rest is for reasons and counts.
+    const keptFloor = 32 * 1048576, lossFloor = 16 * 1048576;
     function account(cost) {
       budget -= cost;
       if (budget < 0) throw Error("The source references exceed the fidelity report size limit.");
@@ -66,22 +69,30 @@ globalThis.WaffleTranslators = (() => {
     }
     // Store all source identities. Contiguous record numbers share a range; UUIDs and
     // arbitrary identifiers remain exact strings. File-only counts are explicit nulls.
-    function pack(values, object, count = 1) {
+    // Returns how many references it added.
+    function pack(values, object, count = 1, floor = keptFloor) {
+      if (budget < floor) {
+        const last = values.at(-1);
+        if (last?.object === null) { last.count += count; return 0; }
+        values.push({object: null, count});
+        return 1;
+      }
       if (count === 1 && typeof object === "string" && values.length) {
         const next = ordinal(object), last = values[values.length-1];
         if (next && last && last.prefix === next.prefix && last.width === next.width && last.last + 1 === next.number) {
           last.last = next.number;
-          return;
+          return 1;
         }
         const prev = next && ordinal(last);
         if (prev && prev.prefix === next.prefix && prev.width === next.width && prev.number + 1 === next.number) {
           values[values.length-1] = {prefix: prev.prefix, first: prev.number, last: next.number, width: prev.width};
           account(32);
-          return;
+          return 1;
         }
       }
       account(16 + (object?.length || 0) * 2);
       values.push(count === 1 ? object : {object, count});
+      return 1;
     }
     function add(kind, status, source, reason, count = 1) {
       if (count === 0) return;
@@ -96,10 +107,10 @@ globalThis.WaffleTranslators = (() => {
       }
       const row = item.row, object = source.object == null ? null : String(source.object);
       const why = reason ? String(reason).slice(0, 2048) : undefined;
-      row.referenceCount++;
       row[status] = (row[status] || 0) + count;
       if (!Number.isSafeInteger(row[status])) throw Error("The fidelity count exceeds the supported range.");
       if (row.references.length < 256) {
+        row.referenceCount++;
         account(64 + (source.file.length + (object?.length || 0) + (why?.length || 0)) * 2);
         row.references.push({status, source: {file: source.file, ...(object != null ? {object} : {})}, count, ...(why ? {reason: why} : {})});
         return;
@@ -113,8 +124,9 @@ globalThis.WaffleTranslators = (() => {
         row.references.push(group);
       }
       group.count += count;
-      group.referenceCount++;
-      pack(group.objects, object, count);
+      const added = pack(group.objects, object, count, status === "kept" ? keptFloor : lossFloor);
+      group.referenceCount += added;
+      row.referenceCount += added;
     }
     // A single source record may create several editable objects. The Round 3
     // round-trip inventory counts these separately from source-object fidelity.
@@ -143,8 +155,7 @@ globalThis.WaffleTranslators = (() => {
           refs.push(group);
         }
         group.count++;
-        group.referenceCount++;
-        pack(group.objects, object);
+        group.referenceCount += pack(group.objects, object);
         pack(group.ids, nativeId);
       }
     }
@@ -158,7 +169,7 @@ globalThis.WaffleTranslators = (() => {
       const result = {version: 1, translator: descriptor.id, ...(members?.length > 1 ? {translators: members} : {}), direction,
         kinds: Array.from(rows.values(), ({row}) => row).sort((a, b) => a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0),
         modelObjects: Array.from(producedRows.values(), ({row}) => row),
-        notes: [...notes, ...(omitted ? [omitted + " additional translator notes."] : [])]};
+        notes: [...notes, ...(budget < keptFloor ? ["This design has more objects than the report lists. The last ones are counted without their place in the file."] : []), ...(omitted ? [omitted + " additional translator notes."] : [])]};
       if (page != null) result.referencePage = R.referencePage(result, page);
       return result;
     }
