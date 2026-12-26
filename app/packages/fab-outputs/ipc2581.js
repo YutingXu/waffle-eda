@@ -396,7 +396,7 @@ globalThis.WaffleIPC2581 = (() => {
 
     // ---- nets
     // Pads name their part as the design does, before a duplicate was renamed above.
-    const logical = new Map(), compOf = new Map(comps.map(c => [c.part.item.ref, c]).reverse());
+    const logical = new Map(), compOf = new Map([...comps].reverse().map(c => [c.part.item.ref, c]));
     for (const c of comps) {
       const it = c.part.item, seen = new Set();
       for (const p of c.part.fp.pads || []) {
