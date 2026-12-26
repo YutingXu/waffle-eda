@@ -218,14 +218,25 @@ globalThis.WaffleLength = (() => {
     }
     return true;
   }
+  // A track's points as x, y, x, y… in PATH, and how many: a packed row (WafflePackedBoard) makes its
+  // list of pairs at each read, and every net measured again reads all its tracks.
+  const PATH = [];
+  function flatPath(track) {
+    const n = globalThis.WafflePackedBoard.readPoints(track, PATH);
+    if (n >= 0) return n;
+    const {points} = track;
+    if (!Array.isArray(points)) return 0;
+    for (let k = 0; k < points.length; k++) { PATH[2 * k] = points[k][0]; PATH[2 * k + 1] = points[k][1]; }
+    return points.length;
+  }
   function addGeometry(nets, defs, used, i, copper, only) {
     if (i.kind === "track") {
-      const p = i.points;
-      if (!i.net || (only && i.net !== only) || !Array.isArray(p) || p.length < 2) return;
+      if (!i.net || (only && i.net !== only)) return;
+      const n = flatPath(i); if (n < 2) return;
       const l = layerIndex(i.layer); if (l < 0) return;
       const b = bucketOf(nets, i.net); b.tracks.push(i); used.add(l);
       let h = mix(0x51ed27, l); h = mix(h, i.width || 0);
-      for (let k = 0; k < p.length; k++) { h = mix(h, p[k][0]); h = mix(h, p[k][1]); }
+      for (let k = 0; k < 2 * n; k++) h = mix(h, PATH[k]);
       b.hash = (b.hash + h) | 0;
     } else if (i.kind === "via") {
       if (!i.net || (only && i.net !== only)) return;
@@ -415,11 +426,11 @@ globalThis.WaffleLength = (() => {
     const sa = [], sb = [], st = [], sk = [], sl = [], sw = [];
     let reach = 1;
     for (let t = 0; t < tracks.length; t++) {
-      const tr = tracks[t], l = layerIndex(tr.layer), hw = (tr.width || 0) / 2, p = tr.points;
+      const tr = tracks[t], l = layerIndex(tr.layer), hw = (tr.width || 0) / 2, n = flatPath(tr);
       reach = Math.max(reach, hw * .5 + 1e-6);
-      let prev = node(p[0][0], p[0][1], l, hw);
-      for (let k = 1; k < p.length; k++) {
-        const cur = node(p[k][0], p[k][1], l, hw);
+      let prev = node(PATH[0], PATH[1], l, hw);
+      for (let k = 1; k < n; k++) {
+        const cur = node(PATH[2 * k], PATH[2 * k + 1], l, hw);
         if (cur !== prev) { sa.push(prev); sb.push(cur); st.push(t); sk.push(k - 1); sl.push(l); sw.push(tr.width || 0); }
         prev = cur;
       }
@@ -470,29 +481,30 @@ globalThis.WaffleLength = (() => {
     let viaCount = 0;
     const evias = [];
     for (const via of vias) {
-      const lo = via.fromLayer && via.toLayer ? Math.min(layerIndex(via.fromLayer), layerIndex(via.toLayer)) : 0;
-      const hi = via.fromLayer && via.toLayer ? Math.max(layerIndex(via.fromLayer), layerIndex(via.toLayer)) : 127;
+      const {x, y, fromLayer, toLayer} = via;
+      const lo = fromLayer && toLayer ? Math.min(layerIndex(fromLayer), layerIndex(toLayer)) : 0;
+      const hi = fromLayer && toLayer ? Math.max(layerIndex(fromLayer), layerIndex(toLayer)) : 127;
       const r = (via.diameter || 0) / 2, byLayer = new Map(), inside = new Set();
-      nearVertices(via.x, via.y, r + 1, v => {
+      nearVertices(x, y, r + 1, v => {
         const l = nl[v]; if (l < lo || l > hi) return;
-        const d2 = (nx[v] - via.x) ** 2 + (ny[v] - via.y) ** 2;
+        const d2 = (nx[v] - x) ** 2 + (ny[v] - y) ** 2;
         if (d2 <= (r + nhw[v] * 0.5 + 1e-6) ** 2) inside.add(v);
       });
       for (const v of inside) {
         if (tailInside(v, u => inside.has(u))) continue;
         const l = nl[v];
         let n = byLayer.get(l);
-        if (n === undefined) { n = nx.length; byLayer.set(l, n); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0); }
+        if (n === undefined) { n = nx.length; byLayer.set(l, n); nx.push(x); ny.push(y); nl.push(l); nk.push(2); nhw.push(0); }
         link(v, n, 0, 2, -1); attached[v] = 1;
       }
       for (let p = 0; p < pads.length; p++) {
-        const lands = pads[p].lands.filter(placed => touches(placed, via.x, via.y, 1e-6));
+        const lands = pads[p].lands.filter(placed => touches(placed, x, y, 1e-6));
         // Via in pad: with no track on any of the pad's own layers, the barrel still runs from the pad's copper (its
         // layer nearest the via's tracks) to those tracks. A via whose span misses the pad's layers does not reach it.
         const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi && l >= lo && l <= hi));
         if (keys.length && own.length && !keys.some(l => lands.some(d => l >= d.lo && l <= d.hi))) {
           const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = own.reduce((a, b) => gap(b) < gap(a) ? b : a);
-          byLayer.set(l, nx.length); nx.push(via.x); ny.push(via.y); nl.push(l); nk.push(2); nhw.push(0);
+          byLayer.set(l, nx.length); nx.push(x); ny.push(y); nl.push(l); nk.push(2); nhw.push(0);
         }
         for (const placed of lands) for (const [l, n] of byLayer) if (l >= placed.lo && l <= placed.hi) link(n, padNode[p], 0, 2, -1);
       }
