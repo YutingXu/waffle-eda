@@ -169,7 +169,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(Object.keys(R.OPT_IN), ["courtyard"]);
     // Any other way to a preference, and the browser's store itself: a developer's mode, panels, and the fab profiles, which are sent.
     const rest = texts.filter(([, text]) => /WafflePrefs?\b(?!\)?\??\.(?:get|set|on)\b|\s*(?:\|\||\?\?)\s*globalThis\.WafflePrefs?\)\??\.get)/.test(text)).map(([name]) => name);
-    assert.deepEqual(rest, ["packages/si/return-path.js"], "it only asks whether there are any");
+    assert.deepEqual(rest, ["packages/pcb-pours/polygon-pour.js", "packages/si/return-path.js"], "the editor's live pours follow the preferences; the other only asks whether there are any");
     assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/drawings/drawing-templates.js", "packages/drc/rules.js", "packages/fab-outputs/fab-profiles.js",
       "packages/pcb-routing/timing-vision.js", "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
   }
