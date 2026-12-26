@@ -824,11 +824,13 @@ globalThis.WaffleSourceCopy = (() => {
     return false;
   }
   // A text as an import without the source's exact texts (readOptions, fullRecords) has it: other characters than
-  // Windows-1252's read as question marks. The copy holds the exact text beside it.
+  // Windows-1252's read as question marks. The copy holds the exact text beside it, which verifyAddedTexts reads.
   const readText = (text, exact) => exact ? text : WaffleAltiumRecords.plainText(text);
+  const readName = (name, exact) => exact ? name : WaffleAltiumRecords.plainName(name);
+  const addedTexts = (item, fp) => [item?.ref, item?.value, fp?.name, ...(fp?.shapes || []).filter(s => s.kind === "text").map(s => s.text).sort()].map(s => String(s ?? ""));
   function equalAddedPcbFootprint(expected, observed, side, tol, pinNets=null, highLayers=true, exactText=true) {
     if (!expected || !observed) return false;
-    if (expected.name && observed.name !== expected.name) return false;
+    if (expected.name && observed.name !== expected.name && observed.name !== readName(expected.name, exactText)) return false;
     // The file holds pads and vias apart, a corner as a whole percent, and no paste setting for a drilled pad, which
     // has no paste opening.
     const inKinds = pads => [...pads.filter(p => p.kind !== "via"), ...pads.filter(p => p.kind === "via")], R = WaffleAltiumRecords;
@@ -1078,7 +1080,7 @@ globalThis.WaffleSourceCopy = (() => {
         for (const f of ["showRef", "showValue", "designator", "refAt", "valueAt"]) if (!Object.hasOwn(i, f)) ignored.add(f);
         // Without nets of its own a part takes those of its footprint's pads. The reader names a part without a value by its footprint.
         const fp = Waffle.placedFootprint(defs, i, doc);
-        if (!i.value && fp && actual?.value === fp.name) ignored.add("value");
+        if (!i.value && fp && [fp.name, readName(fp.name, doc.sourceRecordVersion === 1)].includes(actual?.value)) ignored.add("value");
         for (const f of ["ref", "value"]) if (i[f] && actual && actual[f] !== i[f] && readText(i[f], doc.sourceRecordVersion === 1) === actual[f]) ignored.add(f);
         if (!i.pinNets) expectedItem = {...i, pinNets: Object.fromEntries((fp?.pads || []).filter(p => p.number && p.net).map(p => [p.number, p.net]))};
       }
@@ -1138,6 +1140,20 @@ globalThis.WaffleSourceCopy = (() => {
         } else if(!equal(geometry(expected,doc.kind,observed,i.pinNets),geometry(observed,doc.kind,expected,i.pinNets),tol))
           throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written. Undo the last edit of this part or its footprint, or export as KiCad / Save as Waffle project.");
       }
+    }
+  }
+  // The texts of the parts added to a board whose import has no exact texts: read again with them, where one has more than
+  // printable ASCII or a name is spelled another way.
+  function verifyAddedTexts(doc,defs,addedParts,appended,exactDoc) {
+    if(doc.kind!=="pcb"||doc.sourceRecordVersion===1)return;
+    const parts=doc.items.filter(i=>addedParts.has(i.id)).map(i=>({i,texts:addedTexts(i,Waffle.placedFootprint(defs,i,doc))}))
+      .filter(({texts})=>texts.some((s,k)=>/[^\x20-\x7e]/.test(s)||k===2&&readName(s,false)!==s));
+    if(!parts.length)return;
+    const exact=exactDoc(), byRecord=new Map(exact.doc.items.filter(i=>i.kind==="part").map(i=>[i.sourceRecord,i]));
+    for(const {i,texts} of parts){
+      const actual=byRecord.get(appended.get(i.id)), read=addedTexts(actual,exact.defs.get(actual?.def)?.footprint);
+      if(!i.value&&read[1]===texts[2])read[1]="";
+      if(!equal(texts,read))throw Error("Reopening the copy did not reproduce the texts of "+describe(i)+". No file was written.");
     }
   }
   // After an edit, the pour engine's fill for each polygon whose stored islands it no longer matches
@@ -1476,6 +1492,7 @@ globalThis.WaffleSourceCopy = (() => {
         const forceModernArcs=activeDoc.kind==="pcb"&&addedParts.size>0&&plan.replacements.has("arcs6/data")&&!base.streams.has("arcs6/data");
         const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed,forceModernArcs});
         verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project,{removedRefs,rotatedParts,addedParts});
+        verifyAddedTexts(activeDoc,currentDefs,addedParts,plan.appended,()=>readSource(fileName,{...activeDoc,sourceRecordVersion:1},bytes,{forceModernArcs}));
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           diagnostics.push(...plan.notes||[]);

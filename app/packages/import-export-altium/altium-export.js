@@ -89,7 +89,10 @@ globalThis.WaffleAltiumExport = (() => {
       if (i.kind === "part" && heldPath(i)) held.set(i.link, heldPath(i).split(/[\\/]/).filter(Boolean).pop());
     return key => held.get(key) || uniqueId(key);
   }
-  function exportSchematic(project, requested, observer, snapshot) {
+  // The footprint names of a project: names(definition, footprint) -> {name, fullName} (altium-library-export.js). A
+  // document exported alone names them as its whole project does.
+  const footprintNames = (project, observer, report) => libraryExport().footprintNames(observer?.project || project, report);
+  function exportSchematic(project, requested, observer, snapshot, names) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "schematic") throw Error("Choose a schematic sheet to export.");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add;
@@ -112,6 +115,7 @@ globalThis.WaffleAltiumExport = (() => {
     // push returns the record's OWNERINDEX: its position among the records after the header line.
     const lines = [], push = fields => { lines.push(record(fields, report)); return lines.length - 1; };
     const text = s => clean(s), linkId = linkIds(project);
+    names ||= footprintNames(project, observer, report);
     // Altium lists a part's Links from ComponentLink<N>URL / ComponentLink<N>Description and HelpURL in
     // this spelling. An import may have changed their case; any other name is written as it is.
     const linkName = k => String(k).replace(/^componentlink(\d+)(url|description)$/i, (_, n, f) => "ComponentLink" + n + (f.length === 3 ? "URL" : "Description"))
@@ -227,7 +231,10 @@ globalThis.WaffleAltiumExport = (() => {
         const matchedSchFp = wantSchFp && schResolved && String(schResolved.name || "").trim().toLowerCase() === wantSchFp.toLowerCase() ? String(schResolved.name).trim() : wantSchFp;
         // Footprint names match without regard to case (as matchedSchFp): the board's footprint keeps the schematic's spelling.
         const schFp = String(matchedSchFp || schResolved?.name || def.footprintName || "").trim(), boardName = String(boardFpName || "").trim();
-        const fpName = boardName && boardName.toLowerCase() !== schFp.toLowerCase() ? boardName : schFp;
+        // Both files name the footprint as the library does, and in the schematic's spelling where that differs in case only.
+        const onBoard = boardName && names(defs.get(footprint.def), Atr.placedFootprint(defs, footprint));
+        const model = !onBoard ? schFp && names(def, String(schResolved?.name || "").trim() === schFp ? schResolved : {name: schFp}) :
+          onBoard.name.toLowerCase() === AR.plainName(schFp).toLowerCase() ? {name: AR.plainName(schFp), fullName: schFp} : onBoard;
         const kindCode = AR.COMPONENT_KIND_TO_CODE[def.componentKind] || (sym.netTie ? 3 : 0);
         const owner = push([["RECORD", 1], ["LIBREFERENCE", text(def.name || "Symbol")], ["COMPONENTDESCRIPTION", text(def.description || "")], ["PARTCOUNT", partCount],
           ["DISPLAYMODECOUNT", modeCount], ...(activeMode > 0 ? [["DISPLAYMODE", activeMode]] : []), ["INDEXINSHEET", counts.components + 1], ["OWNERPARTID", -1], ...at("LOCATION", [i.x, i.y]), ["CURRENTPARTID", gate], ["ORIENTATION", i.mirror ? q : (4 - q) % 4],
@@ -268,7 +275,9 @@ globalThis.WaffleAltiumExport = (() => {
           owned(owner, -1, [["RECORD", 41], ...at("LOCATION", f.shown ? textAt(i.valueAt, 5) : paint?.at ? Atr.world(paint.at, placed) : [i.x, i.y]), ["COLOR", 8388608], ["FONTID", 1],
             ...(hidden ? [["ISHIDDEN", "T"]] : []), ...(!f.shown && paint?.caption ? [["SHOWNAME", "T"]] : []), ["TEXT", text(f.text)], ["NAME", text(linkName(f.name))]]);
         }
-        AR.modelRecords((list, fields) => owned(list, -1, fields), owner, def, [{name: fpName}, def.footprint, {name: def.footprintName}, ...(def.footprints || []), ...(def.footprintModels || [])]);
+        const current = String(boardName || schFp).toLowerCase(), others = [def.footprint, {name: def.footprintName}, ...(def.footprints || []), ...(def.footprintModels || [])]
+          .filter(fp => fp?.name && String(fp.name).trim().toLowerCase() !== current).map(fp => ({...fp, ...names(def, fp)}));
+        AR.modelRecords((list, fields) => owned(list, -1, fields), owner, def, [model, ...others]);
       } else if (i.kind === "wire" || i.kind === "bus") {
         if (i.points?.length < 2) continue;
         push([["RECORD", i.kind === "wire" ? 27 : 26], ["INDEXINSHEET", lines.length + 1], ["LINEWIDTH", 1], ["COLOR", i.kind === "wire" ? 8388608 : 8388608], ...pts(i.points)]);
@@ -608,11 +617,12 @@ globalThis.WaffleAltiumExport = (() => {
     });
     return out;
   }
-  function exportBoard(project, requested, modelFiles = new Map(), observer) {
+  function exportBoard(project, requested, modelFiles = new Map(), observer, names) {
     const Atr = A(), doc = typeof requested === "string" ? project.documents.find(d => d.id === requested) : requested;
     if (doc?.kind !== "pcb") throw Error("Choose a PCB layout to export.");
     const defs = new Map(project.library.map(d => [d.id, d])), notes = notebook(), report = observer ? observer.diagnostics(notes.add) : notes.add, text = s => clean(s);
     const linkId = linkIds(project);
+    names ||= footprintNames(project, observer, report);
     const counts = {components: 0, pads: 0, tracks: 0, arcs: 0, vias: 0, fills: 0, texts: 0, regions: 0, polygons: 0, rules: 0, nets: 0};
     for (const m of doc.notes || []) notes.add(m);
     // Altium's workspace starts at its absolute origin, so a board with negative Altium coordinates
@@ -1161,6 +1171,13 @@ globalThis.WaffleAltiumExport = (() => {
         if (first >= 0 && Math.hypot(dx, dy) > 1e-6) for (let n = first; n <= (k === "Mid" ? 30 : first); n++)
           stack.push(["PADXOFFSET" + n, mil(dx)], ["PADYOFFSET" + n, mil(-dy)]);
       }
+      // One corner stands for the whole pad (CRPERCENTAGE). Altium keeps the corner of a layer that has another in fields of its own.
+      const corner = shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? +AR.cornerPercent(o, o).toFixed(6) : null;
+      const corners = !stack.length || customPoly ? [] : Object.entries(o.padStack || {}).filter(([, row]) => AR.isRoundRectShape(row?.shape)).map(([k, row]) => [k, +AR.cornerPercent(o, row).toFixed(6)]);
+      if (corners.some(([, pct]) => pct !== corner)) for (const [k, pct] of corners) {
+        const first = k === "Mid" ? 1 : altiumCopperIndex(k);
+        if (first >= 0) for (let n = first; n <= (k === "Mid" ? 30 : first); n++) stack.push([(n === 0 ? "TOPLAYER" : n === 31 ? "BOTTOMLAYER" : "MIDLAYER" + n) + "CRPCT", pct]);
+      }
       const customTag = customPoly ? "cp" + (++customPadSeq) : null;
       const anchorSize = customPoly ? AR.inscribedPadSize(customPoly, w, h, drill) : null;
       const padW = o.holeOnly ? 0 : (customPoly ? anchorSize : w);
@@ -1171,13 +1188,6 @@ globalThis.WaffleAltiumExport = (() => {
         ["HOLESIZE", mil(drill)], ...(o.slotLength > drill ? [["HOLETYPE", 2], ["HOLEWIDTH", mil(o.slotLength)], ["HOLEROTATION", observer?.precision?.angle(source, "slotAngle") ?? rot(o.slotAngle || 0)]] : []),
         ["ROTATION", observer?.precision?.angle(source) ?? rot((o.angle || 0) + angle)], ["PLATED", TRUE(o.plated !== false)], ...testpointFields(o), ["DAISYCHAIN", "Load"],
         ...(customTag ? [["WAFFLE.CUSTOMPAD", customTag], ["WAFFLE.CUSTOMPADW", mil(w)], ["WAFFLE.CUSTOMPADH", mil(h)]] : [])]);
-      // One corner stands for the whole pad (CRPERCENTAGE). Altium keeps the corner of a layer that has another in fields of its own.
-      const corner = shape === "ROUNDEDRECTANGLE" && o.roundrectRadiusRatio != null ? +AR.cornerPercent(o, o).toFixed(6) : null;
-      const corners = !stack.length || customPoly ? [] : Object.entries(o.padStack || {}).filter(([, row]) => AR.isRoundRectShape(row?.shape)).map(([k, row]) => [k, +AR.cornerPercent(o, row).toFixed(6)]);
-      if (corners.some(([, pct]) => pct !== corner)) for (const [k, pct] of corners) {
-        const first = k === "Mid" ? 1 : altiumCopperIndex(k);
-        if (first >= 0) for (let n = first; n <= (k === "Mid" ? 30 : first); n++) stack.push([(n === 0 ? "TOPLAYER" : n === 31 ? "BOTTOMLAYER" : "MIDLAYER" + n) + "CRPCT", pct]);
-      }
       counts.pads++;
       if (customPoly) {
         const padFrame = {x: o.x, y: o.y, angle: o.angle || 0};
@@ -1338,13 +1348,14 @@ globalThis.WaffleAltiumExport = (() => {
         const fp = (!i.footprintName || Atr.resolveFootprint(def, i) === def?.footprint) && observer?.precision?.footprint(doc, def) || resolvedFp;
         if (!fp) { report("Components without a footprint omitted."); continue; }
         const id = componentId++, side = i.layer === "Bottom" ? "Bottom" : "Top", world = p => Atr.world(p, i);
+        const pattern = names(def, fp) || {name: "Footprint", fullName: "Footprint"};
         const linked=Array.isArray(i.boardLabels)?i.boardLabels:doc.pcbDrawing?.annotations && /^components(?:6)?\/data#\d+$/.test(i.sourceRecord||"") ?
           (doc.pcbDrawing.annotations[i.sourceRecord]||[]) : null;
         const hidden=i.hiddenBoardLabels||[];
         const nameOn=i.showRef ?? (!!i.designator || (linked?linked.some(a=>a.field==="ref"):true));
         const commentOn=i.showValue ?? (linked?linked.some(a=>a.field==="value"):false);
-        push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", text(fp.name || def.name || "Footprint")], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined],
-          ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ["SOURCEUNIQUEID", heldPath(i) || "\\" + linkId(i.link || i.id)], ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"],
+        push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", pattern.name], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined],
+          ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ["SOURCEUNIQUEID", heldPath(i) || "\\" + linkId(i.link || i.id)], ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"], ["FOOTPRINTDESCRIPTION", pattern.fullName === pattern.name ? undefined : AR.nameFirst(pattern.fullName, text(fp.description || ""))],
           ["NAMEON", TRUE(nameOn)], ["COMMENTON", TRUE(commentOn)], ["LOCKED", TRUE(!!i.locked)], ["UNIONINDEX", unionIndex.get(i.unionId)]]);
         counts.components++;
         for (const [name, value] of Object.entries({...def?.parameters, ...i.parameters}))
@@ -1661,6 +1672,7 @@ globalThis.WaffleAltiumExport = (() => {
       }
       return modelNames.get(key);
     }
+    const names = footprintNames(project, observer, m => diagnostics.push(m));
     for (const d of docs) {
       const modelFiles = new Map();
       if (d.kind === "pcb") {
@@ -1699,7 +1711,7 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
       }
-      const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer) : exportSchematic(project, d, observer, evaluated);
+      const r = d.kind === "pcb" ? exportBoard(project, d, modelFiles, observer, names) : exportSchematic(project, d, observer, evaluated, names);
       if ("fidelity" in r && r.fidelity) fidelity.push(...r.fidelity.map(f => ({documentId:d.id,...f})));
       let name = r.name, k = 1;
       while (taken.has(name.toLowerCase())) name = r.name.replace(/(\.[^.]+)$/, "-" + (++k) + "$1");
@@ -1805,16 +1817,13 @@ globalThis.WaffleAltiumExport = (() => {
       ...(fidelity.length ? {fidelity} : {}), ...(bytes ? {bytes} : {})};
   }
 
-  function exportSchLib(input, options) {
+  function libraryExport() {
     if (!globalThis.WaffleAltiumLibraryExport && typeof require === "function") require("./altium-library-export.js");
     if (!globalThis.WaffleAltiumLibraryExport) throw Error("The Altium library exporter is unavailable.");
-    return globalThis.WaffleAltiumLibraryExport.exportSchLib(input, options);
+    return globalThis.WaffleAltiumLibraryExport;
   }
-  function exportPcbLib(input, options) {
-    if (!globalThis.WaffleAltiumLibraryExport && typeof require === "function") require("./altium-library-export.js");
-    if (!globalThis.WaffleAltiumLibraryExport) throw Error("The Altium library exporter is unavailable.");
-    return globalThis.WaffleAltiumLibraryExport.exportPcbLib(input, options);
-  }
+  const exportSchLib = (input, options) => libraryExport().exportSchLib(input, options);
+  const exportPcbLib = (input, options) => libraryExport().exportPcbLib(input, options);
 
   function open(ctx = globalThis.WaffleNavHost) {
     if (!globalThis.document?.createElement) return ctx?.project ? exportProject(ctx.project()) : null;

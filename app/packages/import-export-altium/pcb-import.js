@@ -1924,6 +1924,7 @@ globalThis.WafflePCB = (() => {
       report("Coverlay outlines not kept, as Waffle draws the coverlay from the layer stack and the board regions");
       evidence?.("Coverlay outline",src,"dropped",null,"Waffle draws the coverlay from the layer stack and the board regions.");
     };
+    const sharedNet=()=>report("Nets with the name of another net of the board, numbered to keep them apart");
     // One unionId per source union index, the same on every read of the file (the Altium copy re-reads it).
     const unionOf=n=>"union:"+(ids?ids.link("union:"+n):"altium-"+n);
     const evidence=fidelity && ((kind,ref,status,target,reason)=>{
@@ -2001,6 +2002,10 @@ globalThis.WafflePCB = (() => {
     function component(p,i,sourceRecord,ref=sourceRecord){
       let heightError=false;
       const exact=fullRecords?["PATTERN","SOURCEDESIGNATOR","SOURCECOMMENT"].map(k=>[k,field(p,k)?.trim()]).filter(([k,v])=>v!==p[k]):[];
+      if(fullRecords){
+        const plain=exact.find(([k])=>k==="PATTERN")?.[1]??p.PATTERN??"",full=R.fullName(plain,field(p,"FOOTPRINTDESCRIPTION"));
+        if(full!==plain)exact.push(["PATTERN",full]);
+      }
       if(exact.length){p={...p,...Object.fromEntries(exact)};if(streams&&!isLib)doc.sourceRecordVersion=1;}
       const part=newPart(p,i);part.def.sourceName=name;
       if(p.HEIGHT!=null&&p.HEIGHT!==""){
@@ -2121,6 +2126,7 @@ globalThis.WafflePCB = (() => {
           classLines.push(...pinPairLines(boardFields));}
       }
       let compIndex=0,netIndex=0;
+      const netName=netNamer(sharedNet);
       for(const p of data){
         const t=p.RECORD?.toLowerCase();
         if(t==="component")component(p,compIndex++,null,at(p));
@@ -2132,7 +2138,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,p.NAME||"Net "+netIndex);netIndex++;}
+        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName(p.NAME||"Net "+netIndex));netIndex++;}
       }
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2313,7 +2319,11 @@ globalThis.WafflePCB = (() => {
       if(!doc.outline.length)notes.push("No editable board perimeter was present in the Board6 record.");
       const dataPath=key=>streams.has(key+"6/data")?key+"6/data":key+"/data";
       evidence?.("Board settings",dataPath("board")+"#0","approximated",null,"Board geometry, layer stack and supported settings translated.");
-      netNames(streams).forEach((net,i)=>{nets.set(i,net);evidence?.("Net",dataPath("nets")+"#"+i,"kept");});
+      const plainNets=fullRecords&&netNames(streams,false);
+      netNames(streams,fullRecords,sharedNet).forEach((net,i)=>{
+        nets.set(i,net);if(plainNets&&net!==plainNets[i]&&!isLib)doc.sourceRecordVersion=1;
+        evidence?.("Net",dataPath("nets")+"#"+i,"kept");
+      });
       if(drillDrawing && board.DRILLSYMBOLASENUM==="0"){
         try{drillMap=drillManager(get("drillmanager"));}catch{ /* Unknown framing keeps the native drill drawing. */ }
       }
@@ -2672,8 +2682,21 @@ globalThis.WafflePCB = (() => {
     doc.notes=notes.slice();
     return {documents:isLib?[]:[doc],library,notes,...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
   }
-  function netNames(streams){
-    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>p.NAME||"Net "+i);
+  // Two net records are two nets, also where their stored names read the same: the second is "NAME (2)".
+  function netNamer(shared){
+    const taken=new Set(),numbers=new Map();
+    return name=>{
+      let own=name,n=numbers.get(name)||1;
+      while(taken.has(own))own=name+" ("+(++n)+")";
+      numbers.set(name,n);taken.add(own);
+      if(own!==name)shared?.();
+      return own;
+    };
+  }
+  // The net of each net record. exact: as an import with fullRecords names them.
+  function netNames(streams,exact=true,shared=undefined){
+    const apart=netNamer(shared);
+    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>exact?apart(field(p,"NAME")||"Net "+i):p.NAME||"Net "+i);
   }
   // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
   // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged. fullRecords: as the

@@ -166,7 +166,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return stripInstanceNoise(s);
   }
-  function canonicalBody(b, bodyModels) {
+  function canonicalBody(b, bodyModels, digest) {
     if (!b || typeof b !== "object") return stripInstanceNoise(b);
     const copy = {...b};
     delete copy.ownerSide;
@@ -183,7 +183,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const rawAsset = bodyModels.get(copy.modelId);
         const actual = rawAsset?.assetId ? bodyModels.get(rawAsset.assetId) : rawAsset;
         const payload = actual?.zlib || actual?.stepText;
-        if (typeof payload === "string") copy._payloadDigest = uniqueId(payload) + ":" + payload.length;
+        if (typeof payload === "string") copy._payloadDigest = digest(payload);
       }
     }
     return stripInstanceNoise(copy);
@@ -223,14 +223,29 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
-  // The full name of a footprint written as `pattern` (AR.plainName), with the number that keeps two apart.
-  const fullPattern = (name, pattern) => clean(name).trim() + pattern.slice(AR.plainName(name).length);
+  // The name every Altium file gives a footprint of `def`, {name, fullName}: the one it has in the PcbLib, by which Altium
+  // and KiCad find it, and its own. `patterns` is the map of deduplicateFootprints.
+  const namedBy = patterns => (def, fp) => {
+    const own = String(fp?.name || def?.name || ""), plain = AR.plainName(own);
+    const name = patterns?.get(fp) || patterns?.get((def?.mirrorOf || def?.id) + "\u0000" + plain.toLowerCase()) || patterns?.get("\u0000" + clean(own).trim()) || plain;
+    return name ? {name, fullName: plain ? AR.numberedName(own, name) : name} : null;
+  };
+  // namedBy for the board and the sheets of a project, made at its first use. A note names each footprint that changes its name.
+  function footprintNames(project, report) {
+    let named;
+    return (def, fp) => {
+      named ||= namedBy(deduplicateFootprints(extractDefs(project, "footprint"), project).defToPattern);
+      const out = named(def, fp), own = clean(fp?.name || def?.name || "").trim();
+      if (out && own && out.name !== own) report?.("Footprint \"" + own + "\" is named \"" + out.name + "\", its name in the Altium library of this project.");
+      return out;
+    };
+  }
   function deduplicateFootprints(defs, project, report) {
     const boardExtras = collectBoardFootprintExtras(project);
     const byBase = new Map(); // baseLower -> [{pattern, sig}]
     const usedPatterns = new Set();
     const entries = [];
-    const defToPattern = new Map();
+    const defToPattern = new Map(); // by definition id, footprint, id and plain name, and the footprint's own name
     const allFor = def => {
       const list = [];
       const seen = new Set();
@@ -245,52 +260,57 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       if (Array.isArray(def.footprints)) for (const alt of def.footprints) pushFp(alt, !def.footprint && !list.length);
       return list;
     };
-    for (const [idx, def] of defs.entries()) {
-      const extra = boardExtras.get(def.id);
-      const mapKey = def.id || def;
-      for (const [fi, {fp, primary}] of allFor(def).entries()) {
-        const useExtra = primary ? extra : null;
-        const bodies = fp.bodies3d?.length ? fp.bodies3d : useExtra?.bodies3d || [];
-        const bodyModels = bodies.length ? new Map([...(useExtra?.bodyModels?.entries() || []), ...(fp.bodyModels || []).map(a => [a.id, a])]) : null;
-        const m3 = (primary ? def.model3d : null) || fp.model3d || useExtra?.model3d || null;
-        const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(useExtra?.height) || 0;
-        const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
-        const base = AR.plainName(name) || "Footprint_" + (idx + 1);
-        const baseKey = base.toLowerCase();
-        const m3Digest = m3 ? (
-          m3.sha256 || m3.model?.sha256 ||
-          (typeof m3.stepText === "string" ? uniqueId(m3.stepText) + ":" + m3.stepText.length : "") ||
-          (typeof m3.zlib === "string" ? uniqueId(m3.zlib) + ":" + m3.zlib.length : "") ||
-          (typeof m3.model?.zlib === "string" ? uniqueId(m3.model.zlib) + ":" + m3.model.zlib.length : "")
-        ) : "";
-        const sig = JSON.stringify([
-          canonSet(fp.pads),
-          canonSet(fp.shapes, canonicalShape),
-          canonSet(bodies, b => canonicalBody(b, bodyModels)),
-          m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
-          round4(height)
-        ]);
-        const group = byBase.get(baseKey);
-        const hit = group?.find(x => x.sig === sig);
-        const altKey = (typeof mapKey === "string" ? mapKey : "") + "\u0000" + baseKey;
-        if (hit) {
-          if (primary) defToPattern.set(mapKey, hit.pattern);
-          defToPattern.set(fp, hit.pattern);
-          if (typeof mapKey === "string") defToPattern.set(altKey, hit.pattern);
-          continue;
-        }
-        let pattern = base, n = 1;
-        while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
-        if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
-        if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in Windows-1252 characters. Its description starts with its own name.");
-        usedPatterns.add(pattern.toLowerCase());
-        const rec = {def, fp, pattern, fullName: base === AR.plainName(name) ? fullPattern(name, pattern) : pattern, sig, extra: useExtra, primary};
-        entries.push(rec);
+    const rows = defs.flatMap((def, idx) => allFor(def).map(({fp, primary}, fi) => {
+      const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
+      const base = AR.plainName(name) || "Footprint_" + (idx + 1);
+      return {def, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
+    }));
+    const sharing = new Map();
+    for (const {baseKey} of rows) sharing.set(baseKey, (sharing.get(baseKey) || 0) + 1);
+    const digests = new Map(), digest = payload => {
+      if (!digests.has(payload)) digests.set(payload, uniqueId(payload) + ":" + payload.length);
+      return digests.get(payload);
+    };
+    // What tells two footprints of one name apart.
+    const signature = ({def, fp, primary, extra}) => {
+      const bodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
+      const ownModels = new Map((fp.bodyModels || []).map(a => [a.id, a])), bodyModels = {get: id => ownModels.get(id) || extra?.bodyModels?.get(id)};
+      const m3 = (primary ? def.model3d : null) || fp.model3d || extra?.model3d || null;
+      const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
+      const m3Digest = m3 ? (
+        m3.sha256 || m3.model?.sha256 ||
+        (typeof m3.stepText === "string" ? digest(m3.stepText) : "") ||
+        (typeof m3.zlib === "string" ? digest(m3.zlib) : "") ||
+        (typeof m3.model?.zlib === "string" ? digest(m3.model.zlib) : "")
+      ) : "";
+      return JSON.stringify([
+        canonSet(fp.pads),
+        canonSet(fp.shapes, canonicalShape),
+        canonSet(bodies, b => canonicalBody(b, bodyModels, digest)),
+        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
+        round4(height)
+      ]);
+    };
+    for (const row of rows) {
+      const {def, fp, primary, name, base, baseKey, extra} = row, mapKey = def.id || def;
+      const sig = sharing.get(baseKey) > 1 ? signature(row) : "";
+      const group = byBase.get(baseKey), hit = group?.find(x => x.sig === sig);
+      const own = clean(name).trim(), known = pattern => {
         if (primary) defToPattern.set(mapKey, pattern);
         defToPattern.set(fp, pattern);
-        if (typeof mapKey === "string") defToPattern.set(altKey, pattern);
-        if (group) group.push(rec); else byBase.set(baseKey, [rec]);
-      }
+        if (typeof mapKey === "string") defToPattern.set(mapKey + "\u0000" + baseKey, pattern);
+        if (!defToPattern.has("\u0000" + own)) defToPattern.set("\u0000" + own, pattern);
+      };
+      if (hit) { known(hit.pattern); continue; }
+      let pattern = base, n = 1;
+      while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
+      if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
+      if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in at most 255 Windows-1252 characters. Its description starts with its own name.");
+      usedPatterns.add(pattern.toLowerCase());
+      const rec = {def, fp, pattern, fullName: base === AR.plainName(name) ? AR.numberedName(name, pattern) : pattern, sig, extra, primary};
+      entries.push(rec);
+      known(pattern);
+      if (group) group.push(rec); else byBase.set(baseKey, [rec]);
     }
     return {entries, defToPattern};
   }
@@ -306,12 +326,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const counts = {components: 0, pins: 0, shapes: 0, parameters: 0};
     const libName = options.name || project?.name || "Library";
 
-    // Resolve disambiguated footprint pattern names if a companion PcbLib map is provided or derivable.
-    let patternMap = options.patternMap || null;
-    if (!patternMap) {
-      const fpDefs = extractDefs(project || input, "footprint");
-      if (fpDefs.length) patternMap = deduplicateFootprints(fpDefs, project, report).defToPattern;
-    }
+    // The footprint names of the PcbLib written with this library, or of the one that would be.
+    const named = namedBy(options.patternMap || deduplicateFootprints(extractDefs(project || input, "footprint"), project, report).defToPattern);
 
     const usedNames = new Set();
     const namedDefs = defs.map((def, idx) => {
@@ -517,15 +533,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
 
       // Footprint / SPICE / IBIS model links (RECORD=44 container + RECORD=45/46/47/48 entries),
       // under the footprint names the PcbLib written with this library uses.
-      const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
-      const origFpBase = String(def.footprint?.name || def.name || "").trim();
-      const renamedFootprintName = mappedFp && String(def.footprintName || "").trim().toLowerCase() === origFpBase.toLowerCase();
-      const link = (name, pinMap, pattern = null) => name && (pattern || (pattern = AR.plainName(name))) ? {name: pattern, fullName: fullPattern(name, pattern), pinMap} : null;
+      const link = (fp, pinMap) => fp ? {...named(def, fp), pinMap} : null;
       AR.modelRecords((owner, fields) => pushText([fields[0], ["OWNERINDEX", owner], ["OWNERPARTID", -1], ...fields.slice(1)]), 0, def, [
-        mappedFp || def.footprint?.name ? link(def.footprint?.name || def.name, def.footprint?.pinMap || def.pinMap, mappedFp) : null,
-        ...(renamedFootprintName ? [] : [link(def.footprintName, def.pinMap)]),
-        ...(def.footprints || []).map(alt => alt?.name ? link(alt.name, alt.pinMap, patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + AR.plainName(alt.name).toLowerCase()) : null)) : null),
-        ...(def.footprintModels || []).map(m => m?.name ? {...m, ...link(m.name, m.pinMap)} : m)]);
+        link(def.footprint, def.footprint?.pinMap || def.pinMap),
+        link(def.footprintName && {name: def.footprintName}, def.pinMap),
+        ...(def.footprints || []).map(alt => alt?.name ? link(alt, alt.pinMap) : null),
+        ...(def.footprintModels || []).map(m => m?.name ? {...m, ...link(m, m.pinMap)} : m)]);
 
       totalWeight += frames.length;
       streams.push([key + "/Data", concatBytes(frames)]);
@@ -753,7 +766,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const padRef = (def.id || pattern) + "/Pad[" + padIdx + "] " + (p.number || p.id || "");
         if (p.kind === "via") {
           if (!(p.diameter > 0 && p.drill > 0)) { counts.skippedVias++; onFeature?.("Via", "dropped", padRef, "Footprint via has invalid diameter or drill."); continue; }
-          const simplified = (p.stackMode && p.stackMode !== "simple") || p.backdrill || (p.shape && p.shape !== "round");
+          const simplified = p.backdrill || [p, ...Object.values(p.padStack || {})].some(row => row?.shape && row.shape !== "round");
           if (simplified) {
             counts.simplifiedVias++;
             report("Footprint via shape or backdrill settings were simplified in the binary .PcbLib record.");
@@ -962,5 +975,5 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     };
   }
 
-  return Object.freeze({exportSchLib, exportPcbLib, zlibCompress});
+  return Object.freeze({exportSchLib, exportPcbLib, footprintNames, zlibCompress});
 })();

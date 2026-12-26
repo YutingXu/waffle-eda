@@ -1411,17 +1411,46 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   // An added part is written the same way. Its name survives this import, an edited copy of that and the next import.
   const added = place(pidpPcbBytes, {name: "电容_Ω", pads: [pad], shapes: [{kind: "text", layer: "Silk", text: "Ω测", x: 0, y: 2, size: 1, width: .1}]}, {value: "贴片"});
   const last = components(added.out.bytes).at(-1);
-  assert.match(last, /\|PATTERN=\?\?_\?\|.*\|SOURCECOMMENT=\?\?\|/);
-  assert.ok(last.endsWith("|UNICODE__PATTERN=" + codes("电容_Ω") + "|UNICODE__SOURCECOMMENT=" + codes("贴片") + "|UNICODE=EXISTS"), last);
+  assert.match(last, /\|PATTERN=U\+7535U\+5BB9_U\+03A9\|FOOTPRINTDESCRIPTION=\?\?_\?\|.*\|SOURCECOMMENT=\?\?\|/);
+  assert.ok(last.endsWith("|UNICODE__FOOTPRINTDESCRIPTION=" + codes("电容_Ω") + "|UNICODE__SOURCECOMMENT=" + codes("贴片") + "|UNICODE=EXISTS"), last);
   assert.equal(added.fp.name, "电容_Ω");
-  // Altium itself keeps only its own form of the field.
-  const own = WaffleSourceFile.open(added.out.bytes).write(new Map([["components6/data", R.concatBytes(components(added.out.bytes).map(r => framed(r.replace(/\|%UTF8%PATTERN=[^|]*/, "") + "\0")))]]));
-  for (const bytes of [added.out.bytes, own]) {
-    const again = edit(bytes, doc => { doc.items.find(i => i.ref === "U901").x += 1; });
-    assert.equal(nameOf(readPcb(again.copy.name, again.copy.bytes), "U901"), "电容_Ω");
-    assert.ok(components(again.copy.bytes).at(-1).endsWith("|UNICODE=EXISTS"));
-  }
+  const again = edit(added.out.bytes, doc => { doc.items.find(i => i.ref === "U901").x += 1; });
+  assert.equal(nameOf(readPcb(again.copy.name, again.copy.bytes), "U901"), "电容_Ω");
+  assert.ok(components(again.copy.bytes).at(-1).endsWith("|UNICODE=EXISTS"));
   console.log("PASS component texts beyond ASCII survive import, an edited copy and import again");
+
+  // What a part was given and the copy does not hold is refused, also by an import that reads no exact texts itself.
+  for (const value of ["測\0試", "a\0b"]) assert.throws(() => place(pidpPcbBytes, {name: "F", pads: [pad], shapes: []}, {value}), /did not reproduce/);
+  assert.throws(() => place(pidpPcbBytes, {name: "Ω|1", pads: [pad], shapes: []}), /did not reproduce the texts of/);
+  const noted = readPcb("Added.PcbDoc", pidpPcbBytes);
+  noted.library.push({id: "tab", name: "TAB", prefix: "U", value: "", parameters: {Note: "one\ttwo"}, footprint: {name: "TAB", pads: [pad], shapes: []}});
+  noted.documents[0].items.push({id: "u9", kind: "part", def: "tab", ref: "U901", value: "v", x: 40, y: -30, angle: 0, layer: "Top"});
+  assert.ok(WaffleSourceCopy.prepare(noted.documents[0], noted.library, pidpPcbBytes, {project: noted}).diagnostics.some(n => /tabs and other control characters .* are written as spaces/.test(n)));
+
+  // Net names beyond Windows-1252 read the same in their plain field: they stay two nets, by the exact names beside it.
+  const records = (bytes, name) => { const data = Buffer.from(WaffleIO.streams(bytes).get(name)), rows = []; for (let at = 0; at < data.length;) { const size = data.readUInt32LE(at); rows.push(data.subarray(at + 4, at + 4 + size).toString("latin1").replace(/\0$/, "")); at += 4 + size; } return rows; };
+  const nets = records(pidpPcbBytes, "nets6/data"), named = nets.map(r => r.match(/\|NAME=([^|]*)/)[1]), rename = change => altered({"nets6/data": R.concatBytes(nets.map((r, k) => framed(change(r, k) + "\0")))});
+  const twoNets = rename((r, k) => k > 1 ? r : r.replace(/\|NAME=[^|]*/, "|NAME=??") + "|UNICODE__NAME=" + codes(["电源", "接地"][k]) + "|UNICODE=EXISTS");
+  const uses = (doc, net) => doc.items.reduce((n, i) => n + (i.net === net) + Object.values(i.pinNets || {}).filter(v => v === net).length, 0), source = readPcb("Plain.PcbDoc", pidpPcbBytes).documents[0];
+  const own = edit(twoNets, () => {});
+  assert.deepEqual(Buffer.from(own.copy.bytes), Buffer.from(twoNets));
+  assert.deepEqual(["电源", "接地"].map(n => uses(own.doc, n)), named.slice(0, 2).map(n => uses(source, n)));
+  assert.equal(own.doc.sourceRecordVersion, 1);
+  const track = doc => doc.items.find(i => i.kind === "track" && !i.arc && i.net !== "电源");
+  const joined = edit(twoNets, doc => { track(doc).net = "电源"; });
+  assert.equal(uses(joined.doc, "电源"), uses(own.doc, "电源") + 1);
+  const old = earlier(twoNets);
+  assert.equal(old.documents[0].sourceRecordVersion, undefined);
+  assert.deepEqual(Buffer.from(WaffleSourceCopy.prepare(old.documents[0], old.library, twoNets, {project: old}).bytes), Buffer.from(twoNets), "an earlier project copies as before");
+  // Two records of one name are two nets as well.
+  const twins2 = readPcb("Twins.PcbDoc", rename((r, k) => k === 1 ? r.replace(/\|NAME=[^|]*/, "|NAME=" + named[0]) : r));
+  assert.deepEqual([named[0], named[0] + " (2)"].map(n => uses(twins2.documents[0], n)), named.slice(0, 2).map(n => uses(source, n)));
+  assert.ok(twins2.documents[0].notes.some(n => /numbered to keep them apart/.test(n)));
+  // A net the copy adds is written as Altium writes one.
+  const wired = place(pidpPcbBytes, {name: "F", pads: [pad, {...pad, number: "2", x: 3}], shapes: []}, {pinNets: {1: "新网", 2: "两网"}});
+  assert.ok(records(wired.out.bytes, "nets6/data").at(-1).endsWith("|UNICODE__NAME=" + codes("两网") + "|UNICODE=EXISTS"));
+  assert.deepEqual({...readPcb(wired.out.name, wired.out.bytes).documents[0].items.find(i => i.ref === "U901").pinNets}, {1: "新网", 2: "两网"});
+  console.log("PASS net names beyond Windows-1252 stay apart, and an added part's texts are read back exactly");
 }
 
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");

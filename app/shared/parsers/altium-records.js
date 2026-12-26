@@ -32,10 +32,12 @@ globalThis.WaffleAltiumRecords = (() => {
   function decodeCp1252(bytes) { return cp1252.decode(bytes); }
   function encodeCp1252(text, allowRawBytes = false) {
     const s = String(text ?? ""), out = new Uint8Array(s.length);
+    // Most of a whole file is ASCII, whose UTF-8 bytes are the same ones. Any other character takes more bytes than units.
+    const step = 1024;
     for (let i = 0; i < s.length; i++) {
+      if (i % step === 0 && s.length - i >= step && utf8Enc.encodeInto(s.slice(i, i + step), out.subarray(i, i + step)).read === step) { i += step - 1; continue; }
       const c = s.charCodeAt(i);
       out[i] = c < 0x80 || (c >= 0xa0 && c <= 0xff) || (allowRawBytes && UNDEFINED_CP1252.has(c)) ? c : CP1252[c] ?? 0x3f;
-      if (i % step === 0 && s.length - i >= step && utf8Enc.encodeInto(s.slice(i, i + step), out.subarray(i, i + step)).read === step) { i += step - 1; continue; }
     }
     return out;
   }
@@ -152,9 +154,9 @@ globalThis.WaffleAltiumRecords = (() => {
     return line;
   }
   const cleanField = s => String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\|/g, "\u00a6").replace(/[\x00-\x1f]/g, " ");
+  const PLAIN_TEXT = /^[ -{}~]*$/; // printable ASCII without "|": cleanField and Windows-1252 leave it as it is
   function record(fields, report) {
     const out = [];
-  const PLAIN_TEXT = /^[ -{}~]*$/; // printable ASCII without "|": cleanField and Windows-1252 leave it as it is
     for (const [k, raw] of fields) {
       if (raw === undefined || raw === null) continue;
       if (typeof raw !== "string" || PLAIN_TEXT.test(raw)) { out.push(k + "=" + raw); continue; }
@@ -169,25 +171,44 @@ globalThis.WaffleAltiumRecords = (() => {
   // A text with "?" for each character outside Windows-1252, as an 8-bit field has it.
   const plainText = s => decodeCp1252(encodeCp1252(s));
   // A property row of a binary PCB file. Altium ends one that has text beyond ASCII with the character codes of each such
-  // field (UNICODE__<key>) and UNICODE=EXISTS. KiCad takes a footprint's name and description from the %UTF8% form instead.
+  // field (UNICODE__<key>) and UNICODE=EXISTS. KiCad takes the name of a net and a footprint's description from the %UTF8% form instead.
   function pcbRecord(fields, report) {
     const wide = fields.filter(([, v]) => typeof v === "string" && /[^\x00-\x7e]/.test(v));
     if (!wide.length) return record(fields, report);
-    return record([...fields.map(([k, v]) => [k, typeof v !== "string" || k === "PATTERN" || k === "DESCRIPTION" ? v : plainText(v)]),
+    return record([...fields.map(([k, v]) => [k, typeof v !== "string" || k === "NAME" || k === "DESCRIPTION" ? v : plainText(v)]),
       ...wide.map(([k, v]) => ["UNICODE__" + k, encodeWideText(cleanField(v))]), ["UNICODE", "EXISTS"]], report);
   }
   // A footprint library names its patterns in Windows-1252 only, and a reader finds the footprint by that name. Any
   // other character is written there as its code point (U+57FA), and the name itself stands first in the description.
   const plainChar = ch => isCp1252Char(ch.codePointAt(0)) ? ch : "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
-  const plainName = name => Array.from(cleanField(name), plainChar).join("").trim();
-  const nameFirst = (name, description) => !description || description.startsWith(name) ? description || name : name + ": " + description;
+  // A library holds a name in at most 255 bytes. A longer one keeps its start and ends in a code of the whole name, with
+  // room for the number that keeps two footprints apart and for the ending of the file KiCad makes of each.
+  const NAME_LENGTH = 220, nameStem = NAME_LENGTH - 9;
+  function plainName(name) {
+    const own = cleanField(name).trim(), plain = Array.from(own, plainChar).join("").trim();
+    return plain.length > NAME_LENGTH ? plain.slice(0, nameStem) + "_" + uniqueId(own) : plain;
+  }
+  // The full name of a footprint written as `pattern` (plainName), with the number that keeps two apart.
+  const numberedName = (name, pattern) => cleanField(name).trim() + pattern.slice(plainName(name).length);
+  const nameFirst = (name, description) => !description ? name : (description + ": ").startsWith(name + ": ") ? description : name + ": " + description;
   // The name that plainName wrote as `plain`, from its description; `plain` itself where that does not start with it.
   function fullName(plain, description) {
-    let name = "", spelled = "";
-    if (/U\+[0-9A-F]{4}/.test(plain)) for (const ch of String(description ?? "")) {
-      name += ch; spelled += plainChar(ch);
-      if (spelled === plain) return name;
-      if (!plain.startsWith(spelled)) break;
+    const text = String(description ?? "");
+    if (/U\+[0-9A-F]{4}/.test(plain)) {
+      let name = "", spelled = "";
+      for (const ch of text) {
+        name += ch; spelled += plainChar(ch);
+        if (spelled === plain) return name;
+        if (!plain.startsWith(spelled)) break;
+      }
+    }
+    const [, stem, number = ""] = /^(.*_[A-Z]{8})(_\d+)?$/.exec(plain) || [];
+    // Names of more than a thousand characters are not looked for: each ": " of the text can end the name.
+    if (stem?.length === NAME_LENGTH) for (let end = text.indexOf(": "); ; end = text.indexOf(": ", end + 1)) {
+      const name = end < 0 ? text : text.slice(0, end);
+      if (name.length > 1024) break;
+      if (name.endsWith(number) && plainName(name.slice(0, name.length - number.length)) === stem) return name;
+      if (end < 0) break;
     }
     return plain;
   }
@@ -357,9 +378,9 @@ globalThis.WaffleAltiumRecords = (() => {
     const named = new Map(), described = new Map();
     for (const fm of def.footprintModels || []) if (fm?.name && fm.description) described.set(String(fm.name).trim().toLowerCase(), fm.description);
     for (const fp of footprints) {
-      const name = String(fp?.name || "").trim(), lower = name.toLowerCase();
+      const name = fp?.fullName ? fp.name : plainName(fp?.name ?? ""), lower = name.toLowerCase();
       if (!name || named.has(lower)) continue;
-      const full = fp.fullName || name, description = fp.description || described.get(full.toLowerCase());
+      const full = fp.fullName || cleanField(fp.name).trim(), description = fp.description || described.get(full.toLowerCase());
       named.set(lower, {name, pinMap: fp.pinMap || null, description: full === name ? description || name : nameFirst(full, description)});
     }
     if (!named.size && !models.length && !def.spiceModel && !def.ibisModel) return;
@@ -987,7 +1008,7 @@ globalThis.WaffleAltiumRecords = (() => {
 
   return Object.freeze({
     MIL, DXP, TICK, TICK_SQ, TICK_GRID,
-    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field, pcbRecord, plainText, plainName, nameFirst, fullName,
+    isCp1252Char, decodeCp1252, encodeCp1252, decodeUtf8Field, pcbRecord, plainText, plainName, numberedName, nameFirst, fullName,
     mod, n4, tickMM, ticks, roundEven, mil, T, TRUE, dxp, dxpTicks, delphiFloat,
     frame, properties, propertyRecord, asciiPropertyRecord, decodeAsciiUtf8Line, textLine,
     cleanField, record, encodeWideText, decodeWideText, wideStringRows, wideStrings, encodeParamText, decodeParamText,

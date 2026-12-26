@@ -1147,6 +1147,35 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   console.log("PASS deep regressions + round-2 fixes + round-2/3 reviewer checks");
 }
 
+// One footprint has one name in the board, the schematic and both libraries, as Altium and KiCad find it by that: numbered
+// where two share it or differ in case only, at most 255 bytes, in Windows-1252. The full name is read back from each.
+{
+  const long = "x".repeat(300), names = ["基板", "SAME", "SAME", "Case", "CASE", long + "A", long + "B"];
+  const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  board.outline = [[0, 0], [90, 0], [90, 50], [0, 50]];
+  names.forEach((name, k) => {
+    project.library.push({id: "d" + k, name: "PART" + k, prefix: "U", value: "", symbol: {pins: [{number: "1", name: "A", x: 0, y: 0}], shapes: []},
+      footprint: {name, pads: [{number: "1", x: 0, y: 0, w: 1 + k / 10, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
+    for (const d of [board, sheet]) d.items.push({id: d.id + k, kind: "part", def: "d" + k, ref: "U" + k, value: "v", link: "l" + k, x: 10 + 10 * k, y: 10, angle: 0, ...(d === board ? {layer: "Top", pinNets: {}} : {})});
+  });
+  const pcb = X.exportBoard(project, board), sch = X.exportSchematic(project, sheet), all = X.exportProject(project);
+  const pcbLib = X.exportPcbLib(project, {name: "Names"}), schLib = X.exportSchLib(project, {name: "Names"});
+  const found = (text, key) => [...text.matchAll(new RegExp("\\|" + key + "=([^|\\r\\n\\0]*)", "g"))].map(m => m[1]);
+  const inBoard = found(pcb.content, "PATTERN"), full = ["基板", "SAME", "SAME_2", "Case", "CASE_2", ...names.slice(5)];
+  assert.deepEqual(inBoard.slice(0, 5), ["U+57FAU+677F", "SAME", "SAME_2", "Case", "CASE_2"]);
+  assert.equal(new Set(inBoard).size, names.length);
+  assert.ok(inBoard.every(name => name.length <= 255));
+  const file = ext => all.files.find(f => f.name.endsWith(ext)).content, inside = lib => [...WaffleIO.streams(lib.bytes).values()].map(v => Buffer.from(v).toString("latin1")).join("");
+  for (const other of [found(file(".PcbDoc"), "PATTERN"), found(sch.content, "MODELNAME"), found(file(".SchDoc"), "MODELNAME"), found(inside(schLib), "MODELNAME"), found(inside(pcbLib), "PATTERN")])
+    assert.deepEqual([...other].sort(), [...inBoard].sort());
+  for (const [out, read] of [[pcb, d => d.footprint.name], [pcbLib, d => d.footprint.name], [sch, d => d.footprintName], [schLib, d => d.footprintName]])
+    assert.deepEqual(WaffleIO.read(out.name, out.bytes).library.map(read).sort(), [...full].sort());
+  assert.ok(all.diagnostics.some(n => n.includes("\"基板\" is named \"U+57FAU+677F\"")));
+  // A text board of an earlier version has the name in its own field.
+  const line = "|RECORD=Component|ID=0|LAYER=TOP|X=0mil|Y=0mil|ROTATION=0|PATTERN=??|%UTF8%PATTERN=" + Buffer.from("基板").toString("latin1") + "|SOURCEDESIGNATOR=U1\r\n|RECORD=Pad|COMPONENT=0|NAME=1|LAYER=TOP|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|ROTATION=0\r\n";
+  assert.equal(WafflePCB.read("Old.PcbDoc", null, line).library[0].footprint.name, "基板");
+}
+
 // A footprint via keeps its land on each layer in the library, and a pad its corner on each layer in a text board.
 {
   const lands = {Top: {diameter: .8}, Mid: {diameter: .5}, Bottom: {diameter: .9}}, row = (shape, ratio) => ({w: 2, h: 1.6, shape, ...(ratio && {roundrectRadiusRatio: ratio})});

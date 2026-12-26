@@ -67,9 +67,10 @@ globalThis.WafflePCBPatch = (() => {
     });
   }
   // ------------------------------------------------------------------ net resolver & binary primitive codecs
-  function createNetResolver(streams,replacements){
+  // fullRecords: as standalone() has it.
+  function createNetResolver(streams,replacements,fullRecords){
     const path="nets6/data";
-    const names=WafflePCB.netNames(new Map([...streams,...replacements]));
+    const names=WafflePCB.netNames(new Map([...streams,...replacements]),fullRecords);
     const map=indexes(names);
     const usedUids=new Set();
     const netSrc=replacements.get(path)||streams.get(path);
@@ -92,7 +93,7 @@ globalThis.WafflePCBPatch = (() => {
       let uid,n=0;
       do{uid=R.uniqueId("Waffle/Net/"+netName+"/"+(n++));}while(usedUids.has(uid));
       usedUids.add(uid);
-      const recBlock=R.textBlock(R.record([
+      const recBlock=R.textBlock(R.pcbRecord([
         ["SELECTION","FALSE"],["LAYER","TOP"],["LOCKED","FALSE"],["POLYGONOUTLINE","FALSE"],
         ["USERROUTED","TRUE"],["KEEPOUT","FALSE"],["UNIONINDEX",0],["PRIMITIVELOCK","FALSE"],
         ["NAME",netName],["VISIBLE","TRUE"],["COLOR",7709086],["LOOPREMOVAL","TRUE"],
@@ -300,9 +301,9 @@ globalThis.WafflePCBPatch = (() => {
   // fullRecords: the import that is edited read each layer's lands and offsets (sourceRecordVersion).
   function standalone(streams,edits,fullRecords=false){
     const replacements=new Map(),changes=[],groups=new Map(),seen=new Set();
-    const names=WafflePCB.netNames(streams),nets=indexes(names);
+    const names=WafflePCB.netNames(streams,fullRecords),nets=indexes(names);
     let resolveNet=null;
-    const netResolver=()=>{resolveNet??=createNetResolver(streams,replacements);return resolveNet;};
+    const netResolver=()=>{resolveNet??=createNetResolver(streams,replacements,fullRecords);return resolveNet;};
     let twins;
     function group(path,type,track){
       if(!groups.has(path)){
@@ -1558,7 +1559,7 @@ globalThis.WafflePCBPatch = (() => {
       if(!ownerPads.has(owner))ownerPads.set(owner,[]);
       ownerPads.get(owner).push(idx);
     });
-    const resolveNet=createNetResolver(streams,replacements);
+    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion===1);
     const byPadIndex=new Map();
     for(const edit of padEdits){
       const owner=ownerByRec.get(edit.componentSourceRecord);
@@ -1904,7 +1905,7 @@ globalThis.WafflePCBPatch = (() => {
         if(!usedUids.has(u)){usedUids.add(u);return u;}
       }
     };
-    const resolveNet=createNetResolver(streams,replacements);
+    const resolveNet=createNetResolver(streams,replacements,context.afterDoc?.sourceRecordVersion===1);
     const secCount=sec=>{
       const hdr=replacements.get(sec+"/header")||streams.get(sec+"/header");
       if(hdr?.length===4)return new DataView(hdr.buffer,hdr.byteOffset,hdr.byteLength).getUint32(0,true);
@@ -2002,6 +2003,7 @@ globalThis.WafflePCBPatch = (() => {
       const nameOn=item.showRef??(boardLabels?boardLabels.some(a=>a.field==="ref"):hiddenLabels?!hiddenLabels.some(a=>a.field==="ref"):true);
       const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
       const compUid=nextUid("comp/"+item.id);
+      const ownName=R.cleanField(fp.name||def.name||item.ref||"Footprint").trim(),pattern=R.plainName(ownName);
       const rotAlt=R.mod(-(item.angle||0),360);
       const compFields=[
         ...(allExplicit?[["ID",owner]]:[]),
@@ -2009,7 +2011,7 @@ globalThis.WafflePCBPatch = (() => {
         ["LOCKED",item.locked===true?"TRUE":"FALSE"],["POLYGONOUTLINE","FALSE"],
         ["USERROUTED","TRUE"],["KEEPOUT","FALSE"],["PRIMITIVELOCK","TRUE"],
         ["X",milText(units(item.x,label))],["Y",milText(units(-item.y,label))],
-        ["PATTERN",fp.name||def.name||item.ref||"Footprint"],
+        ["PATTERN",pattern],...(pattern===ownName?[]:[["FOOTPRINTDESCRIPTION",R.nameFirst(ownName,fp.description||"")]]),
         ["NAMEON",nameOn?"TRUE":"FALSE"],["COMMENTON",commentOn?"TRUE":"FALSE"],
         ["GROUPNUM",0],["COUNT",0],
         ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
@@ -2244,6 +2246,7 @@ globalThis.WafflePCBPatch = (() => {
           newParamHeaders++;
           newParamBlocks.push(R.textBlock(R.record([["PRIMITIVEID","Component"],["ID","Component#"+compIdx],["COUNT",entries.length]])));
           for(const [k,v] of entries)newParamBlocks.push(R.textBlock(R.pcbRecord([["NAME",k],["VALUE",String(v)]])));
+          if(entries.flat().some(v=>R.cleanField(v)!==String(v)))(result.notes||=new Set()).add("Line breaks, tabs and other control characters in the parameters of an added part are written as spaces, and | as \u00a6.");
         }
       }
     }
