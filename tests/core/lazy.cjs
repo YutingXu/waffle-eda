@@ -147,7 +147,7 @@ assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic"}]}), []);
 for (const a of ["library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol", "library-sources"])
   assert.deepEqual(L.forAction(a, "schematic"), ["WaffleLibrary"], a);
 assert.ok(L.forAction("rules", "pcb").includes("WaffleRulesEditor") && L.forAction("stackup", "pcb").includes("WaffleStackupUI"));
-assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLength"]], "the tuning tools need the engine only");
+assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLengthUI"]], "the tuning tools are the module's own");
 assert.deepEqual(L.forAction("viaTemplates", "pcb"), ["WaffleViaStackUI"]);
 assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules"], "placing a via checks manufacturing rules for its stack");
 assert.equal(L.forAction("via", "schematic"), null);
@@ -175,7 +175,7 @@ assert.deepEqual(L.files("WaffleConnectivity"), [curves, "packages/connectivity/
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", boardShape:{cutouts:[[]]}}]}).includes("WaffleGeometryCurves"));
 assert.ok(!L.boardRenderers({documents:[{kind:"pcb"}]}).includes("WaffleGeometryCurves"), "board references stay cold");
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", items:[]}]}).includes("WaffleGeometryCurves"), "materialized boards load synchronous copper geometry before paint");
-assert.ok(L.boardRenderers({documents:[{kind:"pcb", lengthTuning:{meanders:[{id:"m1"}]}}]}).includes("WaffleLength"), "boards with stored meanders preload WaffleLength for grips and context menus");
+assert.ok(L.boardRenderers({documents:[{kind:"pcb", lengthTuning:{meanders:[{id:"m1"}]}}]}).includes("WaffleLengthUI"), "boards with stored meanders preload WaffleLengthUI for grips and context menus");
 for (const n of ["WaffleBoardShapeEditing", "WaffleBoardShapeSources", "WaffleDXF", "WaffleSTEP", "WaffleViaFence"]) {
   const files = L.files(n);
   assert.ok(files.includes("packages/pcb-editing/board-shape.js") && files.indexOf("packages/pcb-editing/board-shape.js") < files.length - 1, n + " gets authoring before first use");

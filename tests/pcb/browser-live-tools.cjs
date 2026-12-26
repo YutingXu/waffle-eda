@@ -878,7 +878,18 @@ module.exports = async function liveTools(browser) {
   }
   async function boardDrag() { await setup([VIA]); await act("board-edit-vertices", 200); return [[60, 40], [56, 37]]; }
   async function cornerDrag() { await roomDrag(); await act("room-edit-vertices", 200); await click([20, 25]); return [[28, 30], [33, 33]]; }
-  const DRAGS = {"room tab":roomDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag,
+  async function meanderDrag() {
+    await setup([TUNED, VIA]);
+    const from = await inPage(async () => {
+      await WaffleLazy.need("WaffleLengthUI");
+      const h = WaffleNavHost, d = h.doc(), s = WaffleLength.begin(d, h.defs(), {trackId:"long", at:[15, 30], target:46, amplitude:1.5, gap:.4}); s.move([25, 32]);
+      const plan = s.commit(), touched = WaffleLength.touchedOf(d, plan); h.edit(() => WaffleLength.applyPlan(d, plan, touched), undefined, WaffleLength.planHint(d, touched));
+      const def = WaffleLength.meanders(h.doc())[0]; h.select(WaffleLength.meanderItems(h.doc(), def).map(i => i.id));
+      return WaffleLength.meanderGrips(h.doc(), def.id).handles.find(g => g.name === "amplitude").at;
+    });
+    await wait(150); return [from, [from[0], from[1] + Math.sign(from[1] - 30) * 4]];
+  }
+  const DRAGS = {"room tab":roomDrag, "meander's handle":meanderDrag, "part group":groupDrag, "panel spacing":panelDrag, "drawing object":sheetDrag,
     "shape's corner":regionDrag([30, 25], [35, 30]), "shape's edge":regionDrag([30, 14], [35, 14]), "bend line":lineDrag, "board corner":boardDrag, "room's corner":cornerDrag};
   await inPage(() => WaffleLazy.need(["WaffleSyncStatus", "WafflePanel", "WafflePanelUI", "WaffleLasso", "WaffleReviewAnnotate", "WaffleDRCInspector", "WaffleDRCView", "WaffleAdaptive", "WaffleAdaptiveSensors", "WaffleUIKit", "WafflePinSwap", "WaffleBusRoute"].filter(n => WaffleLazy.modules().includes(n))));
   // Dispatched on the canvas, as a browser takes the pointer away; the mouse button is let go after it.
@@ -886,8 +897,9 @@ module.exports = async function liveTools(browser) {
   const CANCELS = {Escape:() => key("Escape"), Undo:undo, "a cancelled pointer":() => lose("pointercancel"), "a lost pointer":() => lose("lostpointercapture"), Delete:() => key("Delete")};
   for (const [name, start] of Object.entries(DRAGS)) {
     await check("escape: a drag of a " + name + " lands when it is not cancelled", async () => {
-      const [from, to] = await start(), before = await design(); await press(from, to); assert.ok(await live(), "a drag is work under way");
-      await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design");
+      const [from, to] = await start(), before = await design(), depth = await steps(); await press(from, to); assert.ok(await live(), "a drag is work under way");
+      await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design"); assert.equal(await steps(), depth + 1, "one undo step");
+      await undo(); await wait(120); assert.equal(await design(), before, "one undo takes it back");
     });
     for (const [how, cancel] of Object.entries(CANCELS)) {
       await check("escape: " + how + " cancels a drag of a " + name, async () => {

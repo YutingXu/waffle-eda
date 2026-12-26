@@ -263,6 +263,14 @@ module.exports = async function liveCommands(browser) {
     const keys = await byKeys("measure", 40);
     assert.equal(await inPage(() => WaffleNavHost.tool()), "measure", "control: " + keys); await loaded("WaffleLasso"); assert.deepEqual(await inPage(() => [T.modes(), WaffleNavHost.tool()]), [[], "measure"]);
   });
+  await check("length tuning that loads: only Escape, another tool and another document withdraw it", async () => {
+    const leave = {nothing:() => {}, Undo:() => inPage(() => WaffleNavHost.act("undo")), Escape:() => key("Escape"), "another tool":() => act("measure"), 
+      "another document":() => inPage(() => { const h = WaffleNavHost; return h.selectDocument(h.project().documents.find(d => d !== h.doc()).id); })};
+    for (const [how, run] of Object.entries(leave)) {
+      await inPage(async () => { await T.setup("pcb"); const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.name = "Renamed"; }, undefined, [{doc:d, items:[], fields:["name"]}]); }); await slow("WaffleLengthUI"); await act("length-tune"); assert.equal(await status(), "Loading…", "control: it loads"); await run(); await loaded("WaffleLengthUI"); await wait(150);
+      assert.equal(await inPage(() => WaffleNavHost.tool()), {nothing:"length-tune", Undo:"length-tune", "another tool":"measure"}[how] || "select", how);
+    }
+  });
   await check("two commands that load start in the order they were asked, whichever arrives first", async () => {
     for (const first of ["WaffleLasso", "WafflePinSwap"]) {
       await inPage(() => T.setup("pcb")); await slow("WaffleLasso", "WafflePinSwap"); await act("lasso-select"); await act("pin-swap");
