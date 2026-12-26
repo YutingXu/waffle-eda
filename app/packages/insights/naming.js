@@ -475,7 +475,7 @@ globalThis.WaffleNaming = (() => {
       const fileName = () => String(project.name || "project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".waffle-naming.json";
       bar.append(button(t("naming.export"), async () => {
         const name = fileName(), text = JSON.stringify(x.exportConventions(project), null, 2) + "\n";
-        try { if (IO?.exportFile) { await IO.exportFile(name, text); host.info?.(t("naming.exported", {file: name})); } } catch (e) { host.info?.(e.message); }
+        try { if (IO?.exportFile && await IO.exportFile(name, text) !== false) host.info?.(t("naming.exported", {file: name})); } catch (e) { host.info?.(e.message); }
       }), button(t("naming.import"), async () => {
         try {
           const f = await IO?.pickFile?.([".json"]);

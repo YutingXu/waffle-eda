@@ -205,12 +205,13 @@ globalThis.WaffleSavedViews = (() => {
       if (context.signal?.aborted) controller.abort();
     };
     const dispose = ["change","document","replace","selection"].map(event => host.on(event, stop));
-    const feature = options.feature;
+    const feature = options.feature, check = G.WaffleProjectSession.exportCheck(() => !controller.signal.aborted);
     if (feature) dispose.push(G.WafflePrefs.on("butter." + feature, stop));
     try {
       stop();
       return await G.WafflePrint.prepareDocument(host.project(),{...options, signal:controller.signal}, {}, consume);
-    } finally { for (const off of dispose) off?.(); }
+    } catch (error) { check(); throw error; }
+    finally { for (const off of dispose) off?.(); }
   }
 
   let transition = 0;

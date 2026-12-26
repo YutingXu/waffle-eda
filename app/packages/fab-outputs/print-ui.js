@@ -32,7 +32,7 @@ globalThis.WafflePrintUI = (() => {
   function unmount() { document.getElementById("atrium-print-root")?.remove(); }
   async function print(project, options, name, providers={}) {
     const result=await prepareDocument(project,{...options,attachments:false,includeProject:false,projectArchive:undefined},providers,r=>r);
-    if (options?.signal?.aborted || options?.isCurrent?.() === false) return false;
+    options?.check?.();
     return output(result, name || fileName(project));
   }
   // The one print path: every print (documents here, reports in print-report.js) ends in it.
@@ -90,16 +90,17 @@ globalThis.WafflePrintUI = (() => {
   }
   // The other output beside the one that opened the dialog, Cancel, and the opening command as the primary. Enter in a
   // field presses nothing; Mod+P in the dialog runs Print… or Export PDF… (editor.js printTarget). work(button, signal)
-  // returns the status it ends with; the dialog stays open.
+  // returns the status it ends with; a cancelled one has none, and the preview's status is back. The dialog stays open.
   function outputActions(mode, work) {
+    let rest = null, said = null;
     const act = (label, which) => ({label, async run(d, signal) {
-      d.update({status: "Working…"});
-      try {
-        const text = await work(which, signal);
-        if (text) d.update({status: text});
-      } catch (e) {
-        if (!signal.aborted) d.update({status: globalThis.WaffleUIKit.statusLine(e.message || String(e), {tone: "danger"})}); // silent: cancelled when the dialog closed mid-run
-      }
+      const K = globalThis.WaffleUIKit, now = d.querySelector(".ui-dialog-status"), working = K.statusLine("Working…", {busy: true});
+      let end;
+      if (now !== said) rest = now;
+      d.update({status: working});
+      try { const text = await work(which, signal); end = text && K.statusLine(text); }
+      catch (e) { if (!signal.aborted && e?.name !== "AbortError") end = K.statusLine(e.message || String(e), {tone: "danger"}); } // silent: cancelled
+      if (end || d.open && working.isConnected) d.update({status: said = end || rest});
       return false;
     }});
     const print = act("Print…", "print"), pdf = act("Export PDF…", "pdf"), primary = mode === "pdf" ? pdf : print;
@@ -239,18 +240,13 @@ globalThis.WafflePrintUI = (() => {
     const actions = outputActions(how.mode, async (which, signal) => {
       project = ctx.project; const ticket = revision;
       const unchanged = host?.project?.() === project && WaffleProjectSession.capture(host, {revision:true});
-      const isCurrent = () => !signal.aborted && ticket === revision && ctx.isCurrent?.() !== false && (!unchanged || unchanged());
-      if (!isCurrent()) return "";
-      if (which === "print") {
-        const done = await print(project,{...options(),signal,isCurrent},undefined,providers);
-        return done === false ? "Printing cancelled." : "Sent to the printer.";
-      }
+      const check = WaffleProjectSession.exportCheck(() => ctx.isCurrent?.() !== false && (!unchanged || unchanged()), {signal, settings: () => ticket === revision});
+      check();
+      if (which === "print") return await print(project,{...options(),signal,check},undefined,providers) === false ? "" : "Sent to the printer.";
       const bytes = await preparePDF(project, {...options(),signal},providers), name = fileName(project);
-      if (!isCurrent()) return "";
-      const saved = await ctx.exportFile(name, bytes);
-      if (!isCurrent()) return "";
-      if (!saved) return "Export cancelled.";
-      ctx.info?.("Exported " + name);
+      check();
+      if (!await ctx.exportFile(name, bytes)) return "";
+      if (ctx.isCurrent?.() !== false) ctx.info?.("Exported " + name);
       return "Exported " + name + " · " + Math.round(bytes.length / 1024) + " KB";
     });
     d = globalThis.WaffleShell.dialog({title: (how.mode === "pdf" ? "Export PDF" : "Print") + " · " + (project.name || "Project"), size: "large", height: 760, labelWidth: 120,

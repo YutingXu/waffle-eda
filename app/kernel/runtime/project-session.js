@@ -164,6 +164,17 @@ globalThis.WaffleProjectSession = (() => {
       (!revision || authoredRevision(host) === stamp) && (!document || (documentId() === docId && (!exact || host.doc?.() === doc)));
   }
 
+  // An export writes the design it began with, or nothing. The returned check runs after each wait, last before the
+  // file is written, and throws the sentence for the export's status line. isCurrent: the design is still that one;
+  // settings: so are the choices it was made with. A stopped export (signal) is an AbortError, which says nothing.
+  function exportCheck(isCurrent, {signal, settings} = {}) {
+    return () => {
+      if (signal?.aborted) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
+      if (settings?.() === false) throw Error("The output settings changed. Export again.");
+      if (!isCurrent()) throw Object.assign(Error("The design changed. Export again."), {code: "stale_source"});
+    };
+  }
+
   // Whether what an editor replaces as a whole is still what it was opened on: read() gives it from the project as it
   // is now. A command's edit lands on that project, so an editor that writes back all it read asks this first.
   function holdValue(read) {
@@ -335,5 +346,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, exportCheck, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

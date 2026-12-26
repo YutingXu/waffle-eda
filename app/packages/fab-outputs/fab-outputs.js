@@ -2328,11 +2328,8 @@ globalThis.WaffleFabOutputs = (() => {
       return a.board != null && b.board != null ? a.board === b.board : a.rev != null && a.rev === b.rev;
     }
     function checkDownload(selected, source) {
-      if (!d.open) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
-      if (choice !== selected || ctx.isCurrent?.() === false || (ctx.currentProject && ctx.currentProject() !== ctx.project) ||
-          !ctx.project.documents.includes(doc) || (source && !sameVersion(source, version()))) {
-        throw Error("The design or output settings changed. Export again.");
-      }
+      WaffleProjectSession.exportCheck(() => ctx.isCurrent?.() !== false && (!ctx.currentProject || ctx.currentProject() === ctx.project) &&
+        ctx.project.documents.includes(doc) && (!source || sameVersion(source, version())), {signal: {aborted: !d.open}, settings: () => choice === selected})();
     }
     // Copper pours out of date or still settling: the analysis leaves them pending (no solve on this
     // thread) while settle() waits for the live repour or runs Repour All with its progress display;
@@ -2373,7 +2370,7 @@ globalThis.WaffleFabOutputs = (() => {
           await load(true);
           if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
-        }, e => { if (settling?.ac === ac) { settling = null; if (e?.name !== "AbortError") say(e.message); } throw e; });
+        }, e => { if (settling?.ac === ac) { settling = null; if (!ac.signal.aborted) say(e?.name === "AbortError" ? "" : e.message); } throw e; });
       settling = {ac, promise, abort: () => ac.abort()};
       return promise;
     }
@@ -2514,8 +2511,8 @@ globalThis.WaffleFabOutputs = (() => {
     async function save(file) {
       if (busy) return false;
       busy = true;
+      const selected = choice, was = doc;
       try {
-        const selected = choice, was = doc;
         doc = board(doc.id);
         checkDownload(selected);
         if (!settling && (!model || doc !== was || modelVersion && !sameVersion(modelVersion, version()))) {
@@ -2536,7 +2533,7 @@ globalThis.WaffleFabOutputs = (() => {
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
         say("");
         if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + (files.length === 1 ? " file" : " files") + ")"); return; }
-      } catch (e) { if (e?.name !== "AbortError") say(e.message); }
+      } catch (e) { if (e?.name !== "AbortError") say(e.message); else if (d.open && choice === selected) say(); }
       finally { busy = false; }
       return false;
     }

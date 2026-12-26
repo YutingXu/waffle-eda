@@ -504,12 +504,12 @@ globalThis.WaffleNetlist = (() => {
   async function exportAction(format) {
     if (!host) return;
     try {
-      const p = host.project(), d = host.doc?.(), current = captureTarget();
+      const PS = WaffleProjectSession, p = host.project(), d = host.doc?.(), check = PS.exportCheck(PS.capture(host, {revision:true}));
       // The File menu lists the whole compiled schematic or the active board's pad nets.
       const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
       const r = await (await client()).export("netlist-" + format,p,{...target,
         date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
-      if (!current()) throw Error("The project or document changed. Export the netlist again.");
+      check();
       const {components,nets} = r.details.counts;
       if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
       const file = r.files[0];

@@ -4,12 +4,12 @@
 // the detached S-expression files and this UI module hands them to the host save bridge.
 globalThis.WaffleKiCadLibraryUI = (() => {
   async function exportLibrary(host = globalThis.WaffleNavHost, scope = "kicad-sym") {
-    const project = host.project(), rev = host.revision?.(), session = host.folderProject?.();
+    const PS = globalThis.WaffleProjectSession, project = host.project(), session = host.folderProject?.(), check = PS.exportCheck(PS.capture(host, {revision: true}));
     if (session?.completeFor("export") === false) await session.requireClosure({purpose: "export"});
     await session?.ensureImportReports?.();
-    if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
+    check();
     const result = await WaffleTranslatorClient.export("kicad", project, {scope, provenance: globalThis.WaffleImportReports?.provenance() || []});
-    if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
+    check();
     const files = result.files || [];
     if (!files.length) throw Error("No KiCad library file was generated.");
     let outName, outData;

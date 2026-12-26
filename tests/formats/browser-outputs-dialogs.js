@@ -3,6 +3,7 @@
 // The output dialogs on the one builder (Export PDF, Print, Apply fab profile, Fab profiles, Fabrication outputs,
 // Export 3D model, Export Altium project, the IDX notices, Open Altium project): each primary does its own work and
 // no other, Cancel and Escape write nothing, Enter in a field starts no export, and a picked row keeps the focus.
+// Every export answers an edit that lands in it, a cancelled save and a failed one alike (WaffleProjectSession.exportCheck).
 // node tests/formats/browser-outputs-dialogs.js
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -187,7 +188,8 @@ module.exports = async function outputDialogs(browser) {
     const editWhile = async (action, opened) => {
       await page.evaluate(() => { const free = new Promise(resolve => { window.__free = resolve; }); window.__asked = false;
         window.__gesture = WaffleNavHost.afterWorkspaceGesture; WaffleNavHost.afterWorkspaceGesture = async copy => { window.__asked = true; await free; return copy(); }; });
-      await run(action); await opened?.();
+      if (action) await run(action);
+      await opened?.();
       await page.waitForFunction(() => window.__asked);
       await page.evaluate(() => { const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += 1; }); WaffleNavHost.afterWorkspaceGesture = window.__gesture; window.__free(); });
     };
@@ -205,6 +207,52 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual((await written()).exports, []);
     await page.keyboard.press("Escape"); await closed();
     console.log("PASS an edit while an export waits for its worker: nothing is written");
+
+    // Every other export that an edit lands in writes nothing, says so and stays usable; one whose save the user cancels
+    // says nothing; a failed one names the reason. Then it writes its files.
+    await page.evaluate(() => {
+      WaffleNavHost.edit(() => { WaffleMCAD.store(WaffleNavHost.doc()).inbox = [{id: "a1", ident: {number: "1"}, status: "accepted"}]; });
+      const {exportFile, printPDF} = WaffleHost, answer = write => (...file) => {
+        if (window.__disk === "cancelled") return Promise.resolve(false);
+        if (window.__disk) return Promise.reject(Error(window.__disk));
+        return write(...file);
+      };
+      Object.assign(WaffleHost, {exportFile: answer(exportFile), printPDF: answer(printPDF)});
+    });
+    const disk = answer => page.evaluate(answer => { window.__disk = answer; }, answer);
+    const CHANGED = "The design changed. Export again.", info = page.locator("#status");
+    // [action, its button (none: the command exports at once), files, on the page: no worker takes the design]
+    for (const [action, button, count, onPage] of [["export-pdf", "Export PDF…", 1, true], ["export-pdf", "Print…", 1, true], ["fab", "Export fab ZIP", 1], ["step", "Export…", 1],
+      ["export-dxf", "Export DXF…", 1], ["export-ipc356", null, 1], ["export-idf", null, 2], ["export-idx-baseline", null, 1], ["export-idx-response", null, 1],
+      ["export-netlist-kicad", null, 1], ["export-kicad-sym", null, 1], ["export-schlib", null, 1]]) {
+      const label = action + (button ? " " + button : ""), dxf = action === "export-dxf";
+      const surface = dxf ? page.locator(".bsh-dialog") : top(), status = !button ? info : dxf ? surface.locator(".bsh-message") : surface.locator(".ui-dialog-status");
+      const press = dxf ? surface.locator(".bsh-primary") : button && foot(surface).getByRole("button", {name: button, exact: true});
+      const total = async () => { const {exports, prints} = await written(); return exports.length + prints.length; };
+      const says = (text, why) => status.filter({hasText: text}).waitFor().catch(async () => assert.fail(label + " " + why + ": " + JSON.stringify(await status.allTextContents())));
+      if (button) { await run(action); await press.waitFor(); await page.waitForTimeout(300); }
+      const start = () => button ? press.click() : run(action);
+      if (onPage) await press.evaluate(b => { b.click(); const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += 1; }); });
+      else await editWhile(null, start);
+      await says(CHANGED, "says that the design changed");
+      assert.equal(await total(), 0, label + " writes nothing of a changed design");
+      await disk("The disk is full.");
+      await start(); await says("The disk is full.", "names the reason of a failure");
+      await disk("cancelled");
+      if (!button) await page.evaluate(() => WaffleNavHost.info("At rest"));
+      await start(); await page.waitForTimeout(1500);
+      const text = (await status.allTextContents()).join("");
+      if (!button) assert.equal(text, "At rest", label + " says nothing when it is cancelled");
+      else assert.doesNotMatch(text, /Working|Generating|cancel|changed|Exported|disk/i, label + " says nothing when it is cancelled");
+      await disk(null);
+      await start();
+      for (const until = Date.now() + 20000; !await page.evaluate(n => window.__exports.length + window.__prints.length >= n, count);) { assert.ok(Date.now() < until, label + " exports again"); await page.waitForTimeout(50); }
+      assert.equal(await total(), count, label + " writes its files once");
+      if (dxf) await page.locator("#dock-tab-board-shape").press("Delete");
+      else if (action === "export-kicad-sym") await page.getByRole("dialog", {name: "Export notes"}).getByRole("button", {name: "Done"}).click();
+      else if (button) { if (await surface.count()) await page.keyboard.press("Escape"); await closed(); }
+    }
+    console.log("PASS every export: an edit during it writes nothing and is said, a cancelled one is silent, a failure names its reason");
 
     // Apply fab profile: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
     const revision = () => page.evaluate(() => WaffleNavHost.revision());

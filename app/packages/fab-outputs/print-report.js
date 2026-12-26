@@ -256,10 +256,7 @@ globalThis.WafflePrintReport = (() => {
       report ??= await resolve(how.report);
       if (!d.open) return "";
       const r = result && result.options.paper === o.paper && result.options.margin === o.margin && result.options.orientation === o.orientation ? result : build();
-      if (which === "print") {
-        const done = await P.output(r, r.name);
-        return done === false ? "Printing cancelled." : "Sent to the printer.";
-      }
+      if (which === "print") return await P.output(r, r.name) === false ? "" : "Sent to the printer.";
       const save = ctx.exportFile || G.WaffleIO?.exportFile;
       if (!save) throw Error("Saving files is unavailable here.");
       const bytes = r.bytes();

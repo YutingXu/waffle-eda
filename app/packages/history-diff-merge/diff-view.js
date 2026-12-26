@@ -1668,7 +1668,7 @@ globalThis.WaffleDiffView = (() => {
       try {
         if (!G.WaffleDiffExport) await G.WaffleLazy.need("WaffleDiffExport");
         const name = await G.WaffleDiffExport[kind](S, host);
-        if (name) say(T(printing ? "diff.view.printed" : "diff.view.exported", {file: name}));
+        say(name ? T(printing ? "diff.view.printed" : "diff.view.exported", {file: name}) : "");
       } catch (e) { say(T(printing ? "diff.view.print_failed" : "diff.view.export_failed", {error: e.message})); }
     };
     return [{label: "Print…", title: "Print the PDF report: the system print panel picks the printer", run: run("print")},

@@ -544,13 +544,14 @@ globalThis.WafflePanelUI = (() => {
           {label: "Panel drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { statusText.textContent = e.message; } }},
           {label: "Order notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { statusText.textContent = e.message; } }},
           {label: "3D model (STEP)…", run: async () => {
-            const target = cur(), unchanged = WaffleProjectSession.capture(host, {revision:true});
+            const PS = WaffleProjectSession, target = cur(), unchanged = PS.capture(host, {revision:true});
+            const check = PS.exportCheck(() => unchanged() && docById(pid) === target, {signal: {get aborted() { return closed; }}});
             try {
               if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
-              if (closed || !unchanged() || docById(pid) !== target) return;
+              check();
               const r = PN().step(host.project(), target, {format:"step"});
               await save(r.name, r.data);
-            } catch (e) { statusText.textContent = e.message; }
+            } catch (e) { if (e?.name !== "AbortError") statusText.textContent = e.message; }
           }}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
