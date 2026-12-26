@@ -1386,8 +1386,10 @@ globalThis.WaffleRules = (() => {
     "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
     "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
     "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
-  const surroundings=doc=>JSON.stringify([new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
-    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,...READ_MODULES.filter(name=>globalThis[name])]);
+  // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
+  const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest];
+  const surroundings=doc=>JSON.stringify([...unrecorded(doc),...READ_MODULES.filter(name=>globalThis[name])]);
   // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
   function firstOfEach(all,limit){
     const listed=new Map();
@@ -3567,7 +3569,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,

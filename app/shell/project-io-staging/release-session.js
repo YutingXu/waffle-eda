@@ -65,9 +65,12 @@ globalThis.WaffleReleaseSession = (() => {
   }
   function open() {
     let session = null, told = null, scripts = 0, clean = true, checked = false;
+    // All that the worker's copy holds of the open design: its edits, what changes without one (WaffleRules.unrecorded: a
+    // loaded enclosure or 3D model, adopted copper, the day, the language) and the user's settings.
     const state = () => {
-      const H = WaffleNavHost;
-      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), H.project().activeVariant, WaffleTranslatorClient.userSettings()]);
+      const H = WaffleNavHost, project = H.project();
+      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), project.activeVariant, WaffleTranslatorClient.userSettings(),
+        project.documents.filter(d => d.kind === "pcb").map(WaffleRules.unrecorded)]);
     };
     // The page edits on between two parts; half of one design and half of another is no design.
     function* parts(project, files) {

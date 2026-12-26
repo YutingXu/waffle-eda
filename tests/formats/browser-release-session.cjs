@@ -94,6 +94,26 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(r.rows.length > 8 && r.rows.every(x => x.cancelled && x.ms < 300 && x.open === 0), JSON.stringify(r.rows));
       assert.ok(r.files > 0, r.error);
     }
+    { // An enclosure that loads between two checks, or between the check and the release, is no edit: the next one reads it.
+      const r = await page.evaluate(async () => {
+        for (const name of ["WaffleMCADStep", "WaffleSTEP"]) await WaffleLazy.need(name);
+        const H = WaffleNavHost, p = H.project(), b = p.documents.find(d => d.kind === "pcb"), S = WaffleSTEP;
+        const enc = WaffleMCADStep.enclosure(S.step(S.model(p, b.id, {components: false}), {deterministic: true}), {name: "lid.step"});
+        const set = {name: "Rules", outputs: [{id: "d", kind: "drc", enabled: true, options: {format: "json"}}], package: {mode: "folder"}, folder: "x"};
+        const of = r => r.checks.find(c => c.id === "drc").summary, W = WaffleReleaseSession.open(), out = {}, told = () => [H.revision(), H.authoredRevision?.()].join();
+        H.edit(() => { WaffleMCAD.store(b).enclosure = {name: "lid.step", digest: enc.digest, offset: enc.offset, rz: enc.rz, gap: 1}; }, "Enclosure", [{doc: b, fields: ["mcad"]}]);
+        const before = await W.check(p, set, K.opts).done, from = told(); out.before = of(before);
+        WaffleMCADStep.attach(b, enc);
+        const page = () => of(WaffleRelease.preflight(p, set, K.opts));
+        const reasons = r => r.checks.map(c => ({check: c.id, reason: "Bench board"}));
+        const released = await W.release(p, set, {...K.opts, preflight: before, overrides: reasons(before), recheck: true}).done;
+        out.release = of({checks: released.record.gates}); out.check = of(await W.check(p, set, K.opts).done); out.page = page(); out.edited = told() !== from;
+        const pours = b.pcbDrawing ||= {}, had = pours.sourceHatchSignature; pours.sourceHatchSignature = "adopted"; K.workers = 0;
+        await W.check(p, set, K.opts).done; out.adopted = K.workers; if (had === undefined) delete pours.sourceHatchSignature; else pours.sourceHatchSignature = had;
+        W.close(); H.act("undo"); return out;
+      });
+      assert.notEqual(r.before, r.page, "the enclosure matters"); assert.deepEqual([r.check, r.release, r.edited, r.adopted], [r.page, r.page, false, 1], JSON.stringify(r));
+    }
     { // an edit while the files are made: no release of half of each
       const r = await page.evaluate(async () => {
         const H = WaffleNavHost, p = H.project(), W = WaffleReleaseSession.open(), preflight = await W.check(p, K.set, K.opts).done;
