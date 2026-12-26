@@ -1081,7 +1081,7 @@ globalThis.WaffleRules = (() => {
         return !a||b&&!a.byNet&&b.byNet?{r,a:b,b:a}:{r,a,b};
       };
       const holds=({a,b},i,j)=>!a||a(i)&&(!b||b(j))||a(j)&&(!b||b(i));
-      const rows=byType.clearance.map(r=>({...row(r),above:above().get(r.id)?.map(x=>({...x,...row(x)}))}));
+      const rows=byType.clearance.map(r=>({...row(r),above:above().get(r.id)?.map(rule=>({...rule,...row(rule)}))}));
       function first(i,j){for(const x of rows)if(holds(x,i,j))return x;return null;}
       function least({r,above},i,j){
         if(above)r=lessOf(r,above,list[i],list[j],y=>holds(y,i,j));
