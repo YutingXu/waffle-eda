@@ -4240,7 +4240,7 @@ globalThis.WafflePolygonPour=(()=>{
           const gap=at(e+d.airGap/2),beyond=at(e+d.airGap+Math.max(.05,d.spokeWidth/2));
           if(inside(gap[0],gap[1],regs)&&inside(beyond[0],beyond[1],regs))connected++;
         }
-        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
+        out.push({polygon:polygon.id,id:o.id,key:o.key,label:o.label,net:o.net,layer:o.layer,component:o.parent?.ref,parent:o.parent,pad:o.pad,entries:d.entries,connected,minEntries:d.minEntries,at:pc.center});
       },null,memo);
     }
     return out;

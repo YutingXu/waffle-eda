@@ -162,22 +162,26 @@ globalThis.WaffleFindings = (() => {
       if (!Array.isArray(x)) {
         res.push(INTO.has(x.check) ? mergedView(x, [x]) : x);
       } else {
-        const p = pick(x);
-        if (Array.isArray(p)) { for (let j = 0; j < p.length; j++) res.push(p[j]); }
-        else res.push(p);
+        for (const g of rowsOf(x)) {
+          let best = g[0];
+          for (const v of g) if (cmpPick(v, best) < 0) best = v;
+          res.push(mergedView(best, g));
+        }
       }
     }
     return res;
   }
   const cmpPick = (a, b) => RANK[a.severity] - RANK[b.severity] ||
     ((b.measure?.required ?? -Infinity) - (a.measure?.required ?? -Infinity)) * (a.measure?.limit === "max" ? -1 : 1);
-  // Findings of different engines about the same objects merge; two of one engine (two acid traps on one
-  // track) are separate findings and stay apart.
-  function pick(g) {
-    if (new Set(g.map(v => v.source)).size < g.length) return g.map(v => mergedView(v, [v]));
-    let best = g[0];
-    for (const v of g) if (cmpPick(v, best) < 0) best = v;
-    return mergedView(best, g);
+  // The rows a group makes, each the findings it stands for. Findings of different engines about the same objects merge;
+  // two of one engine (two acid traps on one track) are separate findings and stay apart, as are findings at different
+  // pads of a part (within, Waffle.about). One that names no pad goes with the first.
+  function rowsOf(g) {
+    const pads = new Map();
+    for (const v of g) { const p = v.raw?.within || "", row = pads.get(p); if (row) row.push(v); else pads.set(p, [v]); }
+    const loose = pads.get("");
+    if (loose && pads.size > 1) { pads.delete(""); pads.values().next().value.push(...loose); }
+    return [...pads.values()].flatMap(row => new Set(row.map(v => v.source)).size < row.length ? row.map(v => [v]) : [row]);
   }
   // The kept finding under the merged check id; which limit bound it, and the others it stands for. The same
   // object while its findings are the same ones (each report merges again; its readers keep their rows).
@@ -253,5 +257,5 @@ globalThis.WaffleFindings = (() => {
   }
 
   return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make,
-    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, placeOf, merge, run});
+    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

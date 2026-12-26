@@ -67,6 +67,9 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
         } else if (x.subject?.legendPrimitive) {
           assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id,x.otherId], "legend:" + x.subject.legendPrimitive),
             "physical legend primitives on the same component keep distinct identities");
+        } else if (x.within) {
+          assert.equal(v.key, WaffleFindings.keyOf(v.check, x.ruleName || "", [x.id, x.otherId], "in:" + x.within));
+          assert.ok(v.keys.includes(legacy), "a waiver saved for the whole component still matches");
         } else assert.equal(v.key, ["unrouted", "length", "matchedLengths", "delay", "matchedDelays"].includes(x.type) && net ? WaffleFindings.keyOf(v.check, x.ruleName || "", [], "net:" + net) : legacy,
           "the remaining keys use their objects, or the net for net-wide checks");
         assert.ok(!JSON.stringify(v).includes('"raw"'), "the engine's object is not serialised");
