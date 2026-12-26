@@ -38,8 +38,9 @@ globalThis.WaffleZClearance = (() => {
     function adjacent(a, b) { const p = info.get(a), q = info.get(b); return !!p && !!q && Math.abs(p.n - q.n) === 1; }
     return {gap, adjacent, layers: keys};
   }
-  // ctx from rules.js: {geo, first(type, o), pairs(F, reach, visit), pieceGap(a, b, limit), flag, notes}
+  // ctx from rules.js: {geo, first(type, o), least(v, eps), pairs(F, reach, visit), pieceGap(a, b, limit), flag, notes}
   function drc(doc, defs, ctx) {
+    const {least} = ctx;
     const Z = dielectric(doc, defs);
     if (Z.layers.length < 2) return 0;
     const F = ctx.geo.copper.filter(f => f.net && f.span && f.span[0] === f.span[1]);
@@ -59,8 +60,9 @@ globalThis.WaffleZClearance = (() => {
       if (r.adjacentOnly !== false && !Z.adjacent(la, lb)) return;
       ctx.candidate?.(r,a,b);
       const dz = Z.gap(la, lb);
-      if (dz == null || dz + EPS >= r.gap) return;
-      const lateral = Math.sqrt(Math.max(0, r.gap * r.gap - dz * dz));
+      const need = least(r.gap, EPS);
+      if (dz == null || dz + EPS >= need) return;
+      const lateral = Math.sqrt(Math.max(0, need * need - dz * dz));
       if (a.box[0] - b.box[2] >= lateral || b.box[0] - a.box[2] >= lateral || a.box[1] - b.box[3] >= lateral || b.box[1] - a.box[3] >= lateral) return;
       const g = ctx.pieceGap(a, b, lateral);
       if (g.d + EPS >= lateral) return;
@@ -151,8 +153,9 @@ globalThis.WaffleZClearance = (() => {
         if (r.adjacentOnly !== false && !Z.adjacent(lf, P.layer)) continue;
         ctx.candidate?.(r,f,subject);
         const dz = Z.gap(lf, P.layer);
-        if (dz == null || dz + EPS >= r.gap) continue;
-        const lateral = Math.sqrt(Math.max(0, r.gap * r.gap - dz * dz));
+        const need = ctx.least(r.gap, EPS);
+        if (dz == null || dz + EPS >= need) continue;
+        const lateral = Math.sqrt(Math.max(0, need * need - dz * dz));
         if (f.box[0] - P.box[2] >= lateral || P.box[0] - f.box[2] >= lateral || f.box[1] - P.box[3] >= lateral || P.box[1] - f.box[3] >= lateral) continue;
         count++;
         // Over the copper: a core point inside the region (pieces of a compound region too).

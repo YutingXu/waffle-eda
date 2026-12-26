@@ -115,13 +115,14 @@ globalThis.WaffleDRCCerts = (() => {
     const HEAD = new Column(Int32Array), NA = new Column(Int32Array), NB = new Column(Int32Array);
     // The required gap and the rule's place in CR, one entry for each pair of them the board has: a rule set asks for
     // few gaps. The first is of a pair no rule matches.
-    let GAP = [-Infinity], RULE = [-1], places = new Map();
+    // LEAST: the gap the pair is judged by (rules.js judgement).
+    let GAP = [-Infinity], LEAST = [-Infinity], RULE = [-1], places = new Map();
     function required(rule, gap) {
       let of = places.get(rule);
       if (!of) places.set(rule, of = new Map());
       let v = of.get(gap);
       if (v === undefined) {
-        of.set(gap, v = GAP.length); GAP.push(gap); RULE.push(rule);
+        of.set(gap, v = GAP.length); GAP.push(gap); LEAST.push(R.least(gap)); RULE.push(rule);
         if (v >= 2 ** (8 * PV.T.BYTES_PER_ELEMENT)) PV.widen(Int32Array); // (until the store is built again)
       }
       return v;
@@ -228,7 +229,7 @@ globalThis.WaffleDRCCerts = (() => {
     const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.at(i) < SPAN0.at(j) || SPAN1.at(j) < SPAN0.at(i));
     // The order a pair is held and measured in (rules.js pairGap): no edit of the board's order changes it.
     const before = (i, j) => {const a = featRow[i].id, b = featRow[j].id; return a < b || a === b && featOrd[i] < featOrd[j];};
-    const bad = p => (PF.at(p) & EXACT) !== 0 && distance(p) + X.EPS < GAP[PV.at(p)];
+    const bad = p => (PF.at(p) & EXACT) !== 0 && distance(p) + X.EPS < LEAST[PV.at(p)];
     // The closest point of each pair that has been a finding, until its copper changes: a rule edit lists every finding
     // again. Other pairs hold none, as pointOf can measure it from the same features.
     const closest = new Map();
@@ -257,7 +258,7 @@ globalThis.WaffleDRCCerts = (() => {
       PV.set(p, r ? required(index.get(r.base ?? r), g) : 0);
       const known = PF.at(p) & EXACT || (PF.at(p) & FAR ? band : gapOf(PA.at(p), PB.at(p))) >= g;
       if (!known) {exact(p, a, b); stats.narrow++;}
-      settle(p, a, b, g);
+      settle(p, a, b, LEAST[PV.at(p)]);
       return !known;
     }
     // Certify one candidate pair (its boxes nearer than held). A pair no rule matches is kept too (gap -Infinity,
@@ -395,7 +396,7 @@ globalThis.WaffleDRCCerts = (() => {
       if (!CR.length && CR2.length) return {rebuild: true, ms: performance.now() - t, reason: "Clearance was off when the store was built"};
       const idx2 = new Map(CR2.map((r, k) => [r, k]));
       let arithmetic = 0, narrow = 0;
-      GAP = [-Infinity]; RULE = [-1]; places = new Map();
+      GAP = [-Infinity]; LEAST = [-Infinity]; RULE = [-1]; places = new Map();
       const ask = p => {if (resolve(p, c, idx2)) narrow++; else arithmetic++;};
       if (own) {for (let p = 0; p < PA.n; p++) if (!(PF.at(p) & DEAD)) ask(p);}
       else {

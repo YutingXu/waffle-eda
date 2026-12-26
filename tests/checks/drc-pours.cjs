@@ -40,6 +40,17 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.equal(near[0].type, "pourClearance");
 });
 
+test("a pour on a board from an Altium file may miss its clearance by 50 nm", () => {
+  const seen = (from, short) => { const d = pour({...board(.2 - short), ...from}, .1); return P.verify(d, new Map(), rules(.2)).violations.map(v => v.what); };
+  const altium = {sourceArcVersion: 1};
+  assert.ok(["Polygon clearance", "Pour clearance"].every(what => seen({}, 25e-6).includes(what)), "another board");
+  for (const short of [13e-6, 25e-6]) assert.deepEqual(seen(altium, short), []);
+  for (const what of ["Polygon clearance", "Pour clearance"]) assert.ok(seen(altium, 2e-3).includes(what), what);
+  const d = pour(board(), .2);
+  Object.assign(d, altium); d.items.push({id: "over", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 5], [22, 5]]});
+  assert.ok(P.verify(d, new Map(), rules(.2)).violations.some(v => v.otherId === "over" && v.actual === 0), "copper the pour covers");
+});
+
 test("a pour around an arc track is clean, outside and inside the bend", () => {
   for (const r of [1.5, 4, 7.3]) for (const outside of [true, false]) {
     const arc = {kind: "arc", c: [15, 10], r, start: 20, end: 160, ccw: true}, d = board();

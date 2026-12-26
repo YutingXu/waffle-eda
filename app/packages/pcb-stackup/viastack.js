@@ -767,7 +767,7 @@ globalThis.WaffleViaStack = (() => {
   const isLaser = (v, keys, st) => v.microvia === true || isMicrovia(v, keys) || !!st?.laser && v.microvia !== false && (v.drill || 0) <= MICRO_DRILL + EPS;
   // DRC for the Layer Pairs and HDI Vias rules (rules.js): called with the rule engine's
   // first(type, object), flag(rule, violation), notes and active(type).
-  function hdiDrc(doc, defs, {first, flag, notes = [], active = () => true} = {}) {
+  function hdiDrc(doc, defs, {first, least = v => v, flag, notes = [], active = () => true} = {}) {
     const keys = keysOf(doc, null, defs), c = hdiConfig(doc, defs, keys), pairs = definedPairs(doc, defs), last = keys.length - 1;
     const lp = active("layerPairs"), hv = active("hdiVias");
     const L = k => "L" + (keys.indexOf(k) + 1);
@@ -810,13 +810,13 @@ globalThis.WaffleViaStack = (() => {
           detail:s.microvias + " microvias stacked at one point exceed the limit of " + max + "; stagger them", at:s.at});
         if (c?.stacking === "staggered" && s.microvias > 1) flag(r, {id:s.ids[0], title:"Stacked vias " + (s.vias[0].net || "(no net)"), what:"Stacked microvias", detail:"The " + hdiName(c) + " build-up is set to staggered microvias", at:s.at});
       }
-      staggerCheck(doc, keys, c, first, flag, target, L);
+      staggerCheck(doc, keys, c, first, least, flag, target, L);
     }
     if (hv && !c) notes.push("The board has no HDI build-up (Design › HDI via setup…): drill-pair lamination and controlled-depth checks were skipped.");
   }
   // Staggered microvias of one net on adjacent pairs that share a layer must sit at least
   // minStagger apart (centre to centre) so neither lands on the other's dimple.
-  function staggerCheck(doc, keys, c, first, flag, target, L) {
+  function staggerCheck(doc, keys, c, first, least, flag, target, L) {
     const micro = (doc?.items || []).filter(v => v.kind === "via" && laserLike(v, keys, c));
     if (micro.length < 2) return;
     const cell = 1, grid = new Map(), keyOf = (x, y) => Math.floor(x / cell) + "," + Math.floor(y / cell);
@@ -832,7 +832,7 @@ globalThis.WaffleViaStack = (() => {
         if (seen.has(pair)) continue;
         const [c2, d2] = spanOf(w), shared = b === c2 || d2 === a;
         const d = Math.hypot(v.x - w.x, v.y - w.y);
-        if (!shared || d < 1e-3 || d + EPS >= min) continue;
+        if (!shared || d < 1e-3 || d + EPS >= least(min, EPS)) continue;
         seen.add(pair);
         flag(r, {id:v.id, otherId:w.id, title:"Staggered microvias " + (v.net || "(no net)") + " (" + L(a) + "–" + L(b) + ", " + L(c2) + "–" + L(d2) + ")", what:"Microvia stagger", actual:round(d), required:min, limit:"min", at:[v.x, v.y], otherAt:[w.x, w.y]});
       }

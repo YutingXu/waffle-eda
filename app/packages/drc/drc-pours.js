@@ -398,7 +398,7 @@ globalThis.WaffleDRCPours = (() => {
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
-      if (p.clearance + K.EPS < need) emit({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
+      if (p.clearance + K.EPS < C.least(need)) emit({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
         title: "Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null});
     }
   }
@@ -424,15 +424,15 @@ globalThis.WaffleDRCPours = (() => {
     const row = f.row || f.item;
     const need = plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance
       : landless && !plane && WaffleLayers.holeOn(row, f.parent, region.layer) ? K.landlessGap(r, C, row.kind) : K.clearanceGap(r, "poly", f.ck);
-    const report = (g, need, what, hole) => g.d + K.EPS >= need ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
+    const report = (g, need, what, hole) => g.d + K.EPS >= C.least(need) ? false : {type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: region.polygon ?? null, otherId: f.id,
       title: "Poured copper " + (pour.polygon || named(net)) + " (" + region.layer + ") ↔ " + f.label + (hole ? " hole" : ""), what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: f.at || g.at, net: region.net};
-    const v = report(gapTo(plane ? f.planeHole : f, rings, grid, need), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
+    const v = report(gapTo(plane ? f.planeHole : f, rings, grid, C.least(need)), need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance", hole);
     if (v || hole) return v;
     // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well,
     // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
     // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
     const holeNeed = !plane && f.planeHole ? K.clearanceLimit(r, "poly", "hole") ?? 0 : 0;
-    return holeNeed > need + K.EPS ? report(gapTo(f.planeHole, rings, grid, holeNeed), holeNeed, "Hole clearance", true) : false;
+    return holeNeed > need + K.EPS ? report(gapTo(f.planeHole, rings, grid, C.least(holeNeed)), holeNeed, "Hole clearance", true) : false;
   }
   // The points of every feature that pair() may measure against a region (holes: some rule has a hole cell), a step at
   // a time as prepare().

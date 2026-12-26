@@ -168,7 +168,7 @@ globalThis.WaffleViaStubs = (() => {
   const counts = rows => ({vias: rows.length, stubs: rows.filter(r => r.stub > EPS).length, over: rows.filter(r => r.status === "over").length,
     backdrilled: rows.filter(r => r.backdrill).length, unused: rows.filter(r => r.status === "unused").length, severed: rows.filter(r => r.status === "severed").length});
   // DRC hook (rules.js): flag(rule, violation) for vias over the Max Via Stub Length rule.
-  function drc(doc, defs, {first, flag, notes} = {}) {
+  function drc(doc, defs, {first, most = v => v, flag, notes} = {}) {
     const rows = [];
     let stack;
     try { stack = measureBoard(doc, defs, null, Infinity, (via, row) => rows.push([via, row])).P; }
@@ -182,7 +182,7 @@ globalThis.WaffleViaStubs = (() => {
         flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ")", what: "Back-drill", detail: "Back-drill to " + stops + " cuts a layer the via connects to (" + row.used.join(", ") + ")", at: row.at});
         continue;
       }
-      if (row.residual > r.max + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrills.length ? " back-drilled from " + row.backdrills.map(b => b.side).join(" & ") : ""),
+      if (row.residual > most(r.max, EPS) + EPS) flag(r, {id: row.id, title: "Via " + row.net + " (" + row.span.join("–") + ", used " + row.used.join(", ") + ")" + (row.backdrills.length ? " back-drilled from " + row.backdrills.map(b => b.side).join(" & ") : ""),
         what: "Via stub", actual: row.residual, required: r.max, limit: "max", at: row.at});
     }
   }

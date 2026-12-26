@@ -343,7 +343,7 @@ globalThis.WaffleXSignals = (() => {
         const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name}));
         if (!r || filterNets && !nets.some(n => filterNets.has(n))) continue;
         const m = run(x); if (m.unrouted) continue;
-        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
+        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < (ps ? min : R.least(min, 1e-6)), high = max != null && v - 1e-6 > (ps ? max : R.most(max, 1e-6));
         if (!low && !high) continue;
         const at = firstAt(doc, m.nets);
         const base = {id: at?.id ?? null, title: "xSignal " + x.name + " (" + m.nets.join(" → ") + ")", what: ps ? "Delay" : "Length", at: at?.at ?? null, xSignal: x.name};
@@ -365,6 +365,7 @@ globalThis.WaffleXSignals = (() => {
           detail: m.note + (ps ? " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : " (target " + ev.target.toFixed(3) + " mm ±" + g.tolerance + " mm)")};
         if (ps) { v.unit = "ps"; v.delay = {actual: m.status === "skew" ? Math.abs(m.skewDelay || 0) : m.delay, required: m.status === "skew" ? g.pairDelayTolerance : ev.targetDelay, limit: m.status === "long" || m.status === "skew" ? "max" : "min"}; }
         else { v.actual = m.status === "skew" ? Math.abs(m.skew || 0) : m.length; v.required = m.status === "skew" ? g.pairTolerance : m.status === "long" ? ev.target + g.tolerance : ev.target - g.tolerance; v.target = ev.target; v.limit = m.status === "long" || m.status === "skew" ? "max" : "min"; }
+        if (!ps && (v.limit === "max" ? v.actual <= R.most(v.required, 0) : v.actual >= R.least(v.required, 0))) continue;
         flag(r, v);
       }
       const unrouted = ev.members.filter(m => m.status === "unrouted").length;
