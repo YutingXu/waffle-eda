@@ -287,7 +287,7 @@ globalThis.WaffleSupportPlaceUI = (() => {
       if (!s) build();
       if (s.parentNode !== panel) { if (anchor?.parentNode === panel) anchor.after(s); else panel.append(s); }
       if (explained.textContent !== text) explained.textContent = text;
-      const why = r?.reason ? Waffle.units.told(r, "reason", unit) : "";
+      const why = r?.reason ? Waffle.units.told(r, "reason", H.units()) : "";
       if (why) { if (reason.textContent !== why) reason.textContent = why; if (!reason.parentNode) explained.after(reason); }
       else if (reason.parentNode) reason.remove();
       pins = v.pins;

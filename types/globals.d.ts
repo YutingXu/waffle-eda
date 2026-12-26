@@ -292,10 +292,10 @@ interface WaffleModelAPI {
     point(at: readonly number[], digits?: number, style?: string): Figure;
     sentence(said: Said, unit?: string): string;
     phrase(t: (key: string, args?: object) => string, key: string, args: object): Said[];
-    record<T extends object>(x: T, ...fields: string[]): T;
+    record<T extends object>(x: T, ...fields: (string | number)[]): T;
     refusal(said: Said, props?: object): Error;
     plain(x: unknown): string;
-    told(x: object, field: string, unit?: string): string;
+    told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };
