@@ -2498,7 +2498,7 @@ globalThis.WaffleFolderProject = (() => {
           savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
           const group = sharedEdit?.group;
           // (The folder's settings were chosen, or a revision of this window did not stay as it was here.)
-          if (!switched && (next.preferDisk || merged.gone.length || merged.dropped?.length)) giveUpSettings();
+          if (!switched && (next.preferDisk || merged.dropped?.length)) giveUpSettings();
           if (keep.size || !same(project.revisions || [],savedRevisions) || !same(project.revision ?? null,savedWorking))
             sharedEdit = {value:projectSettings(project),seq:dirty.next(),group};
           else sharedEdit = null;
