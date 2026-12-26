@@ -241,8 +241,45 @@ globalThis.WaffleSTEPTriangulation = (() => {
       if (cr >= 0) out.push(a, b, c); else out.push(a, c, b);
     }
   }
+  // Lawson flips toward Delaunay on 2D coordinates UV (indexed by vertex id); boundary edges stay. bend, how far an edge
+  // is from the surface, comes first. Before that the triangles without area go, whatever the bend: cutting the long edge
+  // of one would not cut the edges beside it.
+  function flip(T, UV, bend = (a, b) => 0) {
+    const key = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a, edges = new Map();
+    for (let t = 0; t < T.length / 3; t++) for (let k = 0; k < 3; k++) { const kk = key(T[t * 3 + k], T[t * 3 + (k + 1) % 3]); const l = edges.get(kk); if (l) l.push(t); else edges.set(kk, [t]); }
+    const ccw = (a, b, c) => (UV[b][0] - UV[a][0]) * (UV[c][1] - UV[a][1]) - (UV[b][1] - UV[a][1]) * (UV[c][0] - UV[a][0]);
+    const flat = t => ccw(T[t * 3], T[t * 3 + 1], T[t * 3 + 2]) < 1e-14;
+    const inCircle = (a, b, c, d) => {
+      const m = [a, b, c].map(v => { const x = UV[v][0] - UV[d][0], y = UV[v][1] - UV[d][1]; return [x, y, x * x + y * y]; });
+      return m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2]) - m[0][1] * (m[1][0] * m[2][2] - m[2][0] * m[1][2]) + m[0][2] * (m[1][0] * m[2][1] - m[2][0] * m[1][1]) > 1e-12;
+    };
+    const swap = (kk, from, to) => { const l = edges.get(kk); if (l) { const i = l.indexOf(from); if (i >= 0) l[i] = to; } };
+    for (const flats of [true, false]) {
+      const queue = [];
+      for (const [kk, l] of edges) if (l.length === 2 && (!flats || flat(l[0]) || flat(l[1]))) queue.push(kk);
+      let budget = T.length * 4; // in turn, not the last first: that takes a long strip many more flips
+      for (let at = 0; at < queue.length && budget-- > 0;) {
+        const kk = queue[at++], l = edges.get(kk);
+        if (!l || l.length !== 2) continue;
+        // Which way round a triangle without area runs says nothing: the other one tells.
+        const [t1, t2] = flats && flat(l[0]) ? [l[1], l[0]] : l, A = [T[t1 * 3], T[t1 * 3 + 1], T[t1 * 3 + 2]], B = [T[t2 * 3], T[t2 * 3 + 1], T[t2 * 3 + 2]];
+        if (flats && !flat(t2)) continue;
+        const p = A.find(v => !B.includes(v)), q = B.find(v => !A.includes(v));
+        if (p == null || q == null) continue;
+        const ia = A.indexOf(p), a = A[(ia + 1) % 3], b = A[(ia + 2) % 3];
+        if (!(ccw(p, a, q) > 1e-14 && ccw(q, b, p) > 1e-14)) continue;
+        const off = flats ? -1 : bend(p, q) - bend(a, b);
+        if (off > 1e-9 || off > -1e-9 && !inCircle(p, a, b, q)) continue;
+        T[t1 * 3] = p; T[t1 * 3 + 1] = a; T[t1 * 3 + 2] = q; T[t2 * 3] = q; T[t2 * 3 + 1] = b; T[t2 * 3 + 2] = p;
+        edges.delete(kk); edges.set(key(p, q), [t1, t2]);
+        swap(key(a, q), t2, t1); swap(key(b, p), t1, t2);
+        queue.push(key(p, a), key(a, q), key(q, b), key(b, p));
+      }
+    }
+    return T;
+  }
   // The same as an expression, for the script of a worker: it holds everything the functions above refer to.
-  const source = "(() => { const TAU = " + TAU + ", MEET = " + MEET + ";\n" + [TriangulationError, triangulate, partRings, sweep].join("\n") + "\nreturn {triangulate, TriangulationError}; })()";
-  return Object.freeze({triangulate, TriangulationError, source});
+  const source = "(() => { const TAU = " + TAU + ", MEET = " + MEET + ";\n" + [TriangulationError, triangulate, partRings, sweep, flip].join("\n") + "\nreturn {triangulate, TriangulationError, flip}; })()";
+  return Object.freeze({triangulate, TriangulationError, flip, source});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleSTEPTriangulation;
