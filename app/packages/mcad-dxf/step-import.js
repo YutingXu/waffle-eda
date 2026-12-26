@@ -608,12 +608,9 @@ globalThis.WaffleSTEPImport = (triangulation => {
       const groups = new Map();
       const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(","); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: []}); return g; };
       const DEFAULT = [0.62, 0.62, 0.64];
-      // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them. turned: in a shell used the
-      // other way round, as the wall of a void is.
-      let turned = false;
+      // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them.
       function emit(g, P3, N3, T) {
         const b = g.P.length / 3;
-        if (turned) { N3 = N3.map(n => scaled(n, -1)); T = Array.from(T).reverse(); }
         for (let k = 0; k < P3.length; k++) { g.P.push(P3[k][0], P3[k][1], P3[k][2]); g.N.push(N3[k][0], N3[k][1], N3[k][2]); }
         for (const t of T) g.I.push(b + t);
         stats.triangles += T.length / 3;
@@ -714,7 +711,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
         const ids = [], coords = rings.map(ring => ring.flatMap(q => { ids.push(vert(q)); return up ? [q[0], q[1]] : [-q[1], q[0]]; }));
         let T;
         try { T = Array.from(triangulate(coords, true), i => ids[i]); } catch (e) { if (!(e instanceof TriangulationError)) throw e; visit(FAILED * ids.length); return null; }
-        return halve(T, XY, vert, at, off, off < tol);
+        // Well shaped triangles where the tolerance is fine, and on a long thin tube, where askew ones fold over.
+        return halve(T, XY, vert, at, off, off < tol || turn[0] && y1 - y0 > 8 * turn[0]);
       }
       // The region between two loops that go round, less the others, cut along a line of one x: rings that no longer go
       // round, [x, y, point] each. The line runs between the points, where it is furthest from any, and may cross loops.
@@ -1181,9 +1179,8 @@ globalThis.WaffleSTEPImport = (triangulation => {
         return false;
       }
       function shellFaces(sr, M, colour) {
-        const way = args(get(sr), "ORIENTED_CLOSED_SHELL") || args(get(sr), "ORIENTED_OPEN_SHELL"), sh = get(way ? way[2] : sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
+        const sh = get((args(get(sr), "ORIENTED_CLOSED_SHELL") || args(get(sr), "ORIENTED_OPEN_SHELL"))?.[2] || sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
         if (!a) return;
-        turned = way?.[3]?.e === "F";
         const c = colourOf.get(sr.r) || colour;
         for (const fr of a[1] || []) {
           try { face(fr, M, c); }
@@ -1194,13 +1191,31 @@ globalThis.WaffleSTEPImport = (triangulation => {
           }
         }
       }
+      // The walls of a void face into it. The volume they hold tells which way they do, not the flag of the shell, which files
+      // get wrong. It is measured from a point of theirs, so that a missing wall does not decide.
+      function voidFaces(sr, M, colour) {
+        visit(groups.size + 1);
+        const before = new Map([...groups.values()].map(g => [g, [g.N.length, g.I.length]]));
+        shellFaces(sr, M, colour);
+        const walls = [...groups.values()].map(g => [g, ...before.get(g) || [0, 0]]).filter(([g, , i]) => g.I.length > i);
+        let from = null, volume = 0;
+        for (const [{P, I}, , start] of walls) for (let i = start; i < I.length; i += 3) {
+          const [a, b, c] = [I[i], I[i + 1], I[i + 2]].map(k => [P[3 * k], P[3 * k + 1], P[3 * k + 2]]);
+          from ||= a;
+          volume += dot(sub(a, from), cross(sub(b, from), sub(c, from)));
+        }
+        if (volume > 0) for (const [{N, I}, n, start] of walls) {
+          for (let k = n; k < N.length; k++) N[k] = -N[k];
+          for (let i = start; i < I.length; i += 3) [I[i + 1], I[i + 2]] = [I[i + 2], I[i + 1]];
+        }
+      }
       function item(ir, M, outer, depth = 0) {
         const e = get(ir);
         if (!e || depth > 8) return;
         const c = colourOf.get(ir.r) || outer;
         let a;
         if ((a = args(e, "MANIFOLD_SOLID_BREP")) || (a = args(e, "FACETED_BREP"))) { stats.solids++; shellFaces(a[1], M, c); return; }
-        if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of a[2] || []) shellFaces(v, M, c); return; }
+        if ((a = args(e, "BREP_WITH_VOIDS"))) { stats.solids++; shellFaces(a[1], M, c); for (const v of a[2] || []) voidFaces(v, M, c); return; }
         if ((a = args(e, "SHELL_BASED_SURFACE_MODEL"))) { stats.solids++; for (const s of a[1] || []) shellFaces(s, M, c); return; }
         if ((a = args(e, "MAPPED_ITEM"))) {
           visit(PLACING);

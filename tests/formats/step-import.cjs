@@ -225,6 +225,16 @@ function cylinderModel(r=2,h=5){
       return f.face(s,[f.loop([end(low,net[0]),seam,"-"+end(high,net[2]),"-"+seam])]);
     });
     near(area(barrel),1608.6,6,"a barrel");
+    // A thin wire as a spline surface wound into a coil, one end cut far askew: no triangle folds over.
+    const wire=drawn(f=>{
+      const n=12,m=72,R=.047,at=(u,v)=>{const t=v/m*18,c=[Math.cos(t),Math.sin(t)],k=(.5+R*Math.cos(u/n*2*P));return [k*c[0],k*c[1],.02*t+R*Math.sin(u/n*2*P)];};
+      const net=Array.from({length:n+1},(_,i)=>`(${Array.from({length:m+1},(_,j)=>f.point(at(i%n,j)))})`),knots=k=>[Array.from({length:k+1},(_,i)=>i&&i<k?1:2),Array.from({length:k+1},(_,i)=>i+".")];
+      const [mu,ku]=knots(n),[mv,kv]=knots(m),s=f.add(`B_SPLINE_SURFACE_WITH_KNOTS('',1,1,(${net}),.UNSPECIFIED.,.T.,.F.,.F.,(${mu}),(${mv}),(${ku}),(${kv}),.UNSPECIFIED.)`);
+      const end=rise=>{const pts=Array.from({length:n+1},(_,i)=>at(i%n,rise(i%n))),v=f.vertex(pts[0]);return f.edge(v,v,f.add(`POLYLINE('',(${pts.map(p=>f.point(p))}))`));};
+      return f.face(s,[f.loop([end(i=>i<6?i:12-i)]),f.loop(["-"+end(()=>m)])]);
+    });
+    let folded=0;for(const {positions:Q,normals:N,indices:I} of wire.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>Q.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]),x=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]];if(x.reduce((sum,v,k)=>sum+v*(N[3*I[i]+k]+N[3*I[i+1]+k]+N[3*I[i+2]+k]),0)<0)folded+=Math.hypot(...x)/2;}
+    assert.ok(folded<.005*area(wire),"folded over: "+folded);
     // A wall of radius 50 with one end cut askew: every chord within the tolerance.
     const wall=drawn(f=>{const v=f.vertex([50,0,60]),k=Math.hypot(50,10);return f.face(f.add(`CYLINDRICAL_SURFACE('',${f.axes()},50.)`),[f.loop([ring(f,50)]),f.loop(["-"+f.edge(v,v,f.add(`ELLIPSE('',${f.axes([0,0,50],[-10/k,0,50/k],[50/k,0,10/k])},${k},50.)`))])]);});
     let off=0;for(const {positions:Q,indices:I} of wall.parts)for(let i=0;i<I.length;i+=3)for(let k=0;k<3;k++){const a=3*I[i+k],b=3*I[i+(k+1)%3];off=Math.max(off,50-Math.hypot(Q[a]+Q[b],Q[a+1]+Q[b+1])/2);}
@@ -258,14 +268,17 @@ function cylinderModel(r=2,h=5){
       assert.equal(loose.length,0,"cracks in a ball of "+r+": "+loose.length);
     }
   }
-  // A solid with a void: the walls of the void are drawn too, and face into it.
-  {
+  // A solid with a void: the walls of the void are drawn too, and face into it, also where the file's flag is wrong. The
+  // void lies far from the origin and one of its walls may be missing: neither says which way the others face.
+  for(const [flag,walls] of [["F",6],["T",6],["F",5]]){
     const f=new StepModel(),shell=c=>/CLOSED_SHELL\('',\(.*\)\)/.exec(f.lines.find(l=>l.startsWith(c+"=")))&&c,of=cube=>shell(/'',(#\d+)/.exec(f.lines.find(l=>l.startsWith(cube+"=")))[1]);
-    const outer=of(f.cube(3)),inner=of(f.cube(1,[1,1,1]));
-    f.shape([f.add(`BREP_WITH_VOIDS('',${outer},(${f.add(`ORIENTED_CLOSED_SHELL('',*,${inner},.F.)`)}))`)]);
-    const r=SI.tessellate(f.text());assert.equal(r.stats.faces,12);near(Math.abs(vol(r)),26,1e-6,"a void");
+    const outer=of(f.cube(3,[-90,40,40])),inner=of(f.cube(1,[-89,41,41]));
+    if(walls<6)f.lines=f.lines.map(l=>l.startsWith(inner+"=")?l.replace(/\((#\d+),/,"("):l);
+    f.shape([f.add(`BREP_WITH_VOIDS('',${outer},(${f.add(`ORIENTED_CLOSED_SHELL('',*,${inner},.${flag}.)`)}))`)]);
+    const r=SI.tessellate(f.text());assert.equal(r.stats.faces,6+walls);if(walls===6)near(vol(r),26,1e-2,"a void");
     for(const {positions:Q,normals:N,indices:I} of r.parts)for(let i=0;i<I.length;i+=3){const [a,b,c]=[0,1,2].map(k=>Q.slice(3*I[i+k],3*I[i+k]+3)),u=b.map((v,k)=>v-a[k]),w=c.map((v,k)=>v-a[k]),n=N.slice(3*I[i],3*I[i]+3);
-      assert.ok((u[1]*w[2]-u[2]*w[1])*n[0]+(u[2]*w[0]-u[0]*w[2])*n[1]+(u[0]*w[1]-u[1]*w[0])*n[2]>0,"normals and triangles agree");}
+      assert.ok((u[1]*w[2]-u[2]*w[1])*n[0]+(u[2]*w[0]-u[0]*w[2])*n[1]+(u[0]*w[1]-u[1]*w[0])*n[2]>0,"normals and triangles agree");
+      const mid=[0,1,2].map(k=>(a[k]+b[k]+c[k])/3-[-88.5,41.5,41.5][k]),out=mid.reduce((sum,v,k)=>sum+v*n[k],0);assert.ok(Math.max(...mid.map(Math.abs))>1?out>0:out<0,"a wall faces into the void, "+flag+walls);}
   }
   // A trimmed curve that runs against its basis, an unknown curve, and a shape joined by the plain kind of relationship.
   {
