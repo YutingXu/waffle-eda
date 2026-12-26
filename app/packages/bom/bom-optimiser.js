@@ -1587,7 +1587,7 @@ globalThis.WaffleBOMOptimiser = (() => {
       const suppliers = [...registry.values()].map(def => {
         const conf = settings.providers[def.id] || {}, change = edit => changeSettings(s => edit(s.providers[def.id] ||= {}));
         const ready = def.configured({...conf, catalogue: catalogue.value});
-        const state = def.stub ? "Unavailable" : !def.network ? (catalogue.value ? catalogue.value.kept + " parts" : "No file") : ready ? "Key set" : "Needs key";
+        const state = def.stub ? "Unavailable" : !def.network ? (catalogue.value ? plural(catalogue.value.kept, "part") : "No file") : ready ? "Key set" : "Needs key";
         const row = el("div", null, "bomopt-supplier");
         row.append(K.checkbox(def.name, {checked: !!conf.enabled && !def.stub, disabled: !!def.stub, detail: def.stub ? def.note : undefined, meta: state,
           onChange: on => { change(c => { c.enabled = on; }); paintCost(); }}));
@@ -1637,7 +1637,7 @@ globalThis.WaffleBOMOptimiser = (() => {
         const want = {mpn: new Set(), lcsc: new Set(), values: new Set()};
         for (const l of lines) { if (l.mpn) want.mpn.add(normMpn(l.mpn)); const c = upper(l.supplierPn); if (LCSC_CODE.test(c)) want.lcsc.add(c); if (l.valueKey && l.package) want.values.add(l.valueKey + "|" + l.package); }
         catalogue.value = jlcCatalogue(text, {want}); catalogue.name = file.name || "CSV";
-        say("Read " + catalogue.value.rows + " rows from " + catalogue.name + "; kept " + catalogue.value.kept + " that match this BOM.");
+        say("Read " + plural(catalogue.value.rows, "row") + " from " + catalogue.name + "; kept " + catalogue.value.kept + (catalogue.value.kept === 1 ? " that matches" : " that match") + " this BOM.");
       } catch (e) { say(e.message || String(e)); }
       paintCost();
     }
