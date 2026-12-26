@@ -14,7 +14,7 @@ globalThis.WaffleSourceCopy = (() => {
   // Copper certification records Waffle's current fill inputs. The source geometry and
   // every editable polygon field remain independently checked against the original.
   const itemFields = new Set(["id", "link", "def", "sourceRecord", "schSource", "copperBasis"]);
-  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "state", "layerSpellings"]);
+  const definitionFields = new Set(["id", "mirrorOf", "mirrorSig", "modelTurned", "turnedOver", "state", "layerSpellings"]);
 
   function equal(a, b, tolerance=0) {
     if (a===b) return true;
@@ -230,8 +230,8 @@ globalThis.WaffleSourceCopy = (() => {
       ...(flippedKeys.size && d.pcbDrawing?.annotations && {pcbDrawing: projectAnnotations(d.pcbDrawing, flippedKeys)}),
       items: d.items.map(item => !flippedIds.has(item.id) ? item : {
         ...item,
-        ...(Array.isArray(item.boardLabels) && {boardLabels: mirrorTextRows(item.boardLabels)}),
-        ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: mirrorTextRows(item.hiddenBoardLabels)})
+        ...(Array.isArray(item.boardLabels) && {boardLabels: Waffle.pcbMirror.labelRows(item.boardLabels)}),
+        ...(Array.isArray(item.hiddenBoardLabels) && {hiddenBoardLabels: Waffle.pcbMirror.labelRows(item.hiddenBoardLabels)})
       })};
     // The editor's own repours (repouredOwners, as verifyDocument finds them) leave the alignment too: a
     // project whose numbers are the native file's (a reopened save, a quantised import) restores its other
@@ -380,12 +380,8 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function sourceShapeProjection(shape, peer) {
     let out = shape;
-    if (out.kind === "text" && peer?.kind === "text") {
-      if (!Object.hasOwn(peer, "mirrored") && Object.hasOwn(out, "mirrored") && out.mirrored === /^Bottom/.test(out.layer || "")) {
-        const {mirrored: _, ...rest} = out; out = rest;
-      } else if (Object.hasOwn(peer, "mirrored") && peer.mirrored === false && !Object.hasOwn(out, "mirrored") && !/^Bottom/.test(out.layer || "")) {
-        out = {...out, mirrored: false};
-      }
+    if (out.kind === "text" && peer?.kind === "text" && !Object.hasOwn(peer, "mirrored") && Object.hasOwn(out, "mirrored") && out.mirrored === /^Bottom/.test(out.layer || "")) {
+      const {mirrored: _, ...rest} = out; out = rest;
     }
     if (out.kind === "path" && (out.layer === "Silk" || out.layer === "Bottom silk") && peer?.kind === "path" && peer.layer === out.layer &&
         (out.style === "silk" || out.style === "body") && (peer.style === "silk" || peer.style === "body") && out.style !== peer.style) {
@@ -635,17 +631,13 @@ globalThis.WaffleSourceCopy = (() => {
     const sa=[...left].sort(cmp),sb=[...right].sort(cmp);
     return sa.every((r,n)=>samePair(r,sb[n]));
   }
-  const mirrorTextRows = rows => rows.map(a => {
-    const v = ((Math.round((-(a.angle || 0)) * 1e6) / 1e6) % 360 + 360) % 360;
-    return {...a, at: [-a.at[0], a.at[1]], angle: v === 0 ? 0 : v, layer: Waffle.pcbMirror.layer(a.layer), mirrored: !a.mirrored};
-  });
   function projectAnnotations(drawing, flippedParts, renamed, removedParts) {
     if (!drawing?.annotations || (!flippedParts?.size && !renamed?.size && !removedParts?.size)) return drawing;
     const annotations = {};
     for (const [k, rows] of Object.entries(drawing.annotations)) {
       if (removedParts?.has(k)) continue;
       const targetKey = renamed?.get(k) || k;
-      annotations[targetKey] = flippedParts?.has(k) ? mirrorTextRows(rows) : rows;
+      annotations[targetKey] = flippedParts?.has(k) ? Waffle.pcbMirror.labelRows(rows) : rows;
     }
     return {...drawing, annotations};
   }
@@ -966,6 +958,20 @@ globalThis.WaffleSourceCopy = (() => {
     const {bodyModels, ...rest} = out;
     return kept.length ? {...out, bodyModels: kept} : rest;
   }
+  // The copy as read, its parts in the drawings the board has. Altium has every bottom footprint turned over top to bottom, so one
+  // turned over here, or added from another program's drawing, reads back half a turn round (Waffle.pcbMirror.turned).
+  function inBoardDrawings(reopened,doc,defs,recordOf) {
+    const M=Waffle.pcbMirror,turned=new Set(doc.items.filter(i=>i.kind==="part"&&M.turned(defs.get(i.def),defs)).map(recordOf));
+    if(!turned.size)return reopened;
+    const own=new Map(reopened.defs),annotations={...reopened.doc.pcbDrawing?.annotations},items=reopened.doc.items.map(i=>{
+      if(!turned.has(i.sourceRecord))return i;
+      const def=own.get(i.def),{item,footprint}=M.framed(i,Waffle.placedFootprint(reopened.defs,i,reopened.doc),def,reopened.defs,true);
+      if(annotations[i.sourceRecord])annotations[i.sourceRecord]=M.labelsTurned(annotations[i.sourceRecord]);
+      own.set(def.id+" turned",{...def,footprint});
+      return {...item,def:def.id+" turned"};
+    });
+    return {...reopened,defs:own,doc:{...reopened.doc,items,...(reopened.doc.pcbDrawing&&{pcbDrawing:{...reopened.doc.pcbDrawing,...(reopened.doc.pcbDrawing.annotations&&{annotations})}})}};
+  }
   // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
   // board/schematic record key -> the key it has in the copy, after records before it were removed.
   function verifyResult(doc,defs,reopened,appended,storedRepours,renamed,unions,flippedParts,removedParts,baseDoc,project,extra={}) {
@@ -977,6 +983,7 @@ globalThis.WaffleSourceCopy = (() => {
     }
     const rotatedKeys = new Set();
     for (const k of rotatedParts || []) rotatedKeys.add(renamed?.get(k) || k);
+    if (doc.kind === "pcb") reopened = inBoardDrawings(reopened, doc, defs, i => appended?.get(i.id) || renamed?.get(i.sourceRecord) || i.sourceRecord);
     verifyDocument(reopened.doc, withoutRemoved(doc,renamed,removedParts), storedRepours, null, null, null, project, {
       baseDoc, removedRefs, rotatedKeys, addedPartRecords, allowAddedModels: addedPartRecords.size > 0 ? "before" : false
     });

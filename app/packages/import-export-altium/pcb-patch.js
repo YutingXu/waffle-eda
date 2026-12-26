@@ -724,14 +724,10 @@ globalThis.WafflePCBPatch = (() => {
     }
     return output;
   }
-  const mirrorTextRows=rows=>rows.map(a=>{
-    const v=((Math.round((-(a.angle||0))*1e6)/1e6)%360+360)%360;
-    return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
-  });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
   const delphiFloat = R.delphiFloat;
   const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
-  function placements(streams,edits){
+  function placements(streams,edits,context={}){
     const path="components6/data",source=streams.get(path);
     if(!source)fail(path,"The supported Components6 placement stream is missing.");
     const components=propBlocks(source,path),byOwner=new Set(),moves=new Map(),changes=[],records=[],replacements=new Map();
@@ -763,7 +759,7 @@ globalThis.WafflePCBPatch = (() => {
         if((/BOTTOM/i.test(layerText||"")?"Bottom":"Top")!==beforeSide)fail(label,"Component layer differs from the source.");
         if(flip)output=setProp(output,"LAYER",afterSide==="Bottom"?"BOTTOM":"TOP",label);
         for(const f of ["boardLabels","hiddenBoardLabels"]){
-          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],mirrorTextRows(before[f]))))
+          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],Waffle.pcbMirror.labelRows(before[f]))))
             fail(label,"Changing "+f+" directly requires editing in Altium.");
         }
         const oldX=ticks(prop(r.raw,"X",label),label),oldY=ticks(prop(r.raw,"Y",label),label);
@@ -784,7 +780,9 @@ globalThis.WafflePCBPatch = (() => {
           const base=flip?-old:old;
           turnDeg=((-(after.angle||0)-base)%360+360)%360;
           if(Math.abs(turnDeg-360)<1e-12||Math.abs(turnDeg)<1e-12)turnDeg=0;
-          let nextRot=((base+turnDeg)%360+360)%360;
+          // Altium counts from a bottom footprint turned over top to bottom; a flip here holds one turned over left to right.
+          const over=Waffle.pcbMirror.turned(context.afterDefs?.get(after.def),context.afterDefs)?180:0;
+          let nextRot=((base+turnDeg+over)%360+360)%360;
           if(Math.abs(nextRot-360)<1e-12||Math.abs(nextRot)<1e-12)nextRot=0;
           output=setProp(output,"ROTATION",delphiFloat(nextRot),label);
         }
@@ -2004,7 +2002,7 @@ globalThis.WafflePCBPatch = (() => {
       const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
       const compUid=nextUid("comp/"+item.id);
       const ownName=R.cleanField(fp.name||def.name||item.ref||"Footprint").trim(),pattern=R.plainName(ownName);
-      const rotAlt=R.mod(-(item.angle||0),360);
+      const rotAlt=R.mod((Waffle.pcbMirror.turned(def,context.afterDefs)?180:0)-(item.angle||0),360);
       const compFields=[
         ...(allExplicit?[["ID",owner]]:[]),
         ["SELECTION","FALSE"],["LAYER",side==="Bottom"?"BOTTOM":"TOP"],
@@ -2306,7 +2304,7 @@ globalThis.WafflePCBPatch = (() => {
     /** @type {[(streams: Map<string, Uint8Array>, edits: any) => any, any][]} */
     const steps=[
       [polygonLocks,polygonEdits],
-      [placements,partEdits],
+      [(combined,list)=>placements(combined,list,context),partEdits],
       [combined=>footprintPads(combined,context,partEdits),null],
       [combined=>pourFill(combined,context),null],
       [combined=>routing(combined,context,streams),null],
