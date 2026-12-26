@@ -190,7 +190,7 @@ const board8 = () => {
   // Dual-side backdrills stopping on the SAME inner layer succeed when depths do not overlap.
   const sameStop = {...via, backdrill:{top:{toLayer:"Inner 3", stubMax:0.05}, bottom:{toLayer:"Inner 3", stubMax:0.05}}};
   assert.equal(VS.validate(sameStop, doc).ok, true, "same stop layer allowed when stubs do not overlap");
-  assert.ok(VS.backdrillOn(sameStop, "Inner 2") && VS.backdrillOn(sameStop, "Inner 4") && !VS.backdrillOn(sameStop, "Inner 3"));
+  assert.ok(VS.backdrilled(sameStop, "Inner 2") && VS.backdrilled(sameStop, "Inner 4") && !VS.backdrilled(sameStop, "Inner 3"));
 
   // backdrillPairs depth matches VS.measure (excluding outer mask/finish) and scans footprint pads.
   doc.stackup.backdrillPairs = [{side:"top", toLayer:"Inner 2", stubMax:0.15, oversize:0.2}];

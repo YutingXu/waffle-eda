@@ -91,25 +91,33 @@ function insideOf(s) {
 function things(items, library, inner) {
   const out = [], copper = copperOf(inner), defs = new Map(library.map(d => [d.id, d]));
   const span = (from, to) => copper.slice(copper.indexOf(keyOf(from)), copper.indexOf(keyOf(to)) + 1);
+  // A land no wider than the hole is drilled away: a film may draw it (`drawn`), and the wall of a plated hole is the
+  // copper there (`barrel`), as on a layer with no land at all.
   function pad(p, id, what, net, layer, x, y, angle) {
-    const key = keyOf(layer), layers = {}, land = padShape(p, x, y, angle), bare = p.plated === false && p.drill >= Math.min(p.w, p.h);
-    if (!bare) for (const l of key === "Multi" ? copper : copper.filter(c => c === key)) layers[l] = [land];
+    const key = keyOf(layer), layers = {}, drawn = {}, bare = p.plated === false && p.drill >= Math.min(p.w, p.h);
+    for (const l of key === "Multi" ? copper : copper.filter(c => c === key)) {
+      const land = {...p, ...p.padStack?.[l]}, size = Math.min(land.w, land.h);
+      if (size > 0) (size > p.drill || !p.drill ? layers : drawn)[l] = [padShape(land, x, y, angle)];
+    }
     const hole = p.drill > 0 ? {shape: holeShape(p, x, y, angle), plated: p.plated !== false, layers: copper} : null;
     const barrel = hole?.plated ? Object.fromEntries(copper.filter(l => !layers[l]).map(l => [l, [hole.shape]])) : {};
-    out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, barrel, hole, at: [x, y]});
+    out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, drawn, barrel, hole, at: [x, y]});
+  }
+  function via(v, id, what, net, x, y) {
+    const on = span(v.fromLayer || "Top", v.toLayer || "Bottom"), layers = {}, drawn = {}, shape = {k: "circle", x, y, r: v.drill / 2};
+    for (const l of on) { const size = v.padStack?.[l]?.diameter ?? v.diameter; if (size > 0) (size > v.drill ? layers : drawn)[l] = [{k: "circle", x, y, r: size / 2}]; }
+    out.push({id, what: (on.length < copper.length ? "blind " : "") + what, net: net || "", layers, drawn, barrel: Object.fromEntries(on.filter(l => !layers[l]).map(l => [l, [shape]])), hole: {shape, plated: true, layers: on}, at: [x, y]});
   }
   for (const i of items) {
     if (i.kind === "track") out.push({id: i.id, what: "track", net: i.net || "", layers: {[keyOf(i.layer)]: strokes(i.points, i.width)}, at: i.points[0]});
-    else if (i.kind === "via") {
-      const on = span(i.fromLayer || "Top", i.toLayer || "Bottom"), land = {k: "circle", x: i.x, y: i.y, r: i.diameter / 2};
-      out.push({id: i.id, what: on.length < copper.length ? "blind via" : "via", net: i.net || "", layers: Object.fromEntries(on.map(l => [l, [land]])), hole: {shape: {k: "circle", x: i.x, y: i.y, r: i.drill / 2}, plated: true, layers: on}, at: [i.x, i.y]});
-    } else if (i.kind === "pad") pad(i, i.id, !(i.drill > 0) ? "pad" : keyOf(i.layer) === "Multi" ? i.slotLength ? "slot" : "through pad" : "drilled pad on one layer", i.net, i.layer, i.x, i.y, i.angle || 0);
+    else if (i.kind === "via") via(i, i.id, "via", i.net, i.x, i.y);
+    else if (i.kind === "pad") pad(i, i.id, !(i.drill > 0) ? "pad" : keyOf(i.layer) === "Multi" ? i.slotLength ? "slot" : "through pad" : "drilled pad on one layer", i.net, i.layer, i.x, i.y, i.angle || 0);
     else if (i.kind === "graphic" && copper.includes(keyOf(i.layer)) && i.fill) { const s = {k: "poly", rings: [i.points]}; out.push({id: i.id, what: "copper drawing", net: i.net || "", layers: {[i.layer]: [s]}, at: insideOf(s)}); }
     else if (i.kind === "part") {
       // A part on the bottom keeps its footprint as drawn: only pads and shapes that name no layer take the part's.
       const def = defs.get(i.def), side = keyOf(i.layer || "Top");
       const place = (x, y) => { const q = turn([x, y], i.angle || 0); return [i.x + q[0], i.y + q[1]]; };
-      for (const p of def.footprint.pads) pad(p, i.id, p.drill > 0 ? "part's through pad" : "part's pad", i.pinNets?.[p.number], p.layer || (p.drill > 0 ? "Multi" : side), ...place(p.x, p.y), (i.angle || 0) + (p.angle || 0));
+      for (const p of def.footprint.pads) if (p.kind === "via") via(p, i.id, "part's via", p.net, ...place(p.x, p.y)); else pad(p, i.id, p.drill > 0 ? "part's through pad" : "part's pad", i.pinNets?.[p.number], p.layer || (p.drill > 0 ? "Multi" : side), ...place(p.x, p.y), (i.angle || 0) + (p.angle || 0));
       for (const s of def.footprint.shapes || []) if (copper.includes(keyOf(s.layer || ""))) {
         const points = s.points.map(q => place(...q));
         out.push({id: i.id, what: "footprint copper", net: null, layers: {[keyOf(s.layer)]: strokes(points, s.width)}, at: points[0]});
@@ -195,15 +203,16 @@ function islands(film) {
   const {grid, copper} = film, labels = {}; let n = 1;
   for (const l of copper) { labels[l] = new Int32Array(grid.w * grid.h); n = pieces(film.images[l], grid.w, grid.h, labels[l], n); }
   const parent = Array.from({length: n}, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
-  for (const h of film.drills) if (h.plated) {
-    let first = 0;
+  // The labels of the copper at the wall of a hole, layer by layer.
+  function* around(h) {
     const s = h.shape, ends = s.k === "circle" ? [[s.x, s.y]] : [[s.x1, s.y1], [s.x2, s.y2]];
     for (const l of h.layers) for (const [x, y] of ends) for (let a = 0; a < 16; a++) {
       const k = film.at(x + s.r * Math.cos(a * Math.PI / 8), y + s.r * Math.sin(a * Math.PI / 8)), v = k < 0 ? 0 : labels[l][k];
-      if (v) { if (first) parent[find(v)] = find(first); else first = v; }
+      if (v) yield v;
     }
   }
-  return {islandAt: (l, x, y) => { const k = film.at(x, y); return k < 0 || !labels[l]?.[k] ? 0 : find(labels[l][k]); }};
+  for (const h of film.drills) if (h.plated) { let first = 0; for (const v of around(h)) if (first) parent[find(v)] = find(first); else first = v; }
+  return {islandOf: h => { for (const v of around(h)) return find(v); return 0; }, islandAt: (l, x, y) => { const k = film.at(x, y); return k < 0 || !labels[l]?.[k] ? 0 : find(labels[l][k]); }};
 }
 
 module.exports = {displayOf, keyOf, copperOf, things, storedAreas, insideOf, films, islands, pieces, gapOf, pointGap, depth, inRings, boxOf, edgesOf};

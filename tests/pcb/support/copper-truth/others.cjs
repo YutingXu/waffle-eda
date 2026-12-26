@@ -81,7 +81,8 @@ function unequals(v) {
     if (under && t.net === "GND" && !v.b.inner) ask(what + " under a track is taken away", ["signal integrity"], gone);
     // Any other copper area hides what one does to the heat a track sheds.
     if (under && !v.b.plane) ask(what + " under a track, the only one, is taken away", ["current capacity"], () => keep(() => false, () => false), () => keep(mine, i => i.id === t.id));
-    if (t.id !== null && t.net && vias.some(h => h.net === t.net && h.hole.layers.includes(layer) && within(...h.at) && !v.items.some(o => o !== h && o.net === t.net && Ref.gapOf(o.layers[layer] || [], [h.hole.shape], 1) === 0)))
+    // (The stub report lists the vias of the board, not those of a footprint.)
+    if (t.id !== null && t.net && vias.some(h => h.what !== "part's via" && h.net === t.net && h.hole.layers.includes(layer) && within(...h.at) && !v.items.some(o => o !== h && o.net === t.net && Ref.gapOf(o.layers[layer] || [], [h.hole.shape], 1) === 0)))
       ask(`the pours that join a via on ${layer.replace(/ .*/, "")} are taken away`, ["via stubs"], () => keep(r => r.net !== t.net || r.layer !== layer, i => i.net !== t.net || i.layer !== layer));
     if (!t.net && warm.some(i => i.layer === layer && within(i.x, i.y))) ask(what + " of no net round a warm part is taken away", ["temperature map"], gone);
     if (Math.min(box[2] - box[0], box[3] - box[1]) < .06) ask(`a sliver of ${t.id === null ? "copper without a pour" : "poured copper"} is taken away`, ["manufacturing check"], gone);

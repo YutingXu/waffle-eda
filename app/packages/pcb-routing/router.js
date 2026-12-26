@@ -1026,7 +1026,7 @@ globalThis.WaffleRouter = (() => {
       }
       const c = WafflePCBAppearance.padCenter(it,parent), diameter = finite(it.diameter) ? it.diameter : .6;
       rec.net = W.nid(netName); rec.movable = !parent && !it.locked;
-      if (physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round")) {
+      if (physicalSpan && (it.backdrill || it.stackMode === "full" || it.stackMode === "tmb" || it.shape && it.shape !== "round" || WaffleResolvedLand.mayBeBare(it))) {
         const C = WaffleLandContours, L = WaffleResolvedLand;
         const copper = W.contactCopper ??= C.copperLookup(W.board, W.defs);
         rec.viaSpan = span; rec.shoveRadius = diameter / 2;
@@ -1035,6 +1035,11 @@ globalThis.WaffleRouter = (() => {
           rec.shoveRadius = Math.max(rec.shoveRadius, r + Math.max(...core.map(p => Math.hypot(...p))));
           return {core, r, lo:layer < 0 ? span[0] : layer, hi:layer < 0 ? span[1] : layer};
         });
+        // The wall of its drill is copper where no land covers it, and moves with the via.
+        for (const layer of L.bareLayers(it, parent, copper, W.board)) {
+          rec.shoveRadius = Math.max(rec.shoveRadius, it.drill / 2);
+          rec.viaLands.push({core:[[0, 0]], r:it.drill / 2, lo:layerIndex(layer), hi:layerIndex(layer)});
+        }
       }
       addViaAt(W, o, ...c, diameter, ...span, rec.net);
       return finish();
@@ -1045,9 +1050,8 @@ globalThis.WaffleRouter = (() => {
       if (declared === "Multi") { lo = 0; hi = 127; } else { const li = layerIndex(declared); if (li < 0) return finish(); lo = hi = li; }
       const L=WaffleResolvedLand, hole=WafflePCBAppearance.padHole(it,parent), nominal=L.geometry(it);
       const bore=net=>addCapsule(W,o,...hole.from,...hole.to,hole.r,...hole.span,net);
-      const npth=hole&&(it.plated===false||it.holeOnly||nominal&&nominal.holeOnly);
       rec.net=W.nid(netName);
-      if(npth){bore(HOLE);rec.kind="hole";return finish();}
+      if(hole&&!WafflePCBAppearance.padPlated(it,parent)){bore(HOLE);rec.kind="hole";return finish();}
       for(const layer of padPlanes(it,declared,W.padCopper)){
         const land=layer==null?nominal:L.geometry(it,layer);
         if(!land||land.holeOnly)continue;

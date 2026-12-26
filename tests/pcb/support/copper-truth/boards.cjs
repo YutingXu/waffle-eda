@@ -30,7 +30,10 @@ const LIBRARY = [
   // A pad with a stroke of copper on it, as an antenna or a net tie has.
   {id: "arm", name: "Pad with copper", prefix: "E", category: "Test", symbol: {pins: [], shapes: []}, footprint: {
     pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", angle: 0, drill: 0, layer: "Top"}],
-    shapes: [{kind: "path", layer: "Top", width: .4, points: [[0, 0], [2.5, 0]]}]}}];
+    shapes: [{kind: "path", layer: "Top", width: .4, points: [[0, 0], [2.5, 0]]}]}},
+  // A via of a footprint, of the net it names, with no land on one inner layer.
+  {id: "bare", name: "Via with no inner land", prefix: "V", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [],
+    pads: [{kind: "via", number: "", net: "V", x: 0, y: 0, w: 1.6, h: 1.6, diameter: 1.6, shape: "round", angle: 0, drill: .8, layer: "Multi", stackMode: "full", padStack: {"Inner 2": {diameter: 0}}}]}}];
 
 // ---------------------------------------------------------------- scenes
 // c: {r, turn(choices, name) (the one used least so far; choices of one name share the count), x, y (cell corner), layers (the signal layers), id(name), net(name), add(item),
@@ -167,11 +170,12 @@ const SCENES = {
     c.pour(rect(1, 1, 11, 11), {net: c.net("B"), clearance: .3, pourIndex: 0});
     c.pour(rect(2, 3, 10, 9), {net: c.net("A"), clearance: .3, pourIndex: 1, islandAreaThreshold: 30});
   },
-  // An internal plane, live or shelved, that joins two vias, with a via and a track of another net on its layer.
+  // An internal plane, live or shelved, that joins two vias, one with no land on its layer, with a via and a track of
+  // another net on its layer.
   "plane"(c) {
     const shelved = c.turn([true, false]); c.say(shelved ? "shelved plane" : "plane layer");
     c.add({kind: "via", net: c.net("S"), layer: "Multi", x: c.x + 4, y: c.y + 4, diameter: .9, drill: .4});
-    for (const [x, y] of [[8, 8], [3, 9]]) c.add({kind: "via", net: "GND", layer: "Multi", x: c.x + x, y: c.y + y, diameter: .9, drill: .4});
+    for (const [x, y, more] of [[8, 8], [3, 9, {stackMode: "full", padStack: {"Inner 1": {diameter: 0}}}]]) c.add({kind: "via", net: "GND", layer: "Multi", x: c.x + x, y: c.y + y, diameter: .9, drill: .4, ...more});
     if (shelved) track(c, c.net("S"), [[4, 4], [9, 4]], "Inner 1");
     c.pour(rect(1, 1, 11, 11), {net: "GND", layer: "Inner 1", powerPlane: {sourceLayer: "PLANE1"}, ...(shelved ? {shelved: true} : {})});
   },
@@ -185,6 +189,18 @@ const SCENES = {
   "drilled pad on one layer"(c) {
     const pour = c.turn([true, false]); c.say("drilled pad on one layer"); pad(c, c.net("A"), 6, 6, {drill: .8, w: 1.6, h: 1.6, shape: "round"});
     if (pour) c.pour(rect(2, 2, 10, 10), {net: c.net("B"), layer: "Bottom", clearance: .3}); else track(c, c.net("B"), [[2, 6], [10, 6]], "Bottom");
+  },
+  // A plated hole with no land wider than itself on an inner layer, and copper that meets its wall there.
+  "bare barrel"(c) {
+    const layer = "Inner 2", what = c.turn(["via", "narrow via", "pad", "hole-size pad", "part's via"]), at = {x: c.x + 6, y: c.y + 6, net: what === "part's via" ? "V" : c.net("A")};
+    const hole = {...at, layer: "Multi", drill: .8}, round = {kind: "pad", number: "1", angle: 0, shape: "round", w: 1.6, h: 1.6}, over = c.turn(["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"]);
+    c.say("bare barrel of a " + what); c.say(over + " on a bare barrel");
+    c.add(what === "part's via" ? {kind: "part", def: "bare", ref: "V" + c.next(), value: "", x: at.x, y: at.y, angle: 0, layer: "Top", pinNets: {}}
+      : what === "pad" ? {...round, ...hole, stackMode: "full", padStack: {[layer]: {w: 0, h: 0}}} : what === "hole-size pad" ? {...round, ...hole, w: .8, h: .8}
+      : {kind: "via", ...hole, diameter: 1.6, stackMode: "full", padStack: {[layer]: {diameter: what === "via" ? 0 : .6}}});
+    const own = over.startsWith("own"), net = own ? at.net : c.net("B"), style = over.endsWith("spokes") ? "relief" : over.endsWith("away") ? "none" : "direct";
+    if (over.includes("pour")) c.pour(rect(2, 2, 10, 10), {net, layer, clearance: .3, connectStyle: style, viaConnectStyle: style}); else track(c, net, [[own ? 6.2 : 2, 6], [own ? 9.5 : 10, 6]], layer);
+    if (own) pad(c, net, 9.5, 6, {layer, w: .8, h: .8});
   },
   // Openings in a pour: a cutout on its layer or on all, or a keep-out.
   "opening"(c) {
@@ -218,6 +234,7 @@ const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap 
   "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "region bridge", "region on Top", "region on Bottom", "region on Inner", "joined by a region", "region with an opening", "sliver of copper", "pour of no net round parts", "region of no net round parts", "never poured", "pour over a region",
   "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
+  ...["via", "narrow via", "pad", "hole-size pad", "part's via"].map(o => "bare barrel of a " + o), ...["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"].map(o => o + " on a bare barrel"),
   "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 
 // Edits that leave every scene's copper as it is, by each way in: they end up between the steps of the scenes.

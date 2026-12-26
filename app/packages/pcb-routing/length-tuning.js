@@ -42,7 +42,9 @@ globalThis.WaffleLength = (() => {
   }
   function copperLookup(board, defs) {
     let layers;
-    return () => layers ??= globalThis.WaffleStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
+    const copper = () => layers ??= globalThis.WaffleStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
+    copper.bare = (p, part) => WaffleResolvedLand.bareLayers(p, part, copper, board);
+    return copper;
   }
   function padRecord(p, part, net, index, copper) {
     const PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p), span = spanOf(layer);
@@ -59,12 +61,20 @@ globalThis.WaffleLength = (() => {
       const {at, angle, mirror} = L.place(land, part), l = layerIndex(key);
       lands.push({land, at, angle, mirror, radius: L.radius(land), lo: key == null ? span[0] : l, hi: key == null ? span[1] : l});
     }
+    // A track is joined to the wall of its drill where no land covers it: the hole stands in for the land.
+    const bare = copper.bare(p, part);
+    if (bare.length) {
+      const [a, b = a] = PCB.padDrillCore(p, part), slot = Math.hypot(b[0] - a[0], b[1] - a[1]), w = slot + p.drill;
+      const wall = {land: L.profile(slot ? "obround" : "circle", w, p.drill), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+        angle: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, mirror: false, radius: w / 2};
+      for (const key of bare) lands.push({...wall, lo: layerIndex(key), hi: layerIndex(key)});
+    }
     const num = String(p.number ?? "");
     // Package pin length (mm) and/or delay (ps), e.g. from Design › xSignals… › Import pin delays.
     const pd = +(part?.pinDelays?.[num] ?? p.pinDelay ?? NaN), dieDelay = Number.isFinite(pd) ? pd : null;
     const die = +(part?.pinLengths?.[num] ?? part?.packageLengths?.[num] ?? p.packageLength ?? p.dieLength ?? (dieDelay != null ? dieDelay / (Math.sqrt(DEFAULT_DK) / C0) : 0)) || 0;
     return {id: part ? part.id : p.id, ref: part ? part.ref : "", number: num, net, x: at[0], y: at[1], lands,
-      holeOnly: unplated || p.holeOnly === true || (!lands.length && nominal?.holeOnly), lo: span[0], hi: span[1], die, dieDelay, index};
+      holeOnly: unplated || !lands.length && (p.holeOnly === true || nominal?.holeOnly), lo: span[0], hi: span[1], die, dieDelay, index};
   }
   function touches(placed, x, y, tol) {
     const {at, land, angle, mirror, radius} = placed;
@@ -1024,7 +1034,7 @@ globalThis.WaffleLength = (() => {
       } else if (i.kind === "via") {
         const lo = i.fromLayer && i.toLayer ? Math.min(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 0;
         const hi = i.fromLayer && i.toLayer ? Math.max(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 127;
-        capsule(i.net || "", i.id, -1, lo, hi, i.x, i.y, i.x, i.y, (i.diameter || 0) / 2,subjectOf(i));
+        capsule(i.net || "", i.id, -1, lo, hi, i.x, i.y, i.x, i.y, Math.max(i.diameter || 0, i.drill || 0) / 2,subjectOf(i)); // (its hole can be the wider)
         if(rules?.holeClearance && i.drill>0)capsule(i.net||"",i.id,-1,lo,hi,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"});
       } else if (i.kind === "pad") {
         const rec = padRecord(i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
