@@ -785,6 +785,8 @@ function titlebarWindows(browser){return require("./editor/browser-titlebar-safe
 
 // A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
 // Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
+// The groups of browser-typed-text.js that one step takes (all of them would run out of time).
+const typedText=(name,...groups)=>Object.defineProperty(browser=>require("./editor/browser-typed-text.js")(browser,...groups),"name",{value:"typedText"+name});
 const groups={
   projects:[
     extensionPackages,
@@ -958,6 +960,14 @@ const groups={
     "./editor/browser-appbar-contrast.js",
     "./editor/browser-search-keys.js",
     "./project/browser-split-controls.js",
+  ],
+  typing:[
+    "./editor/browser-late-openers.js",
+    typedText("Properties","pcb properties","schematic properties","drawing properties"),
+    typedText("Panels","panels","preferences"),
+    typedText("Fixtures","fixtures"),
+    typedText("BoardDialogs","pcb dialogs","panel dialogs"),
+    typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
   ],
 };
 
