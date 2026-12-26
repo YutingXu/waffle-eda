@@ -253,8 +253,11 @@
             options.beforeCommit();
             if (!current()) throw Object.assign(Error("The project changed before applying this Butter command."), {code:"stale_source"});
           }
-          const accepted = prepared.apply((change, touched, scope) => host.edit(change, spec.title, touched, scope));
-          if (!accepted) throw Object.assign(Error("This Butter edit cannot change the current project."), {code:"read_only"});
+          let edit;
+          const accepted = prepared.apply((change, touched, scope) => edit = host.edit(change, spec.title, touched, scope));
+          // (A detached window has the edit once the main window took it: what comes next may be about what it made.)
+          const made = !accepted ? false : edit?.shown ? await edit.shown : true;
+          if (!made || made.changed) throw Object.assign(Error("This Butter edit cannot change the current project."), {code:"read_only"});
         } else if (mode === "proposal") receipt.proposal = proposal;
       }
       if (ops) receipt.changes = ops.length;
