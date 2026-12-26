@@ -452,7 +452,7 @@ globalThis.WaffleAltiumExport = (() => {
   // A rule scope as an Altium query. Signals and tags (format 1.4) have no Altium keyword: a tag is the net
   // class it exports as; a signal is its nets. layer: a layer's name in the file. netQuery: a net's query, where the
   // board's nets are written with other names.
-  function altiumScope(scope, project, doc, {layer, netQuery} = {}) {
+  function altiumScope(scope, project, doc, layer = null, netQuery = null) {
     const q = v => "'" + String(v).replace(/'/g, "''") + "'", inNet = x => netQuery?.(x) ?? "InNet(" + q(x) + ")";
     const env = globalThis.WaffleSignals?.scopeEnv?.(doc, project), S = globalThis.WaffleSignals;
     const nets = name => { const n = env ? [...env.netsOfSignal(name)].sort() : []; return n.length ? "(" + n.map(inNet).join(" Or ") + ")" : "InDifferentialPair(" + q(name) + ")"; };
@@ -1610,8 +1610,7 @@ globalThis.WaffleAltiumExport = (() => {
         const t = R.types[r.type];
         if (!t?.altium || !headerOnly && ((r.type === "componentClearance" && r.mode !== "authored") ||
             !(FIELDS[r.type] || ["short", "unrouted", "routingTopology", "routingPriority", "routingLayers", "fanoutControl", "acuteAngle", "viasUnderSmd"].includes(r.type)))) return null;
-        const names={layer:scopeLayerName,netQuery};
-        const first=altiumScope(r.scope,project,doc,names),second=r.scope2 ? altiumScope(r.scope2,project,doc,names) : {ok:true,source:"All"};
+        const native=scope=>altiumScope(scope,project,doc,scopeLayerName,netQuery),first=native(r.scope),second=r.scope2 ? native(r.scope2) : {ok:true,source:"All"};
         if(!first.ok || !second.ok){
           const error=!first.ok ? first : second, side=!first.ok ? 1 : 2;
           const d=error.diagnostics[0],reason="Scope "+side+(d?.span ? " ["+d.span.join(",")+"]" : "")+". "+(d?.message || "No Altium expression.");
