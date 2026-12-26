@@ -64,8 +64,6 @@ MISSING_MEMBER = re.compile(r"error TS(?:2339|2551): Property '.*' does not exis
 HOST_NAMES = {
     # The File System Access API (Chromium). The app offers these only where they exist.
     "app/": {"showDirectoryPicker", "showOpenFilePicker"},
-    # extensions/spice/vendor.js sets it where it is loaded. The caller tests for it first.
-    "app/packages/spice/spice-import-ui.js": {"WaffleSpiceVendor"},
     # A top-level function of thermal.js, which the worker loads with importScripts.
     "app/packages/thermal/thermal-worker.js": {"WaffleThermalCore"},
     # Node, and the entry points that board-runner.js and headless.js set on globalThis.

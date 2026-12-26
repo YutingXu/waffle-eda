@@ -14,6 +14,7 @@ require("../../app/packages/spice/spice-import-ui.js");
 {
   const rep = V.importText("* Synthetic CC0 PSpice amp model\n* connections: non-inverting input\n*              | inverting input\n*              | | positive power supply\n*              | | | negative power supply\n*              | | | | output\n.SUBCKT MY_AMP 10 20 30 40 50 PARAMS: gain=2\nE1 50 0 VALUE={limit(gain*(V(10)-V(20)), V(40), V(30))}\nR1 10 20 10meg\n.ENDS MY_AMP", {file: "my_amp.lib"});
   assert.deepEqual([rep.ok, rep.dialect, rep.engine], [true, "pspice", "builtin"]);
+  rep.sha256 = "a".repeat(64); // (the dialog adds it: it is of the text as it came)
   assert.deepEqual(rep.subckts[0].ports, ["10", "20", "30", "40", "50"]);
   assert.deepEqual([rep.subckts[0].commentHints["10"], rep.subckts[0].commentHints["50"]], ["non-inverting input", "output"]);
   assert.ok(rep.rewrites.some(r => /VALUE=\{\}/.test(r.note)) && /BE1 50 0 V=/.test(rep.text));
@@ -101,14 +102,6 @@ require("../../app/packages/spice/spice-import-ui.js");
   const dDef = {id: "d-diode", name: "1N4148", symbol: {pins: [pin(1, "A"), pin(2, "K")]}};
   const mSpec = WaffleSpiceImportUI.applyImport({library: [dDef]}, dDef, {parsed: V.importText("* diode\n.model D1N4148 D(IS=2.5n RS=0.5 N=1.75)\n"), kind: "model", name: "D1N4148", pinMap: {"1": "1", "2": "2"}});
   assert.deepEqual([mSpec.kind, mSpec.name, mSpec.subckt], ["model", "D1N4148", ""]); assert.ok(mSpec.modelText.includes(".model D1N4148"));
-
-  const prevSha = globalThis.WaffleSHA256; globalThis.WaffleSHA256 = undefined;
-  try {
-    assert.equal(V.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    let called = 0; globalThis.WaffleSHA256 = {text: () => { called++; return "a".repeat(64); }};
-    assert.equal(V.sha256Hex("hello"), "a".repeat(64)); assert.equal(called, 1);
-    assert.equal(V.importText("* t\n.model D1 D(IS=1e-14)\n", {hash: false}).sha256, ""); assert.equal(called, 1);
-  } finally { globalThis.WaffleSHA256 = prevSha; }
 
   assert.deepEqual(WaffleLibraryStore.autoMapSpicePins([[1, "~EN"], [2, "AVDD"], [3, "AGND"], [4, "FB"]].map(([n, nm]) => pin(n, nm)), ["SHDN", "VCC", "GND", "FEEDBACK"]), {"1": "SHDN", "2": "VCC", "3": "GND", "4": "FEEDBACK"});
   assert.deepEqual(V.suggestPinMap([pin(1, "VIN"), pin(2, "IN-"), pin(3, "OUT")], ["VCC", "INN", "OUT"]).pinMap, {"1": "VCC", "2": "INN", "3": "OUT"});

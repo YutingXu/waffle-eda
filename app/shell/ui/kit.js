@@ -1191,15 +1191,16 @@ globalThis.WaffleUIKit = (() => {
    *  The old field gives nothing as it goes. Focus, caret and scroll stay (keepFocus). Returns true.
    *  A search field acts on each key, so it holds nothing: draw it with its text. An open K.nameRow holds for as long as the
    *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
-   *  whether the focused control gets the keyboard back (always, without it). */
+   *  whether the focused control gets the keyboard back (always, without it). stays(control): whether draw() keeps that
+   *  field itself, with its text, so that what is around it need not wait for it. */
   function redraw(container, draw, subject, options = {}) {
     const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null;
-    const {late, keep, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of, units = unitsNow();
+    const {late, keep, stays, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of, units = unitsNow();
     const same = alike && s.units === units && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x)));
     const typed = !!from && (s.typed === from || entering(from));
     // (A number that was just left is read before it is given. One refused before this was asked shows as refused again.)
     const unread = same && !read && [...container.querySelectorAll("input")].some(i => i !== from && entering(i) && !refused(i));
-    if (alike && from?.closest("[data-editing]") || same && (s.busy || unread || typed && (s.composing || from.type !== "search"))) {
+    if (alike && from?.closest("[data-editing]") || same && (s.busy || unread || typed && (s.composing || from.type !== "search" && !stays?.(from)))) {
       s.owed = [draw, subject, options];
       if (unread) s.pay();
       return false;
@@ -1214,6 +1215,7 @@ globalThis.WaffleUIKit = (() => {
     try {
       if (from && (!keep || keep(from, alike))) refocus(container, draw, {late, text: alike && (inForm(container, from) || typed && s.units === units) ? from.value : undefined}); else draw();
     } finally { for (const type of types) w.removeEventListener(type, quiet, true); }
+    if (typed && container.contains(from)) s.typed = from;
     if (!fillDrafts(s.drafts)) { if (late) s.awaited = arriving(container, () => fillDrafts(s.drafts), 0); else s.drafts.clear(); }
     // (Asked again: drawing may choose what is shown.)
     const [name, ...now] = subject(); s.shown = [name, ...now.map(note)]; s.units = units;

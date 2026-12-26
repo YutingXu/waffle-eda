@@ -5,8 +5,11 @@
 // Undo), findings, a library and a setting arrive, and the project is refreshed as from another window. After each the
 // text, the caret, the keyboard and the scroll are as they were, and the design has no half value. Then Enter gives it to
 // the project in front. A name field that was only opened creates nothing.
-// "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
-// given under what is typed next. "units" changes the units after each length was given: none is read in the other unit.
+// "extension panels" are those the bundled extensions declare: opening one brings it to the front, what is entered in its
+// forms also stays after its field is left, until the form is sent or a command uses or sets the same values itself, and a
+// chat stays at its newest message. "numbers" leaves a number for the next field while the module that reads numbers is still
+// loading, so that the number is given under what is typed next. "units" changes the units after each length was given: none
+// is read in the other unit.
 // "forms" leaves each field that keeps its text for a button of its own, and asks for it after the same updates, also with
 // its section folded meanwhile. Then its button is pressed: the fields are emptied when the project took the text, not before.
 // Run: node tests/editor/browser-typed-text.js [group ...]; the groups are below, each fixture group (fixtures: all of them) and "<kind> dialogs".
@@ -91,7 +94,7 @@ const enter = async (page, mark) => { await page.keyboard.press("Enter"); await 
 const gives = async (page, within, field) => { const alone = await type(page, within, field); return !!alone && enter(page, alone.mark); };
 // Types in each field of what `within` shows, and lists what each kind of update loses. open() shows it (again). given:
 // whether Enter is to give the value. done: the fields checked already, by the group.
-async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"]} = {}) {
+async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"], follow = settle} = {}) {
   await open(); await settle(page); // (a dialog that is still fading in shows no field yet)
   for (const field of (await page.evaluate(within => Typed.fields(within), within)).filter(f => !done.has(f)).slice(0, most)) {
     done.add(field);
@@ -102,7 +105,7 @@ async function check(page, within, surface, faults, {open = async () => {}, give
       const typed = await type(page, within, field); if (!typed) { done.delete(field); break; }
       if (typed.before.text !== typed.text) { if (show) console.log(`  (${surface} / ${field}, before ${update}: the keyboard is on ${typed.before.field}, "${typed.before.text}")`); continue; } // a picker of its own, a masked field
       count.fields++;
-      await page.evaluate(update => Typed.update(update), update); await settle(page);
+      await page.evaluate(update => Typed.update(update), update); await follow(page);
       const {before} = typed, now = await page.evaluate(within => Typed.now(within), within);
       if (!now.open) { if (show) console.log(`  (${surface} closed)`); return; } // (what a refresh closes is not this check's)
       if (now.field !== before.field) fault(`${update}, the keyboard is on ${now.field}`);
@@ -192,6 +195,72 @@ async function panels(page, faults, group) {
       return WaffleDock.panels().filter(p => p.open && p.id !== "properties").map(p => p.id);
     })) await check(page, dock(id), `panel ${id}, ${kind}`, faults, {open:async () => { await page.evaluate(id => { WaffleDock.reveal(id); }, id); await settle(page); }, given:false, most:8});
   }
+}
+
+// The panels that the bundled extensions declare: the document, then the commands that open each and show its other forms.
+const shows = {"waffle.spice":["schematic", ["spice.show"], ["spice.run"], ["spice.modelWizard", "U1"]], "waffle.ai-assistant":["schematic", ["ai.show"], ["ai.toggleSettings"]], "waffle.si":["pcb", ["si.show"], ["si.simulateNet", {net:"FILTER"}]]};
+// The commands that use or set what a form shows, by the form's main button. It then shows those values, and what is entered
+// in the other forms stays. (A form with no command holds only what the user writes; "" is for commands that use none.)
+const uses = {
+  "waffle.spice":{"Run transient":[["spice.run"]], "Set probes":[["spice.clearProbes"], ["spice.setProbes", {}]],
+    "Set cursors and view":[["spice.run"], ["spice.view", "fit"], ["spice.zoom", {fit:true}], ["spice.cursors", {}]], "Preview bench":[["spice.modelWizard", "U1"]], Exclude:[], "":[["spice.toggleNetlist"]]},
+  "waffle.ai-assistant":{Save:[["ai.setModel", "claude-opus-5-5"]], Send:[]},
+  "waffle.si":{Simulate:[["si.run"]], "":[["si.sweep"]]}
+};
+const front = (page, within) => page.evaluate(within => WaffleDock.reveal(document.querySelector(within).dataset.dockPanel), within);
+async function extensionPanels(page, faults) {
+  const answered = page => page.waitForTimeout(700); // (the extension reads the design again, in its worker)
+  await page.waitForFunction(() => globalThis.WaffleExtensions?.attached);
+  for (const {id, title} of await page.evaluate(() => WaffleBuiltinExtensionManifests.flatMap(({manifest}) => manifest.contributes.panels || []))) {
+    const within = `.ext-panel[data-extension="${id}"]`, options = {given:false, follow:answered};
+    assert.ok(shows[id], `a command that opens ${title}`);
+    const [kind, ...commands] = shows[id]; await go(page, kind);
+    for (const command of commands) await page.evaluate(command => WaffleExtensions.execute(...command), command);
+    await page.evaluate(command => { WaffleDock.reveal("properties"); return WaffleExtensions.execute(...command); }, commands[0]); await settle(page);
+    if (!await page.locator(within).isVisible()) { faults.push(`${title}: the command that opens it leaves it behind another tab`); await front(page, within); }
+    const fields = () => page.evaluate(within => Typed.fields(within), within), all = await fields();
+    const text = field => page.evaluate(([within, field]) => Typed.length(within, field)?.text, [within, field]);
+    const fault = (field, what) => faults.push(`${title} / ${field.split("|")[1]}: ${what}`);
+    await check(page, within, title, faults, options);
+    const left = await fields(); for (const field of all) if (!left.includes(field)) fault(field, "gone after an edit elsewhere");
+    for (const update of ["held", "refreshed"]) {
+      const entered = new Map();
+      for (const field of left) { await type(page, within, field); await page.keyboard.press("Tab"); await settle(page); entered.set(field, await text(field)); }
+      await page.evaluate(update => Typed.update(update), update); await answered(page);
+      for (const [field, was] of entered) { const now = await text(field); if (now !== was) fault(field, `${update}, "${was}", entered and not sent, is "${now}"`); }
+    }
+    await commandsOnForms(page, within, uses[id], (form, what) => faults.push(`${title} / ${form}: ${what}`), answered);
+    if (await page.locator(within + " textarea").count()) await chatFollows(page, within, title, faults);
+  }
+}
+async function commandsOnForms(page, within, uses, fault, answered) {
+  const values = () => page.evaluate(within => Object.fromEntries([...document.querySelectorAll(within + " form")].map(f =>
+    [f.querySelector("[type=submit]").textContent, [...f.querySelectorAll("input:not([type=checkbox]),textarea")].map(i => i.value).join("|")])), within);
+  // (A run may bring its messages in front of the panel.)
+  const execute = async command => { await page.evaluate(command => WaffleExtensions.execute(...command), command); await front(page, within); await answered(page); };
+  const forms = Object.keys(uses).filter(Boolean); assert.deepEqual(Object.keys(await values()).sort(), forms.sort(), "the forms of " + within);
+  for (const text of new Set(Object.values(uses).flat().map(command => JSON.stringify(command)))) {
+    const command = JSON.parse(text), at = form => uses[form].some(c => JSON.stringify(c) === text);
+    await execute(command); const shown = await values(); // (nothing is entered in its forms)
+    for (const field of await page.evaluate(within => Typed.fields(within), within)) { await type(page, within, field); await page.keyboard.press("Tab"); }
+    await settle(page); const entered = await values();
+    await execute(command); const now = await values();
+    for (const form of forms) {
+      const want = (at(form) ? shown : entered)[form];
+      if (now[form] !== want) fault(form, `${text} leaves "${now[form]}", not ${at(form) ? "the values it uses or sets," : "what is entered,"} "${want}"`);
+    }
+  }
+}
+// Messages sent with Enter, more than the panel can show: it stays at the newest one and the box for the next.
+async function chatFollows(page, within, title, faults) {
+  const end = () => page.evaluate(within => { const box = document.querySelector(within + " textarea"); let n = box; while (n && !(n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY))) n = n.parentElement; return n && {at:Math.ceil(n.scrollTop + n.clientHeight), of:n.scrollHeight}; }, within);
+  let over = 0;
+  for (let i = 0; i < 20 && over < 3; i++) {
+    await page.locator(within + " textarea").click(); await page.keyboard.type("Message " + i); await page.keyboard.press("Enter");
+    await page.waitForFunction(within => document.querySelector(within + " textarea")?.value === "", within); await settle(page);
+    const now = await end(); if (now) { over++; if (now.at < now.of - 2) faults.push(`${title}: after message ${i + 1} the panel is at ${now.at} of ${now.of}`); }
+  }
+  assert.ok(over, title + ": the chat grows past its panel");
 }
 
 async function preferences(page, faults) {
@@ -291,10 +360,11 @@ async function pressed(page, name, within, waits, faults) {
   if (await press()) await same(typed.map(() => ({text:""})), "taken"); else faults.push(`${name}: the button gave nothing to the project`);
 }
 
-const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units", "forms"];
+const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "extension panels", "preferences", "numbers", "units", "forms"];
 const groups = {
   ...Object.fromEntries(kinds.slice(0, 3).map(kind => [kind + " properties", (page, session, faults) => properties(page, faults, kind)])),
   panels: async (page, session, faults) => panels(page, faults),
+  "extension panels": async (page, session, faults) => extensionPanels(page, faults),
   preferences: async (page, session, faults) => preferences(page, faults),
   numbers: (page, session, faults, fresh) => numbers(page, faults, fresh),
   units: (page, session, faults) => units(page, faults),

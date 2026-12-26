@@ -62,8 +62,6 @@ async function open(browser) {
   await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "routing.livePours": false}})));
   await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-  // (The parser of the SPICE extension, in the page: in the extension's worker it fails.)
-  await page.addScriptTag({path: path.join(APP, "../extensions/spice/vendor.js")});
   await page.evaluate(async ([DEFS, ITEMS, POINTS, TEXT]) => {
     const host = WaffleNavHost, status = document.querySelector("#status"), wait = ms => new Promise(done => setTimeout(done, ms));
     await WaffleLazy.need(["WafflePCBEdit", "WaffleUndoStore", "WaffleProposal", "WaffleUIKit", "WaffleRevisions", "WafflePolygonPour"]);
@@ -286,6 +284,7 @@ async function walk(browser, opening, jobs, {faults, counts, walked, say}) {
       }
       const found = !edited && (await run(action, kind, {find: pressable(first.names).filter(n => !inFoot.includes(n)).slice(0, 30)}))?.found;
       if (found) await pressed(found);
+      if (TEXT[action.join()] && !edited && !found) faults.push(what + ": with the text it needs, nothing in it edits the design");
     }
   } finally { await page.close(); }
 }

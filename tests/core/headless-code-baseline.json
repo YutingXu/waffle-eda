@@ -488,7 +488,7 @@
   "shell/extension-host/extensions.js|WaffleThemePicker": 2,
   "shell/extension-host/extensions.js|WaffleThemes": 3,
   "shell/extension-host/extensions.js|WaffleUI": 3,
-  "shell/extension-host/extensions.js|WaffleUIKit": 2,
+  "shell/extension-host/extensions.js|WaffleUIKit": 1,
   "shell/extension-host/extensions.js|WaffleVSCode": 2,
   "shell/extension-host/extensions.js|WaffleWorkbench": 1,
   "shell/extension-host/extensions.js|document": 1,
