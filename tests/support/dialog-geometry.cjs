@@ -740,9 +740,10 @@ async function viewportGeometry(scope) {
   });
 }
 
-// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), and one between it
-// and the 1024 px that the walks use: a layout made for the smallest window must also hold just above it.
-const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}];
+// The smallest window the desktop hosts allow (native/macos/main.swift, MainWindow.cs, waffle.py), a common laptop's
+// 1024 px, where both side bars are open beside the surface, and one between them: a layout made for the smallest window
+// must also hold above it. (At 1024 px a table or a strip of tabs may end a few px past its box: at some width each does.)
+const MINIMUM_WINDOW = {width:770, height:500}, SMALL_WINDOWS = [MINIMUM_WINDOW, {width:850, height:600}, {width:1024, height:720}];
 
 // Whether a surface can be used in the room it has:
 // - every control lies inside each box that clips it, or inside one that scrolls to it, and inside the window;
@@ -851,7 +852,8 @@ async function fitMinimum(page, session, scope) {
     for (const small of SMALL_WINDOWS) {
       await page.setViewportSize(small);
       await settle(page);
-      if (await scope.isVisible()) result.push(...(await measure()).map(metric => ({...metric, window:small.width})));
+      if (await scope.isVisible()) result.push(...(await measure()).filter(metric => small.width < 1024 || metric.kind !== "scrolls sideways by a sliver")
+        .map(metric => ({...metric, window:small.width})));
     }
     return result;
   } finally {
