@@ -124,7 +124,7 @@ globalThis.WaffleReleasePreview = (() => {
     if ((cell || row.length) && rows.length < max) { row.push(cell); rows.push(row); }
     return rows;
   }
-  // Stored entries only. ZIP limits as WaffleSexpr.unzip (sexpr.js): at most 10000 entries and
+  // Stored entries only. ZIP limits as WaffleImportFormats.unzip (sexpr.js): at most 10000 entries and
   // 512 MB in all, each inside the file; a damaged or oversized archive previews nothing more.
   function storedZip(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(0), v = new DataView(b.buffer, b.byteOffset, b.byteLength), out = [], floor = Math.max(0, b.length - 65557);

@@ -2312,7 +2312,7 @@ globalThis.WaffleExtensions = (() => {
       // of the budget, then the inflated stream against the declared size (a lying
       // header is cut off at the first chunk past it).
       if (declared === 0xffffffff || size === 0xffffffff || total + declared > MAX_PACKAGE) throw tooBig();
-      // Compression ratio as WaffleSexpr.unzip (sexpr.js).
+      // Compression ratio as WaffleImportFormats.unzip (sexpr.js).
       if (declared > 1024 * 1024 && declared > size * 400) throw Error("The ZIP entry " + name + " has a suspicious compression ratio.");
       if (local + 30 > u8.length) throw Error("The ZIP directory is damaged.");
       const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);

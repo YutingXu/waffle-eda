@@ -101,7 +101,6 @@
   "packages/import-export-kicad/import-kicad.js|file": 1,
   "packages/import-export-kicad/import-kicad.js|function": 2,
   "packages/import-export-kicad/kicad-export.js|function": 2,
-  "packages/import-export-kicad/kicad-library-export.js|function": 1,
   "packages/import-export-kicad/kicad-schematic.js|function": 1,
   "packages/insights/insights-pcb.js|function": 1,
   "packages/insights/insights.js|function": 2,

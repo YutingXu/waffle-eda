@@ -516,7 +516,7 @@ globalThis.WaffleVSCode = (() => {
 
   // ------------------------------------------------------------------ .vsix (zip)
   // Caps against zip bombs: bytes per entry, bytes per import, themes and include depth.
-  // Entry count and compression ratio as WaffleSexpr.unzip (sexpr.js).
+  // Entry count and compression ratio as WaffleImportFormats.unzip (sexpr.js).
   const VSIX = {entry: 8e6, total: 32e6, themes: 64, entries: 10000, ratio: 400};
   async function inflate(bytes, cap = VSIX.entry) {
     if (typeof DecompressionStream !== "function") throw Error("This build can't unpack compressed .vsix files; open the theme's .json instead.");

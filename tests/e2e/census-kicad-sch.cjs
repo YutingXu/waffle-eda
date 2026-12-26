@@ -448,7 +448,7 @@ const KINDS = {
       convert:{held:(v, it) => (v === 2 || v === "2") === !!it.alt},
       dnp:{held:(v, it) => !!it.dnp === yes(v)},
       uuid:{outside:ID}, tstamp:{outside:ID},
-      in_bom:{outside:STYLE}, on_board:{outside:STYLE}, exclude_from_sim:{outside:STYLE}, fields_autoplaced:{outside:STYLE},
+      in_bom:{held:(v, it) => it.kind === "power" || !!it.excludeFromBOM !== yes(v)}, on_board:{outside:STYLE}, exclude_from_sim:{outside:STYLE}, fields_autoplaced:{outside:STYLE},
       instances:{outside:FORMAT},
     },
   },
