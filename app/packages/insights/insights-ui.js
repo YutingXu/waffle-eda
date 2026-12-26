@@ -136,7 +136,7 @@ globalThis.WaffleInsightsUI = (() => {
     S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
       unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       // A large board's pass waits for a pause in editing, which a refill that lands does not lengthen: each edit
-      // would drop the pass and start it again, and the garbage of those is what the page's memory peaks with.
+      // and each refill would drop the pass and start it again.
       delay: (o, quiet) => {
         if (nowNext || o?.now) { nowNext = false; return 0; }
         return Math.max(efficient() ? 1500 : 400, G.WafflePolygonPour?.large(host.doc()) ? PAUSE_MS - quiet : 0);
