@@ -1301,7 +1301,9 @@
   }
   const SHOWING="End the presentation first.",CAMERA=/^(?:escape|fit(?:-objects|-document)?|zoom-(?:in|out|at)|camera-.+|view-(?:back|forward)|pan-hold)$/;
   const refusal=a=>showing()&&!CAMERA.test(a)?SHOWING:WaffleKeymap.refusal(a,selectionFacts());
-  const refused=a=>{const why=refusal(a),live=why&&WaffleKeymap.edits(a)&&liveTool();if(why)info(live?why+" The "+live.name+" is still under way.":why);return !!why;};
+  // (One with its own run also says where it is offered: one that edits must not end what is live to find that out.)
+  const misplaced=a=>a?.run&&WaffleKeymap.edits(a)&&a.whenTest&&!a.whenTest(keyState({target:canvas}),true)?a.title+" is not available here.":"";
+  const refused=a=>{const why=refusal(a)||misplaced(a),live=why&&WaffleKeymap.edits(a)&&liveTool();if(why)info(live?why+" The "+live.name+" is still under way.":why);return !!why;};
   const inspectorHost=WaffleInspectorHost.create({
     doc,active,defs:()=>defs,project:()=>project,view:()=>view,pcb,unit,
     unitsUtil:U,len,unitLabel,

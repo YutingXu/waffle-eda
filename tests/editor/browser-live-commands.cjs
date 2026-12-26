@@ -416,11 +416,11 @@ module.exports = async function liveCommands(browser) {
   await table("a command with its own run is asked what all are asked", async () => {
     await inPage(async () => {
       await T.setup("pcb"); T.ran = [];
-      for (const [k, more] of [["look", {}], ["edit", {edits:"document"}], ["need", {needs:"some"}]].entries())
-        WaffleKeymap.registerCommand({id:"test-" + more[0], title:"Test", defaultKeys:"Alt+Shift+F" + [6, 7, 9][k], run:() => { T.ran.push(more[0]); return more[0]; }, ...more[1]});
+      for (const [k, more] of [["look", {}], ["edit", {edits:"document"}], ["need", {needs:"some"}], ["there", {when:"selection", edits:"document"}]].entries())
+        WaffleKeymap.registerCommand({id:"test-" + more[0], title:"Test", defaultKeys:"Alt+Shift+F" + [6, 7, 9, 10][k], run:() => { T.ran.push(more[0]); return more[0]; }, ...more[1]});
       T.show = on => { T.shown = on; }; WaffleNavHost.addLiveTool({name:"presentation", mode:true, viewOnly:true, live:() => !!T.shown, cancel() { T.shown = false; }});
     });
-    const KEYS = {look:"Alt+Shift+F6", edit:"Alt+Shift+F7", need:"Alt+Shift+F9"};
+    const KEYS = {look:"Alt+Shift+F6", edit:"Alt+Shift+F7", need:"Alt+Shift+F9", there:"Alt+Shift+F10"};
     const ran = async (name, want, why) => {
       for (const [how, go] of [["key", () => key(KEYS[name])], ["button", () => inPage(a => { WaffleNavHost.executeKey(WaffleKeymap.command(a)); }, "test-" + name)]]) {
         await inPage(() => { T.ran.length = 0; WaffleNavHost.info("-"); }); await go(); await wait(30);
@@ -432,6 +432,9 @@ module.exports = async function liveCommands(browser) {
     assert.equal(await ran("need", false, "with nothing selected"), "Select an object first.");
     await inPage(() => WaffleNavHost.select(["r1"], "r1")); await ran("need", true, "with a part selected");
     await inPage(() => T.START.route()); await ran("look", true, "while routing"); assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route", "one that only reads leaves the route");
+    await inPage(() => WaffleNavHost.select([], null)); await ran("there", false, "while routing with nothing selected");
+    await inPage(() => WaffleNavHost.executeKey(WaffleKeymap.command("test-there"))); assert.equal(await status(), "Test is not available here. The route is still under way.");
+    assert.equal(await inPage(() => WaffleNavHost.liveTool()?.name), "route", "one that is not offered there leaves the route");
     await ran("edit", true, "while routing"); assert.equal(await inPage(() => !!WaffleNavHost.liveTool()), false, "one that edits ends it first");
     await inPage(() => { WaffleNavHost.act("select"); T.show(true); });
     for (const name of ["look", "edit"]) assert.equal(await ran(name, false, "in a presentation"), "End the presentation first.");
@@ -462,10 +465,11 @@ module.exports = async function liveCommands(browser) {
       await T.setup("pcb"); WafflePrefs.set("butter.macros", true); await T.until(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, "macros");
     });
     const STEPS = {rules:[{command:"butter.macros.check-design-rules", args:{}}], thin:[{command:"butter.macros.check-design-rules", args:{}}, {command:"butter.macros.set-track-width", args:{width:.3}}]};
+    STEPS.thinned = STEPS.thin;
     // (The macros are the project's: each start has a fresh one.)
     const run = async (alias, start) => {
       await inPage(async ([start, alias, steps]) => {
-        await T.START[start](); await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:alias, alias, steps}});
+        await T.START[start](); await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:alias, alias, steps, selectionOnly:alias === "thinned"}});
         await T.until(() => WaffleKeymap.command("butter.macros.alias." + alias), "saved");
       }, [start, alias, STEPS[alias]]);
       const [was, tracks] = await inPage(() => [T.live(), WaffleNavHost.doc().items.length]);
@@ -475,6 +479,7 @@ module.exports = async function liveCommands(browser) {
     };
     assert.deepEqual(await run("rules", "route"), [true, 0], "one that only reads leaves the route");
     assert.deepEqual(await run("rules", "object"), [true, 0], "and what is held");
+    assert.deepEqual(await run("thinned", "route"), [true, 0], "one that has no selection to act on leaves the route");
     assert.equal((await run("thin", "route"))[0], false, "one that edits ends the route first");
   });
   const TOOLS = ["drawing-dim-linear", "drawing-dim-radial", "drawing-dim-ordinate", "drawing-text", "drawing-line", "drawing-table", "drawing-view"];
