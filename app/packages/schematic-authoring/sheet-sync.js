@@ -196,10 +196,11 @@ globalThis.WaffleSheetSync = (() => {
       const todo = state.rows.filter(r => r.action && r.action !== "skip");
       if (!todo.length) return false;
       const touched = []; let counts;
-      try { ctx.edit(() => { counts = apply(project, todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched); }
-      catch (e) { if (!e.quiet) throw e; refresh(e.message); return false; }
-      const msg = counts ? summaryText(counts) : null;
-      if (msg) ctx.info?.(msg);
+      // (A refused change leaves the rows as the user set them, to adjust and try again.)
+      try { A().editOrThrow(ctx, () => { counts = apply(project, todo, {defs: ctx.defs?.(), touched}); }, "Synchronise sheet entries and ports", () => touched); }
+      catch (e) { updateSummary(e.message); return false; }
+      const msg = summaryText(counts);
+      ctx.info?.(msg);
       refresh(msg);
       return false;
     }};
