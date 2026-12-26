@@ -288,7 +288,7 @@ globalThis.WaffleDynamicSymbol = (() => {
   async function pinsDialog(host) {
     const part = selectedDynamic(host);
     if (!part) { host.info("Select a dynamic connector on the schematic first."); return null; }
-    const current = WaffleProjectSession.capture(host, {document: true});
+    const current = WaffleProjectSession.capture(host, {document: true, object: false});
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!current()) return null;
     const def = () => host.project().library.find(x => x.id === part.def);

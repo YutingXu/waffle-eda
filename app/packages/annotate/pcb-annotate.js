@@ -258,7 +258,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const rooms = globalThis.WaffleRooms ? WaffleRooms.list(board) : [];
     const state = {order: "across-down", sides: "top-then-bottom", scope: "all", band: 2.5, startIndex: 1, bottomStartIndex: null, suffix: "", room: "", locks: {}, backAnnotate: true};
     let result = null, job = null, known = ctx.revision?.(), message = "";
-    const stale = () => ctx.revision && ctx.revision() !== known;
+    const moved = () => ctx.revision && ctx.revision() !== known;
 
     const order = AN().orderRow(K, ORDERS, state.order, "", v => { state.order = v; refresh(); });
     const optRows = [
@@ -293,10 +293,10 @@ globalThis.WafflePCBAnnotate = (() => {
       actions: [{label: "Close", role: "dismiss"}, accept], initialFocus: order.querySelector("select")});
 
     function refresh(msg = "") {
-      message = msg;
+      message = msg; known = ctx.revision?.();
       try {
-        result = planPCB(project, board.id, {...state, room: state.room || undefined, selected, action: "annotate"});
-        job = preparePCB(project, result, {backAnnotate: state.backAnnotate, locks: state.locks});
+        result = planPCB(ctx.project, board.id, {...state, room: state.room || undefined, selected, action: "annotate"});
+        job = preparePCB(ctx.project, result, {backAnnotate: state.backAnnotate, locks: state.locks});
       } catch (e) { message = e.message; job = null; }
       render();
     }
@@ -325,14 +325,20 @@ globalThis.WafflePCBAnnotate = (() => {
         issuesEl.append(K.section(result.issues.length + " note" + (result.issues.length === 1 ? "" : "s"), {collapsible: true, open: false}, ul));
       }
       d.update({status: message || counts});
-      accept.button.disabled = !job || !(job.board.length + job.locks) || stale();
+      accept.button.disabled = !job || !(job.board.length + job.locks);
     }
     function applyChanges() {
-      if (!job || stale()) return;
+      if (moved()) {
+        // What is accepted is what was on show: changes the edit elsewhere made different are shown first.
+        const shown = JSON.stringify(result.rows);
+        refresh();
+        if (JSON.stringify(result.rows) !== shown) { d.update({status: "The project changed. Review the changes again."}); return; }
+      }
+      if (!job) return;
       try {
-        const fresh = preparePCB(project, result, {backAnnotate: state.backAnnotate, locks: state.locks}), touched = [];
+        const fresh = preparePCB(ctx.project, result, {backAnnotate: state.backAnnotate, locks: state.locks}), touched = [];
         let counts = null;
-        ctx.edit(() => { counts = fresh.execute(touched); }, "Positional re-annotate PCB", () => touched);
+        if (ctx.edit(() => { counts = fresh.execute(touched); }, "Positional re-annotate PCB", () => touched) === false) return;
         known = ctx.revision?.();
         const parts = [counts.board + " board designator" + (counts.board === 1 ? "" : "s")];
         if (counts.schematic) parts.push(counts.schematic + " schematic");
@@ -364,7 +370,7 @@ globalThis.WafflePCBAnnotate = (() => {
       if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
       if (ctx.edit(() => {
-        const boards = pcbDocs(project), beforeRefs = new Map();
+        const {project} = ctx, boards = pcbDocs(project), beforeRefs = new Map();
         for (const doc of boards) for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
         for (const r of rows) { const val = (drafts.get(keyOf(r)) || "").trim(); mc.setOverride(project, r.instanceId, r.partKey, val && val !== r.formula ? val : null); }
         mc.renameChannels(project, "*");

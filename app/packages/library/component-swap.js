@@ -366,7 +366,7 @@ globalThis.WaffleSwap = (() => {
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
-      if(ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched)===false)return false;
+      if(ctx.edit(()=>apply(ctx.project(),plan,touched),undefined,()=>touched)===false)return false;
       ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
@@ -381,14 +381,14 @@ globalThis.WaffleSwap = (() => {
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
       return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(doc,defs,part.id,id,{project,ids:same})),{verb:"Use footprint"});
+        id=>commit(planVariant(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Use footprint"});
     }
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
       const list=libraryCandidates(doc,defs,part.id);
       if(!list.length){ctx.info("No library parts with "+terminals(defs.get(part.def),doc.kind).length+" pins.");return false;}
       return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
-        id=>commit(planLibrary(doc,defs,part.id,id,{project,ids:same})),{verb:"Replace",icon:"chip"});
+        id=>commit(planLibrary(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Replace",icon:"chip"});
     }
     return false;
   }

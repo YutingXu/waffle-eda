@@ -80,7 +80,7 @@ globalThis.WaffleSymbols = (() => {
   // Symbol styles: the default drawing of each family, each with its preview on the paper face under its select, and the
   // drawing each library symbol maps to. Apply to project writes the definitions; symbols it skips are listed after.
   async function open(ctx) {
-    const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings);
+    const {project,edit,info}=ctx, prefs=preferences(project), mapped=new Map(prefs.mappings), unchanged=WaffleProjectSession.holdValue(()=>preferences(ctx.project));
     const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit"), node=(tag,text,cls)=>WaffleNavCommon.el(tag,text,cls);
     if(ctx.isCurrent?.()===false)return;
     const groups=new Map();
@@ -122,7 +122,8 @@ globalThis.WaffleSymbols = (() => {
       actions:[{label:"Cancel",role:"dismiss"},{label:"Apply to project",role:"primary",run:()=>{
         const settings={...prefs,mappings:[...mapped]};
         let report;
-        if(edit(()=>{report=applyPreferences(project,settings);},undefined,()=>[{library:report.defs},{fields:["symbolPreferences"]}])===false)return false;
+        if(!unchanged()){info("The symbol styles changed. Reopen Symbol styles.");return false;}
+        if(edit(()=>{report=applyPreferences(ctx.project,settings);},undefined,()=>[{library:report.defs},{fields:["symbolPreferences"]}])===false)return false;
         const msg=report.changed+" symbol definition"+(report.changed===1?"":"s")+" updated.";
         info(msg);if(!report.skipped.length)return;
         d.update({body:[node("p",msg),node("p","These symbols kept their library drawings."),...report.skipped.map(message=>node("p",message))],

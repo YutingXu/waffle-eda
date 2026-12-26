@@ -76,14 +76,9 @@ globalThis.WaffleMathEditor = (() => {
       initialSize = existing?.size,
       size = existing?.size ?? M.DEFAULT_SIZE;
     // held: the project, draft and sheet the equation was opened on (WaffleProjectSession.capture).
-    const held = G.WaffleProjectSession.capture(host, { document: true });
-    const stale = () =>
-      !held() ||
-      host.project() !== project ||
-      host.doc() !== original ||
-      !project.documents.includes(original) ||
-      (!!existing &&
-        (!original.items.includes(existing) || existing.text !== initial || existing.size !== initialSize));
+    const held = G.WaffleProjectSession.capture(host, { document: true, object: false });
+    const live = () => existing && host.doc().items.find(i => i.id === existing.id);
+    const stale = () => !held() || (!!existing && (live()?.text !== initial || live().size !== initialSize));
     // A second open while the kit loads wins; this one stops, so two editors never stack.
     const ticket = ++opening, K = await G.WaffleLazy.need("WaffleUIKit");
     if (ticket !== opening || stale()) return;
@@ -304,9 +299,9 @@ globalThis.WaffleMathEditor = (() => {
         host.edit(
           () => {
             if (stale()) return;
-            item = existing || { id: G.Waffle.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
+            item = live() || { id: G.Waffle.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
             Object.assign(item, { text: tex, w: dims.w, h: dims.h, size: em });
-            if (!existing) original.items.push(item);
+            if (!existing) host.doc().items.push(item);
           },
           existing ? "Edit equation" : "Insert equation",
           () => (item ? [item] : [])

@@ -51,7 +51,7 @@ globalThis.WaffleMultichannelUI = (() => {
   // the naming preview, and the channels as a table under a quiet Channels head; messages in the footer status.
   async function openManager() {
     const h = HOST, p = h.project();
-    let isCurrent = WaffleProjectSession.capture(h, {document:true});
+    let isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!isCurrent()) return;
     const cfg = settings(p), state = {...cfg};
@@ -126,7 +126,7 @@ globalThis.WaffleMultichannelUI = (() => {
         try {
           const plan = runSync();
           return plan && syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
-        } finally {isCurrent = WaffleProjectSession.capture(h, {document:true});} // Sync can select this project's board. Subsequent actions belong to it.
+        } finally {isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});} // Sync can select this project's board. Subsequent actions belong to it.
       });
       return false;
     }};

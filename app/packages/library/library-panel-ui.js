@@ -358,14 +358,15 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function checkLibrary(ctx, lib, checked, o = {}) {
     const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
-    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project, host = globalThis.WaffleNavHost;
+    const held = host?.project?.() === project ? WaffleProjectSession.capture(host, {object: false}) : () => !ctx.currentProject || ctx.currentProject() === project;
     const title = "Check " + (lib ? lib.name : "project library");
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
       const rows = lib.defs, bar = K.progress({value: 0, max: rows.length, label: "Checking components", detail: "0 of " + rows.length});
       const d = WaffleShell.dialog({title, frame: "banded", body: [bar], actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}]});
       const source = globalThis.WaffleLibrarySources;
       const shown = o.current || (() => !panel || panel.lib === lib && !panel.node.hidden);
-      const current = () => d.open && (!ctx.currentProject || ctx.currentProject() === project) && shown() && source.library(lib.folder) === lib;
+      const current = () => d.open && held() && shown() && source.library(lib.folder) === lib;
       const found = new Map();
       // A duplicate-name check needs a content hash only for a repeated name/package.
       const seen = new Set(), repeated = new Set(), key = row => JSON.stringify([row.name?.trim().toLowerCase(), row.footprint?.name || row.package || ""]);
@@ -677,9 +678,11 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function openWizard(ctx, def) {
     const commit = finishEditorCommit(ctx, "pcb"), host = globalThis.WaffleNavHost;
     const owner = ctx.currentProject?.() || ctx.project;
-    const capture = () => host?.project && host.project() === owner ?
-      WaffleProjectSession.capture(host, {document: true, revision: !!def}) : () => !ctx.currentProject || ctx.currentProject() === owner;
-    let current = capture();
+    const held = host?.project && host.project() === owner ?
+      WaffleProjectSession.capture(host, {document: true, object: false}) : () => !ctx.currentProject || ctx.currentProject() === owner;
+    // The wizard writes back the whole component it was opened on.
+    const unchanged = WaffleProjectSession.holdValue(() => def && (ctx.currentProject?.() || ctx.project).library.find(d => d.id === def.id));
+    const current = () => held() && unchanged();
     function commitBatch(defs) {
       if (!current()) return false;
       // Batch rows always create new components, even when started from an existing footprint.
@@ -687,9 +690,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         if (row.footprint.wizard.id != null) { delete row.footprint.wizard.id; row.id = A.id(); }
         row.state = "draft";
       }
-      if (!commitDefs(ctx, defs)) return false;
-      current = capture();
-      return true;
+      return !!commitDefs(ctx, defs);
     }
     return WaffleFootprintWizardUI.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }

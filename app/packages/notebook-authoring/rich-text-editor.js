@@ -189,7 +189,7 @@ globalThis.WaffleRichTextEditor = (() => {
   }
   function position(s,keep=true) {
     if(session!==s)return;
-    if(s.host.doc()!==s.doc || !s.doc.items.includes(s.item)){close(false);return;}
+    if(!here(s)){close(false);return;}
     const canvas=s.host.canvas(),r=canvas.getBoundingClientRect(),view=s.host.view(),scale=view.camera().scale;
     const i=s.item,[x,y]=view.worldToScreen([Math.min(i.x,i.x+i.w),Math.min(i.y,i.y+i.h)]),vv=globalThis.visualViewport;
     const left=vv?.offsetLeft||0,top=vv?.offsetTop||0,right=left+(vv?.width||innerWidth),bottom=top+(vv?.height||innerHeight);
@@ -248,9 +248,17 @@ globalThis.WaffleRichTextEditor = (() => {
     family.onchange=system;fonts.onchange=()=>{family.hidden=fonts.value!=="system";if(!family.hidden){family.focus();s.host.info("Other computers and PDFs may substitute this system font.");return;}s.font=fonts.value==="asset"?assetFont:fonts.value;position(s);resume(s);};
     s.bar.append(align,fonts,family);
   }
+  // The note as it is now: the project can come back as new objects while it is edited. False once it is not on the
+  // sheet in front, or those objects have it changed.
+  function here(s) {
+    if(!s.held())return false;
+    const doc=s.host.doc(),item=doc.items.find(i=>i.id===s.item.id);
+    if(!item || item!==s.item && JSON.stringify(item.richText)!==s.opened)return false;
+    s.project=s.host.project();s.doc=doc;s.item=item;return true;
+  }
   function close(save) {
     const s=session;if(!s)return true;
-    if(save && s.held() && s.doc.items.includes(s.item)) {
+    if(save && here(s)) {
       const body=readBody(s);
       if(!N.validate(body))return false;
       if(JSON.stringify(body)!==s.initial && s.host.edit(()=>{s.item.richText=body;s.item.text=N.bodyText(body,null,null,{},true).text;const l=globalThis.WaffleRichText.layout(s.project,s.doc,s.item);s.item.h=Math.max(Math.abs(s.item.h),l.height);},"Edit engineering note",[s.item])===false)return false;
@@ -261,11 +269,11 @@ globalThis.WaffleRichTextEditor = (() => {
     if(session?.item===item){session.root.focus();return true;}
     if(session && close(true)===false)return false;
     // held: the project, draft and sheet the note is edited in (WaffleProjectSession.capture); Save writes only there.
-    const doc=host.doc(),project=host.project(),held=WaffleProjectSession.capture(host,{document:true});
+    const doc=host.doc(),project=host.project(),held=WaffleProjectSession.capture(host,{document:true,object:false});
     if(!doc.items.includes(item) || !N.validate(item.richText))return false;
     const [kit] = await Promise.all([globalThis.WaffleUIKit || WaffleLazy.need("WaffleUIKit"),F.ready(),F.prepareItem(item)]);
     if(!held() || !doc.items.includes(item))return false;
-    const s={host,doc,project,held,item,font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
+    const s={host,doc,project,held,item,opened:JSON.stringify(item.richText),font:item.richText.font||"sans",abort:new AbortController(),root:el("div",null,"rn-editor"),
       tools:kit.toolbar([],{label:"Note formatting",floating:"editing"}),list:elWithAttributes("div",null,"ui-select-list rn-field-list",{id:"rn-field-options",role:"listbox","aria-label":"Design fields","data-completion":"",hidden:""}),
       bar:el("div",null,"ui-popover rn-more"),url:kit.field({type:"url",label:"Link URL",placeholder:"https://"}),rows:[],choice:0,range:null};
     session=s;const {signal}=s.abort;
