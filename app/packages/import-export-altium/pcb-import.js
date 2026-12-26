@@ -2178,7 +2178,7 @@ globalThis.WafflePCB = (() => {
           classLines.push(...pinPairLines(boardFields));}
       }
       let compIndex=0,netIndex=0;
-      const netName=netNamer(sharedNet);
+      const netName=netsApart(data.filter(p=>p.RECORD?.toLowerCase()==="net").map(p=>p.NAME||""),sharedNet);
       for(const p of data){
         const t=p.RECORD?.toLowerCase();
         if(t==="component")component(p,compIndex++,null,at(p));
@@ -2190,7 +2190,7 @@ globalThis.WafflePCB = (() => {
           else boardClass(doc,p,/^(0|6|10)$/,evidence&&((status,reason)=>evidence("Class",at(p),status,null,reason)),decided("Class",at(p)));
         }
         if(t==="net")evidence?.("Net",at(p),"kept");
-        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName(p.NAME||"Net "+netIndex));netIndex++;}
+        if(t==="net"){nets.set(p.ID!=null?Number(p.ID):netIndex,netName[netIndex]);netIndex++;}
       }
       const asciiZones=new Map(),stored=[],damaged=new Set(),fillSources=fidelity?new Map():null;
       let ordinal=0;
@@ -2734,21 +2734,25 @@ globalThis.WafflePCB = (() => {
     doc.notes=notes.slice();
     return {documents:isLib?[]:[doc],library,notes,...(ruleRefs ? {ruleRefs} : {}),...(libraryRules ? {libraryRules} : {})};
   }
-  // Two net records are two nets, also where their stored names read the same: the second is "NAME (2)".
-  function netNamer(shared){
-    const taken=new Set(),numbers=new Map();
-    return name=>{
-      let own=name,n=numbers.get(name)||1;
-      while(taken.has(own))own=name+" ("+(++n)+")";
-      numbers.set(name,n);taken.add(own);
-      if(own!==name)shared?.();
+  // Two net records are two nets, also where their stored names read the same: the second is "NAME (2)", or the next
+  // number that no net of the board has as its own name, as classes and rules name a net by that. names: "" for a
+  // record without one.
+  function netsApart(names,shared){
+    const taken=new Set(names),first=new Set(),numbers=new Map();
+    return names.map((name,i)=>{
+      if(name&&!first.has(name)){first.add(name);return name;}
+      const base=name||"Net "+i;
+      let own=base,n=numbers.get(base)||1;
+      while(taken.has(own))own=base+" ("+(++n)+")";
+      numbers.set(base,n);taken.add(own);
+      if(own!==base)shared?.();
       return own;
-    };
+    });
   }
   // The net of each net record. exact: as an import with fullRecords names them.
   function netNames(streams,exact=true,shared=undefined){
-    const apart=netNamer(shared);
-    return Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")),(p,i)=>exact?apart(field(p,"NAME")||"Net "+i):p.NAME||"Net "+i);
+    const rows=Array.from(eachRecord(streams.get("nets6/data")||streams.get("nets/data")));
+    return exact?netsApart(rows.map(p=>field(p,"NAME")||""),shared):rows.map((p,i)=>p.NAME||"Net "+i);
   }
   // The Regions6 and ShapeBasedRegions6 records that hold one region, paired as read() pairs them:
   // [{flat, shape}] of record indexes (either may be missing). Null when either stream is damaged. fullRecords: as the

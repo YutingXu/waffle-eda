@@ -1571,6 +1571,14 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const twins2 = readPcb("Twins.PcbDoc", rename((r, k) => k === 1 ? r.replace(/\|NAME=[^|]*/, "|NAME=" + named[0]) : r));
   assert.deepEqual([named[0], named[0] + " (2)"].map(n => uses(twins2.documents[0], n)), named.slice(0, 2).map(n => uses(source, n)));
   assert.ok(twins2.documents[0].notes.some(n => /numbered to keep them apart/.test(n)));
+  // The number goes past the name that a further net really has, wherever that net stands: classes and rules mean that one.
+  for (const [names, want] of [[["DUP", "DUP", "DUP (2)"], ["DUP", "DUP (3)", "DUP (2)"]], [["DUP (2)", "DUP", "DUP"], ["DUP (2)", "DUP", "DUP (3)"]]]) {
+    const three = edit(rename((r, k) => k > 2 ? r : r.replace(/\|NAME=[^|]*/, "|NAME=" + names[k])), () => {});
+    assert.deepEqual(want.map(n => uses(three.doc, n)), named.slice(0, 3).map(n => uses(source, n)), "a net keeps the name it has in the file");
+    const text = "|RECORD=Board|VERSION=5.00\r\n" + names.map((n, k) => "|RECORD=Net|ID=" + k + "|NAME=" + n).join("\r\n") + "\r\n" +
+      names.map((n, k) => "|RECORD=Track|LAYER=TOP|NET=" + k + "|X1=0mil|Y1=" + k * 100 + "mil|X2=" + (k + 1) * 100 + "mil|Y2=" + k * 100 + "mil|WIDTH=10mil").join("\r\n") + "\r\n";
+    assert.deepEqual(readPcb("Text.PcbDoc", new TextEncoder().encode(text)).documents[0].items.filter(i => i.kind === "track").map(i => i.net), want);
+  }
   // A net the copy adds is written as Altium writes one.
   const wired = place(pidpPcbBytes, {name: "F", pads: [pad, {...pad, number: "2", x: 3}], shapes: []}, {pinNets: {1: "新网", 2: "两网"}});
   assert.ok(records(wired.out.bytes, "nets6/data").at(-1).endsWith("|UNICODE__NAME=" + codes("两网") + "|UNICODE=EXISTS"));

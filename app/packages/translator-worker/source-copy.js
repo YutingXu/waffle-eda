@@ -73,10 +73,11 @@ globalThis.WaffleSourceCopy = (() => {
     return result;
   }
 
-  // A fresh conversion's row matches the import's exact value: its row, or its block's value.
+  // A fresh conversion's row matches the import's exact value: its row, or its block's value. The block also decides where
+  // the row is only the rounding error of a sweep on the grid, which the first save of an earlier build stored.
   function sameProofs(rows, retained, owners, exactValues) {
-    const M = globalThis.WaffleFormat2Model, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
-    const block = exactValues && globalThis.WaffleFormat2Units.exactReader(exactValues);
+    const M = globalThis.WaffleFormat2Model, U = globalThis.WaffleFormat2Units, same = (a,b) => BigInt(a.numerator)*BigInt(b.denominator) === BigInt(b.numerator)*BigInt(a.denominator);
+    const block = exactValues && U.exactReader(exactValues);
     let item, values;
     const key = row => JSON.stringify([row.owner,row.id,row.recordKind,row.property]);
     const proofs = new Map();
@@ -87,14 +88,15 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return rows.every(row=>{
       if (!owners.has(row.owner)) return true;
-      const proof = proofs.get(key(row));
-      if (proof === undefined && block) {
+      const proof = proofs.get(key(row)), exact = M.restoreResidual({...row,value:row.nativeValue},proof);
+      if (exact && same(row,proof)) return true;
+      if (block && (proof === undefined || exact && U.sweepRounding(proof.property.split("/").at(-1),proof))) {
         if (item?.owner !== row.owner || item.id !== row.id) { item = row; values = block.item(row.owner,row.id); }
         const held = values?.get(row.property);
         if (held) return held.recordKind === row.recordKind && held.unit === row.unit && held.nativeValue === row.nativeValue &&
           same({numerator:BigInt(row.nativeValue)*BigInt(row.denominator)+BigInt(row.numerator),denominator:row.denominator},held);
       }
-      return !!M.restoreResidual({...row,value:row.nativeValue},proof) && same(row,proof);
+      return false;
     });
   }
 
@@ -777,14 +779,14 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function normalizeAddedPcbShapes(shapes, side="Top", highLayers=true) {
     const out = [];
-    for (const s of (shapes || []).flatMap(s => [s, ...WaffleAltiumRecords.edgeStrokes(s)])) {
+    for (const s of (shapes || []).flatMap(s => [s, ...WaffleAltiumRecords.edgeStrokes(s, globalThis.WaffleBoardShape)])) {
       const own = s.layer || (s.style === "package" ? "Mechanical 13" : side === "Bottom" ? "Bottom silk" : "Silk");
       // An import without `highLayers` (readOptions) reads Mechanical 17 to 32 as the layer byte they have, Mechanical 16.
       const layer = highLayers || !WaffleAltiumRecords.highMechanical(own) ? own : "Mechanical 16";
       const keepout = s.keepout === true || /^keep-?out/i.test(layer);
       if (s.kind === "text" || s.kind === "label") {
         if (s.kind === "text" && !s.text) continue;
-        const {mirrored, code, at} = WaffleAltiumRecords.textPlacement(s, /^Bottom/.test(layer));
+        const {mirrored, code, at} = WaffleAltiumRecords.textPlacement(s, /^Bottom/.test(layer), globalThis.WafflePCBText);
         out.push({kind: "text", x: s.x, y: s.y, text: s.text || "", layer, size: s.size || 1, angle: s.angle || 0, mirrored, code, at});
         continue;
       }

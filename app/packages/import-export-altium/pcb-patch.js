@@ -1858,7 +1858,7 @@ globalThis.WafflePCBPatch = (() => {
   const buildBinaryArc=(c,r,startDeg,endDeg,layerByte,width,owner,netIdx,opts,label)=>R.arcRecord(c,r,startDeg,endDeg,layerByte,width,{net:netIdx,owner,keepout:!!opts?.keepout,keepoutRestrictions:opts?.keepoutRestrictions},unitsOf(label));
   const buildBinaryFill=(x1,y1,x2,y2,angleDeg,layerByte,owner,netIdx,opts,label)=>R.fillRecord(x1,y1,x2,y2,angleDeg,layerByte,{net:netIdx,owner,keepout:!!opts?.keepout,keepoutRestrictions:opts?.keepoutRestrictions},unitsOf(label));
   const buildBinaryVia=(o,pos,owner,netIdx,label)=>R.viaRecord(o,pos,{net:netIdx,owner},unitsOf(label));
-  const buildBinaryText=(o,layerByte,owner,wideIdx,role,label)=>R.textRecord(o,layerByte,wideIdx,role,{owner},unitsOf(label));
+  const buildBinaryText=(o,layerByte,owner,wideIdx,role,label)=>R.textRecord(o,layerByte,wideIdx,role,{owner},unitsOf(label),globalThis.WafflePCBText);
   function buildWideStringEntry(idx,text){
     // An empty text is a length alone (R.wideStringRows).
     const str=String(text??""),size=(str.length+1)*2,enc=new Uint8Array(str?size:0),ev=new DataView(enc.buffer);
@@ -2104,7 +2104,7 @@ globalThis.WafflePCBPatch = (() => {
       }
 
       // Emit footprint shapes
-      for(const s of (localFp.shapes||[]).flatMap(s=>[s,...R.edgeStrokes(s)])){
+      for(const s of (localFp.shapes||[]).flatMap(s=>[s,...R.edgeStrokes(s,globalThis.WaffleBoardShape)])){
         const isKeepLayer=/^keep-?out/i.test(s.layer||"");
         const keep=s.keepout===true||isKeepLayer;
         const rawLayer=s.layer||(s.style==="package"?"Mechanical 13":side==="Bottom"?"Bottom silk":"Silk");
