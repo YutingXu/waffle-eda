@@ -126,7 +126,8 @@ globalThis.WaffleSheetSync = (() => {
       const added = group.filter(r => r.action === "add-entry" && r.port).map(r => r.port);
       const removed = new Set(group.filter(r => r.action === "remove-entry" && r.entry).map(r => r.entry.id));
       const updated = new Map(group.filter(r => r.action === "entry-from-port" && r.entry && r.port).map(r => [r.entry.id, r.port]));
-      if (added.length || symbol.entries.some(e => removed.has(e.id) || updated.has(e.id))) try {
+      if (added.length) symbol.entries ||= [];
+      if (added.length || symbol.entries?.some(e => removed.has(e.id) || updated.has(e.id))) try {
         for (const item of so.withEntryWires(parent, defs, symbol, () => {
           const kept = symbol.entries.filter(e => !removed.has(e.id)), fresh = so.layoutEntries(added, kept), synced = kept.filter(e => updated.has(e.id));
           for (const e of synced) syncAttrs(e, updated.get(e.id));
