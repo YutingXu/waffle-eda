@@ -494,7 +494,7 @@ async function main() {
     assert.deepEqual(fresh.forAction("repour", "pcb"), fresh.forAction("repour", "schematic"), "by commands and the live refill alike");
   }
   assert.deepEqual(await L.need(required), kernels);
-  Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory",
+  Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory", "shell/ui/owner-layer.js":"WaffleLayer",
     "kernel/transactions/undo-store.js":"WaffleUndoStore", "packages/history-diff-merge/history-panel.js":"WaffleHistoryPanel", "packages/drc/rule-groups.js":"WaffleRuleGroups"});
   appended.length = 0;
   await Promise.all([L.need("WaffleClipHistory"), L.need("WaffleHistoryPanel"), L.need("WaffleRuleGroups")]);
