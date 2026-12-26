@@ -67,11 +67,11 @@ async function handedOver(t, w) {
   for (const {action, here} of commands) {
     await t.main.evaluate(async id => { await WaffleNavHost.selectDocument(id); window.__asked.length = 0; }, start);
     t.log.length = 0;
-    // An edit first: the command waits for it. Every third one, which is enough to see a command pass its edit.
+    // Two edits first, the second of which waits for the first: the command waits for both. (Every third command.)
     const [selection, refused] = await w.page.evaluate(({action, edited}) => {
       const h = WaffleNavHost, chosen = h.doc().items.find(i => i.kind === "part");
-      if (edited) {
-        const label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -50.8, text: action};
+      for (const text of edited ? ["first", action] : []) {
+        const label = {id: Waffle.id(), kind: "netlabel", x: 0, y: -50.8, text};
         h.edit(() => h.doc().items.push(label), "Add label", [label]);
       }
       h.select([chosen.id], chosen.id);
@@ -86,7 +86,7 @@ async function handedOver(t, w) {
     assert.ok(t.log.some(row => row.operation === "apply-layout" && row.focused === "main"), action + " brings the main window forward");
     if (here) assert.deepEqual([asked.document, asked.selection], [w.tab, selection], action + " starts on the document and selection it was started on");
     else assert.equal(asked.document, start, action + " leaves the main window's document");
-    if (here && third.has(action)) assert.ok(asked.label, action + " runs after the edit made before it");
+    if (here && third.has(action)) assert.ok(asked.label, action + " runs after the edits made before it");
   }
   await t.main.evaluate(id => { window.__runAgain(); return WaffleNavHost.selectDocument(id); }, start);
   await agree(t, w, "after the commands");
