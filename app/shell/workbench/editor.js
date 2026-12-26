@@ -2624,7 +2624,7 @@
   // acts only in the project and draft that asked.
   function schCtx(change=edit){
     const target=PS.command(navHost,{edit:change,live:true});
-    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,info,draw,setTool:target.whileCurrent(setTool,false),
+    return {project:()=>project,doc,defs:()=>defs,edit:target.edit,isCurrent:target.isCurrent,handOver,info,draw,setTool:target.whileCurrent(setTool,false),
       selectDocument:target.whileCurrent(selectDocument),canvas,view,unit,refresh,
       activeProjectId:navHost.activeProjectId,projectEpoch:navHost.projectEpoch,authoredRevision:navHost.authoredRevision,folderProject:folder,
       choose:target.whileCurrent((id,center)=>choose(id,center)),selected:()=>active(),pickFile:WaffleIO.pickFile};
@@ -2751,9 +2751,15 @@
     const asked={action,document:current,selection:[...selectedIds]};
     return Promise.resolve(commitFields()||true).then(ok=>ok&&afterWorkspaceGesture(()=>forwardMirror("tool-action",asked)),e=>info(e.message));
   }
+  // In a detached window: whether the main window runs this command. It is asked to.
+  function handOver(a){
+    if(!mirrorWorkspace()||!WaffleKeymap.wholeProject(a,"main"))return false;
+    if(!refused(a))inMainWindow(a);
+    return true;
+  }
   function dispatchAction(a){
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterDocumentGesture(()=>dispatchAction(a));
-    if(mirrorWorkspace()&&WaffleKeymap.wholeProject(a,"main")){if(!refused(a))inMainWindow(a);return;}
+    if(handOver(a))return;
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
     if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1],wasDirty=dirty;

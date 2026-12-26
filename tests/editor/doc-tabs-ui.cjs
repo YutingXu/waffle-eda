@@ -71,13 +71,13 @@ async function run() {
           refusal:() => "", selection:() => [item.id], select:() => {}, selectDocument:() => pending, edit:fn => fn(), act:a => calls.push(a), info:() => calls.push("info")};
         try {
           const hit = {item, doc:board};
-          if (markers.includes(action)) {
+          if ([...markers, "project-connection-scope"].includes(action)) {
             hit.pane = {};
             globalThis.WaffleDRCView = {markerAt:() => marker, violations:() => [marker]};
             globalThis.WaffleDRCFixes = globalThis.WaffleDRCFixesUI = globalThis.WaffleDRCWaivers = null;
             globalThis.WaffleShell = {...saved.WaffleShell, dialog:record};
             const handlers = new Map();
-            M.attach({...host, on:null, registerAction:(id,fn) => handlers.set(id,fn)});
+            M.attach(Object.assign(host, {on:null, registerAction:(id,fn) => handlers.set(id,fn)}));
             host.act = id => handlers.get(id)();
           }
           if (action === "drc-check-net") globalThis.WaffleDRCView = null;

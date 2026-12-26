@@ -344,6 +344,7 @@ globalThis.WaffleProposal = (() => {
   // the designator rules and those of an automated revision (checkRevisions), for callers that replay the user's own
   // editor edits (a detached tab, a reviewed Git merge), which the editor allowed and which never came from automation.
   // "elsewhere" keeps of them that a part takes no designator of another document, which a detached tab does not hold.
+  /** @param {boolean | "elsewhere"} [designators] */
   function check(proposal, p, limit, lookup, offset = 0, chosen = null, designators = true) {
     if (proposal?.format !== "atrium-ai" || proposal.version !== 2 || !Array.isArray(proposal.ops) || !proposal.ops.length || proposal.ops.length > MAX_OPS)
       fail("Choose a valid Waffle AI proposal.");

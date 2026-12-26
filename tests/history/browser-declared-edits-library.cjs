@@ -340,22 +340,14 @@ async function dockDialogs(page) {
   });
 }
 
-// Place › Generic component adds the definition without an undo step of its own and takes it out again when
-// placement ends with nothing placed. Neither is a step to undo: each is recorded from its declaration.
+// Place › Generic component: the first part placed brings its definition, in the same undo step.
 async function quickPlace(page) {
-  const recorded = async (label, run) => {
-    await declared.idle(page);
-    const before = await declared.state(page);
-    await run();
-    const after = await declared.state(page);
-    assert.notEqual(after.json, before.json, label + ": changed the project");
-    assert.ok(after.scoped > before.scoped && after.full === before.full && after.missed === before.missed, label + ": was recorded from its declaration");
-    assert.equal(after.library, before.library, label + ": did not compare the whole library");
-    assert.equal(after.steps, before.steps, label + ": no undo step");
-    assert.deepEqual(page.declaredErrors, [], label + ": no page error");
-  };
-  await recorded("generic definition for placement", async () => { await act(page, "generic-inductor"); await page.waitForFunction(() => WaffleNavHost.tool() === "place"); });
-  await recorded("unused generic definition dropped", async () => { await page.keyboard.press("Escape"); await act(page, "select"); await page.waitForFunction(() => !WaffleNavHost.project().library.some(d => d.generic?.family === "inductor")); });
+  await step(page, "generic part with its new definition", async () => {
+    await act(page, "generic-inductor");
+    await page.waitForFunction(() => WaffleNavHost.tool() === "place" && globalThis.WaffleSchPlace);
+    await page.evaluate(() => { const r = document.getElementById("canvas").getBoundingClientRect(); WaffleNavHost.placeAt(r.x + r.width / 2, r.y + r.height / 2); });
+    await page.waitForFunction(() => WaffleNavHost.project().library.some(d => d.generic?.family === "inductor"));
+  });
 }
 
 // A part on the board: its own rows write the part.

@@ -1220,7 +1220,7 @@ globalThis.WaffleSchObjects = (() => {
   const T = () => globalThis.WaffleSchObjectTools;
   function command(a, c, target) {
     // A detached window has one sheet: the main window follows the hierarchy from it.
-    if (globalThis.WaffleProjectWindowClient?.isMirror?.() && WaffleKeymap.wholeProject(a, "main")) return Promise.resolve(globalThis.WaffleNavHost.act(a));
+    if (c.handOver?.(a)) return Promise.resolve();
     if (T()) return T().command(a, c, target);
     if (!globalThis.WaffleLazy) return Promise.reject(Error("This feature is unavailable in this build."));
     const current = WaffleProjectSession.capture(c, {document:true});

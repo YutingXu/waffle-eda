@@ -491,7 +491,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
         const others = editor.project().documents.filter(row => !documents.includes(row));
-        return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}), elsewhere:copy(others.map(G.Waffle.named)),
+        return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}), elsewhere:copy(others.map(row => G.Waffle.named(row))),
           draft:G.WaffleRevisionRecord.lineage(editor.project()),
           auxiliary:auxiliary?.snapshot ?? null};
       });
