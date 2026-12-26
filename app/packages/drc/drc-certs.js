@@ -255,8 +255,8 @@ globalThis.WaffleDRCCerts = (() => {
     // Certify one candidate pair (its boxes nearer than held). A pair no rule matches is kept too (gap -Infinity,
     // never a violation), so a rule edit that matches it later is answered from the store.
     function certify(i, j) {
-      if (!before(i, j)) [i, j] = [j, i];
       if (!relevant(i, j)) return;
+      if (!before(i, j)) [i, j] = [j, i];
       const p = newPair(i, j);
       if (!resolve(p, R, ruleIndex)) stats.boxOnly++; else if (bad(p)) out = null;
     }
@@ -274,7 +274,7 @@ globalThis.WaffleDRCCerts = (() => {
       stats.requeries++;
       for (const i of fs) {
         const seen = new Set();
-        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (featRow[j].id === featRow[i].id && featOrd[j] < featOrd[i]) continue; if (gapOf(i, j) < held) certify(i, j);}}};
+        const visit = (c, from, to) => {for (let n = from; n < to; n++) {const j = c[n]; if (j !== i && !seen.has(j) && alive[j]) {seen.add(j); if (gapOf(i, j) < held && !(featRow[j].id === featRow[i].id && featOrd[j] < featOrd[i])) certify(i, j);}}};
         cellsOf(i, held, visit);
         visit(EVERY, 0, EVERY.length);
       }
