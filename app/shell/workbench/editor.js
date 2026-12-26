@@ -4068,7 +4068,7 @@
     // DRC markers and Timing Vision: layer visibility, the selection filter and the live route or tuning session.
     hiddenLayers:()=>hidden,selectable:i=>selectable(i),liveRoute:()=>routeSession?{preview:routePreview,net:routeSession.state?.net??null,pair:routeSession.state?.pair??null}:null,
     liveTune:()=>lengthSession?{net:lengthSession.net,mode:lengthSession.mode,overlay:lengthSession.overlay?.()||null}:null,
-    exportFile:(name,text)=>WaffleIO.exportFile(name,text),
+    exportFile:(name,text)=>WaffleIO.exportFile(name,text),openURL:url=>WaffleShell.openURL(url),
     canvas:()=>canvas,view:()=>view,zoomPercent,setZoomPercent,panes:()=>panes.filter(p=>p.view).map(paneInfo),paneCoverage,
     cameraPanSize(){const kind=doc().kind;return kind==="schematic"||kind==="drawing"?activePane.size:undefined;},
     viewportDiagnostics(){

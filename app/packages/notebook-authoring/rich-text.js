@@ -29,8 +29,7 @@ globalThis.WaffleRichText = (() => {
     if (url.startsWith("waffle://")) {
       if (globalThis.WafflePrefs?.get("butter.links") !== true) return false;
       globalThis.WaffleLazy?.need("WaffleLinksDesktop").then(links => links.receive(url)).catch(e => host.info(e.message));
-    } else if(globalThis.WaffleHost?.openURL) Promise.resolve(globalThis.WaffleHost.openURL(url)).catch(e => host.info(e.message));
-    else globalThis.open?.(url,"_blank","noopener");
+    } else host.openURL(url);
     return true;
   }
   function input(e) {
