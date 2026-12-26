@@ -80,7 +80,7 @@ globalThis.WaffleWorkerPool = (() => {
     catch { /* Blob workers blocked here: the file itself */ }
     finally { const u = url; if (u) setTimeout(() => URL.revokeObjectURL(u), 30000)?.unref?.(); } // never keeps a CLI process alive
   }
-  // A worker for a script file beside the app (release-worker.js, diff-worker.js, ...). WKWebView and
+  // A worker for a script file beside the app (diff-worker.js, ...). WKWebView and
   // WebKitGTK never start a worker from a file:// URL (the page's origin is opaque; the error event
   // fires and nothing runs), but they start Blob workers, and a Blob worker may importScripts() an
   // absolute file URL under the app folder. So the worker is a small Blob bootstrap that resolves

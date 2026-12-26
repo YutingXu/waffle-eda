@@ -703,6 +703,9 @@ namespace Waffle.Windows
                 if (!applying) CloseStorage();
             }
         }
+        /// Closes, and returns once a save under way has let go of the folder: a restarted page can ask
+        /// for its project while the lost page's save still runs.
+        internal void CloseAfterSave() { Dispose(); SpinWait.SpinUntil(() => !applying, 60000); }
         void CloseStorage() { CloseAssets(); disk.Dispose(); }
     }
 }

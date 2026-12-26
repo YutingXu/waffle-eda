@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Every worker starts on every host, and a release made in the output worker is byte-identical
+"""Every worker starts on every host, and a release made in its worker is byte-identical
 across engines.
 
 Runs tests/workers/worker-start-probe.js, which starts each worker the app has the way the app starts it
 (the file-script workers through WaffleWorkerPool.script(), the Blob workers from their in-page
 source) and makes the "Generic fab + assembly" and "Everything" releases of the sample board with
-the Release page's worker pool, in:
+the worker that File > Release uses, in:
   chrome   headless Chrome loading app/index.html from file:// (as the other browser tests)
   webkit   the macOS harness: the real Desktop class and WKWebView, the page from file:// (macOS only)
   gtk      WebKitGTK 4.1 with the Linux host's settings, the page from file:// (Linux only; $DISPLAY,
            else xvfb-run, else broadwayd)
-Each release is also made with the same translators on the page (no output worker). Fails when
-a worker does not answer, an output expected from the worker runs on the page, a release
+Each release is also made with the same translators on the page (no worker). Fails when
+a worker does not answer, a release did not use its worker, a release
 reports an error, the worker's files differ from the page's, or two engines' files differ.
 The full schematic PDF uses the host's font metrics. A second Everything release with a real
 PCB-only PDF gives a complete byte comparison including the PDF, manifests, and archive.
@@ -34,8 +34,6 @@ import chrome_cdp
 APP = os.environ.get("APP") or os.path.join(ROOT, "app")
 PROBE = os.path.join(ROOT, "tests/workers/worker-start-probe.js")
 MAC = os.path.join(ROOT, "native", "tests", "macos-harness")
-# Kinds release.js makes in its worker (release.js WORKER_KINDS).
-WORKER_KINDS = {"gerber", "ipc2581", "step", "kicad", "pnp", "assembly"}
 
 
 def find_chrome():
@@ -200,16 +198,12 @@ def main():
             for job, x in r["releases"].items():
                 if x.get("error"): fails.append("%s: release %s: %s" % (e, job, x["error"])); print("FAIL  %-7s release %s: %s" % (e, job, x["error"][:300])); continue
                 bad = [o for o in x["outputs"] if o["status"] == "error"]
-                page_made = x["stats"]["page"] - sum(1 for o in x["outputs"] if o["kind"] not in WORKER_KINDS and o["status"] not in ("skipped",))
-                if x.get("page"):
-                    correct_lane = x["stats"]["worker"] == 0 and x["stats"]["page"] > 0
-                else:
-                    correct_lane = x["stats"]["worker"] > 0 and page_made <= 0
+                correct_lane = (x["workers"] == 0) == bool(x.get("page"))
                 missing_pdf = any(o["kind"] == "pdf" and not o["files"] for o in x["outputs"])
                 ok = not bad and correct_lane and not missing_pdf
-                print("%s  %-7s release %s: %d outputs, %d files, worker %d, page %d, %d ms%s" % ("PASS" if ok else "FAIL", e, job, len(x["outputs"]), len(x["files"]),
-                      x["stats"]["worker"], x["stats"]["page"], x["ms"], "; errors: " + json.dumps(bad) if bad else ""))
-                if not ok: fails.append("%s: release %s: worker %d, page %d, errors %s" % (e, job, x["stats"]["worker"], x["stats"]["page"], json.dumps(bad)))
+                print("%s  %-7s release %s: %d outputs, %d files, %d worker(s), %d ms%s" % ("PASS" if ok else "FAIL", e, job, len(x["outputs"]), len(x["files"]),
+                      x["workers"], x["ms"], "; errors: " + json.dumps(bad) if bad else ""))
+                if not ok: fails.append("%s: release %s: %d worker(s), errors %s" % (e, job, x["workers"], json.dumps(bad)))
             if r.get("errors"): fails.append("%s: page errors %s" % (e, r["errors"][:5])); print("FAIL  %-7s page errors: %s" % (e, r["errors"][:5]))
         # Results saved on another machine (--save there, --compare=FILE here): the gtk run on Linux
         # against chrome and webkit on macOS. Compared like the engines run here.

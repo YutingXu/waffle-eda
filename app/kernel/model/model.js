@@ -484,12 +484,17 @@ globalThis.Waffle = (() => {
     }
     return inside;
   }
+  // Made once: made in each call, they are new functions to the engine, which then stops inlining them, and every
+  // check after the first on a board with much text takes up to four times as long.
+  const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1], sameRef = (a,b) => a === b;
+  const turnAtA = (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+  // Native GPU coverage uses exact zero in its prior edge-relative turn.
+  const turnAtB = (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
   // Keep input vertices and winding order stable. Electrical checks require
   // full coverage. Paint recovers slit contours, including touching bridges.
   function triangulateRing(points, area, mode) {
     const paint = mode === "paint", requireCoverage = mode === "complete";
-    const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1];
-    const sameCorner = paint ? equalXY : (a,b) => a === b;
+    const sameCorner = paint ? equalXY : sameRef;
     if (paint && points.length > 3 && equalXY(points[0], points.at(-1))) points = points.slice(0,-1);
     if (points.length < 3) return requireCoverage ? null : [];
     if (area === undefined) {
@@ -499,9 +504,7 @@ globalThis.Waffle = (() => {
         area += a[0] * b[1] - b[0] * a[1];
       }
     }
-    // Native GPU coverage uses exact zero in its prior edge-relative turn.
-    const turn = paint ? (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
-      : (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const turn = paint ? turnAtB : turnAtA;
     const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
     const indices = points.map((_,i) => reverse ? points.length-1-i : i), triangles = [];
     let covered = 0;

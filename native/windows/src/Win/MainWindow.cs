@@ -21,7 +21,6 @@ namespace Waffle.Windows
 
         readonly string root;
         readonly string support;
-        readonly bool openingAtStartup;
         readonly Action<IList<string>> openProjectWindow;
         readonly bool qualification;
         readonly TranslatorFiles translators;
@@ -34,7 +33,8 @@ namespace Waffle.Windows
         readonly ToolWindowGate toolWindowGate = new ToolWindowGate();
         readonly Dictionary<string, ToolWindowForm> toolWindows = new Dictionary<string, ToolWindowForm>(StringComparer.Ordinal);
         bool dark;
-        bool showingProcessFailure;
+        bool showingProcessFailure, editorGone;
+        string restartScript;
         bool launchFailed;
         bool fullScreen;
         bool active = true;
@@ -296,8 +296,11 @@ namespace Waffle.Windows
 
         void SendToolWindowEvent(Dictionary<string, object> payload)
         {
-            if (IsDisposed || core == null || !Policy.AllowMainFrame(core.Source)) return;
-            Post(Json.Write(new Dictionary<string, object> { ["type"] = "toolWindow", ["event"] = payload }));
+            WithEditor(() =>
+            {
+                if (!IsDisposed && Policy.AllowMainFrame(core.Source))
+                    Post(Json.Write(new Dictionary<string, object> { ["type"] = "toolWindow", ["event"] = payload }));
+            });
         }
 
         void CloseAllToolWindows()
@@ -317,7 +320,6 @@ namespace Waffle.Windows
             this.translators = translators;
             this.startupLink = startupLink;
             this.qualification = qualification;
-            openingAtStartup = startup.Count > 0;
             host = new Host(fs, this, new GitRunner(root), support, translators, recent, supportArchitecture: Native.SupportArchitecture);
             host.ExternalUi = this;
             host.Lan = new LanRelay(new DnsSdDiscovery(), () => LanNetworks.Inventory(Native.HardwareInterface));
@@ -338,7 +340,7 @@ namespace Waffle.Windows
             MinimumSize = new Size((int)(770 * scale), (int)(500 * scale));
             RestoreFrame(scale);
             ApplyTheme();
-            if (openingAtStartup) host.OpenAtStartup(startup);
+            if (startup.Count > 0) host.OpenAtStartup(startup);
             DpiChanged += (s, e) => { double k = ToolWindowGate.SafeScale(e.DeviceDpiNew); MinimumSize = new Size((int)(770 * k), (int)(500 * k)); };
         }
 
@@ -391,9 +393,12 @@ namespace Waffle.Windows
                 int on = dark ? 1 : 0;
                 Native.DwmSetWindowAttribute(Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, sizeof(int));
             }
-            if (controller != null) controller.DefaultBackgroundColor = background;
-            if (core != null && Policy.AllowMainFrame(core.Source))
-                _ = core.ExecuteScriptAsync("window.__waffleSystemAccent?.(" + Json.Write(SystemAccent()) + ")");
+            WithEditor(() =>
+            {
+                controller.DefaultBackgroundColor = background;
+                if (Policy.AllowMainFrame(core.Source))
+                    _ = core.ExecuteScriptAsync("window.__waffleSystemAccent?.(" + Json.Write(SystemAccent()) + ")");
+            });
             // The page follows prefers-color-scheme, which WebView2 takes from the system (Auto).
         }
 
@@ -426,22 +431,31 @@ namespace Waffle.Windows
             base.OnShown(e);
             if (OpeningDetached) launchFallback.Interval = 15000;
             launchFallback.Start();
-            try { await StartWebView(); }
+            await LoadEditor();
+        }
+
+        async Task LoadEditor()
+        {
+            string failure;
+            try { await StartWebView(); return; }
             catch (WebView2RuntimeNotFoundException)
             {
-                if (IsDisposed) return;
-                if (!OpeningDetached) Reveal();
-                MessageBox.Show(this, "Waffle needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and current Windows 10. " +
-                    "Install the Evergreen WebView2 Runtime from Microsoft, then open Waffle again.", "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
+                failure = "Waffle needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and current Windows 10. " +
+                    "Install the Evergreen WebView2 Runtime from Microsoft, then open Waffle again.";
             }
-            catch (Exception error)
-            {
-                if (IsDisposed) return;
-                if (!OpeningDetached) Reveal();
-                MessageBox.Show(this, "Waffle could not start its editor: " + error.Message, "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Close();
-            }
+            catch (Exception error) { failure = "Waffle could not start its editor: " + error.Message; }
+            if (IsDisposed || editorGone) return;   // OnProcessFailed asks about an editor that ended meanwhile
+            if (!OpeningDetached) Reveal();
+            showingProcessFailure = true;   // without an editor, Close closes a project's main window and does not hide it
+            MessageBox.Show(this, failure, "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+        }
+
+        /// Uses the editor if there is one. Its process can end before WebView2 reports it, and then every call throws.
+        void WithEditor(Action use)
+        {
+            try { if (core != null) use(); }
+            catch (Exception e) when (e is InvalidOperationException || e is COMException) { }
         }
 
         void Reveal()
@@ -564,7 +578,7 @@ namespace Waffle.Windows
             };
             core.NavigationCompleted += (o, a) =>
             {
-                if (!Policy.AllowMainFrame(core.Source)) return;
+                if (core == null || !Policy.AllowMainFrame(core.Source)) return;
                 if (!a.IsSuccess) { FailWorkspaceLaunch(); return; }
                 // The state injected at document creation is the one from the first navigation.
                 lastCaptionState = null; PublishCaption();
@@ -592,14 +606,17 @@ namespace Waffle.Windows
                 bridge = "if(window.top===window)window.__waffleWorkspaceLaunch=true;\n" + bridge;
             if (UpdateReadiness != null) bridge = "if(window.top===window)window.__waffleUpdateReady=true;\n" + bridge;
             if (!qualification) bridge = "if(window.top===window)window.__waffleUpdateInstall=true;\n" + bridge;
-            if (openingAtStartup || OpeningDetached)
+            if (host.HasIncoming || OpeningDetached)
                 bridge = "if(window.top===window)window.__waffleOpeningProject=true;\n" + bridge;
+            if (restartScript != null) bridge = "if(window.top===window){" + restartScript + "}\n" + bridge;
             if (captionScript != null)
             {
                 lastCaptionState = CaptionState();
                 bridge += "\nif(window.top===window)window.__waffleWindowCaptionState=" + lastCaptionState + ";\n" + captionScript;
             }
-            await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
+            var page = core;
+            await page.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
+            if (page != core) return;   // it ended meanwhile
             core.Navigate(Policy.PageUri);
             controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
         }
@@ -657,40 +674,71 @@ namespace Waffle.Windows
 
         void OnProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs a)
         {
-            if (showingProcessFailure) return;
+            string reason;
             switch (a.ProcessFailedKind)
             {
-                case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive:
-                    // WebView2 reports a page that stopped answering input. Wait, or close the window:
-                    // the recovery sidecar is kept and reopening Waffle offers the autosaved work.
-                    showingProcessFailure = true;
-                    if (!OpeningDetached) Reveal();
-                    host.RecordProcessFailure("unresponsive");
-                    var wait = MessageBox.Show(this, "The editor is not responding. It may be busy with a long task.\n\n" +
-                        "Choose Retry to wait for it, or Cancel to close this window. Reopening Waffle offers your autosaved work; nothing is written to your files without asking.",
-                        "Waffle", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) == DialogResult.Retry;
-                    if (wait) { showingProcessFailure = false; return; }
-                    host.EditorFailed();
-                    workspace?.RendererFailed(this);
-                    CloseAllToolWindows();
-                    try { controller?.Close(); } catch (Exception) { }
-                    controller = null; core = null;
-                    Close();
-                    return;
-                case CoreWebView2ProcessFailedKind.BrowserProcessExited: host.RecordProcessFailure("browser-exited"); break;
-                case CoreWebView2ProcessFailedKind.RenderProcessExited: host.RecordProcessFailure("exited"); break;
+                case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive: reason = "unresponsive"; break;
+                case CoreWebView2ProcessFailedKind.BrowserProcessExited: reason = "browser-exited"; break;
+                case CoreWebView2ProcessFailedKind.RenderProcessExited: reason = "exited"; break;
                 default: return;
             }
+            bool hung = reason == "unresponsive";
+            // WebView2 repeats the hang report while the question is open, and the page can end under it.
+            if (hung && showingProcessFailure || editorGone) return;
+            host.RecordProcessFailure(reason);
+            if (!hung) EditorGone();
+            if (showingProcessFailure) return;
             showingProcessFailure = true;
             if (!OpeningDetached) Reveal();
+            if (!Visible) Show();   // a project's main window, closed while its other windows stay open
+            // After WebView2's event returns: a question must not run inside its callback.
+            BeginInvoke((Action)(() => { if (!IsDisposed) AnswerProcessFailure(hung); }));
+        }
+
+        void EditorGone()
+        {
+            editorGone = true;
             host.EditorFailed();
             workspace?.RendererFailed(this);
             CloseAllToolWindows();
-            MessageBox.Show(this, "Waffle's editor closed unexpectedly. Reopen Waffle and choose File › Recover to review your autosaved work.",
-                            "Waffle", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            try { controller?.Close(); } catch (Exception) { }
-            controller = null; core = null;
-            Close();
+            var ended = controller;
+            controller = null; core = null;   // the window lives on: its events must not reach the ended editor
+            try { ended?.Close(); } catch (Exception) { }
+        }
+
+        // The question about a hang goes away if the page answers again. If the page ends, its own question follows.
+        async void CloseWhenAnswered(Form question)
+        {
+            try { if (core != null) await core.ExecuteScriptAsync("0"); } catch (Exception) { }
+            if (!question.IsDisposed) question.Close();
+        }
+
+        // The same questions as macOS and Linux (EditorRestart).
+        void AnswerProcessFailure(bool hung)
+        {
+            bool restart = false;
+            if (hung)
+            {
+                restart = Dialogs.Show(this, EditorRestart.HungMessage, EditorRestart.HungDetail, new[] { "Restart Editor", "Wait" },
+                    1, 1, null, out _, CloseWhenAnswered) == 0;
+                if (IsDisposed) return;
+                if (!restart && !editorGone) { showingProcessFailure = false; return; }
+                if (!editorGone) EditorGone();
+            }
+            if (!restart)
+            {
+                // The other windows of this project wait for it: restart without a question.
+                if (host.Restart.Offered) restart = workspace != null ||
+                    Dialogs.Ask(this, host.Restart.Message, host.Restart.Detail, "Restart Editor", "Close Window", mustChoose: true);
+                else if (OpeningDetached && Opacity < 1) { FailWorkspaceLaunch(); return; }
+                else Dialogs.Ask(this, host.Restart.Message, host.Restart.Detail, "Close Window", null, mustChoose: true);
+            }
+            if (IsDisposed) return;
+            if (!restart) { Close(); return; }   // the autosaved work stays
+            restartScript = host.Restart.Begin();
+            host.EditorRestarted();
+            showingProcessFailure = editorGone = false;
+            _ = LoadEditor();
         }
 
         void OnAcceleratorKey(object sender, CoreWebView2AcceleratorKeyPressedEventArgs a)
@@ -791,7 +839,7 @@ namespace Waffle.Windows
             else if (m.Msg == Native.WM_POWERBROADCAST)
                 PowerChanged(m);
             base.WndProc(ref m);
-            if (m.Msg == Native.WM_MOVE || m.Msg == Native.WM_MOVING) controller?.NotifyParentWindowPositionChanged();
+            if (m.Msg == Native.WM_MOVE || m.Msg == Native.WM_MOVING) WithEditor(() => controller.NotifyParentWindowPositionChanged());
         }
 
         // ------------------------------------------------------------------ power saving
@@ -813,19 +861,20 @@ namespace Waffle.Windows
         void PublishPower(bool force)
         {
             if (Native.GetSystemPowerStatus(out var status)) power.StatusFlag(status.SystemStatusFlag);
-            if (core == null || !Policy.AllowMainFrame(core.Source)) return;
-            var script = power.Script(force);
-            if (script == null) return;
-            try { _ = core.ExecuteScriptAsync(script); }
-            catch (Exception e) when (e is InvalidOperationException || e is COMException) { } // the controller is closing
+            WithEditor(() =>
+            {
+                if (Policy.AllowMainFrame(core.Source) && power.Script(force) is string script) _ = core.ExecuteScriptAsync(script);
+            });
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (controller == null) return;
-            controller.IsVisible = WindowState != FormWindowState.Minimized;
-            controller.Bounds = ClientRectangle;
+            WithEditor(() =>
+            {
+                controller.IsVisible = WindowState != FormWindowState.Minimized;
+                controller.Bounds = ClientRectangle;
+            });
             PublishCaption();
         }
 
@@ -898,9 +947,10 @@ namespace Waffle.Windows
             var state = CaptionState();
             if (state == lastCaptionState) return;
             lastCaptionState = state;
-            if (!Policy.AllowMainFrame(core.Source)) return;
-            try { _ = core.ExecuteScriptAsync("window.__waffleWindowCaption?.(" + state + ")"); }
-            catch (Exception e) when (e is InvalidOperationException || e is COMException) { } // the controller is closing
+            WithEditor(() =>
+            {
+                if (Policy.AllowMainFrame(core.Source)) _ = core.ExecuteScriptAsync("window.__waffleWindowCaption?.(" + state + ")");
+            });
         }
 
         void CaptionCommand(string text)

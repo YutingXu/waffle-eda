@@ -90,8 +90,13 @@ namespace Waffle.Windows.Tests
             Check(!mirror.IsDisposed && replies.Count == 6 && replies.Skip(4).All(row=>row.Error == "The project window writer is unavailable."),
                 "in-flight commands fail before the native crash dialog closes the windows");
             Throws(()=>Send("undo"),"writer is unavailable","a crashed writer refuses new requests");
+            author.Grant = "restarted";
+            Check(router.AdoptLease("project",author.Grant),"a restarted writer takes its project back");
+            Deliver(Send("undo"),true);
+            Check(replies.Count == 7 && Equals(replies[6].Value,true) && !mirror.IsDisposed,"its other window works on");
+            router.RendererFailed(author);
             router.Close(author);
-            Check(mirror.IsDisposed && mirror.Events.Count(row=>Equals(row["type"],"writer-unavailable")) == 1,
+            Check(mirror.IsDisposed && mirror.Events.Count(row=>Equals(row["type"],"writer-unavailable")) == 2,
                 "closing the crashed writer retires its peer without a duplicate failure notice");
         }
     }

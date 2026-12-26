@@ -299,6 +299,18 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
   assert.equal(json(e.project), kept, "the declared change after a restore is recorded");
   assert.equal(d.items[7], item);
 }
+// The revision record and the releases are not part of the design: texts that show the record are read again, as after a
+// parameter's edit, and what is worked out of the objects, the library and the project stays.
+{
+  const e = editor(board(40)), d = B(e.project), seen = () => { const {parameters, ...rest} = U.documentVersions(d, e.project); return [parameters, JSON.stringify(rest), U.libraryVersion()]; };
+  e.edit(() => { d.items[0].x += 1; }); U.sync();
+  for (const change of [p => { p.revision = {letter: "A", status: "draft"}; }, p => { p.revision.status = "released"; }, p => { p.revisions = [{id: "a"}]; }, p => { p.revisions.push({id: "b"}); p.releases = [{id: "r", packages: []}]; }]) {
+    const [parameters, rest, library] = seen();
+    e.edit(() => change(e.project)); U.sync();
+    const [now, others, sameLibrary] = seen();
+    assert.ok(now > parameters); assert.equal(sameLibrary, library); assert.equal(others.replace(/"outer":\d+/, ""), rest.replace(/"outer":\d+/, ""));
+  }
+}
 // With verification on, a change made after a restore and not declared is caught by the next sync.
 {
   globalThis.ATRIUM_UNDO_VERIFY = "throw";

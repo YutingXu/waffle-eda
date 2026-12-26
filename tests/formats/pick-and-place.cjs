@@ -9,8 +9,7 @@ for (const m of [
   "rigid-flex", "zip", "variants", "bom", "rules", "altium-rules", "connectivity", "drc",
   "messages", "erc", "pcb-edit", "pick-and-place", "fab-outputs", "fab-presets",
   "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "step-export", "kicad-export",
-  "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs",
-  "release-worker-modules"
+  "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs"
 ]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 
 const A = Waffle, P = WafflePickAndPlace, F = WaffleFabOutputs, J = WaffleOutputJobs, V = WaffleVariants;
@@ -444,11 +443,6 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   assert.deepEqual(mfJob[0].slice(0, 5), ["Designator", "X-Loc", "Y-Loc", "Rotation", "Side"]);
   const ecJob = parseCsv(text(jobOut.files.find(f => f.name === "Eurocircuits.csv").data));
   assert.deepEqual(ecJob[0].slice(0, 5), ["Designator", "X", "Y", "Layer", "Rotation"]);
-
-  // Release worker allowlist includes WafflePickAndPlace before WaffleFabOutputs
-  const workerNames = WaffleReleaseWorkerModules.map(e => e[0]);
-  assert.ok(workerNames.includes("WafflePickAndPlace"), "WafflePickAndPlace in release worker");
-  assert.ok(workerNames.indexOf("WafflePickAndPlace") < workerNames.indexOf("WaffleFabOutputs"), "loaded before WaffleFabOutputs");
 }
 
 // ---- 7b. Placement scope: parts the BOM leaves out are not placed (Altium places Standard components only) ----
@@ -1347,6 +1341,8 @@ require("../support/async-suite.cjs")(async () => {
       };
       globalThis.Option = class { constructor(t, v) { this.text = t; this.value = v; } };
       globalThis.WaffleReleasePreview = {revokeAll() {}};
+      const running = () => ({done: new Promise(() => {}), cancel() {}, subscribe() {}});   // the previews never come: this is about the options
+      globalThis.WaffleReleaseSession = {open: () => ({preview: running, check: running, words: () => "", close() {}})};
       require("../../app/shell/workbench/nav-common.js");
       require("../../app/shell/ui/dialog.js");
       require("../../app/shell/project-io-staging/release.js");
@@ -1410,6 +1406,7 @@ require("../support/async-suite.cjs")(async () => {
     } finally {
       if (prevOption === undefined) delete globalThis.Option; else globalThis.Option = prevOption;
       if (prevLazy === undefined) delete globalThis.WaffleLazy; else globalThis.WaffleLazy = prevLazy;
+      delete globalThis.WaffleReleaseSession;
       if (prevPrev === undefined) delete globalThis.WaffleReleasePreview; else globalThis.WaffleReleasePreview = prevPrev;
     }
   } finally {

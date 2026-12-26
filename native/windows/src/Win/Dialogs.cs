@@ -8,13 +8,13 @@ namespace Waffle.Windows
 {
     static class Dialogs
     {
-        /// True when the accept button was chosen. cancel == null shows a single button.
-        public static bool Ask(IWin32Window owner, string message, string detail, string accept, string cancel, bool acceptIsDefault = true)
+        /// True when the accept button was chosen. cancel == null shows a single button. mustChoose: only a button answers.
+        public static bool Ask(IWin32Window owner, string message, string detail, string accept, string cancel, bool acceptIsDefault = true, bool mustChoose = false)
         {
             string ignored;
             var labels = cancel == null ? new[] { accept } : new[] { accept, cancel };
             int no = cancel == null ? 0 : 1;
-            return Show(owner, message, detail, labels, acceptIsDefault ? 0 : no, no, null, out ignored) == 0;
+            return Show(owner, message, detail, labels, acceptIsDefault ? 0 : no, mustChoose ? -1 : no, null, out ignored) == 0;
         }
 
         /// The text entered, or null when cancelled.
@@ -36,7 +36,8 @@ namespace Waffle.Windows
             }
         }
 
-        /// The index of the chosen button (left to right); the cancel index for Esc or the title bar's close.
+        /// The index of the chosen button (left to right); the cancel index for Esc or the title bar's close,
+        /// which do nothing when it is negative.
         public static int Show(IWin32Window owner, string message, string detail, string[] labels, int accept, int cancel,
                         string input, out string text, Action<Form> presented = null)
         {
@@ -70,7 +71,12 @@ namespace Waffle.Windows
                 layout.Controls.Add(buttons);
                 form.Controls.Add(layout);
                 form.AcceptButton = made[accept];
-                form.CancelButton = made[cancel];
+                if (cancel >= 0) form.CancelButton = made[cancel];
+                else
+                {
+                    form.ControlBox = false;
+                    form.FormClosing += (s, e) => e.Cancel = e.CloseReason == CloseReason.UserClosing && form.DialogResult != DialogResult.OK;
+                }
                 form.Shown += (s, e) => { presented?.Invoke(form); if (box != null) { box.Focus(); box.SelectAll(); } else made[accept].Focus(); };
                 if (form.ShowDialog(owner) != DialogResult.OK) chosen = cancel;
                 text = box?.Text;

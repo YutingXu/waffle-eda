@@ -40,6 +40,18 @@ globalThis.WaffleThermalView = (() => {
     ui.status.querySelector(".ui-status-text").textContent = t;
     if (TONE[kind]) ui.status.dataset.tone = TONE[kind]; else delete ui.status.dataset.tone;
   };
+  // The rails, and the return nets, whose current an analysis had to leave out: [["1 rail not solved: 3V3", why and what counts]].
+  const leftOut = s => {
+    const rails = s.railsNotSolved || [], returns = (s.returnsNotSolved || []).filter(r => !r.alone), partly = (s.returnsNotSolved || []).filter(r => r.alone);
+    return [[rails, () => WaffleI18n.plural(rails.length, "rail") + " not solved"], [returns, () => WaffleI18n.plural(returns.length, "return net") + " not solved"],
+      [partly, () => WaffleI18n.plural(partly.length, "return net") + " not checked for all rails together"]].filter(([list]) => list.length).map(([list, words]) => [words() + ": " + list.map(r => r.net).join(", "),
+      [...new Set(list.map(r => r.reason))].join(" ") + (list === partly ? " Checked for single rails only: " + [...new Set(list.flatMap(r => r.alone))].join(", ") + "." : " None of its current is counted.")]);
+  };
+  // For the status line, before the rest; "" when none was.
+  const notSolved = s => leftOut(s).map(([words]) => words + " · ").join("");
+  const notSolvedMessage = (s, source, name, documentId) => leftOut(s).map(([words, reasons]) => ({class: "Warning", source, document: name, documentId, text: words + ". " + reasons}));
+  // The user may have gone to another board meanwhile: then a run's words name their own.
+  const ofBoard = doc => doc.id === docId ? "" : doc.name + ": ";
   // Is the PCB canvas dark? (the ramp runs dark → light on dark canvases, light → dark on light ones)
   function darkCanvas() {
     try {
@@ -117,8 +129,7 @@ globalThis.WaffleThermalView = (() => {
         (activeWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
       },
       onClose() {
-        stamp++;
-        job?.cancel(); job = null;
+        const running = job; job = null; running?.cancel();
         save();
         isOpen = false;
         ui = null;
@@ -149,7 +160,7 @@ globalThis.WaffleThermalView = (() => {
     // The body is rebuilt on every paint; a result tab or overlay segment chosen by keyboard keeps the focus.
     const active = activeDoc().activeElement;
     const resultTabs = ui.body.contains(active?.closest(".thm-res-tabs"));
-    const overlay = ui.body.contains(active?.closest(".ui-segmented"));
+    const overlay = ui.body.contains(active?.closest(".ui-segmented")), run = active === ui.run;
     ui.tabs.select(view.tab);
     ui.body.replaceChildren();
     ui.footEnd.replaceChildren();
@@ -157,6 +168,7 @@ globalThis.WaffleThermalView = (() => {
     if (view.tab === "current") paintCurrent(); else paintMap();
     if (resultTabs) ui.body.querySelector('.thm-res-tabs [aria-selected="true"]')?.focus({preventScroll: true});
     if (overlay) ui.body.querySelector('.ui-segmented [aria-checked="true"]')?.focus({preventScroll: true});
+    if (run) ui.run.focus({preventScroll: true});
   }
   // A caption and its field; a number shows its unit inside the field's box.
   function propRow(label, input, unit) {
@@ -187,7 +199,7 @@ globalThis.WaffleThermalView = (() => {
     return WaffleUIKit.analysisTable(cols, rows, row => {
       const tr = el("tr", null, "ui-tool-row" + (row.status ? " is-" + row.status : ""));
       tr.tabIndex = 0;
-      for (const c of row.cells) tr.append(el("td", c));
+      for (const c of row.cells) { const [text, title] = [].concat(c); tr.append(el("td", text, null, {title})); }
       const go = () => { if (row.id) { try { H.select([row.id], row.id); } catch { /* gone */ } } if (row.at) H.centerOn?.(row.at); H.invalidate(); };
       tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter") go(); };
       return tr;
@@ -397,9 +409,10 @@ globalThis.WaffleThermalView = (() => {
         text: "Click Analyse current capacity to evaluate every track, pad and via carrying a net or PDN current against IPC-2152."}));
     } else {
       const resBox = el("div", null, "thm-res-body");
+      if (R.revision !== H.revision()) resBox.append(el("p", "Board changed since the analysis; analyse again.", "thm-readout"));
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
         cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? r2(x.drill) + " mm hole" : r2(x.width) + " mm",
-          fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
+          x.together ? [fmtA(x.current) + " all", "PDN, all rails together"] : fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
       const notes = el("ul", null, "ui-tool-notes");
       for (const n of R.res.notes) notes.append(el("li", n));
       notes.append(el("li", "Each conductor is treated as isolated in still air (IPC-2152). Neighbouring heat adds to the rise: see Temperature rise map."));
@@ -409,19 +422,20 @@ globalThis.WaffleThermalView = (() => {
 
     ui.body.append(left, right);
     ui.msgBtn.disabled = !R;
-    const checkBtn = button("Analyse current capacity", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
-    checkBtn.dataset.variant = "primary";
-    ui.footEnd.append(checkBtn);
+    ui.run = button("Analyse current capacity", () => runCheck(), "ui-button", "Check every track, pad and via of nets with a current");
+    ui.run.dataset.variant = "primary";
+    if (job) ui.run.disabled = true;
+    ui.footEnd.append(ui.run);
   }
-  function runCheck() {
+  async function runCheck() {
     const doc = board();
     if (!doc) return;
-    try {
-      const res = CC().check(doc, H.defs(), state.opts, H.project());
-      state.check = {docId: doc.id, res};
-      say("Checked " + res.summary.checked + " conductors in " + res.summary.ms + " ms" + (res.summary.failing ? " · " + res.summary.failing + " over the allowed rise" : ""), res.summary.failing ? "warn" : "ok");
-      currentMessages(false);
-    } catch (e) { say(e.message, "error"); }
+    const out = await analyse("thermal.capacity", {doc, opts: {...state.opts}, project: H.project()});
+    if (!out) return;
+    const s = out.value.summary;
+    state.check = {docId: doc.id, revision: out.revision, res: out.value};
+    say(ofBoard(doc) + notSolved(s) + "Checked " + s.checked + " conductors in " + s.ms + " ms" + (s.failing ? " · " + s.failing + " over the allowed rise" : ""), s.failing || notSolved(s) ? "warn" : "ok");
+    currentMessages(false);
     paint(); H.invalidate();
   }
   function currentMessages(show) {
@@ -429,6 +443,7 @@ globalThis.WaffleThermalView = (() => {
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
     const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + v.detail, document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
+    list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
     list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + R.res.summary.checked + " conductors checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
     if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
   }
@@ -632,87 +647,33 @@ globalThis.WaffleThermalView = (() => {
     const doc = board(), R = state.map;
     return doc && R && R.docId === doc.id ? R : null;
   }
-  function finishSolve(doc, j, res, report, my, t0, msg, kind) {
-    state.map = {docId: doc.id, revision: H.revision(), job: j, res, report, stamp: my, ms: now() - t0};
-    images.clear();
-    say(msg, kind);
-    mapMessages(false);
-    fadeIn();
-    paint(); H.invalidate();
+  // Solves in a worker (WaffleJobHost), one analysis at a time. The answer is of the board as it is now, whatever is
+  // edited meanwhile. Null when it was cancelled or failed; a failure has been said.
+  async function analyse(kind, input) {
+    const handle = WaffleJobHost.run(kind, {defs: H.defs(), ...input}, {key: "thermal", revision: H.revision()});
+    job = handle;
+    const back = ui && WaffleUIKit.jobProgress(ui.status, handle, WaffleCopperSolver.progressText, ui.run === activeDoc().activeElement ? ui.run : null);
+    if (ui?.run) ui.run.disabled = true;
+    try { return await handle.done; }
+    catch (e) { if (job === handle) say(e.cancelled ? "Analysis cancelled." : ofBoard(input.doc) + e.message, e.cancelled ? "" : "error"); return null; }
+    finally { if (job === handle) { job = null; if (ui?.run) { ui.run.disabled = false; back?.(ui.run); } } }
   }
   async function solveMap() {
     const doc = board();
     if (!doc) return;
-    if (job) { job.cancel(); job = null; }
     save();
-    const S = TH().normalize(setup), defs = H.defs(), t0 = now(), my = ++stamp;
-    const phase = {raster: "Rasterising copper", assemble: "Assembling", factor: "Factorising", solve: "Solving", post: "Finishing"};
-    if (ui?.run) ui.run.disabled = true;
-    try {
-      if (S.coupled) {
-        say("Running coupled electro-thermal iteration (PDN ρ(T) ↔ Thermal)…");
-        job = TH().runCoupled(doc, defs, S, {
-          project: H.project(),
-          onProgress: v => {
-            if (my !== stamp) return;
-            const head = "Coupled iter " + (v.iter + (v.phase === "iter" ? 0 : 1)) + "/" + v.maxIter;
-            if (v.phase === "pdn") say(head + " · PDN " + v.net + "…");
-            else if (v.phase === "iter") say(head + " · max ΔT " + v.maxDeltaT + " °C…");
-            else say(head + " · " + (phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…");
-          }
-        });
-        const out = await job.promise;
-        if (my === stamp) job = null;
-        if (my !== stamp) return;
-        const c = out.coupled, rs = out.report.summary;
-        finishSolve(doc, out.job, out.result, out.report, my, t0,
-          "Coupled solved in " + c.iterations + " iter (" + Math.round(now() - t0) + " ms) · peak " + rs.maxTemperature + " °C" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + (c.runaway ? " · RUNAWAY" : ""),
-          c.runaway || rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
-        return;
-      }
-      // PDN I²R: reuse fresh PDN Analyzer results for this board, else solve the saved setups.
-      let pdn = [];
-      if (S.includePDN && globalThis.WafflePDN) {
-        const P = WafflePDN, saved = P.read(doc), rev = H.revision();
-        const fresh = [...(globalThis.WafflePDNView?._results?.values?.() || [])].filter(r => r.docId === doc.id && r.revision === rev);
-        const seenRet = new Set();
-        for (const n of saved.nets.filter(x => x.enabled)) {
-          const hit = fresh.find(r => r.report?.net === n.net);
-          if (hit) {
-            pdn.push(Object.assign(hit.supply, {rho: P.rhoAt(saved.temperature)}));
-            if (hit.ret && !seenRet.has(hit.ret)) { seenRet.add(hit.ret); pdn.push(Object.assign(hit.ret, {rho: P.rhoAt(saved.temperature)})); }
-            continue;
-          }
-          for (const which of ["supply", "return"]) {
-            if (which === "return" && !n.returnNet) continue;
-            if (my !== stamp) return;
-            say("PDN " + (which === "return" ? n.returnNet : n.net) + ": solving the current distribution…");
-            try {
-              const j = P.job(doc, defs, n, saved, which, {project: H.project()});
-              job = P.run(j);
-              pdn.push(Object.assign(await job.promise, {rho: P.rhoAt(saved.temperature)}));
-              if (my === stamp) job = null;
-            } catch (e) {
-              if (my === stamp) job = null;
-              if (my !== stamp || e.message === "Cancelled.") return;
-            }
-          }
-        }
-      }
-      if (my !== stamp) return;
-      const j = TH().job(doc, defs, S, {project: H.project(), pdn});
-      job = TH().run(j, {onProgress: v => { if (my === stamp) say((phase[v.phase] || v.phase) + (v.done ? " · " + v.done + " iterations" : v.unknowns ? " · " + v.unknowns.toLocaleString() + " unknowns" : "") + "…"); }});
-      const res = await job.promise;
-      if (my === stamp) job = null;
-      if (my !== stamp) return;
-      const report = TH().report(doc, defs, j, res, {project: H.project()}), rs = report.summary;
-      finishSolve(doc, j, res, report, my, t0,
-        "Solved in " + Math.round(now() - t0) + " ms · peak rise +" + rs.maxRise + " °C (" + rs.maxTemperature + " °C)" + (rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "") + " · an estimate",
-        rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
-    } catch (e) {
-      if (my === stamp) job = null;
-      if (my === stamp && e.message !== "Cancelled.") say(e.message, "error");
-    } finally { if (my === stamp) { job = null; if (ui?.run) ui.run.disabled = false; } }
+    const t0 = now(), out = await analyse("thermal.map", {doc, setup: TH().normalize(setup), opts: {project: H.project()}});
+    if (!out) return;
+    const {result, report, coupled: c} = out.value, rs = report.summary, ms = now() - t0;
+    state.map = {docId: doc.id, revision: out.revision, res: result, report, stamp: ++stamp, ms};
+    images.clear();
+    const tj = rs.maxJunction != null ? " · Tj " + rs.maxJunction + " °C" : "";
+    say(ofBoard(doc) + notSolved(rs) + (c ? "Coupled solved in " + c.iterations + " iter (" + Math.round(ms) + " ms) · peak " + rs.maxTemperature + " °C" + tj + (c.runaway ? " · RUNAWAY" : "")
+      : "Solved in " + Math.round(ms) + " ms · peak rise +" + rs.maxRise + " °C (" + rs.maxTemperature + " °C)" + tj + " · an estimate"),
+      c?.runaway || notSolved(rs) || rs.overJunctionLimit || rs.maxTemperature >= WARN_C ? "warn" : "ok");
+    mapMessages(false);
+    fadeIn();
+    paint(); H.invalidate();
   }
   // The overlay eases in (WaffleMotion; instant when motion is off).
   function fadeIn() {
@@ -722,7 +683,7 @@ globalThis.WaffleThermalView = (() => {
     M.animate({duration: "base", ease: "decelerate", step: t => { view.fade = t; H.redraw?.(); }, done: () => { view.fade = 1; H.redraw?.(); }});
   }
   function mapMessages(show) {
-    const M = globalThis.WaffleMessages, R = current();
+    const M = globalThis.WaffleMessages, R = state.map;
     if (!M || !R) return;
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "", s = R.report.summary;
     const list = R.report.hotspots.map(h => ({class: h.temperature >= WARN_C ? "Warning" : "Info", source: "Thermal", document: name, documentId: R.docId, objectId: h.id || null, point: h.at,
@@ -731,6 +692,7 @@ globalThis.WaffleThermalView = (() => {
       list.push({class: "Warning", source: "Thermal", document: name, documentId: R.docId, objectId: p.id || null, point: p.at,
         text: "Junction temp " + p.ref + ": Tj " + p.tj.toFixed(1) + " °C exceeds max " + p.tjMax + " °C (board " + (p.temperature?.toFixed(1) ?? "—") + " °C, θJB " + p.thetaJB + " °C/W)"});
     }
+    list.unshift(...notSolvedMessage(s, "Thermal", name, R.docId));
     list.push({class: "Info", source: "Thermal", document: name, documentId: R.docId, text: "Temperature rise map (estimate): peak +" + s.maxRise + " °C, " + s.power + " W, " + s.pitch + " mm grid."});
     if (show) M.show(H.messageContext?.(), {title: "Thermal", group: "Thermal", messages: list, focus: true}); else M.set("Thermal", list);
   }

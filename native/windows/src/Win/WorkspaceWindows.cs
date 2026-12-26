@@ -31,6 +31,7 @@ namespace Waffle.Windows
             if (nextProject != project || !String.Equals(path,writer.WorkspacePath,StringComparison.OrdinalIgnoreCase)) return false;
             if (grant != nextGrant) FailWaiting("The project window writer was replaced.");
             grant = nextGrant;
+            writerAvailable = true;   // a restarted writer has its folder again
             return true;
         }
         void FailWaiting(string error, MainWindow window = null)

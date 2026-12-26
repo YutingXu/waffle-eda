@@ -14,7 +14,7 @@ for (const m of [
   "designator-place", "stackup", "impedance", "rules", "project-rules", "viastack",
   "board-shape", "board-shape-sources", "board-shape-editing", "rigid-flex", "polygon-pour",
   "drc-pours", "variants", "bom", "fab-outputs", "ipc356", "sha256", "panel", "output-jobs",
-  "release", "release-worker-modules", "source-file", "translator-table", "translator-registry",
+  "release", "source-file", "translator-table", "translator-registry",
   "translator-provenance", "translator-manufacturing", "translators"
 ]) require(appFile(m + ".js"));
 
@@ -367,9 +367,6 @@ function assertStrict80(text) {
   assert.equal(trFab.files.length, 1);
   assert.match(trFab.files[0].name, /\.d356$/);
   assertStrict80(trFab.files[0].text);
-
-  // Release worker allowlist contains WaffleIPC356
-  assert.ok(WaffleReleaseWorkerModules.some(([name, file]) => name === "WaffleIPC356" && file === "./ipc356.js"));
 }
 
 // ---- 5. Panelized boards: per-instance net scoping, SMD/THT refs, mirrored backdrill ----
@@ -735,16 +732,14 @@ function assertStrict80(text) {
   const jText = typeof jHide.files[0].data === "string" ? jHide.files[0].data : new TextDecoder().decode(jHide.files[0].data);
   assert.equal(I.parse(jText).records.length, 0, "OutputJobs forwards includeBuriedVias: false");
 
-  // Release normalizes fit-only assembly variants to null for ipc356 (reusing cache!) & exportAction surfaces warnings.
+  // Release normalizes fit-only assembly variants to null for ipc356 & exportAction surfaces warnings.
   (async () => {
     const vProj = WaffleParts.example();
     const lite = WaffleVariants.create(vProj, {name: "NoSensor"});
     const rPart = vProj.documents.find(d => d.kind === "schematic").items.find(i => i.kind === "part" && /^R/.test(i.ref));
     WaffleVariants.setParts(vProj, lite.id, [rPart.link || rPart.id], {fitted: false});
-    const cache = WaffleRelease.createCache();
-    const rel = await WaffleRelease.release(vProj, {name: "Rel", outputs: [{kind: "ipc356"}]}, {date, variants: "all", cache});
+    const rel = WaffleRelease.releaseSync(vProj, {name: "Rel", outputs: [{kind: "ipc356"}]}, {date, variants: "all"});
     assert.equal(rel.packages.length, 2);
-    assert.ok(rel.stats.cached >= 1, "fit-only variant reuses cached base IPC-D-356 output");
     const [pkgBase, pkgLite] = rel.packages.map(x => x.name);
     const fBase = rel.files.find(f => f.name.startsWith(pkgBase + "/") && f.name.endsWith(".d356"));
     const fLite = rel.files.find(f => f.name.startsWith(pkgLite + "/") && f.name.endsWith(".d356"));
