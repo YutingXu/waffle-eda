@@ -253,6 +253,14 @@ for(const products of [true,false]){
   const r=SI.tessellate(f.text());
   assert.equal(r.stats.solids,2);near(vol(r),2,1e-6,"two unit cubes");assert.deepEqual(r.bbox,[5,0,0,9,1,1]);
 }
+// The same when an assembly places the shape that maps the part: the part has no copy of its own at the origin.
+{
+  const f=new StepModel(),part=f.shape([f.cube()]);f.product(part,"part");
+  const pair=f.shape(f.mapped(part,[0,0,0],[5,0,0])),inner=f.product(pair,"pair"),from=f.axes(),to=f.axes([100,0,0]),top=f.shape([to],"SHAPE_REPRESENTATION"),use=f.add(`NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',${f.product(top,"top")},${inner},$)`);
+  const relation=f.add(`(REPRESENTATION_RELATIONSHIP('','',${pair},${top})REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(${f.add(`ITEM_DEFINED_TRANSFORMATION('','',${from},${to})`)})SHAPE_REPRESENTATION_RELATIONSHIP())`);
+  f.add(`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(${relation},${f.add(`PRODUCT_DEFINITION_SHAPE('','',${use})`)})`);
+  const r=SI.tessellate(f.text());assert.equal(r.stats.solids,2);assert.deepEqual(r.bbox,[100,0,0,106,1,1]);
+}
 // A model of several products (a body and its marking, no assembly over them) keeps all of them on its component.
 {
   const f=new StepModel();f.product(f.shape([f.cube(.5)]),"mark");f.product(f.shape([f.cube(2)]),"body");

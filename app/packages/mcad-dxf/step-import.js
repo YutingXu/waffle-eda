@@ -468,20 +468,23 @@ globalThis.WaffleSTEPImport = (() => {
     // What a file shows: the shape of every product no assembly uses, as [{product, rep}].
     // args(entity, type) and ref(value) read either form of entity.
     function topShapes(E, args, ref) {
-      const used = new Set(), shapes = [], tops = new Map();
+      const used = new Map(), shapes = [], tops = new Map(), placed = new Map();
       for (const e of E.values()) {
         const a = args(e, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"), s = args(e, "SHAPE_DEFINITION_REPRESENTATION");
-        if (a) used.add(ref(a[4])); else if (s) shapes.push(s);
+        if (a) { if (!used.has(ref(a[4]))) used.set(ref(a[4]), []); used.get(ref(a[4])).push(ref(a[3])); } else if (s) shapes.push(s);
       }
       for (const a of shapes) {
-        const product = ref(args(E.get(ref(a[0])), "PRODUCT_DEFINITION_SHAPE")?.[2]), rep = ref(a[1]);
+        const product = productOf(a), rep = ref(a[1]);
         if (args(E.get(product), "PRODUCT_DEFINITION") && !used.has(product) && E.has(rep) && !tops.has(rep)) tops.set(rep, {product, rep});
       }
-      return ownShapes(E, args, ref, [...tops.keys()]).map(rep => tops.get(rep));
+      return ownShapes(E, args, ref, [...tops.keys()], placed).map(rep => tops.get(rep));
     }
     // The representations that no other of them draws through a MAPPED_ITEM: a mapped one is part of the one that maps it.
-    function ownShapes(E, args, ref, reps) {
+    // placed: the shapes of the products an assembly's shape places.
+    function ownShapes(E, args, ref, reps, placed = new Map()) {
       if (reps.length < 2) return reps;
+      const productOf = a => ref(args(E.get(ref(a[0])), "PRODUCT_DEFINITION_SHAPE")?.[2]), parts = new Map(shapes.map(a => [productOf(a), ref(a[1])]));
+      for (const [product, assemblies] of used) for (const a of assemblies) { const rep = parts.get(a); if (!placed.has(rep)) placed.set(rep, []); placed.get(rep).push(parts.get(product)); }
       // A product's shape may be a bare frame, joined to its geometry by a relationship without a transformation.
       const joined = new Map(), mapped = new Set(), drawn = [...reps];
       const join = (a, b) => { if (!joined.has(a)) joined.set(a, []); joined.get(a).push(b); };
@@ -506,6 +509,7 @@ globalThis.WaffleSTEPImport = (() => {
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const norm = a => { const l = Math.hypot(a[0], a[1], a[2]); return l > 1e-15 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 1]; };
+        for (const rep of placed.get(r) || []) drawn.push(rep);
     // 4x4 as 12 numbers, row-major [R | t].
     const I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
     // Powers of ten of the ISO 10303-41 SI prefixes; "" is the bare unit.
