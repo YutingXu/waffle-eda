@@ -46,7 +46,8 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 **What an accepted change becomes.**
 
 - An outline or cutout keeps the lines and arcs of the file. A curve written as short lines becomes an arc when the arc stays within 0.01 mm of the lines (0.03 mm for a STEP file). Contours the file did not change stay exactly as they are on the board.
-- A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper; Waffle has no check for it yet.
+- A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper. The batch design rule check reports a body that enters a component keep-out of its side, lies partly outside the keep-ins of its side, or rises above one (Component Keep-outs, with the built-in checks). The placement tools do not steer clear of these areas.
+- The height of a component keep-out can mean the height a part may have there (IDF) or the space that must stay free (IDX). A part that rises above it is reported either way. One that stays below it is named in a note as not checked.
 
 ## IDF 3.0
 
@@ -67,9 +68,14 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 - **File › Import › Enclosure (STEP)…** shows the enclosure in the 3D view as a translucent reference body.
   - The MCAD panel places it: an X, Y, Z offset and a turn about Z, in the STEP export's frame (Y up, board bottom at z = 0).
   - Enclosures up to 2 MB are stored in the project; larger ones must be imported again after reopening.
-- **Clearance.** Every component body (generated, or the model's box, as Component Clearance uses) is checked against the enclosure's triangles with a GJK distance:
-  - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas.
-  - A component wholly inside a wall is caught by an inside test.
+  - Until a larger one is loaded, the design rule check, `run_drc` and the release check say that the enclosure was not checked, and do not pass.
+- **Clearance.** Every component body and the board are measured against the enclosure's triangles, in the MCAD panel, the design rule check and `mcad_status` alike:
+  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height.
+  - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas. A component wholly inside a wall counts as a collision.
+  - The flat board may touch the enclosure it rests in. It is reported where it goes more than 0.01 mm into it.
+  - A board with bends is checked flat and folded; folded, the board keeps the clearance too.
+  - A Component Clearance rule can set another enclosure clearance for the components it names, or exempt them. Without such a rule the enclosure's own clearance holds.
+  - Components whose 3D model is missing or only partly read are listed as not checked in full.
 - **Derive** proposes board geometry from the enclosure:
   - **Section** cuts the enclosure at a height (default 0.5 mm above the board). The wall round the board, pulled in by the inset, becomes the outline, and islands inside it become keep-outs.
   - **Face** picks a horizontal face (a boss or rib underside). Its loops become component keep-outs whose height is the face's distance above the board.
@@ -85,7 +91,7 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 
 | Tool | What it does |
 |---|---|
-| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export) and the identity map. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
+| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export) and the identity map. With `enclosure` (a STEP inside the project folder): the clearance of the components and the board, flat and folded, with `complete: false` and the parts that could not be checked in full (`incomplete`), and `derive` proposals. |
 | `import_mcad_changes` | Reads an IDX, IDF or STEP file (`path` inside the project folder, or `text`) and returns the proposals. `accept` / `reject` take ids or `"all"`. Finishes as a proposal file, or a write with `mode: "write"` on an `--allow-write` server. |
 | `export_idx` | `kind`: baseline, changes, response or idf. Writes into `<project>-outputs/mcad/`. `pin_holes` and `vias` add plated footprint holes and vias; later change sets keep to what the baseline had. Recording a baseline or change set is a proposal (or write). |
 
