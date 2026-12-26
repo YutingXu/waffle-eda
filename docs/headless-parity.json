@@ -6886,6 +6886,17 @@
    "target": "export_pdf"
   },
   {
+   "action": "project-connection-scope",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; read_netlist and run_erc follow the stored choice.",
+   "sources": [
+    "shell/workbench/context-menu.js registerAction"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "project-history",
    "commands": [
     "project-history"
@@ -11522,9 +11533,9 @@
  "summary": {
   "command": 141,
   "headless": 320,
-  "interactive": 343,
+  "interactive": 344,
   "missing": 0,
   "tool": 179,
-  "total": 663
+  "total": 664
  }
 }

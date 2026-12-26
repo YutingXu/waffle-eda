@@ -595,7 +595,7 @@ globalThis.WaffleRulesEditor = (() => {
     function numberField(input, r, path, options) {
       const target={scope:"rule",documentId:doc.id,ruleId:r.id,path};
       globalThis.WaffleLazy?.numericField?.(input,{...options,target,project,rejectedScope:d,
-        onRestoreError:m=>{if(m){if(!feedback.textContent)report(Error(m));}else feedback.textContent="";},
+        onError:m=>{if(m){if(!feedback.textContent)report(Error(m));}else feedback.textContent="";},
         prior:()=>{const ui=globalThis.WaffleNumericFields, k=ui.key(target);return fieldDrafts.has(k)?fieldDrafts.get(k).entry:ui.stored(project,target);},
         stage:entry=>{const ui=globalThis.WaffleNumericFields,k=ui.key(target);
           if(entry || ui.stored(project,target))fieldDrafts.set(k,{target,entry});else fieldDrafts.delete(k);sync();}

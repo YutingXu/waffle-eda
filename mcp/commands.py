@@ -716,6 +716,8 @@ COVERAGE.update({
     "sch-sheet-template": I("applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one "
                             "and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies "
                             "a template or sets the title block, border or zones, and render draws the sheet with its title block."),
+    "project-connection-scope": I("chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; "
+                                  "read_netlist and run_erc follow the stored choice."),
     "pcb-annotate": I("renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; "
                       "edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),

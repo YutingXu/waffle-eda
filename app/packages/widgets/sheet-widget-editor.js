@@ -52,14 +52,23 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
     let detached=false, frame=0, mentionCleanups=[], selectedRow=null, focusAfter=null, dlg=null;
     const clearMentions=()=>{while(mentionCleanups.length)try{mentionCleanups.pop()();}catch{}};
     const schedule=()=>{if(!detached && !frame)frame=requestAnimationFrame(()=>{frame=0;if(!detached)render();});};
+    // An edit that is refused, here or by the main window (shown), says why here too, and the fields go back to what is
+    // stored. One that is made is drawn with the host's change or replace.
+    const edit=(fn,label,touched)=>{
+      const answered=made=>{
+        const kept=made!==false && !made?.changed && !made?.unknown;
+        say(kept?"":h.lastInfo?.()||"Nothing was changed.");if(!kept)schedule();
+      };
+      const made=h.edit(fn,label,touched,{documents:[doc.id]});
+      if(made?.shown)made.shown.then(answered);else answered(made);
+    };
     const write=(label,fn)=>{
       const item=get();if(!item){dlg.close();return;}
       try {
         const previous=JSON.stringify(item.widget.state), next=JSON.parse(previous);fn(next);
         if (JSON.stringify(next)===previous && !G.WaffleNumericFields?.editingBinding()) return;
         if (!W.valid({...item,widget:{...item.widget,state:next}})) throw Error("This value falls outside the widget’s allowed bounds.");
-        Waffle.editOrThrow(h,()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;},label,[item]);
-        say("");schedule();
+        edit(()=>{const live=get();if(!live)throw Error("Widget unavailable.");live.widget.state=next;},label,[item]);
       } catch(e){say(e.message);}
     };
     function links(current,fn) {
@@ -124,7 +133,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       items=K.list(s.rows.map(r=>{
         const check=el("input",null,"ui-checkbox");check.type="checkbox";check.checked=W.checked(project,r)===true;check.disabled=W.checked(project,r)===null;
         check.setAttribute("aria-label",r.text);check.onclick=e=>e.stopPropagation();
-        check.onchange=()=>{const live=get();focusAfter=r.id;try{h.edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
+        check.onchange=()=>{const live=get();focusAfter=r.id;try{edit(()=>W.setDone(project,live,r.id,check.checked),"Check to-do",r.threadId?[{fields:["review"]}]:[live]);}catch(e){say(e.message);}};
         const row=K.row({icon:check,title:r.text,detail:rowDetail(r),selected:r.id===selectedRow,menu:[{label:"Remove item",run:()=>removeRow(r)}]});
         row.dataset.rowId=r.id;
         // Space toggles the item's done box, as the box's own Space did on main; Enter and a click choose the item.
@@ -162,7 +171,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
           const live=get(),target=live?.widget.state.rows.find(v=>v.id===r.id);
           if(!target)throw Error("Checklist row unavailable.");
           // The row takes or drops its thread; a thread made here is a new record of project.review.
-          h.edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
+          edit(()=>fn(target),"Link Review thread",[{doc,items:[live]},{fields:["review"]}]);
         }});
       const linked=!!(r.threadId && G.WaffleReviewComments?.thread(project,r.threadId));
       for(const b of thread.querySelectorAll("button")){

@@ -1183,7 +1183,7 @@ globalThis.WafflePrint = (() => {
     for (let from = performance.now(); ;) {
       const {done, value} = work.next();
       if (done) return value;
-      if (performance.now() - from < 12) continue; // ms of drawing between two turns of the page
+      if (performance.now() - from < 12 || !globalThis.setTimeout) continue; // ms of drawing between two turns of the page (MCP has none)
       await new Promise(resolve => setTimeout(resolve, 0));
       if (signal?.aborted) throw Error("PDF export cancelled.");
       from = performance.now();

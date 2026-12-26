@@ -92,11 +92,12 @@ globalThis.WaffleNumericFields = (() => {
     if (entry) list.push(entry);
     if (list.length) project.numericExpressions = list; else delete project.numericExpressions;
   }
-  // target: the field, when it is to be judged alone; some fields of a locked object stay open (Waffle.locks).
+  // Some fields of a locked object stay open (Waffle.locks): target is the field, when it is to be judged alone.
+  const lockHolds=(owner,target)=>!!owner.locked && (target?.scope!=="item" || Waffle.locks.holds(target.path[0]));
   function writeAllowed(project, owner, doc, host, target) {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisionRecord.locked(project) &&
       !doc.readOnly && !doc.locked && !owner.readOnly &&
-      !(owner.locked && (target?.scope !== "item" || Waffle.locks.holds(target.path[0]))) &&
+      !lockHolds(owner,target) &&
       host?.folderProject?.()?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }
@@ -679,7 +680,7 @@ globalThis.WaffleNumericFields = (() => {
     const state={spec, input, dirty:false, serial:0, saved:input.waffleNumericBefore ?? input.value, originalType,
       sessionEntry:null, echo:false, host, project};
     controls.set(input,state);
-    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="";
+    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="", told=null;
     // A torn-off tool moves the field into another window's document, and back: read the document
     // at each use, so focus checks and the nodes made here belong to where the field is now.
     const docNow=()=>input.ownerDocument;
@@ -697,12 +698,27 @@ globalThis.WaffleNumericFields = (() => {
       doc.addEventListener("pointerup",release,true);doc.addEventListener("pointercancel",release,true);
       doc.defaultView?.addEventListener("blur",release);
     }
+    // Why a value was refused, for a field that shows no line itself: where its owner says (spec.onError), else on the
+    // status line of the dialog around it, which covers the window's status bar. Without a line, what stood there returns.
+    function tell(line) {
+      if(spec.onError) {
+        if(line || told)spec.onError("");
+        if(line)spec.onError(line);
+        told=line ? {line} : null;return;
+      }
+      const d=input.closest("dialog"), node=d?.querySelector(".ui-dialog-status .ui-status-text");
+      const standing=!!told && node?.textContent===told.line;
+      if(!line){if(standing)node.textContent=told.before;told=null;}
+      else if(node){told={line,before:standing ? told.before : node.textContent};node.textContent=line;}
+      else if(d?.update){d.update({status:line});told={line,before:""};}
+      else host?.info?.(line);
+    }
     function message(line, bad=false, committed=false) {
       lastError=bad ? (line || "") : "";
       if (!bad) delete input.dataset.numericError;
       if (!presentationEnabled()) {
         if (bad) input.setAttribute("aria-invalid","true"); else input.removeAttribute("aria-invalid");
-        if (bad && committed) host?.info?.(line);
+        if (!bad) tell(""); else if (committed) tell(line);
         return;
       }
       G.WaffleLazy?.numericPresentation?.().catch(() => {});
@@ -840,7 +856,8 @@ globalThis.WaffleNumericFields = (() => {
           if (spec.target && !spec.stage) {
             destination=locate(owner,spec.target);
             if(!destination && !tableTarget(spec.target) && !targetResolver(spec.target))destination=locate(owner,{...spec.target,path:["id"]});
-            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host,spec.target)) return reject("This field is read-only or its object is unavailable.");
+            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host,spec.target)) return reject(spec.target.scope==="item" && destination && lockHolds(destination.owner,spec.target) ?
+              Waffle.locks.message([destination.owner]) : "This field is read-only or its object is unavailable.");
             if(typeof destination.unit==="string" && spec.tableUnit!==undefined && spec.tableUnit!==destination.unit) {
               return reject(changedColumnUnit);
             }
@@ -888,7 +905,7 @@ globalThis.WaffleNumericFields = (() => {
               state.sessionEntry=r.entry;state.sessionRevision=rev;
               if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
             }
-            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
+            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onError?.(""); }
             state.usedDesign=!!r.watches?.length;state.saved=state.given=input.value; state.dirty=false; stop(); message(""); syncChip();
             if (r.entry?.target && !spec.stage) attachHost(host);
             return true;
@@ -942,7 +959,7 @@ globalThis.WaffleNumericFields = (() => {
       if (state.echo || e.isComposing) return;
       if (e.key==="Escape" && (state.dirty || input.value!==state.saved)) {
         e.preventDefault();e.stopImmediatePropagation();stop();state.dirty=false;
-        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onError?.(""); }
         input.value=state.saved;message("");syncChip();return;
       }
       if (e.key==="Enter" && state.dirty && !plainPreference()) {
@@ -959,7 +976,7 @@ globalThis.WaffleNumericFields = (() => {
       if (kept.saved===state.saved && kept.unit===(spec.unit || "")) {
         if (originalType==="number" && input.type!=="text") G.WaffleLazy.numericText(input,false);
         input.value=kept.text;state.dirty=true;message(kept.message,true,false);
-        if (kept.message) spec.onRestoreError?.(kept.message);
+        if (kept.message) spec.onError?.(kept.message);
       } else clearRejected(scope(),spec.target);
     }
     syncChip(); if(docNow().activeElement===input) enter();
