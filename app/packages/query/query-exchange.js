@@ -348,11 +348,12 @@ globalThis.WaffleQueryExchange = (() => {
         // Altium: an object in any of them.
         add("("); n.literals.forEach((literal,i)=>{if (i) add(" or "); write({...n,arg:String(literal.v),args:[String(literal.v)],literals:[literal],listed:true});}); add(")"); return;
       }
-      const wildcard=foreign && LISTS.has(n.name) && n.arg.includes("*");
+      const wildcard=foreign && LISTS.has(n.name) && /[*?]/.test(n.arg);
       if (n.name === "InNet" || n.name === "InComponent") {
         const net=n.name==="InNet";
         if (wildcard) {
-          // "*" alone and "?" have no confirmed reading in Altium's documentation.
+          // Altium documents InNet('V*'). It documents "?" as one character for Like and HasFootprint only, and "*" alone nowhere:
+          // neither is read as a name.
           if (/^\**$/.test(n.arg) || n.arg.includes("?")) unsupported(n,"The name pattern "+n.arg+" has no verified native equivalent.");
           relation(n,net ? "net.name like" : "component.designator like",n.arg);return;
         }

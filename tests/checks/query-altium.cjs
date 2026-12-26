@@ -66,7 +66,7 @@ for(const literal of ["Test","Test's","ß🧵"]){
   assert.equal(native("InNet('A','B*')"),'object where (net.name = "A" or net.name like "B*")');
   // An object is on the one layer it is set to: a via is on Multi-Layer.
   assert.equal(native("OnLayer('Top Layer','L2') And IsPad"),'object where (((on layer "Top" and not multilayer) or (on layer "Inner 1" and not multilayer)) and kind = "pad")');
-  for(const refused of ["InNet('*')","InNet('A?*')","InNetClass('PWR*')","OnLayer('Top Layer','L9')","not WithinRoom('R1','R2')","InNet()","HasPad('U1','1')"])
+  for(const refused of ["InNet('*')","InNet('A?*')","InNet('A?')","InComponent('B','U?')","InNetClass('PWR*')","OnLayer('Top Layer','L9')","not WithinRoom('R1','R2')","InNet()","HasPad('U1','1')"])
     assert.equal(X.fromAltium(refused,{layer:name=>name==="Top Layer"?"Top":null}).ok,false,refused);
   assert.equal(X.fromClassic("InNet('A','B')").ok,false,"the Filter language takes one name");
   for(const [source,back] of [["InNet('GND*')","InNet('GND*')"],["InComponent('U*')","InComponent('U*')"],["InNet('A','B')","(InNet('A') Or InNet('B'))"]])
