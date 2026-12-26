@@ -71,7 +71,11 @@ class MCADTools(unittest.TestCase):
         idx = Path(out["files"][0]["path"])
         self.assertEqual(idx.parent, self.dir / "Board-outputs" / "mcad")
         self.assertEqual(out["problems"], [])
-        self.assertEqual(idx.read_text(), (FIX / "baseline.idx").read_text(), "the same baseline as the golden")
+        # The saved project has an id of its own, which the golden's does not.
+        text = re.sub(r"      <foundation:UserProperty (?:(?!</foundation:UserProperty>)[\s\S])*PROJECT_ID[\s\S]*?</foundation:UserProperty>\n", "", idx.read_text())
+        self.assertNotEqual(text, idx.read_text())
+        self.assertEqual(text, (FIX / "baseline.idx").read_text(), "the same baseline as the golden")
+        self.assertRegex(out["frame"], r"^Units: mm\. .*Z = 0 is the outside of the board's bottom")
         self.assertTrue(out["proposal_file"].endswith(".waffle-ai"), out)
         # Write the baseline into the project, then simulate an MCAD move of R1.
         out = self.call("export_idx", {"kind": "baseline", "date": DATE, "mode": "write"})
@@ -101,6 +105,14 @@ class MCADTools(unittest.TestCase):
         self.assertEqual(sorted(Path(f["path"]).suffix for f in idf["files"]), [".emn", ".emp"])
         for f in idf["files"]:
             self.assertIn(' 2026/11/19.12:00:00 1\n', Path(f["path"]).read_text(), "the IDF header date is the UTC time given")
+        # Heights are in the library, which can come along.
+        emn, emp = (Path(f["path"]) for f in idf["files"])
+        (self.dir / "case.emn").write_text(emn.read_text())
+        (self.dir / "case.emp").write_text(re.sub(r'("R0603" "res_0\.5" MM) 0\.5', r"\1 0.7", emp.read_text()))
+        labels = lambda **a: self.call("import_mcad_changes", {"path": "case.emn", **a})["untrusted_design_text"]["labels"]
+        self.assertRegex(" ".join(labels()), "library file .*not compared")
+        self.assertEqual(labels(library="case.emp"), ["MCAD has another component height: R1 0.5 \u2192 0.7 mm (not applied; edit it in Waffle if intended)."])
+        self.assertIn("inside", self.server.tool("import_mcad_changes", {"path": "case.emn", "library": "../case.emp"}, error=True))
 
     def test_encodings_and_local_edits(self):
         text = re.sub(r">R1<", ">R\u00e41<", (FIX / "baseline.idx").read_text())
@@ -126,6 +138,8 @@ class MCADTools(unittest.TestCase):
         self.call("import_mcad_changes", {"text": moved, "format": "idx", "mode": "write"})
         waiting = lambda: self.call("mcad_status", {})["untrusted_design_text"]["proposals"]
         self.assertEqual([p.get("changed_here") for p in waiting()], [None])
+        touched = self.call("mcad_status", {"affected": True})["untrusted_design_text"]["proposals"][0]
+        self.assertEqual((touched["nets"], touched["near"]), ([], []))
         idf = next(Path(f["path"]) for f in self.call("export_idx", {"kind": "idf", "date": DATE})["files"] if f["path"].endswith(".emn")).read_text()
         self.call("import_mcad_changes", {"text": re.sub(r"(?m)^10 (-10 0 0 TOP)", r"11 \1", idf), "format": "idf", "accept": "all", "mode": "write"})
         self.assertEqual([(p["key"], p["after"]["x"], p.get("changed_here")) for p in waiting()], [("pR1", 13, True)])
