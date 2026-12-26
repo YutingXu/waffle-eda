@@ -687,6 +687,7 @@ declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/mod
 declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
+declare var WafflePartBody: WaffleGen<"WafflePartBody">; // app/packages/mcad-dxf/part-body.js
 declare var WafflePartChoices: WaffleGen<"WafflePartChoices">; // app/packages/bom/part-choices.js
 declare var WafflePCBAnnotate: WaffleGen<"WafflePCBAnnotate">; // app/packages/annotate/pcb-annotate.js
 declare var WafflePCBDrawUI: WaffleGen<"WafflePCBDrawUI">; // app/packages/pcb-editing/pcb-draw-ui.js

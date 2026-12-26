@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WafflePartBody && typeof require === "function") require("./part-body.js");
 // 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN)
 // for MCAD, and a triangle mesh for the 3D view. No geometry kernel: the
 // board and every generated body is a prism (closed loops of lines and true
@@ -334,31 +335,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Components
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
-  function parseLength(v) {
-    if (typeof v === "number") return v > 0 && v < 1000 ? v : null;
-    const m = /^\s*([0-9]*\.?[0-9]+)\s*(mm|mil|mils|in|inch|")?\s*$/i.exec(String(v ?? ""));
-    if (!m) return null;
-    const n = +m[1], u = (m[2] || "mm").toLowerCase(), mm = u === "mm" ? n : u.startsWith("mil") ? n * 0.0254 : n * 25.4;
-    return mm > 0 && mm < 1000 ? mm : null;
-  }
-  const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
-  // The placed model (including its height) belongs to the original package.
-  // Keep variant values and parameters when switching to an alternate body.
-  function modelPart(project, doc, item, defs, variant) {
-    const variants = globalThis.WaffleVariants;
-    const altDef = variants?.modelDef(project, item, defs, variant);
-    const display = variants?.displayItem(project, doc, item, defs, variant) || item;
-    return {altDef, item: altDef && item.model3d ? Object.create(globalThis.WafflePackedBoard.plain(display), {model3d: {value: null}}) : display};
-  }
-  function paramHeight(item, def) {
-    const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
-    for (const v of [item.height, item.model3d?.height, def?.height, fp?.height]) { const h = parseLength(v); if (h) return h; }
-    for (const src of [item.parameters, def?.parameters, fp?.parameters]) {
-      if (!src || typeof src !== "object") continue;
-      for (const [k, v] of Object.entries(src)) if (HEIGHT_KEYS.includes(String(k).toUpperCase().replace(/[_\s]+/g, " ").trim())) { const h = parseLength(v); if (h) return h; }
-    }
-    return null;
-  }
+  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText} = globalThis.WafflePartBody;
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],
@@ -651,10 +628,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       bores: all, cutouts: profile.cutouts.length, exact};
 
     const parts = [], models = new Map();
-    const PCB = globalThis.WafflePCBAppearance, seatingZ = seating(doc, defs, datum, places);
+    const seatingZ = seating(doc, defs, datum, places);
     const catalogues = new Map(), canonicalAssets = new Map();
     function assetsOf(owner) {
-      if (!catalogues.has(owner)) catalogues.set(owner, new Map((owner.bodyModels || []).map(a => [a.id, a])));
+      if (!catalogues.has(owner)) catalogues.set(owner, catalogue(owner));
       return catalogues.get(owner);
     }
     function canonicalAsset(asset, ownerId) {
@@ -666,6 +643,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return canonicalAssets.get(key);
     }
     let decodedBytes = 0;
+    // The parts whose own 3D model is not in the scene: {id, ref, side}.
+    const missing = [];
     function readBodyAsset(asset, failure) {
       if (!models.has(asset)) {
         try {
@@ -698,38 +677,33 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const color = b.color == null ? COLORS.dark : [b.color & 255, b.color >>> 8 & 255, b.color >>> 16 & 255].map(v => v / 255);
         const common = {...base, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
         const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
-        if (b.type === "extruded" || envelope) {
+        // The body's stored outline between its heights: all of an extruded body, the envelope of a STEP one.
+        const solids = source => {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
           if (b.contour?.length && rings.length) rings[0] = shapeLoop(b.contour);
-          if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); continue; }
+          if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); return []; }
           const pl = placement([owner.x, -owner.y, originZ], [0, 0, 1], dir(theta));
           const drawn = resolvedArea(rings), area = material.simple(drawn, builds), pieces = area === drawn ? [rings] : area.map(i => [i.outer, ...i.holes].map(shapeLoop));
           if (area !== drawn) note("The outline of a 3D body of " + common.ref + " crosses itself. The model fills everything inside it.");
-          for (const loops of pieces) parts.push({...common, source: envelope ? "envelope" : "extruded", height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
-            body: {loops: loops.map((r, j) => orient(r, j === 0)), z0: bottom ? -b.maxZ : b.minZ, z1: bottom ? -b.minZ : b.maxZ}});
-          continue;
-        }
+          return pieces.map(loops => ({...common, source, height: b.maxZ - b.minZ, placement: pl, matrix: pl.matrix,
+            body: {loops: loops.map((r, j) => orient(r, j === 0)), z0: bottom ? -b.maxZ : b.minZ, z1: bottom ? -b.minZ : b.maxZ}}));
+        };
+        if (b.type === "extruded" || envelope) { parts.push(...solids(envelope ? "envelope" : "extruded")); continue; }
         if (b.type !== "step" || o.models === false) continue;
-        let assetOwnerId = sourceId;
-        let linked = bodyAssets.get(b.modelId);
-        let target = linked?.assetId ? bodyAssets.get(linked.assetId) : linked;
-        if (!target && fallbackAssets) {
-          linked = fallbackAssets.get(b.modelId);
-          target = linked?.assetId ? fallbackAssets.get(linked.assetId) : linked;
-          if (target) assetOwnerId = fallbackSourceId;
-        }
-        const a = canonicalAsset(target, assetOwnerId);
-        if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
+        const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b.modelId), target = found?.asset;
+        const a = canonicalAsset(target, found?.at ? fallbackSourceId : sourceId);
+        const lost = () => { missing.push({id: base.id, ref: base.ref, side}); if (o.instead) parts.push(...solids("envelope")); };
+        if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); lost(); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
         if (!o.deferBodyModels) {
           decoded = readBodyAsset(a, e => "STEP body " + (a.file || a.id) + " was omitted: " + e.message);
-          if (!decoded) continue;
+          if (!decoded) { lost(); continue; }
         }
         parts.push({...common, source: "model", placement: pl, matrix: pl.matrix,
-          model: {asset: a, text: decoded?.text || null, data: decoded?.data || null, placement: inner}, body: null});
+          model: {asset: a, text: decoded?.text || null, data: decoded?.data || null, placement: inner}, body: null, ...(o.instead && {instead: solids("envelope")})});
       }
     }
     // Assembly variants: o.variant (id or name; null or "" for the base design; default the active
@@ -741,23 +715,17 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const heightRule=rules?.stored(doc,project)?.list?.some(r=>r.type==="componentHeight"&&r.enabled)?rules.resolver(doc,{project}):null;
       for (const i of doc.items || []) {
         if (i.kind !== "part") continue;
-        const def=PCB ? PCB.readDefinition(defs,i.def,doc,i) : defs.get(i.def), fp=globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
-        if (!fp) { note("Components without a footprint were omitted."); continue; }
+        const shown = bodySource(project, doc, i, defs, o.variant);
+        if (!shown) { note("Components without a footprint were omitted."); continue; }
+        const {def, fp, item: dispItem, altDef, altFp, mDef, records, own, defM3, m3} = shown;
         if (typeof o.include === "function" && !o.include(i, def)) continue;
         const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
-        const {altDef, item: dispItem} = modelPart(project, doc, i, defs, o.variant);
-        const mDef = altDef || def;
-        const altFp = altDef ? (globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(altDef, i) : altDef.footprint) : null;
         const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?"), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side};
-        const bodies = altDef ? altFp?.bodies3d : (i.bodies3d?.length ? i.bodies3d : fp.bodies3d);
-        if (bodies?.length) {
-          const own = !altDef && !!i.bodies3d?.length;
-          importedBodies(bodies, i, base, altDef ? altFp : (own ? doc : fp), altDef ? altDef.id : (own ? doc.id : def.id), fp, own ? fp : null, own ? def.id : null);
+        if (records) {
+          importedBodies(records, i, base, altDef ? altFp : (own ? doc : fp), altDef ? altDef.id : (own ? doc.id : def.id), fp, own ? fp : null, own ? def.id : null);
           continue;
         }
-        const defM3 = altDef ? (altDef.model3d || altFp?.model3d || null) : (def.model3d || fp.model3d);
         const ownM3 = dispItem.model3d;
-        const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, def, defM3, defs);
         const generatedBody = () => {
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
           const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
@@ -769,8 +737,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         };
         let text = null, asset = null, decoded = null, unread = false;
         if (m3 && o.models !== false) {
-          // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
-          text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
+          text = modelText(project, m3);
           if (!text && m3.model) {
             const sameDefModel = !!(ownM3?.model && defM3?.model && ownM3.model.sha256 === defM3.model.sha256 && ownM3.model.byteLength === defM3.model.byteLength);
             asset = canonicalAsset(m3, ownM3?.model && !sameDefModel ? doc.id : mDef.id);
@@ -794,10 +761,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
               model: {text, data: m, placement: inner, ...(asset && {asset})}, body: null,
-              ...(asset && o.deferBodyModels && {instead: o.generated === false ? null : generatedBody()})});
+              ...((o.instead || asset && o.deferBodyModels) && {instead: o.generated === false ? null : generatedBody()})});
             continue;
           }
         }
+        if (m3 && o.models !== false) missing.push({id: i.id, ref: base.ref, side});
         if (o.generated === false) continue;
         const body = generatedBody();
         if (body) parts.push(body); else note("Components without pads or a body outline were omitted.");
@@ -809,7 +777,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const fold = foldOf(o.fold);
     if (fold > 0) applyFold(doc, defs, fold, board, parts, layers, notes, o);
     delete notes.add;
-    const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, layers, notes, layerWarnings, options: o};
+    const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, missing, layers, notes, layerWarnings, options: o};
     physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: o.holes !== false || o.copper ? view : null});
     return scene;
   }
@@ -1047,7 +1015,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     board.folded = {t, bends: active.length, step: stepDeg, solids: bodies.length};
     // Components: the fold at the part origin.
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    for (const p of parts.flatMap(p => p.instead ? [p, p.instead] : [p])) {
+    for (const p of parts.flatMap(p => [p].concat(p.instead || []))) {
       const item = byId.get(p.id);
       if (!item) continue;
       const fold = F.matrixAt(P, [item.x, item.y], t, states);
