@@ -102,19 +102,18 @@ globalThis.WaffleDRCFixes = (() => {
     const byNet = new Map(), add = (net, x) => { if (nets && !nets.has(net)) return; if (!byNet.has(net)) byNet.set(net, []); byNet.get(net).push(x); };
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const contacts = row => { for (const c of placed?.get(row) ?? contactsOf(doc, defs, plain(row), copper)) add(c.net, c); };
+    const lands = [];
     // (A track with its points and half its width, which each end of its net asks for.)
     for (const row of items) {
       const {kind} = row;
       if (kind === "via") contacts(row);
+      else if (kind === "pad" || kind === "part") lands.push(row);
       if (kind === "via" || kind === "pad" || kind === "part") continue;
       const i = plain(row);
       if (isTrack(i)) add(i.net || "", {kind: "track", id: i.id, points: i.points, half: (i.width || 0) / 2, layer: i.layer || "Top"});
       else if ((kind === "polygon" || kind === "graphic" && i.fill) && i.net && globalThis.WafflePackedBoard.pointCount(i) > 2) add(i.net, {kind: "area", poly: i.points, layer: i.layer || "Top"});
     }
-    for (const row of items) {
-      const {kind} = row;
-      if (kind === "pad" || kind === "part") contacts(row);
-    }
+    lands.forEach(contacts);
     const out = [];
     for (const [net, all] of byNet) {
       // Only whether some object of the net reaches an end matters, so a grid of the net's objects

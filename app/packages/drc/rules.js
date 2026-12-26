@@ -1878,8 +1878,8 @@ globalThis.WaffleRules = (() => {
     const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
-    function copper(i,parent,slot,padCount){
-      const {kind,drill}=i;
+    function copper(i,parent,slot,padCount,kind=i.kind){
+      const {drill}=i;
       if(holesOnly&&!(drill>0))return;
       // A drilled pad on a layer the board does not have (a name no layer has) is a hole through it; one
       // put on a non-copper layer of the board (a mechanical layer) is not copper.
@@ -1892,7 +1892,7 @@ globalThis.WaffleRules = (() => {
       const base={...subject,obj,label};
       if((physical||options.padSlots)&&kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(kind==="track"){
-        const {width}=i,points=WaffleGeometryCurves.pathPoints(i,.001),pts=parent?points.map(p=>A.world(p,parent)):points;
+        const width=subject.width??i.width,points=WaffleGeometryCurves.pathPoints(i,.001),pts=parent?points.map(p=>A.world(p,parent)):points;
         if(lists&&!parent&&!slot)geo.tracks.push({...base,item:i,points:pts,width,at:pts.length>1?mid(pts[0],pts[1]):pts[0]});
         if(!net)geo.unassigned++;
         if(!(width>0)||pts.length<2){geo.excluded++;return;}
@@ -2042,17 +2042,18 @@ globalThis.WaffleRules = (() => {
       for(let n=0;n<pts.length;n++)geo.copper.push(feature(base,[pts[n],pts[(n+1)%pts.length]],r));
     }
     for(const item of options.items??doc.items) {
-      if(holesOnly&&!["via","pad","part"].includes(item.kind))continue;
-      if(["track","via","pad"].includes(item.kind))copper(item,null,null);
-      else if(item.kind==="graphic"&&item.keepout!==true){
+      const {kind}=item;
+      if(holesOnly&&!["via","pad","part"].includes(kind))continue;
+      if(kind==="track"||kind==="via"||kind==="pad")copper(item,null,null,undefined,kind);
+      else if(kind==="graphic"&&item.keepout!==true){
         if(SILK.has(item.layer))silk(item,item.layer,item.id,null,"Overlay line ("+layerLabel(item.layer)+")");
         else if(copperIndex(item.layer)!=null||item.layer==="Multi"){if(item.points&&!item.fill&&item.width>0)copper({...plainRow(item),kind:"track"},null,"graphic");else if(item.fill&&item.points?.length>2)region(item,null);else geo.excluded++;}
       }
-      else if(item.kind==="label"){
+      else if(kind==="label"){
         if(SILK.has(item.layer))geo.silkText++;
         else copperTexts(item);
       }
-      else if(item.kind==="part") {
+      else if(kind==="part") {
         const fp=A.placedFootprint(defs,item,doc),first=geo.copper.length;
         (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)copper({...p,kind:"pad"},item,n,pads.length);});
         if(holesOnly)continue;

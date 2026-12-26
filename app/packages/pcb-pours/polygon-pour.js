@@ -41,6 +41,8 @@ globalThis.WafflePolygonPour=(()=>{
   // The points of a packed row (WafflePackedBoard) as x, y, x, y… in out, without the pairs that reading
   // row.points makes, and how many; -1 for a row whose points are to be read as they are.
   const flatPoints=(row,out)=>globalThis.WafflePackedBoard.readPoints(row,out);
+  // The board's polygons, cutouts and shelved pours too, in board order.
+  const polygonRows=doc=>globalThis.WafflePackedBoard.ofKind(doc.items||[],"polygon");
   const FLAT=[];
   // Waffle.bounds of the first n of them.
   function flatBounds(flat,n){
@@ -3750,7 +3752,7 @@ globalThis.WafflePolygonPour=(()=>{
   // A broad-phase bound only. Actual gaps use the highest-priority matching object pair below.
   function ruleReach(doc,rules,options={}){
     let minimum=0;
-    for(const p of doc.items||[])if(p.kind==="polygon"&&p.clearanceMode==="minimum"&&p.clearance>minimum)minimum=p.clearance;
+    for(const p of polygonRows(doc))if(p.clearanceMode==="minimum"&&p.clearance>minimum)minimum=p.clearance;
     let gap=Math.max(.2,rules?.defaults?.clearance||0),relief=0;
     for(const r of Object.values(rules?.nets||{}))gap=Math.max(gap,r?.clearance||0);
     for(const r of activeCopperRules(rules)){
@@ -7436,7 +7438,7 @@ globalThis.WafflePolygonPour=(()=>{
 
   // ----------------------------------------------- repour, order, staleness
   // Every pour in the order they are filled, shelved ones too; polygons(doc): those that have copper.
-  const pourOrder=doc=>(doc.items||[]).filter(i=>i.kind==="polygon"&&!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
+  const pourOrder=doc=>polygonRows(doc).filter(i=>!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
   const polygons=doc=>pourOrder(doc).filter(p=>!p.shelved);
   // The pour filled first takes the copper where two overlap. Throws when the order `after` swaps a locked pour with one
   // it overlaps on its layer, as that would change the locked copper. before, after: pourOrder lists.
@@ -7809,7 +7811,7 @@ globalThis.WafflePolygonPour=(()=>{
     // signs; sums kept against an earlier stamp are not taken apart by difference).
     const genBefore=held?held.gen||0:0;
     if(held){held.gen=genBefore+1;for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];}
-    const items=reuse?reuse.items:held?held.items:(doc.items||[]).filter(i=>i.kind!=="netlabel"&&!(i.kind==="polygon"&&!i.cutout));
+    const items=reuse?reuse.items:held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
     // The words of each footprint: read in this pass, but for the ones the editor's kept signing
     // hands over (keptSigning: footprints of the project's own library, whose every change the
     // journal counts).
@@ -7833,10 +7835,12 @@ globalThis.WafflePolygonPour=(()=>{
     // A kept table reads its changed rows; the others are as they were.
     for(let q=reuse?items.length:0,n=held?marked.length:items.length;q<n;q++){
       if(q&&q%chunk===0)yield;
-      const k=held?marked[q]:q,i=items[k];
-      let entry=mirrored?.get(i);
+      const k=held?marked[q]:q,row=items[k];
+      let entry=mirrored?.get(row);
       if(!entry){
-        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision):null,old=mirrored?null:itemSigs.get(i);
+        // (A packed row's fields are read once.)
+        const i=globalThis.WafflePackedBoard.plain(row);
+        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision):null,old=mirrored?null:itemSigs.get(row);
         // Ordinary editor rows can be mutated in place; mirror rows are replaced by journal messages.
         if(old&&(certified?.(i)&&(fpw?fpw[0]:0)===old.f0&&(fpw?fpw[1]:0)===old.f1||sigValid(old,i,fpw)))entry=old;
         else{
@@ -7845,15 +7849,15 @@ globalThis.WafflePolygonPour=(()=>{
           const layer=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&!i.keepout&&COPPER.test(i.layer||"")?i.layer:null;
           const h=fastHasher(projectPrecision);
           for(const f of geometryFields){
-            const n=f==="points"?flatPoints(i,FLAT):-1;
+            const n=f==="points"?flatPoints(row,FLAT):-1;
             if(n>=0){h.value(f);h.points(FLAT,n);}
             else if(i[f]!==undefined){h.value(f);h.value(i[f]);}
           }
           if(!i.fill&&i.arc?.kind==="arc"&&Waffle.pathArc(i))h.value(ARC_STAMP);
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
-          if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(i,entry);}
-          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(i,entry);if(named&&!named.has(i.id))unreported=true;}
+          if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(row,entry);}
+          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
           const own=oneLandHoles(i,defs);if(own)entry.holes=own;
         }
       }
@@ -9774,7 +9778,7 @@ globalThis.WafflePolygonPour=(()=>{
     if (bases.size) for (const p of doc.items) if (bases.has(p.id)) p.copperBasis = bases.get(p.id);
   }
   // The pours whose basis names the inputs they have now: it says which copper goes with those.
-  const basisNames = (doc, now) => (doc.items || []).filter(p => p.kind === "polygon" && typeof p.copperBasis?.contours === "string" &&
+  const basisNames = (doc, now) => polygonRows(doc).filter(p => typeof p.copperBasis?.contours === "string" &&
     signatureHolds(p.copperBasis.inputs, now[p.id]));
   // A live refill leaves the basis of a pour as the last repour, import or save wrote it: a basis of other inputs
   // says nothing of the copper there is now. But an object put back brings its inputs back, and the fill made for
@@ -10466,7 +10470,7 @@ globalThis.WafflePolygonPour=(()=>{
   const added=(doc,id)=>{const k=known.get(doc.id);if(!k||k.has(id))return false;const i=(doc.items||[]).find(x=>x.id===id);return !!i&&!i.shelved&&!i.cutout;}; // known pours first: no item scan per pour
   function evaluatedPours(doc){
     const d=doc.pcbDrawing,ids=new Set([...Object.keys(d?.pourSignatures||{}),...(WaffleCopper.unverified(d)||[])]);
-    if(d)for(const p of doc.items||[])if(p.kind==="polygon"&&p.copperBasis)ids.add(p.id);
+    if(d)for(const p of polygonRows(doc))if(p.copperBasis)ids.add(p.id);
     for(const r of WaffleCopper.regions(doc))if(r.polygon!=null)ids.add(r.polygon);
     return ids;
   }

@@ -78,7 +78,8 @@ const plainBoard = `globalThis.WafflePackedBoard = {
     release() {}
   }),
   is: () => false, has: (row, key) => Object.hasOwn(row, key), plain: row => row,
-  pointCount: row => Array.isArray(row.points) ? row.points.length : 0, readPoints: () => -1
+  pointCount: row => Array.isArray(row.points) ? row.points.length : 0, readPoints: () => -1,
+  ofKind: (items, kind) => items.filter(row => row.kind === kind)
 };`;
 
 function worker({plain = false, many = 1, historyLimit, app = appFile, source = text => text} = {}) {
