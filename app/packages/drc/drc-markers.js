@@ -40,9 +40,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // and draw on the board only while one is chosen there (focused).
   const LISTED = new Set(["courtyard"]);
   const listedOut = (v, focused) => LISTED.has(v.type) && v !== focused;
-  let visible = true;
-  try { const s = JSON.parse(globalThis.localStorage?.getItem("atrium-drc-markers") || "null"); if (s) visible = s.visible !== false; } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-drc-markers", JSON.stringify({visible})); } catch { /* storage unavailable */ } };
+  // One copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
+  let visible = true, shared = null;
 
   // ------------------------------------------------------------------ geometry
   const glyph = v => v.otherId && v.otherId !== v.id || PAIRED.has(v.type) ? "x" : "o";
@@ -1135,12 +1134,20 @@ globalThis.WaffleDRCMarkers = (() => {
   }
 
   // ------------------------------------------------------------------ host
-  function setVisible(on, host) {
-    visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
+  function showVisible(host) {
+    C()?.setChecked("drc-markers", visible); host?.invalidate?.();
     if (!visible) { setLine(null); releaseLayers(); }
+  }
+  function setVisible(on, host) {
+    const set = () => { visible = !!on; };
+    if (shared) shared.change(set); else set();
+    showVisible(host);
     host?.info?.(visible ? "DRC markers shown." : "DRC markers hidden. Messages still lists the violations.");
   }
   function attach(host) {
+    shared = host.shared?.("atrium-drc-markers", {changed: () => showVisible(host), text: () => JSON.stringify({visible}),
+      read(text) { visible = JSON.parse(text || "{}").visible !== false; }});
+    shared?.sync();
     host.registerAction("drc-markers", () => setVisible(!visible, host));
     C()?.setChecked("drc-markers", visible);
   }

@@ -1073,6 +1073,31 @@ module.exports = async function liveTools(browser) {
     await page.keyboard.down("Alt"); await click([50, 30]); await page.keyboard.up("Alt"); await wait(500);
     assert.equal(await inPage(() => WaffleNavHost.highlight()), "GND", await status()); assert.ok(await live(), "still carried"); await key("Escape", 100);
   });
+  await check("press: a net asked for while objects are carried is the project's net, or none", async () => {
+    // Two sheets with a net OUT each: the child's is OUT_CH1 in the project and on the board.
+    const open = kind => inPage(async a => {
+      const h = WaffleNavHost, p = Waffle.project("Nets", [a.DEF]), root = p.documents.find(d => d.kind === "schematic"), board = p.documents.find(d => d.kind === "pcb"), child = Waffle.projectSheet(p, "Channel", root);
+      const net = id => [{id:id + "w", kind:"wire", points:[[5, 32], [25, 32]]}, {id:id + "l", kind:"netlabel", x:5, y:32, text:"OUT"}];
+      root.items = [...net("r"), {id:"s1", kind:"sheetsymbol", name:"CH1", sheet:child.id, x:40, y:0, w:20, h:15, entries:[]}]; child.items = [...net("c"), {...a.PART, pinNets:undefined}];
+      board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.items = [a.PART, {id:"bw", kind:"track", points:[[5, 32], [25, 32]], width:.5, layer:"Top", net:"OUT_CH1"}];
+      p.documents.push(child); p.rules = {version:1, list:[{id:"scope", type:"ercNetScope", name:"Scope", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), where:"schematic", netScope:"hierarchical"}]};
+      await h.replaceProject(p, {force:true, copy:true}); await h.selectDocument(a.kind === "pcb" ? board.id : child.id); h.act("select"); h.view().restoreCamera({...h.view().camera(), cx:20, cy:20, scale:14}); h.redraw();
+      await WaffleLazy.need("WaffleCrossProbe"); h.select(["j1"], "j1"); h.canvas().focus();
+    }, {DEF, PART:part("j1", "J1", 20, 10), kind});
+    const alt = async () => { await page.keyboard.down("Alt"); await click([15, 32]); await page.keyboard.up("Alt"); };
+    const probe = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); WaffleCrossProbe.probe(WaffleCrossProbe.targetAt(d, h.defs(), d.items.find(i => /^[cb]w$/.test(i.id)), [15, 32])); });
+    // scoped: each sheet lights the net's objects on it that the project names, and none by its own names.
+    const answer = () => inPage(() => ({net:WaffleNavHost.highlight(), scoped:WaffleNavHost.project().documents.every(d => d.kind !== "schematic" || !!WaffleNavHost.highlightMembers(d))}));
+    for (const kind of ["schematic", "pcb"]) for (const ask of [alt, probe]) {
+      const what = kind + " " + (ask === alt ? "Alt+click" : "cross-probe");
+      await open(kind); await wait(150); await ask(); await wait(500);
+      assert.deepEqual(await answer(), {net:"OUT_CH1", scoped:true}, "control: " + what + "; " + await status());
+      await open(kind); await wait(50); await move([32, 20]); await act("move-selection", 200); await click([32, 20]); await move([33, 21]); await move([34, 21]); assert.ok(await live(), "carried");
+      await ask(); await wait(500); const got = await answer();
+      if (got.net || kind === "pcb" && ask === alt) assert.deepEqual(got, {net:"OUT_CH1", scoped:true}, what); else assert.match(await status(), /^The nets of several sheets cannot be read/, what);
+      await key("Escape", 100);
+    }
+  });
   await check("press: the ring shows at what an outline's corner snaps to", async () => {
     await DRAGS["shape's corner"](); const seen = () => inPage(() => [...document.querySelectorAll("canvas")].reduce((n, c) => { const g = c !== WaffleNavHost.canvas() && c.width && getComputedStyle(c).pointerEvents === "none" && c.getContext("2d"); return n + (g ? g.getImageData(0, 0, c.width, c.height).data.reduce((k, v, i) => k + (i % 4 === 3 && v > 0), 0) : 0); }, 0));
     await press([30, 25], [40, 20]); const off = await seen(); await move([49.8, 30.2]); await wait(120); const on = await seen(); await page.mouse.up(); await wait(120);

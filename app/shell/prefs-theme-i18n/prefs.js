@@ -179,14 +179,13 @@ globalThis.WafflePrefs = (() => {
   const SNAP = {"pcb.snapGrid": "grid", "pcb.snapObjects": "objects", "pcb.snapRadius": "radius"};
   function apply(key, value) {
     if (key === "general.autosave" || key === "general.autosaveMinutes") {
-      const active = host();
-      active?.folderProject?.()?.configureDrafts?.();
-      globalThis.WaffleForeignDrafts?.configure(active);
+      host()?.folderProject?.()?.configureDrafts?.();
+      globalThis.WaffleForeignDrafts?.configure(host());
     }
     if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
     if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
-    if (key === "schematic.convertSpecialStrings") { globalThis.WaffleSchAppearance?.convertSpecialStrings?.(value); globalThis.WaffleNavHost?.redraw?.(true); }
+    if (key === "schematic.convertSpecialStrings") { globalThis.WaffleSchAppearance?.convertSpecialStrings?.(value); host()?.redraw?.(true); }
   }
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
@@ -212,9 +211,9 @@ globalThis.WafflePrefs = (() => {
   // Auto-junctions: delegates to the single WaffleWireEdit owner.
   function junctions(doc, wire, opts = {}) {
     if (!get("schematic.autoJunctions") && !opts.force) return [];
-    return globalThis.WaffleWireEdit?.autoJunctions ? WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true}) : [];
+    return globalThis.WaffleWireEdit?.autoJunctions?.(doc, wire, {...opts, force: true}) ?? [];
   }
-  on(e => apply(e.key, e.value));
+  on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
   // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
   on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
   on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });

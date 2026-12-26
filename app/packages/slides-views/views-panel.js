@@ -254,26 +254,15 @@ globalThis.WaffleViewsPanel = (() => {
   }
   async function removeSelectedViews() { for (const id of [...views.selected]) await removeView(id); }
   async function copyLink(id) {
-    const link = G.WaffleSavedViews?.pageSourceLink?.(host.project(), id) || "waffle://" + host.project().id + "/" + id;
+    const link = G.WaffleSavedViews.pageSourceLink(host.project(), id) || "waffle://" + host.project().id + "/" + id;
     try { await navigator.clipboard.writeText(link); toast("Copied the link to this view."); }
     catch { toast("Couldn't copy the link.", "warn"); }
-  }
-  function viewProblem(r) {
-    const view = r?.view || r;
-    if (!view) return null;
-    if (view.status === "missing-document") return {tone: "danger", label: "Document missing", text: "This view's document is no longer in the project."};
-    if (view.status === "missing-view") return {tone: "danger", label: "View removed", text: "This saved view was removed."};
-    if (view.status === "loading-document") return {tone: undefined, label: "Loading…", text: "Opening the view's document."};
-    const missing = view.missingSelection?.length ?? view.missingSelectionCount ?? 0, filter = view.filter?.status;
-    if (filter && filter !== "complete") return {tone: "warning", label: "Filter incomplete", text: "The saved filter couldn't finish, so nothing is dimmed."};
-    if (missing) return {tone: "warning", label: missing + " missing", text: missing + (missing === 1 ? " highlighted object is" : " highlighted objects are") + " no longer in the design."};
-    return null;
   }
   async function applyView(id) {
     views.current = id; schedule();
     try {
       const r = await write("butter.savedViews.apply", {id});
-      const p = viewProblem(r);
+      const p = G.WaffleSavedViews.problem(r);
       views.notice = p?.tone ? {tone: p.tone, title: p.label + ".", text: p.text} : null;
     } catch (error) { views.notice = {tone: "danger", text: error.message}; }
     schedule();
@@ -284,7 +273,7 @@ globalThis.WaffleViewsPanel = (() => {
     let deck;
     const render = r => {
       views.current = r.current?.id || views.current;
-      deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", problem: viewProblem(r.view || r.current),
+      deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", problem: G.WaffleSavedViews.problem(r),
         next: r.next?.name});
       schedule();
     };
@@ -515,17 +504,10 @@ globalThis.WaffleViewsPanel = (() => {
   async function showSlide(id) {
     try {
       const r = await write("butter.slides.apply", {id});
-      const p = slideProblem(r);
+      const p = G.WaffleSlides.problem(r);
       slides.notice = p?.tone ? {tone: p.tone, title: p.label + ".", text: p.text} : null;
     } catch (error) { slides.notice = {tone: "danger", text: error.message}; }
     schedule();
-  }
-  function slideProblem(r) {
-    const s = r?.view || r?.current || r;
-    if (!s) return null;
-    if (s.status === "missing-frame" || s.status === "invalid-frame") return {tone: "danger", label: "Frame removed", text: "Its frame is no longer on the sheet. Change the slide's source to keep it."};
-    if (s.status === "missing-view") return {tone: "danger", label: "View removed", text: "Its saved view was removed. Change the slide's source to keep it."};
-    return viewProblem(s);
   }
   function presenterBlock() {
     if (G.WafflePrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
@@ -540,7 +522,7 @@ globalThis.WaffleViewsPanel = (() => {
       if (!r || r.status === "empty" || r.status === "inactive") return;
       slides.current = r.current?.id || slides.current; at = r.index ?? at;
       deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", notes: r.notes, next: r.next?.name,
-        problem: slideProblem(r.view ? {...r.view, status: r.view.status || r.status} : r.current), startedAt,
+        problem: G.WaffleSlides.problem(r), startedAt,
         presenterUnavailable: presenterBlock()});
       ui.slides.strip.select(slides.current);
     };

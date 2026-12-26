@@ -35,7 +35,7 @@ const TYPED = {
 // Ticks that are no stored setting: the view, what a window has open, and what belongs to the document.
 const OF_THE_WINDOW = /^(?:view-|grid$|comment|rooms-show|gerber-overlay|route-corridor|split-follow|zen-mode|frame-monitor|dfa-live|sch-hop-overs|selection-memory|messages|calculators|pour-manager|pcb-list|components-panel|library-panel|scripting-console|butter\.|toggle-)|-panel$/;
 // Tools that keep their own setting and read it when they start (prefs-storage.js): a later window shows it, an open one does not.
-const READ_AT_START = new Set(["net-colours", "cross-select", "drc-online", "drc-markers", "timing-vision", "timing-vision-live"]);
+const READ_AT_START = new Set(["net-colours", "cross-select", "drc-online"]);
 
 module.exports = async browser => {
   const context = await browser.newContext({viewport:{width:1400, height:900}, reducedMotion:"reduce"}), errors = [], failed = [];
@@ -110,6 +110,9 @@ module.exports = async browser => {
     await same("the ticks of the other open window", async () => without(await ticks(A)), without(later));
     assert.equal(await D.evaluate(() => globalThis.WaffleTiming?.always()), true, "Timing vision, left on, colours a board from the start");
     await show(D, "schematic"); await D.waitForTimeout(500); await same("what the ticks stand for", () => effects(A), await effects(D));
+    // No preference is an edit of what is open in another window (hop-overs are the open sheet's own).
+    const flipped = await B.evaluate(() => { const flip = Object.fromEntries(Object.entries(WafflePrefs.get()).filter(([k, v]) => typeof v === "boolean" && !k.startsWith("butter.")).map(([k, v]) => [k, !v])); WafflePrefs.set(flip); return Object.keys(flip); });
+    assert.ok(flipped.includes("schematic.hopOvers")); await B.waitForTimeout(600); await keepsTyped("every switch in Preferences");
     assert.deepEqual([...failed, ...errors.map(e => "page error: " + e)], []);
     console.log("PASS settings follow: " + Object.keys(SURFACES).length + " open surfaces and " + stored.length + " menu ticks, in two windows and in one opened later, and " + typing.length + " half-typed fields");
   } finally { await context.close(); }

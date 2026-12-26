@@ -415,6 +415,12 @@ globalThis.WaffleContextMenu = (() => {
     return out;
   }
 
+  // A row with a function of its own, handed over by a detached window: this window runs its row for its selection.
+  function runRow(host, action) {
+    const ctx = context(host), row = resolve(TYPES[ctx.type] || TYPES.object, ctx).findLast(e => e.action === action);
+    return row?.run ? row.run(ctx, action) : host.act(action);
+  }
+
   // ------------------------------------------------------------------ menu UI
   // menu-fit: keep a menu inside the window (also used by the menu bar, workbench.js). A submenu (`row`
   // = its trigger) is fixed beside its parent menu: after it, else before it, else on the roomier side;
@@ -529,7 +535,9 @@ globalThis.WaffleContextMenu = (() => {
                 ctx.project = ctx.host.project();
               }
             }
-            await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
+            // (In a detached window the main window runs what is about the whole project, also an entry with a function of its own.)
+            if (!e.run) await ctx.host.act(e.action);
+            else if (e.borrowed || !ctx.host.handOver?.(e.action, {row:true})) await e.run(ctx, e.action);
           } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
@@ -647,7 +655,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Rename document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
-      ["Compare with…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
+      ["Compare with…", "diff-compare-with", {run:compare(v => v.open({doc:id}))}],
       ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare with HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
       ...(doc.kind === "pcb" ? [["Run design rule check", "drc", {run:onDocument("drc")}]]
@@ -1165,5 +1173,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu, keepFitted});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
 })();

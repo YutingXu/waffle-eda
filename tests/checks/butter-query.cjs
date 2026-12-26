@@ -633,9 +633,11 @@ function ruleParity() {
     ...["a","b"].map((name,i) => ({id:"via-"+name,kind:"via",x:50,y:45+i*.3,diameter:.4,drill:.2,net:"Via"+name})));
   p.rules.list.push(
     {id:"z",type:"zClearance",name:"Z gap",enabled:true,priority:1,scope:rc("track"),gap:.1,adjacentOnly:true},
-    {id:"holes",type:"holeToHole",name:"Hole gap",enabled:true,priority:1,scope:rc("via"),gap:.2});
+    {id:"holes",type:"holeToHole",name:"Hole gap",enabled:true,priority:1,scope:rc("via"),gap:.2},
+    // A rule of every object: the check knows the answer for most pairs without asking.
+    {id:"gap",type:"clearance",name:"Gap",enabled:true,priority:0,scope:rc("object"),scope2:rc("object"),gap:.2});
   const defs = new Map(p.library.map(d => [d.id,d]));
-  for (const [id,type,pair] of [["z","zClearance",["z-a","z-b"]],["holes","holeToHole",["via-a","via-b"]]]) {
+  for (const [id,type,pair] of [["z","zClearance",["z-a","z-b"]],["holes","holeToHole",["via-a","via-b"]],["gap","clearance",["via-a","via-b"]]]) {
     const opts = {project:p,documentId:pcb.id,enabled:true};
     const preview = Q.applicability(id,opts);
     assert.equal(preview.complete,true,JSON.stringify(preview));

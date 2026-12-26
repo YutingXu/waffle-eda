@@ -2590,7 +2590,8 @@ globalThis.WaffleRules = (() => {
         if(!l)named.set(o,l=some.filter(([r,...tests])=>r.measured||tests.some(test=>test(o))).map(([r])=>r));
         return l;
       };
-      const ruleOf=(a,b)=>namedBy(a).length||namedBy(b).length||everyone[0]?.ignoreFootprintPadPairs?R.clearanceRule(a,b):everyone[0];
+      // (A caller that lists the pairs a rule wins is told of each: it is asked of them all.)
+      const ruleOf=(a,b)=>options.onRulePair||namedBy(a).length||namedBy(b).length||everyone[0]?.ignoreFootprintPadPairs?R.clearanceRule(a,b):everyone[0];
       // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
       // object beyond the least they ask of any, so that one wide rule does not widen the search around every object.
       const within=(list,most,visit,split)=>{

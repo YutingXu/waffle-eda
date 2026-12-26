@@ -518,7 +518,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   // document and the selection it was started on.
   async function runHere(session, {action, param, document, selection}) {
     const K = G.WaffleKeymap, editor = host();
-    if (!K.wholeProject(action, "main")) throw Error("This command runs in its own window.");
+    if (!K.handsOver(action, host().docById(document)?.kind)) throw Error("This command runs in its own window.");
     await applyNative(record.current, identity.window);
     checkWriter(session);
     G.focus?.();
@@ -534,11 +534,13 @@ globalThis.WaffleProjectWindowClient = (() => {
         checkWriter(session);
         if (editor.currentId() !== document) throw Error("The selected project tab is unavailable.");
         editor.select(selection);
+        G.document.activeElement?.blur?.(); // (Print is of the document then, not of the panel used last here.)
       }
       // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
       // front: its command, a switch, would close it.)
       const run = K.command(action)?.run;
-      if (run) run(param);
+      if (param?.row) (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action);
+      else if (run) run(param);
       else if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
       return true;
     });

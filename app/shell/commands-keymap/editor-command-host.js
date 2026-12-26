@@ -180,7 +180,7 @@
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("WaffleViewsPanel", {scripts:["packages/slides-views/views-panel.js"], deps:["WaffleDocsFamily", "WaffleUIKit"]}, ["views-panel"]);
+    L.register("WaffleViewsPanel", {scripts:["packages/slides-views/views-panel.js"], deps:["WaffleDocsFamily", "WaffleUIKit", "WaffleSlides"]}, ["views-panel"]);
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
