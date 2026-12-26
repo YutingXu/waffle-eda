@@ -1924,6 +1924,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     lan = LanRelay()
     collab_queue = ThreadPoolExecutor(max_workers=1)
     folder_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="waffle-folder")
+    folder_saving = False   # the folder worker is writing a save now
 
     def note_recent(path):
         recent.note(path)
@@ -2379,8 +2380,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         copy_hashes, copied = authorised_document_copies(request, grant) if action == "folderCommit" else ({}, [])
 
         def work():
+            nonlocal folder_saving
             claimed = False
             acknowledged = False
+            folder_saving = action in ("folderCommit", "folderResolve")
             def saved(result):
                 nonlocal acknowledged
                 acknowledged = True
@@ -2463,6 +2466,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 else:
                     GLib.idle_add(reply, request_id, None, refusal(error))
             finally:
+                folder_saving = False
                 if picked is not None and not claimed:
                     os.close(picked)
         folder_queue.submit(work)
@@ -3844,6 +3848,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                                           None, None, None)
                 return False
             # Opening waits for the project's lock on GTK's thread: a save that a lost page began ends first.
+            if restart.count and folder_saving:
+                editor.run_javascript("window.WaffleNavHost?.info('Waiting for the last save to finish.')", None, None, None)
             folder_queue.submit(GLib.idle_add, ask_for_project)
 
     # Responsiveness watchdog: WebKitGTK reports a web process that stopped answering. The user

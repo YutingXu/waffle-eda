@@ -237,7 +237,7 @@ class RestartProbe(Probe):
 
         def slow(*args, **options):
             started.set()
-            time.sleep(4)
+            time.sleep(8)
             return publish(*args, **options)
         folder._publish = slow
         try:
@@ -250,6 +250,9 @@ class RestartProbe(Probe):
             dialog = self.message(window, FIRST, ["Close Window", "Restart Editor"])
             assert self.on_gtk(lambda: dialog.response(Gtk.ResponseType.ACCEPT) or window.get_title()) == "Waffle", "nothing is unsaved yet"
             assert b"SAVING" not in (self.work / "Gamma/Power.wsch").read_bytes(), "the save must still be running"
+            says = "return document.getElementById('status')?.textContent;"
+            wait_for("the reason for the wait", lambda: self.answers(window, says) == "Waiting for the last save to finish.")
+            assert b"SAVING" not in (self.work / "Gamma/Power.wsch").read_bytes(), "said while the save runs"
             while b"SAVING" not in (self.work / "Gamma/Power.wsch").read_bytes():
                 asked = time.monotonic()
                 self.on_gtk(window.get_title)
@@ -260,6 +263,7 @@ class RestartProbe(Probe):
             folder._publish = publish
         wait_for("the saved edit in the restarted editor", lambda: self.js(window,
                  "return WaffleNavHost.doc()?.items.find(i => i.id === 'label')?.text === 'SAVING';"))
+        assert "Waiting" not in self.js(window, says)
         assert b"SAVING" in (self.work / "Gamma/Power.wsch").read_bytes()
         assert self.value(window, "WaffleHost.folderStatus({grant:WaffleHost.folderGitGrant})", "folder status")["state"] == "settled"
         print("PASS a save under way ends whole before the restarted editor reads the folder", flush=True)
