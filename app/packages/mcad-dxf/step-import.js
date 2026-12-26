@@ -92,28 +92,37 @@ globalThis.WaffleSTEPImport = (() => {
     // id: the ring point of each corner. Null when nothing meets, when the rings cross, or when the search takes too long.
     const MEET = 1e-6;
     function partRings(X, Y, next) {
-      const N = X.length, one = new Int32Array(N), cells = new Map(), CELL = 1e-3;
-      let met = false, low = Infinity, high = -Infinity, left = 1e5 + 64 * N;
+      const N = X.length, one = new Int32Array(N), side = Math.ceil(Math.sqrt(N));
+      let met = false, left = 1e4 + 64 * N, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let v = 0; v < N; v++) { x0 = Math.min(x0, X[v]); x1 = Math.max(x1, X[v]); y0 = Math.min(y0, Y[v]); y1 = Math.max(y1, Y[v]); }
+      // A grid over the rings, with a list of points and one of edges to each cell. An entry leads to the one before it.
+      const wide = side / (x1 - x0 || 1), high = side / (y1 - y0 || 1), cell = (d, per) => Math.max(0, Math.min(side - 1, Math.floor(d * per)));
+      const points = new Int32Array(side * side).fill(-1), before = new Int32Array(N), edges = new Int32Array(side * side).fill(-1);
+      let entries = new Int32Array(16 * N), filled = 0;
       for (let v = 0; v < N; v++) {
-        const x = X[v], y = Y[v], [x0, x1, y0, y1] = [x - MEET, x + MEET, y - MEET, y + MEET].map(c => Math.floor(c / CELL));
+        const x = X[v] - x0, y = Y[v] - y0;
         one[v] = v;
-        for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) for (const a of cells.get(i + "," + j) || []) {
+        for (let i = cell(x - MEET, wide), to = cell(x + MEET, wide); i <= to; i++) for (let j = cell(y - MEET, high), up = cell(y + MEET, high); j <= up; j++) for (let a = points[i * side + j]; a >= 0; a = before[a]) {
           if (--left < 0) return null;
-          if (one[v] === v && Math.hypot(X[a] - x, Y[a] - y) < MEET) one[v] = a;
+          if (one[v] === v && Math.hypot(X[a] - X[v], Y[a] - Y[v]) < MEET) one[v] = a;
         }
-        if (one[v] === v) { const k = Math.floor(x / CELL) + "," + Math.floor(y / CELL); if (!cells.has(k)) cells.set(k, [v]); else cells.get(k).push(v); } else met = true;
-        low = Math.min(low, y); high = Math.max(high, y);
+        if (one[v] === v) { const k = cell(x, wide) * side + cell(y, high); before[v] = points[k]; points[k] = v; } else met = true;
       }
-      // Edges by the bands of height they cross, to find the points on each.
-      const bands = Array.from({length: Math.min(1024, N)}, () => []), band = y => Math.max(0, Math.min(bands.length - 1, Math.floor((y - low) / (high - low || 1) * bands.length)));
-      const cuts = new Map(), runs = new Map();
       for (let e = 0; e < N; e++) {
-        const a = Y[e], b = Y[next[e]];
-        for (let k = band(Math.min(a, b) - MEET), to = band(Math.max(a, b) + MEET); k <= to; k++) { if (--left < 0) return null; bands[k].push(e); }
+        const a = Y[e] < Y[next[e]] ? e : next[e], b = a === e ? next[e] : e, ax = X[a] - x0, ay = Y[a] - y0, slope = (X[b] - X[a]) / (Y[b] - Y[a]), end = Y[b] - y0;
+        for (let j = cell(ay - MEET, high), up = cell(end + MEET, high); j <= up; j++) {
+          // The part of the edge in this row.
+          const p = Number.isFinite(slope) ? ax + slope * Math.max(0, j / high - MEET - ay) : ax, q = Number.isFinite(slope) ? ax + slope * Math.max(0, Math.min(end, (j + 1) / high + MEET) - ay) : X[b] - x0;
+          const from = cell(Math.min(p, q) - MEET, wide), to = cell(Math.max(p, q) + MEET, wide);
+          if ((left -= to - from + 1) < 0) return null;
+          if (filled + 2 * (to - from + 1) > entries.length) { const more = new Int32Array(2 * entries.length + 2 * side); more.set(entries); entries = more; }
+          for (let k = from * side + j; k <= to * side + j; k += side) { entries[filled] = e; entries[filled + 1] = edges[k]; edges[k] = filled; filled += 2; }
+        }
       }
-      for (let v = 0; v < N; v++) if (one[v] === v) for (const e of bands[band(Y[v])]) {
+      const cuts = new Map(), runs = new Map();
+      for (let v = 0; v < N; v++) if (one[v] === v) for (let k = edges[cell(X[v] - x0, wide) * side + cell(Y[v] - y0, high)]; k >= 0; k = entries[k + 1]) {
         if (--left < 0) return null;
-        const a = one[e], b = one[next[e]], dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy), x = X[v] - X[a], y = Y[v] - Y[a], t = x * dx + y * dy;
+        const e = entries[k], a = one[e], b = one[next[e]], dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy), x = X[v] - X[a], y = Y[v] - Y[a], t = x * dx + y * dy;
         if (v === a || v === b || !(t > 0 && t < l * l) || Math.abs(x * dy - y * dx) >= MEET * l) continue;
         if (!cuts.has(e)) cuts.set(e, []);
         cuts.get(e).push([t, v]); met = true;

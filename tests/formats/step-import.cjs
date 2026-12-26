@@ -261,6 +261,14 @@ for(const products of [true,false]){
   f.add(`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(${relation},${f.add(`PRODUCT_DEFINITION_SHAPE('','',${use})`)})`);
   const r=SI.tessellate(f.text());assert.equal(r.stats.solids,2);assert.deepEqual(r.bbox,[100,0,0,106,1,1]);
 }
+// Holes that touch at their corners like a chequerboard, more than a thousand: the region between them is still found.
+{
+  const n=50,rings=[[-1,-1,n+1,-1,n+1,n+1,-1,n+1]];
+  for(let i=0;i<n;i++)for(let j=i%2;j<n;j+=2)rings.push([i,j,i,j+1,i+1,j+1,i+1,j]);
+  const Q=rings.flat(),T=SI.core().triangulate(rings);let area=0;
+  for(let i=0;i<T.length;i+=3){const [a,b,c]=[0,1,2].map(k=>2*T[i+k]);area+=((Q[b]-Q[a])*(Q[c+1]-Q[a+1])-(Q[b+1]-Q[a+1])*(Q[c]-Q[a]))/2;}
+  near(area,(n+2)**2-n*n/2,1e-3,"chequerboard");
+}
 // A model of several products (a body and its marking, no assembly over them) keeps all of them on its component.
 {
   const f=new StepModel();f.product(f.shape([f.cube(.5)]),"mark");f.product(f.shape([f.cube(2)]),"body");
