@@ -225,10 +225,10 @@ globalThis.Waffle3D = (() => {
     return {...p, positions: P, normals: Q, indices: J};
   }
   // Nearest hit along a world ray. Components test a world box, then their
-  // triangles in the part frame; board and layers (opts.surfaces) test triangles.
+  // triangles in the part frame; board and layers (opts.surfaces) test triangles. Only hits before opts.within count.
   function pick(scene, o, d, opts = {}) {
     const visible = opts.visible || (() => true), clip = opts.clip;
-    let best = {t: Infinity, inst: null, point: null};
+    let best = {t: opts.within ?? Infinity, inst: null, point: null};
     const keep = t => { if (!clip) return true; const p = add(o, d, t); return dot(p, clip.n) <= clip.d + 1e-9; };
     const test = (inst, lo, ld, scale) => {
       const P = inst.batch.positions, I = inst.batch.indices;
@@ -443,9 +443,10 @@ void main(){
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true, hiddenInnerLayers: []};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
   function loadOptions() {
-    try { const o = JSON.parse(globalThis.localStorage?.getItem(STORE) || "null"); if (o && typeof o === "object") return {...DEFAULTS, ...o}; } catch { /* default */ }
+    // Hidden inner layers were once kept here, for every board; see hiddenInner.
+    try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }
   function saveOptions(o) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(o)); } catch { /* private window */ } }
@@ -873,6 +874,8 @@ void main(){
     if (document.querySelector('link[href$="packages/view3d/view3d.css"]')) return;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "packages/view3d/view3d.css"; document.head.append(l);
   }
+  // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
+  const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
   function button(text, title, fn, cls = "v3d-btn") {
     const b = el("button", cls, text); b.type = "button"; if (title) { b.title = title; b.setAttribute("aria-label", title); }
@@ -1154,9 +1157,9 @@ void main(){
     }
     function setOpt(k, val) { opt[k] = val; saveOptions(opt); colorsDirty = true; if (k === "copper" || k === "silk" || k === "innerLayers" || k === "barrels") ensureLayers(); if (k === "components") rebuild(); invalidate(); }
     function toggleInnerLayer(key) {
-      const hidden = new Set(opt.hiddenInnerLayers || []);
-      if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
-      setOpt("hiddenInnerLayers", [...hidden]);
+      const d = docOf(), hidden = hiddenInner(d);
+      hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
+      for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.();
     }
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
@@ -1187,10 +1190,10 @@ void main(){
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
-        const hiddenSet = new Set(opt.hiddenInnerLayers || []);
+        const hidden = hiddenInner(docOf());
         const chips = K.chips(innerElev.innerKeys.map(key => {
           const info = innerElev.copper.get(key), lbl = info?.name && info.name !== key ? key + " · " + info.name : key;
-          const chip = K.chip(lbl, {pressed: !hiddenSet.has(key), onToggle: () => { toggleInnerLayer(key); renderPop(); }});
+          const chip = K.chip(lbl, {pressed: !hidden.includes(key), onToggle: () => { toggleInnerLayer(key); renderPop(); }});
           chip.dataset.v3dControl = "inner-" + key;
           return chip;
         }), "Inner copper layers");
@@ -1475,7 +1478,7 @@ void main(){
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
       if (x.kind === "copper" || x.kind === "opening") return opt.copper;
-      if (x.kind === "inner-copper") return opt.copper && opt.innerLayers && !(opt.hiddenInnerLayers || []).includes(x.layerKey);
+      if (x.kind === "inner-copper") return opt.copper && opt.innerLayers && !hiddenInner(built.doc).includes(x.layerKey);
       if (x.kind === "barrel" || x.kind === "backdrill-bore") return opt.barrels;
       if (x.kind === "silk") return opt.silk;
       if (x.kind === "preview" || x.kind === "enclosure") return true;
@@ -1663,9 +1666,9 @@ void main(){
       if (!ML || !d || !scene) return null;
       const includeInner = !!(opt.copper && opt.innerLayers && (opt.xray || opt.boardOpacity < 0.99 || clip || !opt.board));
       const rev = built.revision;
-      const sig = [includeInner, (opt.hiddenInnerLayers || []).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
+      const sig = [includeInner, hiddenInner(d).join(","), fold.t, opt.sides, opt.components, opt.board, opt.copper].join("|");
       if (snapCache && snapCache.scene === scene && snapCache.doc === d && snapCache.revision === rev && snapCache.sig === sig) return snapCache.targets;
-      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: opt.hiddenInnerLayers, visibleInst, foldT: fold.t});
+      const targets = ML.extractSnapTargets(projectOf(), d, {scene, geometryView: built.mesh?.geometryView, elevations: cachedElevations(), includeBoard: opt.board, includeInner, hiddenInnerLayers: hiddenInner(d), visibleInst, foldT: fold.t});
       snapCache = {scene, doc: d, revision: rev, sig, targets};
       return targets;
     }
@@ -1681,11 +1684,17 @@ void main(){
         fallbackLabel: h.inst?.ref || (h.inst?.kind === "board" ? "Board surface" : "Surface"),
         enabled: opts.freePick ? false : opt.measureSnap !== false,
         maxDepth: h.point && opaque ? h.t : Infinity,
-        allowOccluded: !!opt.xray
+        allowOccluded: !!opt.xray,
+        hidden: opaque ? p => behindBoard(h.ray.o, p, c) : null
       });
     }
     function updateHover() {
       hoverPending = false;
+    // Whether the board stands between the eye and a point: the far side of a thin one is hardly deeper than the near side.
+    function behindBoard(eye, p, c) {
+      const to = sub(p, eye), d = len(to), solid = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x);
+      return !!pick(scene, eye, to.map(v => v / d), {visible: solid, surfaces: true, within: d - 0.05, clip: c && {n: c.slice(0, 3), d: c[3]}}).inst;
+    }
       if (!scene) return;
       if (measure) {
         measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
