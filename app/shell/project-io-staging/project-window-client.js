@@ -515,7 +515,7 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   // A command about the whole project, started in a detached window: this window comes to the front and runs it, with the
   // document and the selection it was started on.
-  async function runHere(session, {action, row, document, selection}) {
+  async function runHere(session, {action, param, document, selection}) {
     const K = G.WaffleKeymap, editor = host();
     if (!K.handsOver(action, host().docById(document)?.kind)) throw Error("This command runs in its own window.");
     await applyNative(record.current, identity.window);
@@ -538,7 +538,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
       // front: its command, a switch, would close it.)
       if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history"))
-        row ? (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action) : editor.act(action);
+        param?.row ? (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action) : editor.act(action);
       return true;
     });
   }
