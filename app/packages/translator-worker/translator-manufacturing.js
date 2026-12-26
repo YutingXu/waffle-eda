@@ -7,6 +7,8 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   const pathOf = f => f.path || f.name;
   const ref = (file, object) => object == null ? {file} : {file, object:String(object)};
   const textOf = file => new TextDecoder().decode(file.bytes);
+  // A mechanical tool's file in its own encoding, as the MCP server reads it (mcp/mcad.py).
+  const exchangeText = file => G.WaffleImportFormats.decodeText(file.bytes);
   const notes = (sink, values) => { for (const text of values || []) sink.note(text); };
   function reference(files, mechanical) {
     const model = G.Waffle.project(files[0].name);
@@ -335,11 +337,11 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (mains.length !== 1 || libs.length > 1) throw Error("Choose one IDF board and an optional companion package library.");
       primary = mains[0];
       library = libs[0];
-      design = G.WaffleIDF.read(textOf(primary), library && textOf(library), trace);
+      design = G.WaffleIDF.read(exchangeText(primary), library && exchangeText(library), trace);
       if (library) sink.add("IDF library source", "kept", {file:pathOf(library)}, "The original selected library bytes are available in import data.");
     } else {
       primary = one(files, 64 * 1048576);
-      design = G.WaffleIDX.read(textOf(primary), {trace});
+      design = G.WaffleIDX.read(exchangeText(primary), {trace});
     }
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});
@@ -387,10 +389,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   }
   function dxfImport(files, opt, sink) {
     const f = one(files, 64 * 1048576), X = G.WaffleDXF, layers = opt.layers ? new Set(opt.layers) : null;
-    const drawing = X.read(f.bytes, {entityResult(object, kind, status, layer) {
+    const drawing = X.read(f.bytes, {entityResult(object, kind, status, layer, reason) {
       const selected = !layers || layers.has(layer);
       sink.add("DXF " + kind, selected ? status : "dropped", ref(pathOf(f), object),
-        !selected ? "The layer was excluded from this import." : status === "dropped" ? "This drawing entity has no supported geometry." :
+        !selected ? "The layer was excluded from this import." : status === "dropped" ? reason || "This drawing entity has no supported geometry." :
         status === "approximated" ? "The curve or 3D polyline was sampled or projected into the drawing plane." : undefined);
     }});
     notes(sink, drawing.warnings);
@@ -425,9 +427,9 @@ globalThis.WaffleTranslatorManufacturing = (() => {
   }
   function dxfExport(model, opt, sink) {
     const {project, doc} = designFor(model, opt), defs = new Map(project.library.map(d => [d.id, d]));
-    const r = G.WaffleDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status) {
+    const r = G.WaffleDXF.exportBoard(doc, defs, {...opt, sourceEntity(kind, id, status, reason) {
       sink.add(kind, status, ref(doc.name, id), status === "approximated" ?
-        "The drawing carries the centreline or boundary without fill or stroke width." : undefined);
+        "The drawing carries the centreline or boundary without fill or stroke width." : reason);
     }});
     const name = (opt.nameStyle === "command" ? (doc.name || "board").replace(/[^\w.-]+/g, "_") : String(doc.name || "Board").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim()) + ".dxf";
     return {files:[{name, text:r.text}], details:{document_id:doc.id, name, entities:r.entities}};
