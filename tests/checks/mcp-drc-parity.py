@@ -152,6 +152,10 @@ class BatchDRC(unittest.TestCase):
                 filtered = drc(rules=["clearance"])
                 self.assertEqual([row["what"] for row in filtered["items"]], kinds)
                 self.assertEqual(filtered["items"], [row for row in full["items"] if row["type"] == "pourClearance"])
+                board = next(d["id"] for d in model["documents"] if d["kind"] == "pcb")
+                issues = self.tool(client, manifest, "check_board_rules", {"document_id": board})["items"]
+                self.assertEqual([(row["title"], row["required"]) for row in issues if row["rule"] == "clearance"],
+                                 [(row["title"], row["required"]) for row in filtered["items"]])
                 clearance_rule = [{"id": "clearance-1", "name": "Clearance", "type": "clearance", "count": 2}]
                 self.assertEqual(filtered["rules"], clearance_rule)
                 for rule in ("CLEARANCE", "clearance-1"):
@@ -241,6 +245,39 @@ class BatchDRC(unittest.TestCase):
                 self.assertEqual(client.check_tool("run_drc", {"rules": ["width"], "limit": 1})["total"], 2005)
                 checked = client.check_tool("check", {"domains": ["layout"], "checks": ["layout.width"], "hints": False, "merge": False, "limit": 1})
                 self.assertEqual((checked["total"], checked["by_check"]), (2005, {"layout.width": 2005}))
+
+    def test_every_tool_finds_what_poured_copper_breaks_as_manual_drc(self):
+        """The boards of drc-hosts.cjs and what Manual DRC finds in the poured copper of each."""
+        hosts = json.loads(subprocess.run(["node", str(HERE / "checks/drc-hosts.cjs"), "--project"], check=True, text=True, capture_output=True, timeout=120).stdout)
+
+        def row(kind, item):
+            return " | ".join([kind, item["title"], *("" if item.get(k) is None else f"{item[k]:.4f}".rstrip("0").rstrip(".") for k in ("actual", "required"))])
+
+        def poured(items, kind=lambda i: i["type"]):
+            return sorted(row(kind(i), i) for i in items if "Poured copper" in i["title"] or i.get("type") == "short")
+
+        clearance = {name: [r.split(" | ", 1)[1] for r in rows if r.startswith(("pourClearance", "clearance"))] for name, rows in hosts["manual"].items()}
+        with tempfile.TemporaryDirectory() as out:
+            before, after = (write_design(Path(out) / side / "Board.waffle", hosts[side]) for side in ("before", "after"))
+            with Stdio(server(after, "--allow-write")) as client:
+                for doc in hosts["after"]["documents"]:
+                    if doc["kind"] != "pcb":
+                        continue
+                    name, args = doc["name"], {"document_id": doc["id"]}
+                    with self.subTest(board=name):
+                        self.assertEqual(poured(self.tool(client, after, "run_drc", {**args, "limit": 200})["items"]), hosts["manual"][name])
+                        issues = self.tool(client, after, "check_board_rules", args)["items"]
+                        self.assertEqual([r.split(" | ", 1)[1] for r in poured(issues, lambda i: "")], sorted(clearance[name]))
+                script = client.check_tool("run_script", {"args": {"boards": [d["id"] for d in hosts["after"]["documents"] if d["kind"] == "pcb"]}, "code": """
+                  const out = [];
+                  for (const doc of args.boards) out.push((await api.drc({doc})).violations.filter(v => v.poured).length);
+                  return out;"""})
+                self.assertIsNone(script["error"])
+                self.assertEqual(script["result"], [len(rows) for rows in hosts["manual"].values()])
+            lines = sorted(f"New DRC violation on {name}: {t} ({a} mm, required {r} mm)" for name, rows in clearance.items() for t, a, r in (x.split(" | ") for x in rows))
+            tool = subprocess.run([str(HERE.parent / "bin/waffle-diff"), str(before), str(after), "--options", '{"drc": true}', "--format", "json"],
+                                  text=True, capture_output=True, timeout=120)
+            self.assertEqual(sorted(c["text"] for c in json.loads(tool.stdout)["changes"] if c["kind"] == "drc.new"), lines, tool.stderr)
 
     def test_empty_and_incomplete(self):
         with tempfile.TemporaryDirectory() as out:

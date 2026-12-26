@@ -148,7 +148,7 @@ globalThis.WaffleMoreRules = (() => {
         if (typeof ownTent === "boolean" ? ownTent : (!Number.isFinite(p.item.maskExpansion) && ruleTent === true)) continue;
         const exp = Number.isFinite(p.item.maskExpansion) ? p.item.maskExpansion : (mask?.expansion ?? defExp);
         const placed = L?.place ? L.place(p.item, p.parent) : {at: p.at, angle: (p.item.angle || 0) + (p.parent?.angle || 0), mirror: false};
-        const shape = p.maskOnly ? (exp > 0 ? {core: [placed.at], radius: exp} : null) : K.padCore(p.item, placed.at, placed.angle, exp, placed.mirror);
+        const shape = p.maskOnly ? (p.radius + exp > 0 ? {core: [placed.at], radius: p.radius + exp} : null) : K.padCore(p.item, placed.at, placed.angle, exp, placed.mirror);
         const ap = shape && makeOpeningFeature(K, {...p, layer, span: [side, side]}, shape);
         if (ap) openings.push({...ap, side, isVia: false});
       }

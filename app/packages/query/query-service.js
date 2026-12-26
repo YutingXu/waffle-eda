@@ -477,6 +477,8 @@ globalThis.WaffleQueryService = (() => {
       rememberPair(a,b);
     }
     function rememberPair(a,b) {
+      // A check may ask which rule would hold against an object the board does not have: that is no candidate pair.
+      if (a.imagined || b.imagined) return;
       const one = ref(a), two = ref(b);
       if (!one || !two) { unqualifiedPair = true; return; }
       const ordered = [one,two].sort((x,y) => I.order(idOf(x),idOf(y)));
@@ -523,7 +525,7 @@ globalThis.WaffleQueryService = (() => {
           stored.type === "routingTopology" && Rules.topologyChecked.includes(stored.topology);
         const scopeIssues = [...DRC.measurementIssues.values()];
         if (checkable) {
-          const checked = Rules.drc(doc,defs,Rules.stored(doc,project),{compiled:traced,project,types:[stored.type],limit,scopes:false,geo,
+          const checked = Rules.checkBoard(doc,defs,Rules.stored(doc,project),{compiled:traced,project,types:[stored.type],limit,scopes:false,geo,
             onRulePair(rule,a,b) { if (rule.id === ruleId) winningPair(a,b); }});
           violations = checked.violations.filter(issue => issue.ruleId === ruleId && !issue.scopeDiagnostic).map(issue => ({
             id:issue.id,otherId:issue.otherId,type:issue.type,actual:issue.actual,required:issue.required}));
