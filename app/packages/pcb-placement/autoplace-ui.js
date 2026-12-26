@@ -65,9 +65,7 @@ globalThis.WaffleAutoplaceUI = (() => {
       K.section("Alternatives", {}, alts), K.section("Moves", {}, moves)]);
     let result = null, chosen = 0, checks = [], d = null;
     const apply = {label: "Apply selected", role: "primary", default: false, run: () => {
-      const alt = result?.alternatives[chosen];
-      if (!alt) return false;
-      const ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
+      const alt = result.alternatives[chosen], ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
       if (!ids.length) { d.update({status: "Choose at least one footprint."}); return false; }
       const {project, doc, defs} = cmd, picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
       if (gone.length) { d.update({status: "The board changed since this proposal was computed. Compute again."}); return false; }
@@ -75,10 +73,10 @@ globalThis.WaffleAutoplaceUI = (() => {
       h.info?.("Auto place · " + picked.length + " footprint" + (picked.length === 1 ? "" : "s") + " moved");
     }};
     function show() {
-      const alt = result?.alternatives[chosen];
+      const alt = result.alternatives[chosen];
       for (const [n, row] of [...alts.children].entries()) row.setAttribute("aria-checked", String(n === chosen));
       well.replaceChildren(); moves.replaceChildren(); checks = [];
-      if (apply.button) apply.button.disabled = !alt?.moves.length;
+      apply.button.disabled = !alt?.moves.length;
       if (!alt) return;
       const {doc, defs} = cmd;
       well.append(diffSvg(doc, defs, alt.moves));
@@ -94,7 +92,7 @@ globalThis.WaffleAutoplaceUI = (() => {
     }
     // Placing runs after the status has painted "Placing…".
     const compute = async () => {
-      d.update({status: "Placing…"});
+      d.update({status: "Placing…"}); apply.button.disabled = true; // (until there is a proposal to apply)
       await new Promise(resolve => setTimeout(resolve, 20));
       try {
         const o = {scope: scope.value === "auto" ? undefined : scope.value, strategy: strategy.value, seed: Math.max(1, Math.round(+seed.value || 1)), constraints: {rotate: rotate.checked}};

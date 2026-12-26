@@ -1625,13 +1625,10 @@ globalThis.WaffleBOMOptimiser = (() => {
         .map(d => provider(d.id, {settings: {...providers[d.id], catalogue: catalogue.value}, fetch: host.fetch}));
     }
     async function importCatalogue() {
-      let file = null;
-      if (typeof ctx.pickFile === "function") file = await ctx.pickFile([".csv"]).catch(() => null);
-      else {
-        file = await new Promise(res => { const i = el("input"); i.type = "file"; i.accept = ".csv,text/csv"; i.onchange = () => res(i.files[0] || null); i.click(); });
-      }
-      if (!file) return;
       try {
+        const file = typeof ctx.pickFile === "function" ? await ctx.pickFile([".csv"])
+          : await new Promise(res => { const i = el("input"); i.type = "file"; i.accept = ".csv,text/csv"; i.onchange = () => res(i.files[0] || null); i.click(); });
+        if (!file) return;
         const text = await file.text();
         const lines = optimisedLines(analysis, [...analysis.proposals.filter(p => p.applicable).map(p => p.id)]).concat(optimisedLines(analysis, []));
         const want = {mpn: new Set(), lcsc: new Set(), values: new Set()};

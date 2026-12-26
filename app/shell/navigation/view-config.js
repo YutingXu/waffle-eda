@@ -245,7 +245,7 @@ globalThis.WaffleViewConfig=(()=>{
       if(!focusMoved())panel.querySelector(".ui-tab[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
-    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},
+    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();}},
     toggle(next){return api.isOpen()?api.close():api.open(next);},
     isOpen:()=>!!panel && panel.isConnected && !panel.hidden, // a card whose pane went away is closed
     // Re-read visibility, layers and colors, e.g. after the active document,

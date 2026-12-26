@@ -274,8 +274,8 @@ globalThis.WaffleRouteHabits = (() => {
   }
   const exportText = p => JSON.stringify(p, null, 2);
   function importText(text) {
-    const raw = JSON.parse(text);
-    if (!raw || typeof raw !== "object" || raw.format !== FORMAT) throw Error("This is not a Waffle routing habits file.");
+    const raw = globalThis.Waffle.readJSON(text, "routing habits file");
+    if (raw.format !== FORMAT) throw Error("This is not a Waffle routing habits file.");
     return clean(raw);
   }
 

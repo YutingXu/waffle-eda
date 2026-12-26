@@ -2525,9 +2525,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     exchange = {".waffle-block", ".waffle-rules", ".waffle-eco", ".waffle-ai", ".atrgroup", ".rul"}
     exchange_inputs = exchange | SOURCE_EXTENSIONS | PROJECT_EXTENSIONS | LIBRARY_TYPES
-    # Exchange files plus manufacturing outputs (reports, drawings, archives, Gerber, drill).
-    exchange_outputs = exchange | {".step", ".stp", ".glb", ".csv", ".kicad_pcb", ".kicad_sch", ".txt", ".drl", ".svg", ".html", ".zip", ".xlsx", ".pdf",
-                                   ".gtl", ".gbl", ".gto", ".gbo", ".gts", ".gbs", ".gtp", ".gbp", ".gm1", ".gko"} | {".g%d" % n for n in range(1, 31)}
+    # Exchange files, extension packages and manufacturing outputs (reports, drawings, archives, Gerber, drill).
+    exchange_outputs = exchange | {".step", ".stp", ".glb", ".csv", ".kicad_pcb", ".kicad_sch", ".txt", ".drl", ".svg", ".png", ".html", ".zip", ".tgz", ".xlsx", ".pdf",
+                                   ".waffle-extension", ".gtl", ".gbl", ".gto", ".gbo", ".gts", ".gbs", ".gtp", ".gbp", ".gm1", ".gko"} | {".g%d" % n for n in range(1, 31)}
     def open_files(picking=False, requested=None, detached=False):
         nonlocal selected_source
         if picking:

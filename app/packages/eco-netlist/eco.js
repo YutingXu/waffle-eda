@@ -1178,9 +1178,9 @@ globalThis.WaffleECO = (() => {
         return plural(members.length,"footprint")+" added to room "+plain.name;
       }
       // Rooms belong to app/rooms.js (multichannel). Contract: WaffleRooms.ecoRoom(board,{name,sheet,channelGroup,channel,bounds,components,project}).
-      const R=globalThis.WaffleRooms,fn=R&&(R.ecoRoom||R.fromECO||R.addRoom);
-      expect(typeof fn==="function","Rooms are not available in this build.");
-      fn.call(R,env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
+      const R=globalThis.WaffleRooms;
+      if(!R)throw Error("Rooms are not available in this build.");
+      R.ecoRoom(env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
       return plural(members.length,"component");
     }
   };

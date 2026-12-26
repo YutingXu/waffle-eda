@@ -208,7 +208,7 @@ globalThis.WaffleBlocks = (() => {
         const file=await ctx.pickFile([".waffle-block"]);if(!file)return;
         const text=await file.text();
         if(!dlg.open || ctx.isCurrent?.()===false)return;
-        const block=addBlock(ctx,JSON.parse(text));if(!block)return;
+        const block=addBlock(ctx,A.readJSON(text,"block file"));if(!block)return;
         dlg.close();placeDialog(ctx,block);
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });

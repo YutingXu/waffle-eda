@@ -1084,7 +1084,7 @@ globalThis.WaffleViaStack = (() => {
   function exportLibrary(doc) {return JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(library(doc))}, null, 2);}
   // The templates of a via template file. It can have any name of a layer.
   function readLibrary(text) {
-    const raw = typeof text === "string" ? JSON.parse(text) : text;
+    const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "via template file") : text;
     if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
     return cleanLibrary(WaffleLayers.readSettings({viaTemplates:raw}).viaTemplates);
   }

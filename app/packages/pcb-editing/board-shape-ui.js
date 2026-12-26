@@ -268,7 +268,7 @@ globalThis.WaffleBoardShapeUI = (() => {
     ensureCss();
     // Undo replaces the editor's project, so look the document up on each use.
     const NH = () => globalThis.WaffleNavHost;
-    const found = () => (ctx.currentProject?.() || NH()?.currentProject?.())?.documents?.find(x => x.id === first.id);
+    const found = () => (ctx.currentProject?.() || NH()?.project?.())?.documents?.find(x => x.id === first.id);
     const live = () => found() || first;
     const u = unitsOf(ctx), DXF = globalThis.WaffleDXF;
     let selectTab = null, importApi = null, cleanupFn = null, closed = false, offs = [];

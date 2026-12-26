@@ -461,7 +461,7 @@ globalThis.WaffleEditorFiles = (() => {
           opened = await openFolder(first.memberPath ? {...first.folderProject,memberPath:first.memberPath} : first.folderProject);
         } else {
           try {
-            opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
+            opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{openFolder,signal:options.signal});
           } catch (zipError) {
             if (zipError?.name === "AbortError" || ["cancelled","stale_target"].includes(zipError?.code)) throw zipError;
             const bytes = new Uint8Array(await first.arrayBuffer());

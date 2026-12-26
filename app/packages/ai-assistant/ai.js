@@ -228,7 +228,7 @@ globalThis.WaffleAI=(()=>{
     const fail=e=>{d.update({status:K.statusLine(e.message,{tone:"danger"})});};
     // Review proposal… turns the dialog into the review of the chosen proposal, in the same frame.
     const review=async()=>{try{
-      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return false;const proposal=JSON.parse(await f.text());
+      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return false;const proposal=globalThis.Waffle.readJSON(await f.text(),"AI proposal file");
       if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Open the proposal again.");
       await prepareFolderProposal(ctx,proposal);
       if(!d.open)return false;

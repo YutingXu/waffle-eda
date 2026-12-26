@@ -332,7 +332,7 @@ globalThis.WaffleGroupLibrary = (() => {
     insist(text.length <= remaining, "The library files exceed the import size limit.");
     const bytes = file.size ?? new TextEncoder().encode(text).length;
     insist(bytes <= remaining, "The library files exceed the import size limit.");
-    return {value: JSON.parse(text), bytes};
+    return {value: globalThis.Waffle.readJSON(text, "group library file"), bytes};
   }
   async function readArchiveFile(file) { return readArchive((await readJSON(file)).value); }
   async function readGit(files) {

@@ -235,7 +235,7 @@ globalThis.WaffleECOView = (() => {
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const text=await f.text();
         if(!isOpen()||token!==planToken||ctx.isCurrent?.()===false)return;
-        const r=reopen(proj(),JSON.parse(text));
+        const r=reopen(proj(),globalThis.Waffle.readJSON(text,"ECO file"));
         direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);populateDocs();
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;

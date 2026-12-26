@@ -93,11 +93,7 @@ globalThis.WaffleRuleSets = (() => {
     let depth = 0, max = 0;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); if (c === 123 || c === 91) { depth++; if (depth > max) max = depth; } else if (c === 125 || c === 93) depth--; }
     if (max > 32) fail("The rule set file is nested too deeply.");
-    let data;
-    try {
-      data = JSON.parse(text, (k, v) => { if (k === "__proto__" || k === "constructor" || k === "prototype") throw Error("forbidden key " + k); return v; });
-    } catch (e) { fail("This is not a valid rule set file: " + e.message.replace(/^JSON\.parse: /, "") + "."); }
-    return data;
+    return globalThis.Waffle.readJSON(text, "rule set file", (k, v) => { if (k === "__proto__" || k === "constructor" || k === "prototype") throw Error("forbidden key " + k); return v; });
   }
   // Sets with the model's layer keys, whatever names the file has.
   const inKeys = sets => WaffleLayers.readRules({ruleSets: {sets}}).ruleSets.sets;

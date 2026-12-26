@@ -83,7 +83,7 @@ globalThis.WaffleSavedViews = (() => {
     return [...source];
   }
   function step(project, ids, index, refs = []) {
-    if (!ids.length) return {status:"empty", index:null, total:0, current:null, previous:null, next:null};
+    if (!ids.length) return {status:"empty", message:"Save a view before presenting.", index:null, total:0, current:null, previous:null, next:null};
     const n = Math.max(0, Math.min(ids.length - 1, index)), docs = documentMap(project, refs);
     const entry = i => {
       const id = ids[i];

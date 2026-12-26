@@ -51,10 +51,9 @@ globalThis.WaffleSchObjectInspector = (() => {
     try {const u = new URL(raw.trim()); return /^https?:$/.test(u.protocol) && u.hostname && !u.username && !u.password ? u.href : "";} catch {return "";}
   }
   function openURL(url) {
-    const href = webURL(url), H = globalThis.WaffleHost;
+    const href = webURL(url);
     if (!href) return false;
-    if (H?.openURL) Promise.resolve(H.openURL(href)).catch(() => {});
-    else if (!H) globalThis.open?.(href, "_blank", "noopener,noreferrer");
+    globalThis.WaffleShell.openURL(href);
     return true;
   }
   function linksOf(...bags) {

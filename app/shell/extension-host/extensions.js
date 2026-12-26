@@ -342,7 +342,7 @@ globalThis.WaffleExtensions = (() => {
     if (cached) return cached;
     if (builtinLoads.has(e.id)) return builtinLoads.get(e.id);
     const load = Promise.resolve().then(() => readBuiltinFiles(e.id)).then(files => {
-      const manifest = JSON.parse(files["manifest.json"]);
+      const manifest = globalThis.Waffle.readJSON(files["manifest.json"], "extension manifest");
       if (canonical(manifest) !== canonical(e.manifest)) throw Error("The package for " + e.manifest.name + " does not match its manifest.");
       validateManifest(manifest, files, {builtin: true});
       builtinFiles.set(e.id, files);
@@ -2367,7 +2367,7 @@ globalThis.WaffleExtensions = (() => {
     for (const f of arr) {
       const name = norm(f.webkitRelativePath || f.name);
       if (/\.zip$/i.test(name)) Object.assign(files, await readZip(new Uint8Array(await f.arrayBuffer())));
-      else if (/\.waffle-extension$/i.test(name)) { const b = JSON.parse(await f.text()); Object.assign(files, b.files || {}, {"waffle-extension.json": JSON.stringify(b.manifest)}); }
+      else if (/\.waffle-extension$/i.test(name)) { const b = globalThis.Waffle.readJSON(await f.text(), "extension package"); Object.assign(files, b.files || {}, {"waffle-extension.json": JSON.stringify(b.manifest)}); }
       else if (/\.(js|json|md|txt)$/i.test(name)) files[name] = await f.text();
       else if (/\.wasm$/i.test(name)) files[name] = asData(new Uint8Array(await f.arrayBuffer()));
       else if (isJSONC(name) && !(f.size > MAX_THEME_BYTES)) candidates.set(name, f);
@@ -2389,7 +2389,7 @@ globalThis.WaffleExtensions = (() => {
   }
   const install = (files, options) => serial(files, () => installNow(files, options));
   async function installNow(files, {origin = "user", enable} = {}) {
-    const raw=JSON.parse(files["waffle-extension.json"]);
+    const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);
     const manifest=validateManifest(raw,files);
     const prior = exts.get(manifest.id);
@@ -2477,7 +2477,7 @@ globalThis.WaffleExtensions = (() => {
   async function installDevNow(files) {
     if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension Development.");
     if (typeof files?.["waffle-extension.json"] !== "string") throw Error("The folder has no waffle-extension.json.");
-    const raw=JSON.parse(files["waffle-extension.json"]);
+    const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);
     const manifest=validateManifest(raw,files);
     const prior = exts.get(manifest.id);

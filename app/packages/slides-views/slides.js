@@ -129,7 +129,7 @@ globalThis.WaffleSlides = (() => {
   }
 
   function presenter(project, deck, now = clock(), refs) {
-    if (!deck) return {status:list(project).length ? "inactive" : "empty", index:null, total:0, current:null,
+    if (!deck) return {status:list(project).length ? "inactive" : "empty", message:"No slide presentation is running.", index:null, total:0, current:null,
       next:null, notes:"", elapsedMs:0, canGoPrevious:false, canGoNext:false};
     const entry = index => {
       const id = deck.ids[index];

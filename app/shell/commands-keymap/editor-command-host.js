@@ -131,6 +131,15 @@
       if (on) (G.WaffleDockPending ||= []).push(spec);
     }
   }
+  // The user's press approves what a command needs no arguments to do: write its file, or act in the editor.
+  // Reads and edits give their result to a caller, so here they would plan and show nothing. The drop receiver runs
+  // the drop commands itself, on what was dropped.
+  const actsAlone = (feature, spec) => feature !== "drop" && !B.argumentSchema(spec).required?.length &&
+    (spec.kind === "output" || spec.kind === "state" && spec.editorMode === "write");
+  // A command whose result needs a surface runs there: the steps of a stopped recording open in the macro editor.
+  const surfaceRuns = {
+    "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(() => L.need("WaffleMacrosUI")).then(ui => ui.stopRecording())
+  };
   function sync(feature) {
     intelSurfaces(feature);
     if (feature === "slides" || feature === "savedViews") syncViewsPanel();
@@ -144,18 +153,15 @@
     const descriptor = metadata(feature), handles = [];
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
-      const id = key(feature) + "." + spec.id;
+      const id = key(feature) + "." + spec.id, acts = actsAlone(feature, spec);
       handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
-        palette:!B.argumentSchema(spec).required?.length, run() {
+        palette:acts, run() {
         if (!enabled(feature)) return;
-        const host = G.WaffleNavHost;
-        if (B.argumentSchema(spec).required?.length) {host?.info("This command requires arguments."); return;}
-        const options = spec.kind === "state" && spec.editorMode === "write" ? {mode:"write", grant:writeGrant}
-          : {mode:spec.kind === "read" ? "read" : "plan"};
-        B.run(id, {}, options).then(
-          r => host?.info(B.failure(r.result)?.message ??
-            spec.title + (r.changes != null ? " · " + r.changes + " changes" : " · Ready")),
-          error => host?.info(error.message));
+        const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
+        if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
+          : spec.title + " runs from its panel, a macro or an MCP client, not from a key.");
+        (surfaceRuns[id]?.() ?? B.run(id, {}, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
+          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported)))).catch(error => host?.info(error.message));
       }}));
     }
     surfaces(descriptor, handles);
@@ -252,6 +258,7 @@
       if (file) {
         const payload = B.filePayload(file);
         receipt.saved = await host.exportFile(file.name, payload);
+        if (receipt.saved !== false) receipt.exported = file.name;
       }
       if (feature === "ai" && spec.id === "ask" && receipt.result.proposal) {
         const binding = G.WaffleAIProvidersDesktop.requestBinding(current);

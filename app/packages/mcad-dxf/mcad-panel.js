@@ -229,7 +229,6 @@ globalThis.WaffleMCADPanel = (() => {
       // Rejecting writes the exchange record alone; accepting also changes what its result names.
       let r = null;
       Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
-      if (ok && x.kind === "place") { const part = d.items.find(i => i.id === x.key); if (part) motion()?.settle?.(d, [part]); }
       if (recheck) runClearance();
     } catch (e) { say(e.message); }
     hover = null; host.invalidate?.(); schedule();

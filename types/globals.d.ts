@@ -331,6 +331,8 @@ interface WaffleModelAPI {
     watch(): (left: readonly string[], opened?: number) => string;
     group<T extends object>(items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
   };
+  /** Parsed JSON; throws "This is not a valid <what>." when the text is damaged. */
+  readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
@@ -510,6 +512,8 @@ interface WaffleModelAPI {
   validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
+  /** The via.backdrill value for these entries, or null when there are none. */
+  packBackdrill(entries: ReturnType<WaffleModelAPI["backdrillsOf"]>): object | null;
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
   settleMeanders(board: any): {gone: number, dropped: number} | null;
@@ -1230,6 +1234,8 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  /** Opens a link outside the app, and reports a refusal in the status line. */
+  openURL(href: string, win?: any): any;
   opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;

@@ -880,11 +880,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private let exchangeInputs = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
                                       "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
                                       "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif"])
-    // Exchange files plus manufacturing outputs: reports, drawings, archives, Gerber
+    // Exchange files, extension packages and manufacturing outputs: reports, drawings, archives, Gerber
     // layers (Altium extensions, G1-G30 for inner layers) and Excellon drill files.
     private let exchangeOutputs: Set<String> = {
         var types = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "kicad_pcb", "kicad_sch", "csv",
-                         "txt", "drl", "svg", "html", "zip", "xlsx", "pdf", "step", "stp", "glb",
+                         "txt", "drl", "svg", "png", "html", "zip", "tgz", "xlsx", "pdf", "step", "stp", "glb", "waffle-extension",
                          "gtl", "gbl", "gto", "gbo", "gts", "gbs", "gtp", "gbp", "gm1", "gko"])
         for layer in 1...30 { types.insert("g\(layer)") }
         return types

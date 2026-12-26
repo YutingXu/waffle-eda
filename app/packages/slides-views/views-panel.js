@@ -562,7 +562,7 @@ globalThis.WaffleViewsPanel = (() => {
         }});
       const r = await write("butter.slides.start", {index});
       // The Present button is off for an empty deck; the command can still be run from Quick Search.
-      if (r?.status === "empty") { deck.end("error"); toast("Add a slide before presenting.", "warn"); return; }
+      if (r?.status === "empty") { deck.end("error"); toast(r.message, "warn"); return; }
       startedAt = Date.now() - (r.elapsedMs || 0);
       render(r);
     } catch (error) { deck?.end("error"); showNotice(slides, {tone: "danger", text: error.message}); }
