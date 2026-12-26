@@ -147,12 +147,13 @@ globalThis.WaffleERCLive = (() => {
         const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
         let result, change;
         if (worker) {
-          const controller = new AbortController();
-          try { ({change, ...result} = yield G.WaffleLiveSchematic.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
+          const controller = new AbortController(), service = G.WaffleLiveSchematic;
+          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
             return retry();
           } finally { controller.abort(); }
+          result.requestHierarchy = signal => service.request(h, {signal}).then(r => r.hierarchy);
         } else {
           const v0 = p.documents[0] && store?.documentVersions?.(p.documents[0], p);
           const it = G.WaffleERC.steps(p, {cache: live.cache, redate: false, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
