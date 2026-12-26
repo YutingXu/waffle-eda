@@ -434,7 +434,7 @@ globalThis.WaffleThermalView = (() => {
     if (!out) return;
     const s = out.value.summary;
     state.check = {docId: doc.id, revision: out.revision, res: out.value};
-    say(ofBoard(doc) + notSolved(s) + "Checked " + s.checked + " conductors in " + s.ms + " ms" + (s.failing ? " · " + s.failing + " over the allowed rise" : ""), s.failing || notSolved(s) ? "warn" : "ok");
+    say(ofBoard(doc) + notSolved(s) + "Checked " + WaffleI18n.plural(s.checked, "conductor") + " in " + s.ms + " ms" + (s.failing ? " · " + s.failing + " over the allowed rise" : ""), s.failing || notSolved(s) ? "warn" : "ok");
     currentMessages(false);
     paint(); H.invalidate();
   }
@@ -444,7 +444,7 @@ globalThis.WaffleThermalView = (() => {
     const name = H.project().documents.find(x => x.id === R.docId)?.name || "";
     const list = R.res.violations.map(v => ({class: v.severity, source: "Current Capacity", text: v.title + ": " + v.detail, document: name, documentId: R.docId, objectId: v.id || null, point: v.at || null}));
     list.unshift(...notSolvedMessage(R.res.summary, "Current Capacity", name, R.docId));
-    list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + R.res.summary.checked + " conductors checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
+    list.push({class: "Info", source: "Current Capacity", text: "Current capacity: " + WaffleI18n.plural(R.res.summary.checked, "conductor") + " checked, " + R.res.summary.failing + " over the allowed rise.", document: name, documentId: R.docId});
     if (show) M.show(H.messageContext?.(), {title: "Current Capacity", group: "Current Capacity", messages: list, focus: true}); else M.set("Current Capacity", list);
   }
   // Design › Rules › Current Capacity: the Rules editor, opened on that rule type.
