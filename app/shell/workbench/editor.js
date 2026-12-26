@@ -731,6 +731,9 @@
     const next=tree||n&&source[source.length-Math.min(Math.abs(n),source.length)],other=!!next&&next.projectEpoch!==activeEntry.projectEpoch;
     const leavesDraft=next&&!WaffleRevisionRecord.returnsToDraft(next.draft,project);
     if((other||leavesDraft)&&globalThis.WaffleLeaveProject.unsaved(navHost,{settled:true})){info(globalThis.WaffleI18n.text("Kept the current project.","start"));return;}
+    // The other pane already shows the document the step belongs to: it becomes the active one, as when its tab is chosen.
+    const beside=otherPane();
+    if(next&&!other&&next.current!==current&&beside?.docId===next.current)activatePane(beside);
     const branch=tree&&!other?{sameProject:true,reason:"branch"}:null;
     if(branch)navEmit("replace",branch);/* a private branch of this project */
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
@@ -751,7 +754,7 @@
     const needsFit=switching && !restoreDocumentView(false);
     change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
-    if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
+    if(needsFit)fit();if(switching)announceDocument();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
   }
   function routePath(a,b){
@@ -1233,6 +1236,8 @@
     if(saved){refScale=saved.refScale;view.restoreCamera(saved.view);}else if(fitMissing)fitLayout();
     return !!saved;
   }
+  // Another document is shown, with its view and its layers: whatever follows the shown document hears of it here.
+  function announceDocument(){globalThis.WaffleExtensions?.notify("activeDocumentChanged");navEmit("document");}
   function selectDocument(id,added=false){
     const session=folder();
     if(session&&id!==current&&!docById(id)&&session.getDocumentRef(id)&&session.activeId!==id){
@@ -1242,10 +1247,10 @@
     if(other&&other.docId===id&&current!==id){activatePane(other);return;}
     if(current===id||!project.documents.some(d=>d.id===id))return;
     rememberDocumentView();
-    resetTools();current=id;single(null);restoreDocumentView();globalThis.WaffleExtensions?.notify("activeDocumentChanged");
+    resetTools();current=id;single(null);restoreDocumentView();
     if(added)change(added===true?undefined:{touched:added});else {if(session)refreshDefs();refresh();}
     if(session){session.focus(current);FUI().rememberView(session,current,documentViews);}
-    info("Ready");navEmit("document");
+    info("Ready");announceDocument();
   }
   const partsList=$("parts"),partCount=$("part-count");
   let componentNav=null,componentsLoading=false,componentsVisible=false;
@@ -1312,7 +1317,7 @@
     pruneSelection,syncTools,syncLayerControl,draw,outlineDialog,pickPoint,
     onInspectStart:()=>{chromePanel=false;chromeReuse=true;},
     activeMeander,inspectMeander,
-    changeRouteLayer:v=>{if(routeSession)routerLayer(v);else layer=v;},
+    changeRouteLayer:v=>{if(routeSession)routerLayer(v);else showLayer(v);},
     setRouteWidth:v=>{routeWidth=v;routeWidthSet=true;routeSession?.setWidth?.(v);routePointer=null;draw();},
     setRouteNet:v=>{routeNet=v;},
     placeLinkedFromInspector:(item,def)=>{focusedPart=item;if(def.footprint)placeLinked(def);else {swapFootprint=item;showLibrary("pcb");}}
@@ -1474,7 +1479,7 @@
     if(other&&docById(other.docId)){folder()?.focus(other.docId);activatePane(other);validatePanes();if(docById(current))return;}
     const next=project.documents[0].id;
     folder()?.focus(next);resetTools();current=next;single(null);restoreDocumentView();
-    globalThis.WaffleExtensions?.notify("activeDocumentChanged");navEmit("document");
+    announceDocument();
   }
   // Runs one view, or one step of an edit, by itself: a failure is reported as an uncaught one is (the console and
   // Crash diagnostics), and what comes after it still runs.
@@ -1915,7 +1920,7 @@
     if(isCopperLayer(layer)&&!hidden.has(layer))return true;
     const next=firstCopper();
     if(!next){info("Show a copper layer first.");return false;}
-    layer=next;navEmit("layer",layer);
+    showLayer(next);
     return true;
   }
   // Copper-only tools can't stay armed on a non-signal layer: Route becomes Place Line there (Multi has
@@ -1928,6 +1933,8 @@
     if(via)info("Via placement ended: "+WaffleLayers.name(v)+" is not a copper layer.");
     return line?"pcb-line":"";
   }
+  // Makes a layer the active one and says so. (A document or a project shown brings its own layer, and says that.)
+  function showLayer(v){if(v!==layer){layer=v;navEmit("layer",layer);}}
   function setActiveLayer(v){
     if(routeSession){
       if(v===layer)return;
@@ -1936,7 +1943,7 @@
     }
     if(v===layer&&!hidden.has(v))return;
     if(chain.length)settleTool();
-    layer=v;navEmit("layer",layer);
+    showLayer(v);
     const then=leaveCopperTool(v);
     pruneSelection();inspect();syncTools();draw();
     if(then)dispatchAction(then);
@@ -2130,19 +2137,20 @@
     try{
       const {session,whole}=s.restart();
       routeSession=session;routeRead=authoredRevision;layer=session.state?.layer||layer;
+      if(layer!==was)navEmit("layer",layer);
       return whole?"":info("The project changed in another window, and part of the route no longer fits. It goes on from the part that does.");
     }catch(e){layer=was;return e.message?info(e.message):info("Route cancelled: the project changed in another window.");}
   }
   function routeBack(){
     if(!routeSession.back()){dropRoute();return;}
-    routePointer=null;const l=routeSession.state?.layer;if(l&&l!==layer){layer=l;syncTools();inspect();}draw();
+    routePointer=null;const l=routeSession.state?.layer;if(l&&l!==layer){showLayer(l);syncTools();inspect();}draw();
   }
   function tunedCopper(){return (lengthSession||drag.session).copper(doc());}
   function dropTuning(){lengthSession.cancel();lengthSession=null;lengthPointer=null;draw();return info("Length tuning cancelled.");}
   function routerLayer(v){
     const r=routeSession.switchLayer(v);
     if(!r?.ok){info(r?.message||"Can't change layer here.");syncTools();return;}
-    layer=v;routePointer=null;info(r.message||"Layer "+v);syncTools();inspect();draw();
+    showLayer(v);routePointer=null;info(r.message||"Layer "+v);syncTools();inspect();draw();
   }
   function sayWidth(w){if(w===null)info("The bus width is fixed once it has left its start.");else if(Number.isFinite(w))info("Track width "+len(w));}
   let routeLine="";
@@ -3741,7 +3749,7 @@
         let next=null;for(let i=1;i<all.length;i++){const c=all[(k+step*i+all.length*i)%all.length];if(!ok||ok.has(c)){next=c;break;}}
         if(!next){info("No other copper layer is allowed for routing.");return;}
         routerLayer(next);return;}
-      case "route-via":if(routeSession?.addVia){const r=routeSession.addVia();if(r?.ok&&r.layer){layer=r.layer;syncTools();}if(r?.message)info(r.message);routePointer=null;draw();}return;
+      case "route-via":if(routeSession?.addVia){const r=routeSession.addVia();if(r?.ok&&r.layer){showLayer(r.layer);syncTools();}if(r?.message)info(r.message);routePointer=null;draw();}return;
       case "route-autoshrink":if(routeSession?.toggleAutoShrink){routePrefs.autoShrink=routeSession.toggleAutoShrink();info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));routePointer=null;draw();}else{routePrefs.autoShrink=routePrefs.autoShrink===false;info("Diff pair auto-shrink "+(routePrefs.autoShrink?"on":"off"));}return;
       case "route-transition":{const list=globalThis.WaffleDiffPair?.transitions||["mitered","rounded","step"];
         routePrefs.transition=routeSession?.cycleTransition?routeSession.cycleTransition(1):list[(list.indexOf(routePrefs.transition||list[0])+1)%list.length];
@@ -4104,7 +4112,7 @@
     applyViewState(state){
       if(state.documentId!==current||navHost.editInProgress()||in3D(activePane))return false;
       if(pcb()&&state.layers){
-        hidden=new Set(state.layers.hidden);layer=state.layers.active;layerMode=state.layers.mode;
+        hidden=new Set(state.layers.hidden);layerMode=state.layers.mode;showLayer(state.layers.active);
       }
       homeFit=openFit=null;refScale=state.camera.referenceScale;view.restoreCamera(state.camera);
       assignSelection(state.selection,state.selection[0]??null);setHighlight(state.netHighlight||"");
@@ -4203,7 +4211,7 @@
       routeFromNet=pair?[pair.positive,pair.negative]:[net];
       setHighlight(net);armRouter();focusCanvas();info("Choose a pad or track of "+routeFromNet.join(" or ")+".");
     },
-    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(!mayStart()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;const sl=s?.state?.layer;if(sl&&sl!==layer){layer=sl;navEmit("layer",layer);}syncTools();inspect();draw();},
+    addRenderer(f){navRenderers.add(f);return ()=>navRenderers.delete(f);},setCursor,clearCursor,routeSessionNow:()=>routeSession,startRoute(s){if(!mayStart()){s.cancel();return false;}const p=pointer;resetTools();pointer=p;single(null);useTool("route");routeSession=s;routeRead=authoredRevision;if(s?.state?.layer)showLayer(s.state.layer);syncTools();inspect();draw();},
     registerAction(id,f){navActions.set(id,f);},
     // integ-ui: the Properties panel's row helpers, so module sections look like the editor's.
     ui:inspectorHost.ui,
