@@ -45,15 +45,18 @@ globalThis.WaffleMCADPanel = (() => {
   const nowISO = () => new Date().toISOString().slice(0, 19);
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + (n === 1 ? w : w + "s");
   const motion = () => G.WaffleMotion;
-  async function readFile(exts, cap, what) {
+  // The files chosen, [{name, bytes}]; null when none was. multiple: more than one can be.
+  async function readFile(exts, cap, what, multiple = false) {
     const pick = G.WaffleIO?.pickFile;
     if (!pick) throw Error("This needs a file chooser. From MCP, use import_mcad_changes.");
-    const f = await pick(exts);
-    if (!f) return null;
-    if (f.size > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
-    const bytes = f.arrayBuffer ? new Uint8Array(await f.arrayBuffer()) : new TextEncoder().encode(await f.text());
-    if (bytes.byteLength > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
-    return {name: String(f.name || what), bytes};
+    const files = [].concat(await pick(exts, {multiple}) || []), out = [];
+    for (const f of files) {
+      if (f.size > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
+      const bytes = f.arrayBuffer ? new Uint8Array(await f.arrayBuffer()) : new TextEncoder().encode(await f.text());
+      if (bytes.byteLength > cap) throw Error("The " + what + " is larger than " + Math.round(cap / 1048576) + " MB.");
+      out.push({name: String(f.name || what), bytes});
+    }
+    return out.length ? out : null;
   }
 
   // ---------------------------------------------------------------- exports
@@ -79,7 +82,7 @@ globalThis.WaffleMCADPanel = (() => {
   function accepted(d, results) {
     const items = [], fields = ["mcad"], placed = [];
     for (const r of results) {
-      for (const k of ["added", "changed", "removed"]) if (r?.[k]) items.push(r[k]);
+      for (const k of ["added", "changed", "removed"]) if (r?.[k]) items.push(...[].concat(r[k]));
       if (r?.outline) fields.push("outline", "boardShape");
       if (r?.placed) placed.push(r.placed);
     }
@@ -159,16 +162,16 @@ globalThis.WaffleMCADPanel = (() => {
     else say(file + ": " + (n ? plural(n, "proposal") + " to review in the MCAD panel" : "the board already matches") + ".");
     return r;
   }
-  async function importFile(selected, file, options, fromStore = false) {
-    if (!file || !selected.current()) return null;
-    if (options) say("Reading " + (options.mode ? "" : "the enclosure ") + file.name + "…");
+  async function importFile(selected, files, options, fromStore = false) {
+    if (!files || !selected.current()) return null;
+    if (options) say("Reading " + (options.mode ? "" : "the enclosure ") + files[0].name + "…");
     const client = await translator();
     if (!selected.current()) return null;
-    const result = await client.import([file], options);
-    return adoptTranslation(result, [file], {target:selected, fromStore});
+    const result = await client.import(files, options);
+    return adoptTranslation(result, files, {target:selected, fromStore});
   }
   async function importChanges() {
-    return importFile(target(), await readFile([".idx", ".xml", ".emn", ".idf", ".brd"], MAX_XML, "MCAD file"));
+    return importFile(target(), await readFile([".idx", ".xml", ".emn", ".idf", ".brd", ".emp"], MAX_XML, "MCAD file", true));
   }
   async function importStepOutline() {
     return importFile(target(), await readFile([".step", ".stp"], MAX_STEP, "STEP file"), {translator:"step", mode:"outline"});
@@ -208,7 +211,7 @@ globalThis.WaffleMCADPanel = (() => {
     return value;
   }
   async function importEnclosure(fromStore) {
-    const selected = target(), f = fromStore ? storedEnclosure(selected.board) : await readFile([".step", ".stp"], MAX_STEP, "enclosure STEP");
+    const selected = target(), stored = fromStore && storedEnclosure(selected.board), f = fromStore ? stored && [stored] : await readFile([".step", ".stp"], MAX_STEP, "enclosure STEP");
     return importFile(selected, f, {translator:"step"}, fromStore);
   }
 
@@ -314,9 +317,11 @@ globalThis.WaffleMCADPanel = (() => {
           else { ctx.beginPath(); ctx.arc(a.x, a.y, a.d / 2, 0, 2 * Math.PI); }
           ctx.stroke();
         } else if ((x.kind === "keepout-add" || x.kind === "keepout-change") && a) {
-          ctx.strokeStyle = x.kind === "keepout-add" ? ok : acc; ctx.fillStyle = ctx.strokeStyle; poly(a.points); ctx.globalAlpha = .12; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
+          ctx.strokeStyle = x.kind === "keepout-add" ? ok : acc; ctx.fillStyle = ctx.strokeStyle;
+          for (const area of MC().areasOf(a)) { poly(area.points); ctx.globalAlpha = .12; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke(); }
         } else if (b && (x.kind === "hole-remove" || x.kind === "keepout-remove")) {
           ctx.strokeStyle = bad;
+          if (b.points) for (const area of MC().areasOf(b).slice(1)) { poly(area.points); ctx.stroke(); }
           if (b.points) poly(b.points);
           else if (b.slot) poly(G.WaffleBoardShape.flattenContour(MC().slotContour(b.slot[0], b.slot[1], b.d), .01));
           else { ctx.beginPath(); ctx.arc(b.x, b.y, b.d / 2, 0, 2 * Math.PI); }
@@ -331,10 +336,20 @@ globalThis.WaffleMCADPanel = (() => {
   function locate(x) {
     const a = x.after || x.before;
     if (!a) return;
-    const pts = a.outline || a.points || (a.slot ? a.slot : [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]]);
+    const pts = a.outline || a.points && MC().areasOf(a).flatMap(area => area.points) || (a.slot ? a.slot : [[a.x - (a.d || 2), a.y - (a.d || 2)], [a.x + (a.d || 2), a.y + (a.d || 2)]]);
     const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), m = a.slot ? (a.d || 0) / 2 + 2 : 2;
     host.zoomTo?.([Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m]);
     if (x.key && x.kind === "place") host.select?.([x.key]);
+    if (x.status === "pending") run(() => sayAffected(x));
+  }
+  // What a component's or a hole's proposed place touches, in the status line.
+  async function sayAffected(x) {
+    const {project, board: d, current} = target();
+    await G.WaffleLazy.need("WaffleRules");
+    if (!current()) return;
+    const hit = MC().affected(project, d, x), few = list => list.slice(0, 6).join(", ") + (list.length > 6 ? " and " + (list.length - 6) + " more" : "");
+    if (hit) say(x.label + " · " + (hit.nets.length ? "nets " + few(hit.nets) : "no nets") + " · " + (hit.near.length ? "too close there to " + few(hit.near.map(n => (n.net || "copper without a net") + " (" + n.distance + " mm)")) :
+      "no other copper too close there") + ". Poured copper is not counted.");
   }
 
   // ---------------------------------------------------------------- panel
@@ -347,7 +362,7 @@ globalThis.WaffleMCADPanel = (() => {
     head.append(h2, close);
     const status = el("p", "mcad-status"); status.setAttribute("role", "status");
     const tools = el("div", "mcad-tools");
-    tools.append(btn("Import…", "mcad-btn", () => run(importChanges), "Import MCAD changes (IDX or IDF)"), btn("Baseline", "mcad-btn", () => run(exportBaseline), "Export an IDX baseline"),
+    tools.append(btn("Import…", "mcad-btn", () => run(importChanges), "Import MCAD changes (IDX, or IDF: choose the .emn and .emp files together to compare component heights)"), btn("Baseline", "mcad-btn", () => run(exportBaseline), "Export an IDX baseline"),
       btn("Changes", "mcad-btn", () => run(exportChanges), "Export IDX changes since the baseline"), btn("Respond", "mcad-btn", () => run(exportResponse), "Export an IDX response to each received file with decisions not sent yet"));
     const list = el("div", "mcad-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Incoming MCAD proposals");
     const bulk = el("div", "mcad-bulk");
@@ -363,7 +378,7 @@ globalThis.WaffleMCADPanel = (() => {
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
   function row(x, live, stale) {
-    const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version"].filter(Boolean).join(" · ");
+    const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version", live && x.board && "Made for the board " + x.board].filter(Boolean).join(" · ");
     const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
     const text = el("span", "mcad-text");
     text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));

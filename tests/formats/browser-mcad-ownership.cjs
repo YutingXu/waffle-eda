@@ -188,6 +188,28 @@ async function afterUndo(browser) {
     await act("export-idx-response"); await until(5);
     await page.waitForFunction(() => !WaffleMCAD.unanswered(WaffleNavHost.doc()).length);
     assert.deepEqual(await page.evaluate(() => saved.slice(3).map(f => /-(response-b\d+)/.exec(f.name)[1])), ["response-b1", "response-b2"]);
+
+    // A keep-out of two shapes is one accept, declared in full to the undo store (the page reports an undeclared change), and one undo.
+    const areas = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length);
+    const click = label => page.evaluate(label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click(), label);
+    await page.evaluate(() => { const ring = x => [[x, 2], [x + 2, 2], [x + 2, 4]]; WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, keepouts: [{ident: {scope: "SW", number: "RIB", version: 1}, kind: "component", points: ring(2), z0: 0, z1: null, areas: [{points: ring(2), z0: 0, z1: null}, {points: ring(6), z0: 1, z1: 3}]}]}, "rib.idx", "idx"); });
+    await click("Accept All");
+    await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length === 2);
+    await act("undo");
+    await page.waitForFunction(() => !WaffleNavHost.doc().items.some(i => i.mcadKind));
+    assert.equal(await areas(), 0);
+    // The .emn and .emp are chosen together, and a click on a row says what the new place touches.
+    await page.evaluate(async () => {
+      const f = WaffleIDF.write(WaffleNavHost.project(), WaffleNavHost.doc(), {date: "2026-12-26T00:00:00"}), item = WaffleNavHost.doc().items.find(i => i.id === "br");
+      const emn = f.emn.text.replace(new RegExp("(\"" + item.ref + "\"\\n)(\\S+)"), (all, head, x) => head + (+x + 2)), emp = f.emp.text.replace(/ MM ([\d.]+)$/gm, (all, h) => " MM " + (+h + 1));
+      WaffleIO.pickFile = async (exts, {multiple}) => multiple && exts.includes(".emp") ? [new File([emp], "b.emp"), new File([emn], "b.emn")] : null;
+    });
+    await act("import-idx");
+    await page.waitForFunction(() => WaffleMCAD.peek(WaffleNavHost.doc()).received.at(-1).file === "b.emn");
+    const told = await page.evaluate(() => WaffleMCAD.peek(WaffleNavHost.doc()).inbox.filter(p => p.file === "b.emn" || p.batch === WaffleMCAD.peek(WaffleNavHost.doc()).received.at(-1).batch).map(p => p.label));
+    assert.ok(told.some(l => /another component height/.test(l)) && !told.some(l => /not compared/.test(l)), told.join("; "));
+    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); [...document.querySelectorAll(".mcad-row.is-pending")].find(r => /moved/.test(r.textContent)).click(); });
+    await page.waitForFunction(() => /moved · (?:nets .*|no nets) · .*Poured copper is not counted\.$/.test(WaffleNavHost.lastInfo()));
     assert.deepEqual(page.declaredErrors, []);
     console.log("PASS MCAD sent record over undo and a response for each received file");
   } finally { await page.close(); }
