@@ -41,7 +41,7 @@
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
 
-@container ui-tool (max-width: 719px) {
+@container ui-tool (max-width: 754px) {
   .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
   .si-main {flex:1 0 220px;min-height:220px}
   .si-detail-col {min-inline-size:160px}

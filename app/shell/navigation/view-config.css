@@ -6,9 +6,13 @@
 }
 .vc-panel[hidden]{display:none}
 .vc-head{cursor:move;-webkit-user-select:none;user-select:none}
-.vc-body{flex:1;min-height:0;overflow:auto}
+/* The body takes the 8 px its list overhangs by, so the list fits inside it. */
+.vc-body{flex:1;min-height:0;overflow:auto;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
 /* A layer row leads with its eye and its colour; a hidden layer's name and colour fade. */
 .vc-lead{display:flex;align-items:center;gap:var(--s-4)}
+.vc-panel .ui-tree-row:has(.vc-eye){--ui-row-lead:22px}
+.vc-panel .ui-tree-row:has(.vc-lead > .vc-swatch){--ui-row-lead:30px}
+.vc-panel .ui-tree-row:has(.vc-eye + .vc-swatch){--ui-row-lead:56px}
 .ui-row[data-state=off] :is(.ui-row-title,.vc-swatch){opacity:.45}
 .vc-eye{flex:none;width:22px;height:20px;display:grid;place-items:center;border:0;padding:0;background:none;color:var(--ink);cursor:default;border-radius:var(--r-sm)}
 .vc-eye[aria-pressed=false]{color:var(--faint)}

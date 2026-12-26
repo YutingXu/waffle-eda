@@ -12,3 +12,9 @@
 .ann-index-cell {display:flex;align-items:center;gap:var(--s-4)}
 .ann-sheets :is(input.ann-index,input.ann-suffix) {inline-size:40px}
 .ann-issues {margin:0;padding-inline-start:var(--s-16);color:var(--muted)}
+/* In the smallest window neither the sheet table nor the list of changes fits half the dialog: they stack and scroll as one. */
+@container ui-split (max-width:754px) {
+  .ann-split {grid-template-columns:minmax(0,1fr);overflow:auto}
+  .ann-split > .ui-workspace-controls {border-inline-end:0;border-block-end:1px solid var(--line);overflow:visible}
+  .ann-split > .ui-workspace-stage {min-block-size:auto;overflow:visible}
+}

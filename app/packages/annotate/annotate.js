@@ -427,7 +427,7 @@ globalThis.WaffleAnnotate=(()=>{
       quiet("Update change list",()=>refresh("update"),"Number every designator that still contains ?, keeping the others."),
       quiet("Reset all",()=>refresh("reset-all"),"Propose ? for every unlocked designator in scope."),
       quiet("Reset duplicates",()=>refresh("reset-duplicates"),"Propose ? for designators that duplicate another part.")]},table,issueBox));
-    const split=node("div",null,"ui-split-workspace");split.append(rail,stage);
+    const split=node("div",null,"ui-split-workspace ann-split");split.append(rail,stage);
 
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
