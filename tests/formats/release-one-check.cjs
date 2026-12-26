@@ -9,6 +9,7 @@ const {appFile} = require("../support/app-source-paths.cjs"), {release: made} = 
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape", "zip", "fab-outputs",
   "variants", "bom", "sch-objects", "hierarchy", "project-session", "waivers", "drc-waivers", "output-jobs", "release", "sch-appearance"]) require(appFile(m));
+require("../support/app-source-paths.cjs").need("WaffleCollision3D");
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12));
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 // The check of poured copper is the last part of every whole check (rules.js checkBoard): counted here, with what `during`

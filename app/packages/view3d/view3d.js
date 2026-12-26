@@ -1055,7 +1055,7 @@ void main(){
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
         res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
-        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
+        : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + (res.unassessed.length ? " · " + res.unassessed.length + (res.unassessed.length === 1 ? " part" : " parts") + " not fully checked" : "") + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
     function setCollisions(on) {

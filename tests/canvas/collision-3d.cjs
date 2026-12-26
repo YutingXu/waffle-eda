@@ -72,8 +72,8 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   const r=C.check(doc,defs,{gap:.25,vertical:3},{project});
   near(r.findings.find(f=>f.a.ref==="U1"&&f.b?.ref==="U2").actual,2.085,1e-6,"collision measures the same authored outside faces");
 }
-// A board whose source requires actual body shapes can check two authored
-// extrusions. An unresolved STEP envelope or a generated box is not solid proof.
+// A rule that asks for the parts' own bodies measures those a part has. An estimated body, and the envelope that stands
+// in for a missing model, are no proof: the part is named as not checked.
 {
   const {doc,defs}=flat([0,1,2,3].map(i=>({def:"b4",x:10+.1*i,y:10})));
   const original=globalThis.WaffleSTEP;
@@ -82,8 +82,8 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
       const scene=original.model(...args);scene.parts.forEach((p,i)=>p.source=["extruded","extruded","envelope","generated"][i]);return scene;
     }};
     const run=skip=>C.check(doc,defs,{mode:"authored",skipMissingBody:skip,gap:.254,vertical:.254,board:false});
-    const checked=run(true);assert.equal(checked.findings.length,1);assert.equal(checked.stats.unassessedComponents,1);
-    assert.equal(run(false).stats.unassessedComponents,2);
+    const checked=run(true);assert.equal(checked.findings.length,1);assert.deepEqual(checked.unassessed,[]);
+    assert.deepEqual(run(false).unassessed.map(u=>u.ref+" "+u.reason),["U3 no 3D body","U4 no 3D body"]);
     assert.ok(C.check(doc,defs,{gap:.254,vertical:.254}).findings.length>1,"native envelope check remains available");
   }finally{globalThis.WaffleSTEP=original;}
 }

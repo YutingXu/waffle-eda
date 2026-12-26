@@ -617,8 +617,9 @@ globalThis.WaffleDRCView = (() => {
         const total = waivers(d) ? WaffleDRCWaivers.apply(d, result).result.total : result.total;
         if (result.complete === false) owner.info(d.name + ": Design Rule Check is incomplete.");
         else {
-          owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms");
-          C.toast(total ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations", {kind:total ? "warn" : "ok"});
+          const rest = R().fullyChecked(result) ? "" : ". Not everything was checked; the notes say what";
+          owner.info(d.name + ": " + (total ? total + " rule violation" + (total === 1 ? "" : "s") : "no rule violations") + " · " + result.stats.ms + " ms" + rest);
+          C.toast((total || rest ? "DRC: " + total + " violation" + (total === 1 ? "" : "s") : "DRC passed · 0 violations") + rest, {kind:total || rest ? "warn" : "ok"});
         }
         globalThis.WaffleMacros?.recordCurrent("butter.macros.check-design-rules", {}, {total, complete:result.complete}, "read");
         return result;

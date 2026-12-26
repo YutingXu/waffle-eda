@@ -203,8 +203,8 @@ globalThis.WaffleMCADPanel = (() => {
     if (enc) {
       const gap = gapOf(d);
       try { result = {doc: d.id, ...ST().clearance(host.project(), d, enc, {gap})}; }
-      catch (e) { result = {doc: d.id, error: e.message, findings: [], stats: {}}; }
-      result.flagged = new Set(result.findings.map(f => f.id));
+      catch (e) { result = {doc: d.id, error: e.message, findings: [], incomplete: [], stats: {}}; }
+      result.flagged = new Set(result.findings.flatMap(f => f.id || []));
       checks.set(d, {matrix: enc.matrix, gap, revision: authoredRevision(), result});
     } else checks.delete(d);
     refresh3D(d, true);
@@ -395,9 +395,16 @@ globalThis.WaffleMCADPanel = (() => {
       if (clear) {
         if (clear.error) box.append(el("p", "mcad-note is-bad", clear.error));
         else {
-          box.append(el("p", "mcad-note" + (clear.findings.length ? " is-bad" : ""), clear.findings.length ? plural(clear.findings.length, "component") + " too close to the enclosure (" + clear.gap + " mm)" : "Every component clears the enclosure by " + clear.gap + " mm · " + clear.stats.ms + " ms"));
-          const l = el("div", "mcad-list");
-          for (const f of clear.findings.slice(0, 50)) { const r = el("div", "mcad-row is-bad"); r.append(el("span", "mcad-dot"), el("span", "mcad-label", f.ref + " · " + (f.kind === "collision" ? "collides" : f.distance + " mm"))); r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]); l.append(r); }
+          const bad = clear.findings, open = clear.incomplete;
+          box.append(el("p", "mcad-note" + (bad.length ? " is-bad" : ""), (bad.length ? plural(bad.length, "clearance problem") + " with the enclosure (" + clear.gap + " mm)" :
+            open.length ? "Nothing found closer to the enclosure than " + clear.gap + " mm, but not everything was checked" : "The board and every component clear the enclosure by " + clear.gap + " mm") + " · " + clear.stats.ms + " ms"));
+          const l = el("div", "mcad-list"), row = (f, tone, text) => {
+            const r = el("div", "mcad-row" + tone); r.append(el("span", "mcad-dot"), el("span", "mcad-label", f.ref + " · " + text));
+            if (f.id) r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]);
+            l.append(r);
+          };
+          for (const f of bad.slice(0, 50)) row(f, " is-bad", (f.kind === "collision" ? "collides" : f.distance + " mm") + (f.folded ? " (folded)" : ""));
+          for (const f of open.slice(0, 50)) row(f, "", "not checked in full: " + f.reason);
           box.append(l);
         }
       }

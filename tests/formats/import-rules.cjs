@@ -284,6 +284,7 @@ for(const side of [1,2]){
   assert.equal(R.expansion(doc,"solder",{...via,maskExpansion:-.01},{project}),-.01);
   assert.equal(R.query(doc,"supplyNets",{net:"SENSE"},{project}).voltage,0);
   assert.equal(R.query(doc,"supplyNets",{net:"UNRELATED"},{project}),null);
+  require("../support/app-source-paths.cjs").need("WaffleSTEP");
   const result=R.drc(doc,new Map(),rules,{project,types:["fabricationTestpoint","holeSize","componentHeight","modifiedPolygon"]});
   const which=type=>result.violations.filter(v=>v.type===type).map(v=>v.id);
   assert.deepEqual(which("holeSize"),["np"]);assert.deepEqual(which("componentHeight"),["u"]);

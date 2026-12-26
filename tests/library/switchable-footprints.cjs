@@ -599,6 +599,7 @@ function makeResistorDef(id = "r-multi") {
   // DRC componentHeight rule reads alternate footprint height (4.5mm > max 2.0mm) only on r2Pcb.
   const hRules = WaffleRules.migrate(WaffleRules.defaults());
   hRules.list.push({id: "h-max", type: "componentHeight", name: "Height", enabled: true, priority: 1, scope: clone(hRules.list[0].scope), min: 0, max: 2.0});
+  require("../support/app-source-paths.cjs").need("WaffleSTEP");
   const drc = WaffleRules.drc(pcb, defs, hRules, {project: proj, types: ["componentHeight"]});
   const hViol = drc.violations.filter(v => v.type === "componentHeight");
   assert.equal(hViol.length, 1);
