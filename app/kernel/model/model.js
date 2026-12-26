@@ -525,9 +525,10 @@ globalThis.Waffle = (() => {
   }
   // A land centred on the origin (a w by h rectangle, or a circle across its short side) lies within
   // a simple outline when the origin does and no edge of the outline enters the land. Touching counts
-  // as within. Testing the land's corners alone misses a notch cut into it between them.
+  // as within, and so does an outline that follows the circle by chords (import-kicad.js fuse: up to 2 µm inside it).
+  // Testing the land's corners alone misses a notch cut into it between them.
   function landWithin(round, w, h, ring) {
-    const x = w / 2 * .999, y = h / 2 * .999, r = Math.min(x, y);
+    const x = w / 2 * .999, y = h / 2 * .999, r = Math.min(x, y) - .002;
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const a = ring[i], b = ring[j];
