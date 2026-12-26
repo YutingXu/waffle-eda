@@ -121,11 +121,18 @@ globalThis.WaffleLayer = (() => {
     node.style.left = node.style.top = node.style.maxHeight = "";
     puts.get(node)?.();
   }
-  // After everything else that hears the resize: what a popover hangs from may move with it (a floating panel).
+  // After everything else that hears the resize: what a popover hangs from may move with it (a floating panel, a marker
+  // on a canvas, a button of a header that folds). Observers report in the order they were made, so a new one is last.
   // (The dock sends a resize event of its own after a sash step; the window is then as large as before.)
   function sized(e) {
-    if (e.isTrusted) e.currentTarget.requestAnimationFrame(() => {
-      for (const node of this.document.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) place(node);
+    if (!e.isTrusted) return;
+    const d = this.document;
+    this.requestAnimationFrame(() => {
+      const last = new this.ResizeObserver(() => {
+        last.disconnect();
+        for (const node of d.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) place(node);
+      });
+      last.observe(d.documentElement);
     });
   }
   onDoc(({type, doc: d, win}) => {
