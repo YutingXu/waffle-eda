@@ -1354,7 +1354,7 @@ globalThis.WaffleBusRoute = (() => {
           }
           placed = {t, tails, spliced, mp};
         }
-        if (!placed) return rollback(viaDenied || "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
+        if (!placed) return rollback(Waffle.units.sentence(viaDenied, o.unit) || "No room for a " + (st.pattern === "staggered" ? "staggered" : "in-line") + " via array here.");
         st.undo.push(snapshot());
         L.tails = placed.tails;
         L.lines = placed.spliced;
@@ -1456,7 +1456,7 @@ globalThis.WaffleBusRoute = (() => {
           if (st.cursor) st.last = compute(st.cursor);
           result(st.last);
           const nextRef = board.items.find(i => i.id === more[0])?.ref;
-          return {ok: true, anchored: true, done: false, reached: true, visited: ref, next: nextRef, swaps: [], message: "Fly-by: " + (ref || "load") + " reached (stub 0 mm); on to " + (nextRef || "the next load") + "."};
+          return {ok: true, anchored: true, done: false, reached: true, visited: ref, next: nextRef, swaps: [], message: "Fly-by: " + (ref || "load") + " reached (stub " + Waffle.units.format(0, o.unit) + "); on to " + (nextRef || "the next load") + "."};
         }
         st.dests = starts.map(q => ({at: q.at})); st.done = true;
         result(st.last);

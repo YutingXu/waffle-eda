@@ -109,7 +109,7 @@ globalThis.WaffleFanout = (() => {
       }
       if (limits && kind === "via") {
         const on = layers.filter((_, i) => lm & (1 << i)).map(AU.copperIndex), why = limits.viaDenial(net, S.c, 2 * S.r, S.vh, [on[0], on.at(-1)]);
-        if (why) { denied = why; return false; }
+        if (why) { denied = Waffle.units.sentence(why, options.unit); return false; }
       } else if (limits?.tracks.some(t => (t.lm & lm) && G.shapeDist(S, t) + S.r < t.clr)) return false;
       return !index.query(S.bb, 2, o => {
         if (!(o.lm & lm) || o.keepout && !A().keepoutBlocks(o.item, kind)) return false;
@@ -655,7 +655,7 @@ globalThis.WaffleFanout = (() => {
       const pick = v => v === "rule" ? undefined : v;
       const components = scope.value === "all" ? undefined : scope.value === "selected" ? selectedParts.map(p => p.id) : [comp.value];
       const o = {components, style: pick(style.value), direction: pick(direction.value), viaPlacement: pick(placement.value),
-        connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project};
+        connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project, unit: ctx.project?.units};
       return engine.value === "v2" ? planV2(ctx.doc, ctx.defs, o) : plan(ctx.doc, ctx.defs, o);
     }
     for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg?.classList.remove("ar-reviewing"); });

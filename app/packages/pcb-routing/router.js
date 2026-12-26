@@ -2752,7 +2752,7 @@ globalThis.WaffleRouter = (() => {
         if (!placed.ok) {
           restoreState(saved);
           return {ok:false, message:!legalSize ? "The via diameter and drill do not meet this span's design rules."
-            : denied ? denied
+            : denied ? Waffle.units.sentence(denied, o.unit)
             : tooClose ? (st.vias.length ? "Too close to another via of this route." : "Too close to another via.")
             : "No room for a via here."};
         }
@@ -2789,7 +2789,7 @@ globalThis.WaffleRouter = (() => {
         const requested = style && finite(style.diameter) ? style : st.viaOverride ? st.via : undefined;
         const vr = rules.via(net, requested, at, [0, 127]), v = {diameter:vr.diameter, drill:vr.drill};
         if (!viaFitsSpan(rules, net, vr, at, addSpan)) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
-        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:viaDenial(W, rules, net, at, v.diameter / 2, v.drill / 2, 0, 127) || "No room for a via here."}; }
+        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:Waffle.units.sentence(viaDenial(W, rules, net, at, v.diameter / 2, v.drill / 2, 0, 127), o.unit) || "No room for a via here."}; }
         if (!viaClearsOwnVias(board, defs, rules, net, at, v, addSpan, st.vias) || viaTooClose(st.vias, [{x:at[0], y:at[1]}], v.diameter)) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
         st.undo.push({legs:st.legs.length, points:leg.points.slice(), anchors:(leg.anchors || []).slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend, hasArc:!!leg.hasArc, followed:!!leg.followed});
         st.vias.push(makeViaRecord(at, v, addSpan, net));
@@ -2931,7 +2931,7 @@ globalThis.WaffleRouter = (() => {
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - pts[i - 1][0]) > 1e-6 && Math.abs(pts[i][1] - pts[i - 1][1]) > 1e-6) return false;
     return true;
   }
-  // Why board regions or bends allow no via of `net` at q (land radius r, hole radius `hole`, copper indices lo..hi): a sentence, or "".
+  // Why board regions or bends allow no via of `net` at q (land radius r, hole radius `hole`, copper indices lo..hi): a sentence or its parts, or "".
   function viaDenial(W, rules, net, q, r, hole, lo, hi) {
     return W.limits ? W.limits.viaDenial(regionVias(W, rules, net, lo, hi), q, r, hole) : "";
   }
@@ -3720,7 +3720,7 @@ globalThis.WaffleRouter = (() => {
           const prevP = cur.points.length >= 2 ? cur.points[cur.points.length - 2] : (legs.length === 1 && dist(q, from) > 1e-6 ? from : null);
           const dirHint = nextP && dist(nextP, q) > 1e-6 ? [nextP[0] - q[0], nextP[1] - q[1]] : prevP ? [q[0] - prevP[0], q[1] - prevP[1]] : [1, 0];
           const placed = placeSpan(W, rules, netId, net, via, q, sp, dirHint, {ignore:false, width, widthOverride:finite(o.width), existingVias:vias, corner:o.corner || "45", nextLayer:layers[l]});
-          if (!placed.ok) return {ok:false, status:placed.denial || (placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change.")};
+          if (!placed.ok) return {ok:false, status:Waffle.units.sentence(placed.denial, o.unit) || (placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change.")};
           vias.push({x:placed.pos[0], y:placed.pos[1], diameter:via.diameter, drill:via.drill, lo:sp.lo, hi:sp.hi, net, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...(placed.parts ? {parts:placed.parts} : sp.parts ? {parts:sp.parts} : {}), ...sp.extra ? {extra:sp.extra} : {}});
           for (const lk of placed.links) legs.push(lk);
           cur = {l, points:[placed.end], ...(sp.staggered && dist(placed.end, q) > 1e-6 ? {staggerFrom:q, staggerDist:dist(placed.end, q)} : {})}; legs.push(cur);

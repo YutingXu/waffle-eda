@@ -1052,7 +1052,7 @@ globalThis.WaffleDiffPair = (() => {
             const denied = [...pList, ...nList].find(x => x.denial)?.denial;
             restoreState(saved);
             if (!anyLegal) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (denied) return {ok:false, message:denied};
+            if (denied) return {ok:false, message:Waffle.units.sentence(denied, o.unit)};
             return {ok:false, message:"No room for the pair's vias here."};
           }
         } else {
@@ -1062,7 +1062,7 @@ globalThis.WaffleDiffPair = (() => {
           if (!placedP.ok || !placedN.ok) {
             restoreState(saved);
             if (!placedP.legalSize || !placedN.legalSize) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (placedP.denial || placedN.denial) return {ok:false, message:placedP.denial || placedN.denial};
+            if (placedP.denial || placedN.denial) return {ok:false, message:Waffle.units.sentence(placedP.denial || placedN.denial, o.unit)};
             if (placedP.tooClose || placedN.tooClose) return {ok:false, message:"Too close to another via of this route."};
             return {ok:false, message:"No room for the pair's vias here."};
           }
