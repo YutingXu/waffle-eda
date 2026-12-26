@@ -463,12 +463,9 @@ globalThis.WaffleChecksCross = (() => {
     if (typeof document === "undefined") return;
     const paneOf = c => h.panes?.().find(p => p.canvas === c) || null;
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || h.tool?.() !== "select" || h.drag?.() || h.panHeld?.()) return;
       const pane = paneOf(e.target), b = pane && badgeAt(h, pane, e.clientX, e.clientY);
-      if (!b || nav.onGrip(h, e)) return;
-      e.preventDefault(); e.stopPropagation();
-      h.info?.(b.text);
-      K().focus(h, b.problems[0]); // cross-probe to the problem in its own document
+      // Opened, it cross-probes to the problem in its own document.
+      nav.press(h, e, b && (() => { h.info?.(b.text); K().focus(h, b.problems[0]); }));
     }, true);
   }
   // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.

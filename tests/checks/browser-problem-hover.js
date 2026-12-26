@@ -403,3 +403,4 @@ module.exports = async function problemHover(browser, {screenshotDir} = {}) {
   await heldDrop(browser);
   console.log("PASS problem hover card: ERC, DRC and Insight markers in light, dark and touch; placement, focus and dismissal; a held move drops on any marker, pin, tab or handle, and a handle under one gets the press");
 };
+Object.assign(module.exports, {open, markers}); // the design with every kind of marker, for browser-overlay-press.js

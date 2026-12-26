@@ -423,9 +423,11 @@ globalThis.WaffleSyncStatus = (() => {
     ctx.restore();
   }
   const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }, // editor.js liveTools
-    press(p) {
+    press(p, e) {
       const [x, y] = H.view().worldToScreen(p), hit = H.doc() === labelDoc && labels.find(({rect: [l, t, w, h]}) => x >= l && x <= l + w && y >= t && y <= t + h);
       if (!hit) return false;
+      // Over an object the label only answers a click: it selects its group.
+      if (WaffleNavCommon.objectUnder(H, e)) return WaffleNavCommon.press(H, e, () => H.select(hit.ids, hit.ids[0])) === true;
       drag = {group: hit.name, ids: hit.ids, start: p, delta: [0, 0]};
       H.select(hit.ids, hit.ids[0]);
       H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");

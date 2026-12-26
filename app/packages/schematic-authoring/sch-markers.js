@@ -181,12 +181,8 @@ globalThis.WaffleSchMarkers = (() => {
       if (v !== hover || b !== hoverBadge) { hover = v; hoverBadge = b; host.invalidate?.(); setLine(v ? statusText(v) : b ? b.text : null); }
     }, {passive: true});
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || G.WaffleCanvasInput?.isGrip?.(e) || host.panHeld?.()) return;
-      const p = paneOf(e.target), v = p && !busy() ? markerAt(p, e.clientX, e.clientY) : null;
-      if (!v || G.WaffleNavCommon.onGrip(host, e)) return;
-      e.preventDefault(); e.stopPropagation();
-      focused = v; host.invalidate?.();
-      K()?.inspect?.(host, v);
+      const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
+      G.WaffleNavCommon.press(host, e, v && (() => { focused = v; host.invalidate?.(); K()?.inspect?.(host, v); }));
     }, true);
   }
   return Object.freeze({attach, list, render, markerAt, groupAt, focus(v) { focused = v?.member || v || null; host?.invalidate?.(); }, focused: () => focused, statusText});

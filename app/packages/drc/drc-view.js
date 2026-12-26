@@ -1618,13 +1618,13 @@ globalThis.WaffleDRCView = (() => {
     }, {passive: true});
     document.addEventListener("pointerleave", () => M()?.hovered?.(host, null), true);
     document.addEventListener("pointerdown", e => {
-      if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || host.panHeld?.() || C.onGrip(host, e)) return;
-      // While something is held the click places it, also where the preview shows a violation.
-      const p = paneOf(e.target), v = p && !host.drag?.() && markerAt(p, e.clientX, e.clientY);
-      if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }
-      if (p.active === false && !host.activatePane?.(p)) return;
-      focused = v; M()?.lightShort?.(host, v); host.invalidate();
-      if (M()?.clicked?.(host, v)) { e.preventDefault(); e.stopPropagation(); }
+      const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
+      const took = C.press(host, e, v && (() => {
+        if (p.active === false && !host.activatePane?.(p)) return;
+        focused = v; M()?.lightShort?.(host, v); host.invalidate();
+        M()?.clicked?.(host, v);
+      }));
+      if (took === false && host.tool() === "select") M()?.clickedEmpty?.(host);
     }, true);
   }
   C?.ready(attach);

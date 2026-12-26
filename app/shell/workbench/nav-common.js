@@ -418,11 +418,50 @@ globalThis.WaffleNavCommon = (() => {
   // the canvas does, such as a marker, a comment pin or Alt+click, leaves that one alone. With something in the hand no
   // tool is asked.
   function onGrip(host, e) {
+    if (globalThis.WaffleCanvasInput?.isGrip(e)) return true;
     if (host.drag?.() || e.target !== host.canvas?.()) return false;
     const b = e.target.getBoundingClientRect(), v = host.view(), p = v.screenToWorld([e.clientX - b.left, e.clientY - b.top]);
     return !!host.toolAt?.(p, v.scale(), e)?.grip;
   }
-  return {crossSelectEnabled, onGrip, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  // The object at a press, with all that picking it selects; null where nothing is. What is only an outline or a filled
+  // area there (a pour, a region, a sheet frame) is none: it leaves the press to an overlay.
+  const isArea = i => i.kind === "polygon" || !!i.points && !!(i.closed || i.fill) || WaffleSchObjects.isFrame(i);
+  function objectUnder(host, e) {
+    const item = host.hit(e.target, e.clientX, e.clientY, true)?.[0], ids = item && !isArea(item) ? host.picked(item) : [];
+    return ids.length ? {item, ids} : null;
+  }
+  // The one rule for a press on what is drawn over the drawing: a problem marker, a comment pin, a channel pill. open is
+  // what the overlay there does (nothing where there is none). As in Altium, the object under it takes the press until
+  // it is selected, so a small part there can be selected and dragged; a click on the selected object then opens the
+  // overlay, and so does a press where no object is. A finger has no hover to read an overlay by: its tap opens it.
+  // With Shift, Ctrl or Cmd the press is the drawing's; modified: where no object is, it still opens this one.
+  // Returns true when the overlay took the press, false when it is the drawing's (an object's, an armed tool's, a drop's),
+  // and null when it is no click on the drawing at all (Pan, a modifier, another button, a tool's grip, taken before).
+  const DOUBLE_MS = 500, answered = new WeakMap(); // press event -> an overlay took it
+  let selecting = -Infinity;
+  function press(host, e, open, {modified = false} = {}) {
+    const modifier = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (answered.get(e) || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || modifier && !modified ||
+      host.panHeld?.() || onGrip(host, e)) return null;
+    if (!open || answered.has(e) || host.tool?.() !== "select" || host.drag?.() || globalThis.WaffleCanvasInput?.isDrag(e)) return false;
+    const under = e.pointerType === "touch" ? null : objectUnder(host, e);
+    answered.set(e, !under);
+    if (!under) { e.preventDefault(); e.stopPropagation(); open(); return true; }
+    if (modifier) return false;
+    const selected = host.selection(), text = host.fieldFocus?.();
+    if (!under.ids.every(id => selected.includes(id)) && !(text?.mode === "selected" && text.id === under.item.id)) { selecting = e.timeStamp; return false; }
+    if (e.timeStamp - selecting < DOUBLE_MS) return false; // the second click of a double click
+    const done = up => {
+      if (up.pointerId !== e.pointerId) return;
+      for (const type of ["pointerup", "pointercancel"]) globalThis.removeEventListener(type, done, true);
+      // Escape ends the editor's drag early, and one that has moved is no click. Opened after the editor has ended the press.
+      const drag = host.drag?.();
+      if (up.type === "pointerup" && drag && !drag.before && !drag.moved) setTimeout(open, 0);
+    };
+    for (const type of ["pointerup", "pointercancel"]) globalThis.addEventListener(type, done, true);
+    return false;
+  }
+  return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

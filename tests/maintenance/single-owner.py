@@ -1225,8 +1225,16 @@ FIXED_KEY = re.compile(r"""(?:[!=]==?\s*|\bcase\s*|[\[,]\s*)(["'`])(?:[A-Za-z\d 
                        r"""|\[(?:a-z|A-Z|0-9|\\d|[A-Za-z\d]{2,})[^\]\n]*\][^\n/]*/\w*\.test\(""")
 
 
-# While the key for Pan is held, or a presentation runs, a press on a canvas pans. A listener on the page takes the press
-# before the editor does, so one that looks at a canvas asks the editor first.
+# A listener on the page hears a press on a canvas before the editor does. What it opens there is drawn over the drawing,
+# and whether the overlay or the object under it takes the press is WaffleNavCommon.press()'s to say. A mode of its own
+# takes every press while it is on, but the key for Pan still pans: it asks panHeld().
+OWN_PRESS = {
+    "app/packages/editor-tools/lasso.js": "the lasso, while its tool is on",
+    "app/packages/pcb-editing/pin-swap.js": "the pin swap, while its tool is on",
+    "app/packages/review/review-annotate.js": "the area of a comment being placed",
+    "app/packages/schematic-authoring/connection-preview.js": "closes its card, and notes the entry the press selects",
+    "app/shell/navigation/crossprobe-input.js": "notes an Alt press, for the click that may follow",
+}
 WATCHES_PRESS = {
     "app/packages/widgets/sheet-widget-runtime.js": "notes where the press was; the click that follows asks",
     "app/shell/navigation/split-follow.js": "notes where the press was, for the pane beside it",
@@ -1242,8 +1250,8 @@ def press_listener_findings(path, raw):
     code = IGNORED.sub(lambda m: blank(m[0]), raw)
     for match in PRESS_LISTENER.finditer(raw):
         handler = handler_text(raw, code, match.end()) if code[match.start()] != " " else None
-        if handler and ON_CANVAS.search(handler) and not re.search(r"\b(?:panHeld|allowsHover)\b", handler):
-            yield match.start(), "takes a press on a canvas that may be for Pan; ask the host's panHeld() first"
+        if handler and ON_CANVAS.search(handler) and not re.search(r"\.press\(" if path not in OWN_PRESS else r"\bpanHeld\b", handler):
+            yield match.start(), "takes a press on a canvas that may be for the object there, a tool or Pan; ask WaffleNavCommon.press()"
 
 
 # The text of a listener that begins at `at`, in place or as a function of the file named there; None where it is not found.
@@ -1525,8 +1533,9 @@ def controls():
                  """canvas.onkeydown = e => { if (/^[wasd]$/.test(e.key)) go(); };""", "let spaceHeld = false;"):
         if list(key_listener_findings(EDITOR, listens)) or not list(key_listener_findings(EDITOR, listens + "\n" + copy)):
             raise SystemExit("single-owner key listener control failed: " + copy)
-    asks = """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
-    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };"""):
+    asks = """document.addEventListener("pointerdown", e => { const v = paneOf(e.target) && at(e); C.press(host, e, v && (() => open(v))); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
+    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };""",
+                 """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true);"""):
         if list(press_listener_findings(EDITOR, asks)) or not list(press_listener_findings(EDITOR, asks + "\n" + copy)):
             raise SystemExit("single-owner press listener control failed: " + copy)
     if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):

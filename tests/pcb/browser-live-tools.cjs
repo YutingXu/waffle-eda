@@ -988,19 +988,19 @@ module.exports = async function liveTools(browser) {
   const cornerTo = p => inPage(p => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "g"); h.edit(() => { i.points[2] = p; }, undefined, [i]); }, p);
   const INK = {...REGION, layer:"Top Overlay"}, away = p => [p[0] + 4, p[1] + 3];
   const COVERS = {
-    "a comment pin":async () => { const p = await pinned([30, 25]); await cornerTo(p); return p; },
-    "a DRC marker":async () => {
+    "a comment pin":{over:false, cover:async () => { const p = await pinned([30, 25]); await cornerTo(p); return p; }},
+    "a DRC marker":{over:true, cover:async () => {
       await act("drc", 500); const p = await inPage(() => { const h = WaffleNavHost, v = h.view(), c = h.canvas(), b = c.getBoundingClientRect(), pane = h.panes().find(p => p.active), hits = [];
         for (let y = 0; y < b.height; y += 2) for (let x = 0; x < b.width; x += 2) if (WaffleDRCView.markerAt(pane, b.left + x, b.top + y)) hits.push([x, y]);
         return hits.length && v.screenToWorld(hits[hits.length >> 1]); });
       assert.ok(p, "control: the marker shows"); await cornerTo(p); await wait(500); return p;
-    }
+    }}
   };
-  for (const [name, cover] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : name + " gets the press where the outline is not selected"), async () => {
+  for (const [name, {cover, over}] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : "where the outline is not selected " + name + (over ? " leaves it to the via there" : " gets it")), async () => {
     await setup([INK, {...VIA, x:30, y:25}, {...VIA, id:"w", x:30.4, y:25, net:"VCC"}]); const p = await cover();
     await inPage(on => WaffleNavHost.select(on ? ["g"] : [], on ? "g" : undefined), on); await wait(120);
     const was = await point("g"); await press(p, away(p)); const begun = await live(); await page.mouse.up(); await wait(200);
-    assert.deepEqual([begun, await point("g") !== was], [on, on], await status()); await key("Escape");
+    assert.deepEqual([begun, await point("g") !== was], [on || over, on], await status()); await key("Escape");
   });
   await check("press: a comment pin over a room's tab keeps the press", async () => {
     const [from] = await roomDrag(), p = await pinned(from), before = await design(); await press(p, away(p)); assert.equal(await live(), false); await page.mouse.up(); await wait(120); assert.equal(await design(), before);
