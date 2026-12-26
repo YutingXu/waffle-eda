@@ -1,0 +1,9 @@
+{
+  "commands": [
+    {"command": "compile", "title": "Validate project (compile)", "category": "Project", "order": 3490},
+    {"command": "erc", "title": "Error reporting options…", "category": "Project"}
+  ],
+  "keybindings": [
+    {"command": "compile", "key": "C C", "label": "Compile", "order": 2530}
+  ]
+}

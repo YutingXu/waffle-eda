@@ -5,8 +5,11 @@
   const fail = (code, message) => { throw Object.assign(Error(message), {code}); };
   const editor = context => context.source === "editor" ? G.WaffleNavHost : undefined;
   const writing = context => context.mode === "write";
-  const deckOf = context => context.services.state.get("deck");
-  const setDeck = (context, deck) => context.services.state.set("deck", deck);
+  // A deck ends with the project it was shown on: one from before the last change of project is over.
+  let shown = 0, following;
+  const follow = host => { following ||= host.on("replace", detail => { if (!detail?.sameProject) { shown++; dropPresenter(); } }); };
+  const deckOf = context => { const deck = context.services.state.get("deck"); return deck?.shown === shown ? deck : null; };
+  const setDeck = (context, deck) => context.services.state.set("deck", deck && {...deck, shown});
   const query = context => ({query:V.queryResolver(context), revision:context.revision});
   const snapshotOf = (context, deck) => S.presenter(context.project, deck, undefined, V.refs(context));
   let latest = 0, presenterWindow;
@@ -17,6 +20,7 @@
     presenterWindow = undefined;
     await active.handle.close();
   }
+  const dropPresenter = () => void closePresenter().catch(() => {});
 
   async function publishPresenter(context, snapshot, requested) {
     if (!writing(context)) return requested ? {status:"planned"} : undefined;
@@ -93,7 +97,7 @@
     // Capture a return point only for an actual presentation start on a live design.
     const deck = S.start(context.project, args, old, null);
     if (!deck) return {...snapshotOf(context, null), status:"empty"};
-    if (!old && host && writing(context)) deck.prior = V.captureLive(context, {transient:true});
+    if (!old && host && writing(context)) { follow(host); deck.prior = V.captureLive(context, {transient:true}); }
     return visit(deck, context, args.presenter === true);
   }
 
@@ -165,5 +169,5 @@
     presenter:(_, context) => snapshotOf(context, deckOf(context)),
     "export-pdf":exportPdf
   });
-  G.WafflePrefs?.on("butter.slides", ({value}) => { if (value !== true) void closePresenter().catch(() => {}); });
+  G.WafflePrefs?.on("butter.slides", ({value}) => { if (value !== true) dropPresenter(); });
 })();

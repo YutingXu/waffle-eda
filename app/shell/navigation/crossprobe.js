@@ -647,8 +647,10 @@ globalThis.WaffleCrossProbe = (() => {
     if (!hit?.item) {if (host.clearHighlight?.()) host.info("Net highlight cleared."); return false;}
     const t = targetAt(hit.doc, host.defs(), hit.item, hit.point), localNet = t?.net || "";
     if (!localNet) {host.info((t?.ref || "This object") + (t?.kind === "pin" ? "-" + t.pin : "") + " is not on a net."); return false;}
-    // The project's name for the net and the occurrences it lights come from the compiled project.
-    return withHierarchy("highlight", hit.doc.id, hierarchy => {
+    // The project's name for the net and the occurrences it lights come from the compiled project. The design worker
+    // answers nothing while an object is carried; a board's net has the project's name already.
+    const carried = hit.doc.kind === "pcb" && host.drag?.()?.before;
+    return withHierarchy("highlight", hit.doc.id, (hierarchy = carried ? null : undefined) => {
       const resolved = compiledNetForHit(host.project(), host.defs(), hit, t, hierarchy);
       const net = resolved?.net || localNet;
       if (resolved?.scope && hit.doc.kind === "pcb") {
@@ -663,7 +665,7 @@ globalThis.WaffleCrossProbe = (() => {
       host.setHighlight(net, resolved?.scope || null);
       host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
       return true;
-    });
+    }, !carried);
   }
   function setCrossSelect(on) {
     crossSelect = !!on;

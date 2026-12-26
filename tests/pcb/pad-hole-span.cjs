@@ -99,6 +99,13 @@ ok("a pour on another layer keeps clear of the hole, or joins the barrel of its 
       for (const [mode, list] of [["batch", batch(b)], ["alone", inCopper(b)], ["online", session(b)]]) assert.deepEqual(list.filter(v => v.type === "pourClearance").map(v => [v.what, +v.actual.toFixed(2), v.required]), [["Hole clearance", hole, want]], mode);
     }
   }
+  // Those gaps are the ones of the rule for the pad's net, plated or not.
+  for (const [altium, want] of [[true, .6], [false, .3]]) for (const form of ["top", "removed"]) for (const plated of [true, false]) {
+    const rules = holeRules("poly", .5), base = rules.list.find(r => r.type === "clearance"), key = kind => R.kit.clearKey("poly", kind);
+    rules.list.unshift({...structuredClone(base), id: "net", name: "Net", priority: 1, objects: {[key("hole")]: .3, [key("th")]: .6}, scope: WaffleDesignQueryRecord.selector("net", "A")}); base.priority = 2;
+    const b = board(form, [pour("B", "Bottom")], {plated, rules, altium}); PP.apply(b.d, b.defs, {project: b.p});
+    near(edge(b), .4 + want, "the net's gap from the wall"); assert.deepEqual(said(inCopper(b)), []);
+  }
   // A rule for what is on the layer the hole comes out at.
   const rules = R.migrate(R.defaults()), own = rules.list.find(r => r.type === "clearance");
   rules.list.unshift({...structuredClone(own), id: "bottom", name: "Bottom holes", priority: 1, gap: .45, scope: {languageVersion: 1, source: "pad on layer 'Bottom'"}}); rules.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });

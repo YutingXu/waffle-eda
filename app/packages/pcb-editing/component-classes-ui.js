@@ -434,13 +434,7 @@ globalThis.WaffleComponentClassesUI = (() => {
   }
 
   // ------------------------------------------------------------------ install
-  let installed = false;
-  function install(host) {
-    host.registerAction("component-classes", () => open(host));
-    if (installed) return;
-    installed = true;
-    globalThis.WaffleNavCommon?.menuItem?.("design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"});
-  }
+  function install(host) { host.registerAction("component-classes", () => open(host)); }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 

@@ -313,20 +313,18 @@ test("a pad number used twice: copper on either pad is the pin's", () => {
 test("the swap tool's overlay places pads and terminals once per board revision", () => {
   const {p, pcb, part} = project(), defs = defsOf(p), J1 = part("J1"), pins = A.pins(J1, defs.get(J1.def), "pcb");
   const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};
-  const listeners = {}, renderers = [], actions = {};
-  let revision = 1;
-  globalThis.window = {addEventListener: (type, fn) => { listeners[type] = fn; }};
-  let lib = defs;
-  const host = {doc: () => pcb, defs: () => lib, project: () => p, revision: () => revision, info() {}, redraw() {}, on() {}, selection: () => [],
-    panes: () => [{active: true, canvas, view: {screenToWorld: q => q, scale: () => 1}}], addRenderer: r => renderers.push(r), registerAction: (k, fn) => { actions[k] = fn; }};
-  const event = at => ({button: 0, target: canvas, clientX: at[0], clientY: at[1], preventDefault() {}, stopPropagation() {}});
+  const renderers = [], actions = {};
+  let revision = 1, mode, lib = defs;
+  const view = {screenToWorld: q => q, scale: () => 1};
+  const host = {doc: () => pcb, view: () => view, defs: () => lib, project: () => p, revision: () => revision, info() {}, redraw() {}, on() {}, selection: () => [], addLiveTool: t => { mode = t; },
+    panes: () => [{active: true, canvas, view}], addRenderer: r => renderers.push(r), registerAction: (k, fn) => { actions[k] = fn; }};
   const ctx = new Proxy({}, {get: (o, k) => k in o ? o[k] : () => {}, set: (o, k, v) => (o[k] = v, true)});
   const place = A.pins;
   let placed = 0;
   try {
     PS.attach(host); actions["pin-swap"]();
-    listeners.pointerdown(event(pins.find(q => q.number === "1").at));
-    listeners.pointermove(event(pins.find(q => q.number === "2").at));
+    mode.press(pins.find(q => q.number === "1").at);
+    mode.move(pins.find(q => q.number === "2").at);
     A.pins = (...a) => (placed++, place(...a));
     const frame = () => { placed = 0; for (const r of renderers) r(pcb)?.overlay?.(ctx, {scale: 1}); return placed; };
     // J1's pads for the candidate rings, and every part's for the airwire preview of the hovered swap.
@@ -339,7 +337,7 @@ test("the swap tool's overlay places pads and terminals once per board revision"
     assert.deepEqual([frame(), frame()], [1 + parts, 0], "another library places them again, once");
     revision = undefined;
     assert.deepEqual([frame(), frame()], [1 + parts, 1 + parts], "a host without a revision places them on every frame");
-  } finally { A.pins = place; delete globalThis.window; }
+  } finally { A.pins = place; }
 });
 
 for (const c of cases) {

@@ -248,7 +248,8 @@ MODULES = ModuleTable({
     "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
     "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
     "theme": _app("shell/prefs-theme-i18n/theme"),
-    "keymap": _app("shell/commands-keymap/keymap", "theme"),
+    "command-rows": _app("shell/commands-keymap/command-rows"),
+    "keymap": _app("shell/commands-keymap/keymap", "theme", "command-rows"),
     "extensions": _app("shell/extension-host/extensions", "keymap", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
@@ -359,6 +360,8 @@ MODULES = ModuleTable({
     "waivers": _app("kernel/findings/waivers", "findings", "model", optional=True),
     "drc-findings": _app("packages/drc/drc-findings", "findings"),
     "erc-findings": _app("packages/erc/erc-findings", "findings"),
+    "dfm-findings": _app("packages/dfm-dfa/dfm-findings", "findings"),
+    "insights-findings": _app("packages/insights/insights-findings", "findings"),
     "drc-waivers": _app("packages/drc/drc-waivers", "model", "waivers", "drc-findings", optional=True),
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),

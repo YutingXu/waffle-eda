@@ -5,10 +5,11 @@
     comment, or an apostrophe-quoted string does not end the table early (it used to stop at the
     first "})", so "Filters ({count})" silently dropped every later key).
   * the key/value pairs come out with their placeholders intact.
-  * keymap extraction accepts closing brackets inside quoted command options.
+  * the commands.json files give command titles, menu captions and categories.
 Prints "i18n-extract tests: ok" and exits 0, or lists the failures and exits 1.
 """
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -52,50 +53,41 @@ check("two tables in one file stay separate",
 check("an unterminated table matches nothing",
       table('WaffleI18n.define({"e.a": "A"'), [])
 
-catalogue = X.Catalogue()
-X.harvest_keymap(catalogue)
-check("the shipped closing bracket tuning command is harvested",
-      catalogue.messages().get("cmd.length-rounding-up"), "Length tuning: sawtooth rounding +")
-
 with tempfile.TemporaryDirectory() as folder:
     app = os.path.join(folder, "app")
-    editor = os.path.join(app, "shell", "commands-keymap")
-    os.makedirs(editor)
-    with open(os.path.join(editor, "keymap.js"), "w", encoding="utf-8") as f:
-        f.write(r'''const BUILTIN=[
-  ["right","Right","Routing",{param:"]",titles:{pcb:"Board ]"},short:"Go ]"}],
-  ["single","Single","Routing",{param:']'}],
-  ["escaped","Escaped","Routing",{param:"\" ] \\"}],
-  ["nudge","Nudge","Routing",nudge("right",1)],
-  ["after","After","Routing"],
-];
-const CATEGORIES=["Routing"];
-''')
+
+    def state(owner, commands, **more):
+        path = os.path.join(app, owner)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "commands.json"), "w", encoding="utf-8") as f:
+            json.dump({"commands": [{"category": "Routing", **row} for row in commands], **more}, f)
+
+    state("shell/commands-keymap", [
+        {"command": "right", "title": "Right", "param": "]", "titles": {"pcb": "Board ]"}, "short": "Go ]"},
+        {"command": "nudge", "title": "Nudge", "action": "nudge-by", "param": [1, 0]},
+        {"command": "after", "title": "After"},
+    ], categories=["Routing"])
+    state("packages/one", [{"command": "single", "title": "Single", "action": "other"}])
     old_root, old_app = X.ROOT, X.APP
     X.ROOT, X.APP = folder, app
     try:
         catalogue = X.Catalogue()
-        direct_titles = X.harvest_keymap(catalogue)
-        check("a parameterized command does not provide a caption for its routed action",
-              direct_titles.get("nudge"), None)
-        keymap = os.path.join(editor, "keymap.js")
-        with open(keymap, encoding="utf-8") as f:
-            src = f.read()
-        with open(keymap, "w", encoding="utf-8") as f:
-            f.write(src.replace('["after","After","Routing"]', '["after","After","Routing"],["after","After","Routing"]'))
+        check("a command provides a caption for its own action alone, not with a parameter or for another action",
+              X.harvest_commands(catalogue), {"after": "After"})
+        check("where a command's title comes from", catalogue.where().get("cmd.single"), ["app/packages/one/commands.json:1"])
+        state("packages/two", [{"command": "after", "title": "After"}])
         try:
-            X.harvest_keymap(X.Catalogue())
+            X.harvest_commands(X.Catalogue())
         except SystemExit as error:
-            check("an identical duplicate command ID is rejected", "duplicate built-in command after" in str(error), True)
+            check("an identical duplicate command ID is rejected", "duplicate command after" in str(error), True)
         else:
             failures.append("the caption authority accepted a duplicate command ID")
     finally:
         X.ROOT, X.APP = old_root, old_app
-    check("closing brackets in quoted options preserve this and later command rows",
+    check("the commands of the shell and of a package are harvested",
           catalogue.messages(), {
               "category.routing": "Routing",
               "cmd.after": "After",
-              "cmd.escaped": "Escaped",
               "cmd.nudge": "Nudge",
               "cmd.right": "Right",
               "cmd.right.pcb": "Board ]",

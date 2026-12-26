@@ -184,7 +184,7 @@
   "packages/review/revision-panel.js|function": 1,
   "packages/review/revision-review.js|function": 1,
   "packages/schematic-authoring/channels.js|file": 1,
-  "packages/schematic-authoring/channels.js|function": 7,
+  "packages/schematic-authoring/channels.js|function": 6,
   "packages/schematic-authoring/parameter-manager.js|function": 2,
   "packages/schematic-authoring/sch-object-inspector.js|function": 1,
   "packages/schematic-authoring/sch-objects.js|function": 1,
