@@ -557,6 +557,32 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
     " pads, " + b.segments + " segments, " + b.vias + " vias, " + b.pours + " pours, " + rules.length + " rules (" + out.files.map(f => f.name + " " + f.bytes.length + " B").join(", ") + ")");
 }
 
+// A disabled source rule of any kind arrives disabled from both file forms and stays so in an export. It is no rule of its
+// kind for the checks: they stay off, and the user is told.
+{
+  const made=A.project("Kinds"),sheet=made.documents.find(d=>d.kind==="pcb");
+  R.store(sheet,made,{...R.create(),list:Object.keys(R.types).map((type,i)=>({...R.make(type,"Source "+type),id:"k"+i}))});
+  const kinds=new Set(),ascii=X.exportBoard(made,sheet).content.replace(/^\|RECORD=(DXPRule|Rule)\|.*$/gm,line=>line.replace(/ENABLED=TRUE/,"ENABLED=FALSE"));
+  const lines=WafflePCB.asciiRuleRecords(ascii),frames=lines.map(line=>{const body=Buffer.from("|"+line+"\0","latin1"),head=Buffer.alloc(6);head.writeUInt32LE(body.length,2);return Buffer.concat([head,body]);});
+  const forms={ascii:WaffleIO.read("Kinds.PcbDoc",new TextEncoder().encode(ascii)).documents[0].sourceRules,binary:WaffleAltiumRules.binary(new Uint8Array(Buffer.concat(frames)))};
+  for(const [form,sourceRules] of Object.entries(forms)){
+    const p=A.project("Off"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=sourceRules;
+    assert.ok(sourceRules.length>25&&sourceRules.every(l=>!WaffleAltiumRules.describe(l).enabled),form);
+    const done=WaffleImportRules.apply(board,p),origin=new Set(p.rules.list.filter(r=>r.origin?.kind==="import").map(r=>r.id)),rules=R.stored(board,p).list.filter(r=>origin.has(r.id));
+    assert.equal(rules.length,done.converted);for(const r of rules){kinds.add(r.type);assert.equal(r.enabled,false,form+" "+r.type);}
+    const back=WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe);
+    assert.deepEqual(back.map(r=>[r.kind,r.name,r.enabled]),sourceRules.map(WaffleAltiumRules.describe).map(r=>[r.kind,r.name,false]),form);
+    for(const type of ["width","viaStyle","diffPairsRouting","annularRing","holeSize","holeToHole","silkToMask","silkToSilk"]){
+      assert.ok(["batch","online"].every(m=>board.ruleCheckSelection[m].includes(type+"Defaults")),form+" "+type);
+      assert.ok(done.unchecked.includes(R.types[type].title+" (disabled in the source)"),form+" "+type);
+    }
+  }
+  assert.ok(kinds.size>20,"kinds that convert: "+kinds.size);
+  // Altium's own ASCII file repeats a rule with an expression scope as a disabled Protel rule. That record says nothing.
+  const twice=enabled=>WafflePCB.asciiRuleRecords(["DXPRule|INDEXFORSAVE=1","Rule|INDEXFORSAVE=1"].map((r,i)=>"|RECORD="+r+"|RULEKIND=SilkToSolderMaskClearance|NAME=Silk|ENABLED="+[enabled,"FALSE"][i]+"|PRIORITY=1|SCOPE1EXPRESSION=IsPad|SCOPE2EXPRESSION=All|MINSILKSCREENTOMASKGAP=4mil").join("\r\n")).map(l=>WaffleAltiumRuleConversion.fromAltium(l).rule.enabled);
+  assert.deepEqual([twice("TRUE"),twice("FALSE")],[[true],[false]]);
+}
+
 // Mixed source generations: keep sparse source priorities, then upgrade an
 // adopted Protel rule to modern scope syntax only when its scope is edited.
 {
@@ -588,6 +614,127 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   });
   assert.deepEqual(read().map(x=>x.name),["Edited old width","Legacy room"]);
   assert.deepEqual(board.appliedSourceRuleRecords,[1,2]);
+}
+
+// A board keeps the priorities of the rules it took, also when an import today would take more of its records.
+{
+  const p=A.project("Earlier import"),board=p.documents.find(d=>d.kind==="pcb");
+  const width=(name,priority,scope)=>"RULEKIND=Width|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=6mil|PREFEREDWIDTH=10mil|MAXLIMIT=20mil|NAME="+name+"|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All";
+  board.sourceRules=[width("Pair of nets",1,"InNet('A','B')"),width("Supply",2,"InNet('VCC')"),width("General",3,"All")];
+  const written=()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.MINLIMIT]);
+  assert.equal(WaffleImportRules.apply(board,p).converted,3);
+  const original=written();
+  // As an import that kept the first record as a source rule left it.
+  board.appliedSourceRuleRecords=[2,3];
+  p.rules.list=p.rules.list.filter(r=>r.origin?.record!==1);
+  for(const r of p.rules.list)if(r.origin?.record)r.priority=r.origin.record-1;
+  assert.deepEqual(written(),original);
+}
+
+// Lengths taken from a record in delay units by an earlier import: the rule stays the board's, and its record is written as it was.
+{
+  const p=A.project("Earlier delays"),board=p.documents.find(d=>d.kind==="pcb");
+  const record=units=>"RULEKIND=Length|ENABLED=TRUE|NETSCOPE=AnyNet|LAYERKIND=SameLayer|MINLIMIT=0mil|MAXLIMIT=100000mil|MAXDELAY=150.0|USEDELAYUNITS="+units+"|NAME=Delay|PRIORITY=1|SCOPE1EXPRESSION=All|SCOPE2EXPRESSION=All";
+  board.sourceRules=[record("FALSE")];assert.equal(WaffleImportRules.apply(board,p).converted,1);
+  board.sourceRules=[record("TRUE")];
+  const file=X.exportBoard(p,board);
+  assert.deepEqual(WafflePCB.asciiRuleRecords(file.content).map(line=>WaffleAltiumRules.describe(line).fields),board.sourceRules.map(line=>WaffleAltiumRules.describe(line).fields));
+  assert.ok(!file.diagnostics.some(d=>/“Delay”/.test(JSON.stringify(d))));
+}
+
+// Rules scoped to a layer follow it when the stack-up gives it another name: they are written with the name the file gives
+// the layer, and an edit of one is written too.
+{
+  const p=A.project("Renamed layer"),board=p.documents.find(d=>d.kind==="pcb"),copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+  board.stackup={version:1,source:"Altium",layers:[copper("Top","L1"),core("Core 1"),copper("Inner 1","L2"),core("Core 2"),copper("Inner 2","L3's"),core("Core 3"),copper("Bottom","L4")],drillPairs:[]};
+  const gap=(name,priority,scope)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP=5mil|GENERICCLEARANCE=5mil";
+  board.sourceRules=[gap("One",1,"InNet('GND') And OnLayer('L2')"),gap("Two",2,"OnLayer('L1', 'L3''s')"),gap("Net",3,"InNet('L2')"),gap("All",4,"All")];
+  assert.equal(WaffleImportRules.apply(board,p).converted,4);
+  const written=()=>{const file=X.exportBoard(p,board);assert.ok(!file.diagnostics.some(d=>/retained/.test(JSON.stringify(d))));return WafflePCB.asciiRuleRecords(file.content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.GAP]);};
+  const before=written();assert.deepEqual(before.map(r=>r[2]),["InNet('GND') And OnLayer('L2')","OnLayer('L1', 'L3''s')","InNet('L2')","All"]);
+  board.stackup.layers.find(l=>l.key==="Inner 1").name="Ground";board.stackup.layers.find(l=>l.key==="Inner 2").name="Power";
+  const after=before.map(r=>r.slice());after[0][2]="InNet('GND') And OnLayer('Ground')";after[1][2]="OnLayer('L1', 'Power')";
+  assert.deepEqual(written(),after);
+  WaffleProjectRules.edit(p,b=>{b.list.find(r=>r.name==="One").gap=.254;});after[0][3]="10mil";
+  assert.deepEqual(written(),after);
+  // A net the file gives another name, as it differs from one only in capitals, is followed in the same scope.
+  board.items=["GND","gnd"].map((net,k)=>({id:"case"+k,kind:"track",layer:"Top",net,width:.2,points:[[1,1+k],[5,1+k]]}));
+  after[0][2]="(InNet('GND') Or InNet('gnd_2')) And OnLayer('Ground')";
+  assert.deepEqual(written(),after);
+}
+
+// The Clearance rule an import adds for what its converted rules leave open is Waffle's and not the file's: an export has the
+// records as they were until the user changes it. A rule held to less than its record, for the same reason, keeps its record.
+{
+  const odd="TouchesRoom('R')",gap=(name,priority,scope,mil)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP="+mil+"mil|GENERICCLEARANCE="+mil+"mil";
+  const open=records=>{
+    const p=A.project("Clearance left open"),board=p.documents.find(d=>d.kind==="pcb");board.sourceRules=records;WaffleImportRules.apply(board,p);
+    return {p,board,rule:n=>R.stored(board,p).list.find(r=>r.type==="clearance"&&r.name===n),written:()=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.fields.GAP,r.fields.GENERICCLEARANCE])};
+  };
+  const own=["Own","1","10mil","10mil"],narrow=["Odd","2","4mil","4mil"],records=[gap("Own",1,"InNet('A')",10),gap("Odd",2,odd,4)];
+  const left=open(records);assert.equal(left.rule("Clearance").gap,.1016);assert.deepEqual(left.written(),[own,narrow]);
+  WaffleProjectRules.edit(left.p,b=>{b.list.find(r=>r.id===left.rule("Clearance").id).gap=.127;});
+  assert.deepEqual(left.written(),[own,narrow,["Clearance","3","5mil","5mil"]]);
+  const less=open([...records,gap("General",3,"All",8)]);assert.equal(less.rule("General").gap,.1016);
+  assert.deepEqual(less.written(),[own,narrow,["General","3","8mil","8mil"]]);
+  WaffleProjectRules.edit(less.p,b=>{b.list.find(r=>r.id===less.rule("General").id).gap=.127;});
+  assert.deepEqual(less.written(),[own,narrow,["General","3","5mil","5mil"]]);
+  // A board imported before such a rule was added, and one on Waffle's default: neither gets a record from it.
+  const before=open(records);WaffleProjectRules.edit(before.p,b=>{b.list=b.list.filter(r=>r.id!==before.rule("Clearance").id);});
+  assert.deepEqual(before.written(),[own,narrow]);
+  const stock=open(records),id=stock.rule("Clearance").id;WaffleProjectRules.edit(stock.p,b=>{const r=b.list.find(x=>x.id===id),{gap,comment}=R.make("clearance","Clearance");Object.assign(r,{gap,comment});});
+  assert.deepEqual(stock.written(),[own,narrow]);
+}
+
+// An edited rule is written in the fields Altium keeps its values in, and an unedited one as it was. Raw fields are compared:
+// a reader of both spellings hides a value written beside the one Altium uses.
+{
+  const head=(kind,name,scope="All",net="AnyNet")=>"RULEKIND="+kind+"|NAME="+name+"|ENABLED=TRUE|PRIORITY=1|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE="+net+"|LAYERKIND=SameLayer|";
+  const widths=(min,layers=["TOPLAYER","MIDLAYER1","MIDLAYER7","BOTTOMLAYER"])=>layers.flatMap(l=>[l,l+"_{6F13}"].map(x=>x+"_MINWIDTH="+min+"mil|"+x+"_MAXWIDTH=9mil|"+x+"_PREFWIDTH=6mil")).join("|");
+  const records=[head("DiffPairsRouting","Pairs")+"MINLIMIT=5mil|MOSTFREQGAP=6mil|MAXLIMIT=8mil|MAXUNCOUPLEDLENGTH=500mil|"+widths(4),
+    head("Clearance","Gap","All","DifferentNets")+"GAP=5mil|GENERICCLEARANCE=5mil",head("BoardOutlineClearance","Edge","All","DifferentNets")+"GAP=10mil|GENERICCLEARANCE=10mil",
+    head("AcuteAngle","Acid")+"MINIMUM= 6.00000000000000E+0001|CHECKTRACKSONLY=TRUE",head("RoutingCorners","Corners")+"CORNERSTYLE=45-Degree|MINSETBACK=10mil|MAXSETBACK=20mil",
+    head("RoutingTopology","Topology")+"TOPOLOGY=Shortest"];
+  const open=()=>{
+    const p=A.project("Edited rules"),board=p.documents.find(d=>d.kind==="pcb");
+    const copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+    board.stackup={version:1,layers:[copper("Top","Top Layer"),core("Core 1"),copper("Inner 1","Power"),core("Core 2"),copper("Bottom","Bottom Layer")],drillPairs:[]};
+    board.sourceRules=records.slice();
+    assert.deepEqual(WaffleAltiumRuleConversion.sourceReport(records,board).map(r=>r.reason).filter(r=>r&&!/outline and cutouts/.test(r)),[]);
+    assert.equal(WaffleImportRules.apply(board,p).converted,records.length);
+    return {p,board,edit:fn=>WaffleProjectRules.edit(p,b=>fn(type=>b.list.find(r=>r.type===type&&r.origin?.record),b))};
+  };
+  const fields=line=>({...WaffleAltiumRules.describe(line).fields}),raw=({p,board})=>WafflePCB.asciiRuleRecords(X.exportBoard(p,board).content).map(fields);
+  const before=records.map(fields),kept=open();
+  assert.deepEqual(raw(kept),before,"unedited");
+  const edited=open();
+  edited.edit(rule=>{
+    Object.assign(rule("diffPairsRouting"),{gapMin:.1016,widthMin:.127});rule("clearance").gap=.1524;rule("boardOutlineClearance").gap=.381;
+    rule("acuteAngle").minAngle=75;rule("routingCorners").style="90";rule("routingTopology").topology="daisyChainMidDriven";
+  });
+  const each=(suffix,value)=>Object.fromEntries(["TOPLAYER","MIDLAYER1","BOTTOMLAYER"].flatMap(l=>[l,l+"_{6F13}"]).map(l=>[l+"_"+suffix,value]));
+  const changes=[{MINLIMIT:"4mil",...each("MINWIDTH","5mil")},{GAP:"6mil",GENERICCLEARANCE:"6mil"},{GAP:"15mil",GENERICCLEARANCE:"15mil"},
+    {MINIMUM:"7.50000000000000E+0001"},{CORNERSTYLE:"90-Degree"},{TOPOLOGY:"Daisy_MidDriven"}];
+  assert.deepEqual(raw(edited),before.map((f,i)=>({...f,...changes[i]})));
+  // A layer row of the rule goes to that layer. A new rule has all of Altium's fields, and names a layer as the board does.
+  const added=open();
+  added.edit((rule,b)=>{
+    rule("diffPairsRouting").layers={"Inner 1":{widthMin:.0762}};
+    b.list.push({...rule("diffPairsRouting"),id:"new-pairs",name:"New pairs",priority:2,origin:undefined,scope:WaffleDesignQueryRecord.create('object on layer "Inner 1"')});
+  });
+  const [row,fresh]=[raw(added)[0],raw(added).at(-1)];
+  assert.deepEqual([row.TOPLAYER_MINWIDTH,row.MIDLAYER1_MINWIDTH,row["MIDLAYER1_{6F13}_MINWIDTH"],row.BOTTOMLAYER_MINWIDTH],["4mil","3mil","3mil","4mil"]);
+  assert.equal(fresh.SCOPE1EXPRESSION,"OnLayer('Power')");
+  assert.deepEqual([fresh.MINLIMIT,fresh.MOSTFREQGAP,fresh.MAXLIMIT,fresh.TOPLAYER_MINWIDTH,fresh.MIDLAYER1_MINWIDTH,fresh.BOTTOMLAYER_MAXWIDTH,fresh.MINGAP,fresh.MINWIDTH],
+    ["5mil","6mil","8mil","4mil","3mil","9mil",undefined,undefined]);
+  // A record with the names an earlier Waffle wrote is read as before, and an edit leaves none of them.
+  const older=open();
+  older.board.sourceRules[0]=head("DiffPairsRouting","Pairs")+"MINWIDTH=4mil|PREFEREDWIDTH=6mil|MAXWIDTH=9mil|MINGAP=5mil|PREFEREDGAP=6mil|MAXGAP=8mil|MAXUNCOUPLEDLENGTH=500mil";
+  assert.deepEqual(raw(older)[0],fields(older.board.sourceRules[0]));
+  older.edit(rule=>{rule("diffPairsRouting").gapMin=.1016;});
+  const renewed=raw(older)[0];
+  assert.deepEqual(Object.keys(renewed).filter(k=>/^(MIN|MAX|PREF\w*)(WIDTH|GAP)$/.test(k)),[]);
+  assert.deepEqual([renewed.MINLIMIT,renewed.MAXLIMIT,renewed.TOPLAYER_MINWIDTH,renewed.BOTTOMLAYER_MAXWIDTH],["4mil","8mil","4mil","9mil"]);
 }
 
 // An editable layer width table writes Altium's corresponding dimensions in the ASCII file.

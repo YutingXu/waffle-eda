@@ -115,6 +115,22 @@ function makeFixture() {
   assert.equal(rtClean.documents[0].ruleCheckSelection, undefined, "deleted ruleCheckSelection stays absent after round-trip");
 }
 
+// The online engine leaves out what only Waffle's default rule of a kind governs: findings come with the first other rule,
+// where it applies, and go with it.
+{
+  const {project, board, defs} = makeFixture(), engine = WaffleDRCView.online();
+  WaffleSignals.attach(project);
+  board.ruleCheckSelection = {batch: ["widthDefaults"], online: ["widthDefaults"]};
+  const edit = change => { const set = R.migrate(R.stored(board, project)); change(set); R.store(board, project, set); };
+  const found = () => engine.update(board, defs, R.stored(board, project), {project}).violations.filter(v => v.type === "width").length;
+  edit(() => {});
+  assert.equal(found(), 0);
+  edit(set => R.placeRule(set.list, R.make("width", "Own", {min: 0.15}), 1));
+  assert.equal(found(), 1);
+  edit(set => { set.list = set.list.filter(r => r.name !== "Own"); });
+  assert.equal(found(), 0);
+}
+
 // 5. import-rules.js pending() is not falsely cleared by native ruleCheckSelection edits.
 {
   const project = A.project("Unadopted Altium");

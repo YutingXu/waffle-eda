@@ -207,7 +207,7 @@ globalThis.WafflePCBEdit = (() => {
       if (!s.has(i.id)) continue;
       const net = i.net || "";
       if (key === "width" && i.kind === "track" && !isKeepout(i)) {
-        const r = q("width", {net, layer: i.layer || "Top"}); if (!r) continue;
+        const r = q.trackWidth({net, layer: i.layer || "Top"}); if (!r) continue;
         if (r.min != null && value < r.min - EPS) flag(i, "Width", r.min, "min", r.ruleName, r.min);
         else if (r.max != null && value > r.max + EPS) flag(i, "Width", r.max, "max", r.ruleName, r.max);
       } else if (i.kind === "via" && key !== "width") {

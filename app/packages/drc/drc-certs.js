@@ -47,11 +47,11 @@ globalThis.WaffleDRCCerts = (() => {
   const shape = f => f.net + "|" + f.span[0] + "," + f.span[1] + "|" + f.ck + "|" + f.kind + "|" + (f.component ?? "") + "|" + (f.layer ?? "") + "|" + (f.pin ?? "") +
     "|" + (f.drill ?? "") + "|" + (f.diameter ?? "") + "|" + (f.width ?? "") + "|" + (f.padKind ?? "") + "|" + f.label + "|" + f.id;
   const points = (a, b) => a.length === b.length && a.every((v, k) => v[0] === b[k][0] && v[1] === b[k][1]);
-  // What pieceGap reads: the core and its radius, and where a pad's drill is (its size is in shape(), and a via's
+  // What pieceGap reads: the core and its radius, the centre of its arc, and where a pad's drill is (its size is in shape(), and a via's
   // is at its core).
   const NONE = [];
   const sameCopper = (a, b) => a.pieces || b.pieces ? a.pieces?.length === b.pieces?.length && a.pieces.every((q, k) => sameCopper(q, b.pieces[k])) :
-    a.radius === b.radius && points(a.core, b.core) && points(a.boreAxis || NONE, b.boreAxis || NONE);
+    a.radius === b.radius && points(a.core, b.core) && points(a.arc ? [a.arc.c] : NONE, b.arc ? [b.arc.c] : NONE) && points(a.boreAxis || NONE, b.boreAxis || NONE);
   const same = (a, b) => shape(a) === shape(b) && sameCopper(a, b);
   // rules.js sideSpan(): the copper span of a layer name.
   function sideSpan(layer) {
@@ -79,8 +79,8 @@ globalThis.WaffleDRCCerts = (() => {
     let work = 0, t0 = performance.now();
     const pause = () => {work += performance.now() - t0;}, resume = () => {t0 = performance.now();};
     const compile = rules => AR().compiled(doc,{rules,project,defs});
-    const readsSubject = rules => rules.some(r => !X.allScope(r.scope) || !X.allScope(r.scope2));
-    let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(CR);
+    const readsSubject = c => c.byType.clearance.some(r => !X.allScope(r.scope) || !X.allScope(r.scope2)) || c.above().size > 0;
+    let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(R);
     const reach = Math.max(0, ...CR.map(X.clearanceMax)), band = reach + slack;
     let drcReach = reach, held = reach;
     // Per feature: its item's row, its place in the item, its object (pad, track: the batch DRC reports one
@@ -228,7 +228,7 @@ globalThis.WaffleDRCCerts = (() => {
     const relevant = (i, j) => featNet[i] !== featNet[j] && !(SPAN1.at(i) < SPAN0.at(j) || SPAN1.at(j) < SPAN0.at(i));
     // The order a pair is held and measured in (rules.js pairGap): no edit of the board's order changes it.
     const before = (i, j) => {const a = featRow[i].id, b = featRow[j].id; return a < b || a === b && featOrd[i] < featOrd[j];};
-    const bad = p => (PF.at(p) & EXACT) !== 0 && QD.at(PQ.at(p)) + X.EPS < GAP[PV.at(p)];
+    const bad = p => (PF.at(p) & EXACT) !== 0 && distance(p) + X.EPS < GAP[PV.at(p)];
     // The closest point of each pair that has been a finding, until its copper changes: a rule edit lists every finding
     // again. Other pairs hold none, as pointOf can measure it from the same features.
     const closest = new Map();
@@ -243,14 +243,22 @@ globalThis.WaffleDRCCerts = (() => {
       PF.set(p, d < band ? EXACT : FAR);
       if (d < band) {if (q < 0) PQ.set(p, QD.push(d)); else QD.set(q, d);}
     }
+    // near: the exact distance of a pair with an arc whose stored distance, along the arc's chords, is too close to the
+    // pair's gap to tell on which side it is (rules.js pieceGap). Another gap makes it again.
+    const near = new Map(), distance = p => near.get(p) ?? QD.at(PQ.at(p));
+    function settle(p, a, b, g) {
+      if (near.size) near.delete(p);
+      if (PF.at(p) & EXACT && Math.abs(QD.at(PQ.at(p)) - g) <= X.MAX_SLACK && X.nearLimit(QD.at(PQ.at(p)), g, X.arcSlack(a, b))) near.set(p, X.pieceGap(a, b, g).d);
+    }
     // The rule and gap of pair p under rules c again (index: each Clearance rule's place in them). It is measured, and
     // true returned, when its bound does not keep the gap.
     function resolve(p, c, index) {
       const a = feat(PA.at(p)), b = feat(PB.at(p)), r = c.clearanceRule(a, b), g = r ? X.clearanceGap(r, a.ck, b.ck) : -Infinity;
-      PV.set(p, r ? required(index.get(r), g) : 0);
-      if (PF.at(p) & EXACT || (PF.at(p) & FAR ? band : gapOf(PA.at(p), PB.at(p))) >= g) return false;
-      exact(p, a, b); stats.narrow++;
-      return true;
+      PV.set(p, r ? required(index.get(r.base ?? r), g) : 0);
+      const known = PF.at(p) & EXACT || (PF.at(p) & FAR ? band : gapOf(PA.at(p), PB.at(p))) >= g;
+      if (!known) {exact(p, a, b); stats.narrow++;}
+      settle(p, a, b, g);
+      return !known;
     }
     // Certify one candidate pair (its boxes nearer than held). A pair no rule matches is kept too (gap -Infinity,
     // never a violation), so a rule edit that matches it later is answered from the store.
@@ -265,7 +273,7 @@ globalThis.WaffleDRCCerts = (() => {
         next = nextOf(p, f);
         if (PF.at(p) & DEAD) {release(p); continue;}
         if (bad(p)) out = null;
-        PF.set(p, DEAD); dead++; closest.delete(p);
+        PF.set(p, DEAD); dead++; closest.delete(p); near.delete(p);
       }
       HEAD.set(f, -1);
     }
@@ -401,7 +409,7 @@ globalThis.WaffleDRCCerts = (() => {
         IDS.forEach(each);
         for (let f = 0; f < alive.length; f++) each(f);
       }
-      R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
+      R = c; CR = CR2; set = c.set; scoped = readsSubject(R); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
       if (reach2 > held) {held = reach2; for (const _ of pairPass());}
       stats.arithmetic += arithmetic;
       return {ms: performance.now() - t, arithmetic, narrow};
@@ -466,7 +474,7 @@ globalThis.WaffleDRCCerts = (() => {
       for (const p of hits) {
         // One result per object pair (a pad, a whole track), as the batch DRC takes it. It names them in board order.
         const i = PA.at(p), j = PB.at(p), oa = featObj[i], ob = featObj[j], k = Math.min(oa, ob) * 67108864 + Math.max(oa, ob), was = best.get(k);
-        const v = {p, d: QD.at(PQ.at(p)), at: null, first: featOrd[i], second: featOrd[j]};
+        const v = {p, d: distance(p), at: null, first: featOrd[i], second: featOrd[j]};
         if (was?.d === v.d) for (const x of [was, v]) x.at ??= pointOf(x.p); // (the point ranks equally close pairs)
         if (!was || X.rank(v, was) < 0) best.set(k, v);
       }

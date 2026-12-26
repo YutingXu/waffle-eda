@@ -432,6 +432,28 @@ if (patched("H6 connectivity.js", [WaffleConnectivity.inspect], "joins (and so s
   d.items.unshift({id: "edge", kind: "track", net: "X", layer: "Top", width: .2, points: [[.1, 10], [.1, 11]]});
   assert.deepEqual(inside(0), ["edge"], "a track that touches a keep-out is still in it");
 }
+// An aperture in a plane (planeVoid) opens the plane's copper only: a barrel, a pad or a part over it breaks nothing, and
+// placement may use the spot. Copper of the plane inside it is still reported, and an ordinary keep-out holds everything.
+{
+  const pad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Multi", drill: .5}, lib = new Map([["TH", {id: "TH", footprint: {pads: [pad], shapes: []}}]]);
+  const part = {id: "p", kind: "part", def: "TH", ref: "J1", x: 8, y: 8, layer: "Top"}, via = {id: "v", kind: "via", x: 4, y: 4, diameter: .6, drill: .3, net: "A"};
+  const d = pcbDoc([]), plane = PP.make([[1, 1], [39, 1], [39, 19], [1, 19]], {layer: "Top", net: "GND"});
+  d.items.push(plane, padAt("pg", "GND", 30, 10)); PP.apply(d, lib, {}); d.items.push(part, via);
+  const area = {...D.keepoutItem({type: "fill", a: [2, 2], b: [12, 12]}, {layer: "Top"})};
+  const held = extra => {
+    const doc = {...d, items: [...d.items, {...area, ...extra}]};
+    return [D.keepoutViolations(doc, lib).map(v => v.id).sort(), D.keepoutHoldsPart(D.boardKeepouts(doc, lib)[0], part, lib, doc)];
+  };
+  assert.deepEqual(held({planeVoid: true}), [[plane.id], false]);
+  // Restrictions the aperture states hold (an import and the inspector can set both): without copper the pour may cross it.
+  assert.deepEqual(held({planeVoid: true, keepoutRestrictions: 31 & ~Waffle.keepoutBits.copper}), [["p", "v"], true]);
+  // The inspector's boxes start from what the aperture holds.
+  const aperture = {kind: "graphic", layer: "Top", keepout: true, planeVoid: true};
+  D.toggleKeepoutBit([aperture], "via", true);
+  assert.deepEqual(["track", "via", "copper", "smdPad"].map(kind => Waffle.keepoutBlocks(aperture, kind)), [false, true, true, false]);
+  D.toggleKeepoutBit([aperture], "via", false); assert.ok(!("keepoutRestrictions" in aperture));
+  assert.deepEqual(held({}), [["p", "v", plane.id].sort(), true]);
+}
 // M6: keep-out DRC and dimension output load with the rules and board modules.
 if (patched("M6 lazy.js", [WaffleLazy.board().join()], "WafflePCBDraw")) {
   assert.ok(WaffleLazy.board().includes("WafflePCBDraw"), "M6: board prefetch includes the draw module");

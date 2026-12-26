@@ -18,6 +18,46 @@ const cases = [];
 const test = (name, run) => cases.push({name, run});
 
 // ---------------------------------------------------------------- independent geometry
+test("a route around an arc keeps its clearance to the arc, not to the arc's chords", () => {
+  for (let k = 0; k < 40; k++) {
+    const r = 1 + k * .25, arc = {kind:"arc", c:[0, 0], r, start:20 + k % 30, end:160 - k % 17, ccw:true}, points = Waffle.arcProjection(arc);
+    const y = Math.sign(points[points.length >> 1][1]) * (r + .05), end = r + 1.5;
+    const board = {kind:"pcb", outline:[[-20, -20], [20, -20], [20, 20], [-20, 20]], items:[{id:"arc", kind:"track", layer:"Top", net:"B", width:.2, arc, points, locked:true},
+      ...[-end, end].map((x, i) => ({id:"p" + i, kind:"pad", x, y, w:.2, h:.2, shape:"round", layer:"Top", net:"SIG"}))]};
+    const out = R.route(board, new Map(), {net:"SIG", from:[-end, y], to:[end, y], layer:"Top", width:.2});
+    assert.ok(out.ok);
+    // The whole arc bends away from the route, so the circle is the nearest copper.
+    const gap = Math.min(...out.plan.add.flatMap(t => t.points.slice(1).map((p, i) => segSeg(t.points[i], p, [0, 0], [0, 0])))) - r - .2;
+    assert.ok(gap > .2 - 1e-6, "radius " + r + ": " + gap);
+  }
+});
+const minGap = (a, b) => Math.min(...a.slice(1).flatMap((p, i) => b.slice(1).map((q, j) => segSeg(a[i], p, b[j], q))));
+test("a via and a shove keep their clearance to an arc, not to the arc's chords", () => {
+  let vias = 0;
+  for (let k = 0; k < 20; k++) {
+    const r = 1 + k * .5, arc = {kind:"arc", c:[0, 0], r, start:20, end:160, ccw:true}, points = Waffle.arcProjection(arc), i = points.length >> 1;
+    // Beside the middle of a chord, where the arc is farthest from it.
+    const m = [(points[i][0] + points[i + 1][0]) / 2, (points[i][1] + points[i + 1][1]) / 2], l = Math.hypot(...m), bulge = r - l;
+    const items = [{id:"arc", kind:"track", layer:"Top", net:"B", width:.2, arc, points, locked:true}], outline = [[-30, -30], [30, -30], [30, 30], [-30, 30]];
+    for (const [off, ok] of [[-bulge / 2, false], [.0011, true]]) {
+      const d = r + .1 + .2 + .3 + off, at = m.map(v => v / l * d);
+      const s = R.begin({kind:"pcb", outline, items}, new Map(), {net:"SIG", layer:"Top", start:at.map(v => v * 1.3), mode:"walkaround"});
+      s.move(at);
+      assert.equal(!!s.addVia(at)?.ok, ok, "radius " + r + ", " + off); vias++;
+    }
+  }
+  assert.equal(vias, 40);
+  // Copper that may move: the route pushes an arc whose chords, but not the arc itself, are far enough from it.
+  for (let k = 0; k < 12; k++) {
+    const r = 1 + k * .5, arc = {kind:"arc", c:[0, 0], r, start:20, end:160, ccw:true}, points = Waffle.arcProjection(arc), i = points.length >> 1;
+    const m = [(points[i][0] + points[i + 1][0]) / 2, (points[i][1] + points[i + 1][1]) / 2], l = Math.hypot(...m), u = [m[0] / l, m[1] / l];
+    const d = r + .4 - (r - l) / 2, at = t => [u[0] * d - u[1] * t, u[1] * d + u[0] * t];
+    const board = {kind:"pcb", outline:[[-30, -30], [30, -30], [30, 30], [-30, 30]], items:[{id:"arc", kind:"track", layer:"Top", net:"B", width:.2, arc, points}]};
+    const out = R.begin(board, new Map(), {net:"SIG", layer:"Top", start:at(-8), width:.2, mode:"push", corner:"any"}).move(at(8)), moved = out.pushed.find(x => x.id === "arc")?.points;
+    const line = routeItems(out, "SIG")[0].points, gap = moved ? minGap(line, moved) : Math.min(...line.slice(1).map((p, j) => segSeg(line[j], p, [0, 0], [0, 0]))) - r;
+    assert.ok(gap - .2 >= .2 - 1e-6, "radius " + r + ": " + (gap - .2) + " " + !!moved);
+  }
+});
 test("independent segment distance handles crosses, touches and degeneracy", () => {
   const start = [0, 0], end = [4, 0];
   for (const [a, b, want] of [
@@ -98,6 +138,14 @@ test("the obstacle index respects track-only and via-only keepouts", () => {
   assert.equal(hits(0, "via"), false);
   assert.equal(hits(10, "track"), false);
   assert.equal(hits(10, "via"), true);
+});
+
+test("a via may cross an aperture in a plane, and not a keep-out there", () => {
+  const blocked = extra => {
+    const world = R.world({kind:"pcb", items:[{id:"k", kind:"graphic", layer:"Inner 1", keepout:true, width:.25, points:[[0, -1], [0, 1]], ...extra}]}, new Map(), {revision:1});
+    return R.core.candidates(world, 0, 0, 0, 0, .2, 0, 127, "via") > 0;
+  };
+  assert.deepEqual([blocked({}), blocked({planeVoid:true})], [true, false]);
 });
 
 test("walkaround routes around vias and tracks, keeps clearance and reaches the pad", () => {
@@ -522,6 +570,9 @@ test("version 2 rules from rules.js: net clearance, preferred width, via style a
     assert.ok(audit(items.filter(i => i.id !== "hv"), .2).worst >= -1e-6, "0.2 mm to LV");
     const dp = R.core.rulesFor(board).diffPair("D+", "D-", "USB", "Top");
     assert.equal(dp.width, .12); assert.equal(dp.gap, .18);
+    // A track of a pair takes the width limits the check holds it to: Width's, as no rule of this board came from Altium.
+    const widths = net => { const {min, preferred, max} = R.core.rulesFor(board).width(net, "Top"); return [min, preferred, max]; };
+    assert.deepEqual([widths("D+"), widths("SIG")], [[.1, .3, 2], [.1, .3, 2]]);
   } finally { globalThis.WaffleRules = saved; }
 });
 

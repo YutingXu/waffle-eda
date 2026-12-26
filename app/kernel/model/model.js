@@ -1610,9 +1610,10 @@ globalThis.Waffle = (() => {
     if (entry) return entry.names ??= globalThis.Waffle.connectivity(doc, defs);
     return globalThis.Waffle.connectivity(doc, defs);
   }
-  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five.
+  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five. An aperture in a plane
+  // (planeVoid) only opens the plane's copper, unless it states restrictions: a via, a pad or a track may cross it.
   const keepoutBits=Object.freeze({via:1,track:2,copper:4,smdPad:8,throughPad:16});
-  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null||!!(item.keepoutRestrictions&keepoutBits[kind]);
+  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null?!item.planeVoid||kind==="copper":!!(item.keepoutRestrictions&keepoutBits[kind]);
   // An absolute drag reuses the geometry captured at its mark.
   // An image markup has no x/y: it sits in its image's own coordinates and moves with the image.
   function moveItem(item,dx,dy,src=item) {

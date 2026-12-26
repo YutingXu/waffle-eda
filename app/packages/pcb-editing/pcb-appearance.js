@@ -599,14 +599,16 @@ globalThis.WafflePCBAppearance = (() => {
   const KEEPOUT_RESTRICTIONS=Object.freeze([
     ["track","Tracks"],["via","Vias"],["copper","Copper pours"],["smdPad","SMD pads"],["throughPad","Through-hole pads"]
   ]);
-  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:31;};
+  // What a keep-out without stated restrictions holds: everything, or the plane's copper for an aperture in a plane.
+  const unstatedMask=item=>item?.planeVoid?Waffle.keepoutBits.copper:31;
+  const keepoutMask=item=>{const v=item?.keepoutRestrictions;return Number.isInteger(v)&&v>=0&&v<=31?v:unstatedMask(item);};
   function toggleKeepoutBit(items,key,on){
     const bit=Waffle.keepoutBits[key];
     if(!bit)return;
     const list=Array.isArray(items)?items:items?[items]:[];
     for(const it of list){
       const cur=keepoutMask(it),next=on?(cur|bit):(cur&~bit);
-      if(next===31)delete it.keepoutRestrictions;
+      if(next===unstatedMask(it))delete it.keepoutRestrictions;
       else it.keepoutRestrictions=next;
     }
   }

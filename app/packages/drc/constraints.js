@@ -219,6 +219,8 @@ globalThis.WaffleConstraints = (() => {
     M.classesOf = n => classMap.get(n) || [];
     M.pairOf = n => pairOf.get(n) || null;
     M.templates = () => templates(set);
+    // The width limits the check holds a net's tracks to on a layer.
+    const heldWidth = (net, layer) => q.trackWidth({net, layer});
     // ---- delay (ps/mm) per layer and width; vias at the outer-layer Dk.
     const factors = new Map();
     function factor(layer, width) {
@@ -453,7 +455,7 @@ globalThis.WaffleConstraints = (() => {
       cells.widthActual = fmtRange(a.wmin, a.wmax);
       // Width: every layer the net uses against its own effective rule there.
       for (const [l, v] of a.layers) {
-        const c = l === layer ? w : q("width", {net, layer: l});
+        const c = heldWidth(net, l);
         if (!c) continue;
         checked = true;
         if (c.min != null && v.wmin + EPS < c.min || c.max != null && v.wmax - EPS > c.max) fails.add("widthActual");
@@ -547,7 +549,9 @@ globalThis.WaffleConstraints = (() => {
         const c = coupling(e.get(row.positive)?.tracks || [], e.get(row.negative)?.tracks || [], dp?.gapMax);
         cells.gapActual = c.gap; cells.uncoupled = c.uncoupled;
         if (dp) {
-          if (c.gap != null && c.gap + EPS < dp.gapMin) fails.add("gapActual");
+          // The gap of a pair rule from Altium is a minimum only where no Clearance rule holds the space (see rules.js pairClearance).
+          const least = dp.impedance || !Rl.altiumRules(boardDoc, project).has(dp.ruleId) ? dp.gapMin : q.pairClearance(row.name, layer);
+          if (c.gap != null && least != null && c.gap + EPS < least) fails.add("gapActual");
           if (dp.maxUncoupled != null && c.uncoupled - EPS > dp.maxUncoupled) fails.add("uncoupled");
         }
         const w = pos.width || neg.width;
@@ -597,7 +601,7 @@ globalThis.WaffleConstraints = (() => {
           if (!inScope(t)) continue;
           n++; lo = Math.min(lo, t.width); hi = Math.max(hi, t.width);
           const key = t.net + "\u0001" + t.layer;
-          let c = wc.get(key); if (c === undefined) wc.set(key, c = q("width", {net: t.net, layer: t.layer}));
+          let c = wc.get(key); if (c === undefined) wc.set(key, c = heldWidth(t.net, t.layer));
           if (c && (c.min != null && t.width + EPS < c.min || c.max != null && t.width - EPS > c.max)) bad++;
         }
         if (row.scope.kind !== "layer") for (const x of all.vias) {
