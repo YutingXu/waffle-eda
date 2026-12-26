@@ -60,15 +60,6 @@ globalThis.WaffleECOView = (() => {
   }
   let pendingOpen=null;
   function open(ctx,o={}){
-    if(o.settings&&globalThis.WaffleProjectWindowClient?.isMirror?.()){
-      const client=globalThis.WaffleProjectWindowClient;
-      if(typeof client.forward==="function"){
-        Promise.resolve(client.forward("tool-action",{action:"sync-settings",args:{docId:ctx?.doc?.id||null}})).catch(err=>{
-          ctx?.info?.(err?.message||"Open Sync settings from the main project window.");
-        });
-      }else ctx?.info?.("Open Sync settings from the main project window.");
-      return null;
-    }
     const proj=()=>ctx.currentProject?.()||ctx.project;
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
@@ -82,8 +73,6 @@ globalThis.WaffleECOView = (() => {
       isCurrent: ctx.isCurrent,
       title:directionInit==="sch"?"Update schematics from PCB":"Update PCB from schematics",
       scope:"any",
-      requiresWriter:true,
-      action:directionInit==="sch"?"eco-reverse":"eco",
       args:{reverse:directionInit==="sch",docId:ctx.doc?.id||null},
       defaultHost:"float",
       preferredDockArea:"right",
@@ -105,7 +94,7 @@ globalThis.WaffleECOView = (() => {
         mountClose?.();
       }
     });
-    // A Mirror forwards the request and never builds: do not keep its context alive.
+    // An open that built nothing does not keep its context alive.
     const release=()=>{if(pendingOpen===handoff)pendingOpen=null;};
     Promise.resolve(opened).then(release,release);
     return opened;

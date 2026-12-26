@@ -205,16 +205,16 @@ async function commands(page) {
     await page.waitForFunction(() => WaffleNavHost.doc().items.find(i => i.id === "sym").entries.some(e => e.name === "EXTRA"));
     await act(page, "select");
   });
-  // A sheet symbol for a new sheet: the sheet is added when the form is accepted, the symbol on the click.
+  // A sheet symbol for a new sheet: the click adds both.
   await step(page, "new sheet for a sheet symbol", async () => {
     await act(page, "sch-sheet-symbol");
     const form = dialog(page, "Place sheet symbol");
     await form.getByLabel("Child sheet").selectOption("*new");
     await form.getByLabel("New sheet name").fill("Amplifier");
     await form.getByRole("button", {name: "Place"}).click();
+    await page.waitForFunction(() => WaffleNavHost.tool() === "sch-place");
+    await page.evaluate(() => WaffleSchObjects.click([160, 40]));
     await page.waitForFunction(() => WaffleNavHost.project().documents.some(d => d.name === "Amplifier"));
-    await page.keyboard.press("Escape");
-    await act(page, "select");
   });
   await page.evaluate(() => WaffleNavHost.selectDocument("sheet"));
   // Align objects: Left lines the parts up on the first one's left edge; Cancel moves nothing.

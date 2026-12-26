@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const clientSource = require("node:fs").readFileSync(require.resolve("../../app/shell/project-io-staging/project-window-client.js"), "utf8");
 require("../../app/shell/project-io-staging/window-workspace.js");
 require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/project-io-staging/leave-project.js");
 
 const W = globalThis.WaffleWindowWorkspace;
 const uuid = n => "01938100-0000-7000-8000-" + String(n).padStart(12, "0");
@@ -83,23 +84,26 @@ async function randomEdits(seed, seen) {
   const boardId = base.documents.find(doc => doc.kind === "pcb").id, boardOf = p => p.documents.find(doc => doc.id === boardId);
   const tabs = base.documents.map(doc => doc.id), other = tabs.find(id => id !== boardId);
 
-  // The model: the board's objects and the draft. An edit is one to three operations, each on an object of its own.
-  let model = {items:copy(boardOf(base).items), draft:base.revision.id}, edits = 0, closed = false;
+  // The model: the board's objects, the project's records of the work on it and the draft. An edit is one to three
+  // operations, each on an object or a record of its own.
+  const RECORDS = ["review", "insights", "simulation"], recordsOf = p => Object.fromEntries(RECORDS.map(field => [field, p[field]]));
+  let model = {items:copy(boardOf(base).items), records:{}, draft:base.revision.id}, edits = 0, closed = false;
   const made = new Map(), steps = [], past = [], future = [];
   const at = (items, id) => items.find(item => item.id === id);
-  const applyOne = ({kind, id, field, value, item, after}, items) => {
-    if (kind === "set") at(items, id)[field] = value;
+  const applyOne = ({kind, id, field, value, item, after}, items, records) => {
+    if (kind === "record") records[field] = copy(value);
+    else if (kind === "set") at(items, id)[field] = value;
     else if (kind === "remove") items.splice(items.findIndex(row => row.id === id), 1);
     else items.splice(after === undefined ? items.length : items.findIndex(row => row.id === after)+1, 0, copy(item));
   };
-  const apply = (edit, items) => { for (const op of edit.ops) applyOne(op, items); };
+  const apply = (edit, items, records) => { for (const op of edit.ops) applyOne(op, items, records); };
   // What an edit replaced, and the object a new one went after.
   const note = (edit, before, after) => {
     const {items} = boardOf(after);
     edit.draft = before.revision.id;
     for (const op of edit.ops) {
       const was = at(boardOf(before).items, op.id);
-      op.before = op.kind === "set" ? was[op.field] : was && copy(was);
+      op.before = op.kind === "record" ? before[op.field] && copy(before[op.field]) : op.kind === "set" ? was[op.field] : was && copy(was);
       if (op.kind === "add") op.after = items[items.findIndex(item => item.id === op.item.id)-1].id;
     }
   };
@@ -108,9 +112,9 @@ async function randomEdits(seed, seen) {
     if (edit.draft !== model.draft) return "draft";
     const items = copy(model.items);
     for (const op of edit.ops) {
-      const why = misfitOne(op, items);
+      const why = op.kind === "record" ? !same(model.records[op.field], op.before) && "record" : misfitOne(op, items);
       if (why) return why;
-      applyOne(op, items);
+      applyOne(op, items, {});
     }
     return null;
   }
@@ -126,14 +130,16 @@ async function randomEdits(seed, seen) {
     const part = items.find(item => item.kind === "part" && item.ref), named = Math.max(0, ...items.map(item => +/^X(\d+)$/.exec(item.ref)?.[1] || 0)), taken = new Set(), ops = [];
     const other = list => { const {id} = pick(list.filter(item => !taken.has(item.id))); taken.add(id); return id; };
     for (let left = pick([1, 1, 1, 2, 3]); left; left--) {
-      const change = random(), n = ++edits;
-      ops.push(change < .5 ? {kind:"set", id:other(free), field:"width", value:.2+n/1e4} :
+      const change = random(), n = ++edits, field = pick(RECORDS);
+      // (A script edits objects only.)
+      if (who !== "script" && random() < .1 && !taken.has(field)) { taken.add(field); ops.push({kind:"record", field, value:{n}}); }
+      else ops.push(change < .5 ? {kind:"set", id:other(free), field:"width", value:.2+n/1e4} :
         change < .6 ? {kind:"set", id:other(free), field:"locked", value:true} : change < .7 ? {kind:"remove", id:other(last)} :
         change < .85 ? {kind:"add", item:{id:uuid(1000+n), kind:"via", x:n, y:5, diameter:.6, drill:.3, layer:"Multi", net:"GND"}} :
         {kind:"add", item:{...copy(part), id:uuid(1000+n), x:n, ref:"X"+(named+left)}});
     }
     // The order in which an edit's operations are made.
-    const edit = {who, ops:["set", "remove", "add"].flatMap(kind => ops.filter(op => op.kind === kind)), label:"Edit "+(++edits)};
+    const edit = {who, ops:["record", "set", "remove", "add"].flatMap(kind => ops.filter(op => op.kind === kind)), label:"Edit "+(++edits)};
     made.set(edit.label, edit);
     return edit;
   }
@@ -142,7 +148,7 @@ async function randomEdits(seed, seen) {
   const HELD = "Ann is editing Board.", listeners = [], mainInfo = [], writer = WaffleAPI.headless(base, {info:text => mainInfo.push(text)}), held = writer.host;
   const session = {grant:"grant", localState:{projectWindows:{version:W.version, project, owner:primary, saved:[], current:{version:W.version, project, focused:primary,
     windows:[{id:primary, tabs:[other], active:other}, {id:secondary, tabs:[boardId], active:boardId}]}}},
-    setView:async view => { Object.assign(session.localState, view); }, requireClosure:async () => {}, flushDrafts:() => later(),
+    setView:async view => { Object.assign(session.localState, view); }, requireClosure:async () => {}, completeFor:() => true, flushDrafts:() => later(),
     workspaceDocuments:async id => [...held.project().documents].sort((a, b) => (b.id === id)-(a.id === id))};
   const mainHost = {project:held.project, currentId:() => other, folderProject:() => session, authoredRevision:held.revision, isDirty:() => true,
     on() {}, onEdit:heard => listeners.push(heard), info:text => mainInfo.push(text), lastInfo:() => mainInfo.at(-1), afterWorkspaceGesture:action => action(),
@@ -154,7 +160,7 @@ async function randomEdits(seed, seen) {
         rule(!misfit(op), label+" was made and does not fit: "+misfit(op));
         rule(!op.planned || op.read === held.revision()-1, label+" was made on another design than it was planned on");
         if (op.ops.length > 1 && op.who !== "main") count("several objects");
-        apply(op, model.items); past.push([before, kept]); future.length = 0;
+        apply(op, model.items, model.records); past.push([before, kept]); future.length = 0;
       }
       steps.push({label, revision:held.revision(), own:op ? op.who === "main" : label !== "Undo" && label !== "Redo"});
       for (const heard of listeners) heard();
@@ -174,9 +180,9 @@ async function randomEdits(seed, seen) {
   await main.discardPending();
   const here = () => {
     const op = invent(boardOf(held.project()), "main"), after = copy(held.project());
-    apply(op, boardOf(after).items);
+    apply(op, boardOf(after).items, after);
     note(op, held.project(), after);
-    assert.equal(mainHost.edit(() => apply(op, boardOf(held.project()).items), op.label), true);
+    assert.equal(mainHost.edit(() => apply(op, boardOf(held.project()).items, held.project()), op.label), true);
   };
   const switchDraft = () => {
     mainHost.edit(() => { held.project().revision = {id:uuid(900+steps.length), letter:"B", status:"draft"}; }, "Another draft");
@@ -243,7 +249,7 @@ async function randomEdits(seed, seen) {
   const waitFor = (what, answer) => { unanswered.add(what); answer.finally(() => unanswered.delete(what)).catch(error => rule(what.startsWith("save"), what+" failed: "+error.message)); };
   function user() {
     const op = invent(boardOf(view), "user");
-    waitFor(op.label, host.edit(() => apply(op, boardOf(view).items), op.label).shown.then(answer => { op.made = !!answer && !answer.changed; }));
+    waitFor(op.label, host.edit(() => apply(op, boardOf(view).items, view), op.label).shown.then(answer => { op.made = !!answer && !answer.changed; }));
   }
   function script() {
     const label = "Script "+(++edits), begun = asked.length, onItsWay = [...unanswered], from = shown, op = {}, by = extension(), planned = random() < .3;
@@ -286,7 +292,8 @@ async function randomEdits(seed, seen) {
   for (const [label, op] of made) if (op.who !== "main")
     assert.equal(steps.filter(step => step.label === label).length, op.made ? 1 : 0, label+": the answer is what happened");
   assert.deepEqual(boardOf(held.project()).items, model.items, "every edit did what was asked and nothing else");
-  assert.deepEqual(copy(boardOf(view)), copy(boardOf(held.project())), "the window shows the main project");
+  assert.deepEqual(copy(recordsOf(held.project())), copy(model.records), "and to the project's records");
+  assert.deepEqual(copy([boardOf(view), recordsOf(view)]), copy([boardOf(held.project()), recordsOf(held.project())]), "the window shows the main project");
 }
 
 require("../support/async-suite.cjs")(async () => {
@@ -297,7 +304,7 @@ require("../support/async-suite.cjs")(async () => {
   for (let seed = 1; seed <= 250; seed++)
     try { await randomEdits(seed, seen); } catch (error) { error.message = "seed "+seed+": "+error.message; throw error; }
   // A run that never met one of these proves nothing about it.
-  for (const met of ["at once", "user waited", "script waited", "several objects", "Undo", "Redo", "save", "not sent", "stale", "plan made", "plan not sent", "plan stale", "main window first", "held", "held plan", "replaced", "gone", "neighbour", "locked", "designator"])
+  for (const met of ["at once", "user waited", "script waited", "several objects", "Undo", "Redo", "save", "not sent", "stale", "plan made", "plan not sent", "plan stale", "main window first", "held", "held plan", "replaced", "gone", "neighbour", "locked", "designator", "record"])
     assert.ok(seen[met], "never met: "+met);
   let revision = 50, epoch = "first writer", shown, barrier, rejectEdit;
   const commands = [], listeners = {};
@@ -502,12 +509,12 @@ require("../support/async-suite.cjs")(async () => {
   WaffleNavHost.isDirty = () => true;
   WaffleNavHost.edit = () => { authored++; return true; };
   WaffleNavHost.afterWorkspaceGesture = action => action();
-  session.requireClosure = async () => {};
+  Object.assign(session, {requireClosure:async () => {}, completeFor:() => true});
   session.flushDrafts = async () => { authored++; };
   session.workspaceDocuments = async () => [{id:schematic}];
   const epochOf = (await WaffleProjectWindowClient.serve({operation:"snapshot",from:secondary,value:{document:schematic}})).epoch;
   globalThis.WaffleLazy = {need:async () => ({inspect(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
-  globalThis.Waffle = {locks:{declared:(kind, change) => change}};
+  globalThis.Waffle = {...Waffle, locks:{declared:(kind, change) => change}};
   const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
     data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});
   assert.deepEqual([receipt.revision,receipt.dirty,receipt.error,authored],[8,true,undefined,9]);
@@ -584,28 +591,30 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(WaffleProjectWindowClient.routeProbe({docId:schematic}), false, "a copy cannot target the original's detached tab");
   WaffleNavHost.act = action => actions.push(action);
   WaffleNavHost.selectDocument = async () => { current = null; };
-  for (const stage of ["closure", "module", "selection"]) {
+  const mainBridge = WaffleHost.workspaceWindow, dialogs = {querySelector:() => null}, start = (action, document = schematic) =>
+    WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data:{action,document,selection:["r1"]}}});
+  Object.assign(globalThis, {document:dialogs, WaffleKeymap:{wholeProject:(action, need) => action === "eco" || action === "open" && need === "main"}});
+  Object.assign(WaffleNavHost, {showing:() => false, select:ids => actions.push(ids)});
+  for (const stage of ["layout", "selection"]) {
     current = session;
-    session.requireClosure = async () => { if (stage === "closure") current = null; };
-    globalThis.WaffleLazy = {need:async () => {
-      if (stage === "module") current = null;
-      return {open:() => actions.push("panelize")};
-    }};
-    const data = {action:stage === "selection" ? "eco" : "panelize",args:{docId:board}};
-    await assert.rejects(WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data}}), /writer is unavailable/);
+    WaffleHost.workspaceWindow = async request => { if (stage === "layout") current = null; return mainBridge(request); };
+    await assert.rejects(start("eco"), /writer is unavailable/);
   }
-  assert.deepEqual(actions,[]);
+  WaffleHost.workspaceWindow = mainBridge;
+  current = session;
+  await assert.rejects(start("save"), /runs in its own window/);
+  await assert.rejects(start("eco", board), /unavailable in a detached/, "a document of another window");
 
   // Document activation may be cancelled or fail without rejecting.
-  current = session;
   WaffleNavHost.currentId = () => library;
   WaffleNavHost.selectDocument = async () => {};
-  await assert.rejects(WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",
-    data:{action:"eco",args:{docId:board}}}}), /tab is unavailable/);
+  await assert.rejects(start("eco"), /tab is unavailable/);
   assert.deepEqual(actions, []);
-  WaffleNavHost.currentId = () => board;
-  await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data:{action:"eco",args:{docId:board}}}});
-  assert.deepEqual(actions, ["eco"]);
+  await start("open");
+  WaffleNavHost.currentId = () => schematic;
+  await start("eco");
+  assert.deepEqual(actions, ["open", ["r1"], "eco"]);
+  delete globalThis.document;
 
   // Recovery readiness belongs to the session that raised the event.
   const loaded = [], diagnostics = [];

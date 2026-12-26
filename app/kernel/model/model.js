@@ -730,7 +730,7 @@ globalThis.Waffle = (() => {
     return {board, sheets, hasPart:expects, hasDocument, concerns};
   }
   function childSheet(project, doc, symbol) {
-    return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
+    return everyDocument(project).find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
   function project(name, library = []) {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};
@@ -1366,6 +1366,16 @@ globalThis.Waffle = (() => {
   const naturalCmp = typeof Intl !== "undefined" && Intl.Collator
     ? new Intl.Collator("en", {numeric:true, sensitivity:"base"}).compare
     : (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  // A detached window holds one document of its project. What gives a part its designator, a gate its package or a sheet
+  // symbol its sheet reads the others here, as the main window names them (named): their parts and ports, which are
+  // never edited or saved.
+  let elsewhere = {project:null, documents:[]};
+  const named = d => ({id:d.id, kind:d.kind, name:d.name, items:d.items.flatMap(i => i.kind !== "part" ?
+    i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port" ? [i] : [] :
+    [{id:i.id, kind:"part", ref:i.ref, def:i.def, ...(i.link ? {link:i.link} : {}),
+      ...(unitOf(i) ? {unit:unitOf(i), value:i.value, ...(i.parameters ? {parameters:i.parameters} : {})} : {})}])});
+  const setElsewhere = (project, documents = []) => { elsewhere = {project, documents}; };
+  const everyDocument = project => project?.id === elsewhere.project ? [...project.documents, ...elsewhere.documents] : project?.documents || [];
   // Shared multi-part package index for schematic annotation and headless authoring.
   function packageTracker(proj = null) {
     const used = new Map(), packages = new Map();
@@ -1410,7 +1420,7 @@ globalThis.Waffle = (() => {
     };
     if (proj) {
       const defs = new Map((proj.library || []).map(d => [d.id, d]));
-      for (const d of proj.documents || []) {
+      for (const d of everyDocument(proj)) {
         if (d.kind !== "schematic") continue;
         for (const i of d.items) {
           if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
@@ -1419,7 +1429,7 @@ globalThis.Waffle = (() => {
         }
       }
       finalize();
-      for (const d of proj.documents || []) {
+      for (const d of everyDocument(proj)) {
         if (d.kind === "schematic") continue;
         for (const i of d.items) {
           if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
@@ -1432,7 +1442,7 @@ globalThis.Waffle = (() => {
   }
   function nextRef(proj, prefix) {
     const base = String(prefix || "U").replace(/\?/g, "") || "U";
-    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
+    const used = new Set(everyDocument(proj).flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
     let n = 1;
     while (used.has(base+n)) n++;
     return base+n;
@@ -3077,5 +3087,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

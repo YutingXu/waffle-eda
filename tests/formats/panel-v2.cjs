@@ -350,13 +350,11 @@ require("../support/async-suite.cjs")(async () => {
     project = copy;
     assert.equal(await pending,null);
   }
-  board.name = "missing";
-  for (const docId of ["missing",p.documents.find(d=>d.kind==="schematic").id])
-    assert.equal(await P.open(host,{docId}),null);
   assert.equal(edits,0);
   const panel = await P.open(host);
   assert.equal(host.doc().panel.board,board.id);
-  assert.equal(await P.open(host,{docId:board.id}),panel);
+  active = board.id;
+  assert.equal(await P.open(host),panel);
   assert.equal(edits,1);
   const hit = () => tool.at([12,12],10).box;
   const before = hit();

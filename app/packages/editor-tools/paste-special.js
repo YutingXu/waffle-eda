@@ -31,7 +31,7 @@ globalThis.WafflePasteSpecial = (() => {
     const first = copies[0], firstNew = new Map();
     for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
     const used = new Set();
-    for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
+    for (const d of A.everyDocument(project)) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
     const items = [];
     copies.forEach((sub, k) => {
       const packageRef = A.packageRefs(k ? new Map([...sub.defs, ...first.defs]) : sub.defs);

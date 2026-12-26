@@ -10,8 +10,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved": "Saved Waffle project {name}",
     "import_save.folder.reading": "Reading every document and definition…"
   });
-  // Workflows that read the whole project: each waits for every member and definition before it opens.
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
   // field(key, value) gives them, in their order.
@@ -781,7 +779,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const library = ["library-place","library-panel","library-catalogue"].includes(action);
     const purpose = library ? "library-import" : action;
-    if (!session || !library && !DONE.includes(action) || session.completeFor(purpose)) return false;
+    if (!session || !library && !WaffleKeymap.wholeProject(action, "all") || session.completeFor(purpose)) return false;
     report(t("import_save.folder.reading"));
     session.requireClosure({purpose}).then(run, error => report(label(error)));
     return true;

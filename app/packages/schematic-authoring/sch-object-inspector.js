@@ -239,7 +239,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         break;
       case "sheetsymbol": {
         field(s, "Designator", item.name, v => v.trim() && edit(() => {item.name = v.trim();}));
-        const sheets = project.documents.filter(d => d.kind === "schematic" && d.id !== c.doc().id);
+        const sheets = A.everyDocument(project).filter(d => d.kind === "schematic" && d.id !== c.doc().id);
         field(s, "Child sheet", item.sheet, v => edit(() => {item.sheet = v;}), {options:[["", "— None —"], ...sheets.map(d => [d.id, d.name])]});
         len("Width", "w"); len("Height", "h");
         const rep = repeatOf(item);

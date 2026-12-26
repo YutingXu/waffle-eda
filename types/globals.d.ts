@@ -399,6 +399,12 @@ interface WaffleModelAPI {
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
   parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
+  /** A document as a detached window holds it when it is not the window's own: its parts' names and its ports. */
+  named(document: WaffleDocument): Pick<WaffleDocument, "id" | "kind" | "name" | "items">;
+  /** The other documents of the project (by id) this window shows one document of. */
+  setElsewhere(project: string, documents?: Pick<WaffleDocument, "id" | "kind" | "name" | "items">[]): void;
+  /** The project's documents, with those this window holds by name only. */
+  everyDocument(project?: Project | null): WaffleDocument[];
   packageTracker(proj?: Project | null): {
     used: Map<string, any[]>;
     packages: Map<string, any>;

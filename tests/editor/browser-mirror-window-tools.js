@@ -38,14 +38,18 @@ const otherWindowEdit = page => page.evaluate(async () => {
   sheet.items.push({id: "other-window-label", kind: "netlabel", x: -500, y: -500, text: "ELSEWHERE"});
   await window.__refresh();
 });
-const otherProject = page => page.evaluate(async () => {
+// (Only a main window changes project, with the same tools: a detached one refuses, leave-project.js.)
+const asMain = (page, change, arg) => page.evaluate(async ([change, arg]) => {
+  const client = WaffleProjectWindowClient, mirror = client.isMirror;
+  client.isMirror = () => false;
+  try { if (!await (0, eval)("(" + change + ")")(arg)) throw Error("The change of project was refused."); } finally { client.isMirror = mirror; }
+}, [String(change), arg]);
+const otherProject = page => asMain(page, () => {
   const h = WaffleNavHost;
-  if (!await h.replaceProject({...JSON.parse(JSON.stringify(h.project())), id: "other-project"}, {force: true, dirty: false, document: h.currentId()})) throw Error("replace refused");
+  return h.replaceProject({...JSON.parse(JSON.stringify(h.project())), id: "other-project"}, {force: true, dirty: false, document: h.currentId()});
 });
 // The second open project (setup): a copy of the first under another id, showing the same sheet.
-const switchTab = (page, i) => page.evaluate(async i => {
-  if (!await WaffleNavHost.activateProject(window.__projects[i])) throw Error("switch refused");
-}, i);
+const switchTab = (page, i) => asMain(page, i => WaffleNavHost.activateProject(window.__projects[i]), i);
 // (A dismissed card is removed when its closing motion ends.)
 const ended = async page => {
   await page.waitForFunction(() => !document.querySelector(".sch-channels-card"), null, {timeout: 2000}).catch(() => {});

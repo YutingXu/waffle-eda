@@ -193,7 +193,7 @@ require("../support/async-suite.cjs")(async () => {
           failures.push(id);
           console.error("FAIL " + id + output + ": its dialog or result is up with sheets " + JSON.stringify(got.documents.filter(n => !got.loaded.includes(n))) +
             " not loaded" + (got.missing.length ? " and parts without definitions " + JSON.stringify(got.missing) : "") +
-            ". Require the project closure for this command (WaffleFolderProjectUI DONE, or session.requireClosure before it reads).");
+            ". Require the project closure for this command (keymap.js PROJECT_COMMANDS, 'all', or session.requireClosure before it reads).");
         }
         for (const e of s.errors) console.error("  page error: " + e.split("\n")[0]);
       } finally { await s.close(); }

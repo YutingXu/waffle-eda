@@ -1219,6 +1219,8 @@ globalThis.WaffleSchObjects = (() => {
   // A Place command loads its tools on demand. Focusing or pointing at the command may prepare them.
   const T = () => globalThis.WaffleSchObjectTools;
   function command(a, c, target) {
+    // A detached window has one sheet: the main window follows the hierarchy from it.
+    if (c.handOver?.(a)) return Promise.resolve();
     if (T()) return T().command(a, c, target);
     if (!globalThis.WaffleLazy) return Promise.reject(Error("This feature is unavailable in this build."));
     const current = WaffleProjectSession.capture(c, {document:true});

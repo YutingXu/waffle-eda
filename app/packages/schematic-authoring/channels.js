@@ -270,7 +270,7 @@ globalThis.WaffleSchChannels = (() => {
 
   function collectUsedRefs(project, doc, excludeIds = null) {
     const used = new Set();
-    for (const d of project?.documents || [doc]) {
+    for (const d of project ? A().everyDocument(project) : [doc]) {
       if (d?.kind !== "schematic") continue;
       for (const item of d.items || []) {
         if (item.kind === "part" && item.ref && !(d === doc && excludeIds?.has(item.id))) {

@@ -1485,7 +1485,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const srcDefs = new Map((block.library || []).map(d => [d.id, d]));
     const nextRefRaw = P().refAllocator(targetProject);
-    const usedRefs = new Set(targetProject.documents.flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.ref.toUpperCase())));
+    const usedRefs = new Set(A().everyDocument(targetProject).flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.ref.toUpperCase())));
     const allocRef = refHint => {
       const prefix = A().designatorPrefix ? A().designatorPrefix(refHint) : (String(refHint || "").match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1] || "U");
       let cand = nextRefRaw(prefix);

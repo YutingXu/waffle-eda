@@ -309,24 +309,20 @@ function board() {
   assert.throws(() => GP.headless("place", {family: "connector", type: "header", rows: 9}, ctx), /rows/);
   A.validate(ctx.project());
 }
-// ------------------------------------------------------------ placement: the definition only stays when a part uses it
+// ------------------------------------------------------------ placement: the first part placed brings the definition (editor.js)
 {
   require("../../app/packages/library/generic-parts-ui.js");
   const sheet = A.sheet("schematic", "Sheet 1"), p = {format: "atrium", version: 1, name: "Place", units: "mm", library: [], documents: [sheet]};
-  let tool = "select";
-  const host = {project: () => p, doc: () => sheet, derive(fn) { fn(); }, info() {}, tool: () => tool, selectDocument() {}, placeDef() { tool = "place"; return true; }};
-  for (const placed of [false, true]) {
-    let check;
-    const schedule = globalThis.setTimeout;
-    globalThis.setTimeout = callback => { check = callback; return 1; };
-    try { WaffleGenericPartsUI.startPlace(host, {family: "resistor", value: "4k7", package: "0603"}); }
-    finally { globalThis.setTimeout = schedule; }
-    assert.equal(p.library.length, 1, "the ghost needs the definition while placing");
-    if (placed) sheet.items.push({...A.instantiate(p, p.library[0], [10, 10]), kind: "part"});
-    tool = "select";
-    check();
-    assert.equal(p.library.length, Number(placed), placed ? "a placed part keeps its definition" : "Escape before the first click leaves no unused definition");
-  }
+  let held = null;
+  const host = {project: () => p, doc: () => sheet, defs: () => new Map(p.library.map(d => [d.id, d])), info() {}, placeDef(def) { held = def; return true; }};
+  const place = () => WaffleGenericPartsUI.startPlace(host, {family: "resistor", value: "4k7", package: "0603"});
+  place();
+  assert.equal(held.generic.family, "resistor");
+  assert.equal(p.library.length, 0, "placing starts without a change to the library");
+  p.library.push(held);
+  const first = held;
+  place();
+  assert.equal(held, first, "the next one uses the definition the library has");
   // Regression: finaliseDialog must preserve library-save status message and undo projection without shadowing `saved`.
   require(require("../support/app-source-paths.cjs").appFile("nav-common"));
   const {withMiniDOM} = require("./support/mini-dom.cjs");
