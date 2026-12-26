@@ -1,6 +1,6 @@
 "use strict";
 // Every command of the command catalogue as Quick Search and a bound key run it, with every feature on, in a project
-// with a bare board and in one with slides (editor-command-host.js, sync):
+// with a bare board, in one with slides, and in one whose slides and saved views lost what they show (editor-command-host.js, sync):
 //   1. one that Quick Search offers acts or says why not: a file, a dialog, another view, a recording, or a message of its own;
 //   2. one it does not offer changes nothing and says so when a key runs it;
 //   3. a file that an output command writes is of a type that the three desktop hosts save.
@@ -45,8 +45,16 @@ module.exports = async function catalogueCommands(browser) {
   let board;
   page.on("download", file => files.push(file.suggestedFilename()));
   try {
-    for (const slides of [false, true]) {
-      if (slides) await S.slidesProject(page);
+    for (const round of ["with a bare board", "with slides", "with the sources gone"]) {
+      const bare = round === "with a bare board";
+      if (round === "with the sources gone") await page.evaluate(async () => {
+        const p = Waffle.clone(WaffleNavHost.project()), missing = "018cc251-f400-7000-8000-000000000004";
+        for (const view of p.savedViews ||= []) view.documentId = missing;
+        for (const {source} of p.slides) if (source.kind === "frame") source.frameId = missing;
+        if (!p.savedViews.length || !p.slides.length) throw Error("control: saved views and slides");
+        await WaffleNavHost.replaceProject(p, {force:true, dirty:false});
+      });
+      else if (!bare) await S.slidesProject(page);
       else board = await page.evaluate(() => Object.assign(WaffleNavHost.project().documents.find(d => d.kind === "pcb"), {outline:[[0, 0], [20, 0], [20, 20], [0, 20]]})); // (a board to put out)
       await S.enable(page, await page.evaluate(() => Object.keys(WaffleButterCatalog)));
       const rows = await page.evaluate(() => Object.values(WaffleButterCatalog).flatMap(({feature, commands}) => commands.flatMap(({id, title}) => {
@@ -75,10 +83,11 @@ module.exports = async function catalogueCommands(browser) {
         if (spoke(got) && !own || !(own || shown && (got.acted || files.length > before))) bad.push(id + ": " + JSON.stringify(got));
         if (!shown && (got.acted || got.edited || files.length > before)) bad.push(id + " is not offered and acted: " + JSON.stringify(got));
       }
-      assert.deepEqual(bad, [], slides ? "with slides" : "with a bare board");
+      assert.deepEqual(bad, [], round);
     }
     for (const id of ["butter.odb.export", "butter.slides.export-pdf", "butter.links.copy-link"]) assert.ok(offered.has(id), id + " is offered");
     assert.ok(files.some(name => name.endsWith(".tgz")) && files.some(name => name.endsWith("-Slides.pdf")), "outputs write their files: " + files);
+    await S.slidesProject(page);
     const [mac, ...others] = hostTypes, outputs = await outputNames(page, board);
     assert.ok(mac.includes("pdf"), "control: the hosts' lists are read");
     for (const list of others) assert.deepEqual(list, mac, "the desktop hosts save the same types");

@@ -85,7 +85,8 @@
       if (editor(context) && ticket !== latest) fail("stale_slide", "A newer slide action replaced this one.");
       setDeck(context, presented);
     }
-    return {...snapshot, status:plan.status, view:S.summary(plan), ...(window && {presenterWindow:window})};
+    const result = {...snapshot, status:plan.status, view:S.summary(plan), ...(window && {presenterWindow:window})};
+    return V.told(result, S.problem(result));
   }
 
   function start(args, context) {
@@ -122,7 +123,8 @@
       if (host) await closePresenter(host.project()).catch(() => { partial = true; });
       setDeck(context, null);
     }
-    return {status:partial ? "partial" : "stopped", restoredDocumentId:restored ? documentId : null};
+    return {status:partial ? "partial" : "stopped", restoredDocumentId:restored ? documentId : null,
+      ...(partial && {message:"The previous view couldn't be fully restored."})};
   }
 
   async function exportPdf({ids, color}, context) {

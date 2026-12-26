@@ -25,12 +25,12 @@
     if (!position.current) return position;
     if (position.status !== "ready" && position.status !== "loading-document") {
       if (mode === "write") services.state.set("sequence", {ids, index:position.index});
-      return position;
+      return V.told(position);
     }
     const plan = publishView(position.current.id, context);
     const finish = view => {
       if (mode === "write") services.state.set("sequence", {ids, index:position.index});
-      return {...V.step(project, ids, position.index, V.refs(context)), status:view.status, view};
+      return V.told({...V.step(project, ids, position.index, V.refs(context)), status:view.status, view});
     };
     return plan?.then ? plan.then(finish) : finish(plan);
   }
