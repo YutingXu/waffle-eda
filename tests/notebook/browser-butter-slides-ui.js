@@ -204,7 +204,45 @@ module.exports = async function slidesUI(browser) {
     await page.waitForFunction(() => document.querySelector(".docs-stage-bar .ui-pager-position").textContent === "3 of 3");
     await page.keyboard.press("Escape"); await bar.waitFor({state:"detached"});
     await page.waitForFunction(id => WaffleNavHost.currentId() === id, from);
-    await page.evaluate(id => { WaffleNavHost.selectDocument(id); WaffleToast = __was.toast; }, before.doc);
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), before.doc);
+    // Ended before its first slide was asked for, or while it is on its way, a presentation leaves no deck behind.
+    for (const [early, command] of [[true, "slides.start"], [false, "slides.start"], [true, "savedViews.present"]]) {
+      const starts = await page.evaluate(async ([early, command]) => {
+        const G = globalThis, h = G.WaffleNavHost, B = G.WaffleButterEditor, deck = G.WaffleDocsFamily.active, open = h.selectDocument;
+        let starts = 0;
+        G.WaffleButterEditor = {...B, apply:(id, args) => { if (id === "butter." + command) starts++; return B.apply(id, args); }};
+        h.selectDocument = async id => { await new Promise(done => setTimeout(done, 100)); return open(id); };   // a sheet that loads
+        void WaffleViewsPanel[command === "slides.start" ? "presentSlides" : "presentViews"]();
+        while (!(early ? deck() : starts)) await new Promise(done => setTimeout(done));
+        deck().end("user"); await new Promise(done => setTimeout(done, 600));
+        h.selectDocument = open; G.WaffleButterEditor = B; return starts;
+      }, [early, command]);
+      assert.equal(await bar.count(), 0);
+      assert.equal(await session(), "inactive", early ? "ended before its start" : "ended during its start");
+      assert.equal(starts, early ? 0 : 1, command);
+      assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), before.doc);
+    }
+    // The same project under a new object (a refresh) does not hide that a presentation could not be ended.
+    await present();
+    await page.evaluate(() => { __toasts.length = 0; const project = WaffleNavHost.project; globalThis.__B = WaffleButterEditor;
+      WaffleButterEditor = {...__B, apply:async (id, args) => { if (id !== "butter.slides.stop") return __B.apply(id, args);
+        WaffleNavHost.project = () => ({...project()}); try { return await __B.apply(id, args); } finally { WaffleNavHost.project = project; } }}; });
+    await page.keyboard.press("Escape"); await bar.waitFor({state:"detached"});
+    await page.waitForFunction(() => __toasts.length, null, {timeout:3000}).catch(() => {});
+    assert.equal((await page.evaluate(() => __toasts)).length, 1, "what went wrong is said");
+    await page.evaluate(async () => { WaffleButterEditor = __B; await __B.apply("butter.slides.stop", {}); });
+    // Another project opened while the presenter window opens: that window closes again, and nothing is said.
+    await present();
+    await page.evaluate(() => { __toasts.length = 0; __closed = 0; WafflePrefs.set("butter.windows", true); WaffleNavHost.folderProject = () => ({});
+      globalThis.WaffleProjectWindowClient = {isMirror:() => false, visibleTabs:tabs => tabs, openAuxiliary:() => new Promise(done => { globalThis.__open = () => done({windowId:"presenter", update:async () => true, close:async () => { __closed++; }}); })}; });
+    await page.keyboard.press("End"); await page.waitForFunction(() => document.querySelector(".docs-stage-bar .ui-pager-position").textContent === "3 of 3");
+    await bar.getByRole("button", {name:"Presenter window"}).click(); await page.waitForFunction(() => globalThis.__open);
+    await page.evaluate(async () => { const h = WaffleNavHost; h.folderProject = __was.folder; await h.openProject(Waffle.project("Other", []), {copy:true, dirty:false, forceNewSlot:true}); __open(); });
+    await page.waitForFunction(() => __closed === 1); await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => __toasts), []);
+    await page.evaluate(() => { WafflePrefs.set("butter.windows", false); delete globalThis.WaffleProjectWindowClient; WaffleToast = __was.toast; return WaffleNavHost.activateProject(__first); });
+    assert.equal(await session(), "inactive", "its deck has ended with it");
+    await page.evaluate(id => WaffleNavHost.selectDocument(id), before.doc);
 
     // A removed frame marks its tile and offers a new source.
     await page.evaluate(() => {
