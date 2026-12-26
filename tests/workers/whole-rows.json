@@ -26,8 +26,8 @@
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
   },
   "kernel/model/model.js": {
-   "count": 31,
-   "why": "Arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
+   "count": 32,
+   "why": "Arcs, regions, definitions, parameters, stored documents under validation, and edits of the page's own rows (transformItem, place, sameFields, the wires of a schematic drag). The workers call none of those with a board's row: their readers use world, gate, pins and itemPoints."
   },
   "kernel/model/net-ties.js": {
    "count": 1,
@@ -82,7 +82,7 @@
    "why": "Parameter tables, voltages, pairs of features and options, not rows."
   },
   "packages/drc/drc-certs.js": {
-   "count": 2,
+   "count": 3,
    "why": "Findings, not rows."
   },
   "packages/drc/drc-fixes.js": {
@@ -110,7 +110,7 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 48,
+   "count": 49,
    "why": "Rule records, violations, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
@@ -142,8 +142,8 @@
    "why": "Projects, drill groups, arcs, options, and the rows an export plots, which the page makes. The worker loads the file for its shapes and plots nothing."
   },
   "packages/fab-outputs/fab-presets.js": {
-   "count": 8,
-   "why": "Preset data, its limits and hashes, the board's stackup record and the rule book, not rows."
+   "count": 9,
+   "why": "Preset data, its limits and hashes, the board's stackup record, the rule book and the plan shown, not rows."
   },
   "packages/fab-outputs/fab-profiles.js": {
    "count": 4,
@@ -230,8 +230,8 @@
    "why": "A net's analysis and findings, not rows."
   },
   "packages/pcb-routing/xsignals.js": {
-   "count": 2,
-   "why": "xSignals and their results, not rows."
+   "count": 4,
+   "why": "xSignals, their results and the plan shown, not rows."
   },
   "packages/pcb-stackup/rigid-flex.js": {
    "count": 7,
@@ -290,7 +290,7 @@
    "why": "A size's text, a parameter table, the paints of schematic objects, and displayItem()'s view of one; sheets stay plain. For a board, the workers ask only how a text's backslashes read (negation, singleNegation)."
   },
   "packages/schematic-authoring/sch-objects.js": {
-   "count": 7,
+   "count": 8,
    "why": "Schematic objects; sheets stay plain."
   },
   "packages/schematic-authoring/schematic-wire.js": {
