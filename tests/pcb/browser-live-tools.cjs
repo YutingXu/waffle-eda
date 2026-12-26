@@ -1068,8 +1068,8 @@ module.exports = async function liveTools(browser) {
     await page.keyboard.down("Alt"); await press([45, 10], [50, 14]); await page.mouse.up(); await page.keyboard.up("Alt"); await wait(120); assert.notEqual(await camera(), view);
   });
   await check("press: Alt+click still highlights a net while a shape is carried by its corner", async () => {
-    // (Twice: the first pick-up in a page starts the Undo record, and the nets cannot be read until it ends.)
-    for (let k = 0; k < 2; k++) { await setup([POUR, VIA], ["p"]); await move([20, 15]); await act("move-selection", 200); await click([20, 15]); await move([49, 29]); await move([50, 30]); assert.ok(await live(), "carried"); if (!k) await key("Escape", 200); }
+    // (The design worker answers nothing during a carry, so the board's own net has to do.)
+    await setup([POUR, VIA], ["p"]); await move([20, 15]); await act("move-selection", 200); await click([20, 15]); await move([49, 29]); await move([50, 30]); assert.ok(await live(), "carried");
     await page.keyboard.down("Alt"); await click([50, 30]); await page.keyboard.up("Alt"); await wait(500);
     assert.equal(await inPage(() => WaffleNavHost.highlight()), "GND", await status()); assert.ok(await live(), "still carried"); await key("Escape", 100);
   });
