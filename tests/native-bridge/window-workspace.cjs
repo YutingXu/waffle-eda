@@ -593,8 +593,8 @@ require("../support/async-suite.cjs")(async () => {
   WaffleNavHost.selectDocument = async () => { current = null; };
   const mainBridge = WaffleHost.workspaceWindow, dialogs = {querySelector:() => null}, start = (action, document = schematic) =>
     WaffleProjectWindowClient.serve({from:secondary,value:{kind:"tool-action",data:{action,document,selection:["r1"]}}});
-  Object.assign(globalThis, {document:dialogs, WaffleKeymap:{wholeProject:(action, need) => action === "eco" || action === "open" && need === "main"}});
-  Object.assign(WaffleNavHost, {showing:() => false, select:ids => actions.push(ids)});
+  Object.assign(globalThis, {document:dialogs, WaffleKeymap:{handsOver:action => action === "eco" || action === "open", wholeProject:(action, need) => action === "eco" || action === "open" && need === "main"}});
+  Object.assign(WaffleNavHost, {showing:() => false, docById:() => ({kind:"schematic"}), select:ids => actions.push(ids)});
   for (const stage of ["layout", "selection"]) {
     current = session;
     WaffleHost.workspaceWindow = async request => { if (stage === "layout") current = null; return mainBridge(request); };

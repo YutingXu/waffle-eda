@@ -526,7 +526,9 @@ globalThis.WaffleContextMenu = (() => {
                 ctx.project = ctx.host.project();
               }
             }
-            await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
+            // (In a detached window the main window runs what is about the whole project, also an entry with a function of its own.)
+            if (!e.run) await ctx.host.act(e.action);
+            else if (e.borrowed || !ctx.host.handOver?.(e.action)) await e.run(ctx, e.action);
           } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
@@ -644,7 +646,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Rename document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
-      ["Compare with…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
+      ["Compare with…", "diff-compare-with", {run:compare(v => v.open({doc:id}))}],
       ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare with HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
       ...(doc.kind === "pcb" ? [["Run design rule check", "drc", {run:onDocument("drc")}]]

@@ -34,7 +34,7 @@ const becomeMirror = page => page.evaluate(() => {
 });
 // An edit made in another window: the owner's copy changes, and this window is refreshed.
 const otherWindowEdit = page => page.evaluate(async () => {
-  const sheet = window.__main.documents.find(d => d.id === WaffleNavHost.currentId());
+  const sheet = window.__main.documents.find(d => d.kind === "schematic");
   sheet.items.push({id: "other-window-label", kind: "netlabel", x: -500, y: -500, text: "ELSEWHERE"});
   await window.__refresh();
 });
@@ -286,6 +286,7 @@ async function tableUpgrade(page) {
 }
 
 async function testpointManager(page) {
+  await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === "pcb").id)); // (a sheet's window hands it over)
   const open = async page => { await page.evaluate(() => WaffleNavHost.act("testpoint-manager")); await page.locator("dialog.tpm-dialog[open]").waitFor(); };
   const isOpen = page => page.evaluate(() => !!document.querySelector("dialog.tpm-dialog[open]"));
   await open(page);
@@ -316,7 +317,7 @@ async function palette(page) {
 }
 
 async function netlistView(page) {
-  const open = async page => { await page.evaluate(() => WaffleNavHost.act("netlist-view")); await page.locator(".netlist-document:visible code").waitFor(); };
+  const open = async page => { await page.evaluate(async () => (await WaffleLazy.need("WaffleNetlistView")).open(WaffleNavHost)); await page.locator(".netlist-document:visible code").waitFor(); };
   const isOpen = page => page.evaluate(() => WaffleDocViews.isOpen("netlist"));
   await open(page);
   // Another window renames a part: the netlist shows the refreshed project.
