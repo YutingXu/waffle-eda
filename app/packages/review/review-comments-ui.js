@@ -193,7 +193,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
     if (!t) return;
     selected = selected === id && !zoom && panel?.checkVisibility() ? null : id;
     if (!panel || panel.hidden) toggle(true, false);
-    if (selected && !panel.checkVisibility()) globalThis.WaffleWorkbench?.revealPanel("comments");
+    if (selected && !panel.checkVisibility()) globalThis.WaffleWorkbench.revealPanel("comments");
     if (t.doc !== host.currentId?.()) host.selectDocument?.(t.doc);
     const doc = host.doc(), at = locate(doc, host.defs(), t);
     if (zoom) {

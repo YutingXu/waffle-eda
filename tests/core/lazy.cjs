@@ -494,7 +494,7 @@ async function main() {
     assert.deepEqual(fresh.forAction("repour", "pcb"), fresh.forAction("repour", "schematic"), "by commands and the live refill alike");
   }
   assert.deepEqual(await L.need(required), kernels);
-  Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory", "shell/ui/owner-layer.js":"WaffleLayer",
+  Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory",
     "kernel/transactions/undo-store.js":"WaffleUndoStore", "packages/history-diff-merge/history-panel.js":"WaffleHistoryPanel", "packages/drc/rule-groups.js":"WaffleRuleGroups"});
   appended.length = 0;
   await Promise.all([L.need("WaffleClipHistory"), L.need("WaffleHistoryPanel"), L.need("WaffleRuleGroups")]);
@@ -512,7 +512,7 @@ async function main() {
   assert.equal(appended.filter(file => file === "packages/editor-tools/motion-service.js").length, 1);
   // These features are requested after the variants sheet, which remains last in the cascade.
   Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
-    "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages", "kernel/findings/findings.js":"WaffleFindings",
+    "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages", "kernel/findings/findings.js":"WaffleFindings", "shell/ui/owner-layer.js":"WaffleLayer",
     "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI", "packages/pcb-stackup/viastack-ui.js":"WaffleViaStackUI", "packages/pcb-pours/polygon-pour-ui.js":"WafflePolygonPourUI"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages"), L.need("WaffleStackupUI"), L.need("WaffleViaStackUI"), L.need("WafflePolygonPourUI")]);

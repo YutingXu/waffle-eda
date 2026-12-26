@@ -821,7 +821,7 @@ globalThis.WaffleClipHistory = (() => {
     }};
     const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(K),
       actions:[{label:"Open clipboard panel", role:"utility", run:() => { queueMicrotask(() => toggle(true)); }}, {label:"Cancel", role:"dismiss"}, paste],
-      initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
+      place, initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
     pickUi = {list:listBox, empty, search, paste:paste.button, make:(e, o) => pickRow(K, e, o), watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     const watch = pickUi.watch;
     bindList(listBox, {panel: false});
@@ -832,7 +832,6 @@ globalThis.WaffleClipHistory = (() => {
     });
     pickSel = currentId && find(currentId) ? currentId : entries[0]?.id || null;
     paintPicker();
-    globalThis.WaffleLayer.placed(opened, place);
     return true;
   }
   function place() {

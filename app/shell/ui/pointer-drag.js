@@ -17,8 +17,8 @@ globalThis.WafflePointerDrag = (() => {
   const G = globalThis;
   const ENDS = ["pointerup", "pointercancel", "lostpointercapture", "pointerdown"];
   // The press that is held in each window. Its element gets the pointercancel the browser did not send.
-  G.WaffleHostDocuments?.onDocument?.(({type, win}) => {
-    if (type !== "attach" || !win?.addEventListener) return;
+  G.WaffleHostDocuments.onDocument(({type, win}) => {
+    if (type !== "attach") return;
     let held = null;
     win.addEventListener("pointerdown", e => { if (e.isTrusted) held = {id:e.pointerId, target:e.composedPath()[0]}; }, true);
     for (const type of ["pointerup", "pointercancel"]) win.addEventListener(type, e => { if (e.pointerId === held?.id) held = null; }, true);

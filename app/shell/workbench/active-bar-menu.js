@@ -87,7 +87,7 @@ globalThis.WaffleActiveBarMenu = (() => {
     (D.getElementById("workbench") || D.body).append(fly);
     G.WaffleLayer?.watch?.(fly, button, () => { if (fly.isConnected) close(false, true); });
     const menu = fly;
-    G.WaffleLayer?.placed?.(menu, () => {
+    G.WaffleLayer.placed(menu, () => {
       const r = button.getBoundingClientRect(), up = innerHeight - menu.offsetHeight - 4;
       menu.style.left = Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4)) + "px";
       // Under the button, or raised to fit; a menu taller than the window hangs from the button and
