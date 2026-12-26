@@ -405,4 +405,27 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
   const preBad={...board,cutouts:[S.orient(S.rect({x:80,y:20,width:5,height:5}).contour,false)]};
   assert.equal(S.cutoutProblem(preBad,r1),null,"tolerates pre-existing misplaced cutout elsewhere");
 }
+// A point level with an arc's centre, where two pieces of the contour meet: circles in one, two and quarter pieces,
+// and rounded rectangles, wherever they stand.
+{
+  const arc=(c,r,a,b)=>({kind:"arc",c,r,start:a,end:b,ccw:true});
+  const at=[[0,0],[1e-3,0],[20,-20],[25.4,-12.7],[33.333333,41.123457]];
+  for(const c of at)for(const r of [.5,5,15.123]){
+    for(const contour of [[arc(c,r,0,360)],[arc(c,r,0,0)],[arc(c,r,90,90)],[arc(c,r,0,180),arc(c,r,180,360)],[arc(c,r,0,180),arc(c,r,180,0)],
+      [arc(c,r,-90,90),arc(c,r,90,270)],[0,90,180,270].map(a=>arc(c,r,a,a+90))])for(const ring of [contour,S.orient(contour,false)]){
+      assert.deepEqual([-2,-.5,0,.5,2].map(k=>S.crossings(ring,[c[0]+k*r,c[1]])),[false,true,true,true,false],"circle at "+c+" of "+contour.length);
+      assert.deepEqual([-2,-.5,.5,2].map(k=>S.crossings(ring,[c[0],c[1]+k*r])),[false,true,true,false]);
+    }
+    const disc={version:1,contour:[arc(c,2*r,0,360)],cutouts:[]},hole=[arc(c,r,0,0)];
+    assert.equal(S.cutoutProblem(disc,hole),null,"a concentric hole in a disc");
+    assert.deepEqual(S.misplacedCutouts(S.addCutout(disc,hole)),[]);
+  }
+  for(const [x,y] of at){
+    const k={style:"radius",size:3},board=S.rect({x,y,width:50,height:30,corners:{tl:k,tr:k,bl:k,br:k}});
+    for(const g of board.contour)if(g.kind==="arc"){
+      assert.deepEqual([-5,1,25,49,55].map(d=>S.contains(board,[x+d,g.c[1]])),[false,true,true,true,false],"level with a corner's centre at "+[x,y]);
+      assert.equal(S.cutoutProblem(board,[arc(g.c,.6,0,360)]),null,"a hole concentric with a corner");
+    }
+  }
+}
 console.log("board-shape tests passed");

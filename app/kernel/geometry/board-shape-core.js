@@ -158,23 +158,33 @@ globalThis.WaffleBoardShape = (() => {
     }
     return b;
   }
-  // Ray casting toward +X; arcs are split into pieces monotone in Y.
+  // The height of an arc at a screen angle, exact at the quarter turns, where sin() leaves a rounding error.
+  function heightAt(g, a) {
+    const q = n360(a) / 90, n = Math.round(q);
+    return Math.abs(q - n) > 1e-11 ? g.c[1] - g.r * Math.sin(a * D2R) : g.c[1] - g.r * [0, 1, 0, -1, 0][n];
+  }
+  // Ray casting toward +X; arcs are split into pieces monotone in Y. Two pieces that meet take the same height there,
+  // so a ray at that very height crosses the contour once, not twice or never.
   function crossings(contour, p) {
-    let odd = false;
-    const [px, py] = p, {crosses} = WaffleGeometry;
-    for (const g of contour) {
-      if (g.kind !== "arc") {
-        if (crosses(px, py, g.a[0], g.a[1], g.b[0], g.b[1])) odd = !odd;
-        continue;
-      }
-      for (const q of splitArc(g, [90, 270])) {
-        const a = at(q.c, q.r, q.start), b = at(q.c, q.r, q.end);
-        if ((a[1] > py) === (b[1] > py)) continue;
-        const dy = py - q.c[1], dx = Math.sqrt(Math.max(0, q.r * q.r - dy * dy));
-        const mid = q.start + sweep(q) / 2, x = q.c[0] + (Math.cos(mid * D2R) >= 0 ? dx : -dx);
-        if (px < x) odd = !odd;
-      }
+    const [px, py] = p;
+    let odd = false, g = null, y0 = 0, y1 = 0, first = 0;
+    // The piece before is judged once the start of the one after it is known.
+    function meet(next) {
+      const end = Math.abs(next - y1) <= CHAIN_TOL ? next : y1;
+      if (y0 > py === end > py) return;
+      let x;
+      if (g.kind === "arc") {
+        const dy = py - g.c[1], dx = Math.sqrt(Math.max(0, g.r * g.r - dy * dy));
+        x = g.c[0] + (Math.cos((g.start + sweep(g) / 2) * D2R) >= 0 ? dx : -dx);
+      } else x = g.a[0] + (y0 === y1 ? 1 : Math.max(0, Math.min(1, (py - y0) / (y1 - y0)))) * (g.b[0] - g.a[0]);
+      if (px < x) odd = !odd;
     }
+    for (const s of contour) for (const piece of s.kind === "arc" ? splitArc(s, [90, 270]) : [s]) {
+      const arc = piece.kind === "arc", start = arc ? heightAt(piece, piece.start) : piece.a[1];
+      if (g) meet(start); else first = start;
+      g = piece; y0 = start; y1 = arc ? heightAt(piece, piece.end) : piece.b[1];
+    }
+    if (g) meet(first);
     return odd;
   }
   const polyContains = (points, p) => WaffleGeometry.inRing(p, points);
