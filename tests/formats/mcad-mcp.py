@@ -150,6 +150,15 @@ class MCADTools(unittest.TestCase):
         r = self.call("import_mcad_changes", {"text": sent, "format": "idx"})
         self.assertEqual([(p["key"], p.get("changed_here")) for p in r["proposals"] if p["key"] == "pR1"], [("pR1", True)])
 
+    def test_accept_all_leaves_a_choice(self):
+        text = (FIX / "baseline.idx").read_text()
+        item = re.search(r'<foundation:Item id="IT_\d+" geometryType="COMPONENT">\s*<foundation:Name>R1</foundation:Name>[\s\S]*?</foundation:Item>', text).group(0)
+        place = re.search(r"<pdm:ItemInstance [\s\S]*?</pdm:ItemInstance>", item).group(0)
+        second = re.sub(r"(<pdm:tx>\s*<property:Value>)10<", r"\g<1>33<", re.sub(r'id="\w+"', 'id="II_second"', place, count=1))
+        r = self.call("import_mcad_changes", {"text": text.replace(item, item.replace(place, place + second)), "format": "idx", "accept": "all"})
+        self.assertEqual(([p.get("one_of_several_places") for p in r["proposals"]], r["accepted"]), ([True], []))
+        self.assertRegex(r["errors"][0], "several places")
+
     def test_what_mcad_refused_is_reported_and_sent_again(self):
         self.call("export_idx", {"kind": "baseline", "date": DATE, "mode": "write"})
         ns = "http://www.prostep.org/EDMD/3.0/"

@@ -15,7 +15,8 @@ globalThis.WaffleMCADHeadless = (() => {
     ...((stale?.has(p.id) || p.unsent) && {changed_here: true}), ...(p.outdated && {outdated: true})});
   function status(a, ctx, body) {
     const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), p = ctx.project(), d = ctx.board(p, a.document_id), out = MC.status(p, d), stale = MC.changedHere(p, d);
-    if (a.list !== false) out.untrusted_design_text = {proposals: (MC.peek(d)?.inbox || []).filter(x => x.status === "pending").slice(0, 500).map(x => ({...brief(x, stale), label: x.label, made_for_board: x.board, ...(a.affected && MC.affected(p, d, x))})),
+    const list = a.list === false ? [] : MC.pending(d).slice(0, 500), touched = a.affected ? MC.affected(p, d, list) : [];
+    if (a.list !== false) out.untrusted_design_text = {proposals: list.map((x, i) => ({...brief(x, stale), label: x.label, made_for_board: x.board, ...touched[i]})),
       received: (MC.peek(d)?.received || []).slice(-20).map(r => ({batch: r.batch, file: r.file, kind: r.kind, source: r.source, at: r.at, count: r.count, refused: r.refused}))};
     if (body) {
       const ST = need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js"), e = MC.peek(d)?.enclosure;
@@ -38,7 +39,7 @@ globalThis.WaffleMCADHeadless = (() => {
     const r = MC.receive(p, d, design, {file, at: a.date || "", source: fmt});
     const ids = new Set(r.proposals.map(x => x.id)), rejected = [], errors = [];
     const pick = v => v === "all" ? r.proposals.filter(x => x.status === "pending").map(x => x.id) : Array.isArray(v) ? v.filter(id => ids.has(id)) : [];
-    const {accepted} = MC.acceptAll(p, d, pick(a.accept), (e, id) => errors.push(id + ": " + e.message));
+    const {accepted} = MC.acceptAll(p, d, pick(a.accept), (e, id) => errors.push(id + ": " + e.message), a.accept === "all" || undefined);
     for (const id of pick(a.reject)) { try { MC.reject(p, d, id, a.comment); rejected.push(id); } catch (e) { errors.push(id + ": " + e.message); } }
     if (accepted.length) ctx.settled(p, d); else ctx.touched();
     return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(x => brief(x)), accepted, rejected, errors,

@@ -64,6 +64,18 @@ const DATE = "2026-11-19T12:00:00Z";
   const removed = F.write(p, d, {date: DATE}).emn.text.replace(/\n3\.2 4 -36 NPTH BOARD MTG ECAD/, "");
   assert.deepEqual(MC.compare(p, d, F.read(removed)).map(x => x.kind), ["hole-remove"]);
 }
+// A cutout cut short is not one MCAD removed, nor is a slot, which IDF has as a cutout.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({id: "s1", kind: "pad", number: "", x: 10, y: 34, w: 4, h: .8, drill: .8, slotLength: 4, shape: "round", layer: "Multi", net: "", plated: false});
+  const w = F.write(p, d, {date: DATE});
+  for (const [loop, cut] of [["1", () => ""], ["2", () => ""], ["1", (l, n) => n === 2 ? l.replace(/ \S+$/, "") : l]]) {
+    let n = 0;
+    const text = w.emn.text.split("\n").map(l => !new RegExp("^" + loop + " \\S+ \\S+ \\S+$").test(l) || ++n < 2 ? l : cut(l, n)).join("\n"), labels = MC.compare(p, d, F.read(text, w.emp.text)).map(x => x.label);
+    assert.ok(n > 1 && labels.length === 1, labels.join("|"));
+    assert.match(labels[0], /^A cutout of the board could not be read, so the board keeps its own cutouts, and holes missing/);
+  }
+}
 // A stray line in .PLACEMENT is skipped alone: it must not pair with the next component's name record.
 {
   const head = ".HEADER\nBOARD_FILE 3.0 \"X\" 2026/01/01.00:00:00 1\n\"B\" MM\n.END_HEADER\n.PLACEMENT\n";

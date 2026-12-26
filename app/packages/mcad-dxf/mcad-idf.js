@@ -127,12 +127,12 @@ globalThis.WaffleIDF = (() => {
     return out;
   }
   const num = (v, what) => { const x = +v; if (!Number.isFinite(x)) throw Error("IDF: " + what + " is not a number (" + String(v).slice(0, 20) + ")."); return x; };
-  // Point records -> loops by label, arcs flattened (Y up).
+  // Point records -> loops by label, arcs flattened (Y up). One with less than three points could not be read.
   function loops(rows, scale, budget = {points: LIMITS.points * 8}) {
-    const by = new Map();
+    const by = new Map(), short = new Set();
     let count = 0;
     for (const r of rows) {
-      if (r.length < 4) continue;
+      if (r.length < 4) { if (/^\d+$/.test(r[0])) short.add(r[0]); continue; }
       if (++count > LIMITS.points) throw Error("The IDF file has more than " + LIMITS.points + " outline points.");
       const label = r[0], p = [num(r[1], "x") * scale, num(r[2], "y") * scale], ang = num(r[3], "angle");
       let l = by.get(label);
@@ -145,6 +145,8 @@ globalThis.WaffleIDF = (() => {
       if ((budget.points -= points.length - 1) < 0) throw Error("The IDF file's arcs expand to more than " + LIMITS.points * 8 + " outline points.");
       return points.slice(1, -1);
     }
+    // Without one of its points a loop is another one: it has none then.
+    for (const label of short) { by.delete(label); out.push({label, pts: []}); }
     for (const [label, recs] of by) {
       if (recs.length === 2 && Math.abs(Math.abs(recs[1].ang) - 360) < 1e-6) {
         const c = recs[0].p, end = recs[1].p, r = Math.hypot(end[0] - c[0], end[1] - c[1]);
@@ -218,15 +220,16 @@ globalThis.WaffleIDF = (() => {
         const th = num(s.rows[0]?.[0], "board thickness") * scale, L = loops(s.rows.slice(1), scale, budget);
         const outer = L.find(l => l.label === "0") || L[0];
         if (!outer || outer.pts.length < 3) { trace?.omitted("Mechanical board profile", s.tag, "No closed outline could be read."); design.notes.push("The IDF board outline has no closed loop."); continue; }
-        const cuts = L.filter(l => l !== outer && l.pts.length >= 3);
+        const cuts = L.filter(l => l !== outer && l.pts.length >= 3), unreadCuts = L.length - 1 - cuts.length;
+        if (unreadCuts) { trace?.omitted("Mechanical board cutout", s.tag, "A cutout has no closed boundary."); design.notes.push(M().unreadCutouts(unreadCuts)); }
         const slotCutouts = [];
         cuts.forEach((l, index) => {
           if (!l.slot) return;
           const a = [l.slot.c0[0], -l.slot.c0[1]], b = [l.slot.c1[0], -l.slot.c1[1]];
           slotCutouts.push({index, hole: {ident: null, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: l.slot.d, plated: false, slot: [a, b], _fromCutout: true}});
         });
-        design.board = {ident: null, outline: down(outer.pts), cutouts: cuts.map(l => down(l.pts)), ...(slotCutouts.length && {slotCutouts}), thickness: th,
-          contour: contourOf(outer), cutoutContours: cuts.map(contourOf)};
+        design.board = {ident: null, outline: down(outer.pts), thickness: th, contour: contourOf(outer),
+          ...(unreadCuts ? {cutouts: null} : {cutouts: cuts.map(l => down(l.pts)), cutoutContours: cuts.map(contourOf), ...(slotCutouts.length && {slotCutouts})})};
       } else if (s.tag === "DRILLED_HOLES") {
         let short = 0;
         for (let i = 0; i < s.rows.length; i++) {

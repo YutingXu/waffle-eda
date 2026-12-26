@@ -196,11 +196,17 @@ async function afterUndo(browser) {
       await click("Accept All");
       await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length === 2);
     });
-    // The .emn and .emp are chosen together, and a click on a row says what the new place touches.
+    // Accept All leaves one of several places to the user, also when it is all there is.
+    await page.evaluate(() => { const i = WaffleNavHost.doc().items.find(i => i.id === "br"); WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, parts: [{ident: {scope: "ATRIUM", number: "br", version: 20}, ref: i.ref, x: i.x + 4, y: i.y, angle: i.angle || 0, side: "Top", places: 2}]}, "two-places.idx", "idx"); });
+    await click("Accept All");
+    await page.waitForFunction(() => /several places/.test(WaffleNavHost.lastInfo()));
+    assert.equal(await page.evaluate(() => WaffleMCAD.pending(WaffleNavHost.doc()).length), 1);
+    await click("Reject All");
+    // The .emn and .emp are chosen together in the host's chooser, and a click on a row says what the new place touches.
     await page.evaluate(async () => {
       const f = WaffleIDF.write(WaffleNavHost.project(), WaffleNavHost.doc(), {date: "2026-12-26T00:00:00"}), item = WaffleNavHost.doc().items.find(i => i.id === "br");
       const emn = f.emn.text.replace(new RegExp("(\"" + item.ref + "\"\\n)(\\S+)"), (all, head, x) => head + (+x + 2)), emp = f.emp.text.replace(/ MM ([\d.]+)$/gm, (all, h) => " MM " + (+h + 1));
-      WaffleIO.pickFile = async (exts, {multiple}) => multiple && exts.includes(".emp") ? [new File([emp], "b.emp"), new File([emn], "b.emn")] : null;
+      globalThis.WaffleHost = {...globalThis.WaffleHost, pickFile: async (exts, {multiple}) => multiple && exts.includes(".emp") ? [new File([emp], "b.emp"), new File([emn], "b.emn")] : null};
     });
     await act("import-idx");
     await page.waitForFunction(() => WaffleMCAD.peek(WaffleNavHost.doc()).received.at(-1).file === "b.emn");

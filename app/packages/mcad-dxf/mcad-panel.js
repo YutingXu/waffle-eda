@@ -271,7 +271,7 @@ globalThis.WaffleMCADPanel = (() => {
     const recheck = clearance(d), errors = [];
     let results = [];
     if (host.edit(() => {
-      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(list.find(x => x.id === id).label + ": " + e.message)));
+      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(list.find(x => x.id === id).label + ": " + e.message), true));
       else for (const x of list) MC().reject(p, d, x.id);
     }, (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
@@ -347,7 +347,7 @@ globalThis.WaffleMCADPanel = (() => {
     const {project, board: d, current} = target();
     await G.WaffleLazy.need("WaffleRules");
     if (!current()) return;
-    const hit = MC().affected(project, d, x), few = list => list.slice(0, 6).join(", ") + (list.length > 6 ? " and " + (list.length - 6) + " more" : "");
+    const [hit] = MC().affected(project, d, [x]), few = list => list.slice(0, 6).join(", ") + (list.length > 6 ? " and " + (list.length - 6) + " more" : "");
     if (hit) say(x.label + " · " + (hit.nets.length ? "nets " + few(hit.nets) : "no nets") + " · " + (hit.near.length ? "too close there to " + few(hit.near.map(n => (n.net || "copper without a net") + " (" + n.distance + " mm)")) :
       "no other copper too close there") + ". Poured copper is not counted.");
   }

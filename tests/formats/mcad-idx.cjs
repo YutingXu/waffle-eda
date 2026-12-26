@@ -10,6 +10,7 @@ require("./mcad-board.js");
 const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 // An instant, not local wall time: the header writes UTC, so a zone-less string would move with the host's TZ.
 const DATE = "2026-11-19T12:00:00Z";
+const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join("|");
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, (m ? m + ": " : "") + a + " vs " + b);
 
 // ---- bend lines: a zone width left to follow from the radius reaches the mechanical side ----------
@@ -204,8 +205,10 @@ for (const edit of ["alternate", "height", "idf"]) {
   d.stackup.layers.find(l => l.type === "Dielectric").thickness = 0.8;
   MC.accept(p, d, outline.id);
   const sent = I.changes(p, d);
-  assert.equal(sent.stats.changed, 1);
-  assert.ok(I.read(sent.text).board.thickness < 1, "the local thickness goes out");
+  const {board, parts} = I.read(sent.text);
+  assert.ok(board.thickness < 1, "the local thickness goes out");
+  assert.deepEqual([sent.stats.changed, parts.map(x => [x.ref, x.seat])], [3, [["R1", board.thickness], ["J1", board.thickness]]], "with the components that stand on the board's top face");
+  assert.equal(I.changes(p, d).stats.changed, 0);
 }
 
 // Different package bodies can share a name, height and value. Check both
@@ -613,6 +616,12 @@ let saved;
   const said = (project, t) => { const list = MC.compare(project, other, I.read(t)); return [list[0].label, new Set(list.filter(x => x.kind !== "info").map(x => x.board))]; };
   other.name = "Second";
   assert.deepEqual(said(p, text), ["This file was made for the board Board, not for this one.", new Set(["Board"])]);
+  // The outline alone, of a board nobody here knows: only the document says so. A copy goes on with its original's exchange.
+  const bare = {...I.read(text), full: false, kind: "changes", parts: [], holes: [], keepouts: []}, nowhere = mcadBoard(), here = nowhere.documents[0];
+  here.id = "elsewhere"; bare.board = {...bare.board, outline: bare.board.outline.map(([x, y]) => [x === 0 ? -3 : x, y]), contour: null};
+  assert.match(offers(nowhere, here, bare), /^This file was made for the board Board, not for this one\.\|Board outline changed/);
+  I.baseline(nowhere, here, {date: DATE}); here.mcad.baseline.board = "pcb1";
+  assert.match(offers(nowhere, here, bare), /^Board outline changed/);
   const alone = {...p, documents: [other]}, old = text.replace("<foundation:Number>pcb1<", "<foundation:Number>board<").replace(/<foundation:UserProperty [^>]*>(?:(?!<\/foundation:UserProperty>)[\s\S])*DOCUMENT_ID[\s\S]*?<\/foundation:UserProperty>/, "");
   assert.deepEqual(said(alone, text)[0], "This file was made for the board Board, not for this one.");
   assert.match(said(alone, old)[0], /may belong to another board/);
@@ -858,7 +867,6 @@ const labels = list => list.map(x => x.kind + ": " + x.label), at = (d, id) => d
   assert.equal(versionOf(first.text, "pR1"), "2");
   assert.deepEqual([first.stats.others, MC.unanswered(d)], [undefined, []]);
 }
-const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join("|");
 // ---- what a file has and Waffle can't read, or keeps in another form, is said and never taken for a removal ----
 {
   const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text;
@@ -868,6 +876,33 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   assert.equal(design.full, true);
   assert.deepEqual(MC.compare(p, d, design).map(x => x.kind), ["info", "info"]);
   assert.match(offers(p, d, design), /The shape of 1 item could not be read, so the board keeps its own hole: h1\.\|.*own keep-out or keep-in: k1\./);
+}
+// So is a curve of a kind that can't be read, whatever it is part of.
+const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(new RegExp("<foundation:" + tag + " ([^>]*)>([^]*?)</foundation:" + tag + ">", "g"), (all, attrs, inner) => k++ === n ? "<foundation:BSplineCurve " + attrs.replace("d2:EDMD" + tag, "d2:EDMDBSplineCurve") + ">" + inner + "</foundation:BSplineCurve>" : all); };
+{
+  const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text, cutout = text.split("<foundation:CurveSet2d")[0].split("<foundation:PolyLine").length - 1;
+  const design = I.read(spline(text, cutout));
+  assert.deepEqual([design.board.outline.length > 3, design.board.cutouts], [true, null]);
+  assert.match(offers(p, d, design), /^A cutout of the board could not be read, so the board keeps its own cutouts[^|]*$/);
+  // MCAD may have a hole as a cutout, so with one unread none is taken for a removed one.
+  design.holes = design.holes.filter(h => h.ident.number !== "h1");
+  assert.doesNotMatch(offers(p, d, design), /Remove/);
+  // An outline without its rounded corner is not the outline.
+  assert.match(offers(p, d, I.read(spline(text, 0, "Arc"))), /^A shape of the board could not be read, so the board keeps its own outline and cutouts\.$/);
+  const file = (n, ...shapes) => I.read(spline(mcadFile([{id: "k1", type: "KEEPOUT_AREA_COMPONENT", shapes}]), n)), a = {points: [[5, 5], [7, 5], [7, 7]], z1: 1000}, b = {points: [[10, 5], [12, 5], [12, 7]], z1: 1000};
+  assert.match(offers(p, d, file(1, a, b)), /^The shape of 1 item could not be read, so the board keeps its own keep-out or keep-in: k1\.$/);
+  assert.match(offers(p, d, file(1, a, {...b, inverted: true})), /changed\|Openings were not kept/);
+}
+// A component or hole whose package is an assembly is where its item says, with the shapes inside at their places.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d, {date: DATE});
+  const nested = (row, tx) => { const t = mcadFile([row]), [, inner] = /geometryType="[^]*?<pdm:Item>(\w+)</.exec(t); return I.read(t.replace(/(geometryType="[^]*?<pdm:Item>)\w+</, "$1PKG<").replace("</foundation:Body>", '<foundation:Item id="PKG"><pdm:ItemType>assembly</pdm:ItemType><pdm:ItemInstance id="PKG_I"><pdm:Item>' + inner +
+    '</pdm:Item><pdm:Transformation><pdm:TransformationType>d2</pdm:TransformationType><pdm:xx>1</pdm:xx><pdm:xy>0</pdm:xy><pdm:yx>0</pdm:yx><pdm:yy>1</pdm:yy><pdm:tx><property:Value>' + tx + '</property:Value></pdm:tx><pdm:ty><property:Value>0</property:Value></pdm:ty></pdm:Transformation></pdm:ItemInstance></foundation:Item></foundation:Body>')); };
+  const part = nested({id: "pR1", ref: "R1", x: 20, y: 10, shapes: [{d: 1, z1: .5}]}, 0);
+  assert.deepEqual([part.parts[0].height, part.occurrences, offers(p, d, part)], [.5, undefined, "R1 moved"]);
+  const [hole] = nested({id: "h1", type: "HOLE_NON_PLATED", x: 4, y: 36, d: 3.2}, 2).holes;
+  assert.deepEqual([hole.x, hole.y, hole.d], [6, 36, 3.2]);
 }
 // An area of several shapes is several items on the board and one object in MCAD.
 {
@@ -895,6 +930,19 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   // The first of its items deleted here: the others are still that object.
   accept(file(10, ...two)); d.items.splice(from, 1);
   assert.deepEqual([MC.snapshot(p, d).keepouts.at(-1).key, MC.status(p, d).changes_since_baseline], [Object.keys(d.mcad.ids).find(k => d.mcad.ids[k].i === 0), {added: 0, changed: 1, removed: 0}]);
+  // So they are when IDF, which has each shape on its own, takes away the first.
+  accept(I.read(mcadFile([{id: "RIBS", scope: "SW", removed: true, ver: 10}])));
+  accept(file(11, ...two, {points: ring(15, 5, 2), z1: 1000}));
+  const w = WaffleIDF.write(p, d, {date: DATE}), idf = WaffleIDF.read(w.emn.text, w.emp.text), has = x => k => Math.min(...k.points.map(q => q[0])) === x && Math.min(...k.points.map(q => q[1])) === 5;
+  assert.equal(idf.keepouts.filter(has(5)).length, 1);
+  accept({...idf, keepouts: idf.keepouts.filter(k => !has(5)(k))});
+  const next = I.read(I.baseline(p, d, {date: DATE, record: false}).text);
+  assert.deepEqual([next.keepouts.filter(k => k.ident.number === "RIBS").map(k => k.areas.length), offers(p, d, next)], [[2], ""]);
+  // With all of them gone, the object MCAD sends again takes its place in the record: it is no longer to be removed there, nor new once more.
+  d.items.splice(from);
+  assert.equal(MC.status(p, d).changes_since_baseline.removed, 1);
+  accept(file(12, two[0]));
+  assert.deepEqual([offers(p, d, file(12, two[0])), MC.status(p, d).changes_since_baseline], ["", {added: 0, changed: 0, removed: 0}]);
   // Openings can't be kept; a component's height is that of its tallest shape.
   assert.match(offers(p, d, I.read(mcadFile([{id: "FRAME", scope: "SW", type: "KEEPOUT_AREA_COMPONENT", shapes: [{points: ring(40, 5, 9)}, {points: ring(42, 5, 2), inverted: true}]}]))), /the area covers them, in 1 item \(keep-outs and keep-ins\): FRAME/);
   assert.equal(I.read(mcadFile([{id: "pJ1", ref: "J1", x: 45, y: 32, angle: 180, shapes: [{points: ring(0, 0, 2), z1: 2}, {points: ring(1, 0, 2), z1: 7}]}])).parts[0].height, 7);
@@ -915,6 +963,19 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   const w = WaffleIDF.write(p, d, {date: DATE});
   assert.equal(w.emn.text.match(/KEEPOUT ECAD|PLACE_OUTLINE ECAD/g).length, 2, "IDF has no section for them");
   assert.equal(offers(p, d, WaffleIDF.read(w.emn.text, w.emp.text)), "", "and their absence from it is no removal");
+}
+// A file without a board counts its heights on the board MCAD was sent, not on the one that is here by now.
+{
+  const p = mcadBoard(), d = p.documents[0], k = d.items.find(i => i.id === "k1");
+  Object.assign(k, {layer: "Top", keepout: true, mcadZ: [5, 8]});
+  const design = {...I.read(I.baseline(p, d, {date: DATE}).text), full: false, kind: "changes", board: null};
+  d.stackup = JSON.parse(JSON.stringify(WaffleStackup.derive(d, new Map(p.library.map(x => [x.id, x])))));
+  d.stackup.layers.find(l => l.type === "Dielectric").thickness = .8;
+  assert.equal(offers(p, d, design), "");
+  // The next changes give MCAD the new heights of what stands on the board, and its answer is read with them.
+  const sent = I.read(I.changes(p, d, {date: DATE}).text);
+  assert.deepEqual([sent.parts.map(x => x.ref), sent.keepouts.map(x => x.ident.number)], [["R1", "J1"], ["k1"]]);
+  assert.equal(offers(p, d, {...sent, board: null}), "");
 }
 // Heights of an area count from the board's surface outwards, whichever way the file states them.
 {
@@ -945,6 +1006,17 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   assert.deepEqual([d.items.find(i => i.id === "pR1").x, first.status], [33, "rejected"]);
   assert.equal(MC.pending(d).length, 0);
   assert.match(I.response(p, d, {date: DATE}).text, new RegExp(">INSTANCE<[^]*Value>" + second.instance + "<"));
+}
+// Known by its designator alone, it is one component all the same; and one place left to choose is no less a choice.
+{
+  const p = mcadBoard(), d = p.documents[0], row = {id: "X1", scope: "SW", ref: "R1", y: 10, at: [[33, 10]]};
+  I.baseline(p, d, {date: DATE});
+  const labels = offers(p, d, I.read(mcadFile([{...row, x: 12}])));
+  assert.match(labels, /^R1 has 2 places in MCAD, this one at 12, 10\|R1 has 2 places in MCAD, this one at 33, 10\|[^|]*height: R1 0\.5 → 1\.6 mm \([^|]*$/);
+  const {proposals: [place]} = MC.receive(p, d, I.read(mcadFile([{...row, x: 10}]))), errors = [];
+  assert.deepEqual([MC.pending(d).length, MC.acceptAll(p, d, [place.id], e => errors.push(e.message), true).accepted, errors.length], [1, [], 1]);
+  MC.accept(p, d, place.id);
+  assert.equal(d.items[0].x, 33);
 }
 {
   const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text;
@@ -997,6 +1069,12 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   assert.deepEqual([part().height, part().body.unread], [.254, true]);
   assert.equal(offers(p, d, I.read(text)), "");
   assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
+  // Beside it, a body with a height of its own is still compared.
+  const own = {type: "extruded", sourceRecord: "e", side: "Top", rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], minZ: 0, maxZ: 3};
+  p.library[0].footprint.bodies3d.push(own);
+  I.baseline(p, d, {date: DATE});
+  own.maxZ = 8;
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"]);
 }
 // The nets a proposed place touches: its own, and those whose copper is too close there.
 {
@@ -1004,13 +1082,21 @@ const offers = (p, d, design) => MC.compare(p, d, design).map(x => x.label).join
   p.library[0].footprint.pads.forEach((pad, i) => { pad.layer = "Top"; });
   Object.assign(r1, {pinNets: {1: "A", 2: "B"}});
   d.items.push({id: "t1", kind: "track", layer: "Top", net: "GND", width: .2, points: [[20, 5], [20, 12]]}, {id: "t2", kind: "track", layer: "Bottom", net: "VCC", width: .2, points: [[20, 5], [20, 12]]});
-  const move = x => MC.affected(p, d, {kind: "place", key: "pR1", before: {x: 10, y: 10, angle: 0, side: "Top"}, after: {x, y: 10, angle: 0, side: "Top"}});
+  const affected = x => MC.affected(p, d, [x])[0], place = x => ({kind: "place", key: "pR1", before: {x: 10, y: 10, angle: 0, side: "Top"}, after: {x, y: 10, angle: 0, side: "Top"}}), move = x => affected(place(x));
   const before = JSON.stringify(p), hit = move(20.8);
   assert.deepEqual([hit.nets, hit.near.map(n => [n.net, n.id, n.distance])], [["A", "B"], [["GND", "t1", 0]]]);
   assert.deepEqual(move(25).near, []);
-  assert.deepEqual(MC.affected(p, d, {kind: "place", key: "pR1", before: {side: "Top"}, after: {x: 20.8, y: 10, angle: 0, side: "Bottom"}}).near.map(n => n.net), ["VCC"], "flipped, it meets the other side's copper");
-  assert.equal(MC.affected(p, d, {kind: "hole-add", after: {x: 20, y: 8, d: 1, plated: true}}).near.length, 2);
-  assert.equal(MC.affected(p, d, {kind: "outline", after: {}}), null);
+  assert.deepEqual(affected({kind: "place", key: "pR1", before: {side: "Top"}, after: {x: 20.8, y: 10, angle: 0, side: "Bottom"}}).near.map(n => n.net), ["VCC"], "flipped, it meets the other side's copper");
+  assert.equal(affected({kind: "hole-add", after: {x: 20, y: 8, d: 1, plated: true}}).near.length, 2);
+  assert.equal(affected({kind: "outline", after: {}}), null);
+  // Asked for many at once, the board is read once, and only what is in reach of one of them.
+  for (let i = 0; i < 400; i++) d.items.push({id: "far" + i, kind: "track", layer: "Top", net: "N" + i, width: .2, points: [[20, 45 + i], [30, 45 + i]]});
+  const rules = WaffleRules, asked = [], list = [20.8, 25, 20.8].map(place), alone = list.map(x => affected(x));
+  globalThis.WaffleRules = {...rules, kit: {...rules.kit, extract: (doc, ...rest) => { asked.push(doc.items.length); return rules.kit.extract(doc, ...rest); }}};
+  assert.deepEqual(MC.affected(p, d, list), alone);
+  globalThis.WaffleRules = rules;
+  assert.ok(asked.length === 4 && asked.at(-1) < 12, asked.join());
+  d.items.splice(-400);
   assert.equal(JSON.stringify(p), before, "asking changes nothing");
 }
 console.log("SHIM-OK");
