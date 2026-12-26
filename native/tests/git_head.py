@@ -28,10 +28,10 @@ class GitBaseline(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "user.name", "Waffle test")
         self.git("config", "user.email", "test@example.invalid")
-        self.file = self.repo / "电源 & [pins]" / "-Ana'log \"A\".waffle"
+        self.file = self.repo / "电源 & [pins]" / ("-Ana'log A.waffle" if os.name == "nt" else "-Ana'log \"A\".waffle")  # Windows disallows " in a name
         self.file.parent.mkdir()
         self.original = json.dumps({"kind":"project","formatVersion":"2.0","id":"sensor","name":"电源"}, ensure_ascii=False,separators=(",",":")) + "\n"
-        self.file.write_text(self.original, encoding="utf-8")
+        self.file.write_text(self.original, encoding="utf-8", newline="")
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", "-C", str(cwd or self.repo), *args], capture_output=True, check=True).stdout
@@ -171,17 +171,22 @@ class GitBaseline(unittest.TestCase):
     def test_invalid_paths_and_revisions(self):
         self.assertIn(b"no HEAD", self.cli(self.file).stderr)
         self.commit()
-        untracked = self.repo / ":(glob)*.waffle"
-        untracked.write_text(self.original)
+        untracked = self.repo / ("[glob].waffle" if os.name == "nt" else ":(glob)*.waffle")  # Windows disallows : and *
+        untracked.write_text(self.original, encoding="utf-8")
         self.assertIn(b"no committed", self.cli(untracked).stderr)
         outside = self.temp / "outside.waffle"
-        outside.write_text(self.original)
+        outside.write_text(self.original, encoding="utf-8")
         self.assertIn(b"outside a Git worktree", self.cli(outside).stderr)
         self.assertNotEqual(self.cli("relative.waffle").returncode, 0)
         self.assertNotEqual(self.cli(self.repo).returncode, 0)
         link = self.repo / "linked.waffle"
-        link.symlink_to(self.file)
-        self.assertIn(b"original path", self.cli(link).stderr)
+        try:
+            link.symlink_to(self.file)
+        except OSError:  # Windows lets only some accounts make a link.
+            if os.name != "nt":
+                raise
+        else:
+            self.assertIn(b"original path", self.cli(link).stderr)
         self.file.write_text('{"name":"unknown"}')
         self.commit()
         self.assertIn(b"supported Waffle", self.cli(self.file).stderr)
@@ -227,9 +232,9 @@ class GitBaseline(unittest.TestCase):
         second = self.commit("Routed 'A' | B")
         (self.repo / "unrelated.txt").write_text("unrelated")
         self.commit("An unrelated file")
-        self.file.write_text(self.original.replace("电源","Staged"))
+        self.file.write_text(self.original.replace("电源","Staged"), encoding="utf-8")
         self.git("add", "--", ".")
-        self.file.write_text(self.original.replace("电源","Dirty"))
+        self.file.write_text(self.original.replace("电源","Dirty"), encoding="utf-8")
         meta = json.loads(self.cli(self.file, "--history").stdout)
         self.assertEqual(meta["path"], self.file.relative_to(self.repo).as_posix())
         self.assertEqual([row["revision"] for row in meta["commits"]], [second,first])

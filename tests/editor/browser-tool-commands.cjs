@@ -24,7 +24,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
   own: {ccw: ["F9"], cw: ["Shift+F9"], fit: "F4", grid: "j", undo: "F7", all: "q", del: "y", zoom: "F3", save: "F6", pan: "F8"}};
 
 (async () => {
-  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failures = [], errors = [];
+  const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), failures = [], errors = [];
   let checks = 0;
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
@@ -155,7 +155,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       const pads = kind === "footprint";
       await check(set + ", " + kind + " editor", async () => {
         await keys(set); await lib(kind);
-        const shown = await run(at => WaffleKeymap.display(WaffleKeymap.hintKey("rotate-ccw", "schematic")), 0), names = (await state()).keys; assert.ok(names.replace(/\s/g, "").includes((pads ? "Rotate" : "Rotatepin") + shown.replace(/\s/g, "")), "the footer names the key: " + names);
+        const shown = await run(at => WaffleKeymap.display(WaffleKeymap.hintKey("rotate-ccw", "schematic")), 0), names = (await state()).keys; assert.ok(names.replace(/[\s+]/g, "").includes((pads ? "Rotate" : "Rotatepin") + shown.replace(/[\s+]/g, "")), "the footer names the key: " + names);
         for (const [list, by] of [[ccw, 270], [cw, 90]]) for (const k of list) {
           const was = (await state()).angle, both = k === pan; await hold(k, 3, async () => assert.equal((await state()).angle, both ? was : (was + by) % 360, k + ", down")); assert.equal((await state()).angle, (was + by) % 360, k + ", held, turns once");
         }
