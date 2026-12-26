@@ -92,18 +92,19 @@ test("its own net's pour joins it by the connect rule, as a land of the hole's s
     }
   });
 });
-test("it is joined by its own rule and leaves a land of the same number in its part to that land's", () => {
-  const scoped = (hole, land) => { // (a rule for drilled pads, before the one for every pad)
-    const s = connect(CONNECT[land]), all = s.list.find(r => r.type === "polygonConnect"); all.priority = 2;
-    s.list.unshift({...structuredClone(all), ...CONNECT[hole], id: "holes", name: "Holes", priority: 1, scope: {languageVersion: 1, source: "pad where drill > 0.1 mm"}}); return s;
+test("it is joined by its own rule and leaves a land or another such hole of the same number in its part to theirs", () => {
+  const scoped = (hole, other) => { // (a rule for the pads with the larger drill, before the one for every pad)
+    const s = connect(CONNECT[other]), all = s.list.find(r => r.type === "polygonConnect"); all.priority = 2;
+    s.list.unshift({...structuredClone(all), ...CONNECT[hole], id: "holes", name: "Holes", priority: 1, scope: {languageVersion: 1, source: "pad where drill > 0.5 mm"}}); return s;
   };
-  for (const [name, hole] of Object.entries(BARE)) if (hole.kind === "pad") for (const [mine, its] of [["none", "direct"], ["direct", "none"], ["four spokes", "direct"], ["direct", "four spokes"]]) for (const first of [true, false]) {
+  const others = {"a land": {layer: LAYER, w: 1.6, h: 1.6, shape: "rect", drill: 0}, "a smaller hole": {layer: "Top", w: 1, h: 1, shape: "round", drill: .4}};
+  for (const [name, hole] of Object.entries(BARE)) if (hole.kind === "pad") for (const [mine, its] of [["none", "direct"], ["direct", "none"], ["four spokes", "direct"], ["direct", "four spokes"]]) for (const first of [true, false]) for (const [what, other] of Object.entries(others)) {
     // (`number`: the hole's. Under a number of its own nothing is shared.)
     const make = number => {
       const b = board({...hole, number}, [pour("A")], {part: true, rules: scoped(mine, its)}), {pads} = b.defs.get("hole").footprint; b.d.items[0].pinNets = {1: "A", 2: "A"};
-      pads[first ? "push" : "unshift"]({number: "1", layer: LAYER, x: 3, y: 0, w: 1.6, h: 1.6, shape: "rect", angle: 0, drill: 0}); return b;
+      pads[first ? "push" : "unshift"]({...other, kind: "pad", number: "1", x: 3, y: 0, angle: 0, plated: true}); return b;
     };
-    const text = `${name}, ${mine}, ${first ? "before" : "after"} a land, ${its}`, b = fill(make("1")), old = make("1"); earlier(() => fill(old));
+    const text = `${name}, ${mine}, ${first ? "before" : "after"} ${what}, ${its}`, b = fill(make("1")), old = make("1"); earlier(() => fill(old));
     assert.deepEqual(poured(b.d), poured(fill(make("2")).d), text);
     assert.deepEqual(stale(H.reopen(old.p)), json(poured(old.d)) === json(poured(b.d)) ? [] : ["POUR"], text + ": its copper from before");
   }

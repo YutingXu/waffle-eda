@@ -4718,7 +4718,6 @@ globalThis.WafflePolygonPour=(()=>{
     // too: it does not take over that of a land of its number, nor the land the barrel's.
     const decided=new Map(),decidedKey=(key,slot,bare)=>bare?key+"\n"+slot:key;
     const targets=items=>{if(connect)connectTargets(doc,defs,P,o=>{
-      if(asBefore&&o.bare)return;
       const id=o.parent?o.parent.id:o.id,d=connect.decide(o);
       if(contrib)contrib.add(id);
       if(sourceDecisions){
