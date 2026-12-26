@@ -684,7 +684,7 @@ globalThis.WaffleDRCOnline = (() => {
       return P;
     }
     // The board's copper layers for a state: kept by layers, listed in stackKeys. A new list is a new state.
-    const layersOf = (doc, defs) => { const layers = layerKeeper(doc); return {layers, stackKeys: {layers: layers.list(defs), regions: WaffleLayers.regionsOf(doc)}}; };
+    const layersOf = (doc, defs) => { const layers = layerKeeper(doc); return {layers, stackKeys: {layers: layers.list(defs)}}; };
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);

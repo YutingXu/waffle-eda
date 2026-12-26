@@ -959,6 +959,30 @@ globalThis.WaffleRouter = (() => {
     const pts = []; for (let i = 0, off = W.poff[f]; i < W.plen[f]; i++) pts.push([W.pv[off + 2 * i] + dx, W.pv[off + 2 * i + 1] + dy]);
     return addPolygon(W, W.own[f], pts, W.r[f], W.lo[f], W.hi[f], W.net[f]);
   }
+  // Copies of the features `list` moved by (dx, dy). A pad or via whose hole meets other layers at its new place, in
+  // another region of a rigid-flex board, gets the features it has there.
+  function moveFeatures(W, list, dx, dy) {
+    const split = WaffleLayers.splitStack(W.board), rebuilt = new Map();
+    for (const f of list) {
+      const o = W.own[f];
+      if (split && !rebuilt.has(o)) rebuilt.set(o, featuresAt(W, o, dx, dy));
+      if (!rebuilt.get(o)) copyFeature(W, f, dx, dy);
+    }
+  }
+  // Adds the features owner o has moved by (dx, dy), where its hole meets other layers there. Returns whether it did.
+  function featuresAt(W, o, dx, dy) {
+    const {item, parent, slot, kind} = W.owners[o];
+    if (kind !== "pad" && kind !== "via") return false;
+    const moved = q => ({...WafflePackedBoard.plain(q), x:q.x + dx, y:q.y + dy}), at = parent ? [item, moved(parent)] : [moved(item), null];
+    const layers = (it, part) => W.contactCopper.here(it, part)?.join();
+    if (layers(item, parent) === layers(...at)) return false;
+    const n = W.n, owners = W.owners.length;
+    addItem(W, ...at, slot);
+    W.owners.length = owners;
+    if (!parent && item.id != null) W.ownerById.set(item.id, o);
+    W.own.fill(o, n, W.n);
+    return true;
+  }
   function addPolygon(W, o, pts, r, lo, hi, net) {
     if (W.n >= W.cap) W.grow();
     while (W.pn + pts.length * 2 > W.pcap) { const a = new Float64Array(W.pcap * 2); a.set(W.pv); W.pv = a; W.pcap *= 2; }
@@ -4057,7 +4081,7 @@ globalThis.WaffleRouter = (() => {
     function computeDrag(dx, dy) {
       const t1 = now();
       resetTransient();
-      for (const f of shiftFeats) copyFeature(W, f, dx, dy);
+      moveFeatures(W, shiftFeats, dx, dy);
       W.scene.dirty = true;
       const reach = Math.max(reach0, 1.5 * Math.hypot(dx, dy)), sc = W.scene;
       // Every connection starts rubber-banded; the nearest ones (up to the limit) are routed.
@@ -4743,7 +4767,7 @@ globalThis.WaffleRouter = (() => {
     return [{points:pts.filter((p, i) => !i || dist(p, pts[i - 1]) > 1e-9), width:rw}];
   }
 
-  const core = {clock, atDragStart, leftBehind, trackNow, movedTrack, meanderTrack, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, copyFeature, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
+  const core = {clock, atDragStart, leftBehind, trackNow, movedTrack, meanderTrack, work:() => work, realtime, cap, capped:() => capOut, CAPS, STOPPED, moveFeatures, gridSearch, stampCells, viaParts, viaFitsSpan, viaSpanClear, viaPairClearance, viaClearsOwnVias, makeViaRecord, viaItems, shadowBoard, diffPairOpts, routingLayers, rasterViaLayers,
     layerIndex, layerName, rulesFor, worldFor, buildWorld, makeContext, walkaround, optimize, shove, connector, fillet, simplify, pathLength, pt2,
     snapDirection, offsetPolyline, junctionClear, isArcTrack, sceneOverlays, sceneModifications, cycleWidthPreset, cycleViaPreset,
     pathHit, pathClear, segmentHit, segSeg2, truncate, candidates, fdist, crossesCopper, required, isOrthogonal, makeContextFor:makeContext, baseCorner, hasArc, sameNetAt, viaSpan, viaClear, denial, regionTerminal,

@@ -411,10 +411,12 @@ globalThis.WaffleLayers = (() => {
     const region=regions?.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
     return region&&region.stack!=="main"?region.layers:null;
   }
+  // landLayers: a hole as the canvas shows it (pcb-appearance.js shown), whose layers may have a gap or be one alone.
   function onLayer(layer,active,item){
     if(layer===active)return true;
     const c=index(active);
     if(layer!=="Multi" || c<0)return false;
+    if(item?.landLayers?.length)return item.landLayers.some(k=>index(k)===c);
     const span=copperSpan(item);
     return span!==null && span[0]<=c && c<=span[1];
   }

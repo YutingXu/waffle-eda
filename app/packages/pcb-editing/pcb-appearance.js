@@ -201,14 +201,17 @@ globalThis.WafflePCBAppearance = (() => {
     return {...globalThis.WafflePackedBoard.plain(p),w:p.drill,h:p.drill,shape:"round",holeOnly:true};
   }
   // ---- A pad or via as the canvas paints it on a board of several stacks: a hole shows on the layers it has lands on
-  // where it lies (WaffleLayers.holeLayers), as a blind or buried one does. Until the regions' module has loaded it is
-  // painted as authored; nothing but painting and picking goes by this.
+  // where it lies (WaffleLayers.holeLayers), as a blind or buried one does: landLayers lists them, and the first and last
+  // give the ring its colours. A hole left without a land shows as a bare hole on the layers it is drawn on. Until the
+  // regions' module has loaded it is painted as authored; nothing but painting and picking goes by this.
   const paintRegions=doc=>WaffleLayers.splitStack(doc)&&globalThis.WaffleRigidFlex?WaffleLayers.regionsOf(doc):null;
   function shown(p,parent,regions){
     const here=regions&&WaffleLayers.holeLayers(p,parent,null,regions);
     if(!here)return p;
-    const as=here.length?{fromLayer:here[0],toLayer:here.at(-1)}:{w:p.drill,h:p.drill,diameter:p.drill,padStack:undefined,stackMode:undefined};
-    return {...globalThis.WafflePackedBoard.plain(p),...as};
+    const layer=WaffleLayers.padLayer(parent,p),lands=layer==="Multi"?here:here.filter(k=>k===WaffleLayers.keyed(layer));
+    if(lands.length&&layer!=="Multi")return p;
+    const as=lands.length?{fromLayer:lands[0],toLayer:lands.at(-1)}:{w:p.drill,h:p.drill,diameter:p.drill,padStack:undefined,stackMode:undefined};
+    return {...globalThis.WafflePackedBoard.plain(p),...as,landLayers:lands};
   }
   function visible(layer,item,opts){
     if (opts.visibleLayers && (!opts.visibleLayers.includes(layer) || layer==="Multi" && item && !onLayer(layer,opts.layer,item))) return false;

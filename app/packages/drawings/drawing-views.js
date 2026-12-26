@@ -304,7 +304,7 @@ globalThis.WaffleDrawingViews = (() => {
       if (!out.rows.length) out.note = "No revisions yet.";
     }
     const size = TEXT * k, pad = 1.2 * k, rowH = size * 1.9;
-    const cols = out.head.map((h, i) => Math.max(textWidth(h, size * .85), ...out.rows.map(r => i === 0 && out.symbols ? size * 1.6 : textWidth(r[i], size)), out.foot ? textWidth(out.foot[i], size) : 0) + pad * 2);
+    const cols = out.head.map((h, i) => Math.max(textWidth(h, size * .85), ...out.rows.map((r, n) => i === 0 && out.symbols ? size * 1.6 * (1 + (out.symbolMeta?.[n]?.also?.length || 0)) : textWidth(r[i], size)), out.foot ? textWidth(out.foot[i], size) : 0) + pad * 2);
     if (view.type === "revisions" && cols[1] != null) cols[1] = Math.max(cols[1], 60 * k);
     const w = Math.max(cols.reduce((a, b) => a + b, 0), textWidth(out.title, size) + pad * 2, out.note ? textWidth(out.note, size * .8) + pad * 2 : 0);
     const h = rowH * (1 + (out.head.length ? 1 : 0) + out.rows.length + (out.foot ? 1 : 0)) + (out.note ? rowH : 0);
@@ -865,7 +865,12 @@ globalThis.WaffleDrawingViews = (() => {
     t.rows.forEach((r, ri) => {
       const meta = t.symbolMeta?.[ri] || null;
       r.forEach((v, i) => {
-        if (i === 0 && t.symbols) { c.lineWidth = lw(env, LW.thin); symbol(c, +v, colX[0] + (colX[1] - colX[0]) / 2, y + t.rowH / 2, t.size * .5, meta); return; }
+        if (i === 0 && t.symbols) {
+          const all = [[v, meta], ...meta?.also || []];
+          c.lineWidth = lw(env, LW.thin);
+          all.forEach(([v, meta], n) => symbol(c, +v, colX[0] + (colX[1] - colX[0]) / 2 + (n - (all.length - 1) / 2) * t.size * 1.6, y + t.rowH / 2, t.size * .5, meta));
+          return;
+        }
         const right = i > 0 && /^(?:[±⌀]?[-+]?\d+(?:\.\d+)?%?(?:\s*\*)?)$/.test(String(v ?? "").trim());
         text(c, env, v, right ? colX[i + 1] - t.pad : colX[i] + t.pad, y + t.rowH * .66, t.size, {align: right ? "right" : "left", bold: t.heads?.includes(ri), max: colX[i + 1] - colX[i] - t.pad * 1.5});
       });

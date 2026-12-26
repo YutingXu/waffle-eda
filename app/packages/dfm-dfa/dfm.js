@@ -239,10 +239,10 @@ globalThis.WaffleDFM = (() => {
     const stack = globalThis.WaffleStackup, saved = stack?.stored(board);
     const layers = saved && new Set(saved.layers.filter(stack.isCopper).map(l => l.key));
     const candidates = [];
-    const regions = WaffleLayers.regionsOf(board);
+    const regions = WaffleLayers.regionsOf(board), growth = regions && WaffleRigidFlex.coverlayGrowth(board, project);
     for (const {base, source, parent} of sources) {
       const span = source.kind === "via" && layers && !(layers.has(source.fromLayer) && layers.has(source.toLayer)) ? M.FACES : undefined;
-      for (const {mask, land} of M.seedsIn(M.regionOf(regions,source,parent),source,parent,rules,span)) {
+      for (const {mask, land} of M.seedsIn(M.regionOf(regions,source,parent),source,parent,rules,span,growth)) {
         const {at} = WaffleResolvedLand.place(land,parent);
         candidates.push({base:{...base,at},mask,land:M.placedProfile(land,parent)});
       }
@@ -256,7 +256,7 @@ globalThis.WaffleDFM = (() => {
       const geom = M.aperture(mask, land, policy, ruleDefault);
       if (!geom || !(geom.w > 0 && geom.h > 0)) continue;
       const {core, r} = M.openingShape(geom, base.at), {by, rule} = M.decide(mask, policy);
-      const decided = by === "rule" ? "rule “" + rule + "”" : by === "own" ? (mask.via ? "the via's own tenting" : "the pad's own mask settings") :
+      const decided = by === "rule" ? "rule “" + rule + "”" : by === "own" ? (mask.via ? "the via's own tenting" : "the pad's own mask settings") : by === "coverlay" ? "the coverlay" :
         "the Gerber output settings" + (mask.via ? " (vias not tented)" : "");
       openings.push(feat({...base, side: mask.face.toLowerCase(), via: mask.via, nonConvex: geom.shape === "custom", decided: base.label + " by " + decided}, core, r));
     }

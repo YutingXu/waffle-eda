@@ -320,7 +320,15 @@ globalThis.WaffleFlexDRC = (() => {
       const r = first("flexLayers", h);
       if (r) flag(r, {id:h.id, check, also:R.saved([g.id]), place:g.id + "|" + at, title, detail, at:h.at});
     };
-    for (const v of [...geo.vias, ...geo.holes.filter(h => plated(h) && !boardVias.has(h.item))]) {
+    // A pad drawn on one copper layer has its land there alone, plated or not.
+    const lost = new Set();
+    for (const h of geo.holes) if (h.what === "Pad") {
+      const layer = WaffleLayers.keyed(WaffleLayers.padLayer(h.parent, h.item)), at = R.regionAt(h.at), land = index(layer) >= 0 && missing.includes(at) && !at.copper.includes(layer) && WaffleResolvedLand.geometry(h.item, layer);
+      if (!land || land.holeOnly || WaffleResolvedLand.taken(h.item, land)) continue;
+      lost.add(h);
+      tell(h, "hole", at, layer + place(h), h.label + " in " + at.name, "Layer " + label(index(layer)) + " does not exist in region " + at.name + " (" + at.stackName + ")");
+    }
+    for (const v of [...geo.vias, ...geo.holes.filter(h => plated(h) && !boardVias.has(h.item) && !lost.has(h))]) {
       const own = boardVias.has(v.item), via = own || v.what === "Via", at = R.regionAt(v.at), span = own ? WaffleLayers.copperSpan(v.item) || [0, 127] : v.span;
       const joined = met(at, span).filter(k => !WaffleLayers.backdrillOn(v.item, k));
       if (missing.includes(at) && met(at, span).length < met(null, span).length && joined.length < (via ? 2 : 1)) {

@@ -835,12 +835,12 @@ void main(){
   }
   // A layer bucket; Multi objects with a layer span (blind and buried vias, and holes of a rigid-flex board whose region
   // lacks layers: PCB.shown) get a bucket per span, so their
-  // visibility and dim ink follow the span (WaffleLayers.onLayer with the object) and their ring shows both colours.
+  // visibility and dim ink follow those layers (WaffleLayers.onLayer with the object) and their ring shows both colours.
   function L(S, layer, item) {
-    const span = layer === "Multi" && item && (item.fromLayer || item.toLayer) ? layer + "\u0001" + (item.fromLayer || "") + "\u0001" + (item.toLayer || "") : layer;
+    const span = layer === "Multi" && item && (item.fromLayer || item.toLayer) ? layer + "\u0001" + (item.fromLayer || "") + "\u0001" + (item.toLayer || "") + (item.landLayers ? "\u0001" + item.landLayers : "") : layer;
     let l = S.layers.get(span);
     if (!l) {
-      const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer};
+      const rep = span === layer ? null : {fromLayer: item.fromLayer, toLayer: item.toLayer, landLayers: item.landLayers};
       l = {layer, rep, blind: !!rep && WaffleLayers.partialSpan(rep),
         tri: buffer("tri"), seg: buffer("seg", 1), blob: buffer("blob"), viaMarks: buffer("blob"), ptri: buffer("tri"), pseg: buffer("seg"), pblob: buffer("blob"),
         xtri: buffer("tri"), xseg: buffer("seg"), cap: buffer("blob"), kfill: buffer("tri"), kband: buffer("seg"), kdash: buffer("blob")};

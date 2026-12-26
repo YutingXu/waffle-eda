@@ -89,16 +89,25 @@ globalThis.WaffleMaskOpenings = (() => {
 
   // The faces a pad or via can open the mask on where it lies, each with the copper layer whose land shows there:
   // [face, layer]. `region` is the one of a rigid-flex board that holds its centre (regionOf), or null. A face opens only
-  // where the region has a mask on it, and over the outer layer the region has there.
+  // where the region has a mask on it, and over the outer layer the region has there. `cover`, for a reader of all that is
+  // open over copper: also where the region has a coverlay and no mask, as [face, face, true]. The coverlay opens for the
+  // land of the face as drawn (rigid-flex.js coverlayOpenings), and its film is written there.
   const regionOf=(regions,item,parent)=>regions&&regions.regionAt(PCB.padCenter(item,parent));
-  function facesIn(region,item,parent){
+  function facesIn(region,item,parent,cover=false){
     const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),faces=via?FACES:padFaces(layer,item.drill,WaffleLayers.index(layer)>=0);
     if(!region)return faces.map(face=>[face,face]);
-    return FACES.filter(face=>region.mask[face]).map(face=>[face,face==="Top"?region.copper[0]:region.copper.at(-1)])
-      .filter(([face,outer])=>outer===face?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item));
+    const coverlay=face=>cover&&!region.mask[face]&&region.coverlay[face]&&faces.includes(face);
+    return FACES.filter(face=>region.mask[face]||coverlay(face)).map(face=>[face,face==="Top"?region.copper[0]:region.copper.at(-1)])
+      .filter(([face,outer])=>outer===face?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item))
+      .map(open=>coverlay(open[0])?[open[0],open[0],true]:open);
   }
-  function* seedsIn(region,item,parent,rules,span){
-    for(const [face,outer] of facesIn(region,item,parent)){
+  // The opening of a coverlay in place of a mask's, grown by `growth` (the Flex Build rule's), or null where the pad or via
+  // is covered.
+  const inCoverlay=(mask,growth)=>mask&&!decide(mask,DEFAULTS).covered?{...mask,coverlay:true,ownExpansion:growth}:null;
+  // growth: with a number, also the openings of a coverlay (facesIn).
+  function* seedsIn(region,item,parent,rules,span,growth=null){
+    for(const [face,outer,coverlay] of facesIn(region,item,parent,growth!=null)){
+      if(coverlay){for(const {mask,land} of maskSeeds(item,parent,[face],rules)){const open=inCoverlay(mask,growth);if(open)yield {mask:open,land};}continue;}
       if(outer===face){yield* maskSeeds(item,parent,[face],rules,span);continue;}
       if(item.kind!=="via"){const mask=pad(item,parent,face,rules);if(mask)yield {mask,land:padLand(item,outer)};continue;}
       const diameter=L.geometry(item,outer)?.w;
@@ -107,8 +116,9 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   // Whether the opening is covered, and what decided it: by "own" (the object's
-  // tenting or IPC-4761 type), "rule" (named) or "export" (the output settings).
+  // tenting or IPC-4761 type), "rule" (named), "coverlay" (inCoverlay) or "export" (the output settings).
   function decide(opening, policy) {
+    if (opening.coverlay) return {covered: false, by: "coverlay"};
     const respectRules = !policy.overrideExpansions;
     if (opening.open != null) return {covered: !opening.open, by: "own"};
     if (respectRules && typeof opening.ruleTent === "boolean") return {covered: opening.ruleTent, by: "rule", rule: opening.rule};
@@ -177,5 +187,5 @@ globalThis.WaffleMaskOpenings = (() => {
   }
 
   return Object.freeze({FACES, DEFAULTS, openingShape:L.core, rulesFor, rulesForView, collect, pad, via, maskSeeds, decide, aperture, padShape:(raw,w,h)=>L.shape(raw,w,h,true),
-    padGeom:L.profile, padFaces, regionOf, facesIn, seedsIn, padLand, expandPad, placedProfile, paste, plotPad});
+    padGeom:L.profile, padFaces, regionOf, facesIn, inCoverlay, seedsIn, padLand, expandPad, placedProfile, paste, plotPad});
 })();

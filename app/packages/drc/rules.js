@@ -2154,7 +2154,7 @@ globalThis.WaffleRules = (() => {
     if(!ink.length)return 0;
     const M=globalThis.WaffleMaskOpenings,PCB=globalThis.WafflePCBAppearance;
     if(!M||!PCB){notes.push("Legend-to-mask clearance needs the solder mask openings module.");return 0;}
-    const policy={maskExpansion:DEFAULT_SOLDER},openings=[],regions=WaffleLayers.regionsOf(doc);
+    const policy={maskExpansion:DEFAULT_SOLDER},openings=[],regions=WaffleLayers.regionsOf(doc),growth=coverlayGrowth(R);
     let maxExpansion=0;
     function padFeature(subject,profile){
       if(!(profile?.w>0&&profile.h>0))return null;
@@ -2164,14 +2164,14 @@ globalThis.WaffleRules = (() => {
     function collect(pad,parent,padIndex){
       if(!(pad.w>0&&pad.h>0))return;
       const layer=WaffleLayers.padLayer(parent,pad);
-      for(const [face,outer] of M.facesIn(M.regionOf(regions,pad,parent),pad,parent)){
+      for(const [face,outer,coverlay] of M.facesIn(M.regionOf(regions,pad,parent),pad,parent,true)){
         const side=face==="Top"?0:127;
         const effective=M.padLand(pad,outer), land=M.placedProfile(effective,parent), place=WaffleResolvedLand.place(effective,parent);
         const subject={...copperSubject(pad,parent,"pad",place.at),item:pad,part:parent,
           net:PCB.padNet(pad,parent)||"",layer,side,padIndex,
           label:"Pad "+(parent?parent.ref+"-":"")+(pad.number||"?")+" ("+layerLabel(face)+")"};
         const rule=R.first("solderMask",{...subject,layer:face,span:[side,side]});
-        const mask=M.pad(pad,parent,face,{find:()=>rule});
+        const own=M.pad(pad,parent,face,{find:()=>rule}),mask=coverlay?M.inCoverlay(own,growth):own;
         if(!mask)continue;
         const expansion=mask.ownExpansion??mask.ruleExpansion??policy.maskExpansion;
         const opening=padFeature(subject,M.aperture(mask,land,policy));
@@ -2181,7 +2181,7 @@ globalThis.WaffleRules = (() => {
         const legacy=(mask.open||mask.ownExpansion!=null||!mask.ruleTent)&&M.expandPad(land,expansion)?copper:null;
         if(!opening&&!legacy)continue;
         const box=opening&&legacy?opening.box.map((x,i)=>i<2?Math.min(x,legacy.box[i]):Math.max(x,legacy.box[i])):(opening||legacy).box;
-        openings.push({subject,box,side,legacy,expansion,opening,exposed:opening&&copper?(expansion<0?opening:copper):null});
+        openings.push({subject,box,side,coverlay,legacy,expansion,opening,exposed:opening&&copper?(expansion<0?opening:copper):null});
         if(legacy)maxExpansion=Math.max(maxExpansion,expansion);
       }
     }
@@ -2203,18 +2203,21 @@ globalThis.WaffleRules = (() => {
       const textAt=text.parent&&text.slot!=="reference"?A.world(anchor,text.parent):anchor;
       const legendPrimitive=surface.padIndex==null?text.slot:(text.slot||"label")+"/pad:"+surface.padIndex;
       flag(rule,{id:text.id,otherId:surface.id,at:separation.at,otherAt:surface.at,actual,required:rule.gap,limit:"min",
-        title:text.label+" ↔ "+(rule.exposedCopper?"exposed copper of ":"mask opening of ")+surface.label,
+        title:text.label+" ↔ "+(rule.exposedCopper?"exposed copper of ":pad.coverlay?"coverlay opening of ":"mask opening of ")+surface.label,
         text:text.item.text,textAt,layer:text.layer,padNumber:surface.pin,padIndex:surface.padIndex,
         ...(legendPrimitive?{subject:{legendPrimitive}}:null)});
     },ink.length);
   }
 
-  // The sides of the board a land (extract's pads) can open the mask on, 0 and 127: where it is an outer layer.
-  const maskSides=(p,regions)=>{
+  // The sides of the board a land (extract's pads) can open the mask on, [0] and [127]: where it is an outer layer. cover:
+  // also those with a coverlay and no mask, as [side, true] (WaffleMaskOpenings.facesIn).
+  const maskSides=(p,regions,cover)=>{
     const M=regions&&globalThis.WaffleMaskOpenings; // (the regions' module needs it, so they come together)
-    return M?M.facesIn(M.regionOf(regions,p.item,p.parent),p.item,p.parent).map(([face])=>face==="Top"?0:127):
-      [p.span[0]===0?0:null,p.span[1]===127?127:null].filter(x=>x!=null);
+    return M?M.facesIn(M.regionOf(regions,p.item,p.parent),p.item,p.parent,cover).map(([face,,coverlay])=>[face==="Top"?0:127,coverlay]):
+      [p.span[0]===0?[0]:null,p.span[1]===127?[127]:null].filter(x=>x!=null);
   };
+  // How far a coverlay opens around a land (rigid-flex.js coverlayGrowth), by the compiled rules.
+  const coverlayGrowth=R=>R.first("flexBuild",{})?.coverlayExpansion??.1;
   const noLegend=()=>({features:[],unavailable:0});
 
   // Uniform-grid broad phase. Calls visit(a,b,i,j) once for each pair whose boxes are within `reach`, a=F[i]
@@ -2749,12 +2752,12 @@ globalThis.WaffleRules = (() => {
     }
     if(active("boardOutlineClearance"))edgeCheck(doc,geo,outlineInk?legend:null,R,flag,notes,stats);
     if(active("silkToMask")&&geo.silk.length&&geo.pads.length){
-      const openings=[],regions=WaffleLayers.regionsOf(doc);
+      const openings=[],regions=WaffleLayers.regionsOf(doc),growth=coverlayGrowth(R);
       for(const p of geo.pads){
-        for(const side of maskSides(p,regions)){
+        for(const [side,coverlay] of maskSides(p,regions,true)){
           const layer=side===0?"Top":"Bottom",mask=R.first("solderMask",{...p,layer,span:[side,side]}),top=side===0;
           const tent=p.item.tent?.[top?"top":"bottom"]??(Number.isFinite(p.item.maskExpansion)?false:mask?.[top?"tentTop":"tentBottom"]);
-          const expansion=p.item.maskExpansion??mask?.expansion??DEFAULT_SOLDER;
+          const expansion=coverlay?growth:p.item.maskExpansion??mask?.expansion??DEFAULT_SOLDER;
           if(tent)continue;
           // Placed as the land itself and the fabricated mask are (WaffleMaskOpenings): a mirrored part's pad is mirrored.
           const placed=p.maskOnly?null:WaffleResolvedLand.place(p.item,p.parent);
@@ -2763,7 +2766,7 @@ globalThis.WaffleRules = (() => {
           const aperture=openingFeature(p,shape,!p.maskOnly&&WaffleResolvedLand.shape(p.item.shape,p.item.w,p.item.h)==="custom");
           if(!aperture)continue;
           const box=p.box.map((v,k)=>k<2?Math.min(v,aperture.box[k]):Math.max(v,aperture.box[k]));
-          openings.push({...aperture,box,land:p,expansion,exposed:p.maskOnly?null:expansion<0?aperture:p,side});
+          openings.push({...aperture,box,land:p,coverlay,expansion,exposed:p.maskOnly?null:expansion<0?aperture:p,side});
         }
       }
       const reach=Math.max(...R.byType.silkToMask.map(r=>r.gap))+Math.max(0,...openings.map(o=>o.expansion)),found=new Map();
@@ -2774,7 +2777,7 @@ globalThis.WaffleRules = (() => {
         const legacy=r.exposedCopper==null,surface=legacy?p.land:r.exposedCopper?p.exposed:p;
         if(!surface||legacy&&p.land.maskOnly)return;
         const g=pieceGap(s,surface,r.gap+(legacy?p.expansion:0)),d=legacy?Math.max(0,g.d-p.expansion):g.d;if(d+EPS>=r.gap)return;
-        best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at},s,p,i,j);
+        best(found,pairKey(s.obj,p.obj),{r,id:s.id,otherId:p.id,title:s.label+" ↔ "+(r.exposedCopper?"exposed copper of ":p.coverlay?"coverlay opening of ":"mask opening of ")+p.label,actual:d,required:r.gap,limit:"min",at:g.at,otherAt:p.at},s,p,i,j);
       },geo.silk.length);
       flagBest(found.values());
     }
@@ -3531,13 +3534,13 @@ globalThis.WaffleRules = (() => {
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
   // whole board goes through its features without holding them all; the thread lets them go after each request
   // (release()). layers(s): the board's copper layers and regions as the online engine keeps them (extract's
-  // stackKeys); others let them go too. The features are shared: a consumer writes to none.
+  // stackKeys, which it reads the regions into); others let them go too. The features are shared: a consumer writes to none.
   const FEATURE_ITEMS=8192;
   function featureTable(){
     let stackKeys={};
     const held=new Map(),NONE=Object.freeze([]),release=()=>held.clear();
     return Object.freeze({
-      layers(s){if((s.regions??null)!==(stackKeys.regions??null)||String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
+      layers(s){if(s.regions!==stackKeys.regions||String(s.layers)!==String(stackKeys.layers))release();stackKeys=s;},
       of(doc,defs,item,project){
         let e=held.get(item);
         if(e)return e;

@@ -438,8 +438,8 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
-    // A via net point is exposed where the solder mask film plots an opening for it.
-    const opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
+    // A via net point is exposed where the solder mask film plots an opening for it, or the coverlay has one.
+    const exposed = {Top: FO.exposedAt(model, "Top"), Bottom: FO.exposedAt(model, "Bottom")}, opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
     if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
       for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
@@ -471,7 +471,7 @@ globalThis.WaffleIPC2581 = (() => {
           stats.pads++;
           if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {
             if (!phy.has(net)) phy.set(net, []);
-            const via = isVia(f), tented = via && !opened.has(openingKey(L.key, f));
+            const via = isVia(f), tented = via && !opened.has(openingKey(L.key, f)) && !exposed[L.key](f.at);
             phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }

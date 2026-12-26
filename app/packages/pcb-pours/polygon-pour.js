@@ -8048,6 +8048,8 @@ globalThis.WafflePolygonPour=(()=>{
           if(here.includes(layer)||missesSignatureArea(boxes,4*k,b.area)||!reachesLayer(p,WaffleLayers.padLayer(part,p),layer))continue;
           let pc=padOnLayer(doc,p,part,P.layer,true);if(!pc)continue;
           const net=part&&own(part.pinNets,p.number)?part.pinNets[p.number]:p.net||"",mine=net!==""&&net===P.net;
+          // (No land there as drawn either: its hole does what it did, but for the bare wall a pour of its net joined.)
+          if(pc.holeOnly&&!(pc.bare&&mine))continue;
           if(P.powerPlane&&pc.drill>0)pc={...pc,...drilledShape(p,pc,mine?P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0:0)};
           // As far as the land did something (its clearance; for one of the pour's net its air gap and spokes) or its hole does.
           const far=kind=>Math.max(gap(net,kind,p,part,pc.center,pc.core,pc.radius),gap("",kind,p,part,pc.center,pc.core,pc.radius));

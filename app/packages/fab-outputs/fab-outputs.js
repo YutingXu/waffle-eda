@@ -596,9 +596,10 @@ globalThis.WaffleFabOutputs = (() => {
       return laser;
     }
     const spanLayers = s => stack.slice(s[0], s[1] + 1);
-    function noteJoins(here, joined, via) {
-      if (here && joined.length < (via ? 2 : 1)) note(via ? "Vias that join fewer than two copper layers of their board region were drilled. Check them with the design rule check."
-        : "Plated holes in a board region without any of their copper layers were drilled without a land. Check them with the design rule check.");
+    // left: the layers of its lands that the board region of a hole has.
+    function noteJoins(here, left, via) {
+      if (here && left.length < (via ? 2 : 1)) note(via ? "Vias that join fewer than two copper layers of their board region were drilled. Check them with the design rule check."
+        : "Pad holes in a board region without any of their copper layers were drilled without a land. Check them with the design rule check.");
     }
     // Footprint shapes (frame = part) and board graphics (frame = null).
     function authoredGraphic(layer, s, frame, fallbackWidth) {
@@ -736,8 +737,8 @@ globalThis.WaffleFabOutputs = (() => {
       const layer = WaffleLayers.padLayer(parent,p), net = PCB.padNet(p,parent);
       const npth = d > 0 && !PCB.padPlated(p,parent,layer);
       const sp = layer === "Multi" ? span(p) : null;
-      const here = hereOf(p, parent), cu = (sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : []).filter(l => !here || here.includes(l));
-      if (!npth) noteJoins(here, here, false);
+      const here = hereOf(p, parent), drawn = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [], cu = drawn.filter(l => !here || here.includes(l));
+      if (!npth && sp || drawn.some(l => WaffleLandContours.film(p,l,stack))) noteJoins(here, cu, false);
       if (!d && !cu.length && !layers.has(layer)) unplotted(layer);
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
       const fid = ++featureSeq;
@@ -2547,7 +2548,14 @@ globalThis.WaffleFabOutputs = (() => {
     return d;
   }
 
-  return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  // Whether the copper at a point is open on a side of a rigid-flex board, or a panel of them, where it has no solder
+  // mask: the coverlay has an opening there, or there is no coverlay (rigid-flex.js fabLayers). Where the board has a
+  // solder mask, the flashes of its film say it. For the outputs that state whether a land can be reached.
+  function exposedAt(model, side) {
+    const open = (model.flex?.exposed?.[side] || []).map(({points}) => ({points, box: A.bounds(points)}));
+    return ([x, y]) => open.some(({points, box: b}) => x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+  }
+  return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

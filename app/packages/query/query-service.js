@@ -538,7 +538,8 @@ globalThis.WaffleQueryService = (() => {
         const openings = (stored.type === "solderMask" || stored.type === "pasteMask") && G.WaffleMaskOpenings;
         if (openings) {
           const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find, regions = WaffleLayers.regionsOf(doc);
-          const decides = (item,parent) => !!find && openings.facesIn(openings.regionOf(regions,item,parent),item,parent).some(([face]) =>
+          // (Paste is printed where the pad is, and a mask rule also covers or opens a land in a coverlay.)
+          const decides = (item,parent) => !!find && openings.facesIn(paste ? null : openings.regionOf(regions,item,parent),item,parent,true).some(([face]) =>
             (item.kind === "via" ? openings.via(item,null,face) : openings.pad(item,parent,face)) && find(item,parent,face)?.id === ruleId);
           for (const item of doc.items) {
             if (item.kind === "via" && !paste && decides(item,null)) remember(winners,item);

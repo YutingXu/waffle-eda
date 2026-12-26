@@ -267,7 +267,9 @@ globalThis.WaffleIPC356 = (() => {
     }
 
     // ---- solder mask openings (same policy as Gerber mask layers + non-flash openings)
-    function makeMaskIndex(layerKey) {
+    // Where the board has no solder mask, the openings of its coverlay (fab-outputs.js exposedAt).
+    function makeMaskIndex(side) {
+      const layerKey = side + " mask";
       const bySource = new Set();
       const byViaPosSpan = new Set();
       const byRefPin = new Set();
@@ -292,13 +294,14 @@ globalThis.WaffleIPC356 = (() => {
           if (shape) manualShapes.push(shape);
         }
       }
-      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes};
+      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes, exposed: FO.exposedAt(model, side)};
     }
 
-    const topMask = makeMaskIndex("Top mask");
-    const botMask = makeMaskIndex("Bottom mask");
+    const topMask = makeMaskIndex("Top");
+    const botMask = makeMaskIndex("Bottom");
 
     function isMaskOpen(maskIdx, obj, atPoints, ref, pin, isVia, span) {
+      if (atPoints.some(p => p && maskIdx.exposed(p))) return true;
       const sk = sourceKey(obj);
       if (sk != null) {
         if (maskIdx.bySource.has(sk)) return true;

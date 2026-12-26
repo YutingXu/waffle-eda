@@ -142,7 +142,8 @@ globalThis.WaffleMoreRules = (() => {
     const L = G.WaffleResolvedLand, openings = [];
 
     for (const p of geo.pads || []) {
-      for (const side of K.maskSides(p, regions)) {
+      // (Only a solder mask's: the webs of a coverlay are checked by Flex Build.)
+      for (const [side] of K.maskSides(p, regions)) {
         const layer = side === 0 ? "Top" : "Bottom", top = side === 0;
         const mask = R.first("solderMask", {...p, layer, span: [side, side]});
         const ownTent = p.item.tent?.[top ? "top" : "bottom"], ruleTent = mask?.[top ? "tentTop" : "tentBottom"];

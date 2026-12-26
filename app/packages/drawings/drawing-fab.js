@@ -148,7 +148,7 @@ globalThis.WaffleDrawingFab = (() => {
       const at = [h.at[0], h.at[1]];
       const span = Array.isArray(h.span) && h.span.length === 2 ? [Math.min(h.span[0], h.span[1]), Math.max(h.span[0], h.span[1])] : [0, last];
       // The kind is that of the span as drawn; the layers named are those its board region has (fab-outputs.js drillGroups).
-      const stated = h.stated ?? span, pairKey = span[0] + "-" + span[1] + (h.stated ? "@" + stated.join("-") : "");
+      const stated = h.stated ?? span, drawn = span.join("-"), pairKey = drawn + (stated.join("-") === drawn ? "" : "@" + stated.join("-"));
       if (h.backdrill) {
         const side = h.backdrill === "bottom" ? "bottom" : "top";
         const stopKey = typeof h.stop === "string" ? h.stop : "";
@@ -215,6 +215,7 @@ globalThis.WaffleDrawingFab = (() => {
       });
     }
 
+    const byStated = (a, b) => a.stated[0] - b.stated[0] || a.stated[1] - b.stated[1];
     const kindRank = g => g.slot ? 2 : g.spanKind === "through" ? 0 : 1;
     const drill = [...primaryGroups.entries()]
       .sort((a, b) =>
@@ -224,13 +225,14 @@ globalThis.WaffleDrawingFab = (() => {
         b[1].plated - a[1].plated ||
         a[1].span[0] - b[1].span[0] ||
         a[1].span[1] - b[1].span[1] ||
-        a[1].slotAngle - b[1].slotAngle
+        a[1].slotAngle - b[1].slotAngle ||
+        byStated(a[1], b[1])
       )
       .map(([k, g], n) => ({...g, key: k, symbol: n}));
 
     const sideCounts = {Top: 0, Bottom: 0};
     const backdrillGroups = [...bdGroups.values()]
-      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) || a.stub - b.stub || a.stopIdx - b.stopIdx)
+      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) || a.stub - b.stub || a.stopIdx - b.stopIdx || byStated(a, b))
       .map((g, i) => {
         const prefix = g.side === "Top" ? "T" : "B";
         const bdIndex = ++sideCounts[g.side];
@@ -266,6 +268,20 @@ globalThis.WaffleDrawingFab = (() => {
     return g.plated ? (t?.pth || "±0.08") : (t?.npth || "±0.05");
   }
 
+  // Rows that read the same because of the layers the board regions have (analyzeDrills keys the pair as drawn, and the
+  // one stated where that is another) are one row, with the symbols of all: symbolMeta's `also` has [symbol, meta] of the
+  // others. count: the column of the counts.
+  function mergeRows(out, groups, count, pairs) {
+    const at = new Map(), rows = out.rows, metas = out.symbolMeta;
+    out.rows = []; out.symbolMeta = [];
+    rows.forEach((row, i) => {
+      const g = groups[i], key = (g.spanKind || "") + "|" + String(g.key ?? i).replace(/\|(\d+-\d+)@(\d+-\d+)/, pairs ? "|$2" : "|$1"), first = at.get(key);
+      if (first === undefined) { at.set(key, out.rows.length); out.rows.push(row); out.symbolMeta.push(metas[i]); return; }
+      out.rows[first][count] = String(+out.rows[first][count] + +row[count]);
+      (out.symbolMeta[first].also ||= []).push([row[0], metas[i]]);
+    });
+    return out;
+  }
   function drillTableData(G, options = {}) {
     const primary = G.drill || [];
     const bds = G.backdrillGroups || [];
@@ -293,7 +309,7 @@ globalThis.WaffleDrawingFab = (() => {
       out.symbolMeta = primary.map(() => ({slot: false, backdrill: false}));
       out.foot = ["", "Total", String(primary.reduce((n, g) => n + g.count, 0)), "", ""];
       if (!out.rows.length) out.note = "The board has no holes.";
-      return out;
+      return mergeRows(out, primary, 2, false);
     }
 
     const showDetails = hasSlots || hasBackdrills;
@@ -318,7 +334,7 @@ globalThis.WaffleDrawingFab = (() => {
     const totalText = totalBds ? totalHoles + " (+" + totalBds + " BD)" : String(totalHoles);
     out.foot = ["", "Total", ...(showLayerPairs ? [""] : []), "", totalText, "", ...(showDetails ? [""] : [])];
     if (!out.rows.length) out.note = "The board has no holes.";
-    return out;
+    return mergeRows(out, [...primary, ...bds], showLayerPairs ? 4 : 3, showLayerPairs);
   }
 
   // ------------------------------------------------------------------ impedance table

@@ -91,6 +91,7 @@ globalThis.WaffleCanvas = (() => {
     if(!opts.routing)return true;
     const active=copperIndex(opts.layer);
     if(active<0 || opts.hidden?.has(opts.layer))return false;
+    if(item.landLayers && !item.landLayers.some(k=>copperIndex(k)===active))return false;
     if(item.kind==="via"){
       if(!item.fromLayer&&!item.toLayer)return true;
       const [from,to]=WaffleLayers.copperInterval(item.fromLayer,item.toLayer);
