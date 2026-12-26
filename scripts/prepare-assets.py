@@ -42,6 +42,7 @@ def prepare(check=False, engine=True):
     from e2e_modules import prepare_modules
 
     steps = [
+        ("command_rows.py",),
         ("bundle-extensions.py",),
         ("i18n-extract.py", "--assets"),
         ("gen-search-data.py",),

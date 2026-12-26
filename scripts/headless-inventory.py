@@ -6,7 +6,7 @@ Sources (no browser):
   - first-party app/**/*.js WaffleNavCommon.menuItem(...) additions, registerAction(...)
                             handlers, dataset.action buttons, theme and preference items
                             and registerCommand / add({id: "...", title: "..."}) commands
-  - app/shell/commands-keymap/keymap.js           built-in keymap commands (BUILTIN), with their action
+  - app/shell/commands-keymap/keymap.js           built-in keymap commands (every commands.json), with their action
   - app/shell/workbench/editor.js           the act() and executeKey() switches
   - app/lazy.js             cold-start menu and command registration, replayed headlessly
 Optionally --runtime FILE merges the action list of `scripts/click-through.sh --json`.

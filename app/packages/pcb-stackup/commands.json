@@ -1,0 +1,8 @@
+{
+  "commands": [
+    {"command": "stackup", "title": "Layer stack manager…", "category": "Design", "order": 3370}
+  ],
+  "keybindings": [
+    {"command": "stackup", "key": "D K", "when": "pcb", "label": "Layer stack manager", "shared": "tools", "order": 680}
+  ]
+}

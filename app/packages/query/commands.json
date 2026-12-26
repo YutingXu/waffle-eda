@@ -1,0 +1,11 @@
+{
+  "commands": [
+    {"command": "query-panel", "title": "Filter panel (query)", "category": "Window", "order": 3210},
+    {"command": "design-query-panel", "title": "Query panel", "category": "Window"},
+    {"command": "query-clear", "title": "Clear filter and net highlight", "category": "View"}
+  ],
+  "keybindings": [
+    {"command": "query-panel", "key": "F12", "shared": "keys", "order": 1880},
+    {"command": "query-clear", "key": "Shift+C", "shared": "keys"}
+  ]
+}

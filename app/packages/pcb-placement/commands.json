@@ -1,0 +1,8 @@
+{
+  "commands": [
+    {"command": "arrange-rect", "title": "Arrange within rectangle", "category": "Tools", "when": "pcb", "needs": "part", "order": 740},
+    {"command": "autoplace-proposal", "title": "Auto place (proposal)…", "category": "Tools", "when": "pcb", "short": "Auto place"},
+    {"command": "designators-place", "title": "Auto-place designators", "category": "Tools", "when": "pcb", "edits": "document", "needs": "designators", "order": 810},
+    {"command": "designators-follow", "title": "Designators follow moved parts", "category": "Tools", "when": "pcb"}
+  ]
+}

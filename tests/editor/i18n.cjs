@@ -161,8 +161,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(seen, ["en>en-XA", "en-XA>en"]);
   off();
   // Keymap command titles are extracted per id (cmd.<id>, cmd.<id>.<kind>, cmd.<id>.short).
-  const km = fs.readFileSync(path.join(app, "shell/commands-keymap/keymap.js"), "utf8");
-  assert.ok(km.includes('["new","' + en["cmd.new"] + '"'), "cmd.new is the keymap title");
+  const {commands} = JSON.parse(fs.readFileSync(path.join(app, "shell/commands-keymap/commands.json"), "utf8"));
+  assert.equal(commands.find(c => c.command === "new").title, en["cmd.new"], "cmd.new is the keymap title");
   assert.equal(en["cmd.route.pcb"], "Route track");
   console.log("i18n ok:", keys.length, "keys");
 });

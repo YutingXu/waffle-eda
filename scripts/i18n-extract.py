@@ -2,7 +2,7 @@
 """Extract Waffle's user-interface strings into app/locales/en.json, and check every locale.
 
 English is the source. This script reads the shell's English text where it is written
-(app/index.html, the keymap's command titles, the files and call patterns in SOURCES below,
+(app/index.html, the command titles in every commands.json, the files and call patterns in SOURCES below,
 and WaffleI18n.define({...}) tables in any app/*.js) and writes:
 
   app/locales/en.json        the English catalogue: "namespace.key": "English text"
@@ -34,6 +34,7 @@ import sys
 import zlib
 
 from asset_files import app_source_files, app_source_name
+from command_rows import load as load_commands
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
@@ -158,7 +159,7 @@ HTML_NS_BY_ID = {"status": "status", "doc-kind": "status"}
 HTML_ATTRS = ("title", "aria-label", "placeholder", "data-label")
 SKIP_TEXT = {"mm", "mil", "LS", "Waffle"}
 # Modules whose literals are counted for the coverage report (not extracted): the rest of app/*.js.
-NOT_UI = {"i18n.js", "i18n-core.js", "i18n-dom.js", "lazy.js", "theme.js"}
+NOT_UI = {"i18n.js", "i18n-core.js", "i18n-dom.js", "lazy.js", "theme.js", "command-rows.js"}
 
 
 def rel(p):
@@ -345,33 +346,24 @@ class Shell(html.parser.HTMLParser):
             self.cat.add(self.ns(), data, "%s:%d" % (self.path, self.getpos()[0]))
 
 
-def harvest_keymap(cat):
-    p = os.path.join(APP, "shell/commands-keymap/keymap.js"); src = open(p, encoding="utf-8").read(); r = rel(p)
-    a = src.index("const BUILTIN=["); b = src.index("const CATEGORIES=", a)
-    block = src[a:b]
-    titles, ids = {}, set()
-    # Skip quoted option values before looking for the row's closing bracket.
-    extra_object = r'''\{(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^"'\]])*?\}'''
-    for m in re.finditer(r'\["([\w-]+)",' + STR + r',"(\w+)"(?:,(' + extra_object + r'|nudge\([^)]*\)))?\]', block):
-        cid, title, extra = m.group(1), m.group(2), m.group(4) or ""
-        where = "%s:%d" % (r, line_of(src, a + m.start()))
-        if cid in ids:
-            raise SystemExit("i18n-extract: duplicate built-in command %s (%s)" % (cid, where))
-        ids.add(cid)
-        action = re.search(r"\baction:\s*" + STR, extra)
-        cat.put("cmd." + cid, title, where)
-        t = re.search(r"titles:\{([^}]*)\}", extra)
-        routed = extra.startswith("nudge(") or re.search(r"\bparam:\s*", extra) or (action and action.group(1) != cid)
-        if not t and not routed:
-            titles[cid] = json.loads('"' + title + '"')
-        for k, v in re.findall(r"(\w+):" + STR, t.group(1) if t else ""):
-            cat.put("cmd.%s.%s" % (cid, k), v, where)
-        s = re.search(r"short:" + STR, extra)
-        if s:
-            cat.put("cmd.%s.short" % cid, s.group(1), where)
-    c = re.search(r"const CATEGORIES=\[([^\]]*)\]", src)
-    for v in re.findall(STR, c.group(1)):
-        cat.add("category", v, "%s:%d" % (r, line_of(src, c.start())))
+def harvest_commands(cat):
+    categories, commands, _ = load_commands(APP)
+    titles, lines = {}, {}
+    for row in commands:
+        cid, p = row["command"], os.path.join(APP, row["file"])
+        if p not in lines:
+            with open(p, encoding="utf-8") as f:
+                lines[p] = f.read()
+        where = "%s:%d" % (rel(p), line_of(lines[p], lines[p].index('"command": "%s"' % cid)))
+        cat.put("cmd." + cid, row["title"], where)
+        if "titles" not in row and "param" not in row and row.get("action", cid) == cid:
+            titles[cid] = row["title"]
+        for kind, title in row.get("titles", {}).items():
+            cat.put("cmd.%s.%s" % (cid, kind), title, where)
+        if "short" in row:
+            cat.put("cmd.%s.short" % cid, row["short"], where)
+    for v in categories:
+        cat.add("category", v, rel(os.path.join(APP, "shell/commands-keymap/commands.json")) + ":2")
     return titles
 
 
@@ -400,7 +392,7 @@ def project_command_labels(source, titles):
 
 
 def harvest(cat):
-    titles = harvest_keymap(cat)
+    titles = harvest_commands(cat)
     html_path = os.path.join(APP, "index.html")
     with open(html_path, encoding="utf-8") as f:
         shell = project_command_labels(f.read(), titles)
@@ -439,8 +431,6 @@ def harvest(cat):
         uses[r] = src
         harvest_plurals(cat, src, r, claimed)
     # Remaining: UI-like literals nothing above claimed (and concatenation fragments anywhere).
-    keymap = rel(os.path.join(APP, "shell/commands-keymap/keymap.js"))
-    fixed_texts = {v[0] for v in cat.fixed.values()}
     for p in files:
         r = rel(p); name = app_source_name(APP, p)
         if name in NOT_UI or name.endswith(".min.js"):
@@ -450,7 +440,7 @@ def harvest(cat):
             if not ui_like(v) or s in claimed.get(r, ()):
                 continue
             why = literal_context(src, s, e)
-            if why == "skip" or (r == keymap and v in fixed_texts):
+            if why == "skip":
                 continue
             cat.remaining.setdefault(r, []).append((v, line_of(src, s), why))
     return uses, shell

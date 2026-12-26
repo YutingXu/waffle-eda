@@ -1,0 +1,10 @@
+{
+  "commands": [
+    {"command": "fab", "title": "Fabrication outputs…", "category": "File", "order": 70},
+    {"command": "gerber-viewer", "title": "Gerber viewer", "category": "File", "order": 90},
+    {"command": "gerber-overlay", "title": "Gerber overlay", "category": "View", "when": "pcb"},
+    {"command": "gerber-diff", "title": "Compare Gerbers", "category": "Project"},
+    {"command": "print", "title": "Print…", "category": "File", "reach": "dialogs"},
+    {"command": "export-pdf", "title": "Export PDF…", "category": "File", "reach": "dialogs"}
+  ]
+}

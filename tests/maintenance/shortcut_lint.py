@@ -229,8 +229,8 @@ def sentence_keys(path, source):
 
 
 def command_ids(texts):
-    """The ids in the scripts that register commands, and the parameterised ones of bus-route.js (bus:next for bus-next)."""
-    ids = {value for text in texts if "registerCommand" in text for _, _, value in js_literals(text) if re.fullmatch(r"[\w:.-]+", value)}
+    """The ids in the scripts that register commands or state their rows, and the parameterised ones of bus-route.js (bus:next for bus-next)."""
+    ids = {value for text in texts if "registerCommand" in text or "WaffleCommandRows" in text for _, _, value in js_literals(text) if re.fullmatch(r"[\w:.-]+", value)}
     return ids | {"bus:" + name[4:] for name in ids if name.startswith("bus-")}
 
 

@@ -1,0 +1,15 @@
+{
+  "commands": [
+    {"command": "export", "title": "Export design…", "category": "File", "order": 140},
+    {"command": "comments-panel", "title": "Comments panel", "category": "Window", "order": 3170},
+    {"command": "comments-show", "title": "Show comment pins", "category": "View", "order": 3200},
+    {"command": "compare", "title": "Change table…", "category": "Project", "order": 3570},
+    {"command": "comment-add", "title": "Add comment", "category": "Project", "order": 3730},
+    {"command": "comment-add-area", "title": "Add area comment", "category": "Project"},
+    {"command": "comment-mode", "title": "Annotate mode (comment on objects and areas)", "category": "Project", "short": "Annotate"},
+    {"command": "connectivity", "title": "Connectivity review…", "category": "Project", "order": 3800}
+  ],
+  "keybindings": [
+    {"command": "comment-mode", "key": "C M", "label": "Annotate (comment mode)", "order": 2540}
+  ]
+}
