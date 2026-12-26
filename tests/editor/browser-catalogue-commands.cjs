@@ -2,18 +2,52 @@
 // Every command of the command catalogue as Quick Search and a bound key run it, with every feature on, in a project
 // with a bare board and in one with slides (editor-command-host.js, sync):
 //   1. one that Quick Search offers acts or says why not: a file, a dialog, another view, a recording, or a message of its own;
-//   2. one it does not offer changes nothing and says so when a key runs it.
+//   2. one it does not offer changes nothing and says so when a key runs it;
+//   3. a file that an output command writes is of a type that the three desktop hosts save.
 // Run: node tests/editor/browser-catalogue-commands.cjs (NODE_PATH for Playwright Core).
-const assert = require("node:assert/strict");
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const S = require("../support/docs-family-ui.cjs");
+
+// The export types of each desktop host, read from its source; its Gerber layers g1 to g30 are made in a loop.
+const hostTypes = Object.entries({
+  "macos/main.swift":/exchangeOutputs: Set<String> = \{([^}]*?)\]\)/, "windows/src/Core/Policy.cs":/HashSet<string> Outputs\(\)\s*\{([^}]*?)\);/,
+  "linux/waffle.py":/ exchange = \{([^}]*)\}[^]*? exchange_outputs = exchange \| \{([^}]*)\}/
+}).map(([file, list]) => {
+  const found = list.exec(fs.readFileSync(path.join(__dirname, "../../native", file), "utf8"));
+  return [...found.slice(1).join().matchAll(/"\.?([\w-]+)"/g)].map(m => m[1]).sort();
+});
+
+// Runs every output command, in each of its formats, and returns the names it gives the host's export.
+const outputNames = (page, board) => page.evaluate(async board => {
+  const H = WaffleNavHost, p = H.project(), names = {}, id = "00000000-0000-7000-8000-000000000001";
+  await WaffleLazy.need(["WaffleDatasheets", "WaffleSchObjects"]);
+  const sheet = p.documents.find(d => d.items.some(WaffleSchObjects.isFrame)), frame = sheet.items.find(WaffleSchObjects.isFrame);
+  p.documents.push(board);
+  p.datasheets = [{id, title:"Sheet", sha256:"0".repeat(64), byteLength:1}];
+  globalThis.WaffleDatasheets = {...WaffleDatasheets, loadFor:() => null, createReader:() => ({snip:async () => ({png:new Uint8Array(1)}), close() {}})};
+  const args = {
+    "datasheets.snip":{id, page:1, region:[0, 0, 1, 1]},
+    "macros.export":{macro:{id, format:"waffle-macro", version:1, name:"Rules", alias:"rules", parameters:[], steps:[{id, command:"butter.macros.check-design-rules", args:{}}]}},
+    "drop.export-frame":{documentId:sheet.id, frameId:frame.id},
+    "drop.export-selection":{documentId:sheet.id, objectIds:[frame.id]}
+  };
+  for (const {feature, commands} of Object.values(WaffleButterCatalog)) for (const spec of commands.filter(c => c.kind === "output")) {
+    const command = feature + "." + spec.id, written = names[command] = [];
+    WaffleIO.exportFile = async name => { written.push(name); return true; };
+    for (const format of spec.properties.format?.enum ?? [null])
+      await WaffleButterEditor.apply("butter." + command, {...args[command], ...(format && {format})}).catch(e => written.push(e.message));
+  }
+  return names;
+}, board);
 
 module.exports = async function catalogueCommands(browser) {
   const page = await S.editor(browser), files = [], offered = new Set();
+  let board;
   page.on("download", file => files.push(file.suggestedFilename()));
   try {
     for (const slides of [false, true]) {
       if (slides) await S.slidesProject(page);
-      else await page.evaluate(() => { WaffleNavHost.project().documents.find(d => d.kind === "pcb").outline = [[0, 0], [20, 0], [20, 20], [0, 20]]; }); // (a board to put out)
+      else board = await page.evaluate(() => Object.assign(WaffleNavHost.project().documents.find(d => d.kind === "pcb"), {outline:[[0, 0], [20, 0], [20, 20], [0, 20]]})); // (a board to put out)
       await S.enable(page, await page.evaluate(() => Object.keys(WaffleButterCatalog)));
       const rows = await page.evaluate(() => Object.values(WaffleButterCatalog).flatMap(({feature, commands}) => commands.flatMap(({id, title}) => {
         const command = WaffleKeymap.command("butter." + feature + "." + id);
@@ -45,6 +79,11 @@ module.exports = async function catalogueCommands(browser) {
     }
     for (const id of ["butter.odb.export", "butter.slides.export-pdf", "butter.links.copy-link"]) assert.ok(offered.has(id), id + " is offered");
     assert.ok(files.some(name => name.endsWith(".tgz")) && files.some(name => name.endsWith("-Slides.pdf")), "outputs write their files: " + files);
+    const [mac, ...others] = hostTypes, outputs = await outputNames(page, board);
+    assert.ok(mac.includes("pdf"), "control: the hosts' lists are read");
+    for (const list of others) assert.deepEqual(list, mac, "the desktop hosts save the same types");
+    assert.ok(Object.values(outputs).every(names => names.length), "every output command writes: " + JSON.stringify(outputs));
+    assert.deepEqual(Object.entries(outputs).flatMap(([id, names]) => names.filter(name => !mac.includes(name.split(".").pop())).map(name => id + ": " + name)), [], "the desktop hosts save what an output command writes");
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
   return {offered:offered.size, files:files.length};
