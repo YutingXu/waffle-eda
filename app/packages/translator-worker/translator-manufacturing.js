@@ -278,8 +278,6 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     }
     const holes = [];
     o.holeResult = (item, owner, hit, reason) => holes.push({item, owner, hit, reason});
-    let mesh;
-    o.meshResult = result => { mesh = result; };
     const scene = G.WaffleSTEP.model(project, doc, o);
     const r = G.WaffleSTEP.buildModel(scene, o);
     if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.WaffleFabOutputs.baseName(doc.name));
@@ -298,18 +296,12 @@ globalThis.WaffleTranslatorManufacturing = (() => {
         h.reason || "The hole failed the selected size or solid-boundary checks." :
         scene.board.folded ? "Holes crossing a bend cut may be omitted." : id === "glb" ? "The hole wall was tessellated." : undefined);
     }
-    const meshes = new Map((mesh?.parts || []).filter(p => p.kind === "component").map(p => [p.id + "/" + (p.bodyRecord || ""), p]));
-    const represented = new Set();
-    for (const p of scene.parts) {
-      represented.add(p.id);
-      const key = p.id + "/" + (p.bodyRecord || ""), rendered = meshes.get(key), missing = id === "glb" && !rendered;
-      const generated = p.source === "generated" || p.source === "envelope";
-      sink.add("Component body", missing ? "dropped" : generated || id === "glb" ? "approximated" : "kept", ref(doc.name, p.bodyRecord ? key : p.id),
-        missing ? "No readable body triangles were available." : rendered?.boundsOnly ? "The mesh uses the component model's bounding box." :
-        generated ? "A footprint-derived body represents the component." : id === "glb" ? "The component body was tessellated to triangles." : undefined);
-    }
-    for (const item of doc.items) if (item.kind === "part" && !represented.has(item.id))
-      sink.add("Component body", "dropped", ref(doc.name, item.id), "No component body was included by the active options, variant and available geometry.");
+    // One row for each part, from the record the notes are written from.
+    const rows = new Map(scene.components);
+    for (const item of doc.items) if (item.kind === "part" && !rows.has(item.id)) rows.set(item.id, {id: item.id, ref: item.ref, state: "missing", reason: "the options or the variant leave the part out."});
+    for (const {id: partId, ref: name, state, reason} of rows.values())
+      sink.add("Component body", state === "missing" ? "dropped" : state === "real" && id !== "glb" ? "kept" : "approximated", ref(doc.name, (name ? name + " " : "") + partId),
+        reason ? reason[0].toUpperCase() + reason.slice(1) : id === "glb" ? "The component body was tessellated to triangles." : undefined);
     for (const l of scene.layers) sink.add("Artwork layer", "approximated", ref(doc.name, l.name), "Copper or legend artwork is represented by thin component solids.");
     return {files:[typeof r.data === "string" ? {name:r.name, text:r.data} : {name:r.name, bytes:r.data}],
       details:{name:r.name, binary:id === "glb", stats:r.stats, notes:r.notes, variant:variantName(G.Waffle.variants.forOutput(project, opt.variant))}};

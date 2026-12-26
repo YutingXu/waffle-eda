@@ -44,6 +44,15 @@ assert.equal(checked.counts.holes, dr.details.files.reduce((sum,f) => sum + f.st
 const step = T.export("step", p, {documentId:doc.id, date});
 assert.equal(step.files[0].text, WaffleSTEP.build(p, doc, {format:"step", timestamp:date.slice(0,19)}).data);
 assert.equal(step.details.stats.parts, row(step, "Component body").approximated);
+{ // Each part has one row, named by its designator, with the reason the notes give.
+  const copy = structuredClone(p), board = copy.documents.find(d => d.id === doc.id), [first, second] = board.items.filter(i => i.kind === "part");
+  first.model3d = {file: "missing.step"}; second.model3d = {file: "hidden.step", hidden: true};
+  const out = T.export("step", copy, {documentId: board.id, date}), rows = row(out, "Component body");
+  assert.equal(rows.referenceCount, board.items.filter(i => i.kind === "part").length);
+  const of = part => rows.references.find(r => r.source.object === part.ref + " " + part.id);
+  assert.deepEqual([of(first), of(second)].map(r => r.status + ": " + r.reason), ["approximated: The 3D model missing.step is not in the project. A body drawn from the footprint stands in for it.", "dropped: The 3D model is marked hidden."]);
+  assert.ok(out.report.notes.includes(first.ref + ": the 3D model missing.step is not in the project. A body drawn from the footprint stands in for it."), out.report.notes.join(" | "));
+}
 const glb = T.export("glb", p, {documentId:doc.id, date});
 assert.equal(Buffer.from(glb.files[0].bytes.subarray(0,4)).toString(), "glTF");
 assert.deepEqual(glb.files[0].bytes, WaffleSTEP.build(p, doc, {format:"glb"}).data);

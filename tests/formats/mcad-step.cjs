@@ -300,8 +300,11 @@ async function workerClearance() {
   const a = S.export(mcadBoard(), "pcb1"), b = S.export(mcadBoard(), "pcb1");
   assert.equal(a, b, "the default export is byte-stable for an unchanged design (no wall-clock time)");
   assert.match(a, /FILE_NAME\('Board\.step','2000-01-01T00:00:00'/);
-  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('R1','R1','atrium:pR1',/);
-  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('J1','J1','atrium:pJ1',/);
+  // OpenCASCADE readers name an occurrence by its description, else by its name: the description is empty.
+  for (const ref of ["R1", "J1"]) {
+    const [, nauo] = new RegExp("#(\\d+)=NEXT_ASSEMBLY_USAGE_OCCURRENCE\\('" + ref + "','" + ref + "','',").exec(a), [, rep] = new RegExp("=PROPERTY_DEFINITION\\('Waffle ID','',#" + nauo + "\\);\\n#\\d+=DESCRIPTIVE_REPRESENTATION_ITEM\\('Waffle ID','(.*)'\\)").exec(a);
+    assert.equal(rep, "p" + ref);
+  }
   // Renumbering stays local: a moved part changes its own placement only, the rest keeps its text.
   const p = mcadBoard(); p.documents[0].items.find(i => i.id === "pR1").x = 11;
   const c = S.export(p, "pcb1"), la = a.split("\n"), lc = c.split("\n");

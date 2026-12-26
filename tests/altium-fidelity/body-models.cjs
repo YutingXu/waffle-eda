@@ -31,7 +31,7 @@ async function measure(fixture) {
   assert.ok(physical.every(p => !p.boundsOnly));
   const model = S.model(project, doc, options), step = S.step(model, options);
   assert.equal(model.parts.filter(p => p.bodyRecord).length, records.length);
-  assert.ok(!model.notes.some(n => /Unresolved STEP body|STEP body .*omitted/.test(n)));
+  assert.ok(!model.notes.some(n => /3D model .*(not in the project|could not be read)/.test(n)));
   const storedBytes = sources.reduce((n, a) => n + Buffer.from(a.zlib, "base64").byteLength, 0);
   const expandedBytes = sources.reduce((n, a) => n + WaffleImportFormats.stepBytes(a).byteLength, 0);
   const countFaces = key => sources.reduce((n, a) => n + WaffleSTEPImport.cachedAsset(a).stats[key], 0);
@@ -62,7 +62,7 @@ require("../support/async-suite.cjs")(async () => {
       const physical = V.buildScene(c.meshed).parts.filter(p => p.bodyRecord);
       assert.equal(physical.length, count);
       const out = await S.buildAsync(project, placed, options);
-      assert.ok(!out.notes.some(n => /Unresolved STEP body|STEP body .*omitted/.test(n)));
+      assert.ok(!out.notes.some(n => /3D model .*(not in the project|could not be read)/.test(n)));
       console.log(JSON.stringify({board:p.id, library:path.basename(member.path), inlineBodies:count, placedBodies:physical.length, outputSTEPBytes:Buffer.byteLength(out.data)}));
     }
   }

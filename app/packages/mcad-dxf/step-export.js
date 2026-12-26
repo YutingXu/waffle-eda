@@ -511,7 +511,25 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Geometry model
   const parsedAssets = new Map();
   let cachedBytes = 0;
-  const unreadModel = (e, generated) => "A component model could not be read (" + e.message + "); " + (generated ? "a generated body was used." : "the component was omitted.");
+  // How the file shows each part, m.components: id -> {id, ref, state, reason}. "real": its 3D model. "approximated": the model, but
+  // not as the part has it. "simplified": a body from the footprint, or a box. "missing": nothing. Of several bodies the worst
+  // counts. The notes and the export report both read this record. A reason that is no news has told: true.
+  const STATES = ["real", "approximated", "simplified", "missing"];
+  function recordPart(m, {id, ref}, state, reason = "", told = !reason) {
+    const old = m.components.get(id);
+    if (!old || STATES.indexOf(state) > STATES.indexOf(old.state)) m.components.set(id, {id, ref, state, reason, told});
+  }
+  const unread = e => "the 3D model could not be read (" + e.message.replace(/\.$/, "") + ").", fate = stands => stands ? " A body drawn from the footprint stands in for it." : " The part is left out.";
+  // One note for each reason not told yet, with the parts it is about.
+  function tellParts(m) {
+    const shown = new Set(m.parts.map(p => p.id)), by = new Map();
+    for (const c of m.components.values()) {
+      if (c.state === "missing" && shown.has(c.id)) c.state = "simplified";
+      if (!c.told) by.set(c.reason, (by.get(c.reason) || []).concat(c.ref));
+      c.told = true;
+    }
+    for (const [reason, refs] of by) m.notes.push(refs.slice(0, 5).join(", ") + (refs.length > 5 ? " and " + (refs.length - 5) + " more" : "") + ": " + reason);
+  }
   function bodyModel(asset, remaining) {
     // Undo/reopen can replace the metadata object; immutable source content is
     // the identity. A catalogue GUID alone can be reused for different geometry.
@@ -556,7 +574,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return view ? material.datumFromLayers(view.layers) : material.datum(doc, defs);
   }
   function model(project, requested, opts) {
-    const o = settle(opts), doc = boardFor(project, requested), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const o = settle(opts), doc = boardFor(project, requested), defs = new Map((project.library || []).map(d => [d.id, d])), MIRRORED = "the part is mirrored, its 3D model is not.";
     const notes = [], noteSet = new Set(), note = m => { if (!noteSet.has(m)) { noteSet.add(m); notes.push(m); } };
     notes.add = note;
     const material = globalThis.WaffleGeometryMaterial;
@@ -609,7 +627,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const board = {name, color: o.boardColor, thickness: t, z0: 0, z1: t, bodies, holes: met,
       bores: all, cutouts: profile.cutouts.length, exact};
 
-    const parts = [], models = new Map();
+    const parts = [], models = new Map(), components = new Map(), scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, components, notes, options: o};
+    const record = (...row) => recordPart(scene, ...row);
     const PCB = globalThis.WafflePCBAppearance, seatingZ = seating(doc, defs, datum, places);
     const catalogues = new Map(), canonicalAssets = new Map();
     function assetsOf(owner) {
@@ -625,18 +644,17 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return canonicalAssets.get(key);
     }
     let decodedBytes = 0;
-    function readBodyAsset(asset, failure) {
+    function readBodyAsset(asset, failed) {
       if (!models.has(asset)) {
         try {
           const decoded = bodyModel(asset, 128 * 1048576 - decodedBytes);
           decodedBytes += decoded.text.length;
           models.set(asset, decoded);
-        } catch (e) {
-          models.set(asset, null);
-          note(failure(e));
-        }
+        } catch (error) { models.set(asset, {error}); }
       }
-      return models.get(asset);
+      const read = models.get(asset);
+      if (read.error) failed(read.error);
+      return read.error ? null : read;
     }
     function importedBodies(records, i, base, source = doc, sourceId = doc.id, footprint, fallbackSource = null, fallbackSourceId = null) {
       const bodyAssets = assetsOf(source);
@@ -645,7 +663,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       const ownerAngle = -(owner.angle || 0) * D2R, ownerBottom = owner.layer === "Bottom", ownerMirror = owner.mirror === true;
       // A mirrored part (pcb-appearance.js) reflects its extruded bodies about local Y. A rigid placement cannot mirror a solid.
       const X = p => [-p[0], p[1]];
-      if (ownerMirror && records.some(b => b.type === "step")) note("Component models of mirrored parts are placed at their mirrored position without mirroring the model.");
       const ownerPlacement = placement([owner.x, -owner.y, seatingZ(ownerBottom ? "Bottom" : "Top", i, footprint)], [0, 0, ownerBottom ? -1 : 1], [Math.cos(ownerAngle), Math.sin(ownerAngle), 0]);
       for (const raw of records) {
         // Outlines (extruded bodies, and STEP bodies drawn as envelopes) reflect; a model keeps its place and angle.
@@ -660,7 +677,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (b.type === "extruded" || envelope) {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
           if (b.contour?.length && rings.length) rings[0] = shapeLoop(b.contour);
-          if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { note("A 3D body without a closed outline or positive thickness was omitted."); continue; }
+          if (!rings.length || rings.some(r => !r) || !(b.maxZ > b.minZ)) { record(base, "missing", "a 3D body has no closed outline or no thickness and is left out."); continue; }
+          record(base, envelope ? "simplified" : "real");
           const pl = placement([owner.x, -owner.y, originZ], [0, 0, 1], dir(theta));
           const drawn = resolvedArea(rings), area = material.simple(drawn, builds), pieces = area === drawn ? [rings] : area.map(i => [i.outer, ...i.holes].map(shapeLoop));
           if (area !== drawn) note("The outline of a 3D body of " + common.ref + " crosses itself. The model fills everything inside it.");
@@ -678,15 +696,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           if (target) assetOwnerId = fallbackSourceId;
         }
         const a = canonicalAsset(target, assetOwnerId);
-        if (!a) { note("Unresolved STEP body " + (target?.file || b.modelId) + " was omitted."); continue; }
+        if (!a) { record(base, "missing", "the 3D model " + (target?.file || linked?.file || b.modelId) + " is not in the project and is left out."); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
         let decoded = null;
         if (!o.deferBodyModels) {
-          decoded = readBodyAsset(a, e => "STEP body " + (a.file || a.id) + " was omitted: " + e.message);
+          decoded = readBodyAsset(a, e => record(base, "missing", unread(e) + " It is left out."));
           if (!decoded) continue;
         }
+        if (ownerMirror) record(base, "approximated", MIRRORED); else record(base, "real");
         parts.push({...common, source: "model", placement: pl, matrix: pl.matrix,
           model: {asset: a, text: decoded?.text || null, data: decoded?.data || null, placement: inner}, body: null});
       }
@@ -696,12 +715,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (typeof o.include !== "function" && globalThis.WaffleVariants) o.include = WaffleVariants.includer(project, o.variant, defs);
     if (o.components !== false) {
       if (doc.bodies3d?.length) importedBodies(doc.bodies3d, null, {id: doc.id, ref: "Board body", name: "Board body", def: doc.id});
-      const rules=globalThis.WaffleRules;
-      const heightRule=rules?.stored(doc,project)?.list?.some(r=>r.type==="componentHeight"&&r.enabled)?rules.resolver(doc,{project}):null;
       for (const i of doc.items || []) {
         if (i.kind !== "part") continue;
         const def=PCB ? PCB.readDefinition(defs,i.def,doc,i) : defs.get(i.def), fp=globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, i) : def?.footprint;
-        if (!fp) { note("Components without a footprint were omitted."); continue; }
+        if (!fp) { recordPart(scene, {id: i.id, ref: String(i.ref || "?")}, "missing", "the part has no footprint and is left out."); continue; }
         if (typeof o.include === "function" && !o.include(i, def)) continue;
         const side = i.layer === "Bottom" ? "Bottom" : "Top", theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
         const {altDef, item: dispItem} = modelPart(project, doc, i, defs, o.variant);
@@ -721,12 +738,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
           const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
           if (!b) return null;
-          const h = paramHeight(dispItem, mDef) ?? heightRule?.("componentHeight",{component:i.ref,layer:i.layer||"Top",at:[i.x,i.y]})?.preferred ?? packageHeight(dispItem, mDef);
+          const h = paramHeight(dispItem, mDef) ?? packageHeight(dispItem, mDef);
           const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
           return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-            body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from};
+            body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}};
         };
-        let text = null, asset = null, decoded = null, unread = false;
+        // KiCad's "hidden": the part is shown without a body.
+        if (m3?.hidden === true) { record(base, "missing", "the 3D model is marked hidden.", true); continue; }
+        let text = null, asset = null, decoded = null, why = "";
         if (m3 && o.models !== false) {
           // Inline, or stored once in project.blobs (format 1.4) and referenced by its SHA-256.
           text = typeof m3.stepText === "string" ? m3.stepText : typeof project.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText : null;
@@ -735,20 +754,20 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             asset = canonicalAsset(m3, ownM3?.model && !sameDefModel ? doc.id : mDef.id);
             // A saved native model with non-UTF-8 bytes is hydrated as zlib.
             if (asset && !o.deferBodyModels) {
-              decoded = readBodyAsset(asset, e => unreadModel(e, o.generated !== false));
-              if (decoded) text = decoded.text;
-              else { asset = null; unread = true; }
+              decoded = readBodyAsset(asset, e => { why = unread(e); });
+              if (decoded) text = decoded.text; else asset = null;
             }
           }
           if (!text && !asset && m3.file && typeof o.resolveModel === "function") { try { text = o.resolveModel(m3, mDef, dispItem) || null; } catch { text = null; } }
-          if (!text && !asset && !unread) note("Some component models could not be loaded; generated bodies were used instead.");
-          if (m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9)) note("Component model scale is not supported by STEP placement and was ignored.");
+          if (!text && !asset) why ||= "the 3D model " + (m3.file || "") + (m3.file ? " " : "") + "is not in the project.";
         }
-        if ((text || asset) && i.mirror === true) note("Component models of mirrored parts are placed at their mirrored position without mirroring the model.");
         if (text || asset) {
           let m = decoded?.data || models.get(text);
-          if (text && m === undefined) { try { m = readModel(text); } catch (e) { m = null; note(unreadModel(e, o.generated !== false)); } models.set(text, m); }
-          if (m || asset) {
+          if (text && m === undefined) { try { m = readModel(text); } catch (error) { m = {error}; } models.set(text, m); }
+          if (m?.error) why = unread(m.error);
+          else {
+            const scaled = m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
+            record(base, scaled || i.mirror === true ? "approximated" : "real", scaled ? "the 3D model has a scale, which a STEP file cannot place. It is drawn at its own size." : i.mirror === true ? MIRRORED : "");
             const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
             parts.push({...base, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
@@ -757,9 +776,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             continue;
           }
         }
-        if (o.generated === false) continue;
-        const body = generatedBody();
-        if (body) parts.push(body); else note("Components without pads or a body outline were omitted.");
+        const body = o.generated === false ? null : generatedBody();
+        if (body) parts.push(body);
+        if (why) record(base, body ? "simplified" : "missing", why + fate(body));
+        else record(base, body ? "simplified" : "missing", body ? "the part has no 3D model. A body drawn from the footprint stands in for it." : o.generated === false ? "the part has no 3D model." :
+          "the part has no 3D model, and its footprint has no pads or body outline to draw a body from.", !!body || o.generated === false);
       }
     }
 
@@ -768,7 +789,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const fold = foldOf(o.fold);
     if (fold > 0) applyFold(doc, defs, fold, board, parts, layers, notes, o);
     delete notes.add;
-    const scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, layers, notes, layerWarnings, options: o};
+    Object.assign(scene, {layers, layerWarnings});
+    tellParts(scene);
     physicalInputs.set(scene, {project, doc, defs, datum, places, cover, bores: all, boreView: o.holes !== false || o.copper ? view : null});
     return scene;
   }
@@ -1177,9 +1199,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       }
       // The projected 2D envelope of an Altium STEP body is not component geometry.
       if (p.model?.asset) continue;
-      // A caller with modelMesh tessellates in its own time (the 3D view, in a worker): until then the model is a placeholder box.
-      if (p.source === "model") { const box = boxXform(p.model.placement.matrix, tm?.bbox || (opt.modelMesh ? null : extentOf(p.model.text)) || [-0.5, -0.5, 0, 0.5, 0.5, 1]); key = "m" + box.map(v => v.toFixed(4)).join(","); prism = boxPrism(box); }
-      else { key = p.bodyRecord ? p.body : p.def + "|" + p.side + "|" + p.height + "|" + (p.outlineFrom || ""); prism = p.body; }
+      // The 3D view tessellates in its own time, in a worker (modelMesh without extents): until then the model is a placeholder box.
+      if (p.source === "model") { const box = boxXform(p.model.placement.matrix, tm?.bbox || (opt.modelMesh && !opt.extents ? null : extentOf(p.model.text)) || [-0.5, -0.5, 0, 0.5, 0.5, 1]); key = "m" + box.map(v => v.toFixed(4)).join(","); prism = boxPrism(box); }
+      else { key = JSON.stringify(p.body); prism = p.body; } // the same body, whatever parts have it
       let g = shared.get(key);
       if (!g) { const buf = new Buf(); prismMesh(prism, tol, buf); g = finish(buf, {}); shared.set(key, g); }
       triangles += g.indices.length / 3;
@@ -1299,14 +1321,16 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     function closeAssembly(a) { fill(a.slot, "SHAPE_REPRESENTATION(" + str(a.name) + "," + list(a.items) + "," + R(a.ctx) + ")"); }
     let instances = 0;
-    function place(parent, child, id, name, pl, childOrigin = child.origin, desc = "") {
+    // An occurrence is named for the part. Its description stays empty, as readers show that before the name; the Waffle ID is a property.
+    function place(parent, child, id, name, pl, partId = null) {
       const target = pl ? a2p(pl.origin, pl.axis, pl.refDir) : a2p([0, 0, 0]);
       parent.items.push(target);
-      const idt = E("ITEM_DEFINED_TRANSFORMATION('',''," + R(childOrigin) + "," + R(target) + ")");
+      const idt = E("ITEM_DEFINED_TRANSFORMATION('',''," + R(child.origin) + "," + R(target) + ")");
       const rr = E("(REPRESENTATION_RELATIONSHIP(''," + "''," + R(child.rep) + "," + R(parent.rep) + ")REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(" + R(idt) + ")SHAPE_REPRESENTATION_RELATIONSHIP())");
-      const nauo = E("NEXT_ASSEMBLY_USAGE_OCCURRENCE(" + str(id) + "," + str(name) + "," + str(desc) + "," + R(parent.pd) + "," + R(child.pd) + ",$)");
+      const nauo = E("NEXT_ASSEMBLY_USAGE_OCCURRENCE(" + str(id) + "," + str(name) + ",''," + R(parent.pd) + "," + R(child.pd) + ",$)");
       E("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(" + R(rr) + "," + R(E("PRODUCT_DEFINITION_SHAPE('Placement','Placement of an item'," + R(nauo) + ")")) + ")");
       instances++;
+      if (partId) E("PROPERTY_DEFINITION_REPRESENTATION(" + R(E("PROPERTY_DEFINITION('Waffle ID',''," + R(nauo) + ")")) + "," + R(E("REPRESENTATION('Waffle ID'," + list([E("DESCRIPTIVE_REPRESENTATION_ITEM('Waffle ID'," + str(partId) + ")")]) + "," + R(ctx) + ")")) + ")");
     }
     // Copy an embedded model with renumbered IDs; returns {pd, rep, origin} for each product it shows.
     function merge(data) {
@@ -1345,7 +1369,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         if (!owners.has(p.id)) {
           const owner = assembly(p.ref, desc);
           owners.set(p.id, owner);
-          place(top, owner, p.ref, p.ref, p.ownerPlacement, undefined, "atrium:" + p.id);
+          place(top, owner, p.ref, p.ref, p.ownerPlacement, p.id);
         }
         const world = p.model ? matrixPlacement(mulMat(p.matrix, p.model.placement.matrix)) : p.placement;
         const children = p.model ? mergedModel(p.model.data) : [solidProduct(p.bodyName, desc, [p.body], p.color)], at = relativePlacement(p.ownerPlacement, world);
@@ -1355,10 +1379,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const wrap = assembly(p.ref, desc);
         shown.forEach((mm, i) => place(wrap, mm, p.ref + "-model" + (i ? "-" + (i + 1) : ""), p.name || p.ref, p.model.placement));
         closeAssembly(wrap);
-        place(top, wrap, p.ref, p.ref, p.placement, undefined, "atrium:" + p.id); // stable names: MCAD re-links by designator, or by the Waffle id
+        place(top, wrap, p.ref, p.ref, p.placement, p.id); // stable names: MCAD re-links by designator, or by the Waffle ID
       } else {
         const cp = solidProduct(p.ref, desc, [p.body], p.color);
-        place(top, cp, p.ref, p.ref, p.placement, undefined, "atrium:" + p.id);
+        place(top, cp, p.ref, p.ref, p.placement, p.id);
       }
     }
     for (const owner of owners.values()) closeAssembly(owner);
@@ -1453,8 +1477,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const t0 = now(), t = m.board.folded?.t, base = (m.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").trim() || "Board") + (t ? " folded" + (t < 1 ? " " + Math.round(t * 100) + " percent" : "") : "");
     const counts = {holes: m.board.holes.length, parts: m.parts.length, layers: m.layers.length};
     if (opts.format === "glb") {
-      const modelMesh = opts.modelMesh || ((asset, text) => typeof asset === "object" && text ? globalThis.WaffleSTEPImport?.ensure(text) : null);
-      const meshed = mesh(m, {...opts, modelMesh}), data = glb(meshed, {name: m.name});
+      const modelMesh = opts.modelMesh || ((asset, text) => text ? globalThis.WaffleSTEPImport?.ensure(text) : null);
+      const meshed = mesh(m, {...opts, modelMesh, extents: true}), data = glb(meshed, {name: m.name}), drawn = new Map(meshed.parts.map(p => [p.id + "/" + (p.bodyRecord || ""), p]));
+      for (const p of m.parts) {
+        const g = drawn.get(p.id + "/" + (p.bodyRecord || ""));
+        if (!g) recordPart(m, p, "missing", "the 3D model has no surfaces that could be drawn. The part is left out.");
+        else if (g.boundsOnly) recordPart(m, p, "simplified", "the surfaces of the 3D model could not be drawn. A box stands in for it.");
+      }
+      tellParts(m);
       opts.meshResult?.(meshed);
       return {name: base + ".glb", data, notes: m.notes, stats: {...meshed.stats, ...counts, bytes: data.length, ms: Math.round((now() - t0) * 10) / 10}};
     }
@@ -1472,7 +1502,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     let bytes = 0;
     for (const p of m.parts) {
       if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
-      const a = p.model?.asset;
+      const a = p.model?.asset || p.model?.text && {stepText: p.model.text};
       if (!a) continue;
       const key = a.zlib || a.stepText;
       if (!parsed.has(key)) {
@@ -1484,14 +1514,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         } catch (e) { parsed.set(key, {error: e}); }
       }
       const {error, ...read} = parsed.get(key);
-      if (!error) { Object.assign(p.model, read); continue; }
+      if (!error || !p.model.asset) { Object.assign(p.model, read); continue; }
       // The generated body model() made for this case takes the place of a part's own model; a body record has none.
-      const why = "instead" in p ? unreadModel(error, !!p.instead) : "STEP body " + (a.file || a.id) + " was omitted: " + error.message;
-      if (!m.notes.includes(why)) m.notes.push(why);
+      recordPart(m, p, p.instead ? "simplified" : "missing", unread(error) + ("instead" in p ? fate(p.instead) : " It is left out."));
     }
     if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
     m.parts = m.parts.flatMap(p => !p.model?.asset || p.model.data ? [p] : p.instead ? [p.instead] : []);
-    return buildModel(m, {...opts, modelMesh: a => meshes.get(a?.zlib || a?.stepText)});
+    tellParts(m);
+    return buildModel(m, {...opts, modelMesh: a => meshes.get(a?.zlib || a?.stepText || a)});
   }
   async function buildAsync(project, doc, opts = {}, signal) {
     const checkCancelled = () => {

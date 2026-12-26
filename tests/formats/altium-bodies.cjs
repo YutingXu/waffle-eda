@@ -288,7 +288,7 @@ async function run() {
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
   const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
-  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /Unresolved STEP body/);
+  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project and is left out\.$/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
   near(prism.body.z0, -2.4); near(prism.body.z1, -.4);
   const solid = S.mesh(unresolved).parts.find(p => p.bodyRecord);
@@ -318,7 +318,7 @@ async function run() {
   const resolved = S.model(ep, ed, opts), modelBody = resolved.parts.find(p => p.source === "model");
   assert.equal(modelBody.side, "Bottom"); near(modelBody.model.placement.origin[2], .8);
   const combined = S.step({...resolved, board: {...resolved.board, bodies: []}}, opts);
-  assert.equal((combined.match(new RegExp("atrium:" + owner.id, "g")) || []).length, 1, "one STEP occurrence owns both bodies");
+  assert.equal((combined.match(new RegExp("'Waffle ID','" + owner.id + "'", "g")) || []).length, 1, "one STEP occurrence owns both bodies");
   const backMesh = I.ensure(combined); assert.ok(backMesh.stats.solids >= 2);
   const nativeMesh = V.buildScene({parts:S.mesh(resolved).parts.filter(p => p.bodyRecord)});
   backMesh.bbox.forEach((v,k) => near(v, nativeMesh.box[k], .001));
@@ -391,9 +391,9 @@ async function run() {
     const made = S.build(p, d, {...opts, generated}), later = await S.buildAsync(p, d, {...opts, generated});
     assert.equal(/PRODUCT\('J901'/.test(later.data), generated);
     assert.equal(later.data, made.data);
-    const notes = r => r.notes.filter(n => /component model/i.test(n));
+    const notes = r => r.notes.filter(n => /3D model could/.test(n));
     assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
-    assert.match(notes(later)[0], generated ? /could not be read \(.*\); a generated body was used\./ : /could not be read \(.*\); the component was omitted\./);
+    assert.match(notes(later)[0], generated ? /^J901: the 3D model could not be read \(.*\)\. A body drawn from the footprint stands in for it\.$/ : /^J901: the 3D model could not be read \(.*\)\. The part is left out\.$/);
   }
   const cancelled = {aborted: true};
   await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);

@@ -78,7 +78,7 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
   - Round loops up to 6.5 mm become holes; other loops become cutouts.
   - The changes come in as proposals. Plating is not in a STEP file, so new holes are proposed as non-plated.
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
-  - Each component's product and placement are named by designator, and the placement's description carries `atrium:<id>`.
+  - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 
 ## MCP
