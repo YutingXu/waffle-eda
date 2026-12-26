@@ -103,7 +103,7 @@
   },
   "packages/drc/flex-drc.js": {
    "count": 2,
-   "why": "A coverlay opening made by coverlayOpenings, and the fields of a finding: no board rows."
+   "why": "Coverlay openings made by coverlayOpenings and the fields of a finding, not board rows."
   },
   "packages/drc/more-rules.js": {
    "count": 7,
@@ -227,7 +227,7 @@
   },
   "packages/pcb-stackup/rigid-flex.js": {
    "count": 7,
-   "why": "hasOwnProperty.call(o, k) is the module's own helper for stack layers; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
+   "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
    "count": 6,

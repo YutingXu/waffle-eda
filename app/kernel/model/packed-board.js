@@ -337,6 +337,11 @@ globalThis.WafflePackedBoard = (() => {
   }
   function ofKind(items, kind) {
     const out = [], place = placeOf("kind");
+    // The page's rows are plain. There row.kind alone costs less than asking each row whether it is a view.
+    if (!Row.is(items[0])) {
+      for (const row of items) if (row.kind === kind) out.push(row);
+      return out;
+    }
     for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
     return out;
   }
