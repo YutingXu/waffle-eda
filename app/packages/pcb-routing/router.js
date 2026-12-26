@@ -14,6 +14,7 @@ if (!globalThis.WaffleRegionLimits && typeof require === "function") require("./
 // style), shoves other-net tracks and vias with a bounded budget, and smooths
 // the result with exact clearance checks. Arcs are emitted as polylines.
 globalThis.WaffleRouter = (() => {
+  const CHORD = .001; // an arc track is held as chords up to this far (mm) from it
   const PAD = 2e-4;   // walk this far (mm) outside the exact clearance boundary
   const TOL = 1e-7;   // a gap this much short of the limit is a violation
   const now = typeof performance !== "undefined" && performance.now ? () => performance.now()
@@ -1004,7 +1005,7 @@ globalThis.WaffleRouter = (() => {
       if (keep && (it.planeVoid || it.keepoutRestrictions != null && it.keepoutRestrictions !== 31)) W.restrictedKeepouts = true;
       if (!Array.isArray(it.points) || it.points.length < 1) return finish();
       const lo = all ? 0 : li, hi = all ? 127 : li, net = keep ? KEEPOUT : W.nid(netName), r = Math.max(0, (it.width || 0) / 2);
-      const points = WaffleGeometryCurves.pathPoints(it, .001), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
+      const points = WaffleGeometryCurves.pathPoints(it, CHORD), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
       rec.net = net; rec.kind = keep ? "keepout" : it.kind === "track" && !parent ? "track" : "graphic";
       rec.movable = rec.kind === "track" && !it.locked;
       if (it.fill && pts.length >= 3) {
@@ -1406,7 +1407,7 @@ globalThis.WaffleRouter = (() => {
     S.geometry = o => {
       if (S.mods.has(o)) return S.mods.get(o);
       const rec = W.owners[o], it = rec.item;
-      if (rec.kind === "track") return {kind:"track", points:WaffleGeometryCurves.pathPoints(it,.001), width:it.width, layer:it.layer, net:rec.net};
+      if (rec.kind === "track") return {kind:"track", points:WaffleGeometryCurves.pathPoints(it,CHORD), width:it.width, layer:it.layer, net:rec.net};
       if (rec.kind === "via") return {kind:"via", x:it.x, y:it.y, diameter:finite(it.diameter) ? it.diameter : .6,
         lo:rec.viaSpan?.[0] ?? W.lo[rec.first], hi:rec.viaSpan?.[1] ?? W.hi[rec.first], net:rec.net, shoveRadius:rec.shoveRadius};
       return null;
@@ -1505,6 +1506,8 @@ globalThis.WaffleRouter = (() => {
     }
     return ctx.hw + c;
   };
+  // New copper stays this much farther from feature f: from an arc, as much as its chords can be inside it.
+  const arcMargin = (W, f) => W.owners[W.own[f]]?.item?.arc ? CHORD : 0;
   // First colliding feature on segment a-b (exact), or -1. Exempt features are skipped unless `all`.
   function segmentHit(ctx, ax, ay, bx, by, all) {
     const W = ctx.W, skipTrans = !!ctx.ignoreTransient, m = candidates(W, ax, ay, bx, by, ctx.reach, ctx.li, ctx.li, "track", skipTrans), qb = W.qb;
@@ -1518,7 +1521,8 @@ globalThis.WaffleRouter = (() => {
       if (req < 0) continue;
       if (W.x0[f] - req > xb || W.x1[f] + req < xa || W.y0[f] - req > yb || W.y1[f] + req < ya) continue;
       if (!all && (ctx.exempt.size || ctx.endExempt.size) && (ctx.exempt.has(f) || ctx.endExempt.has(f))) continue;
-      if (fdist(W, f, ax, ay, bx, by) >= req - TOL) continue;
+      const gap = fdist(W, f, ax, ay, bx, by) - req + TOL;
+      if (gap >= CHORD || gap >= 0 && gap >= arcMargin(W, f)) continue;
       // Earliest contact along the segment, measured at the closest approach to its start.
       const t = fdist(W, f, ax, ay, ax, ay);
       if (t < bestT) { bestT = t; best = f; }
@@ -1565,7 +1569,7 @@ globalThis.WaffleRouter = (() => {
   function ctxHull(ctx, f) {
     let H = !ctx.rules.spatial && f < ctx.W.nPersist ? ctx.hulls.get(f) : null;
     if (H) return H;
-    H = hullOf(ctx.W, f, required(ctx, f) + PAD, ctx.dirs);
+    H = hullOf(ctx.W, f, required(ctx, f) + PAD + arcMargin(ctx.W, f), ctx.dirs);
     if (!ctx.rules.spatial && f < ctx.W.nPersist) ctx.hulls.set(f, H);
     return H;
   }

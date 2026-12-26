@@ -18,6 +18,19 @@ const cases = [];
 const test = (name, run) => cases.push({name, run});
 
 // ---------------------------------------------------------------- independent geometry
+test("a route around an arc keeps its clearance to the arc, not to the arc's chords", () => {
+  for (let k = 0; k < 40; k++) {
+    const r = 1 + k * .25, arc = {kind:"arc", c:[0, 0], r, start:20 + k % 30, end:160 - k % 17, ccw:true}, points = Waffle.arcProjection(arc);
+    const y = Math.sign(points[points.length >> 1][1]) * (r + .05), end = r + 1.5;
+    const board = {kind:"pcb", outline:[[-20, -20], [20, -20], [20, 20], [-20, 20]], items:[{id:"arc", kind:"track", layer:"Top", net:"B", width:.2, arc, points, locked:true},
+      ...[-end, end].map((x, i) => ({id:"p" + i, kind:"pad", x, y, w:.2, h:.2, shape:"round", layer:"Top", net:"SIG"}))]};
+    const out = R.route(board, new Map(), {net:"SIG", from:[-end, y], to:[end, y], layer:"Top", width:.2});
+    assert.ok(out.ok);
+    // The whole arc bends away from the route, so the circle is the nearest copper.
+    const gap = Math.min(...out.plan.add.flatMap(t => t.points.slice(1).map((p, i) => segSeg(t.points[i], p, [0, 0], [0, 0])))) - r - .2;
+    assert.ok(gap > .2 - 1e-6, "radius " + r + ": " + gap);
+  }
+});
 test("independent segment distance handles crosses, touches and degeneracy", () => {
   const start = [0, 0], end = [4, 0];
   for (const [a, b, want] of [
