@@ -87,7 +87,7 @@ window made smaller never leaves an open menu or popover outside it. Cards in a 
 pane instead (`WafflePaneHost.watchCard`), and an option list closes.
 A pointer drag ends when its capture ends (`pointerup`, `pointercancel` or `lostpointercapture`), even
 when its handle is removed mid-drag, and on the first move with no button held when the page never heard
-the release (the pressed element then gets a `pointercancel`): every handle drags through `WafflePointerDrag.follow`
+the release (the pressed element then gets a `pointercancel`; not in WebKit, whose moves can say so during a drag): every handle drags through `WafflePointerDrag.follow`
 (`shell/ui/pointer-drag.js`), and the few canvas tools that capture the pointer themselves are listed in
 `layer_lint.py` with the code that ends them.
 
