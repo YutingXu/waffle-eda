@@ -3918,7 +3918,7 @@ globalThis.WafflePolygonPour=(()=>{
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
       const gapOf=(rule,ck,landless)=>landless&&!options.asBefore?K.landlessGap(rule,compiled,landless):K.clearanceGap(rule,"poly",ck);
-      gapFn=(net,kind,item,parent,at,core,radius=0,landless="")=>{
+      gapFn=(net,kind,item,parent,at,core,radius=0,landless=null)=>{
         if(unscoped)return raised(gapOf(unscoped,kind,landless),kind,item);
         const ck=kind||"track";
         if(ck==="poly"&&item?.polygon!=null){owners??=pourOwners(doc,options);item=owners.get(item.polygon)||item;}
@@ -4946,7 +4946,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(wall)pc=barrelLand(p,pc);
       const hole=pc.holeOnly;
       // What has its hole here and no land, for the gap its rule asks (landlessGap).
-      const landless=(hole||wall)&&WaffleLayers.holeOn(p,parent,layer,doc)?p.kind==="via"?"via":"pad":"";
+      const landless=(hole||wall)&&WaffleLayers.holeOn(p,parent,layer,doc)?p:null;
       if(P.powerPlane&&pc.drill>0){
         const joined=!hole&&p.plated!==false&&samePolygonNet(itemNet);
         pc=drilledShape(p,pc,joined?P.powerPlane[p.kind==="via"?"via":"pad"]?.expansion||0:0);
@@ -7999,7 +7999,7 @@ globalThis.WafflePolygonPour=(()=>{
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
     const h=fastHasher(true),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
-    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.landlessGap(r,C,kind)>K.clearanceGap(r,"poly","hole")));}return asks;};
+    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.landlessGap(r,C,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){

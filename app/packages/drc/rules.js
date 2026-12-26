@@ -128,10 +128,11 @@ globalThis.WaffleRules = (() => {
     }
     return clearanceGap(r,a,b);
   }
-  // The gap a pour keeps from the hole of a pad or via (`kind`) with no land on its layer. To a rule from Altium it is that
-  // object there too: the greater of its own cell and the hole's holds, as in the fills its boards store around such pads.
-  // Any other rule asks its gap to holes (KiCad's hole clearance). altium: the ids of the former (compile).
-  const landlessGap=(r,{altium},kind)=>Math.max(clearanceGap(r,"poly","hole"),altium().has(r.id)?clearanceGap(r,"poly",kind==="via"?"via":"th"):0);
+  // The gap a pour keeps from the hole of a pad or via `p` with no land on its layer. To a rule from Altium a plated one is
+  // that object there too: the greater of its own cell and the hole's holds, as in the fills its boards store around such
+  // pads. They keep the hole's cell alone around an unplated one, and any other rule asks its gap to holes (KiCad's hole
+  // clearance). altium: the ids of the former (compile).
+  const landlessGap=(r,{altium},p)=>Math.max(clearanceGap(r,"poly","hole"),p.plated!==false&&altium().has(r.id)?clearanceGap(r,"poly",p.kind==="via"?"via":"th"):0);
   // Largest gap a rule can ask for (broad-phase reach).
   const clearanceMax=r=>{let g=r.gap;if(r.objects)for(const k in r.objects)if(r.objects[k]>g)g=r.objects[k];return g;};
   // The least that Clearance rules ask of each pair of objects: {gap, objects, ignoreFootprintPadPairs}, for the rule `top`
