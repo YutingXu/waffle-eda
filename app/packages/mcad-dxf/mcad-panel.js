@@ -5,7 +5,7 @@
 // Actions (File › Import / Export, Window › Panels › MCAD):
 //   export-idx-baseline   IDX Baseline…        the board as an IDX SendInformation file (records the baseline)
 //   export-idx-changes    IDX Changes…         SendChanges since the baseline
-//   export-idx-response   IDX Response…        accepted / rejected answers to the last received file
+//   export-idx-response   IDX Response…        accepted / rejected answers, one file for each received file with a decision not sent yet
 //   export-idf            IDF 3.0…             .emn and .emp
 //   import-idx            MCAD Changes (IDX)…  .idx / .xml (IDX), .emn (IDF): incoming proposals
 //   import-enclosure      Enclosure (STEP)…    a reference body in the 3D view, clearance-checked
@@ -85,6 +85,25 @@ globalThis.WaffleMCADPanel = (() => {
     }
     return [{doc: d, items, fields}, ...placed];
   }
+  // The last baseline or change set sent of each board. Undo and redo bring the design back, not what MCAD was sent:
+  // keepSent() puts this record back over an older one (editor.js undo) and returns what it changed.
+  const sent = new Map(), sentKey = d => (host.projectEpoch?.() ?? "") + "/" + d.id, stamp = b => b ? b.seq + " " + b.at : "";
+  function setSent(d, baseline) {
+    const older = sent.get(sentKey(d))?.older || new Set();
+    older.add(stamp(MC().peek(d)?.baseline));
+    sent.set(sentKey(d), {older, baseline: G.Waffle.clone(baseline)});
+    MC().store(d).baseline = baseline;
+  }
+  function keepSent(project) {
+    const kept = [];
+    for (const d of project.documents) {
+      const last = sent.get(sentKey(d)), now = last && stamp(MC().peek(d)?.baseline);
+      if (!last || now === stamp(last.baseline) || !last.older.has(now)) continue;
+      MC().store(d).baseline = G.Waffle.clone(last.baseline);
+      kept.push(...record(d));
+    }
+    return kept;
+  }
   const exportBaseline = () => exportIDX("baseline");
   const exportChanges = () => exportIDX("changes");
   async function exportIDX(mode) {
@@ -97,19 +116,27 @@ globalThis.WaffleMCADPanel = (() => {
     if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
     if (!selected.current() || MC().peek(d)?.baseline !== previous) return;
-    if (host.edit(() => { MC().store(d).baseline = r.baseline; }, changes ? "Export IDX changes" : "Export IDX baseline", record(d)) === false) return say(host.lastInfo());
+    if (host.edit(() => setSent(d, r.baseline), changes ? "Export IDX changes" : "Export IDX baseline", record(d)) === false) return say(host.lastInfo());
     if (changes) say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
     else say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
   async function exportResponse() {
     const selected = target(), d = selected.board;
-    if (!(MC().peek(d)?.inbox || []).some(x => (x.status === "accepted" || x.status === "rejected") && x.ident?.number)) {
+    if (!MC().decisions(d).length) {
       notice("Export IDX response", "A response answers a file received from MCAD. Import its changes, accept or reject them in the MCAD panel, then export the response.", importChanges, "Import MCAD changes…");
       return;
     }
-    const r = await exchange("idx", selected, {date:nowISO(), mode:"response"});
-    if (r && selected.current() && await host.exportFile(r.name, r.text) && selected.current()) say("Exported " + r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "") + ".");
+    // One response for each file with a decision not sent yet; with none left, the last one again.
+    const waiting = MC().unanswered(d), done = [];
+    for (const batch of waiting.length ? waiting : [undefined]) {
+      const r = await exchange("idx", selected, {date:nowISO(), mode:"response", batch});
+      if (!r || !selected.current() || !await host.exportFile(r.name, r.text) || !selected.current()) break;
+      done.push(r);
+    }
+    if (!done.length || !selected.current()) return;
+    if (waiting.length && host.edit(() => MC().answered(d, done.map(r => r.stats.batch)), "Export IDX response", record(d)) === false) return say(host.lastInfo());
+    say("Exported " + done.map(r => r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "")).join("; ") + ".");
   }
   async function exportIDF() {
     const selected = target(), r = await exchange("idf", selected, {date:new Date().toISOString()});
@@ -128,7 +155,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")", record(d)) === false) { say(host.lastInfo()); return null; }
     const n = r.proposals.filter(x => x.status === "pending").length;
     toggle(true);
-    if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected.");
+    if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected." + (r.refused.length ? " " + r.refused[0].label + (r.refused.length > 1 ? " The others are in the MCAD panel." : "") : ""));
     else say(file + ": " + (n ? plural(n, "proposal") + " to review in the MCAD panel" : "the board already matches") + ".");
     return r;
   }
@@ -321,7 +348,7 @@ globalThis.WaffleMCADPanel = (() => {
     const status = el("p", "mcad-status"); status.setAttribute("role", "status");
     const tools = el("div", "mcad-tools");
     tools.append(btn("Import…", "mcad-btn", () => run(importChanges), "Import MCAD changes (IDX or IDF)"), btn("Baseline", "mcad-btn", () => run(exportBaseline), "Export an IDX baseline"),
-      btn("Changes", "mcad-btn", () => run(exportChanges), "Export IDX changes since the baseline"), btn("Respond", "mcad-btn", () => run(exportResponse), "Export the IDX response to the last received file"));
+      btn("Changes", "mcad-btn", () => run(exportChanges), "Export IDX changes since the baseline"), btn("Respond", "mcad-btn", () => run(exportResponse), "Export an IDX response to each received file with decisions not sent yet"));
     const list = el("div", "mcad-list pane-scroll"); list.setAttribute("role", "list"); list.setAttribute("aria-label", "Incoming MCAD proposals");
     const bulk = el("div", "mcad-bulk");
     bulk.append(btn("Accept All", "mcad-btn mcad-accept", () => decideAll(true)), btn("Reject All", "mcad-btn", () => decideAll(false)), btn("Review…", "mcad-btn", () => run(review), "Compare the board with every pending proposal applied (Review Changes)"));
@@ -336,7 +363,7 @@ globalThis.WaffleMCADPanel = (() => {
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
   function row(x, live, stale) {
-    const current = ui.current, edited = stale?.has(x.id) ? "Changed here since the import" : live && x.unsent ? "Changed here since the last export" : "";
+    const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version"].filter(Boolean).join(" · ");
     const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
     const text = el("span", "mcad-text");
     text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
@@ -482,5 +509,5 @@ globalThis.WaffleMCADPanel = (() => {
     h.on?.("change", schedule); h.on?.("document", schedule);
   }
   if (hasDOM()) G.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({attach, toggle, isOpen: () => !!panel && !panel.hidden, clearance, runClearance, receive, adoptTranslation, importEnclosure});
+  return Object.freeze({attach, toggle, keepSent, isOpen: () => !!panel && !panel.hidden, clearance, runClearance, receive, adoptTranslation, importEnclosure});
 })();

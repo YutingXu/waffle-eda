@@ -39,7 +39,8 @@ def tools(T, edit, page):
     ids = {"type": ["string", "array"], "pattern": "^all$", "maxLength": 3, "items": {"type": "string", "maxLength": 32}, "maxItems": 5000,
            "description": "Proposal IDs (p1, p2, ...) or \"all\"."}
     T.append(("mcad_status", "ECAD-MCAD status of a board (read-only): the IDX baseline and what changed since it, pending MCAD proposals with their "
-              "before/after (changed_here: the object was edited in Waffle since the import, or since the export the file answers), the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
+              "before/after (changed_here: the object was edited in Waffle since the import, or since the export the file answers; outdated: MCAD started from a version older than the last one sent), the received files "
+              "with what MCAD refused in them and why (a refused object goes out again with the next changes), unanswered (the received files with decisions no recorded response has sent) and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
               "between every component body and the enclosure (gap mm, default the board's setting or 1); derive also lists the outline and keep-out "
               "proposals a section or face of the enclosure would make." + note,
               dict(document_id=doc, enclosure=path, gap={"type": "number", "minimum": 0, "maximum": 100},
@@ -58,9 +59,9 @@ def tools(T, edit, page):
               [AU.needs("path", "text", only=True)], "edit"))
     T.append(("export_idx", "Write an ECAD-MCAD exchange file into <project>-outputs/mcad/: kind baseline (IDX SendInformation: board outline with cutouts "
               "and thickness, components with height, designator and 3D model name, plated and non-plated holes, keep-outs and keep-ins with heights, "
-              "bend regions, mechanical constraints), changes (IDX SendChanges since the last baseline), response (accepted / rejected answers to the "
-              "last received file) or idf (IDF 3.0 .emn and .emp). baseline and changes also record what was sent in the board (record, default true), "
-              "which finishes as a proposal or write like an edit.",
+              "bend regions, mechanical constraints), changes (IDX SendChanges since the last baseline), response (accepted / rejected answers to one "
+              "received file; stats.others lists other files with decisions no recorded response has sent) or idf (IDF 3.0 .emn and .emp). baseline and changes also record what was sent in the board (record, default true), "
+              "which finishes as a proposal or write like an edit. A response is recorded as sent only with record true.",
               dict(kind={"enum": ["baseline", "changes", "response", "idf"]}, document_id=doc, record={"type": "boolean"},
                    batch={"type": "string", "maxLength": 32, "description": "Response: the received batch (default the last decided one)."},
                    pin_holes={"type": "boolean", "description": "Also every plated footprint hole (default false: free holes and non-plated footprint holes). Later change sets keep to it."},

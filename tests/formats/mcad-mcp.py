@@ -92,7 +92,11 @@ class MCADTools(unittest.TestCase):
         self.assertEqual(self.call("mcad_status", {})["inbox"]["accepted"], 1)
         resp = self.call("export_idx", {"kind": "response", "date": DATE})
         self.assertEqual((resp["stats"]["accepted"], resp["stats"]["rejected"]), (1, 0))
-        self.assertNotIn("proposal_file", resp, "a response records nothing in the project")
+        self.assertNotIn("proposal_file", resp, "a response records nothing in the project unless asked")
+        batch = resp["stats"]["batch"]
+        self.assertEqual(self.call("mcad_status", {})["unanswered"], [batch])
+        self.call("export_idx", {"kind": "response", "date": DATE, "record": True, "mode": "write"})
+        self.assertEqual(self.call("mcad_status", {})["unanswered"], [])
         idf = self.call("export_idx", {"kind": "idf", "date": DATE})
         self.assertEqual(sorted(Path(f["path"]).suffix for f in idf["files"]), [".emn", ".emp"])
         for f in idf["files"]:
@@ -131,6 +135,19 @@ class MCADTools(unittest.TestCase):
         self.call("import_mcad_changes", {"text": re.sub(r"(?m)^10 (-10 0 0 TOP)", r"12 \1", idf), "format": "idf", "accept": "all", "mode": "write"})
         r = self.call("import_mcad_changes", {"text": sent, "format": "idx"})
         self.assertEqual([(p["key"], p.get("changed_here")) for p in r["proposals"] if p["key"] == "pR1"], [("pR1", True)])
+
+    def test_what_mcad_refused_is_reported_and_sent_again(self):
+        self.call("export_idx", {"kind": "baseline", "date": DATE, "mode": "write"})
+        ns = "http://www.prostep.org/EDMD/3.0/"
+        answer = f"""<foundation:EDMDDataSet xmlns:foundation="{ns}foundation" xmlns:pdm="{ns}pdm" xmlns:computational="{ns}computational" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<foundation:Header/><foundation:Body><foundation:Item id="a"><pdm:ItemType>assembly</pdm:ItemType><pdm:Identifier><foundation:SystemScope>ATRIUM</foundation:SystemScope><foundation:Number>pR1</foundation:Number><foundation:Version>1</foundation:Version></pdm:Identifier></foundation:Item></foundation:Body>
+<foundation:ProcessInstruction xsi:type="computational:EDMDProcessInstructionSendChanges"><computational:Changes><computational:NewItem>a</computational:NewItem><computational:Accepted>false</computational:Accepted><computational:Comment>hits the rib</computational:Comment></computational:Changes></foundation:ProcessInstruction></foundation:EDMDDataSet>"""
+        r = self.call("import_mcad_changes", {"text": answer, "format": "idx", "mode": "write"})
+        told = [{"number": "pR1", "label": "R1", "comment": "hits the rib"}]
+        self.assertEqual((r["kind"], r["responses"], r["untrusted_design_text"]["refused"]), ("response", [{"number": "pR1", "accepted": False}], told))
+        status = self.call("mcad_status", {})
+        self.assertEqual(status["changes_since_baseline"], {"added": 1, "changed": 0, "removed": 0})
+        self.assertEqual(status["untrusted_design_text"]["received"][0]["refused"], told)
 
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')

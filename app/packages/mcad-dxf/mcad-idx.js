@@ -11,7 +11,8 @@ if (!globalThis.WaffleImportFormats && typeof require === "function") require(".
 //   WaffleIDX.read(text)                   -> design (WaffleMCAD.compare input) with header, kind and notes
 //   WaffleIDX.validate(text | tree)        -> [{path, message}] structural check against SCHEMA
 // opts: {date (ISO; default now), creator, company, record (default true: store the baseline /
-//   change sequence in doc.mcad; call inside edit()), pinHoles, vias, batch (response)}.
+//   change sequence in doc.mcad; call inside edit()), pinHoles, vias, batch (response: the received file it answers, by
+//   default the last with a decision; record: true marks it answered)}.
 //
 // Coordinates: IDX is millimetres, Y up; Waffle is Y down. A point (x, y) is written (x, -y). A
 // component's 2D transform is its rotation theta = -angle (counter-clockwise, degrees) and, on the
@@ -283,7 +284,7 @@ globalThis.WaffleIDX = (() => {
 
   function baseline(project, doc, o = {}) {
     const snap = snapFor(project, doc, o), b = builder({...o, baseline: true, sequence: 0});
-    const written = writeObjects(b, snap, doc, null);
+    const written = writeObjects(b, snap, doc, M().versionsFor(doc, snap).versions);
     const tree = dataset(b, {...o, description: o.description || "Waffle IDX baseline: " + snap.board.name},
       X().el("foundation:ProcessInstruction", {"xsi:type": "computational:EDMDProcessInstructionSendInformation"}));
     if (o.record !== false) M().recordSent(doc, snap, {reset: true, at: isoDate(o.date)});
@@ -294,8 +295,7 @@ globalThis.WaffleIDX = (() => {
     if (!ch) throw Error("Export an IDX baseline first: changes are sent relative to it.");
     // Against a derived stack the board's own regions and heights would go out as changed.
     if (snap.unreadable) throw Error(snap.unreadable + " Its changes can't be sent to MCAD.");
-    const base = MC.peek(doc).baseline, seq = base.seq + 1, versions = {...base.versions};
-    for (const k of ch.changed) versions[k] = (versions[k] || 1) + 1;
+    const base = MC.peek(doc).baseline, seq = base.seq + 1, {versions} = MC.versionsFor(doc, snap);
     const b = builder({...o, baseline: false, sequence: seq}), want = new Set([...ch.added, ...ch.changed]);
     const written = writeObjects(b, snap, doc, versions, k => want.has(k));
     const x = X(), el = x.el, entries = [];
@@ -317,10 +317,7 @@ globalThis.WaffleIDX = (() => {
   // The answer to a received file: one Changes entry per decided proposal, Accepted true or false.
   function response(project, doc, o = {}) {
     M().pcbOf(project, doc);
-    const MC = M(), m = MC.peek(doc), inbox = m?.inbox || [];
-    const decided = inbox.filter(p => (p.status === "accepted" || p.status === "rejected") && p.ident?.number && (!o.batch || p.batch === o.batch));
-    const batch = o.batch || decided.at(-1)?.batch;
-    const list = decided.filter(p => p.batch === batch);
+    const MC = M(), m = MC.peek(doc), batch = o.batch || MC.decisions(doc).at(-1)?.batch, list = MC.decisions(doc, batch);
     if (!list.length) throw Error("Accept or reject a received MCAD proposal first.");
     const b = builder({...o, baseline: false, sequence: m.baseline?.seq || 0}), x = X(), el = x.el, entries = [];
     for (const p of list) {
@@ -329,8 +326,9 @@ globalThis.WaffleIDX = (() => {
         el("computational:Accepted", null, p.status === "accepted" ? "true" : "false"), el("computational:Comment", null, (p.comment ? p.comment + " · " : "") + p.label)));
     }
     const tree = dataset(b, {...o, description: o.description || "Waffle IDX response"}, el("foundation:ProcessInstruction", {"xsi:type": "computational:EDMDProcessInstructionSendChanges"}, entries));
-    const recv = (m.received || []).find(r => r.batch === batch);
-    return finishFile(tree, fileBase(project, doc) + "-response-" + batch + ".idx", {accepted: list.filter(p => p.status === "accepted").length, rejected: list.filter(p => p.status === "rejected").length, batch, file: recv?.file || ""});
+    const nameOf = batch => (m.received || []).find(r => r.batch === batch)?.file || "", others = MC.unanswered(doc).filter(b => b !== batch);
+    if (o.record === true) MC.answered(doc, [batch]);
+    return finishFile(tree, fileBase(project, doc) + "-response-" + batch + ".idx", {accepted: list.filter(p => p.status === "accepted").length, rejected: list.filter(p => p.status === "rejected").length, batch, file: nameOf(batch), ...(others.length && {others: others.map(b => ({batch: b, file: nameOf(b)}))})});
   }
 
   // ---------------------------------------------------------------- reader
@@ -422,7 +420,7 @@ globalThis.WaffleIDX = (() => {
     const ident = node => {
       const id = x.child(node, "Identifier");
       if (!id) return null;
-      return {scope: x.text(x.child(id, "SystemScope")), number: x.text(x.child(id, "Number")), version: +x.text(x.child(id, "Version")) || 1};
+      return {scope: x.text(x.child(id, "SystemScope")), number: x.text(x.child(id, "Number")), version: +x.text(x.child(id, "Version")) || undefined};
     };
     const props = node => {
       const out = {};
@@ -461,11 +459,11 @@ globalThis.WaffleIDX = (() => {
       const inner = x.children(c, "Change");
       for (const r of inner.length ? inner : [c]) rows.push(r);
     }
-    const listed = new Set(), removed = [], responses = [];
+    const listed = new Map(), removed = [], responses = []; // listed: a new item -> its predecessor's identifier
     for (const r of rows) {
       const nw = ref(r, "NewItem"), pred = ref(r, "PredecessorItem"), acc = x.child(r, "Accepted");
       if (acc) { const it = nw || pred; responses.push({ident: it ? ident(it) : null, accepted: yes(acc), comment: x.text(x.child(r, "Comment")).slice(0, 500)}); continue; }
-      if (nw) listed.add(nw);
+      if (nw) listed.set(nw, pred && ident(pred));
       else if (pred) { const i = ident(pred); if (i) removed.push(i); }
     }
     const isResponse = responses.length > 0 && listed.size === 0;
@@ -481,7 +479,8 @@ globalThis.WaffleIDX = (() => {
       if (rows.length && kind === "changes" && !listed.has(it)) continue;
       const type = String(it.attrs.geometryType || "").toUpperCase();
       const insts = x.children(it, "ItemInstance");
-      const id0 = ident(it);
+      const id0 = ident(it), from = listed.get(it)?.version;
+      if (id0 && from) id0.from = from;
       const placed = [];
       if (insts.length) for (const inst of insts) {
         const target = ref(inst, "Item");

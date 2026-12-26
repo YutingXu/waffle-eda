@@ -8,7 +8,8 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 // Stored on the board (format 1.3, optional; app/compat.js): doc.mcad =
 //   {version: 1,
 //    ids:      {atriumKey: {s: systemScope, n: number}}   objects MCAD created, keyed to the Waffle object
-//    baseline: {seq, at, variant, pinHoles?, vias?, objects: {key: hash}, versions: {key: n}}   the last baseline or change set sent
+//    baseline: {seq, at, variant, pinHoles?, vias?, objects: {key: hash}, versions: {key: n}, added?: {key: n}}   the last baseline or change
+//              set sent; versions also holds the last one of removed objects, added the one an object went out with as new
 //    inbox:    [proposal]                                 incoming proposals and their decisions
 //    received: [{batch, file, kind, source, at, count}]   incoming files (one row each)
 //    constraints: {maxHeightTop, maxHeightBottom}         mechanical constraints sent with the baseline
@@ -19,7 +20,7 @@ if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require
 // identifier is {SystemScope "ATRIUM", Number key} unless MCAD created it (ids).
 //
 // A proposal: {id, batch, source ("idx"|"idf"|"step"|"enclosure"), kind, key, ident, label,
-//   before, after, status ("pending"|"accepted"|"rejected"), comment?}
+//   before, after, status ("pending"|"accepted"|"rejected"), comment?, answered? (its decision was exported)}
 // kinds: place (move / rotate / flip a component), outline (board outline and cutouts),
 //   hole-add, hole-change, hole-remove, keepout-add, keepout-change, keepout-remove, info.
 //
@@ -63,6 +64,8 @@ globalThis.WaffleMCAD = (() => {
     const k = idKeys(doc, snap).get(identKey(ident.scope || "", ident.number));
     return k != null && snap.index.has(k) ? k : null;
   }
+  // The key an identifier stands for, on the board or not.
+  function keyFor(doc, ident) { return (ident.scope || SCOPE) === SCOPE ? ident.number : idKeys(doc, {}).get(identKey(ident.scope, ident.number)); }
   // The board's keys by MCAD's identifiers.
   function idKeys(doc, snap) {
     if (!snap.idents) {
@@ -348,7 +351,22 @@ globalThis.WaffleMCAD = (() => {
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
     return (h >>> 0).toString(16).padStart(8, "0");
   }
-  function hashes(snap) { const out = {}; for (const [k, o] of snap.index) out[k] = hashOf(o); return out; }
+  function hashes(snap) {
+    if (!snap.hashes) { snap.hashes = {}; for (const [k, o] of snap.index) snap.hashes[k] = hashOf(o); }
+    return snap.hashes;
+  }
+  // The version each object of the snapshot goes out with: one higher than the last when it changed since, or came back after
+  // it was removed. The last version of a removed object is kept for that. added: the version an object came back with.
+  function versionsFor(doc, snap) {
+    const base = peek(doc)?.baseline, sent = base?.objects || {}, versions = {...base?.versions}, added = {}, now = hashes(snap);
+    for (const [k, h] of Object.entries(now)) {
+      const back = sent[k] == null && versions[k] != null;
+      if (back || sent[k] != null && sent[k] !== h) versions[k] = (versions[k] || 1) + 1;
+      if (back || base?.added?.[k] != null && base.added[k] === versions[k]) added[k] = versions[k];
+    }
+    for (const k of Object.keys(sent)) if (now[k] == null) versions[k] ||= 1;
+    return {versions, ...(Object.keys(added).length && {added})};
+  }
   function checkBaseline(doc, base, snap) {
     checkVariant(base, snap.variant);
     // Older exporters included unfitted parts. Reinterpreting that as a deletion
@@ -357,13 +375,43 @@ globalThis.WaffleMCAD = (() => {
       i.kind === "part" && Object.hasOwn(base.objects, i.id) && !snap.index.has(i.id)))
       throw Error("The legacy IDX baseline includes components now omitted from the assembly. Export a new baseline first.");
   }
-  // Record what was sent (a baseline, or a change set on top of it). Versions count changes per object.
+  // Record what was sent (a baseline, or a change set on top of it). Versions count changes per object, also over a new baseline.
   function recordSent(doc, snap, o = {}) {
-    const m = store(doc), prev = m.baseline, now = hashes(snap), versions = {...(o.reset ? {} : prev?.versions || {})};
+    const m = store(doc), prev = m.baseline;
     if (!o.reset) checkBaseline(doc, prev, snap);
-    for (const [k, h] of Object.entries(now)) if (!o.reset && prev?.objects?.[k] != null && prev.objects[k] !== h) versions[k] = (versions[k] || 1) + 1;
-    m.baseline = {variant: snap.variant, seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", ...(snap.pinHoles && {pinHoles: true}), ...(snap.vias && {vias: true}), objects: now, versions};
+    m.baseline = {variant: snap.variant, seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", ...(snap.pinHoles && {pinHoles: true}), ...(snap.vias && {vias: true}), objects: {...hashes(snap)}, ...versionsFor(doc, snap)};
     return m.baseline;
+  }
+  // What an object is called in a note. One that is no longer on the board is named by its identifier.
+  function nameOf(doc, key, ident) {
+    if (key === "board") return "the board outline";
+    const [id, pad] = String(key ?? "").split("/"), i = (doc.items || []).find(i => i.id === id);
+    if (i?.kind === "part") return (pad ? "a footprint hole of " : "") + (i.ref || i.id);
+    if (i && (i.kind === "pad" || i.kind === "via")) return "the hole at " + fmt(i.x) + ", " + fmt(i.y);
+    if (i && keepoutOf(i)) return "the " + (keepoutKind(i) === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(i.points).map(fmt).join(", ");
+    return ident.number;
+  }
+  // What MCAD refused of the objects sent to it. state: how its baseline entry must change so that the object goes out again
+  // ("new": as added, "changed": over the version MCAD has, "removed": as removed), or null when a newer version was sent
+  // since or it already waits.
+  function refusals(doc, design) {
+    const m = peek(doc), base = m?.baseline, out = [];
+    for (const {ident, accepted, comment} of design.responses || []) if (!accepted && ident?.number) {
+      const key = keyFor(doc, ident), sent = key != null && Object.hasOwn(base?.objects || {}, key), last = base?.versions?.[key] ?? (sent ? 1 : null), first = base?.added?.[key] ?? 1;
+      const older = last != null && ident.version < last, waits = sent ? base.objects[key] === "pending" : base?.added?.[key] === last;
+      const state = last == null || older || waits ? null : !sent ? "removed" : last === first && !m.ids?.[key] ? "new" : "changed", name = nameOf(doc, key, ident), reason = String(comment || "").replace(/[.\s]+$/, "");
+      out.push({ident, key, name, comment: String(comment || ""), state, label: "MCAD refused " + (state === "new" ? "to add " : state === "removed" ? "to remove " : state ? "the change of " : "") + name + (reason && ": " + reason) + "." +
+        (state ? " It goes out again with the next IDX changes." : older ? " A newer version was sent since." : "")});
+    }
+    return out;
+  }
+  // Puts refused objects back among those to send.
+  function resend(doc, list) {
+    const base = peek(doc)?.baseline;
+    for (const {key, state} of list) if (state === "new") {
+      delete base.objects[key];
+      (base.added ||= {})[key] = (base.versions ||= {})[key] ||= 1;
+    } else if (state) base.objects[key] = "pending";
   }
   // Objects added, changed or removed since the recorded baseline.
   function changesSince(doc, snap) {
@@ -712,11 +760,16 @@ globalThis.WaffleMCAD = (() => {
       else if (cur.points) add("keepout-remove", key, identOf(doc, key), "Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(cur.points).map(fmt).join(", "), {points: cur.points, kind: cur.kind, z0: cur.z0, z1: cur.z1}, null);
       else if (cur.ref != null || cur.a || cur.area) add("info", key, identOf(doc, key), "MCAD removed " + (cur.ref ?? key.split(":")[0] + " " + cur.name) + " (not applied; delete it in Waffle if intended).", null, null);
     }
+    for (const r of refusals(doc, design)) add("info", null, r.ident, r.label, null, null);
     for (const n of design.notes || []) add("info", null, null, String(n), null, null);
     // Every board is "board" in IDX, so only its objects tell whose file this is.
     const ours = objectsOf(design).filter(i => i.scope === SCOPE && i.number && i.number !== "board"), base = peek(doc)?.baseline, sent = base?.objects || {};
     // MCAD worked on what it was sent: an object that is otherwise here by now was changed on both sides.
-    if (base && design.source === "idx") for (const p of out) if (p.key && p.kind !== "info" && sent[p.key] !== hashOf(snap.index.get(p.key))) p.unsent = true;
+    if (base && design.source === "idx") for (const p of out) if (p.key && p.kind !== "info") {
+      if (sent[p.key] !== hashOf(snap.index.get(p.key))) p.unsent = true;
+      // The version MCAD started from (else that of its item) is lower than the last one sent: the two changes crossed.
+      if ((p.ident?.from ?? p.ident?.version) < (base.versions?.[p.key] || 1)) p.outdated = true;
+    }
     if (ours.length && !ours.some(i => snap.index.has(i.number) || Object.hasOwn(sent, i.number)))
       out.unshift({kind: "info", key: null, ident: null, label: "None of the file's Waffle objects are on this board: it may belong to another board.", before: null, after: null});
     return out;
@@ -821,7 +874,8 @@ globalThis.WaffleMCAD = (() => {
   }
   // Store a received design's proposals (call inside edit()). meta: {file, at, source}.
   function receive(project, doc, design, meta = {}) {
-    const seen = new Set(), list = compare(project, doc, design, {...meta, seen}), m = store(doc);
+    const seen = new Set(), list = compare(project, doc, design, {...meta, seen}), refused = refusals(doc, design), m = store(doc);
+    resend(doc, refused);
     m.inbox ||= []; m.received ||= [];
     const batch = "b" + (m.received.reduce((n, r) => Math.max(n, +String(r.batch).slice(1) || 0), 0) + 1);
     let n = m.inbox.reduce((k, p) => Math.max(k, +String(p.id).replace(/^\D+/, "") || 0), 0);
@@ -839,12 +893,17 @@ globalThis.WaffleMCAD = (() => {
     if (m.inbox.length > MAX_INBOX) m.inbox = m.inbox.slice(-MAX_INBOX);
     m.received.push({batch, file: String(meta.file || ""), kind: design.kind || "baseline", source: design.source || meta.source || "idx", at: String(meta.at || ""),
       count: proposals.length, header: design.header ? {system: design.header.system || "", creator: design.header.creator || "", transaction: design.header.transaction || ""} : null,
-      responses: (design.responses || []).length ? design.responses.slice(0, 2000) : undefined});
+      responses: (design.responses || []).length ? design.responses.slice(0, 2000) : undefined, ...(refused.length && {refused: refused.slice(0, 2000).map(r => ({number: r.ident.number, label: r.name, comment: r.comment}))})});
     if (m.received.length > 1000) m.received = m.received.slice(-1000);
-    return {batch, proposals};
+    return {batch, proposals, refused};
   }
   const find = (doc, id) => (peek(doc)?.inbox || []).find(p => p.id === id) || null;
   function pending(doc) { return (peek(doc)?.inbox || []).filter(p => p.status === "pending"); }
+  // The decisions a response can carry, all or those on one received file (answered: a response with it was exported), and
+  // the files that have some not answered yet.
+  const decisions = (doc, batch) => (peek(doc)?.inbox || []).filter(p => (p.status === "accepted" || p.status === "rejected") && p.ident?.number && (!batch || p.batch === batch));
+  const unanswered = doc => [...new Set(decisions(doc).filter(p => !p.answered).map(p => p.batch))];
+  function answered(doc, batches) { for (const batch of batches) for (const p of decisions(doc, batch)) p.answered = true; }
 
   // ---------------------------------------------------------------- apply
   const newId = () => A()?.id ? A().id() : "m" + Math.random().toString(36).slice(2, 12);
@@ -1072,7 +1131,7 @@ globalThis.WaffleMCAD = (() => {
     const snap = snapshot(project, doc, baselineOptions(project, doc, opts)), ch = changesSince(doc, snap);
     return {document_id: doc.id, baseline: m.baseline ? {variant: snap.variant, sequence: m.baseline.seq, at: m.baseline.at, objects: Object.keys(m.baseline.objects).length} : null,
       changes_since_baseline: ch ? {added: ch.added.length, changed: ch.changed.length, removed: ch.removed.length} : null,
-      inbox: {pending: by.pending || 0, accepted: by.accepted || 0, rejected: by.rejected || 0, info: by.info || 0},
+      inbox: {pending: by.pending || 0, accepted: by.accepted || 0, rejected: by.rejected || 0, info: by.info || 0}, unanswered: unanswered(doc),
       mapped_ids: Object.keys(m.ids || {}).length, received: (m.received || []).length,
       enclosure: m.enclosure ? {name: m.enclosure.name, bytes: m.enclosure.bytes || 0, digest: m.enclosure.digest || "", offset: m.enclosure.offset || [0, 0, 0], rz: m.enclosure.rz || 0, embedded: typeof m.enclosure.text === "string"} : null,
       board: {parts: snap.parts.length, holes: snap.holes.length, keepouts: snap.keepouts.length, bends: snap.bends.length, thickness: snap.board.thickness}};
@@ -1089,6 +1148,6 @@ globalThis.WaffleMCAD = (() => {
     return WaffleGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
-  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, changedHere, validate, store, peek, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, recordSent, changesSince,
-    compare, receive, find, pending, apply, accept, acceptAll, reject, preview, status, pcbOf, samePoly, keepoutOf, norm, r4});
+  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, changedHere, validate, store, peek, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, versionsFor, recordSent, changesSince,
+    compare, receive, find, pending, decisions, unanswered, answered, apply, accept, acceptAll, reject, preview, status, pcbOf, samePoly, keepoutOf, norm, r4});
 })();

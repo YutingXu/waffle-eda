@@ -784,4 +784,70 @@ let saved;
     assert.ok(calls < 300 * N, name + ": " + calls);
   }
 }
+// ---- versions, crossed changes and refusals -------------------------------------------------------------
+const versionOf = (text, number) => new RegExp("<foundation:Number>" + number + "</foundation:Number>\\s*<foundation:Version>(\\d+)<").exec(text)?.[1];
+const labels = list => list.map(x => x.kind + ": " + x.label), at = (d, id) => d.items.find(i => i.id === id);
+{
+  const p = mcadBoard(), d = p.documents[0], send = () => I.changes(p, d, {date: DATE});
+  I.baseline(p, d, {date: DATE});
+  at(d, "pR1").x = 20;
+  assert.equal(versionOf(send().text, "pR1"), "2");
+  assert.equal(versionOf(I.baseline(p, d, {date: DATE}).text, "pR1"), "2", "a new baseline keeps the versions");
+  const part = d.items.splice(d.items.indexOf(at(d, "pR1")), 1)[0];
+  send();
+  d.items.push(part);
+  const back = send();
+  assert.deepEqual([back.stats.added, versionOf(back.text, "pR1")], [1, "3"], "a restored component is a new version");
+
+  // MCAD's change is made from the version it says it had: an older one crosses ours. The same version, or none, does not.
+  const read = row => MC.compare(p, d, I.read(mcadFile([{id: "pR1", ref: "R1", x: 12, y: 10, ...row}]))).find(x => x.kind === "place")?.outdated;
+  assert.deepEqual([{pred: 1}, {pred: 3, ver: 4}, {ver: 2}, {ver: 3}, {ver: 0}].map(read), [true, undefined, true, undefined, undefined]);
+  at(d, "h1").x = 5; send();
+  const hole = {id: "h1", type: "HOLE_NON_PLATED", d: 3, x: 6, y: 36};
+  assert.deepEqual([1, 2].map(pred => MC.compare(p, d, I.read(mcadFile([{...hole, pred}])))[0].outdated), [true, undefined]);
+}
+{
+  const p = mcadBoard(), d = p.documents[0], send = () => I.changes(p, d, {date: DATE}).stats, left = () => MC.status(p, d).changes_since_baseline;
+  const counts = s => [s.added, s.changed, s.removed], none = [0, 0, 0];
+  // MCAD's answer to a file of ours: Waffle's own writer for responses, for the versions it was sent.
+  const refuse = (number, comment, version = d.mcad.baseline.versions[number] || 1) => {
+    const other = mcadBoard();
+    other.documents[0].mcad = {version: 1, inbox: [{id: "p1", batch: "b1", kind: "place", ident: {scope: "ATRIUM", number, version}, status: "rejected", comment, label: "x"}]};
+    return MC.receive(p, d, I.read(I.response(other, other.documents[0], {date: DATE}).text), {file: "answer.idx"});
+  };
+  I.baseline(p, d, {date: DATE});
+  at(d, "pR1").x = 20; at(d, "h1").x = 6;
+  d.items.push({id: "h9", kind: "pad", number: "", x: 30, y: 5, w: 2, h: 2, drill: 2, shape: "round", layer: "Multi", net: "", plated: false});
+  d.items = d.items.filter(i => i.id !== "h2");
+  send();
+  assert.deepEqual(counts(left()), none);
+  const [first] = refuse("pR1", "hits the rib").proposals;
+  assert.equal(first.status, "info");
+  assert.match(first.label, /^MCAD refused the change of R1: hits the rib.*It goes out again with the next IDX changes\.$/);
+  assert.deepEqual(counts(left()), [0, 1, 0], "a refused move waits to be sent again");
+  assert.match(refuse("h9", "").proposals[0].label, /^MCAD refused to add the hole at 30, 5/);
+  assert.match(refuse("h2", "needed").proposals[0].label, /^MCAD refused to remove h2: needed/);
+  assert.deepEqual(counts(left()), [1, 1, 1], "a refused hole goes out as added again, a refused removal as removed");
+  refuse("h9", ""); refuse("h2", "needed");
+  assert.deepEqual(counts(left()), [1, 1, 1], "the same answers read again change nothing");
+  assert.deepEqual(MC.peek(d).received[0].refused, [{number: "pR1", label: "R1", comment: MC.peek(d).received[0].refused[0].comment}]);
+  const again = I.changes(p, d, {date: DATE});
+  assert.deepEqual([counts(again.stats), versionOf(again.text, "h9"), versionOf(again.text, "pR1")], [[1, 1, 1], "2", "3"]);
+  assert.match(refuse("pR1", "late", 2).proposals[0].label, /A newer version was sent since\.$/);
+  assert.deepEqual(counts(left()), none);
+}
+// ---- a response for each received file with decisions not sent yet ---------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  MC.receive(p, d, I.read(mcadFile([{id: "pR1", ref: "R1", x: 12, y: 10}])), {file: "one.idx"});
+  MC.receive(p, d, I.read(mcadFile([{id: "pU1", ref: "U1", x: 41, y: 12, angle: 90, side: "Bottom"}])), {file: "two.idx"});
+  MC.acceptAll(p, d, MC.pending(d).map(x => x.id), e => { throw e; });
+  assert.deepEqual(MC.unanswered(d), ["b1", "b2"]);
+  const last = I.response(p, d, {date: DATE, record: true});
+  assert.deepEqual([last.stats.batch, last.stats.others], ["b2", [{batch: "b1", file: "one.idx"}]]);
+  assert.deepEqual(MC.unanswered(d), ["b1"]);
+  const first = I.response(p, d, {date: DATE, batch: "b1", record: true});
+  assert.equal(versionOf(first.text, "pR1"), "2");
+  assert.deepEqual([first.stats.others, MC.unanswered(d)], [undefined, []]);
+}
 console.log("SHIM-OK");

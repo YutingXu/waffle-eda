@@ -141,6 +141,58 @@ async function ownership(browser) {
     console.log("PASS MCAD ownership across repeated board IDs, edits and delayed callbacks");
   } finally { await page.close(); }
 }
+
+// The real editor: undo brings the design back, never what MCAD was sent, and each received file gets its own response.
+async function afterUndo(browser) {
+  const page = await open(browser);
+  try {
+    page.setDefaultTimeout(30000);
+    await page.evaluate(async () => {
+      await WaffleLazy.need(["WaffleMCADPanel"]);
+      const board = WaffleNavHost.project().documents.find(d => d.kind === "pcb");
+      WaffleNavHost.selectDocument(board.id);
+      globalThis.saved = [];
+      globalThis.WaffleIO = {...WaffleIO, exportFile: async (name, text) => { saved.push({name, text}); return true; }};
+    });
+    const state = () => page.evaluate(() => {
+      const d = WaffleNavHost.doc(), base = d.mcad?.baseline, since = WaffleMCAD.status(WaffleNavHost.project(), d).changes_since_baseline;
+      return {x: d.items.find(i => i.id === "br").x, seq: base?.seq ?? null, version: base?.versions.br ?? null, since: since && [since.added, since.changed, since.removed], undo: WaffleNavHost.undoSteps().history?.length};
+    });
+    const act = id => page.evaluate(id => WaffleNavHost.act(id), id), until = files => page.waitForFunction(n => saved.length === n && document.querySelectorAll("dialog[open]").length === 0, files);
+    const settled = async (seq, x) => page.waitForFunction(([seq, x]) => { const d = WaffleNavHost.doc(); return (d.mcad?.baseline?.seq ?? null) === seq && d.items.find(i => i.id === "br").x === x; }, [seq, x]);
+    const {x} = await state(), move = to => page.evaluate(to => { const d = WaffleNavHost.doc(); WaffleNavHost.edit(() => { d.items.find(i => i.id === "br").x = to; }, "Move R1"); }, to);
+    await act("export-idx-baseline"); await until(1); await settled(1, x);
+    await move(x + 5);
+    await act("export-idx-changes"); await until(2); await settled(2, x + 5);
+    await act("undo"); await settled(2, x + 5);
+    await act("undo"); await settled(2, x);
+    const undone = await state();
+    assert.deepEqual([undone.seq, undone.version, undone.since], [2, 2, [0, 1, 0]], "the move MCAD was sent is a difference after its undo");
+    await act("redo"); await settled(2, x + 5);
+    assert.deepEqual((await state()).since, [0, 0, 0]);
+    await act("undo"); await settled(2, x);
+    await act("export-idx-changes"); await until(3); await settled(3, x);
+    assert.match(await page.evaluate(() => saved[2].name + saved[2].text), /changes-3\.idx[^]*>br<[^]*Version>3</);
+
+    // Two received files, both accepted: two responses. An undone accept is one again.
+    await page.evaluate(() => {
+      const d = WaffleNavHost.doc(), place = (id, by) => { const i = d.items.find(i => i.id === id); return {ident: {scope: "ATRIUM", number: id, version: 9}, ref: i.ref, x: i.x + by, y: i.y, angle: i.angle || 0, side: i.layer === "Bottom" ? "Bottom" : "Top"}; };
+      for (const [file, id] of [["one.idx", "br"], ["two.idx", "br2"]]) WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, parts: [place(id, 1)]}, file, "idx");
+      [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === "Accept All").click();
+    });
+    await settled(3, x + 1);
+    await act("undo"); await settled(3, x);
+    assert.equal(await page.evaluate(() => WaffleMCAD.pending(WaffleNavHost.doc()).length), 2, "undo opens the proposals again");
+    await act("redo"); await settled(3, x + 1);
+    assert.equal((await state()).version, 9, "an accepted version is MCAD's");
+    await act("export-idx-response"); await until(5);
+    await page.waitForFunction(() => !WaffleMCAD.unanswered(WaffleNavHost.doc()).length);
+    assert.deepEqual(await page.evaluate(() => saved.slice(3).map(f => /-(response-b\d+)/.exec(f.name)[1])), ["response-b1", "response-b2"]);
+    assert.deepEqual(page.declaredErrors, []);
+    console.log("PASS MCAD sent record over undo and a response for each received file");
+  } finally { await page.close(); }
+}
+const suite = async browser => { await ownership(browser); await afterUndo(browser); };
 if (require.main === module)
-  require("../support/standalone-chromium.cjs")(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}, ownership, error => { console.error(error); process.exitCode = 1; });
-module.exports = ownership;
+  require("../support/standalone-chromium.cjs")(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"}, suite, error => { console.error(error); process.exitCode = 1; });
+module.exports = suite;
