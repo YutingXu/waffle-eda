@@ -303,7 +303,7 @@ globalThis.WaffleConnectionPreview = (() => {
     let lastControl = null, pendingControl = null, completedControl = null;
     const near = (a, e) => a && a.canvas === e.target && Math.hypot(a.x - e.clientX, a.y - e.clientY) < 5;
     document.addEventListener("contextmenu", e => {
-      if (!e.ctrlKey || e.button !== 0 || h.tool() !== "select" || !paneAt(e)) return;
+      if (!e.ctrlKey || e.button !== 0 || h.tool() !== "select" || !paneAt(e) || C.onGrip(h, e)) return;
       const hit = h.hit(e.target, e.clientX, e.clientY), t = sourceOf(hit);
       if (!t) { lastControl = null; return; }
       const rec = {canvas: e.target, x: e.clientX, y: e.clientY, at: performance.now(), hit, t};

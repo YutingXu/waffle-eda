@@ -553,10 +553,11 @@ globalThis.WaffleViewsPanel = (() => {
         },
         end: async reason => {
           if (reason === "replaced") return;
+          const project = host.project();
           try {
             const r = await write("butter.slides.stop", {});
             if (r.status === "partial") toast("Ended. The previous view couldn't be fully restored.", "warn");
-          } catch (error) { toast(error.message, "error"); }
+          } catch (error) { if (host.project() === project) toast(error.message, "error"); } // else slide-commands.js has ended it
           schedule();
         }});
       const r = await write("butter.slides.start", {index});

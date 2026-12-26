@@ -174,6 +174,38 @@ module.exports = async function slidesUI(browser) {
     await page.waitForFunction(b => WaffleNavHost.currentId() === b.doc, before);
     assert.equal(await page.locator(".appbar").isVisible(), true);
 
+    // Another project ends the presentation and its second window, and says nothing. The next one begins anew.
+    await page.evaluate(() => {
+      const G = globalThis, h = G.WaffleNavHost;
+      G.__toasts = []; G.__closed = 0; G.__was = {show:G.WaffleToast.show, toast:G.WaffleToast, folder:h.folderProject};
+      G.WaffleToast = {...G.WaffleToast, show:(text, ...o) => { G.__toasts.push(text); return G.__was.show(text, ...o); }};
+      G.WaffleProjectWindowClient = {isMirror:() => false, openAuxiliary:async () => ({windowId:"presenter", update:async () => true, close:async () => { G.__closed++; }})};
+      G.WafflePrefs.set("butter.windows", true); h.folderProject = () => ({});
+    });
+    const present = async () => {
+      await pane.getByRole("button", {name:"Present", exact:true}).click();
+      await page.waitForFunction(() => / of 3$/.test(document.querySelector(".docs-stage-bar .ui-pager-position")?.textContent) && document.querySelector(".docs-stage-bar .ui-toolbar-title").textContent !== "Opening…");
+    };
+    const session = () => page.evaluate(async () => (await WaffleButter.run("butter.slides.presenter")).result.status);
+    await present();
+    await bar.getByRole("button", {name:"Presenter window"}).click();
+    await page.waitForFunction(() => __toasts.includes("Presenter window is open."));
+    await page.evaluate(() => { WaffleNavHost.folderProject = __was.folder; WafflePrefs.set("butter.windows", false); delete globalThis.WaffleProjectWindowClient; __toasts.length = 0; });
+    assert.equal(await session(), "ready", "control");
+    await page.evaluate(async () => { const h = WaffleNavHost; globalThis.__first = h.activeProjectId(); await h.openProject(Waffle.project("Other", []), {copy:true, dirty:false, forceNewSlot:true}); });
+    await bar.waitFor({state:"detached"});
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => [__toasts, __closed]), [[], 1]);
+    await page.evaluate(() => WaffleNavHost.activateProject(__first));
+    assert.equal(await session(), "inactive");
+    const from = await page.evaluate(async before => { const h = WaffleNavHost, id = h.project().documents.find(d => d.id !== before.doc).id; await h.selectDocument(id); return id; }, before);
+    assert.equal(await page.evaluate(() => WaffleNavHost.currentId()), from);
+    await present(); await page.keyboard.press("End");
+    await page.waitForFunction(() => document.querySelector(".docs-stage-bar .ui-pager-position").textContent === "3 of 3");
+    await page.keyboard.press("Escape"); await bar.waitFor({state:"detached"});
+    await page.waitForFunction(id => WaffleNavHost.currentId() === id, from);
+    await page.evaluate(id => { WaffleNavHost.selectDocument(id); WaffleToast = __was.toast; }, before.doc);
+
     // A removed frame marks its tile and offers a new source.
     await page.evaluate(() => {
       const h = WaffleNavHost, d = h.project().documents[0], f = d.items.find(i => i.kind === "textframe" && i.role === "frame");
@@ -223,6 +255,15 @@ module.exports = async function slidesUI(browser) {
     assert.doesNotMatch(await pane.locator(".ui-empty").textContent(), /save a view|saved view/i);
     await pane.getByRole("button", {name:"Add current frame"}).click();
     await page.waitForFunction(() => WaffleNavHost.project().slides.length === 1);
+    // A project opened in place of the presented one ends it as quietly.
+    await S.slidesProject(page);
+    await page.waitForFunction(() => WaffleNavHost.project().slides.length === 3);
+    await present();
+    await page.evaluate(() => { globalThis.__toasts = []; const show = WaffleToast.show; WaffleToast = {...WaffleToast, show:(text, ...o) => { __toasts.push(text); return show(text, ...o); }}; });
+    await page.evaluate(() => WaffleNavHost.replaceProject(Waffle.project("Other", []), {force:true, copy:true}));
+    await bar.waitFor({state:"detached"}); await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => __toasts), []);
+    assert.equal(await session(), "empty");
     assert.deepEqual(page.errors, []);
     console.log("PASS slides tab: cold default, strip and inspector, reorder, presentation with notes and return, removed frame, empty deck");
   } finally { await page.close(); }

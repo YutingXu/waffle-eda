@@ -135,6 +135,10 @@ const main=()=>require("../support/standalone-chromium.cjs")(
       assert.equal(await page.evaluate(()=>WaffleNavHost.tool()),"sketch");
       await mouse.trace(line);await mouse.event("end");assert.equal((await records(page)).length,count+1,"and the next stroke draws");
     }
+    // The user was asked before (leave-project.js): the stroke does not stop a folder from opening.
+    const kept=(await records(page)).length;await mouse.trace(line);
+    assert.equal(await page.evaluate(()=>{const opened=WaffleNavHost.beginFolderAdoption({});opened?.();return typeof opened;}),"function");
+    await mouse.event("end");assert.equal((await records(page)).length,kept,"and it is dropped");
     await mouse.trace(line);await snapped(page,"Line");await mouse.event("end");
     const saved=(await records(page)).at(-1);await page.evaluate(()=>WaffleNavHost.act("undo"));
     assert.ok(!(await records(page)).some(i=>i.id===saved.id));await page.evaluate(()=>WaffleNavHost.act("redo"));

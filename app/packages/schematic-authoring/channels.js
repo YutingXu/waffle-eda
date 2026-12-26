@@ -3227,7 +3227,7 @@ globalThis.WaffleSchChannels = (() => {
         const padX = touch ? 12 : 2, padY = touch ? 13 : 2;
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
-      // The labels and Stack buttons take a press with any tool in hand (editor.js liveTools).
+      // The labels and Stack buttons take a press with any tool in hand, unless it holds something to put down (editor.js liveTools).
       host.addLiveTool?.({name: "channel label", live: () => false, get tool() { return HOST.tool(); },
         at: (p, scale, e) => e && pillAt(e) ? {grip: true} : null,
         press(p, e) {

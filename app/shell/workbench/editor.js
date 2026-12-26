@@ -555,6 +555,7 @@
   let folderAdoption=null;
   function beginFolderAdoption(leave){
     const field=document.activeElement;
+    globalThis.WaffleCanvasInput?.cancelSketch?.(canvas); // the user agreed to lose the stroke (review-notes.js)
     if(folderAdoption||folderPending||folderSaving||folder()?.pendingSync||navHost.editInProgress()||liveTool()||
        field?.waffleNumericWaiting||globalThis.WaffleNumericFields?.draft?.(field))return null;
     folderAdoption=leave;
@@ -3629,7 +3630,7 @@
     });
     c.addEventListener("dblclick",e=>{if(!mine())return;const p=view.screenToWorld(screen(e));
       const mode=pressMode();
-      if(mode?(mode.double?.(p,e),true):liveTools.some(t=>t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
+      if(mode?(mode.double?.(p,e),true):liveTools.some(t=>!t.mode&&t.double?.(p,e))){e.preventDefault();e.stopPropagation();return;}
       if(tool!=="select")return;
       // Altium: double-click a board object to edit it in Properties (Ctrl/⌘+double-click cross-probes).
       if(e.ctrlKey||e.metaKey)return;

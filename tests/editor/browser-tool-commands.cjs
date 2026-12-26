@@ -235,6 +235,8 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
         await run(tool => { WaffleNavHost.setTool(tool); }, tool); await press(places[1]); assert.equal((await state())[0], true, tool + " stacks them"); await run(() => { WaffleSchChannels.toggleGroupCollapse(WaffleNavHost.doc().channelGroups[0].id); }); await wait(700); await key("Escape"); await key("Escape");
       }
       await run(async () => { await WaffleLazy.need("WaffleLasso"); WaffleNavHost.act("lasso-select"); }); await press(places[0]); assert.deepEqual((await state()).slice(0, 2), [false, 0], "a lasso keeps the press"); assert.ok(await run(() => WaffleLasso.active())); await key("Escape"); await key("Escape");
+      const parts = () => run(() => WaffleNavHost.doc().items.length); await run(() => { const h = WaffleNavHost, i = h.doc().items.find(i => i.kind === "part"); h.setTool("select"); h.select([i.id], i.id); }); await key("ControlOrMeta+c"); await key("ControlOrMeta+v"); await wait(300);
+      const count = await parts(); await press(places[0]); assert.deepEqual([await parts(), (await state())[1]], [count + 1, 0], "what is being placed goes down on the label"); await key("Escape");
     });
     await check("the labels of channels, by a finger", async () => {
       await keys("altium"); const {label, places, state} = await channels(), cdp = await page.context().newCDPSession(page);

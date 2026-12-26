@@ -1272,8 +1272,49 @@ module.exports = async function liveTools(browser) {
     await setup(SKEWED, ["d0", "d1"]); await act("bus-tune-group", 400); assert.equal(await tuning(), 1, "control: " + await status());
     await click([30, 10], {button:"right"}); await menu(); assert.equal(await tuning(), 1); await key("Escape"); await key("Escape"); await key("Escape");
   });
-  await check("press: a double click in Annotate or Pin Swap opens nothing else", async () => {
-    for (const mode of ["comment-mode", "pin-swap"]) { await setup([...PAIR, POUR]); await act(mode, 400); await page.mouse.dblclick(...await at([5, 30])); await wait(400); assert.equal(await page.locator("dialog[open]").count(), 0, mode); await key("Escape"); await key("Escape"); }
+  const double = async p => { await page.mouse.dblclick(...await at(p)); await wait(400); return [await selected(), await status()]; };
+  await check("press: a double click in Annotate or Pin Swap opens nothing else, and after a lasso it opens Properties", async () => {
+    for (const mode of ["comment-mode", "pin-swap"]) {
+      await setup(PAIR); await act(mode, 400); const [ids, said] = await double([50, 30]); assert.equal(ids, "", mode); assert.doesNotMatch(said, /^Properties/, mode); await key("Escape"); await key("Escape");
+    }
+    for (const lasso of [false, true]) { await setup(PAIR); if (lasso) { await act("lasso-select", 150); await key("Escape"); assert.equal(await lassoOn(), false); } const [ids, said] = await double([50, 30]); assert.equal(ids, "v"); assert.match(said, /^Properties: via/); }
+  });
+  await check("press: a lasso drag selects on a locked board, and with Control it takes out of the selection", async () => {
+    const around = async () => { await move(RING[0]); await page.mouse.down(); for (const p of [...RING.slice(1), [25, 21]]) await move(p); await page.mouse.up(); await wait(120); };
+    await setup([{...VIA, x:30, y:25}, VIA]); await inPage(() => { globalThis.lockWas = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Locked."}; });
+    try { await act("lasso-select", 150); await around(); assert.equal(await selected(), "v"); assert.equal(await lassoOn(), false); } finally { await inPage(() => { globalThis.WaffleCollabLock = lockWas; }); }
+    await setup([{...VIA, x:30, y:25}, {...VIA, id:"w", x:50, y:10}], ["v", "w"]); await act("lasso-select", 150);
+    await page.keyboard.down("Control"); try { await around(); } finally { await page.keyboard.up("Control"); } assert.equal(await selected(), "w"); assert.equal(await menus(), 0);
+  });
+  const SHEET_MODES = {"the lasso":() => act("lasso-select", 200), Annotate:() => act("comment-mode", 400), "the channel picker":() => inPage(async () => { await WaffleLazy.need("WaffleSchChannels"); WaffleSchChannels.startPicker(); })};
+  const sheetWith = async (items, two = []) => { await setup([], [], "schematic"); await inPage(async ([items, two]) => {
+    await WaffleLazy.need(["WaffleSchObjects", "WaffleSheetWidgets", "WaffleConnectionPreview", "WaffleReviewAnnotate"].filter(n => WaffleLazy.modules().includes(n))); const h = WaffleNavHost, d = h.doc(), p = h.project();
+    h.edit(() => { d.items.push(...items); if (two.length) p.documents.push({...Waffle.clone(d), id:"sheet2", name:"Sheet2", items:two}); }, "x"); h.select([]); }, [items, two]); await wait(400); };
+  await check("press: a mode keeps a Ctrl+double click on a net label, a finger's tap on a problem marker and an entry of a sheet", async () => {
+    const label = {id:"n1", kind:"netlabel", text:"SIG", x:20, y:10}, card = () => page.locator(".sheet-connection-card").count(), sheet = () => inPage(() => WaffleNavHost.currentId());
+    for (const [name, begin] of Object.entries(SHEET_MODES)) {
+      await sheetWith([label], [{...label, id:"n2"}]); await begin(); const was = await sheet();
+      await page.keyboard.down("Control"); try { await page.mouse.dblclick(...await at([21, 9.5])); } finally { await page.keyboard.up("Control"); } await wait(300); assert.equal(await sheet(), was, name); assert.equal(await card(), 0, name); await key("Escape"); await key("Escape");
+    }
+    const cdp = await page.context().newCDPSession(page), shown = () => page.locator(".problem-hover").filter({visible:true}).count();
+    for (const [name, begin] of [["Select", () => act("select")], ...Object.entries(SHEET_MODES)]) {
+      await sheetWith([part("j1", "J1", 20, 15)]); await page.mouse.move(700, 890); await wait(400); await begin(); const [x, y] = await at([15.2, 15]);
+      await cdp.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:[{x, y}]}); await wait(60); await cdp.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]}); await wait(700); assert.equal(await shown(), name === "Select" ? 1 : 0, name); await key("Escape"); await key("Escape");
+    }
+    await cdp.detach();
+    const entry = (id, offset) => ({id, name:id, io:"input", side:"left", offset}), picked = () => page.locator(".sheet-connection-properties select").first().inputValue();
+    for (const [name, begin] of [...Object.entries(SHEET_MODES), ["Select", () => act("select")]]) {
+      await sheetWith([]); await inPage(entries => { const h = WaffleNavHost, i = {...WaffleSchObjects.make("sheetsymbol", [10, 5], {name:"U_X", sheet:h.currentId(), entries}), id:"sym"}; h.edit(() => h.doc().items.push(i), "x", [i]); }, [entry("a", 5.08), entry("b", 10.16)]);
+      await inPage(() => WaffleNavHost.select(["sym"], "sym")); await wait(200); assert.equal(await picked(), "a", "control"); await begin(); await inPage(() => WaffleNavHost.select(["sym"], "sym")); await click(await inPage(() => { const i = WaffleNavHost.doc().items.find(i => i.id === "sym"); return WaffleSchObjects.entryPoint(i, i.entries[1]); })); await wait(200);
+      assert.equal(await picked(), name === "Select" ? "b" : "a", name); await key("Escape"); await key("Escape");
+    }
+  });
+  await check("press: a click in a mode does not tick the to-do row under it", async () => {
+    const done = () => inPage(() => !!WaffleNavHost.doc().items.find(i => i.id === "t").widget.state.rows[0].done);
+    await sheetWith([]); await inPage(() => { const h = WaffleNavHost, i = {...WaffleSheetWidgets.make("todo", [5, 5], {argument:"Check"}), id:"t"}; h.edit(() => h.doc().items.push(i), "x", [i]); }); await wait(500);
+    let spot; for (let y = 5; y < 19 && !spot; y += 1) for (let x = 5; x < 9 && !spot; x += 1) { await click([x, y]); if (await done()) spot = [x, y]; }
+    assert.ok(spot, "control: a click ticks it"); await act("undo", 300); assert.equal(await done(), false);
+    for (const [name, begin] of Object.entries(SHEET_MODES)) { await act("select"); await inPage(() => WaffleNavHost.select([])); await begin(); await click(spot); await wait(200); assert.equal(await done(), false, name); await key("Escape"); await key("Escape"); }
   });
   // What ends with the project, and what goes on in another document of it.
   const present = () => inPage(async () => { await WaffleLazy.need("WaffleDocsFamily"); globalThis.__ended = 0; await WaffleDocsFamily.present({kind:"views", unit:"view", step() {}, end() { __ended++; }}); });
@@ -1286,6 +1327,13 @@ module.exports = async function liveTools(browser) {
   for (const [name, [begin, on]] of Object.entries(MODES)) await check("press: " + name + " ends when another project opens", async () => {
     await setup(PAIR); await begin(); await wait(200); assert.equal(await on(), true, "control");
     await inPage(() => WaffleNavHost.replaceProject(Waffle.project("Other", []), {force:true, copy:true})); await wait(250); assert.equal(await on(), false);
+  });
+  await check("press: a mode ends when Undo takes back the opening of a project", async () => {
+    for (const name of ["Annotate", "the lasso", "Pin Swap"]) {
+      await setup([VIA]); const first = await inPage(() => WaffleNavHost.project().id), [begin, on] = MODES[name];
+      await inPage(() => WaffleNavHost.replaceProject(Waffle.project("Second", []), {force:true, copy:true})); await inPage(() => { const h = WaffleNavHost; h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id); }); await wait(200);
+      await begin(); assert.equal(await on(), true, "control: " + name); await act("undo", 300); assert.equal(await inPage(() => WaffleNavHost.project().id), first, "control"); assert.equal(await on(), false, name);
+    }
   });
   await check("press: a mode ends when another open project comes to the front", async () => {
     await setup(PAIR); await inPage(async () => { const h = WaffleNavHost; globalThis.__first = h.activeProjectId(); await h.openProject(Waffle.clone(h.project()), {copy:true, dirty:false, forceNewSlot:true}); }); await wait(300);
