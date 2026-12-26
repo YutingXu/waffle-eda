@@ -615,6 +615,22 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual(decoded.sourceRules.map(line=>{const r=WaffleAltiumRuleConversion.fromAltium(line,decoded).rule;return r.layers||r.excluded;}),before.map(r=>r.layers||r.excluded));
 }
 
+// The board's layer fields hold one dielectric between two copper layers and one solder mask a side. Several
+// dielectrics become one as Altium writes them, an adhesive counted, and the notes name them. A mask stays on its side.
+{
+  const p=A.project("Stack"),board=p.documents.find(d=>d.kind==="pcb"),copper=key=>({key,type:"Signal",name:key,material:"Copper",thickness:.035});
+  const diel=(name,thickness,dk,dielectric,material="FR-4")=>({type:"Dielectric",name,material,thickness,dielectric,dk}),mask={type:"Solder Mask",name:"Mask",material:"Green",thickness:.03,dk:3.8};
+  const write=layers=>{board.stackup={version:1,drillPairs:[],layers};const out=X.exportBoard(p,board);
+    return {notes:out.diagnostics,layers:WaffleIO.read(out.name,out.bytes).documents[0].stackup.layers.filter(l=>l.type!=="Overlay").map(l=>[l.type,l.material,l.dielectric,+l.thickness.toFixed(4),l.dk&&+l.dk.toFixed(3)])};};
+  const several=write([copper("Top"),diel("P1",.1,3,"Prepreg"),diel("C1",.4,4.6,"Core"),copper("Inner 1"),diel("P2",.1,4,"Prepreg"),{type:"Adhesive",name:"Bond",material:"Acrylic",thickness:.05,dk:3},copper("Bottom"),mask]);
+  assert.deepEqual(several.layers,[["Solder Mask","Solder Resist",undefined,0,3.5],["Signal","Copper",undefined,.035,undefined],["Dielectric","FR-4","Core",.5,4.157],["Signal","Copper",undefined,.035,undefined],
+    ["Dielectric","Composite dielectric","Core",.15,3.6],["Signal","Copper",undefined,.035,undefined],["Solder Mask","Green",undefined,.03,3.8]]);
+  assert.ok(several.notes.includes("The 2 dielectrics between Top and Inner 1 are written as one of the same height and capacitance (P1 0.1 mm, Dk 3; C1 0.4 mm, Dk 4.6 as 0.5 mm, Dk 4.157)."),several.notes.join("\n"));
+  const plain=write([mask,copper("Top"),diel("P",.2,4.2,"Prepreg"),copper("Bottom"),mask]);
+  assert.deepEqual(plain.layers.map(l=>l.slice(3)),[[.03,3.8],[.035,undefined],[.2,4.2],[.035,undefined],[.03,3.8]]);
+  assert.ok(!plain.notes.some(n=>/dielectric/i.test(n)));
+}
+
 // Retained polygon, pad and layer classes are written back, so a rule scoped to one still has its class.
 {
   const p=A.project("Kept classes"),board=p.documents.find(d=>d.kind==="pcb");

@@ -785,10 +785,17 @@ globalThis.WaffleAltiumExport = (() => {
       }
       if (next) {
         const list = stack?.layers || [], a = list.indexOf(layer), b = list.findIndex(l => l.key === chain[k + 1]);
-        const diel = a >= 0 && b > a ? list.slice(a + 1, b).filter(l => l.type === "Dielectric") : [];
-        const h = diel.reduce((s, l) => s + (l.thickness || 0), 0) || (chain.length === 2 ? 1.5 : 1.5 / (chain.length - 1));
-        board.push(["LAYER" + id + "DIELTYPE", diel[0]?.dielectric === "Prepreg" ? 2 : 1], ["LAYER" + id + "DIELCONST", n4(diel[0]?.dk || 4.8)], ["LAYER" + id + "DIELHEIGHT", mil(h)],
-          ["LAYER" + id + "DIELMATERIAL", text(diel[0]?.material || "FR-4")]);
+        const diel = a >= 0 && b > a ? list.slice(a + 1, b).filter(l => /^(?:Dielectric|Adhesive|Coverlay)$/.test(l.type) && l.thickness > 0) : [];
+        const h = diel.reduce((s, l) => s + l.thickness, 0) || (chain.length === 2 ? 1.5 : 1.5 / (chain.length - 1));
+        // These fields hold one dielectric between two copper layers. For several, Altium puts the whole height here,
+        // the constant of the layers in series, and one type and material only where all agree.
+        const materials = new Set(diel.map(l => l.material || "FR-4")), dk = l => l.dk || 4.8;
+        const constant = diel.length > 1 ? h / diel.reduce((s, l) => s + l.thickness / dk(l), 0) : dk(diel[0] || {});
+        board.push(["LAYER" + id + "DIELTYPE", diel.length && diel.every(l => l.dielectric === "Prepreg") ? 2 : 1], ["LAYER" + id + "DIELCONST", n4(constant)], ["LAYER" + id + "DIELHEIGHT", mil(h)],
+          ["LAYER" + id + "DIELMATERIAL", text(materials.size > 1 ? "Composite dielectric" : [...materials][0] || "FR-4")]);
+        if (diel.length > 1) report("The " + diel.length + " dielectrics between " + (layer.name || key) + " and " + (list[b].name || chain[k + 1]) + " are written as one of the same height and capacitance (" +
+          diel.map(l => (l.name || l.type) + " " + +l.thickness.toFixed(4) + " mm, Dk " + dk(l)).join("; ") + " as " + +h.toFixed(4) + " mm, Dk " + +constant.toFixed(3) + ").");
+        else if (stack && !diel.length) report("No dielectric is set below " + (layer?.name || key) + ". The file gives it " + +h.toFixed(4) + " mm of FR-4.");
       }
     });
     // Drill pairs (real Altium LAYERPAIR<n>LOW / LAYERPAIR<n>HIGH) and backdrill pairs.
@@ -847,9 +854,12 @@ globalThis.WaffleAltiumExport = (() => {
         if (Number.isFinite(bp.diameter) && bp.diameter > 0) board.push(["BACKDRILLPAIR" + idx + "DIAMETER", mil(bp.diameter)]);
       });
     }
-    const mask = (stack?.layers || []).filter(l => l.type === "Solder Mask");
-    if (mask[0]) board.push(["TOPHEIGHT", mil(mask[0].thickness || .01016)], ["TOPMATERIAL", text(mask[0].material || "Solder Resist")], ["TOPCONST", n4(mask[0].dk || 3.5)]);
-    if (mask[1]) board.push(["BOTTOMHEIGHT", mil(mask[1].thickness || .01016)], ["BOTTOMMATERIAL", text(mask[1].material || "Solder Resist")], ["BOTTOMCONST", n4(mask[1].dk || 3.5)]);
+    // A side without a solder mask has one of no height: a reader takes missing fields for a usual mask.
+    const firstCopper = stack ? stack.layers.indexOf(copper[0]) : 0;
+    if (stack) for (const side of ["TOP", "BOTTOM"]) {
+      const mask = stack.layers.find((l, k) => l.type === "Solder Mask" && k < firstCopper === (side === "TOP"));
+      board.push([side + "HEIGHT", mil(mask ? mask.thickness ?? .01016 : 0)], [side + "MATERIAL", text(mask?.material || "Solder Resist")], [side + "CONST", n4(mask?.dk || 3.5)]);
+    }
     for (let k = 1; k <= 16; k++) { const name = doc.layerNames?.[AR.pcbLayerFromAltium(56 + k)]; if (name) board.push(["LAYER" + (56 + k) + "NAME", text(name)]); }
     push(board);
     const boardLine = lines.length - 1;
