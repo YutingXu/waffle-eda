@@ -218,7 +218,6 @@ globalThis.WaffleAutoWire = (() => {
   let host = null, runToken = 0, session = null;
   function clearSession(token = null) {
     if (token != null && session?.token !== token) return;
-    if (session?.rafId) (globalThis.cancelAnimationFrame || clearTimeout)(session.rafId);
     session = null;
   }
   const drawOverlay = (ctx, o) => {
@@ -241,13 +240,10 @@ globalThis.WaffleAutoWire = (() => {
     const a = await host.pickPoint("Auto-Wire: click the start pin or point. Escape cancels.");
     if (token !== runToken || !a || !current()) return;
     const g = Math.max(0.254, d?.grid || 1.27), obstacles = prepareObstacles(d, host.defs(), g);
-    const cur = session = {token, current, origin: a, grid: g, obstacles, lastCellKey: null, lastGridPts: null, rafId: 0};
-    const c = host.canvas?.(), raf = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
-    const move = () => { if (!cur.rafId && session === cur) cur.rafId = raf(() => { cur.rafId = 0; if (session === cur) host.redraw?.(); }); };
-    c?.addEventListener("pointermove", move);
+    const cur = session = {token, current, origin: a, grid: g, obstacles, lastCellKey: null, lastGridPts: null};
     let b;
-    try { b = await host.pickPoint("Auto-Wire: click the destination pin or point."); }
-    finally { c?.removeEventListener("pointermove", move); if (session === cur) { clearSession(token); host.redraw?.(); } }
+    try { b = await host.pickPoint("Auto-Wire: click the destination pin or point.", {moved:() => host.redraw()}); }
+    finally { if (session === cur) { clearSession(token); host.redraw?.(); } }
     if (token !== runToken || !b || !current()) return;
     const pts = route(d, host.defs(), a, b, {obstacles, grid: g});
     if (pts.length < 2) { host.info?.("Start and destination are the same point."); return; }

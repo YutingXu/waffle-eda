@@ -871,14 +871,13 @@ module.exports = async function liveTools(browser) {
   await inPage(() => WaffleLazy.need(["WaffleSyncStatus", "WafflePanel", "WafflePanelUI", "WaffleLasso", "WaffleReviewAnnotate", "WaffleDRCInspector", "WaffleDRCView", "WaffleAdaptive", "WaffleAdaptiveSensors", "WaffleUIKit", "WafflePinSwap", "WaffleBusRoute"].filter(n => WaffleLazy.modules().includes(n))));
   // Dispatched on the canvas, as a browser takes the pointer away; the mouse button is let go after it.
   const lose = type => inPage(type => { const c = WaffleNavHost.canvas(); c.dispatchEvent(new PointerEvent(type, {bubbles:true, pointerId:1, pointerType:"mouse"})); }, type);
-  const CANCELS = {Escape:() => key("Escape"), Undo:undo, "a cancelled pointer":() => lose("pointercancel"), Delete:() => key("Delete")};
+  const CANCELS = {Escape:() => key("Escape"), Undo:undo, "a cancelled pointer":() => lose("pointercancel"), "a lost pointer":() => lose("lostpointercapture"), Delete:() => key("Delete")};
   for (const [name, start] of Object.entries(DRAGS)) {
     await check("escape: a drag of a " + name + " lands when it is not cancelled", async () => {
       const [from, to] = await start(), before = await design(); await press(from, to); assert.ok(await live(), "a drag is work under way");
       await page.mouse.up(); await wait(120); assert.notEqual(await design(), before, "control: the drop changes the design");
     });
     for (const [how, cancel] of Object.entries(CANCELS)) {
-      if (how === "Delete" && (name === "room tab" || name === "part group")) continue;
       await check("escape: " + how + " cancels a drag of a " + name, async () => {
         const [from, to] = await start(), before = await design(), depth = await steps(); await press(from, to);
         await cancel(); assert.equal(await live(), false, "the drag has ended");
@@ -887,6 +886,85 @@ module.exports = async function liveTools(browser) {
       });
     }
   }
+  // Who gets the press, and what the shell does for every such drag (editor.js holdPress).
+  const tries = async ([from, to]) => { const before = await design(); await press(from, to); const begun = await live(); await page.mouse.up(); await wait(120); return [begun, await design() !== before]; };
+  for (const [name, start] of Object.entries(DRAGS)) {
+    await check("press: a slip of the hand on a " + name + " moves nothing", async () => {
+      const [from] = await start(), depth = await steps();   // (seen from so far that 2 px is more than a grid step)
+      const [x, y] = await at(from); if (!/panel|drawing/.test(name)) { await inPage(([x, y]) => { const h = WaffleNavHost, v = h.view(), b = h.canvas().getBoundingClientRect(); v.zoom(1 / 6, [x - b.left, y - b.top]); h.redraw(); }, [x, y]); await wait(120); }
+      const before = await design();
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 2, y + 2); await page.mouse.up(); await wait(120);
+      assert.equal(await live(), false); assert.equal(await design(), before); assert.equal(await steps(), depth, "no undo step");
+    });
+    await check("press: a design that takes no edit keeps its " + name + ", and says why", async () => {
+      const points = await start();
+      await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+      try { assert.deepEqual(await tries(points), [false, false]); assert.match(await status(), /Someone else edits this/); }
+      finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+    });
+    await check("press: with Pan, a drag that starts on a " + name + " moves the view", async () => {
+      const points = await start(), camera = () => inPage(() => JSON.stringify(WaffleNavHost.view().camera())), before = await design(); await act("pan");
+      const view = await camera(); await press(...points); await page.mouse.up(); await wait(120);
+      assert.equal(await design(), before); assert.notEqual(await camera(), view); await act("select");
+    });
+    await check("press: the coordinates follow a drag of a " + name, async () => {
+      const [from, to] = await start(); await press(from, to); const p = await inPage(() => WaffleNavHost.pointer()); await key("Escape"); await page.mouse.up();
+      assert.ok(Math.hypot(p[0] - to[0], p[1] - to[1]) < 1, p + " is not " + to);
+    });
+  }
+  for (const [name, start] of [["room tab", roomDrag], ["part group", groupDrag]]) for (const [what, begin] of [["Lasso", () => act("lasso-select", 200)], ["Annotate", () => act("comment-mode", 400)], ["Via", () => act("via")]])
+    await check("press: " + what + " keeps a press that lands on a " + name, async () => {
+      const points = await start(), before = await inPage(() => JSON.stringify([WaffleNavHost.doc().rooms, WaffleNavHost.doc().items.find(i => i.id === "j1")])); await begin(); await press(...points); await page.mouse.up(); await wait(120);
+      assert.equal(await inPage(() => JSON.stringify([WaffleNavHost.doc().rooms, WaffleNavHost.doc().items.find(i => i.id === "j1")])), before); await key("Escape"); await key("Escape"); await act("select");
+    });
+  await check("press: an element over a part group's label gets the press", async () => {
+    const points = await groupDrag(), [x, y] = await at(points[0]);
+    await inPage(([x, y]) => { const d = document.createElement("div"); d.id = "cover"; d.style.cssText = `position:fixed;z-index:99999;left:${x - 20}px;top:${y - 20}px;width:40px;height:40px`; document.body.append(d); }, [x, y]);
+    try { assert.deepEqual(await tries(points), [false, false]); } finally { await inPage(() => document.getElementById("cover").remove()); }
+  });
+  await check("press: a tab in the other pane only makes that pane the active one", async () => {
+    await roomDrag(); await inPage(() => WaffleNavHost.openSplit("right", WaffleNavHost.doc().id)); await wait(400); const before = await design();
+    const [x, y] = await inPage(() => { const q = WaffleNavHost.panes().find(p => !p.active), b = q.canvas.getBoundingClientRect(), s = q.view.worldToScreen([15, 10]); return [b.left + s[0] + 12, b.top + s[1] - 8]; });
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 30, y + 30, {steps:3}); await page.mouse.up(); await wait(120);
+    assert.equal(await design(), before); await act("split-close", 200);
+  });
+  for (const [name, start] of [["room tab", roomDrag], ["part group", groupDrag]]) for (const first of ["", "Escape"])
+    await check("press: History opened over a drag of a " + name + (first && " that Escape ended") + " puts it back, and the next click works", async () => {
+      const points = await start(), before = await design(), depth = await steps(); await press(...points); if (first) await key(first);
+      await key("ControlOrMeta+Alt+z", 800); assert.ok(await inPage(() => WaffleNavHost.panes()[0].covered), "control: History covers the board");
+      await page.mouse.up(); await wait(80); assert.equal(await live(), false); await inPage(() => WaffleDocViews.close("history")); await wait(400);
+      await click([40, 15]); assert.equal(await selected(), "j2"); assert.equal(await design(), before); assert.equal(await steps(), depth);
+    });
+  await check("press: the pointer is free again as soon as Escape ends a drag", async () => {
+    const [from, to] = await roomDrag(); await press(from, to); await key("Escape"); await act("via"); await move([5, 35]);
+    const p = await inPage(() => WaffleNavHost.pointer()); await page.mouse.up(); await act("select"); assert.ok(Math.hypot(p[0] - 5, p[1] - 35) < 1, p.join());
+  });
+  for (const locked of [false, true]) await check("press: in Board Planning a " + (locked ? "locked " : "") + "room's tab does not select the region under it", async () => {
+    const points = await roomDrag(); await inPage(() => WaffleLazy.need(["WaffleRigidFlex", "WaffleStackup"]));
+    await inPage(locked => { const h = WaffleNavHost, d = h.doc(); if (locked) h.edit(() => { d.rooms[0].locked = true; }, undefined, [{doc:d, items:[], fields:true}]); h.act("view-planning"); h.select(["j2"], "j2"); }, locked); await wait(200);
+    await press(...points); await page.mouse.up(); await wait(150); assert.equal(await selected(), "j2"); assert.match(await status(), locked ? /is locked/ : /Moved room/);
+    await click([8, 35]); assert.equal(await selected(), "", "control: a click in the region takes it");
+    // Cmd or Ctrl takes it out of the selection and puts it back.
+    const regions = () => inPage(() => document.querySelector("#inspector .pcbdraw-tool h3")?.textContent || ""), one = await regions(); assert.ok(one);
+    for (const want of ["", one]) { await page.keyboard.down("ControlOrMeta"); await click([8, 35]); await page.keyboard.up("ControlOrMeta"); await wait(100); assert.equal(await regions(), want); }
+    await act("view-2d");
+  });
+  await check("press: a board of a panel that takes no edit is picked, also by a hand that slips", async () => {
+    await panelDrag(); const p = await inPage(() => { const h = WaffleNavHost, c = WafflePanel.layout(h.project(), h.doc()).instances[0].box; return [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2]; });
+    await inPage(() => { globalThis.__lock = globalThis.WaffleCollabLock; globalThis.WaffleCollabLock = {guard:() => "Someone else edits this."}; });
+    try { const [x, y] = await at(p); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 6, y); await page.mouse.up(); await wait(150); assert.match(await inPage(() => document.querySelector("#inspector").textContent), /row 1, column 1/i); }
+    finally { await inPage(() => { globalThis.WaffleCollabLock = __lock; }); }
+  });
+  await check("press: Move Room carries the room with the pointer, and rings what it snaps to in the same step", async () => {
+    await roomDrag(); await act("room-move"); await click([20, 20]);
+    const seen = () => inPage(() => [...document.querySelectorAll("canvas")].reduce((n, c) => { const g = c !== WaffleNavHost.canvas() && c.width && getComputedStyle(c).pointerEvents === "none" && c.getContext("2d"); return n + (g ? g.getImageData(0, 0, c.width, c.height).data.reduce((k, v, i) => k + (i % 4 === 3 && v > 0), 0) : 0); }, 0));
+    const lit = []; for (const p of [[33, 33], [49.8, 30.2], [35, 34]]) { await page.mouse.move(...await at(p)); await wait(120); lit.push(await seen() > 0); }
+    await key("Escape"); assert.deepEqual(lit, [false, true, false]);
+  });
+  await check("press: a locked room takes the press and stays", async () => {
+    const points = await roomDrag(); await inPage(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.rooms[0].locked = true; }, undefined, [{doc:d, items:[], fields:true}]); h.select(["j2"], "j2"); });
+    assert.deepEqual(await tries(points), [false, false]); assert.match(await status(), /is locked/); assert.equal(await selected(), "j2", "no selection box started");
+  });
   await check("a part group's drop moves a part that is off the grid by the same step", async () => {
     const [from, to] = await groupDrag(), x = 10.00004;
     await inPage(x => { const h = WaffleNavHost, d = h.doc(), i = d.items.find(i => i.id === "j1"); h.edit(() => { i.x = x; }, undefined, [{doc:d, items:[i]}]); }, x);
