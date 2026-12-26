@@ -223,10 +223,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
-  // The library's list holds a pattern name in Windows-1252 only, and a reader finds the footprint by that
-  // name: every other place writes the same one, with any other character as its code point.
-  const patternName = name => Array.from(clean(name), ch => AR.isCp1252Char(ch.codePointAt(0)) ? ch :
-    "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")).join("").trim();
+  // The full name of a footprint written as `pattern` (AR.plainName), with the number that keeps two apart.
+  const fullPattern = (name, pattern) => clean(name).trim() + pattern.slice(AR.plainName(name).length);
   function deduplicateFootprints(defs, project, report) {
     const boardExtras = collectBoardFootprintExtras(project);
     const byBase = new Map(); // baseLower -> [{pattern, sig}]
@@ -257,7 +255,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const m3 = (primary ? def.model3d : null) || fp.model3d || useExtra?.model3d || null;
         const height = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(useExtra?.height) || 0;
         const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
-        const base = patternName(name) || "Footprint_" + (idx + 1);
+        const base = AR.plainName(name) || "Footprint_" + (idx + 1);
         const baseKey = base.toLowerCase();
         const m3Digest = m3 ? (
           m3.sha256 || m3.model?.sha256 ||
@@ -284,9 +282,9 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         let pattern = base, n = 1;
         while (usedPatterns.has(pattern.toLowerCase())) pattern = base + "_" + (++n);
         if (pattern !== base) report?.("Distinct footprint sharing name \"" + base + "\" exported as \"" + pattern + "\".");
-        if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\". The library stores names in Windows-1252 characters.");
+        if (base !== name) report?.("Footprint \"" + name + "\" is named \"" + pattern + "\", because an Altium library names footprints in Windows-1252 characters. Its description starts with its own name.");
         usedPatterns.add(pattern.toLowerCase());
-        const rec = {def, fp, pattern, sig, extra: useExtra, primary};
+        const rec = {def, fp, pattern, fullName: base === AR.plainName(name) ? fullPattern(name, pattern) : pattern, sig, extra: useExtra, primary};
         entries.push(rec);
         if (primary) defToPattern.set(mapKey, pattern);
         defToPattern.set(fp, pattern);
@@ -522,11 +520,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       const mappedFp = patternMap?.has(def.id || def) ? patternMap.get(def.id || def) : null;
       const origFpBase = String(def.footprint?.name || def.name || "").trim();
       const renamedFootprintName = mappedFp && String(def.footprintName || "").trim().toLowerCase() === origFpBase.toLowerCase();
+      const link = (name, pinMap, pattern = null) => name && (pattern || (pattern = AR.plainName(name))) ? {name: pattern, fullName: fullPattern(name, pattern), pinMap} : null;
       AR.modelRecords((owner, fields) => pushText([fields[0], ["OWNERINDEX", owner], ["OWNERPARTID", -1], ...fields.slice(1)]), 0, def, [
-        {name: mappedFp || def.footprint?.name, pinMap: def.footprint?.pinMap || def.pinMap},
-        ...(renamedFootprintName ? [] : [{name: def.footprintName, pinMap: def.pinMap}]),
-        ...(def.footprints || []).map(alt => alt?.name ? {name: patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + String(alt.name).trim().toLowerCase()) : null) || alt.name, pinMap: alt.pinMap} : null),
-        ...(def.footprintModels || [])]);
+        mappedFp || def.footprint?.name ? link(def.footprint?.name || def.name, def.footprint?.pinMap || def.pinMap, mappedFp) : null,
+        ...(renamedFootprintName ? [] : [link(def.footprintName, def.pinMap)]),
+        ...(def.footprints || []).map(alt => alt?.name ? link(alt.name, alt.pinMap, patternMap?.get(alt) || (typeof def.id === "string" ? patternMap?.get(def.id + "\u0000" + AR.plainName(alt.name).toLowerCase()) : null)) : null),
+        ...(def.footprintModels || []).map(m => m?.name ? {...m, ...link(m.name, m.pinMap)} : m)]);
 
       totalWeight += frames.length;
       streams.push([key + "/Data", concatBytes(frames)]);
@@ -648,7 +647,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const mids = Math.min(30, Math.max(0, ...boards.map(d => S.copperOf(S.get(d, library)).filter(l => l.type === "Signal" && /^Inner /.test(l.key)).length)));
     const drilledLayers = ["Top", ...Array.from({length: mids}, (_, k) => "Inner " + (k + 1)), "Bottom"];
     const fpStreams = [], tocLines = [];
-    entries.forEach(({def, fp, pattern, extra, primary}, idx) => {
+    entries.forEach(({def, fp, pattern, fullName, extra, primary}, idx) => {
       const key = keys[idx], primitives = [], wideStrings = [];
       const addWide = s => {
         const wIdx = wideStrings.length;
@@ -911,16 +910,20 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       }
 
       const heightVal = Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 0;
+      const said = clean(fp.description || def.description || ""), description = fullName === pattern ? said : AR.nameFirst(fullName, said);
+      // Text outside Windows-1252 stands in Altium's binary PCB records as the character codes of the whole text, and UNICODE marks the record.
+      const wide = Array.from(description).some(ch => !AR.isCp1252Char(ch.codePointAt(0)));
       const paramStr = record([
         ["PATTERN", pattern],
         ...(heightVal > 0 ? [["HEIGHT", mil(heightVal)]] : []),
-        ["DESCRIPTION", clean(fp.description || def.description || "")]
+        ["DESCRIPTION", description],
+        ...(wide ? [["UNICODE__DESCRIPTION", AR.encodeWideText(description)], ["UNICODE", "EXISTS"]] : [])
       ], report);
       fpStreams.push([key + "/Header", u32Bytes(primitives.length)]);
       fpStreams.push([key + "/Parameters", textBlock(paramStr)]);
       fpStreams.push([key + "/WideStrings", wideStrings.length ? textBlock(record(wideStrings, report)) : textBlock("|")]);
       fpStreams.push([key + "/Data", concatBytes([shortStringBlock(pattern), ...primitives])]);
-      tocLines.push("Name=" + clean(pattern) + "|Pad Count=" + fpEmittedPads + "|Height=" + n4(heightVal / MIL) + "|Description=" + clean(fp.description || def.description || ""));
+      tocLines.push("Name=" + clean(pattern) + "|Pad Count=" + fpEmittedPads + "|Height=" + n4(heightVal / MIL) + "|Description=" + description);
       counts.footprints++;
     });
 
