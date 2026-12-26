@@ -365,7 +365,6 @@ globalThis.WaffleXSignals = (() => {
           detail: m.note + (ps ? " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : " (target " + ev.target.toFixed(3) + " mm ±" + g.tolerance + " mm)")};
         if (ps) { v.unit = "ps"; v.delay = {actual: m.status === "skew" ? Math.abs(m.skewDelay || 0) : m.delay, required: m.status === "skew" ? g.pairDelayTolerance : ev.targetDelay, limit: m.status === "long" || m.status === "skew" ? "max" : "min"}; }
         else { v.actual = m.status === "skew" ? Math.abs(m.skew || 0) : m.length; v.required = m.status === "skew" ? g.pairTolerance : m.status === "long" ? ev.target + g.tolerance : ev.target - g.tolerance; v.target = ev.target; v.limit = m.status === "long" || m.status === "skew" ? "max" : "min"; }
-        if (!ps && (v.limit === "max" ? v.actual <= R.most(v.required, 0) : v.actual >= R.least(v.required, 0))) continue;
         flag(r, v);
       }
       const unrouted = ev.members.filter(m => m.status === "unrouted").length;

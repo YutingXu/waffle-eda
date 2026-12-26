@@ -1542,7 +1542,7 @@ globalThis.WaffleSI = (() => {
         } else cur = null;
       }
     }
-    if (o.lite) return pairFigures(p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
+    if (o.lite) return pairFigures(ctx, p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
     // Phase: running length of P minus N's at its nearest point.
     const wp = walk(P), wn = N.length ? [1] : [], phase = [];
     if (wp.length && wn.length) {
@@ -1566,15 +1566,16 @@ globalThis.WaffleSI = (() => {
       }
     }
     const dp = delayOf(P), dn = delayOf(N), worstPhase = phase.reduce((m, x) => Math.max(m, Math.abs(x.mismatch)), 0);
-    const f = pairFigures(p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
+    const f = pairFigures(ctx, p, len(P), len(N), uncP, uncN, T.maxUncoupled, runs);
     return {name, positive: p.positive, negative: p.negative, lengthP: f.lengthP, lengthN: f.lengthN, skew: f.skew, delaySkew: r2(Math.abs(dp - dn)),
       uncoupledP: f.uncoupledP, uncoupledN: f.uncoupledN, uncoupled: f.uncoupled, maxUncoupled: f.maxUncoupled, runs, phase, worstPhase: r4(worstPhase), status: f.status};
   }
   // A pair's figures from its lengths and uncoupled lengths in pm (lp, ln, uncP, uncN; mm shown).
-  function pairFigures(p, lp, ln, uncP, uncN, maxUnc, runs) {
+  function pairFigures(ctx, p, lp, ln, uncP, uncN, maxUnc, runs) {
+    const most = globalThis.WaffleRules?.kit?.judgement(ctx.doc).most ?? (v => v);
     return {name: p.name, positive: p.positive, negative: p.negative, lengthP: r4(lp / PM), lengthN: r4(ln / PM), skew: r4(Math.abs(lp - ln) / PM),
       uncoupledP: r4(uncP / PM), uncoupledN: r4(uncN / PM), uncoupled: r4(Math.max(uncP, uncN) / PM), maxUncoupled: maxUnc, runs,
-      status: maxUnc != null && Math.max(uncP, uncN) > (maxUnc + 1e-6) * PM ? "fail" : "ok"};
+      status: maxUnc != null && Math.max(uncP, uncN) > (most(maxUnc, 1e-6) + 1e-6) * PM ? "fail" : "ok"};
   }
 
   // ------------------------------------------------------------------ net and board
@@ -2757,7 +2758,7 @@ globalThis.WaffleSI = (() => {
       if (D && D.M === M && D.max === maxUnc && P.uc !== ALL && M.uc !== ALL && sameOrder(D.wp, wp) && sameOrder(D.wn, wn)) { pairs.again++; R = [runsAgain(P, wp, "P", D.R[0], P.uc), runsAgain(M, wn, "N", D.R[1], M.uc)]; }
       else { pairs.whole++; R = [runsFrom(P, wp, "P", 0, Infinity), runsFrom(M, wn, "N", 0, Infinity)]; }
       P.uc = M.uc = null;
-      const diff = pairFigures(p, wp.len, wn.len, R[0].u, R[1].u, maxUnc, R[0].runs.concat(R[1].runs));
+      const diff = pairFigures(c, p, wp.len, wn.len, R[0].u, R[1].u, maxUnc, R[0].runs.concat(R[1].runs));
       P.diff = {M, wp, wn, pu: P.uv, nu: M.uv, max: maxUnc, diff, R};
       return diff;
     }

@@ -3,7 +3,7 @@
 // matrix in the rule model, DRC and Altium import; the added query functions; the built-in
 // "All Nets" / "All Components" classes; and the warning for scopes that match nothing.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "more-rules", "length-tuning", "altium-rule-conversion", "uuid-v7", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "connectivity", "stackup", "altium-rules", "rooms", "component-classes", "query", "net-intent", "signals", "rules", "more-rules", "viastack", "pcb-edit", "length-tuning", "timing-vision", "altium-rule-conversion", "uuid-v7", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleQuery, defs = new Map();
 const track = (id, net, points, width = .2, layer = "Top") => ({kind:"track", id, net, points, width, layer});
 const via = (id, net, x, y, diameter = .6, drill = .3) => ({kind:"via", id, net, x, y, diameter, drill, layer:"Multi"});
@@ -248,6 +248,31 @@ assert.deepEqual(R.scopeCoverage(board(mixed), defs, {rules:scopedBy(filterScope
     assert.deepEqual([plain, withRules(set("clearance", {gap:.2 + 47 * nm}))].map(check), [0, 1], "13 nm, and 60");
     assert.equal(R.query(doc, "clearance", {net:"A", net2:"B"}, {rules:plain}).routeGap, .2, "the router keeps the rule");
   }
+  // What else tells the user that a limit is missed says so where the check does: the via's section and the stub report,
+  // the question before several objects change, and the length and timing tables.
+  const judged = (what, change, items, tell) => {
+    for (const [name, source] of Object.entries(sources)) for (const [miss, tolerated] of [[13, true], [60, false]]) {
+      const own = A.project("Told"), doc = {...A.sheet("pcb", "Board"), items:items(miss * nm), ...source};
+      own.documents = [doc]; R.store(doc, own, withRules(change));
+      assert.equal(tell(doc, own, miss * nm), !(name.startsWith("altium") && tolerated), [what, name, miss + " nm"].join(", "));
+    }
+  };
+  const long = (l, net = "A", y = 0) => [track(net + "t", net, [[0, y], [l, y]]), pad(net + "1", net, 0, y, .4, .4), pad(net + "2", net, l, y, .4, .4)];
+  judged("via section", set("annularRing", {min:.15}), short => [via("v", "A", 0, 0, .7 - 2 * short, .4)],
+    (doc, project) => WaffleViaStack.validate(doc.items[0], doc, {defs, project}).messages.some(m => m.code === "ring"));
+  for (const [key, value, rule, values] of [["width", .2, "width", {min:.2}], ["diameter", .6, "viaStyle", {holeMin:.1, diameterMin:.6}], ["drill", .3, "viaStyle", {holeMin:.3, diameterMin:.1}]])
+    judged("a change of " + key, set(rule, values), () => [key === "width" ? long(5)[0] : via("v", "A", 0, 0, 1, .4)], (doc, project, short) => {
+      const said = WafflePCBEdit.ruleCheck(doc, project, [doc.items[0].id], key, value - short);
+      if (said.issues.length) assert.equal(said.values.get(doc.items[0].id), value, "the value offered is the rule's");
+      return said.issues.length > 0;
+    });
+  judged("length table", set("length", {min:1, max:7}), over => long(7 + over), (doc, project) => WaffleTiming.targets(doc, defs, {project}).get("A").state !== "ok");
+  judged("matched lengths", () => {}, short => [...long(10), ...long(9.5 - short, "B", 5)], (doc, project) => {
+    doc.lengthTuning = {version:1, groups:[{name:"Bus", members:["A", "B"], tolerance:.5}], targets:{}};
+    const [a, b] = WaffleLength.evaluate(doc, defs, {project}).find(g => g.name === "Bus").members, state = WaffleTiming.targets(doc, defs, {project}).get("B").state;
+    assert.equal(a.status, "pass"); assert.equal(state === "short", b.status === "short", "the timing table and the length table agree");
+    return b.status === "short";
+  });
 }
 
 console.log("PASS Altium parity: clearance object-kind matrix (model, DRC, holes, routing gap, import), query functions, built-in classes, empty-scope warnings");

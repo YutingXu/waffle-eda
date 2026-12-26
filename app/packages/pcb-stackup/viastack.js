@@ -326,14 +326,14 @@ globalThis.WaffleViaStack = (() => {
     let ringMin = finite(opt.annularRing) ? opt.annularRing : null;
     if (ringMin == null) ringMin = ringRule(via, source, opt);
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
-    const rings = [];
+    const rings = [], least = globalThis.WaffleRules?.kit?.judgement(board).least ?? (v => v);
     for (const k of span) {
       const d = diameterOn(via, k);
       if (!d) {if (backdrilled(via, k)) rings.push({layer:k, ring:null, removed:true}); continue;}
       const ring = round((d - drill) / 2);
       rings.push({layer:k, ring, diameter:d});
       if (d <= drill + EPS) say("error", "land", "The land on " + k + " (" + mm(d) + ") is not larger than the drill (" + mm(drill) + ").", k);
-      else if (ringMin != null && ring + EPS < ringMin) say("error", "ring", "Annular ring on " + k + " is " + mm(ring) + ", below the " + mm(ringMin) + " minimum.", k);
+      else if (ringMin != null && ring + EPS < least(ringMin, EPS)) say("error", "ring", "Annular ring on " + k + " is " + mm(ring) + ", below the " + mm(ringMin) + " minimum.", k);
     }
     const micro = isMicrovia(via, keys), kind = spanKind(a, b, keys);
     const maxAspect = micro ? (finite(opt.microviaAspect) ? opt.microviaAspect : finite(profile?.microviaAspect) ? profile.microviaAspect : 1)

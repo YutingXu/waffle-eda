@@ -1960,6 +1960,9 @@ globalThis.WafflePCB = (() => {
       return g?ids.durable("primitive",g):section==="pads"&&padIds.has(+index)?ids.durable("pad",padIds.get(+index)):uid?ids.durable(obj.kind,uid):ids.content(obj.kind,obj);
     };
     doc.sourceName=name;
+    // Every board, binary or ASCII, with arcs or without: the stamp also tells the rule checks that it came from an
+    // Altium file (rules.js judgement).
+    if(!isLib&&!legacyArcPaths)doc.sourceArcVersion=1;
     const preserveText=appearance && nativeText && textPlacement===2;
     const drawing=appearance && !isLib && streams ? {annotations:{}} : null;
     if(drawing){if(textPlacement)drawing.textPlacement=textPlacement;if(preserveText)drawing.nativeText=true;doc.pcbDrawing=drawing;}
@@ -2355,7 +2358,6 @@ globalThis.WafflePCB = (() => {
       const get=(dir,leaf="data")=>streams.get(dir+"6/"+leaf)||streams.get(dir+"/"+leaf);
       if(!get("board")?.length)throw Error("The Board6 geometry stream is missing from "+name);
       const board=records(get("board"))[0];setBoardGeometry(doc,board,legacyArcPaths);
-      if(doc.boardShape&&!legacyArcPaths)doc.sourceArcVersion=1;
       readStack(board);mechNames=mechanicalNames(board);
       const regionStream=get("boardregions"),regionPath=streams.has("boardregions6/data")?"boardregions6/data":"boardregions/data";
       const tornRegions=[],regionRows=regionRecords(regionStream,false,()=>{},(i,why)=>tornRegions.push(flexRow({},regionPath+"#"+i,()=>{throw Error(why);}))).rows;
@@ -2442,7 +2444,6 @@ globalThis.WafflePCB = (() => {
         const bytes=key==="texts"?streams.get("texts6/data"):get(key);
         if(!bytes?.length)continue;
         const keepoutExtension=streams.has(key+"6/data");
-        if(type===1&&!legacyArcPaths)doc.sourceArcVersion=1;
         let index=0;
         const c={i:0};while(c.i<bytes.length){
           if(bytes[c.i]!==type)throw Error("Unexpected record in "+key+" at byte "+c.i);
