@@ -834,6 +834,10 @@ require("../support/async-suite.cjs")(async () => {
     const baseFab = await generate(p,onlyGerber,{date,variant:null}), liteFab = await generate(p,onlyGerber,{date,variant:lite.id});
     const fingerprints = run => run.files.map(f => [f.name,J.sha256(f.data)]);
     assert.deepEqual(fingerprints(baseFab),fingerprints(liteFab),"fit-only variants do not alter even uncached fabrication notes");
+    const other = Waffle.clone(p);
+    Object.values(other.variants.find(v => v.id === lite.id).parts)[0].params = {Tolerance:"1%"};
+    assert.deepEqual([null, lite.id].map(id => R.fabricationVariant(p, id)), [null, null]);
+    assert.equal(R.fabricationVariant(other, lite.id), lite.id, "a changed part may change the board");
     assert.ok(!text(pick(l, /Pick Place/).data).includes('"' + r1.ref + '"'), "the not-fitted part leaves the Lite pick and place");
     assert.ok(text(pick(b, /Pick Place/).data).includes('"' + r1.ref + '"'));
     assert.equal(JSON.parse(text(pick(l, /release\.json$/).data)).variant.name, "Lite");

@@ -92,22 +92,19 @@ globalThis.WaffleRelease = (() => {
     return {packages, checked: [...checked.values()]};
   }
   const targets = (project, set, choice) => variantSelection(project, set, choice).packages;
+  // The variant that decides how the bare board of an assembly variant is made: null, the base design,
+  // for one that changes only what is fitted.
+  function fabricationVariant(project, ref) {
+    const record = findVariant(project, ref);
+    return record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params) ? null : ref;
+  }
   function outputsFor(project, outputs, target) {
-    const fabrication = new Map();
     return outputs.map(out => {
       const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
-      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
-        if (!fabrication.has(variant)) {
-          const record = findVariant(project, variant);
-          const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);
-          fabrication.set(variant, assemblyOnly ? null : variant);
-        }
-        // A fit-only assembly variant has no manufacturing changes. Render Gerbers
-        // and bare-board test netlists from the base explicitly so the fabrication
-        // README and warnings agree too.
-        variant = fabrication.get(variant);
-      }
+      // Gerbers and bare-board test netlists are rendered from the base explicitly, so the fabrication
+      // README and warnings agree too.
+      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) variant = fabricationVariant(project, variant);
       return variant === original ? out : {...out, options:{...out.options, variant}};
     });
   }
@@ -817,6 +814,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, revisionOf, packageName, packagesOf,
+  return Object.freeze({VERSION, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, fabricationVariant, revisionOf, packageName, packagesOf,
     preflight, preflightAsync, examine, blocking, blockingMessage, releaseAsync, previewAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();
