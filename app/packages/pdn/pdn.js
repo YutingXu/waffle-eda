@@ -450,8 +450,7 @@ function WafflePDNCore(cu) {
     const ac = new Int32Array(deg[N]), av = new Float64Array(deg[N]), fillp = deg.slice(0, N);
     (() => { for (let i = 0; i < ne; i++) { const a = ea[i], b = eb[i]; if (a === b) continue; ac[fillp[a]] = b; av[fillp[a]++] = eg[i]; ac[fillp[b]] = a; av[fillp[b]++] = eg[i]; } })();
     // ---- 7. terminals, reachability
-    return (job, progress, start) => {
-      const T = {start}, notes = [];
+    const reach = job => {
       const fixed = new Uint8Array(N), sink = new Float64Array(N), termNode = new Int32Array(job.terms.length).fill(-1);
       for (let k = 0; k < job.pads.length; k++) {
         const p = job.pads[k];
@@ -471,6 +470,10 @@ function WafflePDNCore(cu) {
       job.terms.forEach((t, k) => { if (t.kind !== "source" && (termNode[k] < 0 || !seen[termNode[k]])) unreached.push(k); });
       let floating = 0;
       for (let i = 0; i < N; i++) if (!seen[i]) floating++;
+      return {fixed, sink, termNode, seen, unreached, floating};
+    };
+    return (job, progress, start) => {
+      const T = {start}, notes = [], {fixed, sink, termNode, seen, unreached, floating} = reach(job);
       // Unknowns: reachable and not fixed.
       const uid = new Int32Array(N).fill(-1);
       let n = 0;
