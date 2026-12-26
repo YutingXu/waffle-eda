@@ -65,18 +65,24 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 ## Enclosures and STEP
 
 - **File › Import › Enclosure (STEP)…** shows the enclosure in the 3D view as a translucent reference body.
-  - The MCAD panel places it: an X, Y, Z offset and a turn about Z, in the STEP export's frame (Y up, board bottom at z = 0).
-  - Enclosures up to 2 MB are stored in the project; larger ones must be imported again after reopening.
+  - The MCAD panel places it: an X, Y, Z offset and a turn about Z, in the STEP export's frame (Y up, the bottom of the bare board at z = 0).
+  - An enclosure drawn round a board STEP that counts from the board's origin, as Altium writes it, is placed at that origin.
+  - The STEP file is stored with the project's imports. After the project is opened again, the MCAD panel, a full design rule check and a release read it from there. A project folder whose `.waffle/imports` was left out needs the file to be imported again.
 - **Clearance.** Every component body (generated, or the model's box, as Component Clearance uses) is checked against the enclosure's triangles with a GJK distance:
   - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas.
   - A component wholly inside a wall is caught by an inside test.
 - **Derive** proposes board geometry from the enclosure:
-  - **Section** cuts the enclosure at a height (default 0.5 mm above the board). The wall round the board, pulled in by the inset, becomes the outline, and islands inside it become keep-outs.
-  - **Face** picks a horizontal face (a boss or rib underside). Its loops become component keep-outs whose height is the face's distance above the board.
+  - **Section** cuts the enclosure just above a height (default 0.5 mm above the surface that components stand on). The wall round the board, pulled in by the inset, becomes the outline, and what stands inside it becomes keep-outs. Parts that touch count as one, so a wall of several parts is a wall. With no closed wall, a note says so.
+  - **Face** picks a horizontal face over the board. A downward one, such as a lid or the underside of a boss, limits the parts under it to its height above the surface they stand on: one over the whole board becomes a keep-in, any other a component keep-out for taller parts. An opening in the face is left free, and a note names the parts of the enclosure that reach lower than the face.
+  - Limits are derived for the top of the board only.
 - **File › Import › Board outline (STEP)…** reads a board that MCAD edited and saved as STEP:
-  - The board top is the largest upward face. A section half way through the board gives the outline and its inner loops.
-  - Round loops up to 6.5 mm become holes; other loops become cutouts.
+  - The board is a flat slab: an upward face over a downward one of about the same size. Of the three largest, the one with the most holes and cutouts is taken. A note names other flat bodies that can be boards or parts of one, such as the second board of an assembly or the other rigid part of a rigid-flex board.
+  - The board must lie flat, with Z up. One that stands on edge is refused.
+  - A section half way through the board gives the outline and its inner loops. Round loops up to 6.5 mm become holes; other loops become cutouts.
+  - Most exports leave out the vias, or drills below a size. When the file lacks most vias of a size and above, or has no holes at all, those holes are kept and named in a note, not proposed for removal.
+  - A file that counts from another origin, such as the board's own (Altium) or the drill origin (KiCad, on request), is moved to the board when its outline or its holes only fit there. A note gives the distance.
   - The changes come in as proposals. Plating is not in a STEP file, so new holes are proposed as non-plated.
+- **What is read from STEP.** B-rep solids and shells on planes, cylinders, cones, spheres, tori, B-spline surfaces and surfaces of revolution and linear extrusion. Faces on other surfaces are drawn flat or left out, tessellated solids are left out, and a scaled or mirrored placement is drawn without its scale; the import report counts them. Compressed files (`.stpz`) are not opened.
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
   - Each component's product and placement are named by designator, and the placement's description carries `atrium:<id>`.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
@@ -93,17 +99,17 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
 
 Imported files are untrusted:
 
-- **XML** is read by Waffle's own reader (`app/mcad-xml.js`):
+- **XML** is read by Waffle's own reader (`app/shared/parsers/mcad-xml.js`):
   - A DOCTYPE or any entity declaration is refused.
   - Only the five predefined entities and character references are decoded.
   - Size, element, depth, attribute and text caps apply.
-- **STEP** is read by the bounded reader in `app/step-import.js`.
+- **STEP** is read by the bounded reader in `app/packages/mcad-dxf/step-import.js`.
 - **No fetches.** Nothing a file references (3D models, schema locations) is ever fetched.
 - **MCP** reads input files only from inside the project folder, and writes only into `<project>-outputs/`.
 
 ## Format notes and uncertainty
 
-IDX support was written from public knowledge of the EDMD 3.0 schemas (PSI 5, IDX 3.0/4.0 "simplified" representation), not from the XSDs. Files are checked against a structural schema in `app/mcad-idx.js`: elements, children, required fields, enumerations, unique ids and resolved references. The structure has not yet been verified in a commercial MCAD tool. The details least certain are:
+IDX support was written from public knowledge of the EDMD 3.0 schemas (PSI 5, IDX 3.0/4.0 "simplified" representation), not from the XSDs. Files are checked against a structural schema in `app/packages/mcad-dxf/mcad-idx.js`: elements, children, required fields, enumerations, unique ids and resolved references. The structure has not yet been verified in a commercial MCAD tool. The details least certain are:
 
 - **Change entries.** Each change is written as one `computational:Changes` element (`NewItem`, `PredecessorItem`, `IsAttributeChanged`, `Comment`). Responses add `Accepted`. The reader also accepts nested `Change` elements.
 - **Arcs** are written as `d2:EDMDArc` with start, mid and end points. `Circle3Point` and `Line` are read.
