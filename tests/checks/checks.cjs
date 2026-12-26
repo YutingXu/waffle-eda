@@ -17,7 +17,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.WafflePref = {get: (k, d) => d};
 for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
-  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "checks", "erc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "erc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
 let passed = 0;
@@ -80,10 +80,10 @@ test("adapters keep every finding of every engine on the corpus, with stable pos
       if (vs[0]) assert.equal(moved.key, vs[0].key);
       total += vs.length;
       const dfm = WaffleDFM.run(d, defs, WaffleFabPresets.limits("jlcpcb-2l"), {project: p});
-      const fv = dfm.issues.map(i => K.fromDFM(i, d, "jlcpcb-2l"));
+      const fv = dfm.issues.map(i => WaffleDFMFindings.fromDFM(i, d, "jlcpcb-2l"));
       assert.equal(fv.filter(Boolean).length, dfm.issues.length, label + ": every DFM issue converts");
       for (const v of fv) { assert.ok(v.check.startsWith("layout.fab.")); assert.equal(v.origin.kind, "fab"); assert.ok(WaffleFindings.check(v.check), v.check); }
-      const ins = WaffleInsights.analyze(p, d, defs).insights.map(K.fromInsight);
+      const ins = WaffleInsights.analyze(p, d, defs).insights.map(WaffleInsightsFindings.fromInsight);
       for (const v of ins) { assert.equal(v.severity, "hint"); assert.ok(WaffleFindings.check(v.check), v.check); }
     }
     const e = E.run(p), problems = e.messages.filter(m => ["Fatal", "Error", "Warning"].includes(m.class) && m.check);
@@ -120,9 +120,9 @@ test("duplicate checks merge: one finding per object, the stricter limit, old id
     {type: "holeToHole", ruleId: "h", ruleName: "HoleToHole", id: "v3", otherId: "v4", at: [5, 5], actual: .2, required: .3, limit: "min", title: "Via ↔ Via"}];
   K.publish("b", "drc", drc, v => WaffleDRCFindings.fromDRC(v, "b"));
   K.publish("b", "dfm", [{check: "ring", level: "error", title: "Annular ring", text: "Via: annular ring 0.05 mm is below the 0.13 mm via minimum.", id: "v1", at: [0, 0], actual: .05, required: .13},
-    {check: "holeToHole", level: "error", title: "Pad hole to hole", text: "holes 0.2 mm apart (minimum 0.25 mm).", id: "v3", otherId: "v4", at: [5, 5], actual: .2, required: .25}], i => K.fromDFM(i, "b", "jlcpcb-2l"));
+    {check: "holeToHole", level: "error", title: "Pad hole to hole", text: "holes 0.2 mm apart (minimum 0.25 mm).", id: "v3", otherId: "v4", at: [5, 5], actual: .2, required: .25}], i => WaffleDFMFindings.fromDFM(i, "b", "jlcpcb-2l"));
   K.publish("b", "insights", [{check: "ringMin", kind: "pcb", severity: "tip", message: "Ring at the minimum", objects: ["v1"], at: [0, 0], doc: "b", key: "ringMin:aa"},
-    {check: "ringMin", kind: "pcb", severity: "tip", message: "Ring at the minimum", objects: ["v2"], at: [3, 0], doc: "b", key: "ringMin:bb"}], K.fromInsight);
+    {check: "ringMin", kind: "pcb", severity: "tip", message: "Ring at the minimum", objects: ["v2"], at: [3, 0], doc: "b", key: "ringMin:bb"}], WaffleInsightsFindings.fromInsight);
   const merged = K.violations({doc: "b", merge: true});
   const ring = merged.filter(v => v.check === "layout.annularRing");
   assert.equal(ring.length, 2, "v1 once (DRC, DFM and the hint together) and v2's hint");
@@ -139,8 +139,8 @@ test("duplicate checks merge: one finding per object, the stricter limit, old id
   const again = K.violations({doc: "b", merge: true});
   assert.equal(again.find(v => v.check === "layout.annularRing" && v.objects[0].id === "v1"), v1, "the merged finding is kept");
   assert.equal(again.find(v => v.check === "layout.annularRing" && v.objects[0].id === "v2"), v2, "a hint under the merged id is kept");
-  assert.ok(K.shadowed(K.fromInsight({check: "ringMin", kind: "pcb", objects: ["v1"], at: [0, 0], doc: "b", key: "ringMin:aa"})), "the v1 hint's marker is left out");
-  assert.ok(!K.shadowed(K.fromInsight({check: "ringMin", kind: "pcb", objects: ["v2"], at: [3, 0], doc: "b", key: "ringMin:bb"})));
+  assert.ok(K.shadowed(WaffleInsightsFindings.fromInsight({check: "ringMin", kind: "pcb", objects: ["v1"], at: [0, 0], doc: "b", key: "ringMin:aa"})), "the v1 hint's marker is left out");
+  assert.ok(!K.shadowed(WaffleInsightsFindings.fromInsight({check: "ringMin", kind: "pcb", objects: ["v2"], at: [3, 0], doc: "b", key: "ringMin:bb"})));
   K.clear();
 });
 
@@ -151,9 +151,9 @@ test("merge groups pair checks by both objects and never merges two findings of 
     {type: "silkToMask", ruleName: "SilkToMask", id: "S1", otherId: "P2", actual: .05, required: .1, limit: "min", at: [1, 0], title: "S1 ↔ P2"},
     {type: "holeToHole", ruleName: "H2H", id: "V9", otherId: "V1", actual: .2, required: .25, limit: "min", at: [5, 5], title: "V9 ↔ V1"},
     {type: "holeToHole", ruleName: "H2H", id: "V9", otherId: "V2", actual: .2, required: .25, limit: "min", at: [6, 5], title: "V9 ↔ V2"}].map(x => WaffleDRCFindings.fromDRC(x, "B"));
-  const dfm = [K.fromDFM({check: "holeToHole", level: "error", title: "Hole to hole", text: "x", id: "V1", otherId: "V9", actual: .2, required: .3, at: [5, 5]}, "B", "jlc"),
-    K.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j1", id: "T1", at: [0, 0], actual: 30, required: 45, unit: "°"}, "B", "jlc"),
-    K.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j2", id: "T1", at: [9, 9], actual: 20, required: 45, unit: "°"}, "B", "jlc")];
+  const dfm = [WaffleDFMFindings.fromDFM({check: "holeToHole", level: "error", title: "Hole to hole", text: "x", id: "V1", otherId: "V9", actual: .2, required: .3, at: [5, 5]}, "B", "jlc"),
+    WaffleDFMFindings.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j1", id: "T1", at: [0, 0], actual: 30, required: 45, unit: "°"}, "B", "jlc"),
+    WaffleDFMFindings.fromDFM({check: "acid", level: "warning", title: "Acid trap", text: "j2", id: "T1", at: [9, 9], actual: 20, required: 45, unit: "°"}, "B", "jlc")];
   const m = WaffleFindings.merge([...drc, ...dfm]);
   assert.equal(m.length, 6, "S1↔P1, S1↔P2, V9↔V1 (DRC and DFM, in either order), V9↔V2 and both acid traps");
   const h = m.filter(v => v.check === "layout.holeToHole");
@@ -185,11 +185,11 @@ test("acuteAngle and viasUnderSmd key, merge and shadow per corner and per via/p
     {check: "acuteAngle", kind: "pcb", severity: "tip", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"},
     {check: "viaInPad", kind: "pcb", severity: "advice", objects: ["V1", "U1"], subject: {pad: "1"}, at: [20, 10], doc: "B", sig: "vip|1|none"},
     {check: "viaInPad", kind: "pcb", severity: "advice", objects: ["V2", "U1"], subject: {pad: "2"}, at: [24, 10], doc: "B", sig: "vip|2|none"}
-  ], K.fromInsight);
-  assert.equal(K.shadowed(K.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [10, 10], doc: "B", sig: "corner|1|9|Top"})), true);
-  assert.equal(K.shadowed(K.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"})), false);
-  assert.equal(K.shadowed(K.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V1", "U1"], subject: {pad: "1"}, at: [20, 10], doc: "B", sig: "vip|1|none"})), true);
-  assert.equal(K.shadowed(K.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V2", "U1"], subject: {pad: "2"}, at: [24, 10], doc: "B", sig: "vip|2|none"})), false);
+  ], WaffleInsightsFindings.fromInsight);
+  assert.equal(K.shadowed(WaffleInsightsFindings.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [10, 10], doc: "B", sig: "corner|1|9|Top"})), true);
+  assert.equal(K.shadowed(WaffleInsightsFindings.fromInsight({check: "acuteAngle", kind: "pcb", objects: ["T1"], at: [30, 10], doc: "B", sig: "corner|2|15|Top"})), false);
+  assert.equal(K.shadowed(WaffleInsightsFindings.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V1", "U1"], subject: {pad: "1"}, at: [20, 10], doc: "B", sig: "vip|1|none"})), true);
+  assert.equal(K.shadowed(WaffleInsightsFindings.fromInsight({check: "viaInPad", kind: "pcb", objects: ["V2", "U1"], subject: {pad: "2"}, at: [24, 10], doc: "B", sig: "vip|2|none"})), false);
   const merged = K.violations({doc: "B", merge: true});
   assert.equal(merged.length, 4, "Corner A merged, Corner B unshadowed hint, V1 merged, V2 unshadowed hint");
   K.clear();
@@ -236,7 +236,7 @@ test("the status and Problems share an incremental report across documents, sour
     });
     K.publish(board.id, "dfm", [fab(board.items[0].id)], finding => {
       if (board === other) reads++;
-      return K.fromDFM(finding, board, "sample");
+      return WaffleDFMFindings.fromDFM(finding, board, "sample");
     });
   }
   const initial = K.problemReport(p);
@@ -723,7 +723,7 @@ test("shadows of hints are kept between publications and equal a fresh reading",
       {check: "silkPad", level: "warning", title: "Silk", text: "silk", id: id(), at: [0, 0]};
     const hint = () => ({check: pick(["ringMin", "silk", "edgeCopper"]), kind: "pcb", severity: "tip", message: "hint", objects: [id()], at: [0, 0], doc: "b", key: "k" + Math.floor(r() * 1e6)});
     const many = make => Array.from({length: Math.floor(r() * objects / 3)}, make);
-    const probes = Array.from({length: 60}, () => K.fromInsight(hint()));
+    const probes = Array.from({length: 60}, () => WaffleInsightsFindings.fromInsight(hint()));
     // The rule of shadowed(), read from every finding: the checks that share a question, by the id they merge into.
     const INTO = {"layout.fab.ring": "layout.annularRing", "layout.hint.ringMin": "layout.annularRing", "layout.fab.holeToHole": "layout.holeToHole", "layout.fab.silkPad": "layout.silkToMask",
       "layout.hint.silk": "layout.silkToMask", "layout.hint.edgeCopper": "layout.boardOutlineClearance", "layout.fab.acid": "layout.acuteAngle", "layout.hint.acuteAngle": "layout.acuteAngle", "layout.hint.viaInPad": "layout.viasUnderSmd"};
@@ -744,9 +744,9 @@ test("shadows of hints are kept between publications and equal a fresh reading",
     for (let n = 0; n < steps; n++) {
       const step = pick(["rule", "rule", "fab", "waived", "hints", "hints", "hints", "same rule", "clear rule", "clear fab", "other board"]);
       if (step === "rule") K.publish("b", "drc", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
-      else if (step === "fab") K.publish("b", "dfm", many(fab), i => K.fromDFM(i, "b", "preset"));
+      else if (step === "fab") K.publish("b", "dfm", many(fab), i => WaffleDFMFindings.fromDFM(i, "b", "preset"));
       else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
-      else if (step === "hints") K.publish("b", "insights", many(hint), K.fromInsight);
+      else if (step === "hints") K.publish("b", "insights", many(hint), WaffleInsightsFindings.fromInsight);
       // The same findings in a new list, as a check that ran again and found nothing new.
       else if (step === "same rule") { const was = K.violations({source: "drc", doc: "b"}).map(v => v.raw); K.publish("b", "drc", was.slice(), v => WaffleDRCFindings.fromDRC(v, "b")); }
       else if (step === "clear rule") K.clear("b", "drc");
