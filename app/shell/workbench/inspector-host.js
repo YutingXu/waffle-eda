@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let backgroundInspect = false, held = false, heldPanel = null;
+    let backgroundInspect = false, held = null, heldPanel = null, typed = null, read = false, subject = [];
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -127,14 +127,20 @@ globalThis.WaffleInspectorHost = (() => {
       const N = G.WaffleNumericFields;
       return typingInInspector(panel) || !!N?.draft && [...panel.querySelectorAll("input")].some(i => N.draft(i));
     }
-    function holdInspector(panel) {
-      held = true; dirty = true;
+    // Values typed and not yet given to the object: in the field being typed in, or in one just left that is still read.
+    const typing = panel => { const a = document.activeElement; return panel.contains(a) && (typed === a || !!G.WaffleNumericFields?.draft?.(a)); };
+    const unread = panel => [...panel.querySelectorAll("input")].some(i => G.WaffleNumericFields?.draft?.(i) && !i.dataset.numericError);
+    const release = panel => setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
+      .then(ok => { if (held && (held === typing || ok !== false) && !held(panel)) { read = true; inspect(); } }), 0);
+    function listen(panel) {
       if (heldPanel === panel) return;
       heldPanel = panel;
+      panel.addEventListener("focusin", () => G.WaffleLazy?.need?.("WaffleUIKit").catch(() => {}), {once: true});
+      panel.addEventListener("input", e => { typed = e.target; }, true);
+      panel.addEventListener("change", () => { typed = null; }, true);
       panel.addEventListener("focusout", e => {
-        if (!held || panel.contains(e.relatedTarget)) return;
-        setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
-          .then(ok => { if (ok !== false && held && !draftInInspector(panel)) inspect(); }), 0);
+        typed = null;
+        if (held && (held === typing || !panel.contains(e.relatedTarget))) release(panel);
       });
     }
 
@@ -330,9 +336,15 @@ globalThis.WaffleInspectorHost = (() => {
       if (dirty) return;
       const panel = $("inspector");
       if (!panel) return;
-      if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
-      held = false;
+      listen(panel);
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
+      const was = subject, now = [project, d, h.tool(), ...h.selectedItems()], same = was.length === now.length;
+      held = backgroundInspect ? draftInInspector : same && now.every((x, i) => x === was[i]) ? typing : null;
+      const late = held === typing && !read && !typing(panel) && unread(panel);
+      read = false;
+      if (late) release(panel);
+      if (late || held?.(panel)) { dirty = true; return; }
+      held = null; subject = now;
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
       stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
@@ -345,13 +357,13 @@ globalThis.WaffleInspectorHost = (() => {
       }
       if (!overview && reuseOverview === true && selectionStands(panel, d)) return;
       if (!overview && showForm(panel, d, reuseOverview === "selection", shown)) return;
-      const focused = document.activeElement, mine = panel.contains(focused);
-      const kept = mine && ["data-selection-kind", "data-keepout-restriction", "data-planned"].find(a => focused.hasAttribute(a)), key = kept && focused.getAttribute(kept);
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
       const form = formBuilding = overview ? null : {binders: [], folds: [], ok: true};
-      try { inspectBody(panel); } finally { formBuilding = null; }
+      const build = () => { try { inspectBody(panel); } finally { formBuilding = null; } };
+      // Another object's fields do not take over what is typed for this one.
+      if (G.WaffleUIKit && same && now.every((x, i) => x === was[i] || i > 2 && x.id === was[i].id)) G.WaffleUIKit.keepFocus(panel, build); else build();
       selectionBuilt = overview ? null : selectionStamp(d);
       if (form?.ok && form.binders.length && selectionBuilt && selectionBuilt.items.length === 1) {
         form.built = selectionBuilt; form.kind = selectionBuilt.items[0].kind;
@@ -363,7 +375,6 @@ globalThis.WaffleInspectorHost = (() => {
       }
       gitBlameLine();
       if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
-      if (kept && document.activeElement === document.body) panel.querySelector(`[${kept}="${key}"]`)?.focus({preventScroll: true});
     }
 
     function retire(panel) {

@@ -464,8 +464,10 @@ async function run() {
       await x.pressSequentially("10mil + 0.1mm");
       assert.equal(await x.inputValue(),"10mil + 0.1mm");
       assert.equal(await page.evaluate(()=>window.numericTrustedKeystrokes),13);
-      await x.press("Enter");
+      const unentered=await snap();await x.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      const entered=await snap();assert.equal(entered.h,unentered.h+1,"Enter is one Undo step");assert.ok(await x.evaluate(n=>n===document.activeElement),"the keyboard stays in the field after Enter");
       assert.equal(await page.locator(".numeric-field-preview,.numeric-field-chip").count(),0);
       assert.equal(await page.locator('link[href$="/numeric-fields.css"]').count(),0);
       await actNow(page,"undo");

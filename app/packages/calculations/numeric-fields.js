@@ -779,10 +779,9 @@ globalThis.WaffleNumericFields = (() => {
       });
       return promise;
     }
-    const replay=new WeakSet();
     function dispatch(type) {
       const E=docNow().defaultView?.Event || G.Event;
-      const event=new E(type,{bubbles:true,cancelable:true});replay.add(event);input.dispatchEvent(event);
+      const event=new E(type,{bubbles:true,cancelable:true});replays.add(event);input.dispatchEvent(event);
     }
     function materialise(result) {
       const value=result.value;
@@ -808,15 +807,23 @@ globalThis.WaffleNumericFields = (() => {
     async function commit() {
       if (!state.dirty) return true;
       if (state.applying) return state.applying;
-      const text=input.value, owner=project(), rev=host?.revision?.();
+      const text=input.value, owner=project();
+      let rev=host?.revision?.();
       clearTimeout(timer);
       state.applying=(async()=>{
         flight.add(state);
         try {
           if(spec.authority && cache?.watches?.length)stop();
-          const r=cache && source===text && evaluatedRevision===rev ? cache : await run();
-          const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
-          if (input.value!==text || owner!==project() || host && rev!==host.revision?.() || input.isConnected===false) return false;
+          let r;
+          // Another edit while it is read (that of the field left just before) has it read again, not dropped.
+          for (let n=0;;n++) {
+            r=cache && source===text && evaluatedRevision===rev ? cache : await run();
+            const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
+            if (input.value!==text || owner!==project() || input.isConnected===false) return false;
+            if (!host || rev===host.revision?.()) break;
+            if (n===8) return false;
+            rev=host.revision?.();
+          }
           if (!r?.ok) {
             if (r?.diagnostic) return reject(r.diagnostic.message);
             if (lastError) return reject();
@@ -876,7 +883,7 @@ globalThis.WaffleNumericFields = (() => {
               if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
             }
             if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
-            state.usedDesign=!!r.watches?.length;state.saved=input.value; state.dirty=false; stop(); message(""); syncChip();
+            state.usedDesign=!!r.watches?.length;state.saved=state.given=input.value; state.dirty=false; stop(); message(""); syncChip();
             if (r.entry?.target && !spec.stage) attachHost(host);
             return true;
           } finally { state.echo=false; committing=saved; }
@@ -891,15 +898,15 @@ globalThis.WaffleNumericFields = (() => {
       try { return await state.applying; } finally {active?.delete(state.applying);state.applying=null;}
     }
     function inputEvent(e) {
-      if (replay.has(e)) return;
+      if (replays.has(e)) return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if(!spec.nativeInput?.(input.value))e.stopImmediatePropagation();
-      stop(); state.dirty=true;
+      stop(); state.dirty=true;state.given=null;
       // Superseded work is cancelled. A numeric field never starts an idle loop.
       timer=setTimeout(run,60);
     }
     function change(e) {
-      if(replay.has(e))return;
+      if(replays.has(e))return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if (plainPreference()) {
         if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
@@ -908,10 +915,10 @@ globalThis.WaffleNumericFields = (() => {
         return;
       }
       const entry=prior();
-      // Browsers can deliver change on blur after Enter has already committed a
-      // live value. Only a later user edit may replace its source.
+      // Browsers can deliver change on blur after Enter has already committed the
+      // value. Only a later user edit may give it again or replace its source.
       if (!state.dirty && (input.value===state.saved || entry && input.value==="="+entry.source)) {
-        if(entry)e.stopImmediatePropagation();
+        if(entry || state.given===input.value)e.stopImmediatePropagation();
         return;
       }
       const text=!input.waffleNumeric && !entry ? input.waffleNativeNumber?.() : null;
@@ -971,6 +978,8 @@ globalThis.WaffleNumericFields = (() => {
     });
   }
   function draft(input) {return controls.get(input)?.dirty === true;}
+  // An input or change event a field sends again once it has read what a person typed.
+  const replays=new WeakSet(),isReplay=event=>replays.has(event);
   // The entry has been taken up by a control here (it was focused, or holds a rejected value): its wiring is fixed.
   const attached = input => controls.has(input);
   const inFlight=()=>[...flight].map(state=>state.applying).filter(Boolean);
@@ -989,7 +998,7 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,isReplay,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});
