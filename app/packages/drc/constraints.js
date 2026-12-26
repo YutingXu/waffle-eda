@@ -552,7 +552,7 @@ globalThis.WaffleConstraints = (() => {
         const c = coupling(e.get(row.positive)?.tracks || [], e.get(row.negative)?.tracks || [], dp?.gapMax);
         cells.gapActual = c.gap; cells.uncoupled = c.uncoupled;
         if (dp) {
-          if (c.gap != null && c.gap + EPS < dp.gapMin) fails.add("gapActual");
+          if (c.gap != null && c.gap + EPS < dp.gapMin && (dp.impedance || !Rl.altiumPairRules(boardDoc, project).has(dp.ruleId))) fails.add("gapActual");
           if (dp.maxUncoupled != null && c.uncoupled - EPS > dp.maxUncoupled) fails.add("uncoupled");
         }
         const w = pos.width || neg.width;

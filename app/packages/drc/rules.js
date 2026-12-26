@@ -217,7 +217,7 @@ globalThis.WaffleRules = (() => {
       fields:[I("max","Max vias per net",2,0,10000)]},
     fanoutControl:{reads:["*"],category:"Routing",title:"Fanout Control",altium:"FanoutControl",help:"Fanout style for surface-mount pads, chosen by component package. Stored for fanout tools.",
       fields:[C("package","Package",PACKAGES,"default"),C("style","Fanout style",FANOUT_STYLE,"auto"),C("direction","Fanout direction",FANOUT_DIRECTION,"alternating"),C("viaPlacement","Via placement (BGA)",VIA_PLACEMENT,"close")]},
-    diffPairsRouting:{reads:["*"],category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
+    diffPairsRouting:{reads:["*"],category:"Routing",title:"Differential Pairs Routing",altium:"DiffPairsRouting",help:"Width and gap of differential pair tracks and the longest uncoupled run. The min gap of a rule imported from Altium is not checked: the Clearance rule holds the space between the two nets, as in Altium. Layer rows override the rule values. With an impedance profile, width and gap per layer come from the profile and its tolerance.",
       fields:[PROFILE(["diff","cpw-diff"]),L("widthMin","Min width",.1),L("widthPreferred","Preferred width",.15,{optional:true,info:true}),L("widthMax","Max width",.3,{optional:true,upper:MAX_ALTIUM_LENGTH}),
         L("gapMin","Min gap",.1),L("gapPreferred","Preferred gap",.15,{optional:true,info:true}),L("gapMax","Max gap",.3),
         L("maxUncoupled","Max uncoupled length",6.35,{optional:true}),NECK,{key:"layers",label:"Per-layer values",kind:"layerTable",keys:PAIR_KEYS,def:{}}],
@@ -627,6 +627,10 @@ globalThis.WaffleRules = (() => {
     if(P&&p&&(!board||board.kind==="pcb"&&p.documents?.some(d=>d===board||d.id===board.id)))return P.forBoard(p,board||null);
     return board?.rules??null;};
   // A board's rules become `set` (one edit of the project rule book; class and pair keys go to the signal model).
+  // The pair rules imported from Altium (their ids). Their gaps guide routing: as in Altium Designer the check does not use
+  // them as a minimum, and the Clearance rule holds the space between the two nets.
+  function altiumPairRules(board,project){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
+    return new Set(P&&p?P.book(p).list.filter(r=>r.type==="diffPairsRouting"&&r.origin?.kind==="import"&&r.origin.tool==="Altium").map(r=>r.id):[]);}
   function store(board,project,set,extras,options){const P=globalThis.WaffleProjectRules,p=project??globalThis.WaffleSignals?.projectOf?.(board);
     if(!P||!p)throw Error("Open the design in a project to change its rules.");
     // normalize() drops empty class maps; a set that emptied them (the last class removed) still says so.
@@ -2875,7 +2879,7 @@ globalThis.WaffleRules = (() => {
     if(active("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
     if(active("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
     if(active("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
-    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet);
+    if(active("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,altiumPairRules(scopeDoc,options.project));
     if(active("width")||active("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
@@ -3033,7 +3037,7 @@ globalThis.WaffleRules = (() => {
   }
   // The Differential Pairs Routing rule a pair's tracks on a layer follow.
   const pairRule=(R,pair,layer)=>R.first("diffPairsRouting",{net:pair.positive,pair:pair.name,layer,span:sideSpan(layer)});
-  function diffPairCheck(geo,R,flag,board,zText,netSet){
+  function diffPairCheck(geo,R,flag,board,zText,netSet,altium){
     const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
     const boundsLimitMm=1e6;
@@ -3084,7 +3088,7 @@ globalThis.WaffleRules = (() => {
           if(outside&&boundedSegment(b)&&!strictCrossing(a.a,a.b,b.a,b.b))continue;
           const c=closestSegments(a.a,a.b,b.a,b.b),chords=Math.max(0,c.d-a.w/2-b.w/2);
           const piece=s=>({core:[s.a,s.b],radius:s.w/2,arc:s.arc}),g=nearLimit(chords,m.c.gapMin,arcsIn(a,b))?arcGap(piece(a),piece(b)):chords;
-          if(g+EPS<m.c.gapMin){const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
+          if(g+EPS<m.c.gapMin){if(altium.has(m.r.id)&&!m.pf)continue;const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
             if(!prev||g<prev.actual)gaps.set(key,{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+(m.pf?zText(m.pf,{w:a.w,s:g}):""),what:"Pair gap",actual:g,required:m.c.gapMin,limit:"min",at:mid(c.pa,c.pb)});}
           // Impedance profile: coupled (parallel, near) segments wider apart than the profile allows.
           else if(m.pf&&m.c.gapMax!=null&&g-EPS>m.c.gapMax&&g<2*m.c.gapMax){
@@ -3601,7 +3605,7 @@ globalThis.WaffleRules = (() => {
   const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcsIn,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
-    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,neckLength,NECK_DEFAULT,
+    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumPairRules,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,

@@ -554,6 +554,18 @@ assert.deepEqual(of(out,"diffPairsRouting").map(v=>[v.what,v.required]),[["Pair 
   assert.deepEqual(check(()=>{},{types:["width"]}),[["width","s"]],"a check of Width alone does not judge the pair by it");
 }
 
+// The min gap of a pair rule from Altium guides routing: Clearance checks the space between the nets, as in Altium
+// Designer. A rule made in Waffle keeps its check, and the uncoupled length is checked for both.
+{
+  const d={...board([P(0,14),N(.3)]),id:"b"},rules=pairRules(c=>{c.list.find(r=>r.type==="diffPairsRouting").id="dp";c.list.find(r=>r.type==="clearance").gap=.15;}),whats=origin=>{
+    const project={name:"P",library:[],documents:[d]};
+    R.store(d,project,rules,new Map([["dp",{boards:[d.id],...(origin&&{origin})}]]));
+    return R.drc(d,defs,R.stored(d,project),{project}).violations.map(v=>v.what||v.type).sort();
+  };
+  assert.deepEqual(whats(),["Pair gap","Uncoupled length","clearance"]);
+  assert.deepEqual(whats({kind:"import",tool:"Altium",board:d.id,record:1}),["Uncoupled length","clearance"]);
+}
+
 // Length and matched lengths, with via heights from the board thickness.
 const hs=withRules(c=>{
   c.netClasses={Bus:["D0","D1","D2"]};c.diffPairs=[{name:"CLK",positive:"CLK_P",negative:"CLK_N"}];c.diffPairClasses={Clocks:["CLK"]};

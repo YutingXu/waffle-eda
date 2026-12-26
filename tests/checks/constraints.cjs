@@ -49,6 +49,20 @@ assert.equal(M.metrics("nets", nets[2]).status, "pass", "GND passes the default 
   assert.deepEqual([status(), status(s => {for (const r of s.list) if (r.type === "diffPairsRouting") r.enabled = false;})], ["pass", "fail"]);
 }
 
+// The min gap of a pair rule from Altium is not a check there, nor here: Clearance holds the space between the nets.
+{
+  const wide = JSON.parse(JSON.stringify(R.effective(doc, project)));
+  for (const r of wide.list) if (r.type === "diffPairsRouting") r.gapMin = r.gapPreferred = .19;
+  const status = origin => {
+    const own = withRules(wide);
+    for (const r of own.rules.list) if (r.type === "diffPairsRouting") {delete r.origin; if (origin) r.origin = origin;}
+    const m = K.model(own, own.documents[0], defs), row = m.metrics("pairs", m.rows("pairs")[0]);
+    row.heavy();
+    return row.fails.has("gapActual");
+  };
+  assert.deepEqual([status(), status({kind: "import", tool: "Altium", board: doc.id, record: 1})], [true, false]);
+}
+
 // ---- edits write scoped rules (one change each) ---------------------------------------------------
 let set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 const msg = K.setCell(set, "nets", nets[0], "lengthMin", 15, M);
