@@ -65,11 +65,12 @@ globalThis.WaffleFolderDrafts = (() => {
             return fail(e);
           }
           if (head) headers.put(head); else headers.delete(key);
-          for (const row of rows) owners.put({scope,writer,id:row.id,value:row});
           // (One by one: each is copied on this thread. A part of a file is copied without the rest of it.)
           const next = i => {
-            const a = assets[i];
-            if (a) originals.put({scope,writer,key:a.key,value:a.key.startsWith("base/") ? {...a,bytes:a.bytes.slice()} : a}).onsuccess = () => next(i + 1);
+            const row = rows[i], a = assets[i - rows.length];
+            const put = row ? owners.put({scope,writer,id:row.id,value:row}) :
+              a && originals.put({scope,writer,key:a.key,value:a.key.startsWith("base/") ? {...a,bytes:a.bytes.slice()} : a});
+            if (put) put.onsuccess = () => next(i + 1);
           };
           next(0);
           removeOutside(owners,key,new Set(head?.rows.map(r => r.id)));
