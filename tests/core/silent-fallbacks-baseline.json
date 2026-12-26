@@ -685,7 +685,7 @@
   "shell/project-io-staging/foreign-draft-ui.js|dependency": 1,
   "shell/project-io-staging/foreign-drafts.js|.catch": 2,
   "shell/project-io-staging/foreign-drafts.js|catch": 2,
-  "shell/project-io-staging/foreign-drafts.js|dependency": 15,
+  "shell/project-io-staging/foreign-drafts.js|dependency": 14,
   "shell/project-io-staging/import-export-browser.js|.catch": 2,
   "shell/project-io-staging/import-export-browser.js|catch": 1,
   "shell/project-io-staging/import-export.js|catch": 2,
