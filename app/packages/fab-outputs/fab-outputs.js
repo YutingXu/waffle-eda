@@ -2378,7 +2378,7 @@ globalThis.WaffleFabOutputs = (() => {
       show(current);
       say(message);
     }
-    function change(fn) { return e => { choice++; fn(e.target); remember(); say(""); }; }
+    function change(fn) { return e => { choice++; say(""); fn(e.target); remember(); }; }
     function renderGerber() {
       const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.units, "Gerber units", change(t => { options.units = t.value; options.format = GERBER_FORMATS[t.value][0]; renderGerber(); }));
       const format = select(GERBER_FORMATS[options.units].map(f => [f, LEGACY_FORMATS.has(f) ? f + " (legacy, low resolution)" : f]), settle({units: options.units, format: options.format}).format, "Gerber format", change(t => { options.format = t.value; }));
