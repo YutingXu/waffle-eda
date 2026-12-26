@@ -26,7 +26,8 @@ EXTRA_MODULES = ["shell/commands-keymap/keymap-presets.js", "lazy.js", "shell/pr
 
 HARNESS = r"""
 var APP = %(app)s, EXTRA = %(extra)s, FIXTURE = %(fixture)s;
-globalThis.navigator = {platform: "Win32"};
+// Defined, not assigned: Node's own navigator has no setter and names the host.
+Object.defineProperty(globalThis, "navigator", {value: {platform: "Win32"}, configurable: true});
 var NOOP = new Proxy(function () {}, {
   get: function (t, k) { return k === Symbol.toPrimitive ? function () { return ""; } : k === "then" ? undefined : NOOP; },
   apply: function () { return NOOP; }
