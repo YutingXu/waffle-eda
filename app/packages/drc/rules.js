@@ -133,15 +133,17 @@ globalThis.WaffleRules = (() => {
   const landlessGap=r=>Math.max(clearanceGap(r,"poly","hole"),clearanceGap(r,"poly","th"));
   // Largest gap a rule can ask for (broad-phase reach).
   const clearanceMax=r=>{let g=r.gap;if(r.objects)for(const k in r.objects)if(r.objects[k]>g)g=r.objects[k];return g;};
-  // The least that Clearance rules ask of each pair of objects: {gap, objects, ignoreFootprintPadPairs}. A gap of nothing is no
-  // limit to hold others to. Hole cells hold only where the first rule has them, and an exemption where every rule has it.
-  function leastClearance(rules){
-    const [top]=rules,least=values=>{const some=values.filter(v=>v>0);return some.length?Math.min(...some):0;};
-    const gap=top.gap===0?0:least(rules.map(r=>r.gap)),objects={};
+  // The least that Clearance rules ask of each pair of objects: {gap, objects, ignoreFootprintPadPairs}, for the rule `top`
+  // of them that the others lower. A gap of nothing is no limit to hold others to, but where top itself asks nothing it
+  // still does. Hole cells hold only where top has them, and an exemption where every rule has it.
+  function leastClearance(rules,top=rules[0]){
+    const at=(r,key)=>own(r.objects||{},key)?r.objects[key]:r.gap,none=key=>!!top&&at(top,key)===0;
+    const least=values=>{const some=values.filter(v=>v>0);return some.length?Math.min(...some):0;};
+    const gap=top?.gap===0?0:least(rules.map(r=>r.gap)),objects={};
     for(const key of new Set(rules.flatMap(r=>Object.keys(r.objects||{})))){
       const hole=key.endsWith("-hole");
-      if(hole&&!own(top.objects||{},key))continue;
-      const v=least(rules.flatMap(r=>own(r.objects||{},key)?[r.objects[key]]:hole?[]:[r.gap]));
+      if(hole&&!own(top?.objects||{},key))continue;
+      const v=none(key)?0:least(hole?rules.filter(r=>own(r.objects||{},key)).map(r=>r.objects[key]):rules.map(r=>at(r,key)));
       if(hole||Math.abs(v-gap)>1e-6)objects[key]=v;
     }
     return {gap,objects:Object.keys(objects).length?objects:null,ignoreFootprintPadPairs:rules.every(r=>r.ignoreFootprintPadPairs===true)};

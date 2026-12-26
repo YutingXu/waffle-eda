@@ -590,7 +590,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
     if(!taken&&(!stated.length&&!inPairs.length||!kept.every(stockRule)))return {};
     const ruled=stated.length>0;
     if(!ruled)stated.push({gap:make("clearance","").gap,objects:{}});
-    const {gap,objects,ignoreFootprintPadPairs}=leastClearance(stated.map(s=>({...s,objects:Object.fromEntries(Object.entries(s.objects).filter(([k])=>!k.endsWith("-hole")))})));
+    const {gap,objects,ignoreFootprintPadPairs}=leastClearance(stated.map(s=>({...s,objects:Object.fromEntries(Object.entries(s.objects).filter(([k])=>!k.endsWith("-hole")))})),null);
     const {id}=kept[0]||{},rule=make("clearance","Clearance",{gap,...(objects&&{objects}),...(ignoreFootprintPadPairs&&{ignoreFootprintPadPairs}),comment:"Holds what no other Clearance rule governs, at the least gap the source rules that were not converted state."});
     const above=inPairs.filter(r=>cut(rule,leastClearance([rule,r.stated])));
     if(!taken&&!ruled&&!above.length)return {};
