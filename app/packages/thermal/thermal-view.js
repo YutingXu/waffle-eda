@@ -411,7 +411,7 @@ globalThis.WaffleThermalView = (() => {
       const resBox = el("div", null, "thm-res-body");
       if (R.revision !== H.revision()) resBox.append(el("p", "Board changed since the analysis; analyse again.", "thm-readout"));
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
-        cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? r2(x.drill) + " mm hole" : r2(x.width) + " mm",
+        cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? Waffle.units.format(x.drill, H.units(), 2) + " hole" : Waffle.units.format(x.width, H.units(), 2),
           x.together ? [fmtA(x.current) + " all", "PDN, all rails together"] : fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
       const notes = el("ul", null, "ui-tool-notes");
       for (const n of R.res.notes) notes.append(el("li", n));
@@ -569,7 +569,7 @@ globalThis.WaffleThermalView = (() => {
       stCtl.append(seg, layerSel);
     } else {
       const b = boardBounds(doc);
-      stCtl.append(meta(Math.round(b.maxX - b.minX) + " × " + Math.round(b.maxY - b.minY) + " mm · " + list.length + " powered"));
+      stCtl.append(meta(Waffle.units.value(b.maxX - b.minX, H.units(), 0) + " × " + Waffle.units.format(b.maxY - b.minY, H.units(), 0) + " · " + list.length + " powered"));
     }
     stHd.append(stCtl);
     right.append(stHd);

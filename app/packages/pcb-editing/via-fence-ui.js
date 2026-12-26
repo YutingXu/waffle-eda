@@ -36,6 +36,7 @@ globalThis.WaffleViaFenceUI = (() => {
     // or draft is no longer in front there is no board to find, and the tool closes.
     const NH = () => globalThis.WaffleNavHost;
     const proj = () => ctx.isCurrent() ? NH().project() : null;
+    const len = (mm, digits) => Waffle.units.readout(mm, NH().units(), digits);
     const rebind = () => {
       const live = proj()?.documents?.find(x => x.id === doc.id);
       if (!live) return false;
@@ -243,7 +244,7 @@ globalThis.WaffleViaFenceUI = (() => {
             const items = doc.items || [];
             const t = items.find(i => i.kind === "track" && (state.source?.trackIds?.includes(i.id) || i.net === state.source?.net)) || {};
             const s = suggestPitch(doc, defs, {layer:t.layer, width:t.width, frequency:state.P.frequency, fraction:state.P.fraction});
-            lam.textContent = "Dk " + s.dk + " (εeff " + s.eeff + ", " + s.source + ") · λ " + s.lambda.toFixed(2) + " mm · pitch λ/" + s.fraction + " = " + s.pitch.toFixed(3) + " mm";
+            lam.textContent = "Dk " + s.dk + " (εeff " + s.eeff + ", " + s.source + ") · λ " + len(s.lambda, 2) + " · pitch λ/" + s.fraction + " = " + len(s.pitch);
           };
           const freq = num("frequency", "0.5", "0.01", "", upd);
           const fr = num("fraction", "1", "4", "", upd);
@@ -458,7 +459,7 @@ globalThis.WaffleViaFenceUI = (() => {
 
           // Subtle HUD pill
           const s = current?.stats;
-          const hud = "Live PCB" + (targetNet ? " · " + targetNet : " · " + MODE_TITLES[state.mode]) + (s?.pitch ? " · " + (+s.pitch).toFixed(2) + " mm pitch" : "");
+          const hud = "Live PCB" + (targetNet ? " · " + targetNet : " · " + MODE_TITLES[state.mode]) + (s?.pitch ? " · " + len(+s.pitch, 2) + " pitch" : "");
           g.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
           const tw = g.measureText(hud).width + 22;
           g.fillStyle = "rgba(19,23,29,0.86)";
@@ -491,9 +492,9 @@ globalThis.WaffleViaFenceUI = (() => {
             if (s.placed) stPlaced.dataset.tone = "success"; else delete stPlaced.dataset.tone;
             stSkipped.textContent = String(s.skipped) + (s.nudged ? " (" + s.nudged + " nudged)" : "");
             if (s.skipped) stSkipped.dataset.tone = "warning"; else delete stSkipped.dataset.tone;
-            stGap.textContent = (+s.largestGap || 0).toFixed(2) + " mm";
+            stGap.textContent = len(+s.largestGap || 0, 2);
             stNet.textContent = s.net || "—";
-            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + (+s.pitch).toFixed(3) + " mm" : "");
+            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + len(+s.pitch) : "");
             reason.textContent = rs ? "Skipped: " + rs : state.mode === "return" ? (s.checked || 0) + " signal vias checked for return via within D." : "Preview updates live with mode and geometry. Vias also preview directly on the active board canvas.";
             delete reason.dataset.state;
             place.disabled = !s.placed && !(editing && current.remove.length);
@@ -624,7 +625,7 @@ globalThis.WaffleViaFenceUI = (() => {
     const s = ui.section(panel, f ? f.name : "Via fence"), row = (k, v) => ui.row(s, k, v);
     s.classList.add("vf-inspect");
     row("Kind", KIND_NAMES[f?.kind] || "Fence"); row("Net", f?.net || vias[0]?.net || ""); row("Vias", String(vias.length));
-    if (f?.params?.pitch) row("Pitch", f.params.pitch + " mm");
+    if (f?.params?.pitch) row("Pitch", Waffle.units.format(f.params.pitch, ctx.project?.units));
     if (st) row("Source", st.stale ? "Changed — regenerate" : "Up to date");
     const acts = el("div", {class:"inspect-actions"});
     if (f) acts.append(ui.button("Edit…", () => open(ctx, {fenceId:id})),

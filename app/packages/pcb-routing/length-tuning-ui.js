@@ -98,6 +98,7 @@ globalThis.WaffleLengthUI = (() => {
   }
   const hidden = text => { const th = el("th"); th.append(el("span", text, "visually-hidden")); return th; };
   function cell(text, number, title) { const td = el("td", text); if (number) td.className = "is-number"; if (title) td.title = title; return td; }
+  const lengthText = (mm, unit, signed) => (signed && mm >= 0 ? "+" : "") + Waffle.units.readout(mm, unit).replace("-", "−");
   // The section head's muted meta before its actions (kind, target, result).
   const meta = text => el("span", text, "ui-split-meta");
   async function open(ctx) {
@@ -127,7 +128,7 @@ globalThis.WaffleLengthUI = (() => {
     const head = K.section("Meander pattern", {}, pattern);
     const report = el("div"); report.setAttribute("aria-live", "polite");
     let evaluated = [], evalCache = null, placedCache = null, searchTimer = 0, d = null, body = [], status = "";
-    const opts = () => ({vias: viaBox.checked, revision: ctx.revision?.()});
+    const unit = ctx.project?.units, opts = () => ({vias: viaBox.checked, unit, revision: ctx.revision?.()});
     const cacheKey = () => (ctx.revision?.() ?? board.items?.length ?? 0) + "|" + viaBox.checked;
     const clearEvalCache = () => { evalCache = null; placedCache = null; };
     function locate(m) { if (!m.id) return; d.close(); ctx.locate?.(m.id, m.at); }
@@ -163,7 +164,7 @@ globalThis.WaffleLengthUI = (() => {
         });
         if (!rows.length) continue;
         visible++; members += rows.length; fails += rows.filter(m => m.status !== "pass").length;
-        const timed = g.basis === "delay", unit = timed ? "ps" : "mm", prec = timed ? 2 : 3;
+        const timed = g.basis === "delay", measured = (value, signed) => timed ? amount(value, 2, "ps", signed) : lengthText(value, unit, signed);
         const target = timed ? g.targetDelay : g.target, tolerance = timed ? g.delayTolerance : g.tolerance;
         const fromMax = button(timed ? "Target from slowest" : "Target from longest", () => { ctx.edit(() => setTargetFromLongest(board, defs, [g.key], opts()), undefined, targetsHint(board)); invalidate(board); clearEvalCache(); paint(); }, "Store this group's largest measured value as its target");
         const tuneGroup = button("Tune group", () => runTune([g.key]), "Add patterns to every short member of this group");
@@ -171,20 +172,20 @@ globalThis.WaffleLengthUI = (() => {
         const trs = rows.slice(0, 400).map(m => {
           const row = el("tr"); row.dataset.status = m.status;
           const name = el("td"); name.append(el("span", m.name)); if (m.kind === "xsignal") name.append(el("small", " xSignal · " + m.nets.join(" → ")));
-          const layers = Object.entries(m.layers).map(([k, v]) => k + " " + v.toFixed(2)).join(", ");
+          const layers = Object.entries(m.layers).map(([k, v]) => k + " " + Waffle.units.readout(v, unit, 2)).join(", ");
           const st = el("td"), badge = K.badge(STATUS[m.status] || m.status, TONES[m.status]); badge.dataset.status = m.status;
           if (m.note) badge.title = m.note;
           st.append(badge);
           const loc = el("td"), acts = el("span", null, "ui-row-actions"); acts.dataset.reveal = "";
           acts.append(K.iconButton("locate", "Show " + m.name + " on the board", {size: "sm", run: () => locate(m)})); loc.append(acts);
-          row.append(name, cell(m.unrouted ? "—" : amount(m.length, 3, "mm"), true, layers + (m.mode === "total" ? " · total routed copper" : "")),
-            cell(m.unrouted ? "—" : amount(timed ? m.deltaDelay : m.delta, prec, unit, true), true), cell(m.unrouted ? "—" : amount(m.delay, 2, "ps"), true),
+          row.append(name, cell(m.unrouted ? "—" : lengthText(m.length, unit), true, layers + (m.mode === "total" ? " · total routed copper" : "")),
+            cell(m.unrouted ? "—" : measured(timed ? m.deltaDelay : m.delta, true), true), cell(m.unrouted ? "—" : amount(m.delay, 2, "ps"), true),
             cell(String(m.vias), true), st, loc);
           return row;
         });
         const tbl = table(["Member", ["Length", true], ["Δ target", true], ["Delay", true], ["Vias", true], "Status"], trs);
         tbl.querySelector("thead tr").append(hidden("Locate"));
-        const box = K.section(g.name, {actions: [meta((KINDS[g.kind] || "Group") + " · target " + amount(target, prec, unit) + " ±" + amount(tolerance, prec, unit) + " · " + (g.fails ? g.fails + " failing" : "all pass")), fromMax, tuneGroup]}, tbl);
+        const box = K.section(g.name, {actions: [meta((KINDS[g.kind] || "Group") + " · target " + measured(target) + " ±" + measured(tolerance) + " · " + (g.fails ? g.fails + " failing" : "all pass")), fromMax, tuneGroup]}, tbl);
         box.dataset.group = g.key;
         if (rows.length > 400) box.append(el("p", "Showing 400 of " + rows.length + " members. Filter to narrow the list.", "ui-section-note"));
         list.push(box);
@@ -222,17 +223,17 @@ globalThis.WaffleLengthUI = (() => {
           : placed.length + " of " + allPlaced.length + " editable tuning object" + (allPlaced.length === 1 ? "" : "s");
         const regenerate = button("Regenerate all", () => {
           const ids = placed.map(x => x.id);
-          applyMeanderEdit(retune(board, defs, ids, {project: ctx.project}), "Regenerate meanders", "Regenerated placed meanders");
+          applyMeanderEdit(retune(board, defs, ids, {project: ctx.project, unit}), "Regenerate meanders", "Regenerated placed meanders");
         }, "Regenerate all visible placed meanders");
         const trs = placed.map(m => {
           const r = el("tr"), stTd = el("td"), actTd = el("td"), acts = el("span", null, "ui-row-actions"); acts.dataset.reveal = "";
           stTd.append(K.badge(m.stale ? "Stale" : "Up to date", m.stale ? "warning" : "success"));
           acts.append(
-            K.button("Regenerate", {size: "sm", run: () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project}), "Regenerate meander", "Regenerated meander")}),
+            K.button("Regenerate", {size: "sm", run: () => applyMeanderEdit(retune(board, defs, [m.id], {project: ctx.project, unit}), "Regenerate meander", "Regenerated meander")}),
             K.button("Remove", {size: "sm", run: () => applyMeanderEdit(removeMeanderPlan(board, [m.id]), "Remove meander", "Meander removed")}));
           actTd.append(acts);
           r.append(cell(m.name), cell(m.partner ? m.net + " / " + m.partner : m.net), cell(STYLE_NAMES[m.style] || m.style),
-            cell(amount(m.added || 0, 3, "mm"), true), stTd, actTd);
+            cell(lengthText(m.added || 0, unit), true), stTd, actTd);
           return r;
         });
         const tbl = table(["Meander", "Net", "Style", ["Added", true], "Status"], trs);
@@ -284,7 +285,7 @@ globalThis.WaffleLengthUI = (() => {
     const doc = ctx.doc, id = ctx.meanderId, def = meanderById(doc, id);
     if (!def) return null;
     const st = meanderStatus(doc, ctx.defs, {project: ctx.project, ids: [id]})[0];
-    const fmt = v => ctx.len ? ctx.len(v) : globalThis.Waffle?.units?.format ? Waffle.units.format(v, ctx.units || "mm") : (+v).toFixed(3) + " mm";
+    const fmt = v => Waffle.units.format(v, ctx.units);
     const applyPatch = (patch, label = "Edit meander") => {
       for (const k of ["amplitude", "gap", "miter", "sides", "rounding", "target"]) {
         if (k in patch && !Number.isFinite(patch[k])) {
@@ -293,7 +294,7 @@ globalThis.WaffleLengthUI = (() => {
         }
       }
       if (ctx.guard && !ctx.guard(meanderItems(doc, def).map(i => i.id), label)) return false;
-      const p = retune(doc, ctx.defs, [id], {project: ctx.project, ...patch});
+      const p = retune(doc, ctx.defs, [id], {project: ctx.project, unit: ctx.units, ...patch});
       if (!hasPlanChanges(p)) {
         ctx.info?.(p.failed?.[0]?.reason || "Could not update meander");
         return false;

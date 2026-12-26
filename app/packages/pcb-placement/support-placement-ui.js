@@ -97,8 +97,8 @@ globalThis.WaffleSupportPlaceUI = (() => {
     // The parts: a row each, ticked to place it; hovering one marks it on the board, a press zooms to it.
     const list = el("div", null, "spc-list");
     for (const m of prop.moves) {
-      const distance = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "ui-row-meta" + (m.far ? " spc-far" : ""));
-      if (m.far) distance.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
+      const distance = el("span", m.distance == null ? "edge" : Waffle.units.readout(m.distance, H.units(), 1), "ui-row-meta" + (m.far ? " spc-far" : ""));
+      if (m.far) distance.title = "Farther than " + Waffle.units.format(P.maxDistance, H.units()) + ": the area next to the pin is taken.";
       const row = K.checkbox(m.ref, {checked: true, detail: m.text || LABEL[m.kind], meta: distance, onChange: on => {
         if (on) session.on.add(m.id); else session.on.delete(m.id);
         row.classList.toggle("spc-off", !on); count(); H.redraw();

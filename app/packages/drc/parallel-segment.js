@@ -94,7 +94,7 @@ globalThis.WaffleParallelSegment = (() => {
   function report(flag, r, h, sum) {
     const where = h.relation === "same" ? h.a.layer : h.a.layer + " / " + h.b.layer;
     flag(r, {id: h.a.id, otherId: h.b.id, title: "Net " + h.a.net + " ↔ " + h.b.net + " (" + where + ")", what: "Parallel length",
-      detail: (sum ? "Summed parallel run " : "Parallel run ") + r4(h.length) + " mm at a gap of " + r4(h.gap) + " mm" + (h.relation === "adjacent" ? " (broadside)" : "") + "; limit " + r.limit + " mm below " + r.gap + " mm. Increase the spacing or shorten the shared run.",
+      detail: [sum ? "Summed parallel run " : "Parallel run ", h.length, " at a gap of ", h.gap, (h.relation === "adjacent" ? " (broadside)" : "") + "; limit ", r.limit, " below ", r.gap, ". Increase the spacing or shorten the shared run."],
       actual: h.length, required: r.limit, limit: "max", at: h.at, otherAt: h.at, gap: h.gap, relation: h.relation});
   }
   return Object.freeze({scan, parallel, drc, layerOrder});

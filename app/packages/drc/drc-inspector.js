@@ -192,7 +192,7 @@ globalThis.WaffleDRCInspector = (() => {
       if (val.required) dl.append(el("dt", "Required"), el("dd", val.required));
       body.push(dl);
     }
-    if (v.detail && !(val.actual && val.required)) body.push(el("p", v.detail, "drc-insp-detail"));
+    if (v.detail && !(val.actual && val.required)) body.push(el("p", R().units.detail(v, unit), "drc-insp-detail"));
     const objs = objects(v);
     if (objs.length) {
       const ul = el("ul", null, "drc-insp-objects");

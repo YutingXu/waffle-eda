@@ -1109,7 +1109,7 @@ globalThis.WaffleECO = (() => {
       if(c.parameters)item.parameters={...c.parameters};
       env.board.items.push(item);env.parts.set(item.id,item);
       for(const g of gates)setSchLink(env,g,c.link);
-      return "Placed at "+c.at.map(v=>+v.toFixed(2)).join(", ")+" mm";
+      return "Placed at "+A.units.value(c.at[0],env.project?.units,2)+", "+A.units.format(c.at[1],env.project?.units,2);
     },
     removeComponent(env,c){
       const bp=boardPart(env,c.targetId);expect(bp.ref===c.before);expect(!bp.locked,"The footprint is locked.");

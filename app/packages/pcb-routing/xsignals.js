@@ -362,7 +362,7 @@ globalThis.WaffleXSignals = (() => {
         const at = m.at ? {id: m.id, at: m.at} : firstAt(doc, m.nets);
         const what = m.status === "skew" ? (ps ? "Phase skew" : "Intra-pair skew") : ps ? "Delay" : "Length";
         const v = {id: at?.id ?? null, title: "xSignal " + m.name + (m.nets?.length ? " (" + m.nets.join(" → ") + ")" : ""), what, at: at?.at ?? null, xSignal: m.name,
-          detail: m.note + (ps ? " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : " (target " + ev.target.toFixed(3) + " mm ±" + g.tolerance + " mm)")};
+          detail: ps ? m.note + " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : [...m.said, " (target ", ev.target, " ±", g.tolerance, ")"]};
         if (ps) { v.unit = "ps"; v.delay = {actual: m.status === "skew" ? Math.abs(m.skewDelay || 0) : m.delay, required: m.status === "skew" ? g.pairDelayTolerance : ev.targetDelay, limit: m.status === "long" || m.status === "skew" ? "max" : "min"}; }
         else { v.actual = m.status === "skew" ? Math.abs(m.skew || 0) : m.length; v.required = m.status === "skew" ? g.pairTolerance : m.status === "long" ? ev.target + g.tolerance : ev.target - g.tolerance; v.target = ev.target; v.limit = m.status === "long" || m.status === "skew" ? "max" : "min"; }
         flag(r, v);
@@ -593,7 +593,7 @@ globalThis.WaffleXSignals = (() => {
       text: text ? undefined : "Check that the selected source and load components share nets or series passives from the schematic.", centred: true});
     function preview() {
       const p = PRESETS[preset.value] || PRESETS.ddr4;
-      tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + +(p.lane * 0.15).toFixed(2) + " mm match";
+      tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + Waffle.units.format(p.lane * 0.15, project.units, project.units === "mil" ? 1 : 2) + " match";
       prefix.placeholder = p.label.replace(/\W/g, "") + "_";
       const sel = selectedLoads();
       loadsCount.textContent = String(sel.length);
@@ -628,7 +628,7 @@ globalThis.WaffleXSignals = (() => {
         }
         if (current.rules.length && rulesBox.checked) {
           const ul = el("ul", null, "xs-rules");
-          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
+          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + Waffle.units.format(r.tolerance, project.units) : "Routing Topology " + r.topology + ", max stub " + Waffle.units.format(r.maxStub, project.units))));
           rulesSummary.append(K.section("Rules to create", {}, ul));
           rulesSummary.hidden = false;
         }

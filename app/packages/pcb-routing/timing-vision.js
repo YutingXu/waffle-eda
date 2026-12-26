@@ -643,7 +643,7 @@ globalThis.WaffleTiming = (() => {
       if (tune.mode === "phase") {
         const ps = g.length * (speed || 6.8);
         return {net: tune.net, kind: "phase", value: g.length, rec: {basis: "length", unit: "mm", min: g.min, max: g.max, target: 0, tolerance: g.tolerance, source: "Phase"},
-          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + g.length.toFixed(3) + " mm · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
+          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + fmtV(g.length, "mm") + " · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
       }
       const base = netTiming(d, host.defs(), tune.net, rev), delay = g.delay ?? (base.delay + (g.length - base.length) * (speed || speedOf(d, host.defs(), tune.net, base)));
       const timeRec = rec?.basis === "delay" ? rec : null;
@@ -690,14 +690,14 @@ globalThis.WaffleTiming = (() => {
     };
   }
   // ------------------------------------------------------------------ HUD
-  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : v.toFixed(3) + " mm";
+  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : Waffle.units.readout(v, host?.units?.());
   function hudModel(st) {
     if (!st) return null;
     const rec = st.rec, unit = rec?.unit || "mm";
     const lines = [];
     if (st.text) lines.push(st.text);
     else if (rec) {
-      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : ((rec.max - rec.min) / 2).toFixed(3)) : rec.max === Infinity ? " min" : "";
+      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : Waffle.units.reading((rec.max - rec.min) / 2, host?.units?.())) : rec.max === Infinity ? " min" : "";
       lines.push(fmtV(st.value, unit) + " / " + fmtV(rec.max === Infinity ? rec.min : rec.target, unit) + tol);
     } else lines.push(fmtV(st.length, "mm"));
     const other = unit === "ps" ? (st.length != null ? fmtV(st.length, "mm") : "") : (st.delay != null ? fmtV(st.delay, "ps") : "");

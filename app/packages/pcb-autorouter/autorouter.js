@@ -2024,10 +2024,10 @@ globalThis.WaffleAutorouter = (() => {
 
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
+  const lengths = project => (mm, digits = 3) => Waffle.units.format(mm, project?.units, digits);
   function rulesSummary(doc, defs, project, layers) {
-    const rules = rulesFor(doc, project), rows = [], warn = [];
-    if (!rules.available) warn.push("Design rules are not loaded. The router uses 0.2 mm clearance, 0.25 mm tracks and 0.6/0.3 mm vias.");
+    const rules = rulesFor(doc, project), rows = [], warn = [], fmt = lengths(project);
+    if (!rules.available) warn.push("Design rules are not loaded. The router uses " + fmt(.2) + " clearance, " + fmt(.25) + " tracks and " + fmt(.6) + " vias with a " + fmt(.3) + " hole.");
     const q = (t, o) => rules.query(t, o || {});
     const c = q("clearance", {net: "", net2: ""}), w = q("width", {net: ""}), v = q("viaStyle", {net: ""}), rl = q("routingLayers", {net: ""}), rc = q("routingCorners", {}), fc = q("fanoutControl", {}), dp = q("diffPairsRouting", {});
     const style = netStyle(rules, layers, {}, []);
@@ -2059,7 +2059,7 @@ globalThis.WaffleAutorouter = (() => {
     "Retry (finer grid, global routing guides) if incomplete", "Push-and-shove completion", "Gloss, length tuning, teardrops", "Proposal preview"];
   let active = null;
   async function open(ctx) {
-    const doc = ctx.doc, defs = ctx.defs;
+    const doc = ctx.doc, defs = ctx.defs, fmt = lengths(ctx.project);
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
     const K = await WaffleLazy.need("WaffleUIKit");
@@ -2351,9 +2351,9 @@ globalThis.WaffleAutorouter = (() => {
       const pct = r.total ? Math.round(1000 * r.routed / r.total) / 10 : 100;
       message("Routing finished in " + (ms / 1000).toFixed(1) + " s.");
       const q = r.quality;
-      const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", (Math.round(r.length * 10) / 10) + " mm"]];
+      const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", fmt(r.length, 1)]];
       if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
-        ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + v + " mm").join(" · ") || "–"]);
+        ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + fmt(v, 1)).join(" · ") || "–"]);
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
       if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
       if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);

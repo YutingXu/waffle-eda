@@ -1899,7 +1899,7 @@
   globalThis.addEventListener?.("atrium-pcb-appearance",()=>{const bar=$("layer-tabs");if(bar)bar.dataset.layers="";syncTools();inspectInBackground();for(const p of panes)p.version++;draw();});
   // Theme and appearance changes repaint every pane, not just the active one.
   globalThis.addEventListener?.("atrium-theme",()=>{for(const p of panes)p.version++;draw();});
-  let shortcutTitlesPending=false,shownKeys=globalThis.WaffleKeymap?.revision;
+  let shortcutTitlesPending=false,shownKeys=WaffleKeymap.revision;
   globalThis.WaffleKeymap?.onChange?.(()=>{
     if(shortcutTitlesPending)return;
     shortcutTitlesPending=true;
@@ -2095,7 +2095,7 @@
         routeSession=F.restartable(()=>{
           layer=o.layer;const now=routeStart(p,from);
           if(!A.same(now.point,o.start)||now.net!==o.net)throw Error();
-          Object.assign(o,{revision,project});
+          Object.assign(o,{revision,project,unit:unit()});
           return pair?WaffleDiffPair.begin(doc(),defs,o):WaffleRouter.begin(doc(),defs,corridorHere()?{...o,corridor:corridorNow()?.points}:o);
         });
       }catch(e){routeSession=null;info(e.message);return;}
@@ -2205,7 +2205,7 @@
     if(pcbEdit&&lockedIds.length&&!pcbEdit.guardLocked(lockedIds,"Retune meander"))return;
     let sess;
     try{
-      sess=WaffleLength.begin(d,defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project});
+      sess=WaffleLength.begin(d,defs,{meanderId,pair:kind==="pair"||kind==="skew",skew:kind==="skew",revision,project,unit:unit()});
     }catch(e){info(e.message);return;}
     resetTools();
     useTool(kind==="pair"?"length-tune-pair":kind==="skew"?"length-tune-skew":"length-tune");
@@ -2238,7 +2238,7 @@
       for(const t of d.items||[])if(t.kind==="track"&&t.net===item.net&&t.layer===item.layer&&t.id!==item.id)guardIds.push(t.id);
     }
     if(pcbEdit&&!pcbEdit.guardLocked(guardIds,"Length tuning"))return;
-    try{lengthSession=WaffleLength.begin(d,defs,{trackId:item.id,at,pair:tool!=="length-tune",skew:tool==="length-tune-skew",phase:tool==="length-tune-phase",revision,project,...lengthPrefs});
+    try{lengthSession=WaffleLength.begin(d,defs,{trackId:item.id,at,pair:tool!=="length-tune",skew:tool==="length-tune-skew",phase:tool==="length-tune-phase",revision,project,unit:unit(),...lengthPrefs});
       lengthPointer=null;takeUp(liveTool());updateTuning(at);draw();}
     catch(e){lengthSession=null;info(e.message);}
   }
@@ -2525,7 +2525,7 @@
   function fenceCtx(){
     const target=PS.command(navHost,{live:true});
     return {...target,pickPoint:target.whileCurrent(pickPoint,NO_POINT),revision:()=>revision,units:unit(),selection:()=>[...selectedIds],
-      preview:p=>{fencePreview=p;draw();},select:target.whileCurrent(selectItems)};
+      preview:p=>{fencePreview=p&&{...p,unit:unit()};draw();},select:target.whileCurrent(selectItems)};
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
   // For a command that reads the finished design. One that comes late leaves the tool taken up since.
@@ -3056,7 +3056,7 @@
     if(meanderGrip){
       if(readOnly()||pcbEdit&&!pcbEdit.guardLocked(WaffleLength.meanderItems(doc(),meanderGrip.def).map(i=>i.id),"Resize meander"))return;
       activeMeanderId=meanderGrip.meanderId;
-      const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision});
+      const sess=WaffleLength.beginResize(doc(),defs,meanderGrip.meanderId,meanderGrip.handle,{project,revision,unit:unit()});
       if(sess){drag={kind:"meander-resize",id:e.pointerId,start:s,session:sess,moved:false};takeUp(held);setCursor("editor-gesture",meanderGripCursor(meanderGrip),{layer:"gesture"});info("Drag handle to resize meander. Escape cancels.");return;}
     }
     const onGrip=WaffleWireEdit.endpointAt(selectedWire,p,gripRadius)!==null;

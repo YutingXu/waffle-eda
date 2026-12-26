@@ -276,6 +276,9 @@ interface WaffleModelAPI {
     format(mm: number, unit?: string, digits?: number): string;
     /** NaN when the text is not a length. */
     parse(text: unknown, unit?: string): number;
+    readout(mm: number, unit?: string, digits?: number): string;
+    reading(mm: number, unit?: string, digits?: number): string;
+    sentence(parts: (string | number)[], unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };

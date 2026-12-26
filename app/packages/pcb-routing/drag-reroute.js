@@ -877,7 +877,7 @@ globalThis.WaffleDragReroute = (() => {
       const name = l.net.length > 10 ? l.net.slice(0, 9) + "…" : l.net, v = a.value;
       ctx.fillText(name, x + 11, yy + (H - 2) / 2);
       ctx.fillStyle = T[l.band] || T.ok; ctx.textAlign = "right";
-      ctx.fillText((l.approx ? "≈" : "") + (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2) + " mm", x + Wd - 6, yy + (H - 2) / 2);
+      ctx.fillText((l.approx ? "≈" : "") + (v >= 0 ? "+" : "−") + Waffle.units.readout(Math.abs(v), WaffleNavHost.units(), 2), x + Wd - 6, yy + (H - 2) / 2);
       ctx.textAlign = "left";
     });
     if (rows.length > shown.length) { ctx.globalAlpha = .8; ctx.fillStyle = T.ink; ctx.fillText("+" + (rows.length - shown.length) + " more matched nets", x + 4, y + shown.length * H + 6); }

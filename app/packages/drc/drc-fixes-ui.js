@@ -63,7 +63,7 @@ globalThis.WaffleDRCFixesUI = (() => {
   // show(f) previews f on the board and returns its verdict. Shared by the popover and the inspector.
   function plan(v) {
     const d = host.doc(); if (d?.kind !== "pcb" || !v) return null;
-    const defs = host.defs(), rules = rulesOf(d), fixes = fixesFor(d, defs, rules, v);
+    const defs = host.defs(), rules = rulesOf(d), fixes = fixesFor(d, defs, rules, v, host.units?.());
     if (!fixes.length) return null;
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     const verdicts = new Map();
@@ -83,7 +83,7 @@ globalThis.WaffleDRCFixesUI = (() => {
     return {current, list, verdict, show: show_, run:f => current() && run(v, f)};
   }
   const stateOf = x => x.ok ? "ok" : x.clears ? "warn" : "bad";
-  const remaining = x => x.remaining[0]?.actual != null ? x.remaining[0].actual.toFixed(3) + " mm" : "unchanged";
+  const remaining = x => x.remaining[0]?.actual != null ? Waffle.units.readout(x.remaining[0].actual, host.units?.()) : "unchanged";
   // Inline fix list for the Violation inspector: an element, or null when no fix applies.
   function panel(h, v) {
     host ||= h;

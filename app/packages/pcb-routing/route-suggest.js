@@ -366,7 +366,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);
-    const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
+    const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), unit: host()?.units?.(), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
       budgetMs: SEARCH_MS, alternatives: true, shove: !q.session, margin: margin - 2};
     return {board, items, defs, ids, query, project};
   }
@@ -489,10 +489,11 @@ globalThis.WaffleRouteSuggest = (() => {
   }
   globalThis.WaffleKeymap?.onChange(() => { tipQuery = null; if (visible()) host()?.redrawOverlay?.(); });
 
+  const lengthText = (mm, digits = 2) => globalThis.Waffle.units.readout(mm, host()?.units?.(), digits);
   // Rows for route-feel.js's head tip: "1/3 · 2 vias · 14.2 mm" and why it looks that way.
   function tipRows() {
     const alt = current(); if (!alt || !S.query) return [];
-    const n = S.result.alternatives.length, H = host(), len = H?.len ? H.len(alt.length) : alt.length.toFixed(1) + " mm";
+    const n = S.result.alternatives.length, len = lengthText(alt.length, 1);
     const head = (n > 1 ? S.index + 1 + "/" + n + " · " : "") + (alt.viaCount === 1 ? "1 via" : alt.viaCount + " vias") + " · " + len + (alt.kind !== "best" ? " · " + alt.label : "");
     const shortcut = suggestionKey();
     const rows = [{text: (shortcut ? shortcut + " · " : "") + head, a: 1}];
@@ -592,7 +593,7 @@ globalThis.WaffleRouteSuggest = (() => {
       } catch { /* adaptive optional */ }
     }
     const accLen = part.legs.reduce((a, l) => a + Eg.pathLength(l.points), 0);
-    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") : "Suggestion accepted") + " · " + (H.len ? H.len(accLen) : accLen.toFixed(2) + " mm") + (rest ? ".[ {route-suggest-word} accepts the next segment.][ {route-suggest-accept} accepts the rest.]" : ""));
+    H.info?.((rest ? "Accepted up to the " + (atVia ? "via" : "bend") : "Suggestion accepted") + " · " + lengthText(accLen) + (rest ? ".[ {route-suggest-word} accepts the next segment.][ {route-suggest-accept} accepts the rest.]" : ""));
     if (rest && rest.legs.some(l => l.points.length > 1)) {
       rest.length = rest.legs.reduce((a, l) => a + E().pathLength(l.points), 0); rest.viaCount = rest.vias.reduce((n, v) => n + (v.parts?.length || 1), 0);
       S.result = {...result, alternatives: [rest]}; S.index = 0; S.pinned = true; S.key = "p|" + q0.key;
@@ -623,7 +624,7 @@ globalThis.WaffleRouteSuggest = (() => {
   function cycle(step = 1) {
     if (!current()) return false;
     const n = S.result.alternatives.length; S.index = (S.index + step + n) % n;
-    const a = current(); host()?.info?.("Suggestion " + (S.index + 1) + "/" + n + ": " + a.label + " · " + a.viaCount + " via" + (a.viaCount === 1 ? "" : "s") + " · " + (host()?.len ? host().len(a.length) : a.length.toFixed(2) + " mm"));
+    const a = current(); host()?.info?.("Suggestion " + (S.index + 1) + "/" + n + ": " + a.label + " · " + a.viaCount + " via" + (a.viaCount === 1 ? "" : "s") + " · " + lengthText(a.length));
     host()?.redrawOverlay?.(); return true;
   }
   function dismiss() {

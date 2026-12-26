@@ -169,7 +169,7 @@ function fakeHost(d, defs, wires) {
   const history = [], infos = [], listeners = new Map();
   const emit = event => listeners.get(event)?.forEach(fn => fn());
   const host = {canvas: () => CANVAS, setTool() {}, doc: () => d, defs: () => defs, project: () => ({name: "Fake", documents: [d], library: []}), tool: () => "route", revision: () => history.length,
-    view: () => ({scale: () => 20}), connections: () => ({airwires: wires()}), activeLayer: () => "Top", len: mm => mm.toFixed(2) + " mm",
+    view: () => ({scale: () => 20}), connections: () => ({airwires: wires()}), activeLayer: () => "Top", units: () => "mil",
     edit(fn) { history.push(JSON.stringify(d.items)); fn(); emit("change"); }, undo() { d.items = JSON.parse(history.pop()); emit("change"); },
     on(event, fn) { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(fn); },
     info: t => infos.push(t), redrawOverlay() {}, history, infos};
@@ -406,11 +406,14 @@ test("Tab accepts the whole suggestion as one undo step; Shift+Tab cycles; Escap
     assert.ok(n >= 2, "alternatives " + n);
     const first = RS.current();
     assert.ok(RS.tipRows()[0].text.includes("1/" + n));
-    RS.cycle(1); assert.notEqual(RS.current(), first); assert.ok(RS.tipRows()[0].text.includes("2/" + n));
+    const shown = [...RS.tipRows().map(r => r.text), ...RS._state.result.alternatives.flatMap(a => a.reasons)];
+    RS.cycle(1); assert.notEqual(RS.current(), first); assert.ok(RS.tipRows()[0].text.includes("2/" + n)); shown.push(...RS.tipRows().map(r => r.text));
     RS.cycle(-1); assert.equal(RS.current(), first);
     const before = d.items.length;
     assert.ok(RS.accept("all"));
     assert.equal(host.history.length, 1, "one undo step");
+    assert.deepEqual([...shown, ...host.infos].filter(t => /\d mm/.test(t)), [], "the board is in mil");
+    assert.ok(host.infos.filter(t => /\d mil/.test(t)).length >= 3, host.infos.join(" | "));
     const added = d.items.slice(before);
     assert.ok(added.length >= 2 && added.every(i => i.net === "SIG"));
     assert.ok(legal({...d, items: d.items.slice(0, before)}, defs, first, "SIG"));
