@@ -77,9 +77,9 @@ globalThis.WaffleReleaseJobs = (() => {
 
   // The checks, and each board's full rule check for the reports of the same release (release.js readingOf).
   const check = ({ref, options, revision}, tell) => {
-    const {drc, ...result} = WaffleRelease.examine(under(revision), ref, {...options, tell});
+    const {drc, found, ...result} = WaffleRelease.examine(under(revision), ref, {...options, tell});
     held.drc = drc;
-    return {...result, drc: [...drc]};
+    return {...result, drc: [...drc], found: [...found]};
   };
   // What the page gives a run: what each exporter needs of the open project (sources), and the outputs that only the
   // page can draw (drawings).

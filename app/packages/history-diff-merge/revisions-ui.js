@@ -480,7 +480,12 @@ globalThis.WaffleRevisionsUI = (() => {
         rel.folder = folder;
         const failed = outputs && !res.ok;
         report("Released Rev " + letter + (failed ? " (some outputs failed: see the Release page)" : "") + ", not saved yet. " + (outputs ? "Save the outputs." : "No outputs were made."), failed);
-      } catch (e) { report(e.cancelled ? "Release cancelled." : e.message, !e.cancelled); }
+      } catch (e) {
+        // The checks ran again: the new ones show, with the reasons that still hold.
+        if (e.preflight) rel.review = {...review, preflight: e.preflight, checks: e.preflight.checks.filter(x => x.id !== "git"), stamp: stampNow(),
+          overrides: Object.fromEntries(Object.entries(review.overrides).filter(([id]) => !e.others.includes(id)))};
+        report(e.cancelled ? "Release cancelled." : e.message, !e.cancelled);
+      }
       letGo();
     }
     async function saveOutputs() {

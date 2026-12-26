@@ -767,14 +767,15 @@ globalThis.WaffleReleaseUI = (() => {
     async function doRelease() {
       if (busy || !current || !active()) return;
       releasing = true; press();
-      let made = false;
+      let made = false, checked = null;
       try {
         if (!pre) await check(() => {});
         if (!pre || !active()) return;
         const b = R().blocking(pre.checks, pre.overrides);
         if (b.length) { tab = "preflight"; say(R().blockingMessage(b), true); return; }
         hold();
-        const set = clone(current.set), checked = pre;
+        const set = clone(current.set);
+        checked = pre;
         const res = await follow(session.release(project, set, {preflight: checked, overrides: checked.overrides, notes: memory.notes, git: checked.git, unsaved: checked.unsaved,
           provenance: provenance(), archive: "packages"}));
         if (!active()) return;
@@ -787,7 +788,12 @@ globalThis.WaffleReleaseUI = (() => {
         released = {...res, saved: []}; unfinished = false; made = true;
         tellReleased();
         tab = "preflight";
-      } catch (e) { if (!e.cancelled) pre = null; say(e.cancelled ? "Release cancelled." : e.message, !e.cancelled); }
+      } catch (e) {
+        if (e.preflight && checked === pre) { // the checks ran again: the new ones show, with the reasons that still hold
+          pre = {...checked, ...e.preflight, overrides: checked.overrides.filter(o => !e.others.includes(o.check))}; tab = "preflight";
+        } else if (!e.cancelled) pre = null;
+        say(e.cancelled ? "Release cancelled." : e.message, !e.cancelled);
+      }
       finally { releasing = false; letGo(() => made ? showResult() : release.button); }
     }
     // The status line of the release made, which follows what was saved of it.

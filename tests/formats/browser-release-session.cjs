@@ -248,8 +248,8 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual([r.status, r.checks > 3, r.release, r.saved.length, r.open], ["released", true, true, 1, 0]);
     }
     // Pours that are due when a release starts, on a board that was never poured, in both dialogs. The release fills them,
-    // which is no edit of the user's, and goes on. Any other edit meanwhile refuses it.
-    // Last, a release soon after an edit.
+    // which is no edit of the user's, and goes on. Any other edit meanwhile refuses it, and so do checks that find other
+    // problems than those the user gave a reason for. Last, a release soon after an edit.
     for (const which of ["File > Release", "Board revisions"]) {
       const due = path.join(tmp, which.replace(/\W/g, "")); fs.cpSync(path.join(repo, "mcp/examples/sensor-interface"), due, {recursive: true}); host.pick(path.join(due, "Board.waffle"));
       const {page, errors} = await host.session(); await page.evaluate(() => { WafflePower.setMode("always"); WaffleNavHost.act("open"); });
@@ -257,10 +257,17 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(async () => { const H = WaffleNavHost; await H.requireProjectClosure({purpose: "release"}); H.selectDocument(H.project().documents.find(d => d.kind === "pcb").id);
         await WaffleLazy.need("WaffleRules"); const lazy = new Set(WaffleLazy.modules()); for (const name of WaffleRules.readModules) if (lazy.has(name)) await WaffleLazy.need(name); });   // one that loads after the checks makes them old
       await page.waitForFunction(() => globalThis.WafflePolygonPour?.live.pendingSave(WaffleNavHost.doc()) === null, null, {timeout: 30000});
-      await page.evaluate(async () => { // the page's side: a track, and fills that take their time
-        const H = WaffleNavHost, b = H.doc(), T = globalThis.D = {b, slow: 0, poured: () => !!b.pcbDrawing?.pours?.length}, post = Worker.prototype.postMessage, own = new WeakSet();
+      await page.evaluate(async () => { // the page's side: an enclosure whose lid touches one part, a track, and fills that take their time
+        for (const name of ["WaffleMCADStep", "WaffleSTEP"]) await WaffleLazy.need(name);
+        const H = WaffleNavHost, b = H.doc(), S = WaffleSTEP, T = globalThis.D = {b, slow: 0, poured: () => !!b.pcbDrawing?.pours?.length}, post = Worker.prototype.postMessage, own = new WeakSet();
+        const lid = part => { const m = S.model({name: "Lid", documents: [{id: "s", kind: "pcb", name: "Lid", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}], library: []}, "s", {components: false});
+          const q = [[-.2, -.2], [.2, -.2], [.2, .2], [-.2, .2]].map(([x, y]) => [part.x + x, -part.y + y]); m.board.bodies = [{name: "Lid", prism: {loops: [q.map((a, i) => ({a, b: q[(i + 1) % 4]}))], z0: .2, z1: 9}}]; m.parts = []; m.layers = [];
+          return WaffleMCADStep.enclosure(S.step(m, {deterministic: true}), {name: "lid.step"}); };
+        const parts = b.items.filter(i => i.kind === "part"), lids = [lid(parts[0]), lid(parts[1])]; lids[1].digest = lids[0].digest;   // one name and digest, so that only the findings differ
+        T.lid = i => WaffleMCADStep.attach(b, lids[i]);
         const [x, y] = b.items.find(i => i.kind === "polygon").points[0];
         T.track = () => { const id = crypto.randomUUID(); H.edit(() => { b.items.push({id, kind: "track", layer: "Top", net: "", width: .2, points: [[x + 2, y + 2], [x + 4, y + 2]]}); }, "Track", [{doc: b, items: [id]}]); };
+        H.edit(() => { WaffleMCAD.store(b).enclosure = {name: "lid.step", digest: lids[0].digest, offset: lids[0].offset, rz: lids[0].rz, gap: .1}; }, "Enclosure", [{doc: b, fields: ["mcad"]}]);
         Worker.prototype.postMessage = function (...m) { if (m[0]?.type === "init") own.add(this); if (T.slow && !own.has(this)) setTimeout(() => post.apply(this, m), T.slow); else post.apply(this, m); };
       });
       const stamp = () => page.evaluate(() => WaffleNavHost.authoredRevision()), dialog = page.locator("dialog[open]"), status = dialog.locator(".ui-split-foot .ui-status-text");
@@ -269,21 +276,29 @@ require("../support/async-suite.cjs")(async () => {
       } else {
         await page.evaluate(async () => { await WaffleLazy.need("WaffleOutputJobs"); await WaffleLazy.need("WaffleReleaseUI"); WaffleReleaseUI.open({project: WaffleNavHost.project(), currentProject: () => WaffleNavHost.project(), edit: (...a) => WaffleNavHost.edit(...a), info() {}, exportFile: async () => true}, {tab: "preflight"}); });
       }
-      const go = which === "Board revisions" ? "Release Rev A" : "Release";
+      const go = which === "Board revisions" ? "Release Rev A" : "Release", drc = async () => (await dialog.getByText(/^(\d+|No) violations?.* on /).first().textContent()).match(/^\w+/)[0];
       const checked = async again => { // the checks, and a reason for each that failed
         if (again) await footer(dialog).getByRole("button", {name: /^Run checks/}).click();
         await status.getByText(/Fix or give a reason|passed/).waitFor({timeout: 60000});
         for (const why of await dialog.getByRole("textbox", {name: /^Reason to release despite/}).all()) await why.fill("Bench board");
         while (await dialog.getByRole("button", {name: "Override…"}).count()) { await dialog.getByRole("button", {name: "Override…"}).first().click(); await dialog.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await dialog.getByRole("button", {name: "Override", exact: true}).click(); }
+        return drc();
       };
       const outcome = async () => { await status.getByText(/^Released |changed|again/).waitFor({timeout: 60000}); return status.textContent(); };
-      for (const [i, [what, act, answer]] of [["an edit", () => D.track(), /^The design changed/], ["an undo", () => WaffleNavHost.act("undo"), /^The design changed/]].entries()) {
+      const others = /^Not released: other problems now in Design rules \(DRC\)\. Give a reason again\.$/;
+      for (const [i, [what, act, answer]] of [["an edit", () => D.track(), /^The design changed/], ["an undo", () => WaffleNavHost.act("undo"), /^The design changed/],
+        ["an enclosure that arrives", () => D.lid(0), others], ["as many other problems", () => D.lid(1), others]].entries()) {
         if (what === "an undo") await page.evaluate(() => D.track());
-        await checked(i > 0); assert.equal(await page.evaluate(() => D.poured()), false);
+        const was = await checked(i > 0); assert.equal(await page.evaluate(() => D.poured()), false);
         await page.evaluate(() => { D.slow = 1000; }); await press(dialog, go); await status.getByText(/^Filling copper pours/).waitFor({timeout: 30000});
         await page.evaluate(act);
         const said = await outcome(); assert.match(said, answer, which + ", " + what + " while the pours fill: " + said);
         assert.deepEqual(await page.evaluate(() => { D.slow = 0; const p = WaffleNavHost.project(); return [p.revisions?.length ?? 0, p.releases?.length ?? 0]; }), [0, 0]);
+        if (answer === others) { // the new checks show, and ask for their reason again
+          const now = await drc(); assert.equal(now === was, what === "as many other problems", was + " " + now);
+          if (which === "Board revisions") assert.equal(await dialog.getByRole("textbox", {name: /^Reason to release despite Design rules/}).inputValue(), "");
+          else assert.equal(await dialog.getByRole("button", {name: "Override…"}).count(), 1);
+        }
         assert.equal(await page.evaluate(() => { for (let n = 0; n < 4 && D.poured(); n++) WaffleNavHost.act("undo"); return D.poured(); }), false, "never poured again");
       }
       await checked(true);

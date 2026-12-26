@@ -133,7 +133,18 @@ globalThis.WaffleRelease = (() => {
   }
 
   // ---------------------------------------------------------------- pre-flight
-  const check = (id, label, status, summary, items = [], fix = null) => ({id, label, status, summary, items: items.slice(0, 50), more: Math.max(0, items.length - 50), fix});
+  // An item's finding is what a waiver knows it by (kernel/findings): its key and its measured value. The row shows the
+  // first items; whatFound has what tells all its findings from others: that, or the item's target, and its text.
+  const whatFound = new WeakMap();
+  function check(id, label, status, summary, items = [], fix = null) {
+    const row = {id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => item), more: Math.max(0, items.length - 50), fix};
+    whatFound.set(row, hash([status, summary, ...items.map(({finding, text, target}) => JSON.stringify([finding ?? target, text])).sort()]));
+    return row;
+  }
+  function findingOf(engine, raw, doc) {
+    const v = globalThis.WaffleFindings?.engine(engine)?.finding(raw, doc), m = v?.measure;
+    return v && [v.key, m && [m.actual, m.required].map(n => Number.isFinite(n) ? n.toFixed(3) : n)];
+  }
   // keep: the findings per rule the job's DRC reports list. measured(board, raw) takes each check they can use.
   function drcCheck(project, boards, keep, measured, begin) {
     if (!boards.length) return check("drc", "Design rules (DRC)", "skip", "The project has no board layout.");
@@ -145,7 +156,7 @@ globalThis.WaffleRelease = (() => {
       const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep, tell: begin(board.name)});
       measured(board, raw);
       total += result.total;
-      for (const v of result.violations) items.push({
+      for (const v of result.violations) items.push({finding: findingOf("drc", v, board),
         text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
         target: {doc: board.id, id: v.id || null, at: v.at || null}});
       const extra = waived.length ? " (" + waived.length + " waived)" : "";
@@ -163,7 +174,7 @@ globalThis.WaffleRelease = (() => {
     const waived = new Set(assertions.length ? W.match(project, assertions).waived.map(x => x.violation.raw) : []);
     const msgs = r.messages.filter(m => m.check !== "summary" && !waived.has(m));
     const errors = msgs.filter(m => m.class === "Fatal" || m.class === "Error"), warns = msgs.filter(m => m.class === "Warning");
-    const items = [...errors, ...warns].map(m => ({text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
+    const items = [...errors, ...warns].map(m => ({finding: findingOf("erc", m), text: m.class + ": " + m.text, level: m.class === "Warning" ? "warn" : "fail", target: {doc: m.documentId || null, id: m.objectId || null, at: m.point || null}}));
     return check("erc", "Electrical rules (ERC)", errors.length ? "fail" : warns.length ? "warn" : "pass",
       errors.length ? plural(errors.length, "error") + (warns.length ? ", " + plural(warns.length, "warning") : "") + "." : warns.length ? plural(warns.length, "warning") + ", no errors." : "No errors or warnings.",
       items, {action: "compile", label: "Open Messages"});
@@ -299,6 +310,7 @@ globalThis.WaffleRelease = (() => {
   // loaded, and nothing else the rule check read changed without an edit (WaffleRules.surroundings; copper that waited
   // for verification still does). same(): the rule check would also give the same result: no derived pour landed (it is
   // no authored edit, and a release settles pours itself, so it refuses none), and no copper waits.
+  // found: what each check found, for a release that checks again.
   const loaded = () => [...GATE_MODULES, ...(globalThis.WaffleRules?.readModules || [])].filter(name => globalThis[name]).join();
   const STALE = "Something the checks read has changed since pre-flight. Run the checks again.";
   function readingOf(project, boards) {
@@ -310,7 +322,7 @@ globalThis.WaffleRelease = (() => {
     const ruled = () => checked().every(b => surroundings(b) === before.get(b) && (!waiting(b) || copper(b) === waiting(b)));
     // Without a host: a private copy, or a project whose content hash is compared (checkKey).
     const unmoved = () => !host || view !== undefined && globalThis.WaffleNavHost === host && held() && host.revision() === view;
-    return {drc, stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
+    return {drc, found: new Map(), stands: () => loaded() === modules && ruled(), same: () => unmoved() && !checked().some(waiting) && ruled()};
   }
   function preflight(project, ref, opts = {}) {
     const selected = plan(project, ref, opts), reading = readingOf(project, selected.sourceBoards);
@@ -321,10 +333,10 @@ globalThis.WaffleRelease = (() => {
   // The checks for the release's worker (release-jobs.js), which has no editor: with each board's full rule check, and
   // nothing remembered, since only the page can say whether they still hold.
   function examine(project, ref, opts = {}) {
-    const drc = new Map();
-    return {...evaluate(project, plan(project, ref, opts), opts, {drc}), drc, modules: loaded()};
+    const drc = new Map(), found = new Map();
+    return {...evaluate(project, plan(project, ref, opts), opts, {drc, found}), drc, found, modules: loaded()};
   }
-  function evaluate(project, selected, opts, {drc} = readingOf(project, selected.sourceBoards)) {
+  function evaluate(project, selected, opts, reading = readingOf(project, selected.sourceBoards)) {
     const {set, sourceBoards} = selected, about = Waffle.coverage(project, set.board != null ? selected.board : null);
     const off = set.gates || {}, choice = opts.variants ?? set.variants;
     let tgts, checked, selectionError;
@@ -336,7 +348,7 @@ globalThis.WaffleRelease = (() => {
     }
     // One step for each board's rule check and for each other gate; opts.tell({index, total, label, part}) hears them begin.
     const gates = {
-      drc: () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => drc.set(board.id, raw), name => begin(GATE_LABEL.drc + (sourceBoards.length > 1 ? ": " + name : ""))),
+      drc: () => drcCheck(project, sourceBoards, J().drcReportLimit(set), (board, raw) => reading.drc.set(board.id, raw), name => begin(GATE_LABEL.drc + (sourceBoards.length > 1 ? ": " + name : ""))),
       erc: () => ercCheck(project, about, opts.calculationSnapshot), bom: () => bomCheck(project, selected, tgts),
       variants: () => variantCheck(project, checked), placeholders: () => placeholderCheck(project, set, about), git: () => gitCheck(opts),
       // fab-presets: DFM against the board's fab preset (dfm.js); absent when no preset applies.
@@ -356,6 +368,7 @@ globalThis.WaffleRelease = (() => {
       try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
     const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
+    for (const row of checks) reading.found.set(row.id, whatFound.get(row));
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
     return {...scopeOf(selected), checks: Object.freeze(checks), ok: !checks.some(c => c.status === "fail"), targets: tgts};
@@ -368,11 +381,12 @@ globalThis.WaffleRelease = (() => {
     const reading = readingOf(project, selected.sourceBoards);
     if (!opts.examine) return judge(evaluate(project, selected, {...opts, calculationSnapshot}, reading));
     // opts.examine: the same evaluation in the editor's worker (release-jobs.js), which sends each board's full check back.
-    const {checks, drc, modules, ...result} = await opts.examine(selected.set, {...opts, odbEnabled: J().odbAvailable(opts), calculationSnapshot});
+    const {checks, drc, found, modules, ...result} = await opts.examine(selected.set, {...opts, odbEnabled: J().odbAvailable(opts), calculationSnapshot});
     unchanged();
     // A gate does without a module that is not there, and passes: the worker must have what this window has.
     if (modules !== loaded()) fail("The checks ran with other modules than this window has. Run the checks again.");
     for (const [id, raw] of drc) reading.drc.set(id, raw);
+    for (const [id, what] of found) reading.found.set(id, what);
     checks.forEach(Object.freeze);
     return judge({...result, checks: Object.freeze(checks)});
     function judge(result) { remember(result.checks, project, {...prior, reading}); return result; }
@@ -606,11 +620,19 @@ globalThis.WaffleRelease = (() => {
     unchanged();
     return {set, selected, unchanged};
   }
+  // A reason holds for the findings that it was given for: a check that ran again and fails with others stops the release.
+  function sameFindings(preflight, seen, now) {
+    const others = preflight.checks.filter(c => c.status === "fail" && now.get(c.id) !== seen.get(c.id));
+    if (others.length) throw Object.assign(Error(others.find(c => c.overridable === false)?.summary ?? "Not released: other problems now in " +
+      others.map(c => c.label).join(", ") + ". Give a reason again."), {preflight, others: others.map(c => c.id)});
+  }
   const ercInputs = async (project, set, opts) => set.outputs.some(o => o.enabled && o.kind === "erc") ? await globalThis.WaffleERC?.prepareCalculations?.(project, {signal: opts.signal}) : null;
   /** The editor's release: the page prepares and judges, its worker (opts.pack, opts.examine: release-jobs.js) checks and
-   *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. */
+   *  makes. Refuses when the design, the job or anything else that the checks read moved meanwhile. When checks that ran
+   *  again stop it, its error has them (preflight) and the gates whose reasons no longer hold (others). */
   async function releaseAsync(source, ref, opts) {
     const approved = !!approval(opts.preflight?.checks, source, J().resolve(source, ref, opts), opts, source);
+    const seen = reviewed.get(opts.preflight?.checks)?.get(reviewedProject(source))?.reading.found;
     const {set, selected, unchanged} = await settled(source, ref, opts, "The design changed while making the release."), date = dateOf(opts.date);
     const calculationSnapshot = await ercInputs(source, set, opts);   // first: nothing is waited for between the judgement and the pack
     let preflight = opts.preflight, prior = approval(preflight?.checks, source, set, opts, source);
@@ -621,6 +643,7 @@ globalThis.WaffleRelease = (() => {
     }
     unchanged();
     if (!prior) fail(STALE);
+    if (seen && preflight !== opts.preflight && opts.force !== true) sameFindings(preflight, seen, prior.reading.found);
     gate(blocking(preflight.checks, opts.overrides), opts);
     const revision = J().revisionOf(source, set, opts, selected.board);
     const result = await opts.pack({set, packages: packagesOf(source, set, {...opts, date, revision}), options: {date, revision, variants: opts.variants, overrides: opts.overrides, notes: opts.notes,

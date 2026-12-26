@@ -153,7 +153,8 @@ require("../support/async-suite.cjs")(async () => {
           const other = made(frozen(p), ungated, {...opts, preflight: free});
           if (/module/.test(kind)) await assert.rejects(other, /Something the checks read has changed since pre-flight/, kind + ": the other gates");
           else assert.ok(await other, kind + ": a job without the rule check is not refused");
-          await assert.rejects(made(frozen(p), set, {...opts, preflight, recheck: true}), /Pre-flight failed: Design rules/, kind + ": Board revisions");
+          for (const overrides of [[], [{check: "drc", reason: "Given before the checks found it"}]]) await assert.rejects(made(frozen(p), set, {...opts, preflight, recheck: true, overrides}),
+            e => /^Not released: other problems now in Design rules \(DRC\)\. Give a reason again\.$/.test(e.message) && e.others.join() === "drc" && e.preflight.checks.find(c => c.id === "drc").status === "fail", kind + ": Board revisions");
           await assert.rejects(made(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind + ": File > Release");
           assert.throws(() => R.releaseSync(frozen(p), set, {...opts, preflight}), /changed since pre-flight/, kind);
         } finally { undo?.(); }
@@ -216,6 +217,20 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleSTEPImport = saved;
   }
 
+  { // What tells a check's findings from others, for a release that checks again: every finding by its key and value, not
+    // how many there are, and not only those that the dialog lists.
+    const close = (other, width = .2, order = i => i) => {
+      const p = WaffleParts.example(), board = boardOf(p), track = (id, net, x, y) => board.items.push({id, kind: "track", layer: "Top", net, width, points: [[x, y], [x + 1, y]]});
+      for (let n = 0; n < 60; n++) { const i = order(n); track("a" + i, "A", 200 + 3 * (i % 8), 200 + 3 * i); track(i === 59 ? other : "b" + i, "B", 200 + 3 * (i % 8), 200.25 + 3 * i); }
+      return p;
+    };
+    const drc = p => { const {checks, found} = R.examine(p, job()), row = checks.find(c => c.id === "drc"); return {row, found: found.get("drc")}; };
+    const one = drc(close("b59")), other = drc(close("c59"));
+    assert.ok(one.row.more > 10 && one.row.items.every(i => !("finding" in i))); assert.deepEqual(other.row.summary, one.row.summary);
+    const same = drc(close("b59", .2, i => 59 - i)); assert.notDeepEqual(same.row.items[0].text + same.row.items[0].target.id, one.row.items[0].text + one.row.items[0].target.id); assert.equal(same.found, one.found, "found in another order");
+    assert.notEqual(other.found, one.found, "the same place and number, another object");
+    const nearer = drc(close("b59", .21)); assert.equal(nearer.row.summary, one.row.summary); assert.notEqual(nearer.found, one.found, "the same objects, nearer");
+  }
   // Every lazily loaded module that a script of the check, or of a module it checks with, names is in the list or is here with its reason.
   // (A global that lazy.js does not register is not seen.)
   {
