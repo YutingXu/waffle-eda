@@ -996,11 +996,12 @@ module.exports = async function liveTools(browser) {
       assert.ok(p, "control: the marker shows"); await cornerTo(p); await wait(500); return p;
     }
   };
-  for (const [name, cover] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : name + " gets the press where the outline is not selected"), async () => {
+  // (A DRC marker leaves the press to the object it lies on, here the via: problem-marks.js.)
+  for (const [name, cover] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : name + (name === "a DRC marker" ? "'s object" : "") + " gets the press where the outline is not selected"), async () => {
     await setup([INK, {...VIA, x:30, y:25}, {...VIA, id:"w", x:30.4, y:25, net:"VCC"}]); const p = await cover();
     await inPage(on => WaffleNavHost.select(on ? ["g"] : [], on ? "g" : undefined), on); await wait(120);
     const was = await point("g"); await press(p, away(p)); const begun = await live(); await page.mouse.up(); await wait(200);
-    assert.deepEqual([begun, await point("g") !== was], [on, on], await status()); await key("Escape");
+    assert.deepEqual([begun, await point("g") !== was], [on || name === "a DRC marker", on], await status()); if (!on && name === "a DRC marker") assert.notEqual(await selected(), "g"); await key("Escape");
   });
   await check("press: a comment pin over a room's tab keeps the press", async () => {
     const [from] = await roomDrag(), p = await pinned(from), before = await design(); await press(p, away(p)); assert.equal(await live(), false); await page.mouse.up(); await wait(120); assert.equal(await design(), before);
