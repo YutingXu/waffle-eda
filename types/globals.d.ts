@@ -244,6 +244,14 @@ interface WaffleModelAPI {
     framed(part: any, footprint: any, def: any, defs?: Map<string, Definition> | Record<string, Definition>, over?: boolean): {item: any; footprint: any; spun: boolean};
     /** The footprint as the library draws it: on the top, seen from there. bottom: whether it is on the bottom now. */
     drawing(footprint: any, def: any, defs?: Map<string, Definition> | Record<string, Definition>, bottom?: boolean, inner?: number): any;
+    /** 3D bodies and a model, as shown on the definition, on that drawing. */
+    bodiesDrawn(own: {bodies3d?: any[]; model3d?: any}, def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, bottom: boolean): {bodies3d?: any[]; model3d?: any};
+    /** def => the definition as a library holds it, whichever side of an imported board its parts lie on. */
+    libraryDrawings(project: any): (def: any) => any;
+    /** The definition turned over to the other side. */
+    mirrored(def: any, inner?: number): any;
+    /** other as it lies in the place of a part of def: on its side, and in the drawing the part's angle counts from. */
+    inPlaceOf(other: any, def: any, defs: Map<string, Definition> | Record<string, Definition>, bottom: boolean): any;
     /** The definition a mirrored one was made from. */
     original(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};

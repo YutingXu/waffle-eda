@@ -1303,8 +1303,10 @@ globalThis.Waffle = (() => {
       return bottom?{...footprint(as,inner),...bodiesDrawn(fp,def,defs,true)}:as;
     }
     // 3D bodies and a model as shown on the definition (its own, or a part's that was given a pose), on that drawing.
-    function bodiesDrawn({bodies3d,model3d},def,defs,bottom){
-      const spin=turned(def,defs)!==bottom,model=m=>{const own=spin?turnedPose(m):m;return bottom?halfTurn(own):own;};
+    /** @param {any} own */
+    function bodiesDrawn(own,def,defs,bottom){
+      const {bodies3d,model3d}=own;
+      const spin=turned(def,defs)!==bottom,model=m=>{const at=spin?turnedPose(m):m;return bottom?halfTurn(at):at;};
       return {...(bodies3d&&{bodies3d:bodies3d.map(b=>bodyOn(null,spin?spunBody(b):b))}),...(model3d&&{model3d:model(model3d)})};
     }
     // def => the definition as a library holds it. A board from another program has the footprints of its bottom parts as
