@@ -971,6 +971,8 @@ declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.
 declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
+declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
@@ -1268,6 +1270,7 @@ declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbe
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;
+declare var WaffleTrace: WaffleGen<"WaffleTrace">; // app/kernel/trace/trace.js
 declare var WaffleTranslatorAdapters: WaffleGen<"WaffleTranslatorAdapters">; // app/translator-adapters.js
 declare var WaffleTranslatorClient: WaffleGen<"WaffleTranslatorClient">; // app/import-worker-client.js
 declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // app/translator-exports.js
@@ -1335,7 +1338,6 @@ declare function importScripts(...urls: string[]): void;
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
 declare function WaffleCopperRasterCore(): any;
 declare function WaffleSolverServe(scope: any, core: any): void;
-declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
 declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;
