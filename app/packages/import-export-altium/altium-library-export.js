@@ -237,11 +237,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return {parts, below, ofBoard: def => files.has(def.sourceName)};
   }
-  // The copy of a footprint that a board file holds for one part, as a text that is the same for every part of one library
-  // footprint. A part on the bottom is turned back over about its x axis, as Altium turned it. What belongs to the
-  // placed part is left out: its 3D bodies and height, its mask and paste openings, the place of lettering that is
-  // turned to be read, the mechanical layer of its side, and where and in which direction a line or ring starts.
-  const OF_PART = new Set(["tent", "maskExpansion", "pasteExpansion", "style", "mirrored", "justify", "regionShape"]);
+  // The copy of a footprint that a board file holds for one part: `key`, a text that is the same for every part of one
+  // library footprint, and `finish`, the mask, paste and tenting of its pads and shapes, in the order of `parts`. A part
+  // on the bottom is turned back over about its x axis, as Altium turned it. What belongs to the placed part is left out
+  // of the key: its 3D bodies and height, its mask and paste openings, the place of lettering that is turned to be read,
+  // the mechanical layer of its side, and where and in which direction a line or ring starts.
+  const FINISH = ["tent", "maskExpansion", "pasteExpansion"];
+  const OF_PART = new Set([...FINISH, "style", "mirrored", "justify", "regionShape"]);
   function placedSignature(fp, below) {
     const own = below ? A().pcbMirror.footprint(fp) : fp, sign = below ? -1 : 1, turn = below ? 180 : 0; // about y, then half a turn
     // To a micrometre, as turning a part rounds; the steps lie between the points of a grid in mil or mm.
@@ -257,10 +259,23 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       if (arc?.kind === "arc") {
         const ends = arc.ccw ? [arc.start, arc.end] : [arc.end, arc.start], open = mod(near(ends[1] - ends[0]), 360);
         s.arc = [...at(...arc.c), near(arc.r), ...(open ? ends.map(a => angle(a)) : [])];
-      } else if (points) s.points = points.map(q => at(...q).join()).sort();
+      } else if (points) { // Its edges, each from either end.
+        const ends = points.map(q => at(...q).join()), edges = ends.slice(1).map((q, k) => [ends[k], q]);
+        if (s.closed || s.fill || s.cutout) edges.push([ends.at(-1), ends[0]]);
+        s.points = edges.filter(([a, b]) => a !== b).map(e => e.sort().join(" ")).sort();
+      }
       return text(s);
     };
-    return JSON.stringify([(own.pads || []).map(pad).sort(), (own.shapes || []).map(shape).sort()]);
+    const order = (a, b) => a < b ? -1 : +(a > b), finish = o => JSON.stringify(stripInstanceNoise(FINISH.map(k => o[k] ?? null)));
+    const keyed = (list, key) => (list || []).map(o => ({o, key: key(o), finish: finish(o)})).sort((a, b) => order(a.key, b.key) || order(a.finish, b.finish));
+    const pads = keyed(own.pads, pad), shapes = keyed(own.shapes, shape), parts = [...pads, ...shapes];
+    return {key: JSON.stringify([pads, shapes].map(list => list.map(p => p.key))), finish: parts.map(p => p.finish).join(), parts: parts.map(p => p.o)};
+  }
+  // `row` with the mask, paste and tenting of `from`, the row of another part with the same footprint.
+  function withFinish(row, from) {
+    const theirs = new Map(row.copy.parts.map((o, k) => [o, from.copy.parts[k]]));
+    const set = list => (list || []).map(o => ({...o, ...Object.fromEntries(FINISH.map(k => [k, theirs.get(o)[k]]))}));
+    return {...row, fp: {...row.fp, pads: set(row.fp.pads), shapes: set(row.fp.shapes)}};
   }
   // The name every Altium file gives a footprint of `def`, {name, fullName}: the one it has in the PcbLib, by which Altium
   // and KiCad find it, and its own. `patterns` is the map of deduplicateFootprints.
@@ -269,10 +284,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     const name = patterns?.get(fp) || patterns?.get((def?.mirrorOf || def?.id) + "\u0000" + plain.toLowerCase()) || patterns?.get("\u0000" + clean(own).trim()) || plain;
     return name ? {name, fullName: plain ? AR.numberedName(own, name) : name} : null;
   };
-  // namedBy for the board and the sheets of a project, made at its first use. A part that came from a file keeps its name,
-  // which is the one in the user's own library: Altium lets two parts of one name differ. A note names each footprint that changes its name.
+  // namedBy for the board and the sheets of a project, made at its first use. A part that came with one of its boards or
+  // sheets keeps its name, which is the one in the user's own library: Altium lets two parts of one name differ. A note
+  // names each footprint that changes its name.
   function footprintNames(project, report) {
-    const own = namedBy(null), files = new Set((project.library || []).filter(d => d?.sourceName).map(d => d.id));
+    const own = namedBy(null), sources = new Set((project.documents || []).map(d => d?.sourceName).filter(Boolean));
+    const files = new Set((project.library || []).filter(d => sources.has(d?.sourceName)).map(d => d.id));
     let made;
     return (def, fp) => {
       const out = (files.has(def?.mirrorOf || def?.id) ? own : made ||= namedBy(deduplicateFootprints(extractDefs(project, "footprint"), project).defToPattern))(def, fp);
@@ -334,7 +351,9 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     for (const [baseKey, same] of bases) {
       const placed = same.some(row => use.ofBoard(row.def)), variants = new Map();
       for (const row of same) {
-        const below = row.primary && use.below.has(row.def), sig = same.length < 2 ? "" : placed ? placedSignature(row.fp, below) : signature(row);
+        const below = row.primary && use.below.has(row.def);
+        if (placed && same.length > 1) row.copy = placedSignature(row.fp, below);
+        const sig = row.copy?.key ?? (same.length < 2 ? "" : signature(row));
         let variant = variants.get(sig);
         if (!variant) variants.set(sig, variant = {rows: [], parts: 0, shown: row, below});
         else if (variant.below && !below) Object.assign(variant, {shown: row, below});
@@ -342,7 +361,21 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       }
       // Of the footprints a board file has under one name, the one of most parts is the library's.
       const list = placed ? [...variants.values()].sort((a, b) => b.parts - a.parts) : [...variants.values()], numbered = [];
-      let n = 1;
+      let n = 1, mixed = false;
+      for (const variant of list) if (variant.rows[0].copy) {
+        const finishes = new Map();
+        for (const row of variant.rows) {
+          const finish = finishes.get(row.copy.finish) || {row, parts: 0};
+          finish.parts += use.parts.get(row.fp) || 0;
+          finishes.set(row.copy.finish, finish);
+        }
+        if (finishes.size < 2) continue;
+        const {row} = [...finishes.values()].sort((a, b) => b.parts - a.parts)[0];
+        // Only a part on the top lies as the library has it: it takes the values. Where all lie below, the row itself is shown.
+        variant.shown = variant.below ? row : withFinish(variant.shown, row);
+        mixed = true;
+      }
+      if (mixed) report?.("Parts with the footprint \"" + list[0].shown.base + "\" have different solder mask, paste mask or tenting settings. The library has those that most of them use.");
       for (const variant of list) {
         const {def, fp, primary, name, base, extra} = variant.shown;
         let pattern = base;
@@ -361,6 +394,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           defToPattern.set(row.fp, pattern);
           if (typeof mapKey === "string") defToPattern.set(mapKey + "\u0000" + baseKey, pattern);
           if (!defToPattern.has(own)) defToPattern.set(own, pattern);
+          row.copy = null;
         }
       }
       if (placed && numbered.length) report?.("Parts with the footprint \"" + list[0].shown.base + "\" differ. The library has the one that most of them use under this name, and " + numbered.length + " other" + (numbered.length > 1 ? "s" : "") + " as \"" + numbered[0] + (numbered.length > 1 ? "\" to \"" + numbered.at(-1) : "") + "\".");
