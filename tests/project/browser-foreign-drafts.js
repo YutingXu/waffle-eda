@@ -54,7 +54,7 @@ module.exports=async function run(browser) {
           await WaffleForeignDrafts.flush(qaHost);
           const prefs=await WaffleLazy.need("WafflePrefs"), timer=globalThis.setTimeout, delays=[];
           try {
-            globalThis.setTimeout=(fn,ms)=>{if(ms<1000)return timer(fn,ms);delays.push(ms);return 0;};
+            globalThis.setTimeout=(fn,ms,...rest)=>ms<1000?timer(fn,ms,...rest):(delays.push(ms),0); // the short ones store the preferences
             prefs.set("general.autosaveMinutes",7);WaffleForeignDrafts.schedule(qaHost);
             prefs.set("general.autosaveMinutes",1);WaffleForeignDrafts.configure(qaHost);
             prefs.set("general.autosave",false);WaffleForeignDrafts.configure(qaHost);

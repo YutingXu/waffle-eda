@@ -831,7 +831,8 @@ namespace Waffle.Windows.Tests
             ui.Saves.Enqueue(chosen);
             host.Receive(page, Msg("id", 8, "action", "chooseProjectFolder", "mode", "create", "name", "Untitled.waffle"));
             Check((string)((Dictionary<string, object>)ui.Last["result"])["manifest"] == "USB Bridge.waffle", "a new project's manifest is named after its folder");
-            foreach (var refused in new[] { Path.GetPathRoot(scratch), Directory.CreateDirectory(Path.Combine(scratch, "Bench.")).FullName,
+            var unportable = OperatingSystem.IsWindows() ? "Cafe\u0301" : "Bench."; // Windows drops a trailing dot; it keeps a decomposed name
+            foreach (var refused in new[] { Path.GetPathRoot(scratch), Directory.CreateDirectory(Path.Combine(scratch, unportable)).FullName,
                                             Directory.CreateDirectory(Path.Combine(scratch, ".hidden")).FullName })
             {
                 ui.Saves.Enqueue(refused);
