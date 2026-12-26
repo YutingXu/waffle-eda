@@ -2297,11 +2297,12 @@ globalThis.WaffleFabOutputs = (() => {
       d?.update({body: [warn, panel[key]]});
     }
     const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
-      choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === target.value) || doc; options = null;
+      choice++; settling?.abort(); settling = null; doc = board(target.value); options = null;
       d.update({title: title()});
       load();
     });
     const title = () => "Fabrication outputs · " + doc.name;
+    const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb") || doc;
     function version() {
       const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
@@ -2498,9 +2499,10 @@ globalThis.WaffleFabOutputs = (() => {
       if (busy) return false;
       busy = true;
       try {
-        const selected = choice;
+        const selected = choice, was = doc;
+        doc = board(doc.id);
         checkDownload(selected);
-        if (!settling && (!model || modelVersion && !sameVersion(modelVersion, version()))) {
+        if (!settling && (!model || doc !== was || modelVersion && !sameVersion(modelVersion, version()))) {
           await load();
           checkDownload(selected);
         }
@@ -2522,7 +2524,7 @@ globalThis.WaffleFabOutputs = (() => {
       finally { busy = false; }
       return false;
     }
-    const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
+    const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open(Object.create(ctx, {doc: {value: doc}})); }}] : [];
     await load();
     if (ctx.isCurrent?.() === false) { settling?.abort(); return; }
     d = globalThis.WaffleShell.dialog({title: title(), status: message || stats, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",

@@ -9,16 +9,19 @@ globalThis.WaffleAltiumProjectExport = (() => {
   const one = many => many.replace(/(ss|sh|ch|x)es$/, "$1").replace(/ies$/, "y").replace(/s$/, "");
   const counted = (n, key) => { const many = words(key); return WaffleI18n.plural(n, one(many), many); };
   async function open(host = globalThis.WaffleNavHost) {
-    const project = host.project(), rev = host.revision?.();
+    const PS = globalThis.WaffleProjectSession, held = PS.capture(host, {object: false});
+    let unchanged = PS.holdRevision(host), pageMode;
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const files = K.list([], {role: "list", label: "Files"}), guidance = el("p"), notes = K.section("Export details", {collapsible: true, open: false});
     guidance.hidden = true;
     const changed = "The project changed. Open Export Altium Project again.";
+    const check = () => { if (!held()) throw Error(changed); };
     const say = text => d.update({status: text});
     let result;
     const go = {label: "Export…", role: "primary", disabled: true, run: async () => {
       try {
-        if (host.project() !== project || host.revision?.() !== rev) throw Error(changed);
+        check();
+        if (!unchanged()) { await review(pageMode); if (result?.files.length) say("The project changed. Review the files again."); return false; }
         const prefix = result.details.archivePrefix?.replace(/\/$/, "") || "";
         const bytes = WaffleZip.create(result.files.map(f => ({name: prefix ? prefix + "/" + f.name : f.name, data: f.bytes ?? f.text})));
         if (await (host.exportFile || WaffleIO.exportFile)(result.details.name, bytes)) { host.info?.("Exported " + result.details.name + " (preview)"); return; }
@@ -26,12 +29,12 @@ globalThis.WaffleAltiumProjectExport = (() => {
       return false;
     }};
     const native = {label: "Export Altium source copy…", role: "utility", run: () => {
-      const originals = project.documents.filter(doc => {
+      const originals = host.project().documents.filter(doc => {
         const source = globalThis.WaffleImportReports?.sourceDocument(doc) || doc;
         return doc.kind === "pcb" && source.sourceEncoding !== "ascii" && /\.pcbdoc$/i.test(source.sourceName || "");
       });
       const chosen = originals.find(b => b.id === host.currentId()) || originals[0];
-      if (!chosen || host.project() !== project || host.revision?.() !== rev) { say(changed); return false; }
+      if (!chosen || !held()) { say(changed); return false; }
       host.selectDocument(chosen.id); host.act("export");
     }};
     const split = {label: "One sheet per frame", role: "utility", run: async () => {
@@ -45,9 +48,10 @@ globalThis.WaffleAltiumProjectExport = (() => {
       body: [el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), files, guidance, notes],
       actions: [native, split, cancel, go], onClose() { request.abort(); }});
     native.button.hidden = split.button.hidden = true;
-    async function review(pageMode) {
+    async function review(mode) {
       try {
-        result = await WaffleTranslatorClient.export("altium", project, {scope: "project", pageMode, provenance: globalThis.WaffleImportReports?.provenance() || []});
+        pageMode = mode; result = null; unchanged = PS.holdRevision(host);
+        result = await WaffleTranslatorClient.export("altium", host.project(), {scope: "project", pageMode, provenance: globalThis.WaffleImportReports?.provenance() || []});
         if (!d.open) return;
         const outputs = result.details.outputs || result.files;
         let models = 0;
@@ -77,8 +81,8 @@ globalThis.WaffleAltiumProjectExport = (() => {
       }
       await session?.ensureImportReports?.();
       if (!d.open) return d;
-      if (host.project() !== project || host.revision?.() !== rev) throw Error(changed);
-      const large = globalThis.WaffleSchematicOutput?.oversized(project, "altium") || [];
+      check();
+      const large = globalThis.WaffleSchematicOutput?.oversized(host.project(), "altium") || [];
       if (large.length) {
         split.button.hidden = large.some(doc => !doc.items.some(i => i.kind === "textframe" && i.role === "frame"));
         say(large.map(doc => doc.name).join(", ") + " exceeds Altium’s 1651 mm page limit. " + (split.button.hidden ? "Add named frames to divide the drawing." : "Export a parent sheet and one child per frame."));

@@ -248,11 +248,15 @@ globalThis.WaffleBOMUI = (() => {
     // the exact collection it started with, including the original placements.
     const designRevision = () => WaffleProjectSession.authoredRevision(ctx);
     let owner, revision;
-    const staleLines = "The bill of materials changed. Reopen it to refresh the lines.";
+    // The lines of an older design are collected again and shown before they are used.
+    const staleLines = () => {
+      recollect();
+      return currentCollection(collected) ? "The bill of materials changed. Review the lines again." : "The bill of materials changed. Reopen it to refresh the lines.";
+    };
     const currentCollection = source => d.open && ctx.isCurrent?.() !== false && source === collected &&
       live() === owner && designRevision() === revision;
     async function currentReport() {
-      if (!currentCollection(collected)) throw Error(staleLines);
+      if (!currentCollection(collected)) throw Error(staleLines());
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
       const matches = await request?.promise;
@@ -1046,7 +1050,7 @@ globalThis.WaffleBOMUI = (() => {
       views_.append(viewsTitle,el("p", "Saved in the project with column order, widths, grouping, sort and filters. Exports use the current view.", "bom-hint"));
       const name = el("input", null, "ui-field"); name.type = "text"; name.placeholder = "View name"; name.value = state.viewName; name.setAttribute("aria-label", "View name");
       const save = button("Save view", () => {
-        if (!currentCollection(collected)) return say(staleLines);
+        if (!currentCollection(collected)) return say(staleLines());
         const v = {name: name.value, columns: state.columns, order: state.order, widths: state.widths, pinned: state.pinned, groupBy: state.groupBy,
           sort: state.sort, filters: state.filters, query: state.query, showDnp: state.showDnp, source: state.source,
           ...(variantField.hidden ? {} : {variant: state.variant || ""})};

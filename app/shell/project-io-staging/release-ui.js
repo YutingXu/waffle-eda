@@ -56,9 +56,16 @@ globalThis.WaffleReleaseUI = (() => {
   const JOBS = [{fields: ["outputJobs"]}], RELEASES = [{fields: ["releases"]}];
   function open(ctx, options = {}) {
     const K = globalThis.WaffleUIKit, host = globalThis.WaffleNavHost;
-    const project = ctx.project || ctx.currentProject?.(), owner = host && WaffleProjectSession.capture(host);
-    const ownsProject = () => (!ctx.currentProject || ctx.currentProject() === project) && (!host || owner() && host.project() === project);
-    if (!ownsProject()) return null;
+    const owner = host && WaffleProjectSession.capture(host, {object:false}), projectNow = () => host ? host.project() : ctx.currentProject ? ctx.currentProject() : project;
+    let project = ctx.project || ctx.currentProject?.();
+    if (projectNow() !== project) return null;
+    // A workspace window's refresh brings the same project as a new object, and the dialog goes on with that one.
+    // (release.js refuses a package whose design changed while it was made.)
+    const ownsProject = () => {
+      if (host ? !owner() : projectNow() !== project) return false;
+      if (projectNow() !== project) { project = projectNow(); sessions.set(project, memory); }
+      return true;
+    };
     document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
     const active = () => !torn && d.open && ownsProject();
     const working = WaffleRevisionRecord.workingId(project);
@@ -951,7 +958,7 @@ globalThis.WaffleReleaseUI = (() => {
     // Undo and the first save (which reopens the design from its folder) can put another object in the place of the
     // checked one.
     unsubscribe = host?.on?.("replace", () => {
-      if (active()) return paintActions();
+      if (active()) { if (run && !busy) schedule(); return paintActions(); }
       d.close(); teardown();
     });
     paint();

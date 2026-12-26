@@ -174,7 +174,7 @@ globalThis.WaffleDesignReview = (() => {
     const write={label:"Export",role:"primary",disabled:true,async run(){
       if(!output || saving || !current())return false;
       const binary=format.value==="altium", ticket=request;
-      if(reviewedVersion!==version()){if(binary)await prepare();else await preview();return false;}
+      if(reviewedVersion!==version()){await(binary?prepare():preview());if(output)setStatus("The design changed. Review the export again.");return false;}
       saving=true;format.disabled=true;select.disabled=true;choose.disabled=true;
       for(const {cb} of checkRows)cb.disabled=true;
       try{

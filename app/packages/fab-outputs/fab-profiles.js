@@ -479,7 +479,7 @@ globalThis.WaffleFabProfiles = (() => {
       row.remove();
       if (ctx.isCurrent?.() === false) return;
       if (!name) {save.focus(); return;}
-      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
+      try {const p = saveUser(fromBoard(ctx.doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
       catch (e) {fail(e); save.focus();}
     }
     const save = K.iconButton("plus", "Save current rules…", {size:"sm", run:saveRules});
@@ -509,7 +509,7 @@ globalThis.WaffleFabProfiles = (() => {
     const view = globalThis.WaffleFabPresets.manager(K, {heading:{title:"Profiles", actions:[save, load, write, remove]}}), right = view.detail;
     const lists = view.body.querySelector(".ui-manager-side-list");
     const rows = () => profiles.map(p => ({id:p.id, group:p.builtin ? p.vendor : "User profiles", title:p.name,
-      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
+      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:ctx.doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
     let p = null, mode = null, templates = null;
     function paintDetail() {
       p = get(current);
@@ -523,7 +523,7 @@ globalThis.WaffleFabProfiles = (() => {
         text:"Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."}),
         ...notes.map(n => el("p", n, "ui-section-note"))));
       let cmp = null;
-      try {cmp = compare(doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
+      try {cmp = compare(ctx.doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
       // Every checked rule, then the profile's other limits in its column.
       const t = el("table", null, "ui-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
       for (const [h, number] of [["Constraint"], ["Profile", true], ["Board rules", true], ["Status"]]) {const th = el("th", h, number ? "is-number" : null); th.scope = "col"; hr.append(th);}
@@ -555,9 +555,9 @@ globalThis.WaffleFabProfiles = (() => {
     const pick = id => {current = id; view.paintList(rows(), current, pick); paintDetail();};
     function applySelected() {
       try {
-        const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:templates.querySelector("input").checked});
+        const {doc, project} = ctx, res = applyProfile(doc, p, {mode:mode.value, project, templates:templates.querySelector("input").checked});
         // Fields of the board: its via templates and the profile's limits.
-        Waffle.editOrThrow(ctx, () => install(doc, res, ctx.project), undefined, [{doc, items: [], fields: true}]);
+        Waffle.editOrThrow(ctx, () => install(doc, res, project), undefined, [{doc, items: [], fields: true}]);
         ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
         pick(current);
         say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
