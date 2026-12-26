@@ -453,7 +453,7 @@ def metadata_defs():
         "footprint": obj({"pads": seq(r("libraryPadValue")), "shapes": seq(r("shapeValue")),
                           "bodies3d": seq(r("bodyValue")), "bodyModels": seq(r("modelAliasValue")),
                           "model3d": r("modelLink"), "name": TEXT}),
-        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "modelTurned": BOOL, "prefix": TEXT, "value": TEXT, "category": TEXT,
+        "model3d": r("modelLink"), "mirrorOf": nullable(ID), "modelTurned": BOOL, "turnedOver": BOOL, "prefix": TEXT, "value": TEXT, "category": TEXT,
         "source": license_value, "attribution": license_value,
         "parameters": obj(additionalProperties=r("nativeValue")), "family": r("nativeValue"),
     }, anyOf=[{"required": ["symbol"]}, {"required": ["footprint"]}])

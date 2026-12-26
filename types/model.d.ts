@@ -508,6 +508,8 @@ interface Definition {
   value?: string;
   mirrorOf?: string;
   modelTurned?: boolean;
+  /** A bottom footprint turned over left to right that mirrors no other definition (Waffle.pcbMirror.turned). */
+  turnedOver?: boolean;
   [k: string]: unknown;
 }
 /** Placed-pin geometry returned by Waffle.pins(): the definition pin or pad, in world coordinates. */

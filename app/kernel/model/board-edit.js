@@ -82,9 +82,22 @@ globalThis.WaffleBoardEdit = (() => {
   // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
   // what the library gained or changed.
   function definitionOn(doc, project, def, side, library = []) {
-    const pads = def.footprint?.pads || [], marks = (pads.some(p => /^(Top|Bottom)$/.test(p.layer || "")) ? pads : def.footprint?.shapes || []).map(p => p.layer || "");
-    const faces = marks.some(l => /^Bottom/.test(l)) && !marks.some(l => /^(Top|Silk)/.test(l)) ? "Bottom" : "Top";
-    return faces === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
+    return A().pcbMirror.facing(def) === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
+  }
+  /**
+   * Gives a board part another definition, on the side the part is on, and leaves it standing as it stood: its angle and
+   * texts go with the drawing of the definition (pcbMirror.turned), and an imported bottom footprint is drawn the other
+   * way round. library collects as in definitionOn. Returns the definition the part got.
+   */
+  function redefine(doc, project, part, def, library = []) {
+    const M = A().pcbMirror, on = definitionOn(doc, project, def, isBottom(part) ? "Bottom" : "Top", library);
+    const defs = new Map(project.library.map(d => [d.id, d])), was = defs.get(part.def), rows = doc.pcbDrawing?.annotations;
+    if (was && M.turned(was, defs) !== M.turned(on, defs)) {
+      Object.assign(part, M.halfTurnedPart(part, was.model3d || A().placedFootprint(defs, part, doc)?.model3d));
+      if (Array.isArray(rows?.[part.sourceRecord])) rows[part.sourceRecord] = M.labelsTurned(rows[part.sourceRecord]);
+    }
+    part.def = on.id;
+    return on;
   }
   /**
    * Regenerate every mirrored definition whose original changed since it was made.
@@ -176,7 +189,8 @@ globalThis.WaffleBoardEdit = (() => {
     let inner;
     return {steps: moves.map(({id, to}) => {
       const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
-      const turn = to.angle == null ? 0 : to.angle + (mirror ? angle : -angle);
+      const other = to.over != null && A().pcbMirror.turned(defs.get(item.def), defs) !== (to.over !== mirror);
+      const turn = to.angle == null ? 0 : to.angle + (other ? 180 : 0) + (mirror ? angle : -angle);
       return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, mirror ? inner ??= innerCount(doc, defs) : 0)};
     })};
   }
@@ -238,7 +252,8 @@ globalThis.WaffleBoardEdit = (() => {
     return done;
   }
   /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
-   *  parts of a board call this. Returns what it changed, as the undo journal's hint. */
+   *  parts of a board call this. An angle taken from another part comes with over, whether that part's footprint
+   *  is drawn turned over (pcbMirror.turned), as seen on the side it is wanted on. Returns what it changed, as the undo journal's hint. */
   function place(doc, project, moves, defs = new Map(project.library.map(d => [d.id, d]))) {
     const plan = placePlan(doc, defs, moves);
     return {doc, items: applyTransform(doc, project, plan, defs), library: plan.library, fields: plan.fields};
@@ -545,7 +560,7 @@ globalThis.WaffleBoardEdit = (() => {
 
   return Object.freeze({
     // the definition a part uses on the other side
-    innerCount, counterpart, definitionOn, refreshMirrors, mirrorsStale,
+    innerCount, counterpart, definitionOn, redefine, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
     keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)

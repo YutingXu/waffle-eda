@@ -533,7 +533,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, A.pcbMirror.libraryDrawings(owner)(portable)).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
         : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
     const show = () => d.update({body: body()});

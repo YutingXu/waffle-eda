@@ -12,8 +12,8 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
-  "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
-  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
+  "translator-adapters", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
+  "export-easyeda-pro", "altium-export", "altium-library-export", "kicad-library-export", "library-store", "library-panel", "library-import-altium", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
@@ -209,6 +209,135 @@ for (const angle of [0, 30, 90]) {
   }
 }
 
+// ---- The rotation of a bottom part, in every format's own count ----------------------------------------
+{
+  // One library drawing, on top and turned over: left to right by a flip here, top to bottom by the importers of Altium, KiCad
+  // and EasyEDA Pro, left to right by those of EAGLE and EasyEDA Standard, with their mark (turnedOver) or as 0.8.7 saved it.
+  const D = Math.PI / 180, norm = a => ((a % 360) + 360) % 360, off = (a, b) => { const d = norm(a - b); return Math.min(d, 360 - d); };
+  const LIB = [["1", -2, -1.5], ["2", -2, 1.5], ["3", 3, .5]], half = q => ({...q, x: 0 - q.x, y: 0 - q.y, angle: norm((q.angle || 0) + 180)});
+  const fp = {name: "ASYM", pads: LIB.map(([number, x, y], k) => ({number, x, y, w: k ? 1 : 1.6, h: .6, shape: "rect", layer: "Top"})),
+    shapes: [{kind: "path", layer: "Silk", points: [[-3, -2.5], [-1, -2.5]], width: .15}]}, over = A.pcbMirror.footprint(fp);
+  const spun = {...over, pads: over.pads.map(half), shapes: over.shapes.map(s => ({...s, points: s.points.map(([x, y]) => [0 - x, 0 - y])}))};
+  const KINDS = {T: ["Top", {footprint: fp}], F: ["Bottom", {footprint: over, mirrorOf: "T"}], I: ["Bottom", {footprint: spun}],
+    E: ["Bottom", {footprint: over, turnedOver: true}], O: ["Bottom", {footprint: over, category: "Eagle footprints"}]}, ANGLES = [0, 30, 137.5, 270];
+  const make = flips => {
+    const project = A.project("Rotations", []), doc = project.documents.find(d => d.kind === "pcb"), want = new Map();
+    doc.outline = [[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]];
+    Object.entries(KINDS).forEach(([kind, [layer, def]], k) => {
+      project.library.push({id: kind, name: "ASYM", prefix: "U", category: "IC", symbol: {pins: LIB.map(([n], i) => ({number: n, name: n, x: -5.08, y: 2.54 * i})), shapes: []}, ...def});
+      ANGLES.forEach((angle, n) => {
+        const ref = kind + n, item = {id: ref, kind: "part", def: kind, ref, value: "V", x: 10 + 20 * n, y: 10 + 18 * k, angle, layer, pinNets: {}};
+        doc.items.push(item);
+        // Counter-clockwise, seen from the top, from the library drawing turned over top to bottom (Altium, KiCad): the drawing
+        // turned over left to right is that one half a turn round. A flip here takes r to 180 - r.
+        const r = norm((layer === "Bottom" && kind !== "I" ? 180 : 0) - angle);
+        want.set(ref, {side: (layer === "Bottom") !== flips % 2 > 0 ? "Bottom" : "Top", r: flips % 2 ? norm(180 - r) : r, x: item.x, y: item.y});
+      });
+    });
+    for (let n = 0; n < flips; n++) WaffleBoardEdit.flip(doc, project, doc.items.map(i => i.id), {about: "each"});
+    return {project, doc, want};
+  };
+  const up = (p, a) => [p[0] * Math.cos(a * D) - p[1] * Math.sin(a * D), p[0] * Math.sin(a * D) + p[1] * Math.cos(a * D)];
+  for (const flips of [0, 1, 2]) {
+    const {project, doc, want} = make(flips), defs = new Map(project.library.map(d => [d.id, d])), below = ref => want.get(ref).side === "Bottom", seen = ref => below(ref) ? 180 - want.get(ref).r : want.get(ref).r;
+    // The board itself: its pads are the library's, turned over top to bottom on the bottom, turned by r.
+    for (const i of doc.items) {
+      const w = want.get(i.ref);
+      for (const p of defs.get(i.def).footprint.pads) { const l = LIB.find(q => q[0] === p.number), q = up([l[1], below(i.ref) ? l[2] : -l[2]], w.r); nearPoint(A.world([p.x, p.y], i), [w.x + q[0], w.y - q[1]]); }
+    }
+    const tell = (format, rows, count) => {
+      assert.equal(rows.length, want.size, format);
+      for (const [ref, r] of rows) assert.ok(off(r, count(ref)) < 1e-3, format + ", " + ref + ", flipped " + flips + ": " + r + " for " + norm(count(ref)));
+    };
+    // The file's own footprints are the library drawing, seen from the top, whichever side their parts are on.
+    const drawn = (format, pads) => { for (const [n, x, y] of pads) { const l = LIB.find(q => q[0] === String(n)); assert.ok(Math.hypot(x - l[1], y + l[2]) < .02, format + ", flipped " + flips + ": pad " + n + " at " + x + ", " + y); } };
+    const altiumCount = ref => want.get(ref).r;
+    tell("Waffle", doc.items.map(i => [i.ref, A.pcbMirror.rotation(i, defs)]), altiumCount);
+    tell("Altium", records(WaffleAltiumExport.exportBoard(project, doc).content, "Component").map(r => [r.SOURCEDESIGNATOR, +r.ROTATION]), altiumCount);
+    tell("KiCad", WaffleKiCad.exportBoard(project, doc).content.split(/\n\s*(?=\(footprint )/).slice(1).map(b => [/fp_text reference "([^"]+)"|property "Reference" "([^"]+)"/.exec(b).slice(1).find(Boolean), +(/\(at [-\d.]+ [-\d.]+(?: ([-\d.]+))?\)/.exec(b)[1] || 0)]), altiumCount);
+    const placed = pnpAssembler => WafflePickAndPlace.computePlacements(WaffleFabOutputs.analyse(project, doc, {}), {pnpAssembler}).placements.map(p => [p.ref, p.rotation]);
+    tell("pick and place", placed("none"), altiumCount); tell("pick and place, seen from the bottom", placed("macrofab"), seen);
+    const files = edition => WaffleEasyEDAExport.export(project, {edition, scope: "document", documentId: doc.id}, {add() {}}).files;
+    const std = JSON.parse(files("standard").find(f => f.name.endsWith(".json")).text).shape.filter(s => s.startsWith("LIB~")).map(s => s.split("#@$"));
+    tell("EasyEDA Standard", std.map(s => [s.find(t => t.startsWith("TEXT~P~")).split("~")[10], +s[0].split("~")[4]]), ref => want.get(ref).r + (below(ref) ? 180 : 0));
+    {
+      const zip = WaffleImportFormats.unzip(files("pro")[0].bytes), rows = name => WaffleImportFormats.utf8(zip.get(name)).trim().split("\n").map(l => JSON.parse(l)), names = [...zip.keys()], b = rows(names.find(k => k.endsWith(".epcb")));
+      tell("EasyEDA Pro", b.filter(r => r[0] === "COMPONENT").map(c => [b.find(r => r[0] === "ATTR" && r[3] === c[1] && r.includes("Designator")).find((v, k, r) => r[k - 1] === "Designator"), c[6]]), altiumCount);
+      for (const f of names.filter(k => k.endsWith(".efoo"))) drawn("EasyEDA Pro", rows(f).filter(r => r[0] === "PAD").map(r => [r[5], r[6] * .0254, r[7] * .0254]));
+      // KiCad's reader of these projects stops at a component without its origin (source, version, tags).
+      const parts = JSON.parse(WaffleImportFormats.utf8(zip.get("project.json")));
+      for (const kind of ["symbols", "footprints", "devices"]) for (const row of Object.values(parts[kind])) for (const key of ["source", "version", "tags", "custom_tags"]) assert.ok(Object.hasOwn(row, key), kind + " " + key);
+    }
+    {
+      const text = WaffleEagleExport.export(project, {scope: "document", documentId: doc.id}, {add() {}}).files.find(f => f.name.endsWith(".brd")).text;
+      // MR: turned, then turned over left to right.
+      tell("EAGLE", [...text.matchAll(/<element name="([^"]+)"[^>]* rot="(M?)R([-\d.]+)"/g)].map(m => { assert.equal(!!m[2], below(m[1])); return [m[1], +m[3]]; }), seen);
+      const packages = [...text.matchAll(/<package name="[^"]+"[^>]*>([\s\S]*?)<\/package>/g)]; assert.equal(packages.length, 1, "one drawing for both sides");
+      drawn("EAGLE", [...packages[0][1].matchAll(/<smd name="([^"]+)" x="([-\d.]+)" y="([-\d.]+)"/g)].map(m => [m[1], +m[2], +m[3]]));
+    }
+    {
+      // IPC-2581: a package as drawn; mirror="true" turns it over left to right after the turn (KiCad writes it so).
+      const text = WaffleIPC2581.build(project, doc, {date: new Date(2026, 0, 1)}).content;
+      tell("IPC-2581", [...text.matchAll(/<Component refDes="([^"]+)"[^>]*>([\s\S]*?)<\/Component>/g)].map(m => { assert.equal(/mirror="true"/.test(m[2]), below(m[1]), m[1]); return [m[1], +(/rotation="([-\d.]+)"/.exec(m[2])?.[1] || 0)]; }), seen);
+      for (const m of text.matchAll(/<Package name="[^"]+"[\s\S]*?<\/Package>/g)) drawn("IPC-2581", [...m[0].matchAll(/<Pin number="([^"]+)"[^>]*>(?:<Xform[^>]*>)?\s*<Location x="([-\d.]+)" y="([-\d.]+)"/g)].map(q => [q[1], +q[2], +q[3]]));
+    }
+    {
+      // ODB++: turned clockwise, then turned over left to right (M).
+      const data = WaffleODBData, out = new Map(); let electrical;
+      globalThis.WaffleODBData = {...data, electrical: (...a) => { const w = data.electrical(...a); return electrical = {...w, write: (files, root) => { const s = w.write(files, root); for (const [k, v] of files) out.set(k, v); return s; }}; }};
+      try { WaffleODB.build(project, doc.id, {origin: "absolute"}); } finally { globalThis.WaffleODBData = data; }
+      const rows = [...out].filter(([k]) => /comp_\+_(top|bot)\/components$/.test(k)).flatMap(([, v]) => String(v).split("\n")).filter(l => l.startsWith("CMP ")).map(l => l.split(" "));
+      tell("ODB++", rows.map(f => { assert.equal(f[5], below(f[6]) ? "M" : "N", f[6]); return [f[6], -f[4]]; }), seen);
+    }
+  }
+}
+
+// ---- Libraries made from a board: every footprint as the library draws it ------------------------------
+{
+  // The bottom parts of an imported board: turned over top to bottom (KiCad, Altium) and left to right (EAGLE), with a model.
+  const LIB = [["1", -2, -1.5], ["2", -2, 1.5], ["3", 3, .5]], fp = {name: "ASYM", pads: LIB.map(([number, x, y]) => ({number, x, y, w: 1.6, h: .6, shape: "rect", layer: "Top"})), shapes: []};
+  const over = A.pcbMirror.footprint(fp), spun = {...over, pads: over.pads.map(p => ({...p, x: 0 - p.x, y: 0 - p.y}))}, model = {file: "body.step", offset: [1, .5, 0], rotation: [0, 0, 30]};
+  const project = A.project("Libraries", []), doc = project.documents.find(d => d.kind === "pcb"), pads = d => d.footprint.pads.map(p => [p.number, p.x + 0, p.y + 0, p.layer]);
+  for (const [id, footprint, more] of [["spun", spun, {model3d: model}], ["over", over, {turnedOver: true, model3d: A.pcbMirror.halfTurn(model)}], ["plain", over, {}]]) {
+    project.library.push({id, name: id, prefix: "U", category: "IC", footprint: {...footprint, name: id}, ...more});
+    // "plain" is a footprint someone drew with its pads on the bottom, for a part on the top.
+    doc.items.push({id: "p-" + id, kind: "part", def: id, ref: id, value: "", x: 10, y: 10, angle: 0, layer: id === "plain" ? "Top" : "Bottom", pinNets: {}});
+  }
+  A.validate(project);
+  const drawn = LIB.map(([n, x, y]) => [n, x, y, "Top"]), as = id => id === "plain" ? pads({footprint: over}) : drawn;
+  for (const f of WaffleKiCadLibraryExport.exportModLib(project, {}).files.filter(f => /\.kicad_mod$/.test(f.name))) {
+    const got = [...f.content.matchAll(/\(pad "(\d)" smd \S+ \(at ([-\d.]+) ([-\d.]+)[^)]*\)[^\n]*\(layers "([FB])\.Cu"/g)].map(m => [m[1], +m[2], +m[3], m[4] === "F" ? "Top" : "Bottom"]);
+    assert.deepEqual(got, as(f.pattern), "KiCad library: " + f.pattern);
+    if (f.pattern !== "plain") { const m = /\(offset \(xyz ([-\d.]+) ([-\d.]+)[\s\S]*?\(rotate \(xyz \S+ \S+ ([-\d.]+)\)/.exec(f.content); assert.deepEqual([+m[1], +m[2], (+m[3] + 360) % 360], [1, .5, 330], f.pattern + ": model"); }
+  }
+  const altium = WaffleTranslators.import([{name: "Parts.PcbLib", bytes: WaffleAltiumExport.exportPcbLib(project, {}).bytes}], {name: "Parts"}).model.library;
+  assert.equal(altium.length, 3);
+  for (const d of altium) for (const [k, p] of pads(d).entries()) { const w = as(d.footprint.name)[k]; assert.equal(p[3], w[3], d.footprint.name); nearPoint([p[1], p[2]], [w[1], w[2]], 1e-3); }
+  for (const id of ["spun", "over", "plain"]) {
+    const lib = {id: "lib", name: "Lib", defs: []}, def = project.library.find(d => d.id === id), entry = WaffleLibrary.saveToLibrary(lib, def, project);
+    assert.deepEqual(pads(entry), as(id), "Save to library: " + id); assert.ok(!("turnedOver" in entry));
+    if (id !== "plain") assert.deepEqual([entry.model3d.offset, entry.model3d.rotation], [model.offset, model.rotation], id + ": model");
+    // An update from the library may not turn over the footprint of a part that lies on the board.
+    assert.equal(!!def.libraryRef, id === "plain", id);
+  }
+}
+
+// ---- The saved mark of a footprint turned over left to right (format-2/turned-over-footprints) --------
+// A1 lies as its library draws it, F1 was flipped here, E1 came with an EAGLE board and I1 with a KiCad one: all at angle 30.
+{
+  const fs = require("node:fs"), dir = require("node:path").join(__dirname, "../fixtures/format-2/turned-over-footprints"), M = WaffleFormat2Model;
+  const saved = p => new Uint8Array(fs.readFileSync(dir + "/" + p));
+  const rotations = read => {
+    const {project, members} = M.manifest(M.parse(read("Turned Over Footprints.waffle")));
+    for (const m of members) { const file = M.parse(read(m.path)); if (m.path.startsWith("libraries/")) project.library.push(M.library(file)); else project.documents.push(M.document(file, {name: m.name})); }
+    const doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
+    return {project, turns: Object.fromEntries(doc.items.map(i => [i.ref, A.pcbMirror.rotation(i, defs)]))};
+  };
+  const first = rotations(saved); assert.deepEqual(first.turns, {A1: 330, F1: 150, E1: 150, I1: 330});
+  const again = new Map(M.fromEditor(first.project).files.map(f => [f.path, WaffleFormat2.serialize(f.file)]));
+  assert.deepEqual(rotations(p => again.get(p)).turns, first.turns, "saved and opened again");
+}
+
 // ---- IDX and IDF: asymmetric bottom-side (mirrorOf and mirror) outlines match board placement ---
 {
   const p = A.project("AsymBottom", []), doc = p.documents.find(d => d.kind === "pcb");
@@ -251,9 +380,9 @@ for (const angle of [0, 30, 90]) {
     const place = new RegExp('"ASYM" "([^"]+)" "' + part.ref + '"\\n([-\\d.]+) ([-\\d.]+) 0 ([-\\d.]+) BOTTOM').exec(idf.emn.text);
     assert.ok(place, part.ref + " in IDF");
     const body = new RegExp('\\.ELECTRICAL\\n"ASYM" "' + place[1] + '" MM [\\d.]+\\n([\\s\\S]*?)\\.END_ELECTRICAL').exec(idf.emp.text)[1];
-    // IDF BOTTOM mirrors local X around Y before rotating CCW by place[4] in Y up.
+    // IDF turns a BOTTOM component counter-clockwise in its own view, then turns it over about Y.
     const corners = body.trim().split("\n").map(l => l.trim().split(/\s+/).map(Number))
-      .map(r => A.world([-r[1], -r[2]], {x: +place[2], y: -place[3], angle: -place[4]}));
+      .map(r => A.rotate([r[1], -r[2]], -place[4])).map(q => [place[2] - q[0], q[1] - place[3]]);
     A.bounds(corners).forEach((v, k) => near(v, expected[k], 1e-3, part.ref + " IDF outline bound " + k));
   }
 }
@@ -376,7 +505,7 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   same(drawn(b), WANT, "opened: a model nobody placed is over its pad, raised or not, any other stays");
   assert.ok(["flipped", "wall", "raised", "hand", "top", "twice"].every(r => Math.hypot(...seen(b, r).slice(0, 2)) < 1e-3));
   const native = WafflePCB.read("old.pcbdoc", null, WaffleAltiumExport.exportBoard(b.project, b.doc).content).documents[0].items.filter(i => i.kind === "part");
-  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + (i.bodies3d[0].side === "Bottom" ? -1 : 1) * rotation[2], odd ? 180 : 0); }
+  for (const i of native) { const {at: [x, y], angle = 0, rotation} = i.bodies3d[0], own = by(b.doc, i.ref).model3d, odd = ["flipped", "wall", "raised", "lib-top", "lib-flipped", "hand"].includes(i.ref); near(x, 0); near(y, 0); if (!own || i.ref !== "snapped") sameAngle(angle + (i.bodies3d[0].side === "Bottom" ? -1 : 1) * rotation[2] - i.angle, (odd ? 180 : 0) - by(b.doc, i.ref).angle); }
 
   // An edit of something else is that edit, and nothing is left to write.
   const before = JSON.parse(JSON.stringify(b.project)), track = b.doc.items.find(i => i.kind === "track"); track.width = .3;

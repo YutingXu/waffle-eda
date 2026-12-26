@@ -95,7 +95,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["centroid", "Centroid", "select", [["pad-bbox", "Pad extents (IPC-7351)"], ["pad-mean", "Pad center mean"], ["pad-area", "Pad area weighted"], ["origin", "Footprint origin"]]],
       ["padFilter", "Pads used", "select", [["electrical", "Electrical pads (SMD + plated THT)"], ["smd", "Prefer SMD pads"], ["all", "All pads (including mechanical)"]]],
       ["assembler", "Assembler offsets", "select", [["none", "None (footprint orientation)"], ["jlcpcb", "JLCPCB SMT"], ["pcbway", "PCBWay SMT"], ["macrofab", "MacroFab (IPC-7351B)"], ["eurocircuits", "Eurocircuits (IPC-7351B)"], ["ipc-7351", "Generic IPC-7351B"], ["custom", "Custom"]]],
-      ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW (Altium / JLCPCB / PCBWay)"], ["bottom-view-mirror", "Bottom-view CCW mirrored (IPC-7351B / Eurocircuits / MacroFab)"], ["bottom-view-x", "Bottom-view X-mirror (180° − top CCW)"], ["top-view-add180", "Top-view + 180°"]]],
+      ["bottomConvention", "Bottom-side rotation", "select", [["", "From assembler profile"], ["top-view", "Top-view CCW"], ["bottom-view-mirror", "Bottom-view CCW (180° − top-view)"], ["top-view-add180", "Top-view + 180°"]]],
       ["rotationOverrides", "Part overrides", "text", "", "e.g. U1:+90, SOT-23*:+180, fp:0603:centroid=origin"],
       ["provenance", "Include provenance columns", "bool", false, "Adds centroid delta and rotation offset columns to the CSV"],
       ["name", "File name", "text", "", "Template; empty uses the default name"]]},
@@ -223,6 +223,8 @@ globalThis.WaffleOutputJobs = (() => {
       while (ids.has(oid)) oid = id();
       ids.add(oid);
       const c = {id: oid, kind: o.kind, enabled: o.enabled !== false, options: plain(o.options) ? cleanValue(o.options, 0) : {}};
+      // One convention had two names (pick-and-place.js bottomConventionOf).
+      if (c.options.bottomConvention === "bottom-view-x") c.options.bottomConvention = "bottom-view-mirror";
       const variant = o.options?.variant;
       if (variant === null || variant === "") c.options.variant = variant;
       else if (variant !== undefined) {

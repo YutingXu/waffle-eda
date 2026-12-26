@@ -34,7 +34,7 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.match(w.emn.text, /\n0 55 0 90\n|\n0 60 -5 -90\n|\n0 55 0 -90\n|\n0 60 -5 90\n/, "the rounded corner is an arc record");
   assert.match(w.emn.text, /3\.2 4 -36 NPTH BOARD MTG ECAD/);
   assert.match(w.emn.text, /"R0603" "res_0\.5" "R1"\n10 -10 0 0 TOP PLACED/);
-  assert.match(w.emn.text, /"QFN16" "qfn_0\.9" "U1"\n40 -12 0 270 BOTTOM PLACED/);
+  assert.match(w.emn.text, /"QFN16" "qfn_0\.9" "U1"\n40 -12 0 90 BOTTOM PLACED/);
   assert.match(w.emn.text, /"JST-2" "conn_6" "J1"\n45 -32 0 180 TOP ECAD/, "a locked part is ECAD-owned");
   assert.match(w.emn.text, /\.PLACE_KEEPOUT ECAD\nBOTH 2\.5\n/); assert.match(w.emn.text, /\.ROUTE_KEEPOUT ECAD\nTOP\n/);
   assert.match(w.emp.text, /\.ELECTRICAL\n"QFN16" "qfn_0\.9" MM 0\.9\n0 /);
@@ -47,7 +47,7 @@ const DATE = "2026-11-19T12:00:00Z";
   // An MCAD edit: R1 moved and turned, U1 flipped to the top, a new mounting hole, the board 2 mm taller, the keep-out 4 mm high.
   const edited = w.emn.text
     .replace("10 -10 0 0 TOP PLACED", "11 -9 0 45 TOP PLACED")
-    .replace("40 -12 0 270 BOTTOM PLACED", "40 -12 0 0 TOP PLACED")
+    .replace("40 -12 0 90 BOTTOM PLACED", "40 -12 0 0 TOP PLACED")
     .replace(".END_DRILLED_HOLES", "2.5 30 -2 NPTH BOARD MTG MCAD\n.END_DRILLED_HOLES")
     .replace(/\n0 0 -40 0\n/g, "\n0 0 -42 0\n").replace(/\n0 60 -40 0\n/g, "\n0 60 -42 0\n")
     .replace("BOTH 2.5\n", "BOTH 4\n");
