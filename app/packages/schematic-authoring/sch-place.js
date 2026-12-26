@@ -273,7 +273,7 @@ globalThis.WaffleSchPlace = (() => {
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // What puts an object at `pose` ({x, y, angle, mirror}; what is left out stays): its turns about its own origin, the
   // mirror first, and where the origin goes. {vertex: [index, at]} moves one vertex of a wire, which may join what it
-  // lands on, as a dragged one does. `others`: what is on the sheet with it.
+  // lands on, as a dragged one does, but not both ends of a part. `others`: what is on the sheet with it.
   function posing(i, pose, others = []) {
     const origin = WaffleEditSelection.originOf(i);
     if (pose.vertex) {
@@ -323,6 +323,7 @@ globalThis.WaffleSchPlace = (() => {
     const group = poses ? null : {by, to:pointMap(by, pivot || centreOf(doc, items, by))};
     const shift = i => {const origin = WaffleEditSelection.originOf(i); return poses.get(i).at.map((v, k) => r6(v - origin[k]));};
     const together = !poses || items.length === 1 || all.every(p => !p.turns.some(Boolean)) && new Set(items.map(i => shift(i) + "")).size === 1;
+    const typed = !!all?.some(p => p.joins); // (a wire's vertex)
     const lone = poses && split == null && items.length === 1 && !!WE?.loose?.(doc, defs, items[0]);
     let session, beforePolys, count = -1, insert = false;
     // A net tag where a wire ends on the pin stays, unless that would change a net.
@@ -345,7 +346,7 @@ globalThis.WaffleSchPlace = (() => {
         const steps = new Map(items.map(i => [i, shift(i)]));
         session.apply(i => steps.get(leader(i)));
       } else turn(() => group);
-      result.refused = session.conflict({joins:!!split || !!all?.some(p => p.joins)});
+      result.refused = session.conflict({joins:!!split || typed, shorts:!typed});
       insert = lone && session.landed && !session.conflict({joins:true}) && WE.inserts(doc, defs, session.affected, beforePolys);
       if (insert) result.refused = "";
       if (!result.refused) break;
