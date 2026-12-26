@@ -868,7 +868,8 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 
   // Verify panel base-refdes matching + exact instance precedence (J1 listed before J1_2!)
   assert.equal(j1_1.rotation, 90, "base rule J1:+90 matches panel instance J1_1");
-  assert.equal(j1_2.rotation, 180, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
+  // Flipped, the part itself is at 180: a top part at r is at 180 - r on the bottom, as Altium and KiCad count.
+  assert.equal(j1_2.rotation, 0, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
   assert.equal(P.matchPattern("J1_1", "J1_2", "ref"), false, "instance-specific rule J1_1 does not match J1_2");
 
   // The board's J1_2 and the second occurrence of J1 share a spelling.

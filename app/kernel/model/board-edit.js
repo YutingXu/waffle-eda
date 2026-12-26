@@ -47,13 +47,10 @@ globalThis.WaffleBoardEdit = (() => {
   const proven = new WeakMap();
   function remade(def, m, inner, sig = signature(def, inner)) {
     if (m && (m.mirrorSig === sig || proven.get(m) === sig)) return null;
-    const fresh = {...clone(def), id: m?.id || A().id(), mirrorOf: def.id, mirrorSig: sig, footprint: A().pcbMirror.footprint(def.footprint, inner)};
+    const fresh = {...A().pcbMirror.mirrored(clone(def), inner), id: m?.id || A().id(), mirrorSig: sig};
     delete fresh.layerSpellings;
-    if (Array.isArray(def.footprints)) fresh.footprints = def.footprints.map(fp => A().pcbMirror.footprint(fp, inner));
-    // Says that the model's half turn is added when it is read (pcbMirror.modelOn). One from 0.8.7 or before does not
-    // say so, and goes on that way while its model keeps its pose.
+    // One from 0.8.7 or before does not say how its model lies, and goes on that way while the model keeps its pose.
     if (m && m.modelTurned == null && JSON.stringify(poses(m)) === JSON.stringify(poses(def))) delete fresh.modelTurned;
-    else fresh.modelTurned = !def.mirrorOf || def.modelTurned === false;
     if (!m || !sameMirror(m, fresh)) return fresh;
     proven.set(m, sig);
     return null;
@@ -212,6 +209,18 @@ globalThis.WaffleBoardEdit = (() => {
     const {offset = [0, 0, 0], rotation, placed: mark} = placed ? {...M.halfTurn(M.modelOn(part, def, model(def), defs)), placed} : old ? M.halfTurn(to) : M.modelOn(null, other, to, defs);
     part.model3d = {...own, offset: [offset[0], offset[1], own?.offset?.[2] ?? offset[2]], rotation, placed: mark};
     if (mark == null) delete part.model3d.placed;
+  }
+  /**
+   * A part of a board that lies turned over in another drawing (a panel): out, its copy moved there, gets the definition of
+   * the other side, which is the one it mirrors or one mirrored definition for all its likes, kept in mirrors. The project
+   * stays as it is. def: the part's definition, defs: where the one it mirrors is found. Returns out's definition.
+   */
+  function turnOver(out, def, defs, mirrors, inner = 0) {
+    const from = def.mirrorOf && defs.get(def.mirrorOf), id = def.id + ":over" + (usesInner(def.footprint) ? inner : "");
+    const other = from?.footprint ? from : mirrors.get(id) || {...A().pcbMirror.mirrored(def, inner), id};
+    mirrors.set(other.id, other); out.def = other.id;
+    flipModel(out, def, other, defs);
+    return other;
   }
   /**
    * Apply a plan in place (call inside the editor's edit()). Returns the objects changed: those of the plan and
@@ -560,7 +569,7 @@ globalThis.WaffleBoardEdit = (() => {
 
   return Object.freeze({
     // the definition a part uses on the other side
-    innerCount, counterpart, definitionOn, redefine, refreshMirrors, mirrorsStale,
+    innerCount, counterpart, definitionOn, redefine, turnOver, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
     keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)

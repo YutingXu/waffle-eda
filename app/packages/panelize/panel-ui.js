@@ -343,7 +343,7 @@ globalThis.WafflePanelUI = (() => {
     const fs = Math.max(1.6, Math.min(G.W, G.H) * .05);
     for (const i of G.instances) {
       const g = svg("g", {class: "pv-board" + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
-        "aria-label": "Board " + i.index + ", " + i.board.name + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" : "")}, doc);
+        "aria-label": "Board " + i.index + ", " + i.board.name + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" + (i.rotation % 180 ? " clockwise" : "") : "") + (i.mirror ? ", flipped" : "")}, doc);
       g.append(svg("path", {d: path([i.poly])}, doc));
       const t = svg("text", {x: r4((i.box[0] + i.box[2]) / 2), y: r4((i.box[1] + i.box[3]) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index);
       g.append(t);

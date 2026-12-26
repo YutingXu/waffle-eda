@@ -128,14 +128,14 @@ globalThis.WaffleODBData = (() => {
   }
   function assembly(assemblyModel, components, files, root, board) {
     if (!components.length) return;
-    const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters;
+    const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters, sources=new Set(components.map(c=>c.source));
     for (const {variant,token} of assemblyModel.rows) {
-      const bom=B.collect(assemblyModel.project,{source:"pcb",board:board.id,variant:variant.id});
-      const included=new Map();
-      for (const entry of bom.parts) for (const instance of entry.instances||[entry]) included.set(instance.id,entry);
+      // A panel's parts are listed with the board they are on, where their ids are their own.
+      const listed=new Map([...sources].map(id=>[id,new Map(B.collect(assemblyModel.project,{source:"pcb",board:id,variant:variant.id}).parts
+        .flatMap(entry=>(entry.instances||[entry]).map(instance=>[instance.id,entry])))]));
       const grouped=new Map(), refs=[], numbers=new Set();
       for (const c of components) {
-        const entry=included.get(c.item.id);
+        const entry=listed.get(c.source).get(c.item.id);
         if (!entry) continue;
         const {mpn,manufacturer,comment,params}=entry;
         const cpn=params.CPN||params["CUSTOMER PART NUMBER"]||mpn||comment||c.partNumber;
@@ -242,7 +242,7 @@ globalThis.WaffleODBData = (() => {
       const members=assemblyModel.rows.filter(({fits})=>fits[G.WaffleVariants.keyOf(item)]?.fitted).map(row=>row.token).join(":");
       if (assemblyModel.rows.length&&!variantLists.has(members)) variantLists.set(members,variantLists.size);
       const attributes=[...(dnp?["0"]:[]),...(variantLists.has(members)?["1="+variantLists.get(members)]:[])];
-      const component={item, pkg, ref, partNumber,dnp,
+      const component={item, pkg, ref, partNumber,dnp, source:(model.panel?.instances.find(i=>i.index===part.instance)?.board||model.doc).id,
         row:["CMP "+[pkg.number,pos(xy.raw([item.x,item.y])),rotation,orientation,ref,partNumber].join(" ")+
           (attributes.length?" ;"+attributes.join(","):""),
           "PRP VALUE '"+prop(item.value)+"'"]};

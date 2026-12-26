@@ -12,7 +12,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
-  "translator-adapters", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
+  "translator-adapters", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "panel", "variants", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
   "export-easyeda-pro", "altium-export", "altium-library-export", "kicad-library-export", "library-store", "library-panel", "library-import-altium", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
@@ -289,6 +289,71 @@ for (const angle of [0, 30, 90]) {
       const rows = [...out].filter(([k]) => /comp_\+_(top|bot)\/components$/.test(k)).flatMap(([, v]) => String(v).split("\n")).filter(l => l.startsWith("CMP ")).map(l => l.split(" "));
       tell("ODB++", rows.map(f => { assert.equal(f[5], below(f[6]) ? "M" : "N", f[6]); return [f[6], -f[4]]; }), seen);
     }
+  }
+}
+
+// ---- A board turned over in a panel, and a variant's alternate on the bottom ---------------------------
+{
+  // The same footprint and model (its origin 1 mm right of and 0.5 mm above the part's) on each side: as drawn, flipped here,
+  // imported as Altium and KiCad have it (spun) and as EAGLE has it (over). "alt" is drawn alike.
+  const D = Math.PI / 180, LIB = [["1", -2, -1.5], ["2", -2, 1.5], ["3", 3, .5]], half = o => ({...o, x: 0 - (o.x || 0), y: 0 - (o.y || 0)});
+  const fp = {name: "ASYM", height: 1, pads: LIB.map(([number, x, y]) => ({number, x, y, w: 1, h: .6, shape: "rect", layer: "Top"})), shapes: [{kind: "path", style: "package", closed: true, width: .1, points: [[-2, -3], [3, -3], [3, -1], [0, -1], [0, 3], [-2, 3]]}]};
+  const over = A.pcbMirror.footprint(fp), spun = {...over, pads: over.pads.map(half), shapes: over.shapes.map(s => ({...s, points: s.points.map(([x, y]) => [0 - x, 0 - y])}))};
+  const model3d = {file: "body.step", stepText: WaffleSTEP.build({name: "Body", documents: [{id: "b", kind: "pcb", name: "Body", outline: [[0, 0], [1, 0], [1, 2], [0, 2]], items: []}], library: []}, "b", {}).data, offset: [1, .5, 0], rotation: [0, 0, 30]};
+  const make = withModel => {
+    const project = A.project("Turned", []), doc = project.documents.find(d => d.kind === "pcb"), m = withModel ? {model3d} : {}, turned = withModel ? {model3d: A.pcbMirror.halfTurn(model3d)} : {};
+    doc.outline = [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]];
+    const symbol = {pins: LIB.map(([n], i) => ({number: n, name: n, x: -5.08, y: 2.54 * i})), shapes: []};
+    for (const [id, footprint, more] of [["top", fp, m], ["flip", over, {mirrorOf: "top", modelTurned: true, ...m}], ["spun", spun, m], ["over", over, {turnedOver: true, ...turned}], ["alt", {...fp, name: "ALT"}, m]])
+      project.library.push({id, name: id, prefix: "U", category: "IC", symbol, footprint, ...more});
+    [["T", "top", "Top", 30], ["F", "flip", "Bottom", 330], ["S", "spun", "Bottom", 330], ["O", "over", "Bottom", 330]].forEach(([ref, def, layer, angle], k) =>
+      doc.items.push({id: "p" + ref, kind: "part", def, ref, value: "V", link: "l" + ref, x: 8 + 14 * k, y: 20, angle, layer, pinNets: {}}));
+    return {project, doc};
+  };
+  // Where a part's drawing has a point of the library's, seen from the top.
+  const at = (project, i, [x, y]) => { const defs = new Map(project.library.map(d => [d.id, d])), r = A.pcbMirror.rotation(i, defs) * D, v = i.layer === "Bottom" ? y : -y; return [i.x + x * Math.cos(r) - v * Math.sin(r), i.y - x * Math.sin(r) - v * Math.cos(r)]; };
+  const origin = p => p.matrix && [p.matrix[0] * p.model.placement.matrix[12] + p.matrix[4] * p.model.placement.matrix[13] + p.matrix[12], -(p.matrix[1] * p.model.placement.matrix[12] + p.matrix[5] * p.model.placement.matrix[13] + p.matrix[13])];
+  {
+    const {project, doc} = make(true), panel = WafflePanel.create(project, {board: doc.id, rows: 1, cols: 3, cells: {"0,1": {mirror: true}, "0,2": {mirror: true, rotation: 90}}});
+    project.documents.push(panel);
+    const G = WafflePanel.layout(project, panel), flat = WafflePanel.flatten(project, panel), turned = {...project, library: [...flat.defs.values()], documents: [...project.documents, flat.doc]}, model = WafflePanel.analyse(project, panel, {});
+    assert.ok(flat.defs.size <= project.library.length + 3 && model.defs.size <= project.library.length + 3, "one turned-over footprint for all its parts");
+    const placed = new Map(WafflePickAndPlace.computePlacements(model, {pnpAssembler: "none"}).placements.map(p => [p.ref, p])), bodies = WaffleSTEP.model(turned, flat.doc, {}).parts;
+    const ipc = WaffleIPC2581.build(project, panel, {date: new Date(2026, 0, 1), panelId: panel.id, model}).content, packages = new Map([...ipc.matchAll(/<Package name="([^"]+)"[\s\S]*?<\/Package>/g)].map(m => [m[1], [...m[0].matchAll(/<Pin number="([^"]+)"[^>]*>(?:<Xform[^>]*>)?\s*<Location x="([-\d.]+)" y="([-\d.]+)"/g)].map(q => [q[1], +q[2], +q[3]])]));
+    const components = new Map([...ipc.matchAll(/<Component refDes="([^"]+)" packageRef="([^"]+)"[^>]*>([\s\S]*?)<\/Component>/g)].map(m => [m[1], {pins: packages.get(m[2]), turn: +(/rotation="([-\d.]+)"/.exec(m[3])?.[1] || 0) * D, sign: /mirror="true"/.test(m[3]) ? -1 : 1, at: /<Location x="([-\d.]+)" y="([-\d.]+)"/.exec(m[3]).slice(1).map(Number)}]));
+    let k = 0;
+    for (const inst of G.instances) for (const own of doc.items) {
+      const ref = own.ref + "_" + inst.index, i = flat.doc.items.filter(i => i.kind === "part")[k++], defs = flat.defs, pads = defs.get(i.def).footprint.pads, c = components.get(ref);
+      assert.equal(i.layer || "Top", inst.mirror === (own.layer === "Top") ? "Bottom" : "Top", ref);
+      for (const [n, x, y] of LIB) {
+        const want = inst.T(at(project, own, [x, y])), pad = pads.find(p => p.number === n), pin = c.pins.find(p => p[0] === n);
+        nearPoint(A.world([pad.x, pad.y], i), want, 1e-3); nearPoint(at({library: [...defs.values()]}, i, [x, y]), want, 1e-3);
+        nearPoint([c.at[0] + c.sign * (pin[1] * Math.cos(c.turn) - pin[2] * Math.sin(c.turn)), c.at[1] + pin[1] * Math.sin(c.turn) + pin[2] * Math.cos(c.turn)], [want[0], G.H - want[1]], 2e-3);
+      }
+      const turn = ((placed.get(ref).rotation - A.pcbMirror.rotation(i, defs)) % 360 + 360) % 360; assert.ok(turn < 1e-6 || turn > 359.999, ref + ": pick and place");
+      nearPoint(origin(bodies.find(b => b.id === i.id)), inst.T(at(project, own, [1, -.5])), 2e-3);
+    }
+    // The order texts name the boards that lie flipped, and the direction of a turn.
+    const text = WafflePanel.describe(G, "Panel"); assert.match(text, /_2 .* 0 deg, flipped \(bottom side up\)/); assert.match(text, /_3 .* 90 deg clockwise, flipped/); assert.doesNotMatch(text, /_1 .*flipped/);
+    assert.match(WafflePanel.drawing(project, panel, {}).content, /90° clockwise · flipped/);
+    // ODB++ lists the parts of each board in the panel for every variant.
+    const variant = WaffleVariants.create(project, {name: "No S"}); WaffleVariants.setParts(project, variant.id, ["lS"], {fitted: false});
+    const data = WaffleODBData, out = new Map(); globalThis.WaffleODBData = {...data, electrical: (...a) => { const w = data.electrical(...a); return {...w, write: (files, root) => { const r = w.write(files, root); for (const [k, v] of files) out.set(k, v); return r; }}; }};
+    try { WaffleODB.build(project, doc.id, {panelId: panel.id}); } finally { globalThis.WaffleODBData = data; }
+    const bom = [...out].find(([k]) => /steps\/panel\/boms\/[^/]+\/bom$/.test(k))[1], refs = [...String(bom).matchAll(/^REF (\S+)/gm)].map(m => m[1]).sort();
+    assert.deepEqual(refs, ["T", "F", "O"].flatMap(r => [r + "_2", r + "_3"]).sort()); assert.match(String(bom), new RegExp("^BRD " + panel.name + "$", "m"));
+  }
+  for (const withModel of [false, true]) {
+    const {project, doc} = make(withModel);
+    project.variants = [{id: "v", name: "V", parts: Object.fromEntries(doc.items.map(i => ["l" + i.ref, {alternate: {def: "alt"}}]))}];
+    const read = variant => { const m = WaffleSTEP.model(project, doc, {variant}).parts, s = WaffleMCAD.snapshot(project, doc, {variant}).parts; return doc.items.map(i => [m.find(p => p.id === i.id), s.find(p => p.id === i.id)]); }, base = read(""), alt = read("v");
+    const ring = (list, near) => list.every(p => near.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-3)), points = p => { const f = WaffleSTEP.flattenLoop(p.body.loops[0], .02), out = []; for (let k = 0; k < f.length; k += 2) out.push([f[k], f[k + 1]]); return out; };
+    doc.items.forEach((i, k) => {
+      const [a, sa] = base[k], [b, sb] = alt[k];
+      if (withModel) { nearPoint(origin(b), at(project, i, [1, -.5]), 2e-3); a.model.placement.matrix.forEach((v, n) => near(b.model.placement.matrix[n], v, 1e-6)); }
+      else assert.ok(ring(points(a), points(b)) && ring(points(b), points(a)), i.ref + ": the alternate's body lies as the part's own");
+      assert.ok(ring(sa.body.outline, sb.body.outline) && ring(sb.body.outline, sa.body.outline), i.ref + ": the alternate's outline for MCAD");
+    });
   }
 }
 
