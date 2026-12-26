@@ -502,8 +502,8 @@ globalThis.WaffleMoreRules = (() => {
       count++;
       const r = R.first("viaCount", {kind: "net", name: net, net, span: [0, 127]});
       if (r && vias.length > r.max) {
-        ctx.flag(r, {id: vias[0].id, net, title: "Net " + net + " (" + vias.length + " vias)", what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
-          detail: "Net " + net + " has " + vias.length + " vias, exceeding the maximum of " + r.max + "."});
+        ctx.flag(r, {id: vias[0].id, net, title: "Net " + net + " (" + vias.length + (vias.length === 1 ? " via" : " vias"), what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
+          detail: "Net " + net + " has " + vias.length + (vias.length === 1 ? " via" : " vias") + ", exceeding the maximum of " + r.max + "."});
       }
     }
     return count;

@@ -65,7 +65,7 @@ globalThis.WaffleDRCView = (() => {
         document:doc?.name || "", documentId:doc?.id, time, ruleSummary:true});
       if (expanded) for (const r of passed) rows.push(rule(r));
     }
-    rows.push({class:"Info", source:"DRC", text:"Design rule check: " + result.total + " violation" + (result.total === 1 ? "" : "s") + " · " + result.rules.length + " rules checked · " + result.stats.ms + " ms",
+    rows.push({class:"Info", source:"DRC", text:"Design rule check: " + result.total + " violation" + (result.total === 1 ? "" : "s") + " · " + result.rules.length + " rule" + (result.rules.length === 1 ? "" : "s") + " checked · " + result.stats.ms + " ms",
       document:doc?.name || "", documentId:doc?.id, time});
     if (waived.length) {
       rows.push({class:"Info", source:"Waived", text:(waivedOpen ? "▾ " : "▸ ") + "Waived (" + waived.length + ")" + (waivedOpen ? " · click or Enter to hide" : " · click or Enter to list them"),

@@ -643,7 +643,7 @@ globalThis.WaffleRulesEditor = (() => {
         else if(f.kind==="profile")grid.append(field(f.label,profileSelect(r,f),"Min, preferred and max come from the stack-up profile on each layer."));
         else if(f.kind==="layers")extras.push(layersEditor(r,f));
         else if(f.kind==="connectTable")extras.push(connectTable(r,f));
-        else if(f.kind==="dfaMatrix")extras.push(el("p",(r[f.key]||[]).length+" package pairs. Edit the matrix in Design → Constraint manager → DFA.","rules-help"));
+        else if(f.kind==="dfaMatrix")extras.push(el("p",WaffleI18n.plural((r[f.key]||[]).length, "package pair")+". Edit the matrix in Design → Constraint manager → DFA.","rules-help"));
         else if(f.kind==="clearanceMatrix")extras.push(clearanceMatrix(r,f));
         else if(f.kind==="layerTable"&&(!f.optional||r[f.key]&&Object.keys(r[f.key]).length))extras.push(layerTable(r,f));
       }
@@ -669,7 +669,7 @@ globalThis.WaffleRulesEditor = (() => {
       function use(on){
         if(on===!!r.objects)return;
         if(on)r.objects={...stash};else{stash={...r.objects};r.objects=null;}
-        status.textContent=on?"Per object kind: set a cell to override the minimum clearance for that pair.":"Single value: the minimum clearance applies to every pair."+(Object.keys(stash).length?" Switch back before closing to keep the "+Object.keys(stash).length+" cell values.":"");
+        status.textContent=on?"Per object kind: set a cell to override the minimum clearance for that pair.":"Single value: the minimum clearance applies to every pair."+(Object.keys(stash).length?" Switch back before closing to keep the "+WaffleI18n.plural(Object.keys(stash).length, "cell value")+".":"");
         paint();(on?perKind:single).focus();
       }
       function cellInput(a,b){
@@ -851,7 +851,7 @@ globalThis.WaffleRulesEditor = (() => {
           if(selFromSource)checkSel=readCheckSel(selFromSource);
         }
         sourceAdoption=originalSet&&r.converted?{rules:JSON.stringify(normalize(working)),extras:JSON.stringify([...extras])}:null;
-        status.textContent=r.converted+" of "+r.total+" source rules converted. "+r.types+" rule types replaced.";paintTree();paintPane();
+        status.textContent=r.converted+" of "+WaffleI18n.plural(r.total, "source rule")+" converted. "+WaffleI18n.plural(r.types, "rule type")+" replaced.";paintTree();paintPane();
       }),button("Export source .RUL",safe(async()=>{await ctx.exportFile((doc.name||"Board").replace(/[\\/:*?"<>|]/g,"-")+".RUL",D.write(sources));})));
       const conversions=sourceConversions(sources,sourceView()),search=el("input"),list=el("div",null,"work-list rules-sources");
       search.type="search";search.placeholder="Find by name, kind or scope";search.setAttribute("aria-label","Find Altium rules");search.value=sourceQuery;
@@ -1076,7 +1076,7 @@ globalThis.WaffleRulesEditor = (() => {
           if(n)x.origin={...o,record:n};else x.origin=null;
         }
         sources=imported;sourceQuery="";select({kind:"sources"});
-        status.textContent=imported.length+" source rules loaded. Use a minimum or add rules, then Apply to keep the source rules for this board.";return;
+        status.textContent=WaffleI18n.plural(imported.length, "source rule")+" loaded. Use a minimum or add rules, then Apply to keep the source rules for this board.";return;
       }
       const content=f.text?await f.text():typeof f.arrayBuffer==="function"?new TextDecoder().decode(await f.arrayBuffer()):new TextDecoder().decode(f.bytes||[]);
       const data=validate(JSON.parse(content));working=fromFile(data);select({kind:"root"});

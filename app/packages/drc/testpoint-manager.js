@@ -338,7 +338,7 @@ globalThis.WaffleTestpointManager = (() => {
       const doc = board(), rep = getReport(doc);
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
-      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "\u00a0%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
+      setStatus(cov + " of " + WaffleI18n.plural(rep.summary.totalNets, "net") + " covered (" + pct + "\u00a0%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
       const rawQ = String(state.query || "").trim(), q = rawQ.toLowerCase();
       const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, project(), doc, {defs: defs(), domain: "nets"}) : null;
