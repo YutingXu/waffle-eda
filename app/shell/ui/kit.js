@@ -1118,6 +1118,8 @@ globalThis.WaffleUIKit = (() => {
   const holds = new WeakMap(), TYPED = "textarea,input:not([type=checkbox],[type=radio],[type=button])";
   // (A closed project is not kept for what was drawn of it.)
   const note = x => x && typeof x === "object" ? {ref: new WeakRef(x)} : {value: x}, is = (was, x) => was.ref ? was.ref.deref() === x : was.value === x;
+  const entering = i => G.WaffleNumericFields ? G.WaffleNumericFields.entering(i) : !!i?.waffleNumericEdited;
+  const refused = i => i.getAttribute("aria-invalid") === "true" && entering(i) && !G.WaffleNumericFields?.inFlight().length;
   function holdOf(container) {
     if (holds.has(container)) return holds.get(container);
     const active = container.ownerDocument.activeElement, on = (type, run, capture = true) => container.addEventListener(type, run, capture);
@@ -1127,9 +1129,10 @@ globalThis.WaffleUIKit = (() => {
       setTimeout(async () => {
         s.busy = !!s.press;
         if (!s.owed || s.busy) return;
-        // (A number that is refused stays, with its reason, to be put right.)
         const given = await G.WaffleLazy.finishNumericEdits(), [draw, subject, options] = s.owed || [];
-        if (draw && given !== false && container.isConnected) redraw(container, draw, subject, {...options, read: true});
+        // (A number that is refused stays, with its reason, to be put right, also when it was refused before this asked.)
+        const stays = given === false || [...container.querySelectorAll("input")].some(refused);
+        if (draw && !stays && container.isConnected) redraw(container, draw, subject, {...options, read: true});
       });
     }
     on("input", e => { s.typed = e.target; });
@@ -1161,12 +1164,12 @@ globalThis.WaffleUIKit = (() => {
    *  name stays: what follows it reads the live project. late: controls may come after draw() returns. keep(control, alike):
    *  whether the focused control gets the keyboard back (always, without it). */
   function redraw(container, draw, subject, options = {}) {
-    const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null, N = G.WaffleNumericFields;
+    const s = holdOf(container), d = container.ownerDocument, from = container.contains(d.activeElement) ? d.activeElement : null;
     const {late, keep, read} = options, [of, ...reads] = subject(), alike = !s.shown || s.shown[0] === of;
-    const same = alike && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x))), entering = i => !!(N ? N.entering(i) : i?.waffleNumericEdited);
+    const same = alike && (!s.shown || s.shown.length === reads.length + 1 && reads.every((x, i) => is(s.shown[i + 1], x)));
     const typed = !!from && (s.typed === from || entering(from));
-    // (A number that was just left is read before it is given.)
-    const unread = same && !read && [...container.querySelectorAll("input")].some(i => i !== from && entering(i) && !i.dataset.numericError);
+    // (A number that was just left is read before it is given. One refused before this was asked shows as refused again.)
+    const unread = same && !read && [...container.querySelectorAll("input")].some(i => i !== from && entering(i) && !refused(i));
     if (alike && from?.closest("[data-editing]") || same && (s.busy || unread || typed && (s.composing || from.type !== "search"))) {
       s.owed = [draw, subject, options];
       if (unread) s.pay();
