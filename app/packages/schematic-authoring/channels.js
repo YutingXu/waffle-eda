@@ -3129,7 +3129,7 @@ globalThis.WaffleSchChannels = (() => {
 
     // Enter repeats from any field, as the Repeat button does.
     card.addEventListener("keydown", e => {
-      if (e.key !== "Enter" || e.isComposing || e.target?.closest?.("button,select")) return;
+      if (e.key !== "Enter" || e.target?.closest?.("button,select")) return;
       e.preventDefault();
       commit();
     });

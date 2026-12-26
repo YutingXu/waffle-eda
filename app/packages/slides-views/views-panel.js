@@ -201,7 +201,7 @@ globalThis.WaffleViewsPanel = (() => {
       {label: many ? "Remove " + views.selected.size + " views" : "Remove", action: "views-remove", run: () => removeSelectedViews()}
     ]), v.name, x, y, anchor, {pointer});
   }
-  const menuKey = e => !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
+  const menuKey = e => !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
   function viewKeys(e) {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;

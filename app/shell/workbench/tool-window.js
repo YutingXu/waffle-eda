@@ -291,7 +291,7 @@ globalThis.WaffleToolWindow = (() => {
   }
 
   function onChildEscape(e) {
-    if (e.defaultPrevented || e.isComposing || e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented || e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const t = e.target;
     if (!t || t.closest?.("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
     if (t.matches?.("input[type=search], .ui-search input") && t.value) {
@@ -386,6 +386,7 @@ globalThis.WaffleToolWindow = (() => {
     };
     childWin.addEventListener("pagehide", onUnload);
     childWin.addEventListener("beforeunload", onUnload);
+    G.WaffleHostDocuments.gateComposition(childWin); // ahead of every other key listener
     childWin.addEventListener("keydown", forwardShortcut, true);
     childWin.addEventListener("keydown", onChildEscape);
     // As in the main window, a press or another window ends a key sequence.

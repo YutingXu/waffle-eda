@@ -193,7 +193,7 @@ globalThis.WaffleNavCommon = (() => {
       const earlyScope = new AbortController();
       const clear = event => {
         if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope && d.dataset.mode !== "insert") return;
-        if (event.type === "keydown" && (event.key !== "Backspace" || event.isComposing || input.value)) return;
+        if (event.type === "keydown" && (event.key !== "Backspace" || input.value)) return;
         event.preventDefault();
         d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
         syncPaletteScopes(d);
@@ -405,7 +405,7 @@ globalThis.WaffleNavCommon = (() => {
     statusBar.addEventListener("keydown", e => {
       // Inside an open menu of the bar (Grid) the key belongs to that menu, as before.
       if (/** @type {Element} */ (e.target).closest?.(".menu-items,[role=menu]")) return;
-      if (!e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) menu(e);
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) menu(e);
     });
   }
 

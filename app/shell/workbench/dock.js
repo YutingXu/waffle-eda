@@ -1656,7 +1656,7 @@ globalThis.WaffleDock = (() => {
   // Escape in a panel that did not handle it: a filled search field clears first; then the Library (a
   // picker, like Altium's Components panel) or a transient tool closes, and the keyboard goes back to the editor.
   function panelEscape(e) {
-    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "Escape" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const t = e.target, node = t.closest?.("[data-dock-panel]");
     if (!node || t.closest("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
     if (t.matches("input[type=search], .ui-search input") && t.value) {

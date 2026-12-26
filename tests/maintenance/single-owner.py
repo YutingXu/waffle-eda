@@ -1254,6 +1254,19 @@ def press_listener_findings(path, raw):
             yield match.start(), "takes a press on a canvas that may be for the object there, a tool or Pan; ask WaffleNavCommon.press()"
 
 
+# Keys of a composing input method never reach a listener (app/shell/ui/host-documents.js gateComposition), so a key
+# listener asks nothing about it. The checks from before the gate go as their files are touched: this may only shrink.
+COMPOSITION_CHECKS = 52  # the gate is one of them
+
+
+def composition_findings(raw):
+    if "isComposing" in raw:
+        code = IGNORED.sub(lambda m: blank(m[0]), raw)
+        for match in KEY_LISTENER.finditer(raw):
+            if code[match.start()] != " " and not match[1] and "isComposing" in (handler_text(raw, code, match.end()) or ""):
+                yield match.start()
+
+
 # The text of a listener that begins at `at`, in place or as a function of the file named there; None where it is not found.
 def handler_text(raw, code, at):
     name = re.match(r"\s*(\w+)\s*[,;)]", raw[at:])
@@ -1295,7 +1308,7 @@ def key_listener_findings(path, raw):
 
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
-    failed = False
+    failed, composing = False, []
     for base in SCRIPT_ROOTS:
         for file in sorted(f for f in (root / base).rglob("*") if f.suffix in (".js", ".cjs", ".mjs")):
             rel = file.relative_to(root).as_posix()
@@ -1305,6 +1318,10 @@ def repository_scan(root):
             for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source), *press_listener_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
+            composing += [f"{rel}:{source.count(chr(10), 0, index) + 1}" for index in composition_findings(source)]
+    if len(composing) > COMPOSITION_CHECKS:
+        print(f"{len(composing)} key listeners check isComposing, {COMPOSITION_CHECKS} did; host-documents.js keeps those keys from every listener: " + ", ".join(composing))
+        failed = True
     return failed
 
 
@@ -1538,6 +1555,9 @@ def controls():
                  """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true);"""):
         if list(press_listener_findings(EDITOR, asks)) or not list(press_listener_findings(EDITOR, asks + "\n" + copy)):
             raise SystemExit("single-owner press listener control failed: " + copy)
+    composes = """field.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) commit(); });"""
+    if not list(composition_findings(composes)) or list(composition_findings(composes.replace("keydown", "input"))):
+        raise SystemExit("single-owner composition control failed")
     if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):
         raise SystemExit("single-owner key listener control failed: a list entry with nothing behind it")
     kit = {

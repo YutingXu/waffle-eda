@@ -899,6 +899,7 @@ const groups={
     "./editor/browser-panel-chrome.js",
     "./ui/browser-owner-layers.cjs",
     "./ui/browser-pointer-drag.js",
+    "./ui/browser-composition.js",
     "./editor/browser-scripting-console.cjs",
   ],
   audits:[
