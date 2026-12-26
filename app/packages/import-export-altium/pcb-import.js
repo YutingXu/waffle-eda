@@ -2475,7 +2475,7 @@ globalThis.WafflePCB = (() => {
         const flats=regionRecords(raw,false,report,damaged("regions")),shapes=regionRecords(authored,true,report,damaged("shapebasedregions"));
         const byLayer=new Map(),stored=[],fillSources=[];let free=0,boards=0,cutouts=0,keepouts=0,pairs=0;
         let complete=!!(raw?.length&&!flats.damaged || authored?.length&&!shapes.damaged);
-        for(const {flat,shape,byRow} of pairedRegions(flats.rows,shapes.rows,fullRecords)){
+        for(const {flat,shape,byRow} of pairedRegions(flats.rows,shapes.rows,!!fullRecords)){
           const r=flat||shape,{p,net,owner,poly}=r;
           if(byRow)doc.sourceRecordVersion=Number(fullRecords);
           if(flat&&shape)pairs++;
@@ -2720,7 +2720,7 @@ globalThis.WafflePCB = (() => {
     const get=key=>streams.get(key+"6/data")||streams.get(key+"/data");
     const flats=regionRecords(get("regions"),false,()=>{}),shapes=regionRecords(get("shapebasedregions"),true,()=>{});
     if(flats.damaged||shapes.damaged)return null;
-    return pairedRegions(flats.rows,shapes.rows,fullRecords).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
+    return pairedRegions(flats.rows,shapes.rows,!!fullRecords).map(({flat,shape})=>({flat:flat?.index,shape:shape?.index}));
   }
   return {read,asciiRuleRecords,netNames,primitiveLocked,regionTwins,polygon,outline,regionGeometry,drillPlots,gerberPlots,addProfileJobs};
 })();
