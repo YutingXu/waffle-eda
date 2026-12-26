@@ -179,7 +179,7 @@
   "shared/parsers/sexpr.js|WaffleIO": 2,
   "shared/parsers/sexpr.js|WaffleKiCadImport": 1,
   "shared/parsers/sexpr.js|WaffleLibraryImportKiCad": 2,
-  "shared/parsers/sexpr.js|WaffleRules": 3,
+  "shared/parsers/sexpr.js|WaffleRules": 2,
   "shared/parsers/sexpr.js|kernel/geometry/resolved-geometry-curves.js": 1,
   "shared/pdf-fonts/pdf.js|WaffleMathPDF": 2,
   "shared/pdf-fonts/pdf.js|WafflePCBText": 1

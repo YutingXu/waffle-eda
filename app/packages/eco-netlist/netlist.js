@@ -453,7 +453,7 @@ globalThis.WaffleNetlist = (() => {
     let name = String(o.sheet_name || o.sheetName || "Netlist import").trim() || "Netlist import";
     const names = new Set(p.documents.map(d => up(d.name)));
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
-    const sheet = A.sheet("schematic", name);
+    const sheet = A.projectSheet(p, name);
     sheet.grid = 1.27;
     const cache = new Map(), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
     let x = 0, y = 0, rowH = 0;

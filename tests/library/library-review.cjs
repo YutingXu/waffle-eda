@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "fab-outputs",
-  "sch-objects", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "sch-objects", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "hierarchy", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, L = WaffleLibrary, W = WaffleFootprintWizard, F = WaffleFabOutputs;
 const date = new Date(2026, 10, 18);
 const dual = () => {

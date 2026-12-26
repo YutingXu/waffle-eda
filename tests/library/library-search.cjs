@@ -77,19 +77,34 @@ async function tables() {
   assert.equal(full.source.footprint.entry, "PackageAlias:SOIC-8_Test");
   assert.equal(full.footprint.pads.length, 8);
   assert.deepEqual(source.report.tableMissing, [{table: "sym-lib-table", nickname: "Outside"}]);
+  // KiCad also finds libraries beside the project folder, with a closing slash, and footprints in a folder of any name.
+  // Two files of one name are two libraries: a derived symbol extends its own file's.
+  const symbols = (pins, more = "") => `(kicad_symbol_lib (version 20241209) (symbol "BASE" (property "Reference" "U") (property "Footprint" "Lands:SOIC-8_Test")
+    (symbol "BASE_1_1" ${[...Array(pins)].map((_, n) => `(pin passive line (at 0 ${n * 2.54} 0) (length 2.54) (name "~") (number "${n + 1}"))`).join(" ")})) (symbol "KID" (extends "BASE")) ${more})`;
+  const beside = S.providers.memory(new Map([
+    ["board/fp-lib-table", {data: '(fp_lib_table (lib (name "Lands")(type "KiCad")(uri "${KIPRJMOD}/../lib/my-footprints/")) (lib (name "Above")(type "KiCad")(uri "${KIPRJMOD}/../../x.pretty")))'}],
+    ["lib/my-footprints/SOIC-8_Test.kicad_mod", {data: fixture("Lab_Package.pretty/SOIC-8_Test.kicad_mod")}],
+    ["a/Parts.kicad_sym", {data: symbols(2)}], ["b/Parts.kicad_sym", {data: symbols(3, '(symbol "ONLY_B" (extends "BASE"))')}]]));
+  const {library: both} = await S.refresh({id: "ki-beside", name: "Beside"}, beside);
+  assert.deepEqual(both.report.tableMissing, [{table: "board/fp-lib-table", nickname: "Above"}]);
+  assert.deepEqual(both.defs.map(d => [d.name, d.symbol.pins.length, d.footprint?.name]), [["BASE", 2], ["KID", 2], ["BASE", 3], ["KID", 3], ["ONLY_B", 3]].map(d => [...d, "SOIC-8_Test"]));
+  assert.equal(new Set(both.defs.map(d => d.id)).size, 5);
+  const kid = both.defs[3], read = new Map();
+  for (const p of S.needs(kid)) read.set(p, await beside.read(p));
+  assert.equal(S.materialise(kid, read).symbol.pins.length, 3);
   assert.deepEqual(WaffleKiCadModels.resolve(full.footprint.model3d.file), {variable: "KICAD8_3DMODEL_DIR", path: "Package_SO.3dshapes/SOIC-8_Test.step"});
   for (const path of ["../escape.step", "/abs.step", "Package/.hidden.step", "bad.wrl", "http://host/file.step"]) assert.equal(WaffleKiCadModels.resolve("${KICAD10_3DMODEL_DIR}/" + path), null);
-  const original = globalThis.WaffleHost, read = [];
+  const original = globalThis.WaffleHost, asked = [];
   globalThis.WaffleHost = {
     async chooseLibraryFolder(purpose) { assert.equal(purpose, "models"); return {grant: "test-models", name: "Models"}; },
-    async libraryFolderRead(grant, paths) { read.push([grant, paths]); return [{data: "SVNPLTEwMzAzLTIxOw=="}]; }
+    async libraryFolderRead(grant, paths) { asked.push([grant, paths]); return [{data: "SVNPLTEwMzAzLTIxOw=="}]; }
   };
   try {
     await WaffleKiCadModels.choose();
     const ref = full.footprint.model3d.file;
     assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
     assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
-    assert.deepEqual(read, [["test-models", ["Package_SO.3dshapes/SOIC-8_Test.step"]]]);
+    assert.deepEqual(asked, [["test-models", ["Package_SO.3dshapes/SOIC-8_Test.step"]]]);
     await WaffleKiCadModels.remove("*");
     assert.equal(await WaffleKiCadModels.load(ref), null);
   } finally { globalThis.WaffleHost = original; }
