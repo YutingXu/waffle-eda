@@ -767,31 +767,22 @@ globalThis.WaffleImportFormats = (() => {
     }
     return results;
   }
-  const bomOf = b => b[0] === 0xff && b[1] === 0xfe ? "utf-16le" : b[0] === 0xfe && b[1] === 0xff ? "utf-16be" : b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? "utf-8" : undefined;
-  // The bytes of a plain text file: its byte order mark, else UTF-8, else the Windows code page older tools write.
+  // The bytes of a text file another tool wrote: UTF-16 by its byte order mark (or the zero bytes of its first "<"),
+  // else UTF-8 when it is valid. Only then does the encoding an XML declaration names count, since tools copy or
+  // guess it; a file without one, or with one that cannot be true, is in the Windows code page.
   function decodeText(bytes) {
     if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
-    try { return new TextDecoder(bomOf(bytes) || "utf-8", {fatal: true}).decode(bytes); }
-    catch { return new TextDecoder("windows-1252").decode(bytes); /* silent: probe (not the encoding it looked like) */ }
+    const [a, b] = bytes, wide = a === 0xff && b === 0xfe || a === 0x3c && b === 0 ? "utf-16le" : a === 0xfe && b === 0xff || a === 0 && b === 0x3c ? "utf-16be" : null;
+    if (wide) return new TextDecoder(wide).decode(bytes);
+    try { return new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+    catch { // silent: probe (not UTF-8: the declared encoding below)
+      const western = new TextDecoder("windows-1252");
+      const declared = /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(western.decode(bytes.subarray(0, 256)))?.[1];
+      if (!declared || /^utf|^ucs|10646/i.test(declared)) return western.decode(bytes);
+      try { return new TextDecoder(declared).decode(bytes); }
+      catch { return western.decode(bytes); /* silent: probe (the runtime does not decode this encoding) */ }
+    }
   }
-  // The bytes of an XML file as text, in the encoding its declaration names (EAGLE writes UTF-8). A
-  // byte order mark wins over the declaration. The encodings read are this list's (labels to their WHATWG
-  // names, as TextDecoder reports them); any other, or one the runtime's decoder does not decode as named,
-  // is refused rather than read as the wrong characters.
-  const XML_ENCODINGS = {"utf-8": "utf-8", utf8: "utf-8", "us-ascii": "windows-1252", ascii: "windows-1252", "iso-8859-1": "windows-1252",
-    latin1: "windows-1252", "windows-1252": "windows-1252", cp1252: "windows-1252", "utf-16": "utf-16le", "utf-16le": "utf-16le", "utf-16be": "utf-16be",
-    "iso-8859-2": "iso-8859-2", "iso-8859-15": "iso-8859-15", "windows-1250": "windows-1250", "windows-1251": "windows-1251"};
-  function decodeXML(bytes) {
-    if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
-    const marked = bomOf(bytes);
-    const head = Array.from(bytes.subarray(0, 256), b => String.fromCharCode(b)).join("");
-    const declared = !marked && /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(head)?.[1];
-    const name = declared ? XML_ENCODINGS[declared.toLowerCase()] : marked || "utf-8";
-    let decoder;
-    try { decoder = name && new TextDecoder(name); } catch { decoder = null; /* silent: probe (the runtime does not decode it) */ }
-    if (!decoder || decoder.encoding !== name) throw Error("The XML declaration names an encoding that cannot be read: " + declared + ".");
-    return decoder.decode(bytes).replace(/^\uFEFF/, "");
-  }
-  return {handles, read, readSet, decodeText, decodeXML, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
     geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

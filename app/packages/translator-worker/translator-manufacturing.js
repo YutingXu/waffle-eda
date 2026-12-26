@@ -341,7 +341,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       if (library) sink.add("IDF library source", "kept", {file:pathOf(library)}, "The original selected library bytes are available in import data.");
     } else {
       primary = one(files, 64 * 1048576);
-      design = G.WaffleIDX.read(G.WaffleImportFormats.decodeXML(primary.bytes), {trace});
+      design = G.WaffleIDX.read(exchangeText(primary), {trace});
     }
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});

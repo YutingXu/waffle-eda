@@ -14,6 +14,7 @@ reader in app/shared/parsers/mcad-xml.js (no DTD, no entities) and STEP by the b
 Nothing referenced by a file (3D models, schema locations) is fetched.
 """
 from pathlib import Path
+import codecs
 import re
 
 from board_runner import MODULES, HERE
@@ -23,12 +24,11 @@ MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "
 TOOLS = ("mcad_status", "import_mcad_changes", "export_idx")
 FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|idf|brd)$", re.I), "step": re.compile(r"\.(step|stp)$", re.I)}
 CAPS = {"idx": 64 * 2**20, "idf": 32 * 2**20, "step": 32 * 2**20}
-XML_CODECS = {"utf-8": "utf-8-sig", "utf8": "utf-8-sig", "utf-16": "utf-16", "utf-16le": "utf-16-le", "utf-16be": "utf-16-be", "iso-8859-2": "iso-8859-2",
-              "iso-8859-15": "iso-8859-15", "windows-1250": "cp1250", "windows-1251": "cp1251",
-              **dict.fromkeys(("us-ascii", "ascii", "iso-8859-1", "latin1", "windows-1252", "cp1252"), "cp1252")}
-COVERAGE = {"export-idx-baseline": ("tool", "export_idx"), "export-idx-changes": ("tool", "export_idx"), "export-idx-response": ("tool", "export_idx"),
-            "export-idf": ("tool", "export_idx"), "import-idx": ("tool", "import_mcad_changes"), "import-step-outline": ("tool", "import_mcad_changes"),
-            "import-enclosure": ("tool", "mcad_status"), "mcad-panel": ("tool", "mcad_status")}
+# Encodings an IDX file may declare, as the app's TextDecoder reads them (WHATWG Encoding: ISO-8859-1 is windows-1252, GB2312 is GB18030).
+XML_CODECS = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "iso8859-11": "cp874", "tis-620": "cp874", "gb2312": "gb18030", "gbk": "gb18030",
+              "shift_jis": "cp932", "euc_kr": "cp949", "big5": "big5hkscs", "big5hkscs": "big5hkscs", "windows-949": "cp949", "x-sjis": "cp932", "x-gbk": "gb18030",
+              **{c: c for c in ("cp1250", "cp1251", "cp1252", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp866", "cp874", "cp932", "cp949", "gb18030", "euc_jp",
+                                "iso2022_jp", "koi8-r", "koi8-u", "mac-roman", *(f"iso8859-{n}" for n in (2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16)))}}
 
 
 def tools(T, edit, page):
@@ -66,6 +66,12 @@ def tools(T, edit, page):
                    pin_holes={"type": "boolean", "description": "Also every plated footprint hole (default false: free holes and non-plated footprint holes). Later change sets keep to it."},
                    vias={"type": "boolean", "description": "Also via holes (default false). Later change sets keep to it."}, output_dir=AU.OUTPUT, date=AU.DATE, **edit), ["kind"], "edit"))
 
+# The five bytes windows-1252 leaves open are control characters to a TextDecoder.
+WESTERN = "".join(bytes((b,)).decode("cp1252", "ignore") or chr(b) for b in range(256))
+COVERAGE = {"export-idx-baseline": ("tool", "export_idx"), "export-idx-changes": ("tool", "export_idx"), "export-idx-response": ("tool", "export_idx"),
+            "export-idf": ("tool", "export_idx"), "import-idx": ("tool", "import_mcad_changes"), "import-step-outline": ("tool", "import_mcad_changes"),
+            "import-enclosure": ("tool", "mcad_status"), "mcad-panel": ("tool", "mcad_status")}
+
 
 def _read(au, rel, kinds):
     root = au.server.path.parent.resolve()
@@ -85,21 +91,25 @@ def _read(au, rel, kinds):
 
 
 def _text(raw, kind):
-    """The file in its own encoding, as the app reads it (WaffleImportFormats.decodeText and decodeXML)."""
-    declared = kind == "idx" and re.match(rb"\s*<\?xml\s[^>]*?\bencoding\s*=\s*[\"']([A-Za-z0-9._:-]{1,40})[\"']", raw[:256])
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        codec = "utf-16"
-    elif declared and not raw.startswith(b"\xef\xbb\xbf"):
-        name = declared[1].decode()
-        codec = XML_CODECS.get(name.lower())
-        if not codec:
-            raise ValueError("The XML declaration names an encoding that cannot be read: " + name + ".")
-    else:
-        codec = "utf-8-sig"
+    """The file in its own encoding, as the app reads it (WaffleImportFormats.decodeText). A STEP file is ASCII, whatever its strings hold."""
+    if raw[:2] in (b"\xff\xfe", b"<\0"):
+        return raw.decode("utf-16-le", "replace").removeprefix("\ufeff")
+    if raw[:2] in (b"\xfe\xff", b"\0<"):
+        return raw.decode("utf-16-be", "replace").removeprefix("\ufeff")
     try:
-        return raw.decode(codec)
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return raw.decode("latin-1")
+        if kind == "step":
+            return raw.decode("latin-1")
+    declared = re.match(rb"\s*<\?xml\s[^>]*?\bencoding\s*=\s*[\"']([A-Za-z0-9._:-]{1,40})[\"']", raw[:256])
+    label = declared[1].decode().lower() if declared else "windows-1252"
+    try:
+        codec = XML_CODECS.get(label) or XML_CODECS.get(codecs.lookup(label).name)
+    except LookupError:
+        codec = None
+    if codec and codec != "cp1252":
+        return raw.decode(codec, "replace")
+    return codecs.charmap_decode(raw, "strict", WESTERN)[0]
 
 
 def mcad_status(au, a):

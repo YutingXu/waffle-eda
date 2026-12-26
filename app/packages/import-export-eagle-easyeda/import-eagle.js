@@ -70,7 +70,24 @@ globalThis.WaffleEagleImport = (() => {
     if (el.attrs.cap === "flat") reasons.push(REASON.cap);
     return reasons.join(" ") || undefined;
   }
-  const decodeXML = bytes => F().decodeXML(bytes);
+  // The bytes of an XML file as text, in the encoding its declaration names (EAGLE writes UTF-8). A UTF-8
+  // byte order mark wins over the declaration. The encodings read are this list's (labels to their WHATWG
+  // names, as TextDecoder reports them); any other, or one the runtime's decoder does not decode as named,
+  // is refused rather than read as the wrong characters.
+  const XML_ENCODINGS = {"utf-8": "utf-8", utf8: "utf-8", "us-ascii": "windows-1252", ascii: "windows-1252", "iso-8859-1": "windows-1252",
+    latin1: "windows-1252", "windows-1252": "windows-1252", cp1252: "windows-1252", "utf-16": "utf-16le", "utf-16le": "utf-16le", "utf-16be": "utf-16be",
+    "iso-8859-2": "iso-8859-2", "iso-8859-15": "iso-8859-15", "windows-1250": "windows-1250", "windows-1251": "windows-1251"};
+  function decodeXML(bytes) {
+    if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
+    const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    const head = Array.from(bytes.subarray(0, 256), b => String.fromCharCode(b)).join("");
+    const declared = !bom && /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(head)?.[1];
+    const name = declared ? XML_ENCODINGS[declared.toLowerCase()] : "utf-8";
+    let decoder;
+    try { decoder = name && new TextDecoder(name); } catch { decoder = null; /* silent: probe (the runtime does not decode it) */ }
+    if (!decoder || decoder.encoding !== name) throw Error("The XML declaration names an encoding that cannot be read: " + declared + ".");
+    return decoder.decode(bytes).replace(/^\uFEFF/, "");
+  }
   function parseXML(text, evidence) {
     const root = {name: "#root", attrs: Object.create(null), children: [], text: ""}, stack = [root], n = text.length;
     let count = 0;

@@ -105,8 +105,11 @@ class MCADTools(unittest.TestCase):
         for name in ("latin.idx", "wide.idx"):
             r = self.call("import_mcad_changes", {"path": name})
             self.assertEqual([p for p in r["proposals"] if p["status"] == "pending"], [], name)
-        (self.dir / "none.idx").write_bytes(text.replace('"UTF-8"', '"x-none"').encode())
-        self.assertIn("encoding that cannot be read: x-none", self.server.tool("import_mcad_changes", {"path": "none.idx"}, error=True))
+        for label, raw in {"utf-16": b"R\xe41", "x-none": b"R\xe41", "GB2312": "R\u00e41".encode(), "gbk": b"\xd6\xd0", "windows-1254": b"R\xe41"}.items():
+            body = text.replace('"UTF-8"', f'"{label}"').encode().replace("R\u00e41".encode(), raw)
+            (self.dir / "odd.idx").write_bytes(body)
+            r = self.call("import_mcad_changes", {"path": "odd.idx"})
+            self.assertEqual([p for p in r["proposals"] if p["status"] == "pending"], [], label)
 
     def test_a_pending_proposal_over_a_later_edit_is_marked(self):
         text = (FIX / "baseline.idx").read_text()

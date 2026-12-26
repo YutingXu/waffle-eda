@@ -442,6 +442,15 @@ const utf16 = new Uint8Array([0xff, 0xfe, ...new Uint8Array(Uint16Array.from(acc
 for (const bytes of [latin(accented.replace('"UTF-8"', '"ISO-8859-1"')), utf16])
   assert.ok(T.import([file("other.idx", bytes)], {translator:"idx"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
 assert.ok(T.import([file("latin.emn", latin(emn.text.replace(/"R1"/, '"R\xe41"')))], {translator:"idf"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
+// A declaration that cannot be true, or that the content does not need, refuses nothing.
+const refs = bytes => T.import([file("other.idx", bytes)], {translator:"idx"}).provenance.mechanical.design.parts.map(p => p.ref);
+const named = (name, text = baselineFile) => text.replace('"UTF-8"', '"' + name + '"');
+for (const name of ["utf-16", "GB2312", "Shift_JIS", "Big5", "windows-1254", "x-none"]) assert.ok(refs(named(name)).includes("R1"), name);
+assert.ok(refs(named("windows-1254", accented)).includes("R\xe41"), "UTF-8 whatever is declared");
+assert.ok(refs(latin(named("utf-16", accented))).includes("R\xe41") && refs(latin(named("x-none", accented))).includes("R\xe41"));
+let chinese = true;
+try { new TextDecoder("gbk"); } catch { chinese = false; } // the JavaScriptCore shim has no such table
+if (chinese) assert.ok(refs(latin(named("GB2312", baselineFile.replace(/>R1</g, ">\xd6\xd0<")))).includes("\u4e2d"));
 const base = T.export("idx", mc, {date, captureBaseline:true});
 assert.ok(base.details.baseline.seq === 1 && Object.keys(base.details.baseline.objects).length > 1);
 const placed = structuredClone(mc), boardForChanges = placed.documents.find(d => d.kind === "pcb");
