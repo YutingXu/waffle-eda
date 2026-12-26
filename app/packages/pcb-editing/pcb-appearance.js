@@ -479,6 +479,7 @@ globalThis.WafflePCBAppearance = (() => {
     // The footprint frame places the anchor. Glyph reflection belongs to the text row.
     const pose=textPose(item,(frame?.angle||0)+(item.angle||0),layer);
     item=globalThis.WafflePackedBoard.plain(item);
+    if(!frame)return {__proto__:item,...pose,x,y,upright:false};
     // Resolved fields and native lettering can inherit their authored text properties.
     return {__proto__:Object.getPrototypeOf(item),...item,...pose,x,y,upright:false};
   }
