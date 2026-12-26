@@ -1322,7 +1322,8 @@ globalThis.WaffleRigidFlex = (() => {
   // Gerber layers for coverlay, stiffeners and the region drawing. Returns
   // null for a board without flex data. Features use the fab-outputs feature
   // records ({t:"pour"|"region"|"stroke", ...}). exposed: for each side, what is open where the region has no
-  // solder mask (regions without a coverlay, and the openings of the others), as mask film features. coverOpenings:
+  // solder mask (regions without a coverlay, marked bare, and the openings of the others), as mask film features. Regions
+  // can overlap: fab-outputs.js exposedAt asks which one holds a point. coverOpenings:
   // the same, for the sides no region has a solder mask on. resolved: regionsResolved.
   function fabLayers(doc, defs, opts = {}) {
     const R = regionsResolved(doc, defs), out = [], warnings = [], coverOpenings = {}, exposed = {}, text = new Set(), kept = new Set(), thin = [];
@@ -1330,7 +1331,7 @@ globalThis.WaffleRigidFlex = (() => {
       const regs = R.regions.filter(g => g.coverlay[side]), bare = R.flexBoard && !R.regions.some(g => masked(g, side));
       if (!regs.length && R.regions.every(g => masked(g, side))) continue;
       const openings = coverlayOpenings(doc, defs, side, {project:opts.project, skipped:id => text.add(id), kept:id => kept.add(id)});
-      const open = [...R.regions.filter(g => !g.coverlay[side] && !masked(g, side)).map(g => g.points), ...openings.filter(o => !masked(o.region, side)).map(o => o.poly)].map(points => ({t:"region", points}));
+      const open = [...R.regions.filter(g => !g.coverlay[side] && !masked(g, side)).map(g => ({t:"region", points:g.points, bare:true})), ...openings.filter(o => !masked(o.region, side)).map(o => ({t:"region", points:o.poly}))];
       if (open.length) exposed[side] = open;
       if (bare) coverOpenings[side] = open;
       if (!regs.length) continue;

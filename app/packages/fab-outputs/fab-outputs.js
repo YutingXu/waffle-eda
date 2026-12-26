@@ -2550,10 +2550,16 @@ globalThis.WaffleFabOutputs = (() => {
 
   // Whether the copper at a point is open on a side of a rigid-flex board, or a panel of them, where it has no solder
   // mask: the coverlay has an opening there, or there is no coverlay (rigid-flex.js fabLayers). Where the board has a
-  // solder mask, the flashes of its film say it. For the outputs that state whether a land can be reached.
+  // solder mask, the flashes of its film say it. Where regions overlap or touch, the one that holds the point decides, as
+  // for the mask films. A panel has no regions of its own: each of its boards is of one stack.
+  // For the outputs that state whether a land can be reached.
   function exposedAt(model, side) {
-    const open = (model.flex?.exposed?.[side] || []).map(({points}) => ({points, box: A.bounds(points)}));
-    return ([x, y]) => open.some(({points, box: b}) => x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+    const open = (model.flex?.exposed?.[side] || []).map(({points, bare}) => ({points, bare, box: A.bounds(points)}));
+    return ([x, y]) => {
+      const region = open.length ? model.flex.regionAt?.([x, y]) : null;
+      if (region && (region.mask[side] || !region.coverlay[side])) return !region.mask[side];
+      return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+    };
   }
   return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,

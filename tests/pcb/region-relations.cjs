@@ -37,9 +37,8 @@ function net(seed, flex, blind) {
     pour("g", "Top", "GND", rect(1, 1, 29, 29)), pour("h", flex[1], "GND", rect(31, 1, 59, 29)), pour("k", "Bottom", "GND", rect(1, 1, 29, 29))], {flex}));
 }
 // A signal that changes from Top to Bottom beside the seam, between two ground planes, with a ground via of the flex near it.
-function change(blind, flex = ["Top", "Inner 1"]) {
-  const more = blind ? {fromLayer: flex[0], toLayer: flex[1]} : {};
-  const b = board([via("q", 29.7, 15, {}, "S"), via("w", 30.25, 15, more, "GND"), track("f", "Top", "S", [[20, 15], [29.7, 15]], .3), track("i", "Bottom", "S", [[29.7, 15], [20, 15]], .3)], {flex, planes: {"Inner 1": "GND", "Inner 2": "GND"}});
+function change(blind, flex = ["Top", "Inner 1"], ground = via("w", 30.25, 15, blind ? {fromLayer: flex[0], toLayer: flex[1]} : {}, "GND")) {
+  const b = board([via("q", 29.7, 15, {}, "S"), ground, track("f", "Top", "S", [[20, 15], [29.7, 15]], .3), track("i", "Bottom", "S", [[29.7, 15], [20, 15]], .3)], {flex, planes: {"Inner 1": "GND", "Inner 2": "GND"}});
   b.d.stackup.impedanceProfiles = [{id: "z", name: "z", type: "single", target: 50, tolerance: 90, layers: {Top: {enabled: true, reference: [null, "Inner 1"]}, Bottom: {enabled: true, reference: ["Inner 2", null]}}}];
   b.book = copy(rules(b)); b.book.list = [R.make("returnPath", "Return", {id: "return", layerChange: true, distance: 1}), R.make("width", "Width", {id: "width", min: .1, preferred: .3, max: 1, impedanceProfile: "z"})];
   return b;
@@ -63,6 +62,11 @@ test("the analyses read a through hole in the flex as one between the layers of 
     const through = net(k + 1, flex, false), between = net(k + 1, flex, true);
     for (const [name, read] of Object.entries(READERS)) { const a = read(through); assert.ok(a, name); assert.equal(differ(a, read(between)), null, `${name} on ${flex.join(" and ")}`); }
   });
+});
+test("a through via has the resistance of the flex, whichever of the board's layers the flex is made of", () => {
+  const drop = (flex, one) => READERS["power distribution"](board([comp("J1", "PTH", 40, 15, {}, "N"), comp("J2", "PTH", 50, 15, {}, "N"), via("v", 45, 15, {}, "N"), track("a", flex[0], "N", [[40, 15], [45, 15]], .3), track("b", flex[1], "N", [[45, 15], [50, 15]], .3)], {flex, one})).results[0].loads[0].drop_v;
+  const outer = ["Top", "Bottom"], [near, far] = [drop(INNER), drop(outer)];
+  assert.ok(near > 0); assert.equal(differ(near, far), null); assert.ok(drop(outer, true) > near * 1.02, "a rigid board is thicker");
 });
 test("so does the rule check, with a rule of every type", () => {
   const seen = new Set();
@@ -95,6 +99,13 @@ test("a ground via of the flex joins only its planes there for a signal beside t
   const live = b => { b.d.items = b.d.items.filter(i => i.net !== "S"); const p = [29.7, 15];
     return WaffleReturnPath.evaluateLive(b.d, b.defs, {net: "S", preview: {preview: [{points: [[20, 15], p], width: .3, layer: "Top"}, {points: [p, [20, 15]], width: .3, layer: "Bottom", head: true}], vias: [{x: p[0], y: p[1], diameter: .6, drill: .3}], layer: "Bottom"}}, {revision: 1}); };
   assert.deepEqual([through, between, both].map(b => live(b).vias.map(v => v.kind)), [["missing-via"], ["missing-via"], ["via"]]);
+  // A ground pad, and the pin of a part, are return paths as the via is. (A change of reference plane is judged by vias alone.)
+  for (const ground of [pad("w", 30.25, 15, {w: .6, h: .6, drill: .3}, "GND"), comp("w", "PTH", 30.25, 15, {}, "GND")]) {
+    const [one, two] = [["Top", "Inner 1"], INNER].map(flex => change(false, flex, ground));
+    assert.deepEqual([one, two].map(b => said(b).filter(v => v[1] === "Return path").length), [1, 0], ground.kind);
+    assert.deepEqual([one, two].map(b => READERS["signal integrity"](b).summary.return_path_issues), [1, 0], ground.kind);
+    assert.deepEqual([one, two].map(b => live(b).vias.map(v => v.kind)), [["missing-via"], ["via"]], ground.kind);
+  }
 });
 // Whether the other copper of a finding at a via is on a layer the flex lacks.
 function lacking(b, v, flex) { const o = b.d.items.find(i => i.id === (/^v/.test(v.id) ? v.otherId : v.id)); return !!o?.layer && o.layer !== "Multi" && !flex.includes(o.layer); }
