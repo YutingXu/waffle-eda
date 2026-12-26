@@ -324,6 +324,20 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual([track("Mechanical 16"), track("Mechanical 32"), track("MECHANICAL20")], [[72, 0x01020010], [72, 0x01020020], [72, 0x01020014]]);
 }
 
+// A slot and a land off its hole are written under Altium's own keys, and read back.
+{
+  const project = A.project("Slots"), board = project.documents.find(d => d.kind === "pcb"), land = {w: 2, h: 1, shape: "rect", x: 1, y: .25};
+  project.library.push({id: "s", name: "S", prefix: "J", footprint: {name: "S", shapes: [], pads: [
+    {number: "1", x: 1, y: 0, w: 2, h: 1, shape: "rect", drill: .5, slotLength: 1.2, slotAngle: 0, angle: 90, layer: "Multi", stackMode: "tmb", padStack: {Top: land, Mid: land, Bottom: {...land, y: 0}}}]}});
+  board.items.push({id: "j1", kind: "part", def: "s", ref: "J1", x: 20, y: 20, angle: 30, layer: "Top"});
+  const out = X.exportBoard(project, board), back = WaffleIO.read(out.name, out.bytes), pad = back.library.find(d => d.footprint?.pads?.length).footprint.pads[0];
+  assert.match(out.content, /\|HOLETYPE=2\|HOLEWIDTH=/); assert.doesNotMatch(out.content, /HOLELENGTH/);
+  assert.match(out.content, /\|PADYOFFSET30=/); assert.doesNotMatch(out.content, /PAD[XY]OFFSET31=/);
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-4, a + " is not " + b));
+  near([pad.slotLength, pad.drill, pad.x, pad.y], [1.2, .5, 1, 0]);
+  near(["Top", "Mid", "Bottom"].flatMap(k => [pad.padStack[k].x, pad.padStack[k].y]), [1, .25, 1, .25, 1, 0]);
+}
+
 // An empty sheet of a drawn schematic is still one of its sheets. An empty board, and the empty sheet of a project
 // that has only a board, are left out; a project with nothing drawn has nothing to export.
 {
