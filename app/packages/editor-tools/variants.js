@@ -190,7 +190,7 @@ globalThis.WaffleVariants = (() => {
     if (alt?.value != null) value = alt.value;
     // Parameter-only edits can mark or clear DNP. The merged parameters already
     // include library defaults, so reading the definition again would undo removals.
-    const dnp = entry?.params && entry.fitted == null && !alt ? baseDnp({...item, parameters: params}) : undefined;
+    const dnp = entry?.params && entry.fitted == null && !alt ? baseDnp({...globalThis.WafflePackedBoard.plain(item), parameters: params}) : undefined;
     return {ad, switched, defId: switched ? ad.id : item.def, value, params, dnp};
   }
   function resolve(project, variant) {
@@ -218,7 +218,7 @@ globalThis.WaffleVariants = (() => {
     const instances = channelEntries(project, v);
     const variantApplied = v ? {id: v.id, name: v.name} : null;
     function placement(item, doc, e = partEntry(v, item)) {
-      const copy = {...item};
+      const copy = {...globalThis.WafflePackedBoard.plain(item)};
       const fitted = fittedBy(e), alt = fitted ? e.alternate : null;
       if (fitted !== undefined) copy.dnp = !fitted;
       if (alt || e?.params) {
@@ -297,7 +297,7 @@ globalThis.WaffleVariants = (() => {
       return hit.pair;
     }
     const ov = overrideState(project, defs, item, baseDef, e, alt);
-    const view = Object.create(item);
+    const view = Object.create(globalThis.WafflePackedBoard.plain(item));
     view.value = ov.value;
     view.parameters = ov.params;
     const outDef = (!isPcb && ov.ad && ov.ad.symbol) ? ov.ad : baseDef;

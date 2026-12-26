@@ -494,13 +494,14 @@ globalThis.WaffleSI = (() => {
   }
   // The segments of a track the analysis reads (none for one it does not: no net, not on a copper
   // layer of the stack, filled, a keep-out); n is the segment's place in the board's order.
-  const analysed = (i, order) => i.kind === "track" && COPPER.test(i.layer || "Top") && Array.isArray(i.points) && !i.fill && !i.keepout && order.has(i.layer || "Top") && !!i.net;
+  const analysed = (i, order) => i.kind === "track" && COPPER.test(i.layer || "Top") && !i.fill && !i.keepout && order.has(i.layer || "Top") && !!i.net && Array.isArray(i.points);
   // k: the segment's place among its track's; item: the track.
   function segmentsOf(i, order, n0, out) {
     const net = i.net || "", layer = i.layer || "Top", li = order.get(layer), w = +i.width || .15;
+    const {points} = i;
     let n = 0;
-    for (let k = 1; k < i.points.length; k++) {
-      const a = i.points[k - 1], b = i.points[k], len = dist(a, b);
+    for (let k = 1; k < points.length; k++) {
+      const a = points[k - 1], b = points[k], len = dist(a, b);
       if (len > EPS) out.push({n: n0 + out.length, id: i.id, net, layer, li, w, a, b, len, k: n++, item: i});
     }
     return out;

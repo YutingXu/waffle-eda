@@ -39,7 +39,7 @@ async function queue() {
     forget(doc) { encCache.delete(doc); }
   };
   try {
-    new Function(readFileSync(resolve(app, "packages/pcb-pours/live-pour-worker.js"), "utf8"))();
+    for (const file of ["kernel/model/packed-board.js", "packages/pcb-pours/live-pour-worker.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
     const send = data => G.onmessage({data});
     const row = (id, width = 1) => ({id, kind:"track", width});
     const version = {seq:0, floor:1, outer:7, meanders:2, project:3, parameters:4, library:5, pours:6, others:"0,0"};

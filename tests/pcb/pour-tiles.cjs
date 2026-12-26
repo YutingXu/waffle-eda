@@ -215,6 +215,20 @@ for(const variant of [0,1,2,3]){
   const ids=Object.keys(r.out);assert.ok(ids.length>=1,"changed pours reported");
   for(const id of ids){const o=r.out[id];assert.ok(o.changed.length&&o.tiles.length>=o.changed.length);assert.ok(o.tiles.every(t=>t.rings.every(f=>f instanceof Float64Array)));}
 }
+// An edit looks through the whole board a fixed number of times, however many pours the board has.
+{
+  const passes=pours=>{
+    const doc=A.sheet("pcb","Many");doc.outline=rect(0,0,10*pours,10);
+    for(let k=0;k<pours;k++)doc.items.push(PP.make(rect(10*k+.5,.5,10*k+9.5,9.5),{id:"p"+k,layer:"Top",net:"GND",pourIndex:k}));
+    const via={id:"via",kind:"via",x:5,y:5,net:"S1",diameter:.6,drill:.3,layer:"Multi"};doc.items.push(via);
+    const st=PP.tiles.build(doc,defs,{});let n=0;
+    for(const [name,of] of [[Symbol.iterator,Array.prototype.values],["filter",Array.prototype.filter]])
+      Object.defineProperty(doc.items,name,{configurable:true,value(...x){n++;return of.apply(this,x);}});
+    via.x+=.4;assert.equal(PP.tiles.diff(doc,defs,st,{},["via"]).diffs.length,pours);
+    return n;
+  };
+  assert.equal(passes(24),passes(3),"passes over the board for one edit");
+}
 // One edit touches both ends of a single plane and an independent offscreen
 // plane. Every published tile and its display halo must match a completed solve.
 for(const removeDead of [false,true]){
