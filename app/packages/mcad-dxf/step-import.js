@@ -18,10 +18,10 @@
 //   colours  STYLED_ITEM and OVER_RIDING_STYLED_ITEM -> COLOUR_RGB or a pre-defined colour, on faces, shells, solids,
 //            mapped items and shapes; the innermost wins
 //   units    millimetre, metre, inch
-// Approximated: faces on any other surface (B-spline, cone, sphere, torus, revolution ...) are
-// drawn as their boundary polygon, triangulated on its best-fit plane; the result counts them.
-// Where a sphere, torus, cone or B-spline surface goes past its boundary along an axis, the triangles
-// go through its furthest point there, so the bounding box is that of the surface. A whole one is drawn as it is.
+// Approximated: faces on any other surface; the result counts them. One is drawn as its boundary polygon,
+// triangulated on its best-fit plane, and where a sphere, torus, cone or B-spline surface goes past its boundary along
+// an axis, through its furthest point there, so the bounding box is that of the surface. Where the boundary covers
+// itself on that plane, the face is meshed on its surface to the chord tolerance. A whole one is drawn as it is.
 // When nothing can be tessellated the caller falls back to the model's bounding box.
 //
 //   WaffleSTEPImport.LIMITS
@@ -32,7 +32,7 @@
 //   WaffleSTEPImport.summary(result)         -> one line for the UI
 // result: {parts:[{color:[r,g,b], positions, normals, indices}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
 //          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms},
-//          notes:[...]}
+//          notes:[...], ours: whether Waffle wrote the file, also when another tool has saved it again}
 globalThis.WaffleSTEPImport = (() => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
   function STEPCore() {
@@ -833,19 +833,20 @@ globalThis.WaffleSTEPImport = (() => {
 
       // ---------------------------------------------------------- 2D triangulation
       const area2 = R => { let s = 0; for (let i = 0, j = R.length - 1; i < R.length; j = i++) s += R[j][0] * R[i][1] - R[i][0] * R[j][1]; return s / 2; };
-      function triangulateFace(rings, touching) {
+      // touching: whether the rings of a face may meet.
+      const faceTriangles = touching => function triangulateFace(rings) {
         const ids = [], coords = rings.map((ring, i) => {
           if ((area2(ring) > 0) !== (i === 0)) ring.reverse();
           return ring.flatMap(([x, y, id]) => { ids.push(id); return [x, y]; });
         });
         try { return triangulate(coords, true, touching).map(i => ids[i]); }
         catch (e) { failed(e, ids.length); return new Uint32Array(); }
-      }
+      };
       // A region that cannot be triangulated costs more than one that can, and no triangle counts it.
       const failed = (e, points) => { if (!(e instanceof TriangulationError)) throw e; visit(8 * points); };
       // Lawson flips toward Delaunay on 2D coordinates UV (indexed by vertex id); boundary edges stay. bend, how far an edge
       // is from the surface, comes first.
-      function flip(T, UV, bend = () => 0) {
+      function flip(T, UV, bend = (a, b) => 0) {
         const key = (a, b) => a < b ? a * 4194304 + b : b * 4194304 + a, edges = new Map(), stack = [];
         for (let t = 0; t < T.length / 3; t++) for (let k = 0; k < 3; k++) { const kk = key(T[t * 3 + k], T[t * 3 + (k + 1) % 3]); const l = edges.get(kk); if (l) l.push(t); else edges.set(kk, [t]); }
         for (const [kk, l] of edges) if (l.length === 2) stack.push(kk);
@@ -892,7 +893,7 @@ globalThis.WaffleSTEPImport = (() => {
         for (const l of loops) { const ring = []; for (const p of l) { const d = sub(p, o); ring.push([dot(d, x), dot(d, y), flat.length]); flat.push(p); } if (ring.length >= 3) rings.push(ring); }
         if (!rings.length) return false;
         rings.sort((a, b) => Math.abs(area2(b)) - Math.abs(area2(a)));
-        const T = Array.from(triangulateFace(rings, touching));
+        const T = Array.from(faceTriangles(touching)(rings));
         if (!T.length) return false;
         const wn = norm(xd(M, z)), N = flat.map(() => wn), more = reach?.() || [], UV = [];
         if (more.length) for (const ring of rings) for (const q of ring) UV[q[2]] = q;
@@ -1296,7 +1297,7 @@ globalThis.WaffleSTEPImport = (() => {
           let best = Infinity, sum = 0, ends = 0, starts = -1, stops = -1;
           visit(e.length >> 6);
           for (let i = 0; i < e.length; i += 9) {
-            const x = p[0] - e[i], y = p[1] - e[i + 1], z = p[2] - e[i + 2], ex = e[i + 3], ey = e[i + 4], ez = e[i + 5], t = Math.max(0, Math.min(1, (x * ex + y * ey + z * ez) / (ex * ex + ey * ey + ez * ez)));
+            const x = p[0] - e[i], y = p[1] - e[i + 1], z = p[2] - e[i + 2], ex = e[i + 3], ey = e[i + 4], ez = e[i + 5], s = x * ex + y * ey + z * ez, l = ex * ex + ey * ey + ez * ez, t = s <= 0 ? 0 : s >= l ? 1 : s / l;
             const cx = x - t * ex, cy = y - t * ey, cz = z - t * ez, d = Math.sqrt(cx * cx + cy * cy + cz * cz);
             if (d < best - 1e-9) { best = d; sum = 0; ends = 0; starts = stops = -1; }
             if (d < best + 1e-9) { ends++; sum += cx * e[i + 6] + cy * e[i + 7] + cz * e[i + 8]; if (t === 1) stops = i; else if (t === 0) starts = i; }
@@ -1413,6 +1414,13 @@ globalThis.WaffleSTEPImport = (() => {
           return out;
         }
       }
+      // step-export.js names itself in the header, and the board's product after its assembly, which other tools keep.
+      function ours() {
+        if (/^[^#]*'Waffle STEP export /.test(text)) return true;
+        const names = new Set();
+        for (const [, e] of E) if (e.t === "PRODUCT") names.add(e.a?.[1]?.s);
+        return [...names].some(n => names.has(n + " PCB"));
+      }
       function shellFaces(sr, M, colour) {
         const sh = get(sr), a = args(sh, "CLOSED_SHELL") || args(sh, "OPEN_SHELL");
         if (!a) return;
@@ -1457,14 +1465,14 @@ globalThis.WaffleSTEPImport = (() => {
         for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) { if (P[i + k] < lo[k]) lo[k] = P[i + k]; if (P[i + k] > hi[k]) hi[k] = P[i + k]; }
         parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I)});
       }
-      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn as their boundary polygon.");
+      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn approximately, from their boundary.");
       if (stats.skipped) notes.push(stats.skipped + " faces could not be read or drawn and were skipped.");
       if (straight.size) notes.push([...straight].map(([type, n]) => n + " " + type).join(", ") + " could not be read; the edges on them are drawn straight.");
       if (unread.size) notes.push([...unread].map(([type, n]) => n + " " + type).join(", ") + " representation item" + (unread.size > 1 || [...unread.values()][0] > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
       stats.ms = Date.now() - t0;
-      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale};
+      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale, ours: ours()};
     }
     return {LIMITS, tessellate, read: readImport, readWriter, topShapes, Limit, triangulate, TriangulationError};
   }
