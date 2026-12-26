@@ -412,7 +412,7 @@ exports.activate = function (api, context) {
     view.push({type: "text", muted: true, text: "IBIS-based reflection and crosstalk on routed nets. Line impedance and delay come from the 2D field solver per cross-section; vias are lumped (barrel L and C, stubs after back-drill)."});
     if (st.notice) view.push({type: "text", level: st.notice.level === "error" ? "error" : st.notice.level === "warn" ? "warn" : "info", text: st.notice.text});
     const drivers = st.plan && st.plan.net === st.net ? st.plan.endpoints.filter(e => !e.special && e.canDrive).map(e => e.ref + "." + e.pin + " (" + (e.source === "ibis" ? e.model.name : "generic") + ")") : [];
-    view.push({type: "form", fields: [
+    view.push({type: "form", retainDraft: true, fields: [
       {key: "net", label: "Net", type: "string", value: st.net, placeholder: "select a track, or type a net"},
       {key: "mateNet", label: "Diff partner (optional)", type: "string", value: st.mateNet, placeholder: "auto for diff pairs"},
       {key: "driver", label: "Driver", type: drivers.length ? "enum" : "string", options: ["auto", ...drivers], value: drivers.find(d => d.startsWith(st.driver + " ")) || (drivers.length ? "auto" : st.driver)},

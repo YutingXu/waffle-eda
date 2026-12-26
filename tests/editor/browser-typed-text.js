@@ -5,7 +5,8 @@
 // Undo), findings, a library and a setting arrive, and the project is refreshed as from another window. After each the
 // text, the caret, the keyboard and the scroll are as they were, and the design has no half value. Then Enter gives it to
 // the project in front. A name field that was only opened creates nothing.
-// "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
+// "extension panels" are those the bundled extensions declare; what is entered in their forms also stays after its field is left,
+// until the form is sent. "numbers" leaves a number for the next field while the module that reads numbers is still loading, so that the number is
 // given under what is typed next. "units" changes the units after each length was given: none is read in the other unit.
 // Run: node tests/editor/browser-typed-text.js [group ...]; the groups are below, each fixture group (fixtures: all of them) and "<kind> dialogs".
 const assert = require("node:assert/strict");
@@ -85,7 +86,7 @@ const enter = async (page, mark) => { await page.keyboard.press("Enter"); await 
 const gives = async (page, within, field) => { const alone = await type(page, within, field); return !!alone && enter(page, alone.mark); };
 // Types in each field of what `within` shows, and lists what each kind of update loses. open() shows it (again). given:
 // whether Enter is to give the value. done: the fields checked already, by the group.
-async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"]} = {}) {
+async function check(page, within, surface, faults, {open = async () => {}, given = true, done = new Set(), most = 40, updates = ["held", "refreshed"], follow = settle} = {}) {
   await open(); await settle(page); // (a dialog that is still fading in shows no field yet)
   for (const field of (await page.evaluate(within => Typed.fields(within), within)).filter(f => !done.has(f)).slice(0, most)) {
     done.add(field);
@@ -96,7 +97,7 @@ async function check(page, within, surface, faults, {open = async () => {}, give
       const typed = await type(page, within, field); if (!typed) { done.delete(field); break; }
       if (typed.before.text !== typed.text) { if (show) console.log(`  (${surface} / ${field}, before ${update}: the keyboard is on ${typed.before.field}, "${typed.before.text}")`); continue; } // a picker of its own, a masked field
       count.fields++;
-      await page.evaluate(update => Typed.update(update), update); await settle(page);
+      await page.evaluate(update => Typed.update(update), update); await follow(page);
       const {before} = typed, now = await page.evaluate(within => Typed.now(within), within);
       if (!now.open) { if (show) console.log(`  (${surface} closed)`); return; } // (what a refresh closes is not this check's)
       if (now.field !== before.field) fault(`${update}, the keyboard is on ${now.field}`);
@@ -188,6 +189,29 @@ async function panels(page, faults, group) {
   }
 }
 
+// The panels that the bundled extensions declare: the commands that open each and show its other forms.
+const shows = {"waffle.spice":[["spice.show"], ["spice.run"], ["spice.modelWizard", "U1"]], "waffle.ai-assistant":[["ai.show"], ["ai.toggleSettings"]], "waffle.si":[["si.show"]]};
+async function extensionPanels(page, faults) {
+  const answered = page => page.waitForTimeout(700); // (the extension reads the design again, in its worker)
+  await go(page, "schematic"); await page.waitForFunction(() => globalThis.WaffleExtensions?.attached);
+  for (const {id, title} of await page.evaluate(() => WaffleBuiltinExtensionManifests.flatMap(({manifest}) => manifest.contributes.panels || []))) {
+    const within = `.ext-panel[data-extension="${id}"]`, options = {given:false, follow:answered};
+    assert.ok(shows[id], `a command that opens ${title}`);
+    for (const command of shows[id]) await page.evaluate(command => WaffleExtensions.execute(...command), command);
+    const fields = () => page.evaluate(within => Typed.fields(within), within), all = await fields();
+    const text = field => page.evaluate(([within, field]) => Typed.length(within, field)?.text, [within, field]);
+    const fault = (field, what) => faults.push(`${title} / ${field.split("|")[1]}: ${what}`);
+    await check(page, within, title, faults, options);
+    const left = await fields(); for (const field of all) if (!left.includes(field)) fault(field, "gone after an edit elsewhere");
+    for (const update of ["held", "refreshed"]) {
+      const entered = new Map();
+      for (const field of left) { await type(page, within, field); await page.keyboard.press("Tab"); await settle(page); entered.set(field, await text(field)); }
+      await page.evaluate(update => Typed.update(update), update); await answered(page);
+      for (const [field, was] of entered) { const now = await text(field); if (now !== was) fault(field, `${update}, "${was}", entered and not sent, is "${now}"`); }
+    }
+  }
+}
+
 async function preferences(page, faults) {
   await page.evaluate(() => { WafflePrefs.open("general"); });
   for (const id of await page.evaluate(() => WafflePrefs.pages().map(p => p.id))) await check(page, ".prf-dialog[open] .prf-page", `Preferences, ${id}`, faults, {given:false,
@@ -239,10 +263,11 @@ async function units(page, faults) {
   }
 }
 
-const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "preferences", "numbers", "units"];
+const kinds = ["pcb", "schematic", "drawing", "panel"], own = [...kinds.slice(0, 3).map(kind => kind + " properties"), "panels", "extension panels", "preferences", "numbers", "units"];
 const groups = {
   ...Object.fromEntries(kinds.slice(0, 3).map(kind => [kind + " properties", (page, session, faults) => properties(page, faults, kind)])),
   panels: async (page, session, faults) => panels(page, faults),
+  "extension panels": async (page, session, faults) => extensionPanels(page, faults),
   preferences: async (page, session, faults) => preferences(page, faults),
   numbers: (page, session, faults, fresh) => numbers(page, faults, fresh),
   units: (page, session, faults) => units(page, faults),

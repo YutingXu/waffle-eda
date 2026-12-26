@@ -974,6 +974,7 @@ const groups={
     "./editor/browser-late-openers.js",
     typedText("Properties","pcb properties","schematic properties","drawing properties"),
     typedText("Panels","panels","preferences"),
+    typedText("Extensions","extension panels"),
     typedText("Fixtures","fixtures"),
     typedText("BoardDialogs","pcb dialogs","panel dialogs"),
     typedText("SheetDialogs","schematic dialogs","drawing dialogs"),

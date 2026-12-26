@@ -30,7 +30,7 @@ const safeFile = n => String(n).replace(/[\\/:*?"<>|]+/g, "-").slice(0, 80);
 
 exports.activate = function (api, context) {
   const st = {...defaults(), benches: [], project: null, showNetlist: false, design: null, result: null, error: null, errorRefs: [], view: null, wizard: null, input: null};
-  let generation = 0, refreshTimer = null, saving = false, paintQueue = Promise.resolve(), paintRequest = 0;
+  let generation = 0, forms = 0, refreshTimer = null, saving = false, paintQueue = Promise.resolve(), paintRequest = 0;
   const painted = new Map(), paintTimes = [];
 
   const clearResult = (bump = false, dropWizard = false) => {
@@ -53,7 +53,7 @@ exports.activate = function (api, context) {
     }
   };
   function selectBench(bench) {
-    Object.assign(st, defaults());
+    Object.assign(st, defaults()); forms++;
     clearResult(true, true);
     if (!bench) return;
     st.bench = bench; st.name = bench.name || "Test bench";
@@ -393,7 +393,7 @@ exports.activate = function (api, context) {
     return [...out, ...extraTables(),
       btns([["Zoom in", "in"], ["Zoom out", "out"], ["◀ Pan", "left"], ["Pan ▶", "right"], ["Zoom to cursors", "cursors"], ["Cursors to view", "center"], ["Fit", "fit"]].map(([label, a]) => ({label, command: "spice.view", args: [a]}))),
       txt("Drag across the plot to zoom, Ctrl/⌘+wheel zooms, double-click fits. Click places cursor A, Shift+click cursor B.", {muted: true}),
-      {type: "form", fields: [fld("a", "Cursor A (" + xu.label.replace(/^.*\(|\)$/g, "") + ")", f(v.a)), fld("b", "Cursor B", f(v.b)), fld("lo", "View from", f(v.lo)), fld("hi", "View to", f(v.hi))],
+      {type: "form", retainDraft: true, fields: [fld("a", "Cursor A (" + xu.label.replace(/^.*\(|\)$/g, "") + ")", f(v.a)), fld("b", "Cursor B", f(v.b)), fld("lo", "View from", f(v.lo)), fld("hi", "View to", f(v.hi))],
         submit: {label: "Set cursors and view", primary: false, command: "spice.cursors"}}
     ];
   }
@@ -423,7 +423,8 @@ exports.activate = function (api, context) {
       dc: [[{key: "source", label: "Source", type: "enum", options: srcs, value: st.dc.source}, fld("start", "Start", st.dc.start), fld("stop", "Stop", st.dc.stop), fld("step", "Step", st.dc.step)], "Run DC sweep"]
     };
     const [fields, label] = defs[t] || defs.dc;
-    return {type: "form", fields: [...fields, ...common], submit: {label, command: "spice.run"}};
+    // (What is entered for a bench stays with it: another one is another form.)
+    return {type: "form", retainDraft: true, bench: forms, fields: [...fields, ...common], submit: {label, command: "spice.run"}};
   }
   async function render() {
     const d = st.design, benches = st.benches.filter(b => typeof b?.id === "string"), view = [hdr("Test benches")];
@@ -437,7 +438,7 @@ exports.activate = function (api, context) {
     view.push(settings, hdr("Probes"));
     if (!st.probes.length) view.push(txt("The first named nets are plotted. Select wires, labels or parts on the sheet to choose probes.", {muted: true}));
     view.push(btns([{label: "Probe selection", command: "spice.probeSelection"}, {label: "Clear probes", command: "spice.clearProbes"}]),
-      {type: "form", fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
+      {type: "form", retainDraft: true, bench: forms, fields: [fld("nets", "Probe nets (comma-separated)", st.probes.join(", "), {wide: true})], submit: {label: "Set probes", primary: false, command: "spice.setProbes"}});
     if (st.error) view.push(txt(st.error, {level: "error"}));
     if (st.errorRefs.length) view.push({type: "list", items: st.errorRefs.map(ref => ({label: ref, detail: "Show on schematic", command: "spice.locatePart", args: [ref]}))});
     if (st.result) view.push(hdr("Results"), ...resultView());
@@ -457,6 +458,7 @@ exports.activate = function (api, context) {
     try {
       await syncBenches();
       const out = await netlist(analysisSpecSafe());
+      followPart();
       if (st.result && (st.result.deck !== out.text || st.result.engine !== st.engine)) { st.result = null; st.view = null; }
       await drawProbes();
     } catch (e) {
@@ -545,6 +547,16 @@ exports.activate = function (api, context) {
     const {t} = MD.template(id), params = prior && priorId === id ? prior.params : x ? MD.fromPart(t.id, x.c, x.def, x.params) : {};
     st.wizard = {ref: row?.ref || null, part: row?.part || null, def: row?.def || null, template: t.id + "@" + t.v, params: JSON.parse(JSON.stringify(params || {})), check: null, plots: [], scope: "part"};
   }
+  // The wizard stays with its part while the design changes, and shows its values until some are entered.
+  function followPart() {
+    const w = st.wizard; if (!w?.part) return;
+    const row = st.design.out.coverage.rows.find(r => r.part === w.part);
+    if (!row) { st.wizard = null; return; }
+    w.ref = row.ref;
+    if (w.entered) return;
+    openWizard(row.ref, w.template); st.wizard.scope = w.scope;
+    if (JSON.stringify(st.wizard.params) === JSON.stringify(w.params)) st.wizard = w;
+  }
   function readWizard(values = {}) {
     const w = st.wizard, {t} = MD.template(w.template), params = {};
     for (const f of t.fields) {
@@ -555,7 +567,7 @@ exports.activate = function (api, context) {
       const old = w.params[f.k]; if (old && typeof old === "object" && old.quote && old.v === v) params[f.k].quote = old.quote;
     }
     if (values.scope === "component" || values.scope === "part") w.scope = values.scope;
-    if (JSON.stringify(params) !== JSON.stringify(w.params)) { w.params = params; w.check = null; w.plots = []; }
+    if (JSON.stringify(params) !== JSON.stringify(w.params)) { w.entered = true; w.params = params; w.check = null; w.plots = []; }
   }
   function benchPlot(m) {
     const res = m.res, sig = ["out", "vout", "a", "k", "i(vg)"].map(n => S.signal(res, n)).find(Boolean) || res.signals[0];
@@ -590,14 +602,14 @@ exports.activate = function (api, context) {
       btns(Object.values(MD.TEMPLATES).map(m => ({label: (m.id + "@" + m.v === w.template ? "● " : "") + m.title, command: "spice.wizardTemplate", args: [m.id + "@" + m.v]}))),
       txt(t.title + " (" + w.template + ") · rung " + rung + (v.defaults.length ? " · " + v.defaults.length + (v.defaults.length === 1 ? " Waffle default" : " Waffle defaults") : "") + (w.check ? " · bench " + (w.check.passed ? "passed" : "failed") : " · bench not run")),
       tbl(cols(["k", "Field"], ["v", "Value"], ["src", "Source"], ["req", ""]), t.fields.filter(f => v.recs[f.k]).map(f => ({k: f.label, v: v.recs[f.k].v, src: "[" + MD.chip(v.recs[f.k]) + "]", req: f.req ? "required" : ""}))),
-      {type: "form", fields, submit: {label: "Preview bench", command: "spice.wizardPreview"}, ...(w.ref ? {secondarySubmit: {label: "Save model for " + w.ref, command: "spice.wizardSave"}} : {})},
+      {type: "form", retainDraft: true, fields, submit: {label: "Preview bench", command: "spice.wizardPreview"}, ...(w.ref ? {secondarySubmit: {label: "Save model for " + w.ref, command: "spice.wizardSave"}} : {})},
       ...(w.check ? [tbl(cols(["m", "Bench"], ["got", "Measured", "right"], ["want", "Entered", "right"], ["ok", ""]),
         w.check.measures.map(m => ({m: m.label, got: m.error || fmtUnit(m.got, m.unit), want: m.want == null ? "" : fmtUnit(m.want, m.unit), ok: m.ok == null ? "" : m.ok ? "pass" : "FAIL"}))), ...w.plots] : []),
       txt("Not modelled: " + t.notModelled.join("; ") + ".", {muted: true}),
       btns([...(x?.part.sim ? [{label: "Clear " + w.ref + "'s model", command: "spice.clearModel", args: [w.ref]}] : []),
         ...(x?.def.sim ? [{label: "Clear shared component model", command: "spice.clearModel", args: [w.ref, "definition"]}] : []),
         {label: "Close wizard", command: "spice.wizardClose"}]),
-      ...(w.ref ? [{type: "form", fields: [fld("reason", "Exclude " + w.ref + " with reason", "", {wide: true})], submit: {label: "Exclude", command: "spice.exclude"}}] : [])
+      ...(w.ref ? [{type: "form", retainDraft: true, fields: [fld("reason", "Exclude " + w.ref + " with reason", "", {wide: true})], submit: {label: "Exclude", command: "spice.exclude"}}] : [])
     ];
   }
 
@@ -744,8 +756,8 @@ exports.activate = function (api, context) {
     api.events.on("documentChanged", () => {
       generation++;
       if (!st.input) return;
-      st.design = null; st.wizard = null; st.error = null; st.errorRefs = [];
-      if (st.result || painted.size || st.probes.length) {
+      st.design = null; st.error = null; st.errorRefs = [];
+      if (st.result || st.wizard || painted.size || st.probes.length) {
         clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh().catch(e => api.log(e.message)), 150);
       } else { st.input = null; return render(); }
     })
