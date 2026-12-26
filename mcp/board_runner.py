@@ -121,7 +121,8 @@ MODULES = ModuleTable({
     "calculation-checks": _app("packages/calculations/calculation-checks", "calculation-graph", "design-query-record"),
     "calculations": _app("packages/calculations/calculations", "calculation-intent", "calculation-checks"),
     "numeric-fields": _app("packages/calculations/numeric-fields", "calculations", "calculators", "design-query", "rules", "viastack", "pcb-edit", "sch-place"),
-    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "design-query-record"),
+    # Both name the nets of a sheet, and a signal harness on it joins them (WaffleSchHarness).
+    "hierarchy": _app("kernel/model/hierarchy", "model", "sch-objects", "sch-harness", "design-query-record"),
     "sheet-connections": _app("packages/schematic-authoring/sheet-connections", "hierarchy", optional=True),
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
@@ -181,8 +182,8 @@ MODULES = ModuleTable({
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
     "wire-edit": _app("packages/schematic-authoring/wire-edit", "model", "sch-objects"),
     "auto-wire": _app("packages/schematic-authoring/auto-wire", "model", "sch-objects", optional=True),
-    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects", "hierarchy", optional=True),
-    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", optional=True),
+    "sch-harness": _app("packages/schematic-authoring/sch-harness", "model", "sch-objects"),
+    "sch-place": _app("packages/schematic-authoring/sch-place", "edit-selection", "auto-wire", "wire-edit", "sch-harness", "hierarchy", optional=True),
     "sch-author": _app("packages/schematic-authoring/sch-author", "model", "sch-objects", "wire-edit", "parts", "eco", "pcb-edit"),
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book

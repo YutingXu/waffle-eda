@@ -147,6 +147,12 @@ class MCPTests(Client, unittest.TestCase):
         self.assertEqual(self.request("unknown", {})["error"]["code"], -32601)
         self.assertEqual(authored_files(self.path.parent), self.original)
 
+    def test_nets_are_read_with_signal_harnesses(self):
+        # Without WaffleSchHarness the nets of a signal harness split in silence, so whatever compiles nets loads it.
+        for name in ("hierarchy", "erc", "drc", "eco", "netlist", "bom", "board-runner", "import-link"):
+            with self.subTest(module=name):
+                self.assertIn("sch-harness", [module for module, _ in resolve((name,))])
+
     def test_net_tags_name_nets_as_the_app_does(self):
         # list_items(net=) and list_nets read power ports, ports and off-sheet connectors as net labels;
         # server.net_tag_name must agree with Waffle.isNetTag and Waffle.netTagName (app/kernel/model/model.js).
