@@ -71,11 +71,13 @@ globalThis.WaffleSchAppearance = (() => {
   // with one backslash is overlined whole, \RESET; "\\" at the start writes one literal backslash and the
   // rest follows the per-character rule. -> {text, bars: indices of overlined characters or null, all}
   let single=null;
-  // singleNegation(on, true) (the Preferences toggle) also redraws every pane and drops cached PCB text layouts.
+  // singleNegation(on, true) (the Preferences toggle, and a worker told the editor's preference with each request)
+  // also redraws every pane and drops cached PCB text layouts when that changes it.
   function singleNegation(v,redraw){
+    const was=single??=G.WafflePref?.get?.("schematic.singleNegation",true)!==false;
     if(v!==undefined)single=v!==false;
-    if(redraw){G.WafflePCBText?.clearCache?.();G.WaffleNavHost?.redraw?.(true);}
-    return single??=G.WafflePref?.get?.("schematic.singleNegation",true)!==false;
+    if(redraw&&single!==was){G.WafflePCBText?.clearCache?.();G.WaffleNavHost?.redraw?.(true);}
+    return single;
   }
   function negation(text,on=singleNegation()){
     text=String(text??"");

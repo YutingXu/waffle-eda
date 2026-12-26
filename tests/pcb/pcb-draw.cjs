@@ -63,8 +63,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.deepEqual(D.keepoutViolations(d, defs).map(v => v.id), [stack.id]);
   d.items = [stack, {...keeper, layer:"Top"}];
   assert.equal(D.keepoutViolations(d, defs).length, 0);
-  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:6.2}];
   assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, [], "a selectable hole outline cannot short a routed net");
+  // The plated wall of its drill can, and that of an unplated one cannot.
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  assert.equal(WaffleConnectivity.inspect(d, defs).shorts.length, 1);
+  d.items = [{...hole, net:"A", w:4, h:4, plated:false}, {...land, net:"B", x:5.5}];
+  assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, []);
 }
 
 // ---------------------------------------------------------------- arcs

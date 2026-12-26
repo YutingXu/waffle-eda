@@ -376,6 +376,27 @@ globalThis.WafflePCBAppearance = (() => {
     }
     return inside?0:distance;
   }
+  // The barrel rule. The plated wall of a pad's or via's drill is bare on a copper layer where the drill has its wall
+  // (WaffleLayers.holeOn) and no land is wider than it: there the wall is all the copper its net has. Another net's
+  // copper keeps the hole's clearance to it, and what reaches it of its own net is joined to it.
+  // mayBeBare: a quick no, from the pad or via alone, for one with a land wider than its drill on every layer.
+  function mayBeBare(p){
+    if(!(p.drill>0))return false;
+    const via=p.kind==="via",w=p.w??p.diameter,h=p.h??p.diameter,noWider=(a,b)=>p.drill>=Math.min(a,b)-.00001;
+    if(p.holeOnly===true||!via&&p.layer!=null&&p.layer!=="Multi"||noWider(w,h))return true;
+    return (via?p.stackMode==="full"||p.stackMode==="tmb":hasPadRows(p))&&
+      Object.values(p.padStack||{}).some(row=>row&&noWider(row.w??row.diameter??w,row.h??row.diameter??h));
+  }
+  function bareOn(p,parent,layer,board){
+    if(!mayBeBare(p)||p.kind!=="via"&&!padPlated(p,parent)||!WaffleLayers.holeOn(p,parent,layer,board))return false;
+    const land=WaffleLayers.onLayer(padLayer(parent,p),layer,p)?landGeometry(p,layer):null;
+    return !land||land.holeOnly;
+  }
+  // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
+  const viaOn=(via,layer,board)=>via.drill>0?WaffleLayers.holeOn(via,null,layer,board):
+    WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null;
+  // The layers of a board's copper (`copper` lists them) where it is bare.
+  const bareLayers=(p,parent,copper,board)=>mayBeBare(p)?copper().filter(layer=>bareOn(p,parent,layer,board)):empty;
   const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
   function filmLand(p,layer,copperLayers){
     const land=landGeometry(p,layer,copperLayers);
@@ -389,19 +410,19 @@ globalThis.WafflePCBAppearance = (() => {
     const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
     return {axis:[core[0],core.at(-1)],r};
   }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,viaOn,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
   const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
   // The drilled hole of a pad, for a track to keep clear of: its axis `from` `to` (one point when round), its radius
-  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: not one land covers it on all of them, so
-  // the barrel of a plated one is copper of its net there. null without a drill.
+  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: it may be without a land on some of
+  // them, and the barrel of a plated one is copper of its net there. null without a drill.
   function padHole(p,parent){
     if(!(p.drill>0))return null;
     const axis=padDrillCore(p,parent);
-    return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||padLayer(parent,p)!=="Multi"};
+    return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||mayBeBare(p)};
   }
   const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
@@ -479,6 +500,7 @@ globalThis.WafflePCBAppearance = (() => {
     // The footprint frame places the anchor. Glyph reflection belongs to the text row.
     const pose=textPose(item,(frame?.angle||0)+(item.angle||0),layer);
     item=globalThis.WafflePackedBoard.plain(item);
+    if(!frame)return {__proto__:item,...pose,x,y,upright:false};
     // Resolved fields and native lettering can inherit their authored text properties.
     return {__proto__:Object.getPrototypeOf(item),...item,...pose,x,y,upright:false};
   }
