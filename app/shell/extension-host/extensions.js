@@ -1997,7 +1997,7 @@ globalThis.WaffleExtensions = (() => {
         if (panel.view) painted = paintPanel(e, panel, true);
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
         if (tool) { if (!panel.tool) openPanelTool(e, panel); } else {
-          if (root.hidden) root.hidden = false; else globalThis.WaffleDock?.reveal(root.dataset.dockPanel);
+          if (root.hidden) root.hidden = false; else host?.revealPanel?.(root.dataset.dockPanel);
           doc.body.classList.remove("hide-right");
         }
         if (panel.wantFocus) focusPanel(panel);
