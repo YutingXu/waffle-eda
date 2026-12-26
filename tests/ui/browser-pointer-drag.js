@@ -13,6 +13,13 @@
 // view configuration title bar, the visual comparison's change-list sash and swipe divider, the
 // scripting console sash, the PCB List grip, the minimap and the notebook table column grip.
 //
+// A drag with nothing to show for itself until its release (a dock tab, a slide) commits on that release alone: a
+// lost release, a cancel and Escape (a dock tab) leave everything as it was, and another pointer neither steers nor
+// ends it. A tool's tab dragged out of the window still takes the tool with it.
+//
+// By finger: each handle has touch-action:none, or the browser pans and cancels the drag. The bar of a floating window
+// and a column grip are dragged by touch to the end; a finger on a panel's tab stays the strip's.
+//
 // Release commits, with a mouse, a pen and a touch: the comparison's change-list width is saved, the
 // minimap's view jump settles, and the table column takes its new width. Then the helper itself: a
 // handle removed mid-drag ends its drag exactly once.
@@ -56,10 +63,11 @@ const reach = (page, selector) => page.evaluate(selector => {
 
 // Drag the handle by dx, dy; take its capture; release; then cross it and release over it.
 // where reads what the drag drives (the handle's own position unless given). live: the drag shows
-// while it moves (the table grip only resizes on release).
-async function stolen(page, name, selector, [dx, dy], {where = null, live = true} = {}) {
+// while it moves (the table grip only resizes on release). finger: a finger drags the handle too.
+async function stolen(page, name, selector, [dx, dy], {where = null, live = true, finger = true} = {}) {
   const box = await reach(page, selector);
   assert.ok(box, name + ": its handle is shown");
+  if (finger) assert.equal(await page.evaluate(box => getComputedStyle(document.querySelectorAll(box.selector)[box.index]).touchAction, box), "none", name + ": the browser leaves a finger's drag to it");
   const at = () => page.evaluate(([box, where]) => {
     if (where) return String((0, eval)(where)());
     const r = document.querySelectorAll(box.selector)[box.index].getBoundingClientRect(); return Math.round(r.left) + "," + Math.round(r.top);
@@ -132,6 +140,37 @@ async function openTable(page) {
 }
 const tableWidth = "() => document.querySelector('.table-resize').closest('.table-col').getBoundingClientRect().width.toFixed(1)";
 
+// A drag that shows a ghost or a line and commits on release: every other end leaves state() as it was, and no trace.
+async function onlyRelease(page, name, handle, to, {state, trace, escape = false}) {
+  const cdp = await page.context().newCDPSession(page), read = f => page.evaluate(f => (0, eval)(f)(), f), before = await read(state);
+  const move = (x, y, buttons = 1) => cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved", x, y, button:buttons ? "left" : "none", buttons});
+  const other = (type, x, y) => page.evaluate(([type, x, y]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true, pointerId:77, pointerType:"touch", clientX:x, clientY:y})), [type, x, y]);
+  const ENDS = {
+    "a lost release": async at => { await move(to.x + 9, to.y + 9, 0); await move(at.x, at.y, 0); },
+    "a cancel": () => page.evaluate(({x, y}) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointercancel", {bubbles:true, composed:true, pointerId:1})), to),
+    ...(escape && {Escape: () => page.keyboard.press("Escape")}),
+  };
+  for (const [end, act] of Object.entries(ENDS)) {
+    const at = await reach(page, handle);
+    assert.ok(at, name + ": its handle is shown");
+    await page.mouse.move(at.x, at.y); await page.mouse.down(); await move((at.x + to.x) / 2, (at.y + to.y) / 2); await move(to.x, to.y);
+    const shown = await read(trace);
+    assert.ok(shown, name + ": the drag shows");
+    await other("pointermove", 500, 300); await other("pointerup", 500, 300);
+    assert.equal(await read(trace), shown, name + ": another pointer neither steers nor ends it");
+    await act(at); await frames(page);
+    assert.equal(await read(trace), null, name + ": " + end + " ends it");
+    await page.mouse.up(); await frames(page);
+    assert.equal(await read(state), before, name + ": " + end + " leaves everything as it was");
+  }
+  const at = await reach(page, handle);
+  await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(to.x, to.y, {steps:3}); await page.mouse.up();
+  await page.waitForFunction(([state, before]) => (0, eval)(state)() !== before, [state, before]);
+  assert.equal(await read(trace), null, name + ": the release ends it");
+  await cdp.detach();
+  return name;
+}
+
 async function pointerDrag(browser) {
   const covered = [], pages = [];
   try {
@@ -166,6 +205,42 @@ async function pointerDrag(browser) {
     await page.waitForFunction(() => !!document.getElementById("inspector").closest(".dock-float"));
     done(await stolen(page, "floating window bar", ".dock-float > .dock-group > .dock-tabs", [60, 40], {where:"() => { const r = document.querySelector('.dock-float').getBoundingClientRect(); return Math.round(r.left) + ',' + Math.round(r.top); }"}));
     await page.evaluate(id => WaffleDock.moveTo(id, {area:"right", mode:"end"}), id);
+
+    // A panel's tab: a floating window where it is dropped on the canvas; a window of its own beyond the edge.
+    const layout = "() => JSON.stringify(WaffleDock.current())", ghost = "() => document.querySelector('.dock-ghost')?.style.transform || null";
+    done(await stolen(page, "panel tab", "[data-dock-tab=components]", [-300, 200], {where:ghost, finger:false}));
+    done(await onlyRelease(page, "panel tab's drop", "[data-dock-tab=components]", {x:620, y:420}, {state:layout, trace:ghost, escape:true}));
+    await page.evaluate(() => WaffleDock.moveTo("components", {area:"right", mode:"end"}));
+    // Only a tool leaves the window.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleToolWindow"); (await WaffleLazy.need("WaffleFindReplace")).open();
+      globalThis.__pdOut = []; globalThis.__pdTool = WaffleToolWindow; globalThis.WaffleToolWindow = {...WaffleToolWindow, detach: id => __pdOut.push(id)};
+    });
+    await page.waitForFunction(() => !!document.querySelector("[data-dock-tab=find-replace]")?.getClientRects().length);
+    await frames(page);
+    const tool = await reach(page, "[data-dock-tab=find-replace]");
+    await page.mouse.move(tool.x, tool.y); await page.mouse.down(); await page.mouse.move(tool.x + 60, tool.y + 60, {steps:3}); await page.mouse.move(1470, 300, {steps:3});
+    assert.equal(await page.evaluate(() => document.querySelector(".dock-ghost").textContent), "Detach to window");
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => { globalThis.WaffleToolWindow = __pdTool; WaffleToolSurface.get("find-replace").close(); return __pdOut; }), ["find-replace"], "dropped beyond the edge, the tool leaves the window");
+
+    // A slide along its strip.
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, d = h.project().documents.find(d => d.kind === "schematic"), frame = WaffleSchObjects.make("frame", [0, 0], {w:60, h:40});
+      h.edit(() => { d.items.push(frame); }, "Frame", [{doc:d, items:[frame]}]);
+      h.act("views-panel");
+      await WaffleLazy.need("WaffleButterEditor");
+      for (const name of ["One", "Two", "Three"]) await WaffleButterEditor.apply("butter.slides.add", {name, source:{kind:"frame", documentId:d.id, frameId:frame.id}});
+    });
+    await page.getByRole("tab", {name:"Slides", exact:true}).click();
+    await page.waitForFunction(() => document.querySelectorAll(".ui-thumb[data-id]").length === 3);
+    // Wide enough for the three.
+    await page.evaluate(() => WaffleDock.moveTo(document.querySelector(".ui-thumb[data-id]").closest("[data-dock-panel]").dataset.dockPanel, {area:"float", rect:{x:100, y:100, w:1000, h:400}}));
+    await frames(page);
+    const last = await page.evaluate(() => { const r = [...document.querySelectorAll(".ui-thumb[data-id]")].at(-1).getBoundingClientRect(); return {x:r.right - 4, y:r.top + r.height / 2}; });
+    done(await onlyRelease(page, "slide's drop", ".ui-thumb[data-id]", last, {state:"() => [...document.querySelectorAll('.ui-thumb[data-id]')].map(t => t.dataset.id).join()",
+      trace:"() => document.querySelector('.ui-drag-lift, .ui-drop-line') ? 'shown' : null"}));
+    await page.evaluate(() => WaffleNavHost.act("views-panel"));
 
     // The Messages column grip, and its height grip (drawn when Messages stands on its own).
     await page.evaluate(() => WaffleNavHost.act("messages"));
@@ -288,6 +363,27 @@ async function pointerDrag(browser) {
       assert.ok(mini.settled >= 1, kind + ": the minimap's view jump settles on release");
       await cdp.detach();
       commits.push(kind);
+    }
+    // By finger: a floating window goes where its bar is dragged, a column grip sets its width, a panel's tab stays.
+    {
+      const p = pages.at(-1), cdp = await p.context().newCDPSession(p);
+      const id = await p.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);
+      await p.evaluate(id => WaffleDock.moveTo(id, {area:"float", rect:{x:240, y:160, w:420, h:360}}), id);
+      await p.waitForFunction(() => !!document.querySelector(".dock-float"));
+      const place = () => p.evaluate(() => { const r = document.querySelector(".dock-float").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), document.querySelectorAll(".dock-float").length].join(); });
+      const at = await place(), bar = await reach(p, ".dock-float > .dock-group > .dock-tabs");
+      await press(p, cdp, "touch", bar, [100, 80]);
+      assert.equal(await place(), at.split(",").map((n, k) => +n + [100, 80, 0][k]).join(), "touch: the floating window follows the finger to the end");
+      await press(p, cdp, "touch", await reach(p, ".dock-float [data-dock-tab]"), [200, 150]);
+      assert.equal(await place(), at.split(",").map((n, k) => +n + [100, 80, 0][k]).join(), "touch: a finger on its tab moves nothing");
+      await p.evaluate(() => WaffleNavHost.act("bom"));
+      await p.waitForFunction(() => !!document.querySelector("dialog.bom-dialog[open] thead .ui-sheet-resize")?.getClientRects().length);
+      const grip = await reach(p, "dialog.bom-dialog[open] thead .ui-sheet-resize");
+      await press(p, cdp, "touch", grip, [60, 0]);
+      const moved = await p.evaluate(g => { const r = document.querySelectorAll(g.selector)[g.index].getBoundingClientRect(); return Math.round(r.left + r.width / 2 - g.x); }, grip);
+      assert.ok(Math.abs(moved - 60) <= 3, "touch: a column grip follows the finger to the end (" + moved + " of 60 px)");
+      await p.evaluate(() => document.querySelector("dialog.bom-dialog[open]").close());
+      await cdp.detach();
     }
     // The table column takes its width on release, with each kind of pointer.
     const touchTable = await demo(browser, {touch:true, notebook:true});
