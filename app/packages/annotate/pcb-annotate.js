@@ -317,7 +317,7 @@ globalThis.WafflePCBAnnotate = (() => {
       }
       tbody.replaceChildren(frag);
       const schN = job?.schematic.length || 0, ovN = job?.overrides.length || 0;
-      const counts = result.rows.length + " footprints · " + result.changes.length + " to rename" +
+      const counts = WaffleI18n.plural(result.rows.length, "footprint") + " · " + result.changes.length + " to rename" +
         (state.backAnnotate ? " · " + schN + " schematic" + (ovN ? " · " + ovN + " channel override" + (ovN === 1 ? "" : "s") : "") : "");
       issuesEl.replaceChildren();
       if (result.issues.length) {
@@ -395,7 +395,7 @@ globalThis.WafflePCBAnnotate = (() => {
       applyBtn.disabled = dups.size > 0;
       status.textContent = dups.size
         ? dups.size + " duplicate board designator" + (dups.size === 1 ? "" : "s") + " — resolve duplicates before applying"
-        : rows.length + " channel components · " + total + " override" + (total === 1 ? "" : "s");
+        : WaffleI18n.plural(rows.length, "channel component") + " · " + total + " override" + (total === 1 ? "" : "s");
     }
     function render() {
       const rawQ = filter.value.trim(), q = rawQ.toLowerCase(), frag = document.createDocumentFragment();
