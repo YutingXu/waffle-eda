@@ -250,10 +250,8 @@ globalThis.WaffleChecksCross = (() => {
           // The live check's reply has no compiled project: the design worker sends it when asked.
           const conflicts = pinConflicts(p);
           let hierarchy;
-          if (conflicts.length && worker()) try {
-            const L = G.WaffleLiveSchematic || (yield G.WaffleLazy?.need?.("WaffleLiveSchematic"));
-            if (L && current()) hierarchy = (yield L.request(h, {signal:controller.signal})).hierarchy;
-          } catch (e) { if (e?.name === "AbortError") return retry(); notes.push("cross.pinMatrix: " + e.message); conflicts.length = 0; }
+          if (conflicts.length) try { hierarchy = yield K().state?.("erc")?.requestHierarchy?.(controller.signal); }
+          catch (e) { if (e?.name !== "AbortError") throw e; return retry(); }
           if (!current() || versions != null && versions !== versionsOf(p)) return retry();
           for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
           const r = run(p, {}, {findings, notes, conflicts, hierarchy});
