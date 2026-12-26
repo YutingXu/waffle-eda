@@ -129,13 +129,11 @@ globalThis.WaffleImport = (() => {
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
+    editorOf(model)?.putMoveBack?.();   // here, not when it is copied: that waits for a move, and this one is still in the hand
     // The model is copied when a worker takes it, which can be a while. An edit meanwhile is a new revision, and the
     // callers compare that.
     return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings()}, options,
-      job => () => {
-        editorOf(model)?.putMoveBack?.();
-        return {job: {...job, model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}};
-      });
+      job => () => ({job: {...job, model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}}));
   }
 
   // Source verification and the Altium folder chooser need individual records before a
