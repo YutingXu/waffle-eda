@@ -595,7 +595,8 @@ globalThis.WafflePCBDrawUI = (() => {
       if (!s || s.def.kind === "board" || s.def.kind === "room") { H.info("Edit the shape with the pointer; this tool takes no typed points."); return false; }
       click(p, H.pointer?.() || p); H.redraw();
       return true;
-    }
+    },
+    press, move: dragTo, drop, double, at
   };
 
   // What Rotate does in a tool, by degrees; undefined where nothing turns.
@@ -705,13 +706,20 @@ globalThis.WafflePCBDrawUI = (() => {
     const note = plannedEdit((RF, d, defs) => RF[PLANNED[o.kind].edit](d, o.id, fields, defs));
     if (note != null) H.info(o.row.name + " changed" + note); else H.inspect?.();
   }
-  // The hook of WaffleCanvasInput.documentHit: what the menu, touch and Zoom to Selected Object act on. One of several
-  // selected objects stands for them all.
-  function inputAt(point, scale) {
-    const now = plannedList(), o = point ? plannedAt(point, 6 / scale) || plannedAround(point) : now[0];
-    if (!o) return null;
-    const list = now.some(p => same(p, o)) ? now : [o];
-    return {item: {id: o.id, kind: o.kind}, box: A().bounds(list.flatMap(p => p.points)), label: plannedName(list), pick: () => pickPlanned(list), remove: () => removePlanned(list)};
+  // What lies under a press at p: a handle h of the selected outline it, else a planned object o, which is a line or an
+  // outline (line) or is around p. grip: the press takes hold of it. No e asks for a press with no key.
+  function under(p, scale, e = {}) {
+    const touch = e.pointerType === "touch", alt = e.altKey && !touch, add = e.shiftKey || e.ctrlKey || e.metaKey;
+    const heard = !touch || !e.ctrlKey && !e.shiftKey, s = heard ? active() : null, free = heard && !s, {it, h} = free && handleNow(p, add) || {};
+    const line = free && !alt && plannedAt(p, 6 / scale), o = line || free && !alt && plannedAround(p), on = o && plannedList().some(q => same(q, o));
+    return {s, it, h, alt, add, line, o, on, grip: s ? /^(board|room)$/.test(s.def.kind) || !alt && "press" : !!h || (line || on && !add && o.kind === "stiffeners") && "press"};
+  }
+  // One of several selected objects stands for them all.
+  function at(point, scale, e) {
+    const now = plannedList(), {grip, o, on} = point ? under(point, scale, e) : {o: now[0], on: true};
+    if (!o) return grip ? {grip} : null;
+    const list = on ? now : [o];
+    return {item: {id: o.id, kind: o.kind}, box: A().bounds(list.flatMap(p => p.points)), label: plannedName(list), pick: () => pickPlanned(list), remove: () => removePlanned(list), grip};
   }
   const outlineNow = () => { const it = selectedEditable() || plannedNow(); return it?.kind === "regions" ? null : it; };
   // Handles shown at this zoom: vertices at least 6 px apart, midpoints on edges of 16 px or more. A line of two points has no midpoint.
@@ -733,6 +741,8 @@ globalThis.WafflePCBDrawUI = (() => {
     for (let k = 0; k < (open ? n - 1 : n); k++) if (segPoint(p, points[k], points[(k + 1) % n]) <= tol) return {type: "edge", index: k, at: p};
     return null;
   }
+  // The handle of the selected outline at p, and the outline. add: a key that adds to the selection, which a planned object heeds.
+  function handleNow(p, add) { const it = outlineNow(), h = it && !(it.row && add) && handleAt(it.points, p, it.open); return h && {it, h}; }
   function dragPoints(d, q) {
     const {pts, h} = d;
     if (h.type === "vertex") return moveVertex(pts, h.index, q);
@@ -822,7 +832,7 @@ globalThis.WafflePCBDrawUI = (() => {
   const sessionRoom = s => s?.room ? globalThis.WaffleRooms?.list(H.doc()).find(r => r.id === s.room) || null : null;
   function roomPick(s, p) {
     const R = globalThis.WaffleRooms, room = sessionRoom(s), h = room && handleAt(room.points, p);
-    if (h) { vdrag = {room: room.id, h, pts: room.points.map(q => q.slice()), origin: snapped(p), alt: false, preview: null, moved: false}; return; }
+    if (h) { vdrag = {room: room.id, h, pts: room.points.map(q => q.slice()), origin: snapped(p), alt: false, preview: null}; return; }
     const hit = R?.roomAt(H.doc(), p);
     if (!hit) { H.info("Click inside a room to edit its shape. Esc ends."); return; }
     if (hit.locked) { H.info("Room " + hit.name + " is locked."); return; }
@@ -859,59 +869,48 @@ globalThis.WafflePCBDrawUI = (() => {
   // ---------- pointer
   function worldOf(e) { const c = H.canvas(), b = c.getBoundingClientRect(); return H.view().screenToWorld([e.clientX - b.left, e.clientY - b.top]); }
   const ours = e => H && e.target === H.canvas?.() && isPcb();
-  let tap = null, box = null;
-  function onPointerDown(e) {
-    tap = null;
-    if (!ours(e) || e.button !== 0 || H.panHeld?.()) return;
-    const touch=e.pointerType==="touch", alt=e.altKey && !touch;
-    if (touch && (e.ctrlKey || e.shiftKey)) return;
-    const s = active(), p = worldOf(e);
+  // The region around a press that this module left alone, and once that press has passed everything else untaken too.
+  let around = null, tap = null, box = null;
+  function press(p, e) {
+    const {s, it, h, alt, add, line, o, on, grip} = under(p, H.view().scale(), e);
     if (s?.def.kind === "board") {
       const shape = globalThis.WaffleBoardShape.current(H.doc()), h = boardHandleAt(shape, p);
       if (h) vdrag = {board: true, h, shape, origin: snapped(p), alt, preview: null};
-      swallow(e); grab(e); return;
+      return true;
     }
-    if (s?.def.kind === "room") { roomPick(s, p); swallow(e); grab(e); return; }
-    if (s) { if (alt) return; swallow(e); grab(e, false); click(snapped(p), p); return; }
-    const add = e.shiftKey || e.ctrlKey || e.metaKey, it = !H.drag?.() && outlineNow(), h = it && !(it.row && add) && handleAt(it.points, p, it.open);
-    if (!h) {
-      // A line or an outline is taken at once and moves with the pointer. Inside a stiffener or a region the press may
-      // also be the start of a selection box, so that one is taken when the pointer goes up in place.
-      const o = !alt && plannedAt(p, 6 / H.view().scale()), around = !alt && !o && plannedAround(p), now = plannedList(), on = q => now.some(n => same(n, q));
-      if (o && add) { togglePlanned(o); swallow(e); grab(e, false); return; }
-      if (o || around && !add && around.kind === "stiffeners" && on(around)) {
-        const one = o || around;
-        if (!on(one)) pickPlanned([one]);
-        const list = plannedList();
-        // A straight line moves square to itself, which keeps its ends on the board's edges.
-        vdrag = list.length === 1 && one.open && one.points.length === 2 ? {id: one.id, plan: one, h: {type: "edge", index: 0}, pts: one.points, origin: snapped(p), preview: null, moved: false}
-          : {group: list, origin: snapped(p), preview: null, moved: false};
-        swallow(e); grab(e);
-      } else if (around) tap = {o: around, add, at: [e.clientX, e.clientY]};
-      return;
+    if (s?.def.kind === "room") { roomPick(s, p); return true; }
+    if (s) { if (!alt) click(snapped(p), p); return !alt; }
+    if (h) {
+      vdrag = {id: it.id, plan: it.row && it, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null};
+      if (h.type === "vertex") hover = {...h, id: it.id};
+      return true;
     }
-    vdrag = {id: it.id, plan: it.row && it, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null, moved: false};
-    hover = h.type === "vertex" ? {...h, id: it.id} : hover;
-    swallow(e); grab(e);
+    // A line or an outline is taken at once and moves with the pointer. Inside a stiffener or a region the press may
+    // also be the start of a selection box, so that one is taken when the pointer goes up in place.
+    if (line && add) { togglePlanned(o); return true; }
+    if (grip) {
+      if (!on) pickPlanned([o]);
+      const list = plannedList();
+      // A straight line moves square to itself, which keeps its ends on the board's edges.
+      vdrag = list.length === 1 && o.open && o.points.length === 2 ? {id: o.id, plan: o, h: {type: "edge", index: 0}, pts: o.points, origin: snapped(p), preview: null}
+        : {group: list, origin: snapped(p), preview: null};
+      return true;
+    }
+    if (o) around = {o, add};
+    return false;
   }
-  function grab(e, capture = true) { if (vdrag) H.addLiveTool?.(live); try { H.canvas().focus(); if (capture && !globalThis.WaffleCanvasInput?.isReplay(e)) H.canvas().setPointerCapture(e.pointerId); } catch {} }
-  function swallow(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+  function dragTo(p) {
+    const d = vdrag, q = snapped(p);
+    if (!d.preview && dist(q, d.origin) <= 1e-9) return;
+    try { d.preview = d.board ? boardDrag(d, q) : d.group ? [q[0] - d.origin[0], q[1] - d.origin[1]] : dragPoints(d, q); } catch { /* keep the last valid preview */ }
+  }
   function onPointerMove(e) {
-    if (!H || !isPcb()) return;
-    if (e.target !== H.canvas?.() && !vdrag) { if (hover) { hover = null; clearHandleCursor(); H.redraw(); } return; }
-    const p = worldOf(e);
-    if (vdrag) {
-      const q = snapped(p);
-      vdrag.moved = vdrag.moved || dist(q, vdrag.origin) > 1e-9;
-      try { vdrag.preview = vdrag.board ? boardDrag(vdrag, q) : vdrag.group ? [q[0] - vdrag.origin[0], q[1] - vdrag.origin[1]] : dragPoints(vdrag, q); } catch { /* keep the last valid preview */ }
-      H.redraw(); return;
-    }
-    const s = active();
-    if (s) { H.redraw(); return; }
+    if (!H || vdrag || !isPcb()) return;
+    if (e.target !== H.canvas?.()) { if (hover) { hover = null; clearHandleCursor(); H.redraw(); } return; }
+    if (active()) { H.redraw(); return; }
     // Hover feedback over handles of the selected editable item.
     if (H.tool?.() !== "select" || H.drag?.()) { setHandleCursor(null, e); return; }
-    const it = outlineNow(), h = it && handleAt(it.points, p, it.open);
-    const next = h ? {...h, id: it.id} : null;
+    const {it, h} = handleNow(worldOf(e)) || {}, next = h ? {...h, id: it.id} : null;
     if ((next?.type) !== (hover?.type) || next?.index !== hover?.index) { hover = next; H.redraw(); }
     setHandleCursor(h, e);
   }
@@ -931,14 +930,15 @@ globalThis.WafflePCBDrawUI = (() => {
     if (list.length || kept.length) pickPlanned([...kept, ...list.filter(o => !kept.some(p => same(p, o)))]);
   }
   function onPointerUp(e) {
-    const press = tap, held = H?.drag?.(), marquee = held?.kind === "box" && held.moved;
+    const region = tap, held = H?.drag?.(), boxed = held?.kind === "box";
     tap = null;
-    if (press && !marquee) { if (press.add) togglePlanned(press.o); else pickPlanned([press.o]); return; }
-    if (marquee && ours(e) && plannedObjects().length) box = {area: A().bounds([held.origin, worldOf(e)].map(H.view().worldToScreen)), kept: plannedList()};
-    if (!vdrag) return;
+    if (boxed && held.moved) { if (ours(e) && plannedObjects().length) box = {area: A().bounds([held.origin, worldOf(e)].map(H.view().worldToScreen)), kept: plannedList()}; }
+    else if (region?.add) togglePlanned(region.o);
+    else if (region && boxed) pickPlanned([region.o]);
+  }
+  function drop() {
     const d = vdrag; vdrag = null;
-    swallow(e);
-    if (!d.moved || !d.preview) { H.redraw(); return; }
+    if (!d.preview) { H.redraw(); return; }
     if (d.board) {
       const problem = boardContourProblem(d.shape, d.preview, d.h?.ref?.contour ?? -1);
       if (problem) { H.info(problem + " Nothing changed."); H.redraw(); return; }
@@ -951,27 +951,17 @@ globalThis.WafflePCBDrawUI = (() => {
     const it = d.plan || H.doc().items.find(i => i.id === d.id); if (!it) return;
     applyPoints(it, d.preview, d.h.type === "vertex" ? "Vertex moved" : d.h.type === "mid" ? (d.alt ? "Edge made an arc" : "Vertex added") : "Edge moved");
   }
-  function onContext(e) {
-    if (!ours(e)) return;
-    // Anything less, the editor's right-click ends as Escape does.
-    const s = active(); if (s && closable(s)) { swallow(e); complete(s); }
-  }
-  function onDblClick(e) {
-    if (!ours(e)) return;
+  function double(p, e) {
     const s = active();
-    if (s) {
-      // Double-click closes a shape or finishes a line (Chrome reports detail 0 on pointerdown).
-      if (closable(s)) { swallow(e); complete(s); }
-      return;
-    }
-    if (H.tool() !== "select") return;
-    const at = worldOf(e);
-    if (plannedNow() && (plannedAt(at, 6 / H.view().scale()) || plannedAround(at))) { swallow(e); globalThis.WaffleWorkbench.revealPanel("properties"); return; }
+    // Double-click closes a shape or finishes a line (Chrome reports detail 0 on pointerdown).
+    if (s) { const done = closable(s); if (done) complete(s); return done; }
+    if (!isPcb() || H.tool() !== "select") return false;
+    if (plannedNow() && (plannedAt(p, 6 / H.view().scale()) || plannedAround(p))) { globalThis.WaffleWorkbench.revealPanel("properties"); return true; }
     const hit = H.hit?.(H.canvas(), e.clientX, e.clientY)?.item;
-    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI?.open) return;
-    swallow(e);
+    if (hit?.kind !== "polygon" || hit.cutout || !globalThis.WafflePolygonPourUI?.open) return false;
     H.select([hit.id], hit.id);
     WafflePolygonPourUI.open({...pourBase(), polygon: hit});
+    return true;
   }
   // ---------- rendering (navigation host renderer: world-space overlay + board handles)
   function ink(layer) { return globalThis.WafflePCBAppearance?.color?.(layer) || "#ffd400"; }
@@ -1758,22 +1748,15 @@ globalThis.WafflePCBDrawUI = (() => {
     host.on("move-end", boxPlanned);
     host.on("selection", () => { planned = []; hover = null; clearHandleCursor(); });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
-    const resetDraw = () => { session = null; planned = []; tap = box = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
+    const resetDraw = () => { session = null; planned = []; around = tap = box = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
     host.on("document", resetDraw);
     if (host.onProjectScope) host.onProjectScope(scope => scope.add(resetDraw));
     else host.on("replace", resetDraw);
     if (typeof window !== "undefined") {
-      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("pointerdown", () => { around = tap = null; }, true);
+      window.addEventListener("pointerdown", () => { tap = around; });
       window.addEventListener("pointermove", e => { onPointerMove(e); const k = !vdrag && !H.drag?.() && e.target === H.canvas?.() && active()?.def.kind; if (k === "board") boardHover(worldOf(e), e); else if (k === "room") roomHover(worldOf(e), e); }, true);
       window.addEventListener("pointerup", onPointerUp, true);
-      const cancelDraw = e => {
-        if (vdrag && e.target === H.canvas?.()) { vdrag = null; hover = null; clearHandleCursor(); H.redraw(); }
-        else if (e.type === "pointercancel" && e.target === H.canvas?.()) clearHandleCursor();
-      };
-      window.addEventListener("pointercancel", cancelDraw, true);
-      window.addEventListener("lostpointercapture", cancelDraw, true);
-      window.addEventListener("contextmenu", onContext, true);
-      window.addEventListener("dblclick", onDblClick, true);
       // A shown measurement goes with Escape, whatever else the editor ends with it.
       window.addEventListener("keydown", e => { if (e.key === "Escape" && result && (e.target === H.canvas?.() || e.target === document.body)) { result = null; H.redraw(); } }, true);
     }
@@ -1790,7 +1773,7 @@ globalThis.WafflePCBDrawUI = (() => {
       click(at);
       if (net && session) session.net = net;
       H.redraw();
-    }, inspectTool, inspectItem, inputAt, openProperties, touchGrips, get session() { return active(); }, get inspected() { return active() || plannedList()[0]; }, get result() { return result; }
+    }, inspectTool, inspectItem, openProperties, touchGrips, get session() { return active(); }, get inspected() { return active() || plannedList()[0]; }, get result() { return result; }
   };
   globalThis.WaffleNavCommon?.ready?.(install);
   return api;

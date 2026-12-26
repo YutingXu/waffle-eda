@@ -89,6 +89,20 @@ function makeBoard(items, rulesList, defs = new Map()) {
   const {doc, defs, rules} = makeBoard(items, [rule]);
   const out = R.drc(doc, defs, rules, {types: ["smtToPlane"]});
   assert.equal(out.violations.length, 2, "VCC (5 mm) and FAR (90 mm) flagged; GND (1 mm) passes");
+  // Pads of one net on two sides: the blind via beside them serves the top one only.
+  const sides = makeBoard([
+    ...["Top", "Bottom"].map(layer => ({id: layer, kind: "pad", net: "VCC", layer, number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect"})),
+    {id: "blind", kind: "via", net: "VCC", layer: "Multi", fromLayer: "Top", toLayer: "Inner 1", x: 1, y: 0, diameter: 0.6, drill: 0.3},
+    {id: "through", kind: "via", net: "VCC", layer: "Multi", x: 20, y: 0, diameter: 0.6, drill: 0.3}
+  ], [rule]);
+  // (With the via stacks' module, which says itself where a via has a land, and without it.)
+  const stacks = globalThis.WaffleViaStack;
+  assert.ok(stacks);
+  for (const VS of [stacks, undefined]) {
+    globalThis.WaffleViaStack = VS;
+    assert.deepEqual(R.drc(sides.doc, sides.defs, sides.rules, {types: ["smtToPlane"]}).violations.map(v => [v.id, v.otherId, v.actual]), [["Bottom", "through", 20]]);
+  }
+  globalThis.WaffleViaStack = stacks;
 }
 
 // 4. SMT Neck-Down (respects entry-edge orientation on rectangular pads)

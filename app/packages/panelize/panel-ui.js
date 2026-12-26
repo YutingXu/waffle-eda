@@ -131,9 +131,10 @@ globalThis.WafflePanelUI = (() => {
   }
   const cursorFor = h => !h ? "" : h.kind === "gapx" ? "ew-resize" : h.kind === "gapy" ? "ns-resize" : h.kind === "rail" ? (h.side === "top" || h.side === "bottom" ? "ns-resize" : "ew-resize")
     : h.kind === "tab" ? (h.tab.side === "top" || h.tab.side === "bottom" ? "ew-resize" : "ns-resize") : "pointer";
+  const reach = () => Math.max(.3, 6 / (H.view().scale() || 1));
   function world(e) {
-    const c = H.canvas(), v = H.view(), r = c.getBoundingClientRect();
-    return {p: v.screenToWorld([e.clientX - r.left, e.clientY - r.top]), tol: Math.max(.3, 6 / (v.scale() || 1))};
+    const r = H.canvas().getBoundingClientRect();
+    return {p: H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), tol: reach()};
   }
   const sameHit = (a, b) => (!a && !b) || (a && b && a.kind === b.kind && a.index === b.index && a.side === b.side && a.tab?.key === b.tab?.key && a.tab?.t === b.tab?.t && a.inst?.index === b.inst?.index);
   const snap = (v, step, e) => e.altKey ? r4(v) : Math.round(v / step) * step;
@@ -143,7 +144,7 @@ globalThis.WafflePanelUI = (() => {
     else if(hit.kind==="tab"){state.tab={key:hit.tab.key,t:hit.tab.t};state.sel=null;}
     refreshInspector(); syncDialog(); H.redraw();
   }
-  function inputAt(point,scale) {
+  function at(point,scale,e) {
     const doc=liveDoc(),G=doc&&layoutOf(doc);
     if(!G)return null;
     let hit;
@@ -160,7 +161,7 @@ globalThis.WafflePanelUI = (() => {
     const box=hit.inst?.box||hit.tab?.rect||[...hit.at,...hit.at];
     const label={cell:"Board cell",tab:"Board tab",gapx:"Column spacing",gapy:"Row spacing",rail:"Panel rail"}[hit.kind];
     // Spacing and rail handles are always-on grips: a finger drags them like a grip of a selection.
-    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab",pick:()=>pick(hit)};
+    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab"&&!e?.ctrlKey&&!e?.metaKey,pick:()=>pick(hit)};
   }
 
   // Tab fractions along one edge: the dragged set, or the even spacing perEdge gives.
@@ -169,24 +170,20 @@ globalThis.WafflePanelUI = (() => {
     const n = P.tabs.perEdge; return Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
   }
 
-  function onDown(e) {
-    if (!H || e.button !== 0 || !liveDoc() || !H.allowsHover?.(H.canvas?.()) || e.target !== H.canvas?.() || e.ctrlKey || e.metaKey) return;
-    const doc = liveDoc(), G = layoutOf(doc);
-    if (!G) return;
-    const {p, tol} = world(e), hit = hitAt(G, p, tol);
-    if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return; }
-    e.preventDefault(); e.stopPropagation();
-    state.drag = {hit, pointerId:e.pointerId, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
-    H.addLiveTool?.(held);
-    if (hit.kind !== "cell") H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
-    try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+  function press(p, e) {
+    const doc = liveDoc(), G = doc && !e.ctrlKey && !e.metaKey && layoutOf(doc);
+    if (!G) return false;
+    const hit = hitAt(G, p, reach());
+    if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return false; }
+    if (hit.kind === "cell") { pick(hit); return true; }   // a board is picked, not moved
+    state.drag = {hit, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
+    H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
+    return true;
   }
-  function dragTo(e) {
+  function dragTo(p, e) {
     const g = state.drag, doc = docById(g.doc);
     if (!doc) { cancel(); return; }
-    const {p, tol} = world(e), dx = p[0] - g.start[0], dy = p[1] - g.start[1];
-    if (!g.moved && Math.hypot(dx, dy) < tol * .6) return;
-    if (g.hit.kind === "cell") return;          // a board is picked, not moved
+    const dx = p[0] - g.start[0], dy = p[1] - g.start[1];
     g.moved = true;
     const P = JSON.parse(JSON.stringify(g.base)), h = g.hit, G0 = g.G0;
     if (h.kind === "tab") {
@@ -235,12 +232,10 @@ globalThis.WafflePanelUI = (() => {
   }
   function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
   function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
-  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
-    get commands() { return !liveDoc() ? null : state.drag ? {delete: held.cancel} : state.tab ? {delete: () => removeTab(liveDoc(), state.tab)} : null; }};
+  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, press, move: dragTo, drop: endDrag, double, at, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
+    get commands() { return !liveDoc() ? null : !state.drag && state.tab ? {delete: () => removeTab(liveDoc(), state.tab)} : null; }};
   function onMove(e) {
-    if (!H || !liveDoc()) return;
-    if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
-    if (e.buttons) return;
+    if (!H || !liveDoc() || state.drag || e.buttons) return;
     if (H.tool?.() !== "select" || e.target !== H.canvas?.()) { clearHover(); return; }
     const G = layoutOf(liveDoc());
     if (!G) return;
@@ -248,16 +243,14 @@ globalThis.WafflePanelUI = (() => {
     H.setCursor?.("panel-ui", cursorFor(hit));
     if (!sameHit(hit, state.hover)) { state.hover = hit; H.redraw(); }
   }
-  function onUp(e) { if (state.drag?.pointerId===e.pointerId) { e.stopPropagation(); endDrag(); } }
-  function onDbl(e) {
-    if (!H || !liveDoc() || e.target !== H.canvas?.()) return;
-    const doc = liveDoc(), G = layoutOf(doc), {p, tol} = world(e), hit = G && hitAt(G, p, tol);
-    if (hit?.kind !== "tab") return;
-    e.preventDefault(); e.stopPropagation();
+  function double(p) {
+    const doc = liveDoc(), G = doc && layoutOf(doc), hit = G && hitAt(G, p, reach());
+    if (hit?.kind !== "tab") return false;
     const key = hit.tab.key;
-    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return; }
+    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return true; }
     commit(doc.id, next => { delete next.tabs.manual[key]; if (!Object.keys(next.tabs.manual).length) delete next.tabs.manual; }, "Tabs on that edge are automatic again.");
     syncDialog();
+    return true;
   }
   function removeTab(doc, tab) {
     const P = PN().normalize(doc.panel), list = fractions(P, tab.key);
@@ -764,16 +757,10 @@ globalThis.WafflePanelUI = (() => {
     };
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
-    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointermove", onMove, true);
-    document.addEventListener("pointerup", onUp, true);
-    const cancelPointer=e=>{if(state.drag?.pointerId===e.pointerId)cancel();};
-    document.addEventListener("pointercancel",cancelPointer,true);
-    document.addEventListener("lostpointercapture",cancelPointer,true);
-    document.addEventListener("dblclick", onDbl, true);
     if (liveDoc()) host.redraw?.();
   }
   if (typeof document !== "undefined" && document.createElement) globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({open, inspect, preview, handles, hitAt, inputAt, state});
+  return Object.freeze({open, inspect, preview, handles, hitAt, state});
 })();

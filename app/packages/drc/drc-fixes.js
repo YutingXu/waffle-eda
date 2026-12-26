@@ -77,10 +77,10 @@ globalThis.WaffleDRCFixes = (() => {
   }
   function contactsOf(doc, defs, item, copper) {
     const C = WaffleLandContours, PCB = WafflePCBAppearance;
-    if (item.kind === "pad" || item.kind === "via") return C.placedCopper(item, null, copper).map(q => ({...q,net:item.net || ""}));
+    if (item.kind === "pad" || item.kind === "via") return C.placedCopper(item, null, copper).map(q => ({...q,kind:"contact",net:item.net || ""}));
     if (item.kind !== "part") return [];
     const pads = PCB.readDefinition(defs, item.def, doc, item)?.footprint?.pads || [];
-    return pads.flatMap(p => C.placedCopper(p, item, copper).map(q => ({...q,net:PCB.padNet(p,item) || ""})));
+    return pads.flatMap(p => C.placedCopper(p, item, copper).map(q => ({...q,kind:"contact",net:PCB.padNet(p,item) || ""})));
   }
   const inPoly = (poly, p) => globalThis.WaffleGeometry.inRing(p, poly);
   const onLayer = (l, layer) => l === "Multi" || layer === "Multi" || l === layer;
@@ -91,20 +91,29 @@ globalThis.WaffleDRCFixes = (() => {
   function hasCourtyard(fp, names = null) {
     return !!fp && (Array.isArray(fp.courtyard) || (fp.shapes || []).some(s => s.style === "courtyard" || /courtyard/i.test(s.layer || "") || /courtyard/i.test(names?.[s.layer] || "")));
   }
+  // A loop over the whole board reads a row's fields once: a field of a packed row is a getter, several times the
+  // cost of a plain object's in JavaScriptCore.
+  const plain = row => globalThis.WafflePackedBoard.plain(row);
+  const isTrack = i => i?.kind === "track" && globalThis.WafflePackedBoard.pointCount(i) > 1;
   // Track ends that touch no copper of their own net. → [{id, end: 0|1, at}]
   // items (default every object) and nets (default every net): the incremental engine re-checks the
-  // nets an edit touched with only their objects.
-  function danglingEnds(doc, defs, items = doc.items, nets = null) {
+  // nets an edit touched with only their objects. placed: row → its contacts, for those the caller has.
+  function danglingEnds(doc, defs, items = doc.items, nets = null, placed = null) {
     const byNet = new Map(), add = (net, x) => { if (nets && !nets.has(net)) return; if (!byNet.has(net)) byNet.set(net, []); byNet.get(net).push(x); };
     const copper = WaffleLandContours.copperLookup(doc, defs);
-    for (const i of items) {
-      if (i.kind === "track" && i.points?.length > 1) add(i.net || "", {kind: "track", item: i, layer: i.layer || "Top"});
-      else if ((i.kind === "polygon" || i.kind === "graphic" && i.fill) && i.net && i.points?.length > 2) add(i.net, {kind: "area", poly: i.points, layer: i.layer || "Top"});
-      else if (i.kind === "via") for (const contact of contactsOf(doc, defs, i, copper)) add(contact.net, {kind:"contact", ...contact});
+    const contacts = row => { for (const c of placed?.get(row) ?? contactsOf(doc, defs, plain(row), copper)) add(c.net, c); };
+    const lands = [];
+    // (A track with its points and half its width, which each end of its net asks for.)
+    for (const row of items) {
+      const {kind} = row;
+      if (kind === "via") contacts(row);
+      else if (kind === "pad" || kind === "part") lands.push(row);
+      if (kind === "via" || kind === "pad" || kind === "part") continue;
+      const i = plain(row);
+      if (isTrack(i)) add(i.net || "", {kind: "track", id: i.id, points: i.points, half: (i.width || 0) / 2, layer: i.layer || "Top"});
+      else if ((kind === "polygon" || kind === "graphic" && i.fill) && i.net && globalThis.WafflePackedBoard.pointCount(i) > 2) add(i.net, {kind: "area", poly: i.points, layer: i.layer || "Top"});
     }
-    for (const i of items) if (i.kind === "pad" || i.kind === "part") {
-      for (const contact of contactsOf(doc, defs, i, copper)) add(contact.net, {kind:"contact", ...contact});
-    }
+    lands.forEach(contacts);
     const out = [];
     for (const [net, all] of byNet) {
       // Only whether some object of the net reaches an end matters, so a grid of the net's objects
@@ -112,24 +121,24 @@ globalThis.WaffleDRCFixes = (() => {
       const near = reach(all);
       for (const x of all) {
         if (x.kind !== "track") continue;
-        const t = x.item, w = (t.width || 0) / 2;
+        const w = x.half;
         // A loop with no per-track array or closure (allocation-heavy loops cost twice as much in
         // WebKit's JavaScriptCore as in V8 on this board).
         for (let end = 0; end < 2; end++) {
-          const e = end ? t.points.at(-1) : t.points[0];
-          if (!endTouches(x, t, w, e, end, near(e, w))) out.push({id: t.id, end, at: e, net});
+          const e = end ? x.points.at(-1) : x.points[0];
+          if (!endTouches(x, w, e, end, near(e, w))) out.push({id: x.id, end, at: e, net});
         }
       }
     }
     return out;
   }
   // Whether end e (0 first, 1 last) of track x touches some candidate of its net.
-  function endTouches(x, t, w, e, end, cands) {
+  function endTouches(x, w, e, end, cands) {
     for (let c = 0; c < cands.length; c++) {
       const y = cands[c];
       if (y === x) {
         // Its own other segments (a closed or folded track) count only away from this end.
-        const pts = t.points, skip = end ? pts.length - 2 : 0;
+        const pts = x.points, skip = end ? pts.length - 2 : 0;
         for (let k = 1; k < pts.length; k++) if (k - 1 !== skip && Math.abs(k - 1 - skip) > 1 && segWithin(e, pts[k - 1], pts[k], w + 1e-6)) return true;
         continue;
       }
@@ -137,7 +146,7 @@ globalThis.WaffleDRCFixes = (() => {
           WaffleResolvedLand.distance(y.land, e, y.at, y.angle, y.mirror) <= 1e-6) return true;
       if (y.kind === "area" && onLayer(y.layer, x.layer) && inPoly(y.poly, e)) return true;
       if (y.kind === "track" && y.layer === x.layer) {
-        const q = y.item.points, w2 = (y.item.width || 0) / 2;
+        const q = y.points, w2 = y.half;
         for (let k = 1; k < q.length; k++) if (segWithin(e, q[k - 1], q[k], w + w2 + 1e-6)) return true;
       }
     }
@@ -148,7 +157,7 @@ globalThis.WaffleDRCFixes = (() => {
   function reach(list) {
     if (list.length < 48) return () => list;
     let grow = 0;
-    for (const y of list) if (y.kind === "track") grow = Math.max(grow, (y.item.width || 0) / 2);
+    for (const y of list) if (y.kind === "track") grow = Math.max(grow, y.half);
     // Boxes in one typed array and the grid as cell runs (counting sort, so each cell's indices stay
     // ascending): no per-object arrays, closures or Map entries.
     const m = list.length, B = new Float64Array(m * 4), fin = k => Number.isFinite(B[4 * k]) && Number.isFinite(B[4 * k + 1]) && Number.isFinite(B[4 * k + 2]) && Number.isFinite(B[4 * k + 3]);
@@ -157,7 +166,7 @@ globalThis.WaffleDRCFixes = (() => {
       let b0, b1, b2, b3;
       if (y.kind === "contact") [b0,b1,b2,b3] = WaffleLandContours.contactBox(y);
       else {
-        const pts = y.kind === "area" ? y.poly : y.item.points, g = y.kind === "track" ? (y.item.width || 0) / 2 + grow : 0;
+        const pts = y.kind === "area" ? y.poly : y.points, g = y.kind === "track" ? y.half + grow : 0;
         b0 = Infinity; b1 = Infinity; b2 = -Infinity; b3 = -Infinity;
         for (const q of pts) {b0 = Math.min(b0, q[0] - g); b1 = Math.min(b1, q[1] - g); b2 = Math.max(b2, q[0] + g); b3 = Math.max(b3, q[1] + g);}
       }
@@ -257,12 +266,12 @@ globalThis.WaffleDRCFixes = (() => {
     const SMALL = 64, NONE = [];
     // The nets an object stands under for net antennae: a part, track, via or pad under each of its
     // nets ("" for none), a polygon or filled shape under its net when it has one. Nothing else is copper here.
-    const copperNets = (item, nets) => item.kind === "part" || item.kind === "track" || item.kind === "via" || item.kind === "pad" ? nets :
-      (item.kind === "polygon" || item.kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
+    const COPPER = new Set(["part", "track", "via", "pad"]);
+    const copperNets = (item, nets, kind = item.kind) => COPPER.has(kind) || (kind === "polygon" || kind === "graphic" && item.fill) && nets[0] ? nets : NONE;
     // What an end can touch of an object lies in its copper box, on the copper layers of this position (st.copper:
     // the edit summary's own reading of them can be from before the layer was first used).
     const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
-    const copperBox = (item, doc, defs) => reachBox(globalThis.WaffleEditSummary.box("copper", item, doc, defs, st.copper));
+    const copperBox = (item, doc, defs, lands) => reachBox(globalThis.WaffleEditSummary.box("copper", item, doc, defs, st.copper, lands));
     const overlaps = (a, b) => !!a && !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
     // How far the copper box of an object stands out of the board's box of it (its extent).
     const beyond = (b, box) => b ? Math.max(b[0] - box[0], b[1] - box[1], box[2] - b[2], box[3] - b[3]) : Infinity;
@@ -338,27 +347,29 @@ globalThis.WaffleDRCFixes = (() => {
     function full(doc, defs, cursor, given, inputs) {
       st = {cursor, defs, inputs, own: null, twice: false, members: new Map(), loose: new Map(), late: new Map(), turn: 0, slack: 0, area: [Infinity, Infinity, -Infinity, -Infinity], maxW: 0,
         byTrack: new Map(), byPart: new Map(), byObsolete: new Map(), out: [], at: new Map(), copper: WaffleLandContours.copperLookup(doc, defs)};
-      const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Map(), boxes = new Map();
+      const S = globalThis.WaffleEditSummary, court = courter(doc), seen = new Map(), boxes = new Map(), placed = new Map();
       const board = given || {box: id => boxes.get(id)};
       // Of two objects under one id the first counts (and every update checks the board again).
-      for (const i of doc.items) {
-        if (seen.has(i.id)) { st.twice = true; continue; }
-        seen.set(i.id, i);
-        const nets = copperNets(i, S.netsOf(i)), box = nets.length ? copperBox(i, doc, defs) : null;
-        if (!given) boxes.set(i.id, box);
-        if (nets.length) index(i.id, i, nets, box, board);
-        if (i.kind === "part") {
-          const v = courtyardOf(doc, defs, i, court); if (v) st.byPart.set(i.id, v);
-          const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(i.id, ob);
+      for (const row of doc.items) {
+        const i = plain(row), {id, kind} = i;
+        if (seen.has(id)) { st.twice = true; continue; }
+        seen.set(id, row);
+        const lands = kind === "via" || kind === "pad" || kind === "part" ? contactsOf(doc, defs, i, st.copper) : undefined;
+        if (lands) placed.set(row, lands);
+        const nets = copperNets(i, S.netsOf(i), kind), box = nets.length ? copperBox(i, doc, defs, lands) : null;
+        if (!given) boxes.set(id, box);
+        if (nets.length) index(id, i, nets, box, board);
+        if (kind === "part") {
+          const v = courtyardOf(doc, defs, i, court); if (v) st.byPart.set(id, v);
+          const ob = obsoletePartOf(doc, defs, i); if (ob) st.byObsolete.set(id, ob);
         }
       }
       // The list starts as a full pass gives it: track ends, then courtyards, then lifecycle.
       if (!given) st.own = globalThis.WaffleSpatial.boardObjects(globalThis.WaffleSpatial.boardOrder(doc), boxes);
-      put(antennae(danglingEnds(doc, defs), id => seen.get(id), labeller()));
+      put(antennae(danglingEnds(doc, defs, doc.items, null, placed), id => seen.get(id), labeller()));
       for (const v of st.byPart.values()) add(v);
       for (const v of st.byObsolete.values()) add(v);
     }
-    const isTrack = i => i?.kind === "track" && i.points?.length > 1;
     // The tracks of net n whose antenna status an edit with these boxes can change: those with an end in a box.
     function tracksNear(n, boxes, board, out) {
       const g = st.maxW + 1e-5;
@@ -377,8 +388,8 @@ globalThis.WaffleDRCFixes = (() => {
       // track of half-width w touches only copper within w of it, and an object's box holds its copper.
       const items = new Set();
       for (const id of tracks) {
-        const i = board.order.get(id), g = (i.width || 0) / 2 + 1e-5; items.add(i);
-        for (const q of [i.points[0], i.points.at(-1)]) {
+        const i = board.order.get(id), {points} = i, g = (i.width || 0) / 2 + 1e-5; items.add(i);
+        for (const q of [points[0], points.at(-1)]) {
           const b = [q[0] - g, q[1] - g, q[0] + g, q[1] + g];
           near(n, b, board, () => true, (other, o) => items.add(o));
         }

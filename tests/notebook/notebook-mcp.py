@@ -70,4 +70,18 @@ with tempfile.TemporaryDirectory() as directory:
             print("PASS cold waiver list and shared assertion finding through", runner.backend)
         finally:
             server.close()
+        # A release leaves a waived assertion out of its ERC step, also as the first call of a process (issue 820).
+        with tempfile.TemporaryDirectory() as waived:
+            server = Server(write_design(Path(waived) / "Assertions.waffle", assertions), allow_write=True)
+            def gate():
+                server.board_runner = BoardRunner(backend=backend)
+                plan = server.automation.call("release", {"mode": "plan", "job": "Documentation only"})
+                return next(c["status"] for c in plan["checks"] if c["id"] == "erc")
+            try:
+                assert gate() == "fail"
+                server.automation.call("waive", {"violation_key": finding["key"], "mode": "write", "source_sha256": server.digest})
+                assert gate() == "pass"
+                print("PASS release without the waived assertion through", runner.backend)
+            finally:
+                server.close()
     assert passed

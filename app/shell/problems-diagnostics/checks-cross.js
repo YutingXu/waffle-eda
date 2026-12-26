@@ -26,10 +26,8 @@
 // there are several (problem-marks.js). PCB overviews group nearby projected components. A click goes
 // to a problem of the component whose badge is drawn.
 globalThis.WaffleChecksCross = (() => {
-  const G = globalThis, K = () => G.WaffleChecks;
-  const CHECKS = [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
-    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]]
-    .map(([id, module, tiers]) => ({id, domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"}));
+  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
+  const CHECKS = ["cross.sync", "cross.pinMatrix", "cross.intent", "cross.footprintPins"].map(id => ({id}));
   const up = s => String(s ?? "").trim().toUpperCase();
 
   // ---------------------------------------------------------------- findings → violations
@@ -287,7 +285,7 @@ globalThis.WaffleChecksCross = (() => {
   // A component's badge sits at its top-right corner, off the body a press selects and drags.
   function corner(h, d, it) {
     let b = null;
-    try { b = G.WaffleNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
+    try { b = nav?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
     return b ? [b[2], b[1]] : [it.x, it.y];
   }
   // A document's parts by board designator (refs: boardRefs), read when a problem first asks for one: with
@@ -469,7 +467,7 @@ globalThis.WaffleChecksCross = (() => {
     document.addEventListener("pointerdown", e => {
       if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || h.tool?.() !== "select" || h.drag?.() || h.panHeld?.()) return;
       const pane = paneOf(e.target), b = pane && badgeAt(h, pane, e.clientX, e.clientY);
-      if (!b) return;
+      if (!b || nav.onGrip(h, e)) return;
       e.preventDefault(); e.stopPropagation();
       h.info?.(b.text);
       K().focus(h, b.problems[0]); // cross-probe to the problem in its own document
@@ -482,6 +480,6 @@ globalThis.WaffleChecksCross = (() => {
       const r = run(project, {checks: request.checks});
       return {raw: r.list, notes: r.notes};
     }});
-  G.WaffleNavCommon?.ready?.(h => { if (K()) attach(h); });
+  nav?.ready?.(h => { if (K()) attach(h); });
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();
