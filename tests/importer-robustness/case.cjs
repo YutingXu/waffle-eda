@@ -13,9 +13,7 @@ let threadError;
 // project assembly and model validation are the production entry points.
 class BrowserWorker {
   constructor(url) {
-    const blob = url.startsWith("blob:") ? resolveObjectURL(url) : null;
-    if (!blob) assert.equal(new URL(url).pathname, "/application/packages/translator-worker/import-worker.js");
-    this.started = Promise.resolve(blob ? blob.text() : null).then(source => {
+    this.started = resolveObjectURL(url).text().then(source => {
       const thread = new Worker(require.resolve("./browser-worker.cjs"), {workerData: source});
       thread.on("message", data => this.onmessage?.({data}));
       thread.on("error", err => { threadError = err; this.onerror?.(err); });
@@ -27,11 +25,12 @@ class BrowserWorker {
   terminate() { return this.started.then(w => w.terminate()); }
 }
 globalThis.Worker = BrowserWorker;
-globalThis.location = {href: "file:///application/index.html"};
+globalThis.location = {href: "http://localhost/index.html"};
+globalThis.WaffleDiagnostics = {performance: null};
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const mod of ["model", "parts", "altium-ids", "source-file", "altium-rules", "pcb-pours", "sch-import", "pcb-import",
-  "io", "translator-table", "translator-registry", "import-worker-client", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
-  "library-import-altium", "import-link", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+  "io", "translator-table", "translator-registry", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "board-shape", "board-shape-sources", "sexpr", "import-kicad", "import-eagle", "import-easyeda-log", "import-easyeda", "library-import-kicad",
+  "library-import-altium", "import-link", "rules", "design-reader", "zip", "theme", "kicad-models", "step-import", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 
 function diagnostic(message) {
   assert.equal(typeof message, "string");
@@ -66,7 +65,7 @@ async function openDesign(input) {
   return WaffleDesignReader.read(files, work, () => {});
 }
 async function checkStep(text, good, mesh) {
-  const r = mesh || await WaffleSTEPImport.load(text);
+  const r = mesh || await WaffleSTEPJobs.load(text);
   strings(r.notes);
   assert.ok(Array.isArray(r.parts));
   if (r.error) {
@@ -115,11 +114,9 @@ async function design(input, format, mode, publicSource) {
   try { read = await openDesign(input); }
   catch (err) {
     cleanError(err);
-    assert.equal(WaffleImport.mode, "worker", "a parse rejection leaves the worker available");
     assert.ok(!good, err.message);
     return "rejected";
   }
-  assert.equal(WaffleImport.mode, "worker");
   const {model, files, report, provenance} = read;
   strings(report.notes);
   assert.ok(Array.isArray(model.library) && Array.isArray(model.documents));

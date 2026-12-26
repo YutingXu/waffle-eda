@@ -28,7 +28,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   command(action, stage, param)  editor actions while 3D is open; true when handled
 //   refresh()            re-check revision, document and selection (called from the editor's frame)
 //   stats(stage)         renderer and build figures
-// Embedded STEP models are tessellated in a worker (step-import.js, lazy) and replace their
+// Embedded STEP models are tessellated in a worker (step-jobs.js, lazy) and replace their
 // bounding boxes when ready. Collisions (toolbar; collision-3d.js, lazy) tints bodies that
 // break the board's Component Clearance rule, or simply touch, at the current fold. View options ›
 // Rigid-flex › Preview folded STEP writes the folded STEP export and shows it read back.
@@ -1073,10 +1073,10 @@ void main(){
       previewPending = null;
       if (!on) { preview = null; rebuild({force: true}); hudText(); invalidate(); return null; }
       if (!visible()) return null;
-      const d = docOf(), project = projectOf(), S = globalThis.WaffleSTEP, L = globalThis.WaffleLazy;
+      const d = docOf(), project = projectOf();
       const current = () => !v.closed && request === previewRequest && docOf() === d && projectOf() === project;
       hud.textContent = "Writing the folded STEP export…";
-      if (!globalThis.WaffleSTEPImport && L) await L.need("WaffleSTEPImport");
+      const J = globalThis.WaffleSTEPJobs || await WaffleLazy.need("WaffleSTEPJobs");
       if (!current()) return null;
       if (!visible()) {
         previewPending = () => { if (current()) setPreview(true).catch(e => { hud.textContent = "STEP preview failed: " + e.message; }); };
@@ -1085,11 +1085,11 @@ void main(){
       const t = fold.t > 0 ? fold.t : 1, t0 = now(), controller = new AbortController();
       previewController = controller;
       let out;
-      try { out = await S.buildAsync(project, d, {fold: t, deterministic: true}, controller.signal); }
+      try { out = await J.build(project, d, {fold: t, deterministic: true}, controller.signal); }
       catch (error) { if (controller.signal.aborted) return null; throw error; }
       finally { if (previewController === controller) previewController = null; }
       if (!current()) return null;
-      const res = await globalThis.WaffleSTEPImport.load(out.text);
+      const res = await J.load(out.text);
       if (!current()) return null;
       const show = () => {
         if (!current()) return null;
@@ -1300,7 +1300,7 @@ void main(){
       const current = () => visible() && docOf() === d && projectOf() === c.project &&
         ctx.folder?.() === c.folder && cache.get(d) === c;
       bodyJob = job;
-      Promise.resolve(globalThis.WaffleSTEPImport || globalThis.WaffleLazy?.need("WaffleSTEPImport")).then(I => {
+      Promise.resolve(globalThis.WaffleSTEPJobs || globalThis.WaffleLazy?.need("WaffleSTEPJobs")).then(I => {
         if (!I || controller.signal.aborted || !current()) return;
         return loadBodyMeshes(c, I, {signal: controller.signal, selected, current, update: () => refreshSoon(d)});
       }).catch(e => {
@@ -1316,12 +1316,12 @@ void main(){
     }
     function modelsSoon(c, d, project) {
       if (!c.pendingModels.length || c.loadingModels) return;
-      const L = globalThis.WaffleLazy, importer = globalThis.WaffleSTEPImport;
+      const L = globalThis.WaffleLazy, importer = globalThis.WaffleSTEPJobs;
       if (!importer && !L) return;
       const current = () => visible() && alive(v) && cache.get(d) === c && docOf() === d && projectOf() === project;
       const pending = c.pendingModels;
       c.loadingModels = true;
-      (importer ? Promise.resolve(importer) : L.need("WaffleSTEPImport"))
+      (importer ? Promise.resolve(importer) : L.need("WaffleSTEPJobs"))
         .then(async I => {
           const results = [];
           // Do not queue work on the shared importer after this view stops needing it.
@@ -1334,12 +1334,11 @@ void main(){
         .then(rs => {
           c.loadingModels = false;
           if (cache.get(d) !== c) return;
-          const ready = new Map();
-          rs.forEach((r, n) => { if (r.parts?.length) ready.set(pending[n], r); });
+          const ready = new Map(rs.map((r, n) => [pending[n], r])), shown = rs.some(r => r.parts?.length); // with those that failed: not tried again at once
           c.pendingModels = pending.slice(rs.length);
           const bad = rs.filter(r => r.error);
-          if (ready.size) c.readyModels = ready;
-          if (ready.size || c.pendingModels.length) {
+          if (shown) c.readyModels = ready;
+          if (shown || c.pendingModels.length) {
             for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
           } else if (openingSpan && opt.components && current()) finishFallbackOpening();
           if (bad.length && current()) ctx.info?.(bad.length + " STEP model" + (bad.length === 1 ? "" : "s") + " could not be read and show as boxes: " + bad[0].error);
