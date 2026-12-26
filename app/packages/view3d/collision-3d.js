@@ -1085,16 +1085,19 @@ globalThis.WaffleCollision3D = (() => {
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
     nextGeneration();
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && !!globalThis.WaffleFlexFold?.hasBends?.(doc);
-    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: folded, vias: false, copper: false, silk: false, bodyEnvelopes: o.mode === "authored", fold: folded ? t : 0, variant: o.variant});
+    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: folded, vias: false, copper: false, silk: false, bodyEnvelopes: o.mode === "authored", deferBodyModels: !!o.modelMesh, deferNativeModels: !!o.modelMesh, fold: folded ? t : 0, variant: o.variant});
     const list = [], items = new Map((doc.items || []).map(i => [i.id, i]));
-    for (const p of m.parts) {
-      let pts, holes = null, z0, z1, stepResult = null, stepMatrix = null, hasStepMesh = false;
+    for (let p of m.parts) {
+      let pts, holes = null, z0, z1, stepResult = null, stepMatrix = null, hasStepMesh = false, tm, tb;
       if (p.source === "model") {
         // Real tessellated STEP geometry when available (and not in explicit box mode).
-        const tm = typeof o.modelMesh === "function" ? o.modelMesh(p.model.asset || p.model.text, p.model.text)
+        tm = typeof o.modelMesh === "function" ? o.modelMesh(p.model.asset || p.model.text, p.model.text)
           : p.model.text ? globalThis.WaffleSTEPImport?.ensure?.(p.model.text)
           : p.model.asset ? globalThis.WaffleSTEPImport?.cachedAsset?.(p.model.asset) : null;
-        const tb = tm?.bbox || (p.model.text ? S.extentOf(p.model.text) : null);
+        tb = tm?.bbox || (p.model.text ? S.extentOf(p.model.text) : null);
+        if (!tb && p.instead) p = p.instead;   // no shape of its own: the body that stands in for it
+      }
+      if (p.source === "model") {
         if (!tb) continue;
         const [x0, y0, lo, x1, y1, hi] = A.bounds(p.model.placement.matrix, tb);
         pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; z0 = lo; z1 = hi;

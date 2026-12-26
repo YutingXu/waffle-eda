@@ -288,7 +288,7 @@ async function run() {
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
   const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
-  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project and is left out\.$/);
+  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project\. It is left out\.$/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
   near(prism.body.z0, -2.4); near(prism.body.z1, -.4);
   const solid = S.mesh(unresolved).parts.find(p => p.bodyRecord);
@@ -340,6 +340,16 @@ async function run() {
   assert.equal(duplicates[0].model.asset, duplicates[1].model.asset);
   assert.equal(duplicates[0].model.data, duplicates[1].model.data);
   assert.equal((await S.buildAsync(ep, ed, opts)).data, S.build(ep, ed, opts).data);
+  // A saved project holds references: the files are read for the export, and one that cannot be read is told.
+  const saved = JSON.parse(JSON.stringify(ep)), files = new Map();
+  for (const a of saved.documents[0].bodyModels) if (a.stepText) {
+    a.model = {mediaType: "model/step", sha256: WaffleSourceFile.sha256(enc.encode(a.stepText)), byteLength: enc.encode(a.stepText).length};
+    files.set(a.model.sha256, enc.encode(a.stepText)); delete a.stepText;
+  }
+  const readModel = async a => files.get(a.model.sha256) || assert.fail("no such file");
+  assert.ok(files.size);
+  assert.equal((await S.buildAsync(saved, saved.documents[0], {...opts, readModel})).data, S.build(ep, ed, opts).data);
+  assert.match((await S.buildAsync(saved, saved.documents[0], {...opts, readModel: async () => { throw Error("The folder is gone."); }})).notes.join("\n"), /could not be read \(The folder is gone\)/);
   assert.equal(WaffleAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const collision = JSON.parse(JSON.stringify(ep)), collisionDoc = collision.documents[0];
   const other = {...collisionDoc.bodyModels[0], id: "different-payload", file: "another/TRAY.STEP"};

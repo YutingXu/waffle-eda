@@ -213,17 +213,26 @@ globalThis.WaffleImport = (() => {
     }
     return options;
   }
+  /** The STEP files of the parts that a writer needs. The open project holds references to them (part-models.js).
+   *  @param {Record<string, any>} options */
+  async function partModels(id, model, options) {
+    const {documentId, panelId, scope, models, signal} = options, folder = editorOf(model)?.folderProject?.();
+    if (!folder || models === false) return [];
+    const M = await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
+    return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal}) : [];
+  }
   // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
   // fab profiles. A worker has no storage, so they go with every export and with a release's design.
   const TEXT = ["singleNegation", "convertSpecialStrings"];
   const userSettings = () => ({text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()])), profiles: globalThis.WaffleFabProfiles?.storedText()});
   async function translateExport(id, model, options = {}) {
     options = await exportOptions(id, model, options);
+    const models = await partModels(id, model, options);
     if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
     return translatedRequest("export", () => {
       editorOf(model)?.putMoveBack?.();
       return [{operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings(),
-        model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}, []];
+        model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model, ...(models.length && {models})}, []];
     }, options);
   }
 

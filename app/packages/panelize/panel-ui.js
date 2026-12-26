@@ -563,10 +563,10 @@ globalThis.WafflePanelUI = (() => {
           {label: "3D model (STEP)…", run: async () => {
             const target = cur(), unchanged = WaffleProjectSession.capture(host, {revision:true});
             try {
-              if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
+              const client = await WaffleLazy.need("WaffleTranslatorClient"), r = await client.export("step", host.project(), {panelId: pid});
               if (closed || !unchanged() || docById(pid) !== target) return;
-              const r = PN().step(host.project(), target, {format:"step"});
-              await save(r.name, r.data);
+              await save(r.files[0].name, r.files[0].text);
+              if (r.details.notes.length) statusText.textContent += " " + r.details.notes.join(" ");
             } catch (e) { statusText.textContent = e.message; }
           }}
         ]);

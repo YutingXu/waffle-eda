@@ -178,7 +178,7 @@ MODULES = ModuleTable({
     "bom": _app("packages/bom/bom", "part-choices", "hierarchy", "zip", "query-filter"),
     "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
     "component-match": _app("packages/library/component-match"),
-    "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
+    "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match", "board-edit"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
     "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup", "pcb-draw"),
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
@@ -211,6 +211,7 @@ MODULES = ModuleTable({
     "step-triangulation": _app("packages/mcad-dxf/step-triangulation", optional=True),
     "step-import": _app("packages/mcad-dxf/step-import", "step-triangulation", optional=True),
     "step-solids": _app("packages/mcad-dxf/step-solids"),
+    "part-models": _app("packages/mcad-dxf/part-models", "sexpr"),
     "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "step-solids", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "kicad-library-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial", "geometry"),
@@ -376,7 +377,7 @@ MODULES = ModuleTable({
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
     # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
-    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
@@ -421,7 +422,7 @@ MODULES = ModuleTable({
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance", "board-edit"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),

@@ -519,6 +519,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const old = m.components.get(id);
     if (!old || STATES.indexOf(state) > STATES.indexOf(old.state)) m.components.set(id, {id, ref, state, reason, told});
   }
+  // A project folder keeps the file, and what reads it for the scene has not (part-models.js); or it is nowhere.
+  const lacking = slot => slot?.model ? "was not read from the project." : "is not in the project.";
   const unread = e => "the 3D model could not be read (" + e.message.replace(/\.$/, "") + ").", fate = stands => stands ? " A body drawn from the footprint stands in for it." : " The part is left out.";
   // One note for each reason not told yet, with the parts it is about.
   function tellParts(m) {
@@ -696,7 +698,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           if (target) assetOwnerId = fallbackSourceId;
         }
         const a = canonicalAsset(target, assetOwnerId);
-        if (!a) { record(base, "missing", "the 3D model " + (target?.file || linked?.file || b.modelId) + " is not in the project and is left out."); continue; }
+        if (!a) { record(base, "missing", "the 3D model " + (target?.file || linked?.file || b.modelId) + " " + lacking(target) + " It is left out."); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
         const pl = placement([at[0], -at[1], originZ], [0, 0, bottom ? -1 : 1], dir(angle));
         const inner = eulerPlacement([0, 0, b.dz], b.rotation);
@@ -759,7 +761,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
             }
           }
           if (!text && !asset && m3.file && typeof o.resolveModel === "function") { try { text = o.resolveModel(m3, mDef, dispItem) || null; } catch { text = null; } }
-          if (!text && !asset) why ||= "the 3D model " + (m3.file || "") + (m3.file ? " " : "") + "is not in the project.";
+          if (!text && !asset) why ||= "the 3D model " + (m3.file ? m3.file + " " : "") + lacking(m3);
         }
         if (text || asset) {
           let m = decoded?.data || models.get(text);
@@ -1497,6 +1499,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // ---------------------------------------------------------------------------
   // Only input-derived body data is sent to the export worker. All live board,
   // variant, stack and fold decisions have already been made by model().
+  const contentOf = a => a?.zlib || a?.stepText;
   async function resolveBodyGeometry(m, opts, decode, core, signal) {
     const parsed = new Map(), meshes = new Map();
     let bytes = 0;
@@ -1504,9 +1507,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
       const a = p.model?.asset || p.model?.text && {stepText: p.model.text};
       if (!a) continue;
-      const key = a.zlib || a.stepText;
+      const key = contentOf(a) || a.model.sha256;
       if (!parsed.has(key)) {
         try {
+          if (a.failed) throw Error(a.failed);
           const text = await decode(a, Math.min(32 * 1048576, 128 * 1048576 - bytes));
           bytes += text.length;
           parsed.set(key, {text, data: readModel(text)});
@@ -1521,7 +1525,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (signal?.aborted) throw Object.assign(Error("STEP export cancelled."), {name: "AbortError"});
     m.parts = m.parts.flatMap(p => !p.model?.asset || p.model.data ? [p] : p.instead ? [p.instead] : []);
     tellParts(m);
-    return buildModel(m, {...opts, modelMesh: a => meshes.get(a?.zlib || a?.stepText || a)});
+    return buildModel(m, {...opts, modelMesh: a => meshes.get(contentOf(a) || a?.model?.sha256 || a)});
   }
   async function buildAsync(project, doc, opts = {}, signal) {
     const checkCancelled = () => {
@@ -1536,8 +1540,15 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         await L?.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
     }
     checkCancelled();
-    const m = model(project, doc, {...opts, deferBodyModels: true});
+    const m = model(project, doc, {...opts, deferBodyModels: true, deferNativeModels: !!opts.readModel});
     if (!m.parts.some(p => p.model?.asset)) return buildModel(m, opts);
+    // The files that the project folder keeps (part-models.js), each read once: the parts with one share the asset.
+    for (const a of new Set(m.parts.map(p => p.model?.asset))) if (a?.model && opts.readModel && !contentOf(a)) {
+      const read = {...a};
+      try { read.bytes = await opts.readModel(a); } catch (error) { read.failed = error.message; } // silent: probe. resolveBodyGeometry tells of it.
+      checkCancelled();
+      for (const p of m.parts) if (p.model?.asset === a) p.model.asset = read;
+    }
     const I = globalThis.WaffleSTEPImport || await globalThis.WaffleLazy?.need("WaffleSTEPImport");
     const serializable = values => Object.fromEntries(Object.entries(values).filter(([key, value]) => key !== "geometryView" && typeof value !== "function"));
     m.options = serializable(m.options);
@@ -1555,7 +1566,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!worker) {
       const decode = async (a, limit) => {
         await new Promise(done => setTimeout(done, 0));
-        const text = a.stepText || globalThis.WaffleImportFormats?.stepText(a);
+        const text = a.bytes ? new TextDecoder().decode(a.bytes) : a.stepText || globalThis.WaffleImportFormats?.stepText(a);
         if (typeof text !== "string" || text.length > limit) throw Error("STEP body exceeds the output limit.");
         return text;
       };
