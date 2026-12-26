@@ -14,6 +14,7 @@
     <None Include="../../../tests/fixtures/compat/release/ed25519-vectors.json" Link="fixtures/ed25519-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/fixtures/compat/release/manifest-rules.json" Link="fixtures/manifest-rules.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../../tests/fixtures/format-2/revisions/**/*" Link="fixtures/revisions/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../../app/shell/project-io-staging/export-types.json" LogicalName="export-types.json" />
     <Compile Include="../src/Core/*.cs" />
     <Compile Include="../src/Win/WinFolderFs.cs" />
     <Compile Include="../src/Win/Native.cs" />

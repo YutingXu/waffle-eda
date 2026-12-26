@@ -192,6 +192,8 @@ class TranslatorFiles:
 
 
 TRANSLATORS = TranslatorFiles(ROOT / "app" / "translators.json")
+# The types page code may save through a save dialog: one list for the three desktop hosts.
+EXPORT_TYPES = TranslatorFiles.extensions(json.loads((ROOT / "app/shell/project-io-staging/export-types.json").read_text(encoding="utf-8")))
 
 
 class AltiumCopySource:
@@ -2523,11 +2525,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         panel.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.ACCEPT)
         return panel
 
-    exchange = {".waffle-block", ".waffle-rules", ".waffle-eco", ".waffle-ai", ".atrgroup", ".rul"}
-    exchange_inputs = exchange | SOURCE_EXTENSIONS | PROJECT_EXTENSIONS | LIBRARY_TYPES
-    # Exchange files, extension packages and manufacturing outputs (reports, drawings, archives, Gerber, drill).
-    exchange_outputs = exchange | {".step", ".stp", ".glb", ".csv", ".kicad_pcb", ".kicad_sch", ".txt", ".drl", ".svg", ".png", ".html", ".zip", ".tgz", ".xlsx", ".pdf",
-                                   ".waffle-extension", ".gtl", ".gbl", ".gto", ".gbo", ".gts", ".gbs", ".gtp", ".gbp", ".gm1", ".gko"} | {".g%d" % n for n in range(1, 31)}
+    exchange_inputs = {".waffle-block", ".waffle-rules", ".waffle-eco", ".waffle-ai", ".atrgroup", ".rul"} | SOURCE_EXTENSIONS | PROJECT_EXTENSIONS | LIBRARY_TYPES
     def open_files(picking=False, requested=None, detached=False):
         nonlocal selected_source
         if picking:
@@ -2794,6 +2792,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             raise ValueError("Select the original Altium document again.")
         if copying and expected != source.path.suffix.lower():
             raise ValueError("Use the same document extension as the source.")
+        if not copying and expected not in EXPORT_TYPES:
+            raise ValueError("Unrecognised save type.")
         panel = dialog(Gtk.FileChooserAction.SAVE, "Export Altium Copy" if copying else "Export", "Save")
         panel.set_do_overwrite_confirmation(True)
         panel.set_current_name(filename)
@@ -2807,7 +2807,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if copying:
             source.save_copy(destination, base64.b64decode(request["data"], validate=True))
             return True
-        if (expected not in exchange_outputs and filename != "waffle-diagnostics.json") or destination.suffix.lower() != expected:
+        if destination.suffix.lower() != expected:
             raise ValueError("Choose a filename ending in " + expected + ".")
         if request["action"] == "export" and "data" in request:
             payload = base64.b64decode(request["data"], validate=True)

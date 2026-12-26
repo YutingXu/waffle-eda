@@ -5,6 +5,7 @@ import PDFKit
 import UniformTypeIdentifiers
 
 private let translators = TranslatorFiles(Bundle.main.resourceURL?.appendingPathComponent("app/translators.json"))
+private let exportTypes = TranslatorFiles.exportTypes(Bundle.main.resourceURL?.appendingPathComponent("app/shell/project-io-staging/export-types.json"))
 
 /// The editor paints the whole window. Its empty caption space hands hit testing back to
 /// AppKit, which handles system dragging, double-click, and native window controls.
@@ -880,15 +881,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private let exchangeInputs = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
                                       "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
                                       "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif"])
-    // Exchange files, extension packages and manufacturing outputs: reports, drawings, archives, Gerber
-    // layers (Altium extensions, G1-G30 for inner layers) and Excellon drill files.
-    private let exchangeOutputs: Set<String> = {
-        var types = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "kicad_pcb", "kicad_sch", "csv",
-                         "txt", "drl", "svg", "png", "html", "zip", "tgz", "xlsx", "pdf", "step", "stp", "glb", "waffle-extension",
-                         "gtl", "gbl", "gto", "gbo", "gts", "gbs", "gtp", "gbp", "gm1", "gko"])
-        for layer in 1...30 { types.insert("g\(layer)") }
-        return types
-    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Match the native editor's text-entry rules before the first WKWebView is created.
@@ -3913,8 +3905,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "export":
             let filename = (request["name"] as? NSString)?.lastPathComponent ?? "Project.waffle"
             let ext = (filename as NSString).pathExtension.lowercased()
-            let valid = exchangeOutputs
-            guard (valid.contains(ext) || filename == "waffle-diagnostics.json"), let contentType = UTType(filenameExtension:ext) else {
+            guard exportTypes.contains(ext), let contentType = UTType(filenameExtension:ext) else {
                 reply(id,error:"Unrecognised save type."); return
             }
             let payload: Data

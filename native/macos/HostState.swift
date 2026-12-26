@@ -148,6 +148,13 @@ struct TranslatorFiles {
         return String(value.dropFirst()).lowercased()
     }
 
+    /// The types page code may save through a save panel: one list for the three desktop hosts.
+    static func exportTypes(_ url: URL?) -> Set<String> {
+        guard let url = url, let bytes = try? Data(contentsOf: url),
+              let list = (try? JSONSerialization.jsonObject(with: bytes)) as? [String] else { return [] }
+        return Set(list.compactMap(extensionType))
+    }
+
     func accepts(_ url: URL) -> Bool { types.contains(url.pathExtension.lowercased()) }
 
     func openTypes(_ requested: Any?) throws -> Set<String> {
