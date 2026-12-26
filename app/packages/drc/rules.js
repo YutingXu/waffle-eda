@@ -130,6 +130,19 @@ globalThis.WaffleRules = (() => {
   }
   // Largest gap a rule can ask for (broad-phase reach).
   const clearanceMax=r=>{let g=r.gap;if(r.objects)for(const k in r.objects)if(r.objects[k]>g)g=r.objects[k];return g;};
+  // The least that Clearance rules ask of each pair of objects: {gap, objects, ignoreFootprintPadPairs}. A gap of nothing is no
+  // limit to hold others to. Hole cells hold only where the first rule has them, and an exemption where every rule has it.
+  function leastClearance(rules){
+    const [top]=rules,least=values=>{const some=values.filter(v=>v>0);return some.length?Math.min(...some):0;};
+    const gap=top.gap===0?0:least(rules.map(r=>r.gap)),objects={};
+    for(const key of new Set(rules.flatMap(r=>Object.keys(r.objects||{})))){
+      const hole=key.endsWith("-hole");
+      if(hole&&!own(top.objects||{},key))continue;
+      const v=least(rules.flatMap(r=>own(r.objects||{},key)?[r.objects[key]]:hole?[]:[r.gap]));
+      if(hole||Math.abs(v-gap)>1e-6)objects[key]=v;
+    }
+    return {gap,objects:Object.keys(objects).length?objects:null,ignoreFootprintPadPairs:rules.every(r=>r.ignoreFootprintPadPairs===true)};
+  }
   // Physical gaps are nonnegative. Measured scopes can still report missing data on pairs.
   function needsClearancePairs(rules){
     return rules.some(r=>!r||r.measured||r.gap!==0||r.objects!=null&&
@@ -959,12 +972,39 @@ globalThis.WaffleRules = (() => {
     }
     function pair(type,a,b){
       const k=kindsRead(type);
-      const r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
+      let r=k&&!k.kinds.has(queryContext.kindOf(a))&&!k.kinds.has(queryContext.kindOf(b))?k.rule:
         remember(type,"pair",keyed(type,"pair")&&pairKey(a,b),()=>byType[type].find(r=>pairMatches(r,a,b))??null);
+      if(type==="clearance"&&r&&above().size)r=leastAbove(r,a,b);
       if(r?.ignoreFootprintPadPairs&&a.kind==="pad"&&b.kind==="pad"&&a.ck!=="hole"&&b.ck!=="hole"&&a.id!=null&&a.id===b.id&&a.component&&a.component===b.component)return null;
       return r;
     }
     const clearanceRule=(a,b)=>pair("clearance",a,b);
+    // What rules of an Altium source that were not converted can hold of the objects of a Clearance rule below them
+    // (origin.above of that rule, altium-rule-conversion.js): rule id -> [{gap, objects, scopes, pairs}]. Waffle cannot tell
+    // whether they do, so the least gap holds there, as a copy of the rule (its base). pairs: only the two nets of one pair ("same"), or of two pairs ("other").
+    let aboves=null;
+    const lesser=new Map();
+    function above(){
+      if(aboves)return aboves;
+      aboves=new Map();
+      const length=v=>Number.isFinite(v)&&v>=0;
+      for(const r of byType.clearance){
+        const list=altium().get(r.id)?.above;if(!Array.isArray(list))continue;
+        const read=list.filter(x=>plain(x)&&plain(x.scope)&&plain(x.scope2)&&length(x.gap)&&(x.objects==null||plain(x.objects)&&Object.entries(x.objects).every(([k,v])=>CLEAR_PAIR_SET.has(k)&&length(v))))
+          .map(x=>({...x,m1:matcher(x.scope),m2:matcher(x.scope2)}));
+        if(read.length)aboves.set(r.id,read);
+      }
+      return aboves;
+    }
+    function leastAbove(r,a,b){
+      const list=above().get(r.id);if(!list)return r;
+      const p=pairOfNet.get(a.net),q=pairOfNet.get(b.net);
+      const held=list.filter(x=>(!x.pairs||p&&q&&(x.pairs==="same"?p===q&&a.net!==b.net:p!==q))&&(x.m1(a)&&x.m2(b)||x.m1(b)&&x.m2(a)));
+      if(!held.length)return r;
+      const key=r.id+"\u0001"+held.map(x=>list.indexOf(x)).join();
+      if(!lesser.has(key))lesser.set(key,{...r,...leastClearance([r,...held]),base:r});
+      return lesser.get(key);
+    }
     // A directional rule holds one object against a set of references on the board (Return Path Vias:
     // a via against the reference nets; Relative Delay: a signal against its reference signals). The
     // object answers to the highest-priority rule whose scopes both match: the first the object, the
@@ -1192,7 +1232,7 @@ globalThis.WaffleRules = (() => {
       return {pair:r,width:byType.width.find(w=>/^(?:fab|fp)-/.test(presetRuleKey(w)??"")&&w.m1(t))??null};
     }
 
-    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,isStock,altium,trackWidth,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
+    return {set,byType,first,viaStyle,either,pair,directed,clearanceRule,isStock,altium,trackWidth,above,clearanceReady,classes,pairs,pairOfNet,pairClasses,matcher,profiles,signals:env,dependencies,diagnostics,measurementIssues,recheckBoardItems,recheckFor,members,byKey};
   }
 
   // ---------------------------------------------------------------- query API
@@ -1236,20 +1276,36 @@ globalThis.WaffleRules = (() => {
       return limit;
     },free:(a,b)=>!R.clearanceRule(a,b)};
   }
-  // Two tracks of different nets on a layer that no Clearance rule holds apart, or null. Tracks the rules' scopes treat
-  // alike are asked for once.
-  function looseTracks(R,tracks){
-    const CR=R.byType.clearance,layers=new Map();
+  // The objects of different nets on a layer that no Clearance rule holds apart: {kinds, example: [a, b]}, or null. Objects of
+  // a kind that the rules' scopes treat alike are asked for once. kinds: those of which two are not held apart, else those of
+  // which one is not held apart from another kind.
+  const LOOSE_KINDS=[["tracks","track"],["arcs","arc"],["pads","smd","th"],["vias","via"],["fills","fill"],["regions","region"],["text","text"]];
+  function looseObjects(R,objects){
+    const CR=R.byType.clearance;
     if(CR.some(r=>allScope(r.scope)&&allScope(r.scope2)))return null;
-    for(const t of tracks){
-      const key=CR.map(r=>(r.m1(t)?1:0)+(r.m2(t)?2:0)).join("");
-      let alike=layers.get(t.layer);if(!alike)layers.set(t.layer,alike=new Map());
-      const l=alike.get(key);if(l&&(l.length>1||l[0].net===t.net))continue;
-      for(const others of alike.values())for(const o of others)if(o.net!==t.net&&!R.clearanceRule(o,t))return [o,t];
-      if(l)l.push(t);else alike.set(key,[t]);
+    // (Without its id, so that the pads of one footprint stand for any two.)
+    const free=(a,b)=>a!==b&&a.net!==b.net&&a.span[0]<=b.span[1]&&b.span[0]<=a.span[1]&&!R.clearanceRule({...a,id:undefined},{...b,id:undefined});
+    const kinds=new Set(),issues=new Set(R.measurementIssues.keys()),of=LOOSE_KINDS.map(([kind,...cks])=>({kind,list:objects.filter(o=>cks.includes(o.ck)),some:[]}));
+    let example=null;
+    for(const k of of){
+      const groups=new Map();
+      for(const o of k.list){
+        const key=[o.ck,...o.span,...CR.map(r=>(r.m1(o)?1:0)+(r.m2(o)?2:0))].join(),nets=groups.get(key);
+        if(nets&&(nets.length>1||nets[0]===o.net))continue;
+        if(nets)nets.push(o.net);else groups.set(key,[o.net]);
+        const other=k.some.find(x=>free(x,o));k.some.push(o);
+        if(other){kinds.add(k.kind);example??=[other,o];break;}
+      }
     }
-    return null;
+    if(!kinds.size)for(const [i,k] of of.entries())for(const l of of.slice(i+1))for(const a of k.some){
+      const b=kinds.has(k.kind)&&kinds.has(l.kind)?null:l.some.find(x=>free(a,x));
+      if(b){kinds.add(k.kind).add(l.kind);example??=[a,b];}
+    }
+    // What a scope must measure of these objects is no gap in the check: they are not near each other.
+    for(const key of R.measurementIssues.keys())if(!issues.has(key))R.measurementIssues.delete(key);
+    return kinds.size?{kinds:LOOSE_KINDS.map(([k])=>k).filter(k=>kinds.has(k)),example}:null;
   }
+  const looseText=kinds=>kinds.length===LOOSE_KINDS.length?"objects":kinds.length>1?kinds.slice(0,-1).join(", ")+" and "+kinds.at(-1):kinds[0];
   function constraint(r,layer,kind,board,cache,stack){
     if(!r)return null;
     const out={type:r.type,ruleId:r.id,ruleName:r.name,priority:r.priority};
@@ -2775,13 +2831,16 @@ globalThis.WaffleRules = (() => {
         if(!l)named.set(o,l=some.filter(([r,...tests])=>r.measured||tests.some(test=>test(o))).map(([r])=>r));
         return l;
       };
-      const ruleOf=(a,b)=>namedBy(a).length||namedBy(b).length||everyone[0]?.ignoreFootprintPadPairs?R.clearanceRule(a,b):everyone[0];
+      const asked=everyone[0]?.ignoreFootprintPadPairs||R.above().has(everyone[0]?.id);
+      const ruleOf=(a,b)=>asked||namedBy(a).length||namedBy(b).length?R.clearanceRule(a,b):everyone[0];
       // The pairs of a list that a rule can hold apart, at most most(rule). Each box grows by what the rules can ask of its
-      // object beyond the least they ask of any, so that one wide rule does not widen the search around every object.
+      // object beyond the least they ask of any, so that one wide rule does not widen the search around every object. Where the
+      // rules ask much the same of all, the objects are not asked first.
       const within=(list,most,visit,split)=>{
-        const rest=Math.max(0,...everyone.map(most)),asked=some.length?list.map(o=>{const l=namedBy(o);return l.length?l.reduce((v,r)=>Math.max(v,most(r)),rest):rest;}):null;
-        const reach=asked?asked.reduce((a,b)=>Math.min(a,b),Infinity):rest;
-        const grown=asked?list.map((o,i)=>{const e=asked[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
+        const gaps=CR.map(most),rest=Math.max(0,...everyone.map(most)),even=Math.max(0,...gaps)<=1.5*Math.min(...gaps);
+        const asks=some.length&&!even?list.map(o=>{const l=namedBy(o);return l.length?l.reduce((v,r)=>Math.max(v,most(r)),rest):rest;}):null;
+        const reach=asks?asks.reduce((a,b)=>Math.min(a,b),Infinity):Math.max(0,...gaps);
+        const grown=asks?list.map((o,i)=>{const e=asks[i]-reach,b=o.box;return e>0?{box:[b[0]-e,b[1]-e,b[2]+e,b[3]+e]}:o;}):list;
         stats.candidates+=pairs(grown,reach,(a,b,i,j)=>visit(list[i],list[j],i,j),split);
       };
       if(pairedClearance){
@@ -2792,7 +2851,7 @@ globalThis.WaffleRules = (() => {
           const need=clearanceGap(r,a.ck,b.ck);
           if(a.box[0]-b.box[2]>=need||b.box[0]-a.box[2]>=need||a.box[1]-b.box[3]>=need||b.box[1]-a.box[3]>=need)return;
           const g=pairGap(a,b,need);if(g.d+EPS>=need)return;
-          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...(r.objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
+          best(found,pairKey(a.obj,b.obj),{r,id:a.id,otherId:b.id,title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,...((r.base??r).objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
         // own pad or via is skipped). Only rules that set a hole cell check holes.
@@ -2816,9 +2875,9 @@ globalThis.WaffleRules = (() => {
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
-    // Said outright: a board whose tracks have no Clearance rule looks clean.
-    const loose=!options.legacyLabels&&!netSet&&(!only||only.has("clearance"))?looseTracks(R,geo.tracks):null;
-    if(loose)notes.push("No Clearance rule holds some tracks apart, for example "+loose.map(t=>t.label).join(" and ")+". Their spacing is not checked. Add a Clearance rule for all objects to check it.");
+    // Said outright: a board whose objects have no Clearance rule looks clean.
+    const loose=!options.legacyLabels&&!netSet&&(!only||only.has("clearance"))?looseObjects(R,geo.copper):null;
+    if(loose)notes.push("No Clearance rule holds some "+looseText(loose.kinds)+" apart, for example "+loose.example.map(t=>t.label).join(" and ")+". Their spacing is not checked. Add a Clearance rule for all objects to check it.");
     // The two tracks of a pair that no Clearance rule governs, unless the pair check holds them to the gap.
     const pairNeed=options.legacyLabels?null:pairClearance(R,scopeDoc);
     if(pairNeed&&(!only||only.has("clearance"))){
@@ -3768,7 +3827,7 @@ globalThis.WaffleRules = (() => {
   const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,thermalTargets,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
-    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
+    query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
     compiled:compiledRules,outsideReads,sameOutsideReads,reportInput,surroundings,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,

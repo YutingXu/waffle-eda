@@ -52,8 +52,7 @@ globalThis.WaffleImportRules = (() => {
       return {converted:0, total:r.total, types:0, report:r.report, repoured:0, kept:0};
     }
     // Rules converted from the source records are marked, so the board is no longer pending.
-    const origin = new Map();
-    for (const rule of r.set.list) if (r.origins.has(rule.id)) origin.set(rule.id, CC.sourceOrigin(doc, r.origins.get(rule.id), rule));
+    const origin = CC.sourceOrigins(doc, r);
     const {kept,repoured,failed,blocked,why}=CC.adoptSourcePours(doc,project,defs,()=>{
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;

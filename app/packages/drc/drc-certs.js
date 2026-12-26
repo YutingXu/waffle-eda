@@ -79,8 +79,8 @@ globalThis.WaffleDRCCerts = (() => {
     let work = 0, t0 = performance.now();
     const pause = () => {work += performance.now() - t0;}, resume = () => {t0 = performance.now();};
     const compile = rules => AR().compiled(doc,{rules,project,defs});
-    const readsSubject = rules => rules.some(r => !X.allScope(r.scope) || !X.allScope(r.scope2));
-    let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(CR);
+    const readsSubject = c => c.byType.clearance.some(r => !X.allScope(r.scope) || !X.allScope(r.scope2)) || c.above().size > 0;
+    let R = compile(rules), set = R.set, CR = R.byType.clearance, scoped = readsSubject(R);
     const reach = Math.max(0, ...CR.map(X.clearanceMax)), band = reach + slack;
     let drcReach = reach, held = reach;
     // Per feature: its item's row, its place in the item, its object (pad, track: the batch DRC reports one
@@ -254,7 +254,7 @@ globalThis.WaffleDRCCerts = (() => {
     // true returned, when its bound does not keep the gap.
     function resolve(p, c, index) {
       const a = feat(PA.at(p)), b = feat(PB.at(p)), r = c.clearanceRule(a, b), g = r ? X.clearanceGap(r, a.ck, b.ck) : -Infinity;
-      PV.set(p, r ? required(index.get(r), g) : 0);
+      PV.set(p, r ? required(index.get(r.base ?? r), g) : 0);
       const known = PF.at(p) & EXACT || (PF.at(p) & FAR ? band : gapOf(PA.at(p), PB.at(p))) >= g;
       if (!known) {exact(p, a, b); stats.narrow++;}
       settle(p, a, b, g);
@@ -409,7 +409,7 @@ globalThis.WaffleDRCCerts = (() => {
         IDS.forEach(each);
         for (let f = 0; f < alive.length; f++) each(f);
       }
-      R = c; CR = CR2; set = c.set; scoped = readsSubject(CR); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
+      R = c; CR = CR2; set = c.set; scoped = readsSubject(R); ruleIndex = idx2; rules = next; drcReach = reach2; out = null;
       if (reach2 > held) {held = reach2; for (const _ of pairPass());}
       stats.arithmetic += arithmetic;
       return {ms: performance.now() - t, arithmetic, narrow};
