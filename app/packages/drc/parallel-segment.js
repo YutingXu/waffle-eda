@@ -24,9 +24,11 @@ globalThis.WaffleParallelSegment = (() => {
   function segments(doc, nets) {
     const out = [];
     for (const t of doc.items || []) {
-      if (t.kind !== "track" || !t.net || !nets.has(t.net) || !Array.isArray(t.points) || t.keepout || t.fill) continue;
-      for (let k = 1; k < t.points.length; k++) {
-        const a = t.points[k - 1], b = t.points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (t.kind !== "track" || !t.net || !nets.has(t.net) || t.keepout || t.fill) continue;
+      const {points} = t;
+      if (!Array.isArray(points)) continue;
+      for (let k = 1; k < points.length; k++) {
+        const a = points[k - 1], b = points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (L > EPS) out.push({id: t.id, net: t.net, layer: t.layer || "Top", w: +t.width || .15, a, b, L, ux: (b[0] - a[0]) / L, uy: (b[1] - a[1]) / L});
       }
     }
