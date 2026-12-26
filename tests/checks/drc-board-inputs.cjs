@@ -31,9 +31,10 @@ function board(change) {
   doc.outline = rect(0, 0, 60, 40); doc.name = "I"; project.parameters = {Rev: "I"};
   const via = (id, net, x, y, lands) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: .3, ...(lands && {stackMode: "full", padStack: lands})});
   const text = (id, y, more) => [{id, kind: "label", layer: "Top", x: 20, y, size: 1, net: "", ...more}, track("by-" + id, "Top", "T" + id, [[21, y - 2], [21, y + 2]])];
+  // Without a land on Inner 1, it is a hole there, unless Inner 2 (whose land is within the drill) is a layer of the board.
+  // It is drilled after the fill, which would keep clear of it.
+  const hole = via("hole", "A", 10, 10, {Top: {diameter: .6}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: .2}, Bottom: {diameter: .6}});
   doc.items = [
-    // Without a land on Inner 1, it is a hole there, unless Inner 2 (whose land is within the drill) is a layer of the board.
-    via("hole", "A", 10, 10, {Top: {diameter: .6}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: .2}, Bottom: {diameter: .6}}),
     // Its land on Inner 2 is the largest.
     via("wide", "GND", 10, 16, {Top: {diameter: .6}, "Inner 1": {diameter: .6}, "Inner 2": {diameter: 1.6}, Bottom: {diameter: .6}}),
     ...Array.from({length: 80}, (_, k) => via("g" + k, "GND", 1 + k % 20 * 1.7, 30 + Math.floor(k / 20) * 1.5)),
@@ -42,7 +43,7 @@ function board(change) {
     {...PP.make(rect(1, 1, 45, 39), {net: "GND", layer: "Inner 1", clearance: .2}), id: "pour"}];
   change?.({doc, project, defs});
   const book = R.migrate(R.create()); book.list.find(r => r.type === "clearance").gap = .2; R.store(doc, project, book);
-  PP.apply(doc, defs, {project, reuse: false});
+  PP.apply(doc, defs, {project, reuse: false}); doc.items.unshift(hole);
   return {doc, project, defs};
 }
 const withTrack = ({doc}) => { doc.items.push(structuredClone(far)); };

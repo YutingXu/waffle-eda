@@ -572,6 +572,13 @@ globalThis.WaffleConnectivity = (() => {
           shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
           if(!points.length)points.push(geom.center);
         }
+        // Where no land covers it, the wall of its drill is the copper (WaffleResolvedLand.bare).
+        const walls=WaffleResolvedLand.bareLayers(i,parent,copper,doc),center=walls.length?WafflePCBAppearance.padCenter(i,parent):null;
+        if(center&&!(cut&&WaffleBoardShape.inCutout(doc,center))){
+          const core=WafflePCBAppearance.padDrillCore(i,parent,center);
+          for(const key of walls)shapes.push({center,hole:0,core,radius:i.drill/2,layerSpan:shared([index(key),index(key)])});
+          if(!points.length)points.push(center);
+        }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
       // (every field a pass sets later, so that entities share one shape; pin: the land of an unplated hole, terminals())

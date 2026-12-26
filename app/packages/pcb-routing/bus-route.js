@@ -193,7 +193,7 @@ globalThis.WaffleBusRoute = (() => {
     }
     for (const t of tracks) for (const at of t.points) put(vertices, cellKey(Math.floor(at[0]),Math.floor(at[1])), {at,t});
     function covered(p, layer) {
-      const meets = e => onLayer(e, layer) && (e.land ? L.distance(e.land, p, e.at, e.angle, e.mirror) : dist(e.at, p) - e.r) <= 1e-6;
+      const meets = e => onLayer(e, layer, board) && (e.land ? L.distance(e.land, p, e.at, e.angle, e.mirror) : dist(e.at, p) - e.r) <= 1e-6;
       if (large.some(meets) || coverage.get(cellKey(Math.floor(p[0]),Math.floor(p[1])))?.some(meets)) return true;
       let first = null;
       for (let i = Math.floor(p[0]-1e-6); i <= Math.floor(p[0]+1e-6); i++) {
@@ -223,7 +223,7 @@ globalThis.WaffleBusRoute = (() => {
       for (const net of nets) {
         const group = index.groups.get(net), items = index.itemsFor(net);
         groups.set(net, items);
-        if (group) group.endpoints ||= endpoints({items}, defs, net);
+        if (group) group.endpoints ||= endpoints({...board, items}, defs, net);
         ends.set(net, group?.endpoints || []);
       }
       return {ends, groups, byId: index.byId, parts: index.parts, index};
@@ -236,18 +236,15 @@ globalThis.WaffleBusRoute = (() => {
       } else if (it.kind === "pad" || it.kind === "via" || it.kind === "track") groups.get(it.net)?.push(it);
     }
     const ends = new Map();
-    for (const [net, items] of groups) ends.set(net, endpoints({items}, defs, net));
+    for (const [net, items] of groups) ends.set(net, endpoints({...board, items}, defs, net));
     return {ends, groups, byId, parts};
   }
-  function onLayer(end, layer) {
+  // Whether a lane on `layer` can start at an end: at a via wherever its barrel is, with a land there or without, as the
+  // router joins it.
+  function onLayer(end, layer, board) {
     if (!layer) return true;
     if (end.layer) return end.layer === layer;
-    if (!end.via) return true;
-    const stack = globalThis.WaffleViaStack;
-    if (stack) return stack.padOn(end.via, layer).diameter > 0;
-    if (!end.via.fromLayer || !end.via.toLayer) return true;
-    const li = RT().core.layerIndex, from = li(end.via.fromLayer), to = li(end.via.toLayer), k = li(layer);
-    return k >= Math.min(from,to) && k <= Math.max(from,to);
+    return !end.via || WaffleLayers.holeOn(end.via, null, layer, board);
   }
   // X distance bounds Euclidean distance. Walk outwards from the queried X and stop when
   // neither side can improve the best result. Equal distances keep the original board order.
@@ -284,10 +281,10 @@ globalThis.WaffleBusRoute = (() => {
     for (const net of nets) {
       let list = inventory.ends.get(net) || [];
       if (ids) {
-        const mine = list.filter(e => onLayer(e,o.layer) && ((e.id && ids.has(e.id)) || (e.part && ids.has(e.part))));
+        const mine = list.filter(e => onLayer(e,o.layer,board) && ((e.id && ids.has(e.id)) || (e.part && ids.has(e.part))));
         if (mine.length) list = mine;
       }
-      const e = nearestEnd(list,near,end => onLayer(end,o.layer) && !o.exclude?.some(p=>dist(p,end.at)<1e-6) && !o.skip?.(end));
+      const e = nearestEnd(list,near,end => onLayer(end,o.layer,board) && !o.exclude?.some(p=>dist(p,end.at)<1e-6) && !o.skip?.(end));
       if (!e) continue;
       out.push({net, at: [e.at[0], e.at[1]], layer: e.layer, r: e.r, kind: e.kind, part: e.part, pad: e.pad, ref: e.ref});
     }

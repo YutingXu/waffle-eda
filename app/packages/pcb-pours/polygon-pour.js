@@ -3462,20 +3462,24 @@ globalThis.WafflePolygonPour=(()=>{
   const oneLand=p=>p.kind!=="via"&&WaffleLayers.index(p.layer)>=0&&WaffleLayers.holeSpan(p)!==null;
   // Whether a pad or via on the layer `named` (WaffleLayers.padLayer) has a land or a hole for a pour on `layer`.
   const reachesLayer=(p,named,layer)=>WaffleLayers.onLayer(named,layer,p)||oneLand(p);
-  function padOnLayer(p,parent,layer){
+  // bare: the wall of its drill is all the copper it has there (WaffleResolvedLand.bare); unseen: of a via with no land at
+  // all, which an earlier pour ran over (options.asBefore).
+  function padOnLayer(doc,p,parent,layer){
     const L=WaffleResolvedLand,source=oneLand(p)&&p.layer!==layer?null:L.geometry(p,layer),via=p.kind==="via";
+    const bare=(!source||source.holeOnly)&&L.bare(p,parent,layer,doc);
     const nominal=p.drill>0?L.place(p,parent):null;
     let land=source;
     if(!land){
-      const VS=globalThis.WaffleViaStack;
-      const bdOp=via&&VS?VS.backdrillOn(p,layer):null;
-      const drill=via?bdOp?.drill:p.drill;
+      const drill=!via||bare?p.drill:WaffleLayers.backdrillOn(p,layer)?.drill;
       if(!(drill>0))return null;
       land={...L.profile("circle",drill,drill,p.angle),x:p.x,y:p.y,drill,holeOnly:true};
     }
     const {at:center,angle,mirror}=L.place(land,parent),{core,r:radius}=L.core(land,center,angle,mirror);
-    return {center,angle,core,radius,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal};
+    return {center,angle,core,radius,w:land.w,h:land.h,drill:land.drill||0,holeOnly:land.holeOnly,nominal,bare,unseen:bare&&via&&!source};
   }
+  // The bare barrel in place of a land, for a pour of its own net. (The spokes at a slot leave from its middle, as those
+  // of a land of that shape do.)
+  const barrelLand=(p,pc)=>({...drilledShape(p,pc),slot:false,holeOnly:false});
   // On an internal negative plane the drill's envelope defines the antipad. For
   // a thermal the plane's copper land starts at the source relief expansion.
   function drilledShape(p,pc,expansion=0){
@@ -4037,14 +4041,15 @@ globalThis.WafflePolygonPour=(()=>{
     const place=parent.id+":#"+index;
     return p.number==null||p.number===""||P.connectOverrides&&own(P.connectOverrides,place)?place:parent.id+":"+p.number;
   }
-  // A same-net pad or via of a polygon on its layer as a decide() input, or null. With `reached`
+  // A same-net pad or via of a polygon on its layer as a decide() input, or null: its land there, or its barrel where it
+  // has none (`bare`, which an earlier pour did not join). With `reached`
   // (the polygon outline flattened), only a pad the outline reaches (centre or a corner of the pad box).
-  function connectTarget(P,p,parent,id,slot,index,fp,def,reached,memo){
+  function connectTarget(doc,P,p,parent,id,slot,index,fp,def,reached,memo){
     const layer=P.layer,net=P.net;if(!net)return null;
     const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";if(itemNet!==net)return null;
-    const {padLayer,onLayer}=WaffleLayers;
-    if(!onLayer(padLayer(parent,p),layer,p))return null;
-    let pc=runLand(memo,p,parent,layer,index);if(!pc||pc.holeOnly||(pc.drill>0&&p.plated===false))return null;
+    if(!reachesLayer(p,WaffleLayers.padLayer(parent,p),layer))return null;
+    let pc=runLand(memo,doc,p,parent,layer,index);if(!pc||pc.holeOnly&&!pc.bare||(pc.drill>0&&p.plated===false))return null;
+    const {bare}=pc;if(bare)pc=barrelLand(p,pc);
     const kind=p.kind==="via"?"via":pc.drill>0?"th":"smd";
     if(P.powerPlane&&pc.drill>0)pc=drilledShape(p,pc,P.powerPlane[kind==="via"?"via":"pad"]?.expansion||0);
     if(reached){
@@ -4053,13 +4058,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const key=connectKey(P,p,parent,id,index);
     const label=parent?parent.ref+"-"+(p.number||"#"+index):kind==="via"?"Via":"Pad "+(p.number||"");
-    return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot};
+    return {P,kind,net,layer,parent,pad:p,index,fp,def,pc,key,label,id,slot,bare};
   }
   // Same-net pads and vias of a polygon on its layer that its outline reaches, as decide() inputs.
   function connectTargets(doc,defs,P,visit,items,memo){
     if(!P.net)return;
     const outline=P.outline.flatMap(q=>[+q[0],+q[1]]);if(outline.length<6)return;
-    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
+    const take=(p,parent,id,slot,index,fp,def)=>{const o=connectTarget(doc,P,p,parent,id,slot,index,fp,def,outline,memo);if(o)visit(o);};
     for(const i of items||doc.items||[]){
       if(i.kind==="via")take(i,null,i.id,0);
       else if(i.kind==="pad")take(i,null,i.id,0);
@@ -4354,7 +4359,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(row.kind==="polygon"||fp?.shapes?.some(s=>s.cutout))return [-Infinity,-Infinity,Infinity,Infinity];
     const b=itemBox(row,defs);
     const land=(p,parent,k)=>{
-      const pc=reachesLayer(p,WaffleLayers.padLayer(parent,p),layer)&&runLand(memo,p,parent,layer,k);if(!pc)return;
+      const pc=reachesLayer(p,WaffleLayers.padLayer(parent,p),layer)&&runLand(memo,doc,p,parent,layer,k);if(!pc)return;
       const [x,y]=pc.center,r=Math.max(pc.w,pc.h,+p.slotLength||0);
       b[0]=Math.min(b[0],x-r);b[1]=Math.min(b[1],y-r);b[2]=Math.max(b[2],x+r);b[3]=Math.max(b[3],y+r);
     };
@@ -4365,12 +4370,12 @@ globalThis.WafflePolygonPour=(()=>{
   // What a run's index remembers besides the lists (byLayer.memo): pours on one layer ask the same of
   // the same pads. runLand: a pad's land on a layer (padOnLayer, never changed by its readers);
   // runPads: a footprint's pads as prepareSteps and connectTargets read them (all that a signature pass holds).
-  function runLand(memo,p,parent,layer,index){
-    if(!memo?.lands||parent&&index==null)return padOnLayer(p,parent,layer);
+  function runLand(memo,doc,p,parent,layer,index){
+    if(!memo?.lands||parent&&index==null)return padOnLayer(doc,p,parent,layer);
     let owners=memo.lands.get(layer);if(!owners)memo.lands.set(layer,owners=new WeakMap());
     const owner=parent||p,k=parent?index:0;
     let list=owners.get(owner);if(!list)owners.set(owner,list=[]);
-    let land=list[k];if(land===undefined)land=list[k]=padOnLayer(p,parent,layer)||null;
+    let land=list[k];if(land===undefined)land=list[k]=padOnLayer(doc,p,parent,layer)||null;
     return land;
   }
   function runPads(memo,fp){
@@ -4531,6 +4536,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     const decided=new Map();
     const targets=items=>{if(connect)connectTargets(doc,defs,P,o=>{
+      if(asBefore&&o.bare)return;
       const id=o.parent?o.parent.id:o.id,d=connect.decide(o);
       if(contrib)contrib.add(id);
       if(sourceDecisions){
@@ -4715,10 +4721,13 @@ globalThis.WafflePolygonPour=(()=>{
     function pad(p,parent,link,index){
       const on=WaffleLayers.padLayer(parent,p);
       if(asBefore?!WaffleLayers.onLayer(on,layer,p):!reachesLayer(p,on,layer))return;
-      let pc=runLand(options.byLayer?.memo,p,parent,layer,index);if(!pc)return;
+      let pc=runLand(options.byLayer?.memo,doc,p,parent,layer,index);if(!pc||asBefore&&pc.unseen)return;
       const extent=Math.max(pc.w,pc.h,+p.slotLength||0)+maxRule*2+maxRelief+2;
       if(!near(clipBox([...pc.center,...pc.center],extent)))return;
       const itemNet=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
+      // A bare barrel of the pour's net is joined as its land would be; of another net it is a hole of that net.
+      const bare=pc.bare&&!asBefore,wall=bare&&samePolygonNet(itemNet);
+      if(wall)pc=barrelLand(p,pc);
       const hole=pc.holeOnly;
       if(P.powerPlane&&pc.drill>0){
         const joined=!hole&&p.plated!==false&&samePolygonNet(itemNet);
@@ -4726,30 +4735,30 @@ globalThis.WafflePolygonPour=(()=>{
         if(!joined){obstacle(pc.core,pc.radius,clearance(itemNet||"","hole",p,parent,pc.center,pc.core,pc.radius));return;}
       }
       if(hole||(pc.drill>0&&p.plated===false)){
-        const drill=drilledShape(p,pc),c=clearance("","hole",p,parent,pc.center,drill.core,drill.radius);
+        const drill=drilledShape(p,pc),c=clearance(bare?itemNet:"","hole",p,parent,pc.center,drill.core,drill.radius);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
         if(!hole)obstacle(pc.core,pc.radius,clearance(samePolygonNet(itemNet)?"":itemNet||"","th",p,parent,pc.center,pc.core,pc.radius));
         return;
       }
-      const isVia=p.kind==="via";
+      const isVia=p.kind==="via",kind=wall?"hole":isVia?"via":pc.drill>0?"th":"smd";
       if(samePolygonNet(itemNet)){
         const key=connectKey(P,p,parent,link[0],index);
         // A same-net land the outline does not reach (its centre and corners lie outside) can still
         // meet the copper: it connects by its own rule too.
         let d=decided.get(key);
         if(!d&&connect){
-          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(P,p,parent,link[0],link[1],index,fp,def,null);
+          const def=parent?defs?.get?.(parent.def):undefined,fp=parent?partFp(defs,parent,doc):null,o=connectTarget(doc,P,p,parent,link[0],link[1],index,fp,def,null);
           if(o){d=connect.decide(o);decided.set(key,d);}
         }
         d||={style:isVia?"direct":"relief",spokeWidth:P.reliefConductorWidth,entries:P.reliefEntries,angle:P.reliefAngle,airGap:P.reliefAirGap};
         if(d.style==="relief")relief(pc,d,link);
-        else if(d.style==="none")landObstacle(pc,clearance(itemNet,isVia?"via":pc.drill>0?"th":"smd",p,parent,pc.center,pc.core,pc.radius));
+        else if(d.style==="none")landObstacle(pc,clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius));
         else anchor(pc.core,pc.radius,link);
         return;
       }
-      const c=clearance(itemNet,isVia?"via":pc.drill>0?"th":"smd",p,parent,pc.center,pc.core,pc.radius);
+      const c=clearance(itemNet,kind,p,parent,pc.center,pc.core,pc.radius);
       landObstacle(pc,c);
       // A plated barrel of another net also keeps the rule's hole clearance (Altium's Poly-Hole
       // cell), measured from the drill, wherever that reaches past the land's own clearance. Only
@@ -7565,15 +7574,17 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return fps.get(g);
   }
-  // The drilled pads with a land on one copper layer (oneLand) that a row brings: {row, layer, box}, the layer of the
-  // land and the box of the hole on the board. null for none.
-  function oneLandHoles(i,defs){
-    const part=i.kind==="part"?i:null,out=[];
-    for(const p of part?partFp(defs,i)?.pads||[]:i.kind==="pad"?[i]:[])if(oneLand(p)){
+  // The drills a row brings that may be without a land on some copper layer (WaffleResolvedLand.mayBeBare): {row, index,
+  // layer, box}, the pad's place in its footprint, the layer of its one land (oneLand; null for any other) and the box
+  // of the hole on the board. null for none.
+  function landlessHoles(i,defs){
+    const part=i.kind==="part"?i:null;let out=null;
+    (part?partFp(defs,i)?.pads||[]:i.kind==="pad"||i.kind==="via"?[i]:[]).forEach((p,index)=>{
+      if(!WaffleResolvedLand.mayBeBare(p))return;
       const r=Math.max(p.drill,+p.slotLength||0)/2,[x,y]=world(+p.x||0,+p.y||0,part);
-      out.push({row:i,layer:p.layer,box:[x-r,y-r,x+r,y+r]});
-    }
-    return out.length?out:null;
+      (out||=[]).push({row:i,index,layer:oneLand(p)?p.layer:null,box:[x-r,y-r,x+r,y+r]});
+    });
+    return out;
   }
   // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature
   // words cannot stand for it: they are the same for an object at (x, y) and at (-x, -y), whose boxes
@@ -7742,22 +7753,46 @@ globalThis.WafflePolygonPour=(()=>{
   // does copper that came with the board (regionSignatureSteps).
   const holeWords=new WeakMap(); // by a pour's words, which are the same object while nothing near it changed
   function* signHoleSteps(basis,holes,doc,defs,options,chunk){
-    if(!holes.length)return;
-    const h=fastHasher(true);
+    if(!holes.size)return;
+    const h=fastHasher(true);let all;
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){
-        const near=holes.filter(q=>!missesSignatureArea(q.box,0,b.area)),S=sumOf();
+        const reached=(all||=[...holes.values()].flat()).filter(q=>!missesSignatureArea(q.box,0,b.area)),near=reached.filter(q=>q.layer!==null),S=sumOf();
         if(b.regionGap&&near.length){
           const connect=connectContext(doc,defs,options),read=asBefore=>rowTerms(h,[...new Set(near.map(q=>q.row))],gapsOf(doc,defs,b.p,{...options,connect,asBefore},chunk));
           const before=yield* read(true),now=yield* read(false);
           for(const [row,term] of now)if(before.get(row)!==term)sumAdd(S,term,1);
         }
-        holeWords.set(b.words,word=S.n||near.some(q=>q.layer!==b.p.layer)?S:null);
+        holeWords.set(b.words,word={holes:S.n||near.some(q=>q.layer!==b.p.layer)?S:null,bare:yield* bareTerms(h,b.p,reached,doc,defs,options)});
         if(chunk!==Infinity)yield;
       }
-      if(word)b.holes=word;
+      b.holes=word.holes;b.bare=word.bare;
     }catch(e){if(!(e instanceof RuleError))throw e;b.words=null;} // (as in sumBasisSteps)
+  }
+  // A pour used to run over the bare barrel of a via (WaffleResolvedLand.bare) with no land at all, to keep clear of any
+  // other bare barrel of its own net, and to ask the gap to one of another net as that to a hole of no net. A pour whose
+  // copper, or what it joins, is another there now signs one more word, of what it reads at those barrels: how it
+  // connects to one of its net, the gap it keeps to any other. null for every other pour.
+  function* bareTerms(h,polygon,reached,doc,defs,options){
+    const holes=[];
+    for(const {row,index} of reached){
+      const parent=row.kind==="part"?row:null,p=parent?runPads(options.byLayer.memo,partFp(defs,row,doc))[index]:row,pc=padOnLayer(doc,p,parent,polygon.layer);
+      if(pc?.bare)holes.push({p,parent,index:parent?index:null,pc});
+    }
+    if(!holes.length)return null;
+    const P=settings(polygon),connect=connectContext(doc,defs,options),gap=clearanceFor(doc,P,{...options,connect,defs,owner:polygon}),S=sumOf();
+    const terms=yield* rowTerms(h,holes,function*(_,emit){
+      for(const {p,parent,index,pc} of holes){
+        const row=parent||p,net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
+        const o=connectTarget(doc,P,p,parent,row.id,parent?"pad"+index:0,index,parent&&partFp(defs,parent,doc),parent&&defs?.get?.(parent.def),null),d=o&&connect.decide(o);
+        if(d&&d.style!=="none"){emit(row,[index,d.style,...d.style==="relief"?[d.spokeWidth,d.entries,d.angle,d.airGap]:[]]);continue;}
+        const drill=drilledShape(p,pc),ask=net=>gap(net,"hole",p,parent,pc.center,drill.core,drill.radius),now=ask(net);
+        if(pc.unseen||!P.powerPlane&&now!==ask(""))emit(row,[index,now]);
+      }
+    });
+    for(const x of terms.values())sumAdd(S,x,1);
+    return S.n?S:null;
   }
   // The circuit inputs and resolved rules do not read the newly poured regions.
   // A revision-guarded repour prepares them once while the geometry worker runs.
@@ -7811,7 +7846,7 @@ globalThis.WafflePolygonPour=(()=>{
     // journal counts).
     const fps=options.area?.footprints||new Map(),from=reuse||held;
     const boxes=from?from.boxes:new Float64Array(items.length*4),words=from?from.words:new Uint32Array(items.length*2),layerOf=from?from.layerOf:new Array(items.length);
-    // The rows that bring such pads (oneLandHoles), by their place.
+    // The drills that may be bare somewhere (landlessHoles), by the place of the row that brings them.
     const holes=from?from.holes:new Map();
     if(options.keepItemHashes)options.keepItemHashes({source:doc.items,length:(doc.items||[]).length,items,boxes,words,layerOf,holes});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
@@ -7850,7 +7885,7 @@ globalThis.WafflePolygonPour=(()=>{
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(i,entry);}
           else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(i,entry);if(named&&!named.has(i.id))unreported=true;}
-          const own=oneLandHoles(i,defs);if(own)entry.holes=own;
+          const own=landlessHoles(i,defs);if(own)entry.holes=own;
         }
       }
       boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
@@ -7925,7 +7960,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(changedAt)for(let k=0;k<items.length;k++)if(changedAt[k])dirty.push([boxes[4*k],boxes[4*k+1],boxes[4*k+2],boxes[4*k+3]]);
     }
     /** @type {any} */(basis).version=version;/** @type {any} */(basis).measured=WafflePCBPours.measuredCopper(rules);/** @type {any} */(basis).byRow=byRow;
-    const signHoles=()=>signHoleSteps(basis,options.sourceInputs?[]:[...holes.values()].flat(),doc,defs,options,chunk);
+    const signHoles=()=>signHoleSteps(basis,options.sourceInputs?new Map():holes,doc,defs,options,chunk);
     if(version===5){yield* sumBasisSteps({doc,defs,options,list,basis,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});yield* signHoles();return basis;}
     for(const p of list){
@@ -7950,6 +7985,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(targets?.length){
         connect||=connectContext(doc,defs,options);
         connectTargets(doc,defs,s,o=>{
+          if(o.bare)return; // (signHoleSteps)
           const d=connect.decide(o);h.value(d.key);h.value(d.style);
           if(d.style==="relief")h.value([d.spokeWidth,d.entries,d.angle,d.airGap]);
         },targets);
@@ -8068,6 +8104,7 @@ globalThis.WafflePolygonPour=(()=>{
         return;
       }
       const decide=connect=>function*(rows,emit){connectTargets(doc,defs,s,o=>{
+        if(o.bare)return; // (signHoleSteps)
         const d=connect.decide(o);emit(o.parent||o.pad,d.key);emit(o.parent||o.pad,d.style);
         if(d.style==="relief")emit(o.parent||o.pad,[d.spokeWidth,d.entries,d.angle,d.airGap]);
       },rows,options.byLayer.memo);};
@@ -8181,7 +8218,7 @@ globalThis.WafflePolygonPour=(()=>{
     const byPolygon=new Map(),earlier=layerRows(),out={};
     const artwork=artworkOf(regions);
     if(regions)for(const r of regions)if(r.polygon!=null){let rows=byPolygon.get(r.polygon);if(!rows)byPolygon.set(r.polygon,rows=[]);rows.push(r);}
-    for(const {p,net,necks,area,words,regionGap,holes} of basis){
+    for(const {p,net,necks,area,words,regionGap,holes,bare} of basis){
       out[p.id]=null;
       if(!words)continue;
       const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
@@ -8199,6 +8236,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(necks&&nestedIslands(stored))h.value("necks of nested islands");
       // (signHoleSteps; copper that came with the board, source, was not poured here and stays current as it was.)
       if(holes&&stored?.every(r=>r.source===undefined))sumMix(h,0x48,holes);
+      if(bare&&!stored?.some(r=>r.source!==undefined))sumMix(h,0x42,bare);
       // Copper poured while a measured scope matched nothing signed as the right copper does (its digest says where
       // the scope reaches, not what the pour found in it), so such boards are filled once more.
       if(basis.measured&&regions&&!(stored?.length&&stored.every(r=>r.source!==undefined)))h.value("measured copper scopes");
@@ -10245,16 +10283,16 @@ globalThis.WafflePolygonPour=(()=>{
         if(touchesStoredCopper(x,center,core,m,box))links.get(r).set(link.join("\u0000"),link);
       }
     }
-    const {padLayer,onLayer}=WaffleLayers;
+    const {padLayer}=WaffleLayers;
     const pad=(p,parent,link)=>{
       const net=parent&&own(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net||"";
-      if(!net||p.holeOnly||p.plated===false&&p.drill>0)return;
+      if(!net||p.plated===false&&p.drill>0)return;
       const l=padLayer(parent,p);
       for(const g of groups.values()){
         const layer=g[0].layer;
-        if(g[0].net!==net||!onLayer(l,layer,p))continue;
-        const pc=padOnLayer(p,parent,layer);
-        if(pc&&pc.drill<Math.min(pc.w,pc.h)-1e-9)visit(g,pc.core,pc.radius,pc.center,link);
+        if(g[0].net!==net||!reachesLayer(p,l,layer))continue;
+        let pc=padOnLayer(doc,p,parent,layer);if(pc?.bare)pc=barrelLand(p,pc);
+        if(pc&&(pc.bare||!pc.holeOnly&&pc.drill<Math.min(pc.w,pc.h)-1e-9))visit(g,pc.core,pc.radius,pc.center,link);
       }
     };
     const path=(item,net,link,parent)=>{

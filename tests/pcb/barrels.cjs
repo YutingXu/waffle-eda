@@ -1,0 +1,171 @@
+"use strict";
+// The barrel of a plated hole is copper of its net on every layer the hole goes through, also where it has no land
+// wider than the hole (a bare barrel: WaffleResolvedLand.bare). There a pour of another net keeps the hole clearance
+// and one of its own net joins it by the connect rule, the hole standing in for the land; a track of its net is joined
+// and another net's is a short and an obstacle. Vias and pads, free and of a footprint, get one answer.
+// Run: node tests/pcb/barrels.cjs
+const assert = require("node:assert/strict");
+const H = require("./support/copper-truth/host.cjs"), {appFile} = require("../support/app-source-paths.cjs");
+for (const name of ["autorouter", "bus-route", "length-tuning"]) require(appFile(name + ".js"));
+const A = Waffle, PP = WafflePolygonPour, L = WaffleLayers, R = WaffleRules;
+const rect = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], json = JSON.stringify, LAYER = "Inner 2";
+const tests = [], test = (name, run) => tests.push([name, run]);
+
+// ---------------------------------------------------------------- boards
+const DRILL = .8, via = {kind: "via", layer: "Multi", diameter: 1.6, drill: DRILL}, pad = {kind: "pad", layer: "Multi", number: "1", w: 1.6, h: 1.6, angle: 0, drill: DRILL, shape: "round"};
+const land = (item, size) => ({...item, stackMode: "full", padStack: {[LAYER]: item.kind === "via" ? {diameter: size} : {w: size, h: size}}});
+const slot = {...land(pad, 0), w: 2.6, slotLength: 2, slotAngle: 20};
+const BARE = {
+  "a via with its land removed": land(via, 0), "a via with a land as wide as its hole": land(via, DRILL), "a via with a land narrower than its hole": land(via, .6),
+  "a pad with its land removed": land(pad, 0), "a pad with a land as wide as its hole": land(pad, DRILL), "a pad with a land narrower than its hole": land(pad, .6),
+  "a pad on one layer": {...pad, layer: "Top"}, "a plated pad that is only a hole": {...pad, w: DRILL, h: DRILL, holeOnly: true}, "a slot with its land removed": slot,
+};
+const LANDED = {"a via": via, "a pad": pad, "a via with a small land": land(via, 1), "a via back-drilled there": {...land(via, 0), backdrill: {from: "bottom", toLayer: "Inner 1", diameter: 1}},
+  "a blind via that ends above": {...land(via, 0), fromLayer: "Top", toLayer: "Inner 1"}, "an unplated hole": {...land(pad, 0), plated: false}};
+// The hole OBJ of net A at (10, 10), free or of a part turned 30 degrees, and `items`.
+function board(hole, items, {part = false, rules = null} = {}) {
+  const p = A.project("Barrels"), at = {x: 10, y: 10};
+  if (part) p.library.push({id: "hole", name: "Hole", prefix: "H", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [{number: "1", w: hole.diameter, h: hole.diameter, shape: "round", angle: 0, net: "A", ...hole, x: 0, y: 0}]}});
+  const d = {id: "board", name: "Board", kind: "pcb", outline: rect(0, 0, 20, 20), stackup: WaffleStackup.build(Array(4).fill("Signal")), items: structuredClone([
+    part ? {id: "OBJ", kind: "part", def: "hole", ref: "H1", value: "", ...at, angle: 30, layer: "Top", pinNets: hole.kind === "via" ? {} : {1: "A"}} : {id: "OBJ", net: "A", ...at, ...hole}, ...items])};
+  p.documents = [d]; WaffleSignals.attach(p); if (rules) R.store(d, p, rules);
+  return {p, d, defs: new Map(p.library.map(x => [x.id, x]))};
+}
+const each = (forms, run) => { for (const [name, hole] of Object.entries(forms)) for (const part of [false, true]) run(hole, {part}, (part ? "in a part, " : "") + name); };
+const pour = (net, more = {}) => ({...PP.make(rect(4, 4, 16, 16), {layer: LAYER, net, removeDeadCopper: false}), id: "POUR", ...more});
+const track = (net, points, id = "T") => ({id, kind: "track", net, layer: LAYER, width: .2, points});
+const pin = (net, id, x, y) => ({id, kind: "pad", net, number: "1", layer: LAYER, x, y, w: 1, h: 1, drill: 0, angle: 0, shape: "rect"});
+const connect = rule => { const s = R.migrate(R.defaults()); for (const r of s.list) if (r.type === "polygonConnect") { Object.assign(r, rule); delete r.kinds; } return s; };
+const CONNECT = {direct: {style: "direct"}, "four spokes": {style: "relief", conductorWidth: .25, airGap: .2, entries: 4, angle: 90}, "two spokes": {style: "relief", conductorWidth: .3, airGap: .35, entries: 2, angle: 45}, none: {style: "none"}};
+
+// ---------------------------------------------------------------- what the consumers say
+const fill = b => { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); return b; };
+const poured = d => (d.pcbDrawing?.pours || []).map(r => PP.rings(r).map(g => Array.from(g, v => +v.toFixed(5))));
+const joinedTo = d => json((d.pcbDrawing?.pours || []).map(r => r.links || [])).includes("OBJ");
+const wallOf = ({d, defs}) => { const o = d.items[0], part = o.kind === "part" ? o : null; return WafflePCBAppearance.padDrillCore(part ? defs.get("hole").footprint.pads[0] : o, part); };
+// The least distance from the hole's wall to an edge of the poured copper, and to tracks.
+const edge = b => { const c = wallOf(b); return Math.min(...poured(b.d).flat().flatMap(g => Array.from({length: g.length / 2}, (_, i) => { const j = (i + 1) % (g.length / 2); return WaffleGeometry.segmentDistance([g[2 * i], g[2 * i + 1]], [g[2 * j], g[2 * j + 1]], c[0], c.at(-1)); }))) - DRILL / 2; };
+const past = (b, items) => { const c = wallOf(b); return Math.min(...items.filter(t => t.points && t.layer === LAYER).flatMap(t => t.points.slice(1).map((q, i) => WaffleGeometry.segmentDistance(t.points[i], q, c[0], c.at(-1)) - (DRILL + t.width) / 2))); };
+const near = (a, b, text) => assert.ok(Math.abs(a - b) < .006, `${text}: ${a}, not ${b}`);
+const joined = b => { const c = WaffleConnectivity.inspectFull(b.d, b.defs, {project: b.p}), kept = WaffleConnectivity.inspect(b.d, b.defs, undefined, {project: b.p});
+  const say = c => ({islands: c.nets.find(x => x.name === "A")?.islands, airwires: c.airwires.length, shorts: c.shorts.length}); assert.deepEqual(say(kept), say(c), "the kept pass says the same"); return say(c); };
+const stale = p => PP.inspectCopper(H.boardOf(p), H.defsOf(p), {project: p}).stale;
+
+// ---------------------------------------------------------------- the question
+test("which holes are bare on a layer", () => {
+  const bare = (hole, layer) => WaffleResolvedLand.bare({...hole, x: 0, y: 0}, null, layer, null);
+  for (const [name, hole] of Object.entries(BARE)) { assert.equal(bare(hole, LAYER), true, name); assert.equal(bare(hole, "Top"), !!hole.holeOnly, name + " on Top"); }
+  for (const [name, hole] of Object.entries(LANDED)) assert.equal(bare(hole, LAYER), false, name);
+  assert.equal(L.holeOn({kind: "pad", layer: "Multi", drill: 0}, null, LAYER, null), false, "no drill");
+  assert.equal(L.holeOn({...via, fromLayer: "Inner 1", toLayer: "Bottom"}, null, "Top", null), false, "outside a via's span");
+});
+
+// ---------------------------------------------------------------- pours
+test("another net's pour or plane keeps the hole clearance from the wall", () => {
+  each(BARE, (hole, o, name) => {
+    for (const [text, item] of [["a pour", pour("B")], ["a pour of no net", pour("")], ["a plane", pour("B", {powerPlane: {sourceLayer: "PLANE1"}})]]) near(edge(fill(board(hole, [item], o))), .2, `${text} beside ${name}`);
+  });
+});
+test("the clearance is the one the rules give the pad or via, by its net too", () => {
+  const rules = R.migrate(R.defaults()), own = rules.list.find(r => r.type === "clearance");
+  rules.list.unshift({...structuredClone(own), id: "net", name: "Net A", priority: 1, gap: .45, scope: {languageVersion: 1, source: "object where net.name = 'A'"}});
+  rules.list.slice(1).forEach((r, k) => { if (r.type === "clearance") r.priority = k + 2; });
+  each(BARE, (hole, o, name) => near(edge(fill(board(hole, [pour("B")], {...o, rules}))), .45, name));
+});
+test("its own net's pour joins it by the connect rule, as a land of the hole's shape", () => {
+  each(BARE, (hole, o, name) => {
+    // The same board with a land that is the hole, round a drill too small to matter.
+    const shape = hole.slotLength ? {w: slot.slotLength, h: DRILL, shape: "round", angle: 20} : hole.kind === "via" ? {diameter: DRILL} : {w: DRILL, h: DRILL, shape: "round"};
+    const {slotLength, slotAngle, holeOnly, ...rest} = hole, twin = {...rest, layer: "Multi", w: 1.6, h: 1.6, drill: .05, stackMode: "full", padStack: {[LAYER]: shape}};
+    for (const [style, rule] of Object.entries(CONNECT)) for (const more of [{}, {fillMode: "hatched", hatchPitch: .9, hatchWidth: .3, hatchAngle: 45}]) {
+      const [b, t] = [hole, twin].map(h => fill(board(h, [pour("A", more)], {...o, rules: connect(rule)}))), text = `${name}, ${style}${more.fillMode ? ", hatched" : ""}`;
+      assert.ok(poured(b.d).length); assert.deepEqual(poured(b.d), poured(t.d), text); assert.equal(joinedTo(b.d), style !== "none", text);
+    }
+  });
+});
+test("a plane keeps its own style there", () => {
+  const plane = geometry => pour("A", {powerPlane: {sourceLayer: "PLANE1", via: geometry, pad: geometry}, connectStyle: "relief", viaConnectStyle: "relief"});
+  each(BARE, (hole, o, name) => {
+    const b = fill(board(hole, [plane({expansion: .3, airGap: .25, width: .3, entries: 4})], o)); assert.ok(joinedTo(b.d), name);
+    if (!hole.slotLength) assert.equal(json(poured(b.d)), json(poured(fill(board(hole.kind === "via" ? via : pad, [plane({expansion: .3, airGap: .25, width: .3, entries: 4})], o)).d)), name + ": as with its land");
+  });
+});
+test("a refill in a session follows a land that is removed, restored and undone", () => {
+  for (const [full, none] of [[via, land(via, 0)], [pad, land(pad, 0)]]) for (const net of ["A", "B"]) {
+    const others = Array.from({length: 12}, (_, k) => ({id: "V" + k, kind: "via", net: k % 2 ? "B" : "C", layer: "Multi", x: 5 + k % 4 * 3, y: 5 + Math.floor(k / 4) * 4.5, diameter: .6, drill: .3}));
+    const b = board(full, [pour(net), ...others]), sessions = new Map(), box = i => PP._internal.itemBox(i, b.defs), bare = {stackMode: none.stackMode, padStack: none.padStack}, whole = {stackMode: undefined, padStack: undefined};
+    let area = {sessions, dirtyBoxes: null, changedItems: null}; const seen = [];
+    for (const change of [null, bare, whole, bare, {x: 10.7}, {net: "C"}, {net: "A"}, {drill: .7}, whole]) {
+      if (change) { const was = b.d.items[0]; b.d.items[0] = JSON.parse(json({...was, ...change})); area = {sessions, dirtyBoxes: [box(was), box(b.d.items[0])], changedItems: new Set(["OBJ"])}; }
+      const live = PP.repourAll(b.d, b.defs, {project: b.p, area, reuse: false}).regions, all = PP.repourAll(b.d, b.defs, {project: b.p, reuse: false}).regions;
+      assert.ok(json(live) === json(all), `live is full after ${json(change)}`); seen.push(json(live.map(r => PP.rings(r).map(g => Array.from(g)))));
+    }
+    assert.equal(seen[2], seen[0], "the land back, the copper back"); assert.equal(seen[3], seen[1]); if (net === "B" || full === pad) assert.notEqual(seen[1], seen[0], "the copper is another without the land");
+  }
+});
+
+// ---------------------------------------------------------------- connectivity and routers
+test("a track of its net that reaches it is joined, another net's is a short", () => {
+  each(BARE, (hole, o, name) => {
+    assert.deepEqual(joined(board(hole, [track("A", [[10.2, 10], [16, 10]]), pin("A", "M", 16, 10)], o)), {islands: 1, airwires: 0, shorts: 0}, name);
+    assert.equal(joined(board(hole, [track("B", [[6, 10], [14, 10]])], o)).shorts, 1, name);
+    assert.equal(joined(board(hole, [track("B", [[6, 11], [14, 11]])], o)).shorts, 0, name + ", beside the wall");
+    const filled = fill(board(hole, [pour("A"), pin("A", "M", 14, 10)], {...o, rules: connect(CONNECT["four spokes"])})); assert.equal(joined(filled).islands, 1, name + ", by a pour");
+  });
+  for (const name of ["a via back-drilled there", "a blind via that ends above"]) assert.equal(joined(board(LANDED[name], [track("B", [[6, 10], [14, 10]])])).shorts, 0, name);
+});
+test("the routers go round it for another net and may end on it for its own", () => {
+  each(BARE, (hole, o, name) => {
+    const b = board(hole, [pin("B", "S1", 4, 10), pin("B", "S2", 16, 10)], o), by = WaffleRouter.route(b.d, b.defs, {net: "B", layer: LAYER, from: [4, 10], to: [16, 10], project: b.p});
+    assert.ok(by.ok && past(b, by.plan.add) > .2 - 1e-3, `the interactive router and ${name}: ${past(b, by.plan.add)}`);
+    const auto = WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p}).add; assert.ok(auto.length && past(b, auto) > .2 - 1e-3, `the autorouter and ${name}: ${past(b, auto)}`);
+    const own = WaffleRouter.route(b.d, b.defs, {net: "A", layer: LAYER, from: [10, 10], to: [10, 16], project: b.p}); assert.ok(own.ok, name);
+    const clear = (net, y) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0})(9.99, y, 10.01, y, .1);
+    if (hole.kind === "pad") assert.deepEqual([clear("B", 10.55), clear("B", 12.5)], [false, true], `length tuning and ${name}`);
+  });
+});
+test("topology and bus routing ask the same of a via", () => {
+  // (a lane on the layer starts at the via wherever its barrel is, as a track there may end on it)
+  for (const [name, hole] of Object.entries({...BARE, ...LANDED})) if (hole.kind === "via") {
+    const b = board(hole, []), starts = WaffleBusRoute.membersNear(b.d, b.defs, ["A"], [10, 10], {layer: LAYER}).length > 0, meets = joined(board(hole, [track("A", [[10, 10], [16, 10]])])).islands === 1;
+    assert.equal(starts, !/above|back-drilled/.test(name), name); assert.equal(starts, meets, name + ": as connectivity has it");
+  }
+  const seen = hole => { const b = board(hole, [track("A", [[10, 10], [16, 10]]), pin("A", "M", 16, 10), {...pin("A", "N", 10, 15), layer: "Top"}, {...track("A", [[10, 10], [10, 15]], "U"), layer: "Top"}]); return WaffleTopology.analyze(b.d, b.defs, "A"); };
+  for (const [name, hole] of Object.entries(BARE)) if (hole.kind === "via") assert.deepEqual([seen(hole).unconnected.length, seen(hole).shape], [seen(via).unconnected.length, seen(via).shape], name);
+  assert.equal(seen(via).unconnected.length, 0); assert.ok(seen(LANDED["a blind via that ends above"]).unconnected.length, "a via that ends above does not join the track");
+});
+
+// ---------------------------------------------------------------- stored copper from before
+// What an earlier build does: to it there is no copper at a hole without a land.
+function earlier(run) {
+  const now = globalThis.WaffleLayers; globalThis.WaffleLayers = {...now, holeOn: () => false};
+  try { return run(); } finally { globalThis.WaffleLayers = now; }
+}
+test("only copper near such a hole needs a fill, and once", () => {
+  const before = b => { earlier(() => fill(b)); return H.reopen(b.p); };
+  each({"a via with its land removed": BARE["a via with its land removed"], "a pad with its land removed": land(pad, 0), "a slot with its land removed": slot}, (hole, o, name) => {
+    for (const net of ["A", "B"]) {
+      const old = before(board(hole, [pour(net), {...pour(net), id: "TOP", layer: "Top"}, {...pour(net), id: "FAR", points: rect(1, 1, 4, 4)}], o));
+      // (another net's pour kept its gap from the hole of such a pad already)
+      assert.deepEqual(stale(old), net === "A" || hole.kind === "via" ? ["POUR"] : [], `${name} and a pour of ${net}`);
+      const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(now), []); assert.deepEqual(stale(H.reopen(now)), [], "also when it is opened again");
+    }
+  });
+  each(LANDED, (hole, o, name) => {
+    const b = board(hole, [pour("B")], o), old = before(b), is = d => json([poured(d), d.items.find(i => i.id === "POUR").copperBasis.inputs]), was = is(H.boardOf(old)); assert.deepEqual(stale(old), [], name);
+    PP.apply(H.boardOf(old), H.defsOf(old), {project: old, reuse: false}); assert.ok(is(H.boardOf(old)) === was, name + ": poured and signed as it was");
+  });
+});
+test("copper a file brought is not called out of date for it", () => {
+  for (const net of ["A", "B"]) {
+    const b = fill(board(land(via, 0), [pour(net)])), d = b.d.pcbDrawing; for (const i of b.d.items) delete i.copperBasis;
+    for (const g of d.pours) g.source = "altium"; delete d.pourSignatures; delete d.pourSignatureVersion; d.sourceFill = true;
+    earlier(() => { WafflePCBPours.storeSignature(b.d, b.defs, b.p); PP.adopt(b.d, b.defs, {project: b.p}, false); });
+    assert.deepEqual(stale(H.reopen(b.p)), [], net);
+  }
+});
+
+let failed = 0;
+for (const [name, run] of tests) try { run(); console.log("ok - " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + (e.message || e).slice(0, 600)); }
+console.log(`barrels: ${tests.length - failed} of ${tests.length} checks passed`);
+if (failed) process.exitCode = 1;

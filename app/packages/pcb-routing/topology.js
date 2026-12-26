@@ -89,11 +89,11 @@ globalThis.WaffleTopology = (() => {
     const trackNodes = nodes.map((n, i) => i);
     const near = (p, r, layer, fn) => { for (const i of trackNodes) { const n = nodes[i]; if ((layer === "Multi" || n.layer === layer) && dist(n.at, p) <= r) fn(i); } };
     for (const e of ends) { const k = key.get(e.layer + "|" + Math.round(e.p[0] / SNAP) + "|" + Math.round(e.p[1] / SNAP)); if (k == null) continue; near(e.p, .02, e.layer, i => { if (i !== k) edge(k, i, dist(nodes[k].at, nodes[i].at), null); }); }
-    // Vias: one node joining every layer's track vertex within the via radius.
+    // Vias: one node joining the track vertices within the via radius on the layers its barrel is on.
     for (const v of board.items || []) {
       if (v.kind !== "via" || v.net !== net || !Number.isFinite(v.x)) continue;
       const n = node(v.x, v.y, "via:" + v.id, {via: v.id});
-      near([v.x, v.y], (+v.diameter || .6) / 2 + SNAP, "Multi", i => edge(n, i, dist(nodes[i].at, [v.x, v.y]), v.id));
+      near([v.x, v.y], (+v.diameter || .6) / 2 + SNAP, "Multi", i => { if (WaffleLayers.holeOn(v, null, nodes[i].layer, board)) edge(n, i, dist(nodes[i].at, [v.x, v.y]), v.id); });
     }
     // Pads: one node per pad joining track vertices inside it (on its layer, or any for through-hole).
     const pads = padsOf(board, defs, net);
