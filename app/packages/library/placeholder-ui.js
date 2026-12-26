@@ -205,7 +205,7 @@ globalThis.WafflePlaceholderUI = (() => {
         }, "Resolve " + part.ref + " to " + chosen.name, () => [...touched(false, r.library), {fields: ["blobs", "componentFamilies"]}]);
         if (accepted === false) return false;
       } catch (e) { return fail(dialog, e); }
-      host.info?.(part.ref + " resolved to " + chosen.name + " · " + WaffleI18n.plural(r.mapped, "pin") + " mapped" + (r.labelled ? " · " + r.labelled + " net label pair(s) kept connections" : "") + (said ? ". " + said : ""));
+      host.info?.(part.ref + " resolved to " + chosen.name + " · " + WaffleI18n.plural(r.mapped, "pin") + " mapped" + (r.labelled ? " · " + WaffleI18n.plural(r.labelled, "net label pair") + " kept connections" : "") + (said ? ". " + said : ""));
     }
     if (all[0] && !all[0].missing.length) chosen = all[0];
     renderList(); renderView();

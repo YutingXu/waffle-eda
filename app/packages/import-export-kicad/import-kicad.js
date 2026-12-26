@@ -942,7 +942,8 @@ globalThis.WaffleKiCadImport = (() => {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
-    if (L.artwork.size) notes.add([...L.artwork.values()].reduce((a, b) => a + b) + " stored zone fill(s) on non-copper layers imported as artwork (" +
+    const films = [...L.artwork.values()].reduce((a, b) => a + b, 0);
+    if (films) notes.add(films + (films === 1 ? " stored zone fill" : " stored zone fills") + " on non-copper layers imported as artwork (" +
       [...L.artwork].map(([key, n]) => WaffleLayers.name(key) + " " + n).join(", ") + ")");
     for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
     const counted = (n, noun) => n + " " + noun + (n === 1 ? "" : "s"), items = kind => counted(doc.items.filter(i => i.kind === kind).length, kind === "polygon" ? "zone" : kind);
@@ -1940,7 +1941,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (p && typeof p.pattern === "string" && typeof p.netclass === "string") project.patterns.push(p);
     if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set(), variables: new Set()});
     const notes = [];
-    if (classes.length) notes.push(classes.length + " net class(es) read from the project settings");
+    if (classes.length) notes.push(classes.length + (classes.length === 1 ? " net class" : " net classes") + " read from the project settings");
     return {documents: [], library: [], notes, kicadProject: project};
   }
   // KiCad reads a net class pattern as a wildcard and as a regular expression over the whole name, with braces as
@@ -2577,7 +2578,7 @@ globalThis.WaffleKiCadImport = (() => {
         const classes = distinctClasses(board, project.classes, members, note => board.notes.push(note));
         board.notes.push(...setClassRules(board, classes, members, evidence, project.limits));
         classRecords(board, members);
-        board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + " net class(es).");
+        board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + (Object.keys(members).length === 1 ? " net class." : " net classes."));
         // KiCad fills zones the board's copper-to-edge clearance away from Edge.Cuts; Waffle's pour
         // reads that gap from the polygon (boardClearance), as for Altium's Board Outline Clearance.
         const {edgeClearance} = project.limits;

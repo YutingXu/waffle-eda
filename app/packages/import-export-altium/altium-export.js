@@ -760,7 +760,7 @@ globalThis.WaffleAltiumExport = (() => {
       else if (Number.isFinite(stackLayer?.pullback) && stackLayer.pullback >= 0) pullback.set(l, stackLayer.pullback);
       if (pullback.has(l) && values.length > 1) report("The plane pours on " + l + " have different board edge clearances (" + values.map(v => +v.toFixed(4) + " mm").join(", ") + "); its pullback is the largest.");
       const signal = doc.items.filter(i => i.layer === l && (i.kind === "track" || (i.kind === "graphic" && !i.planeVoid) || i.kind === "polygon" && !i.powerPlane && !i.cutout && stackLayer?.type !== "Plane")).length;
-      if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + " track(s), shape(s) or positive pour(s); they are written to " + layerOf(l) + ", which is not in the layer stack.");
+      if (signal) report(l + " is internal plane " + planes.get(l) + " but also holds " + signal + (signal === 1 ? " track, shape or positive pour; it is" : " tracks, shapes or positive pours; they are") + " written to " + layerOf(l) + ", which is not in the layer stack.");
     }
     const copperLayerOf = l => planes.has(l) ? planes.get(l) : layerOf(l);
     const idOf = key => planes.has(key) ? 38 + Number(planes.get(key).slice(5)) : key === "Top" ? 1 : key === "Bottom" ? 32 : +key.slice(6) + 1;
@@ -1591,7 +1591,7 @@ globalThis.WaffleAltiumExport = (() => {
     if (stepBodies) {
       report(stepNotice);
       if (doc.sourceEncoding !== "ascii" && /\.pcbdoc$/i.test(doc.sourceName || "")) report(nativeBodyRoute);
-      if (missingBodyFiles) report(missingBodyFiles + " STEP body reference(s) have no STEP companion in this export.");
+      if (missingBodyFiles) report(missingBodyFiles + (missingBodyFiles === 1 ? " STEP body reference has" : " STEP body references have") + " no STEP companion in this export.");
     }
     if (highLayers.size) {
       // Altium's table of these layers, Mechanical 17 first, with the names the designer gave them.

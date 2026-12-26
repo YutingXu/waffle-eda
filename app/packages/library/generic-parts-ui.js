@@ -313,7 +313,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         const touched = GP().touching(host.project(), o.part);
         try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
-        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
+        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + WaffleI18n.plural(r.rewired, "wire end") + " followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
       }
       remember({connector: spec});

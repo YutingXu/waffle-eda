@@ -434,7 +434,7 @@ globalThis.WaffleLibrary = (() => {
     pads.forEach((p, i) => { const k = String(p.number ?? ""); if (!byNum.has(k)) byNum.set(k, []); byNum.get(k).push(i); });
     // Unplated mechanical holes (NPTH) carry no number on purpose.
     const blank = byNum.get("")?.filter(i => !(pads[i].plated === false && pads[i].drill > 0));
-    if (blank?.length) out.push({level: "warning", code: "unnumbered", message: blank.length + " pad(s) have no number.", pads: blank});
+    if (blank?.length) out.push({level: "warning", code: "unnumbered", message: blank.length + (blank.length === 1 ? " pad has" : " pads have") + " no number.", pads: blank});
     for (const [k, list] of byNum) {
       if (!k || list.length < 2) continue;
       const solid = list.filter(i => !pads[i].thermalVia);
@@ -545,7 +545,7 @@ globalThis.WaffleLibrary = (() => {
       const cb = A.bounds(yard.flatMap(s => s.points || (s.kind === "circle" ? [[s.x - s.r, s.y - s.r], [s.x + s.r, s.y + s.r]] : [])));
       const outside = [];
       rects.forEach((r, i) => { if (cb && (r[0] < cb[0] - 1e-6 || r[1] < cb[1] - 1e-6 || r[2] > cb[2] + 1e-6 || r[3] > cb[3] + 1e-6)) outside.push(i); });
-      if (outside.length) out.push({level: "warning", code: "courtyard", message: outside.length + " pad(s) extend outside the courtyard.", pads: outside});
+      if (outside.length) out.push({level: "warning", code: "courtyard", message: outside.length + (outside.length === 1 ? " pad extends" : " pads extend") + " outside the courtyard.", pads: outside});
     }
     if (!shapes.some(isSilk) && pads.length) out.push({level: "info", code: "silk", message: "No silkscreen outline or pin-1 marker."});
     return out;

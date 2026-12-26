@@ -316,7 +316,7 @@ globalThis.WaffleDrawingUI = (() => {
       if (!snap) { H.info("Click a board feature."); return; }
       if (P.points.length && P.view !== snap.view) { H.info("Ordinate points must be in the same view."); return; }
       P.view = snap.view; P.points.push(snap.a);
-      H.info(P.points.length === 1 ? "Origin set. Click each feature, then press Enter." : P.points.length - 1 + " point(s). Press Enter to place them.");
+      H.info(P.points.length === 1 ? "Origin set. Click each feature, then press Enter." : P.points.length === 2 ? "1 point. Press Enter to place it." : P.points.length - 1 + " points. Press Enter to place them.");
       if (e.detail >= 2 && P.points.length > 1) { P.ready = true; H.info("Click where the ordinate line goes (above the view for X, left of it for Y; Shift for Y)."); }
       return;
     }

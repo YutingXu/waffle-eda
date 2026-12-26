@@ -1680,7 +1680,7 @@ globalThis.WafflePanel = (() => {
     else L.push("Thickness:           " + (f.thickness ? f.thickness + " mm (stack-up)" : "1.6 mm assumed (no stored stack-up)"));
     L.push("Outer copper:        " + (f.outerCopperOz ? f.outerCopperOz + " oz (stack-up)" : "1 oz assumed (no stored stack-up)"));
     L.push("Min track:           " + mm(f.minTrack));
-    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + " pair(s) of different nets touch: run DRC" : ""));
+    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + (f.touching === 1 ? " pair of different nets touches" : " pairs of different nets touch") + ": run DRC" : ""));
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
     L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));

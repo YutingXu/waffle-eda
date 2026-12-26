@@ -507,7 +507,8 @@ globalThis.WaffleImportFormats = (() => {
           else observe(i, "kept");
         });
       }
-      return loops.length > 1 ? [(loops.length - 1) + " board cutout(s) need board-shape support and were omitted."] : [];
+      const cutouts = loops.length - 1;
+      return cutouts > 0 ? [cutouts + (cutouts === 1 ? " board cutout needs board-shape support and was" : " board cutouts need board-shape support and were") + " omitted."] : [];
     }
   }
   // Collects repeated notes as "message (n)".
@@ -659,7 +660,7 @@ globalThis.WaffleImportFormats = (() => {
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");
     }
     if (dropped) {
-      const note = dropped + " object(s) with invalid coordinates or sizes were skipped.";
+      const note = dropped + (dropped === 1 ? " object with invalid coordinates or sizes was" : " objects with invalid coordinates or sizes were") + " skipped.";
       result.notes = [...(result.notes || []), note];
       for (const d of result.documents || []) d.notes = [...(d.notes || []), note];
     }

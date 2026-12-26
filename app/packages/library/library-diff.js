@@ -316,7 +316,7 @@ globalThis.WaffleLibraryDiff = (() => {
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
       } catch (err) { return fail(d, err); }
-      ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");
+      ctx.info?.(done ? label + (lost ? " · ⚠ " + WaffleI18n.plural(lost, "pin") + " now unconnected" : "") + (joined ? " · ⚠ " + WaffleI18n.plural(joined, "net merge") : "") : "Nothing was updated.");
       o.done?.();
     };
     return WaffleShell.dialog({

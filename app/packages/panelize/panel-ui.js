@@ -575,7 +575,7 @@ globalThis.WafflePanelUI = (() => {
         footStart.append(exportMenuBtn, K.button("New panel", {run: () => open(host, {create: true})}), status);
         const actions = pel("div", null, "ui-split-foot-end");
         actions.append(K.button("Export fab ZIP…", {variant: "primary", run: async () => {
-          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + r.warnings.length + " note(s) in the readme."; }
+          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + WaffleI18n.plural(r.warnings.length, "note") + " in the readme."; }
           catch (e) { statusText.textContent = e.message; }
         }}));
         footFrag.append(footStart, actions);

@@ -77,7 +77,7 @@ function validate(schema, v, at = "input") {
     if (schema.maximum != null && v > schema.maximum) throw Error(at + " must be at most " + schema.maximum + ".");
   }
   if (Array.isArray(v)) {
-    if (schema.minItems && v.length < schema.minItems) throw Error(at + " needs at least " + schema.minItems + " item(s).");
+    if (schema.minItems && v.length < schema.minItems) throw Error(at + " needs at least " + schema.minItems + (schema.minItems === 1 ? " item." : " items."));
     if (schema.maxItems && v.length > schema.maxItems) throw Error(at + " allows at most " + schema.maxItems + (schema.maxItems === 1 ? " item" : " items") + ".");
     if (schema.uniqueItems && new Set(v.map(x => JSON.stringify(x))).size !== v.length) throw Error(at + " has repeated items.");
     if (schema.items) v.forEach((x, i) => validate(schema.items, x, at + "[" + i + "]"));

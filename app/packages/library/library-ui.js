@@ -62,8 +62,8 @@ globalThis.WaffleLibraryRows = (() => {
       : [o.used ? o.used + " placed" : "", o.detail ?? (metaText || def.category || "")].filter(Boolean).join(" · ");
     const badges = k.el("span", "ui-row-meta lib-badges");
     if (o.issues) {
-      const d = k.dot("warning", {label: o.issues + " issue(s)"});
-      d.title = o.issues + " issue(s)";
+      const d = k.dot("warning", {label: plural(o.issues, "issue")});
+      d.title = plural(o.issues, "issue");
       badges.append(d);
     }
     const lifeBadge = k.badge(life.label, life.tone);
@@ -897,8 +897,8 @@ globalThis.WaffleLibraryDockUI = (() => {
     const touched = [];
     const go = ids => run(() => {
       const r = api.updateParts(project(), def, {sources: ids, touched});
-      ctx.info?.("Updated " + r.parts + " part(s): " + r.retargeted + " retargeted, " + r.rewired + " wire end(s) followed moved pins, " + (r.stubs ? r.stubs + " stub(s) kept connections, " : "") +
-        r.dropped + " stale pin net(s) cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
+      ctx.info?.("Updated " + WaffleI18n.plural(r.parts, "part") + ": " + r.retargeted + " retargeted, " + WaffleI18n.plural(r.rewired, "wire end") + " followed moved pins, " + (r.stubs ? WaffleI18n.plural(r.stubs, "stub") + " kept connections, " : "") +
+        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
     }, undefined, () => touched.length ? touched : NOTHING, ctx);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
