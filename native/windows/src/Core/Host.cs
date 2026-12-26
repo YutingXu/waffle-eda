@@ -937,7 +937,7 @@ namespace Waffle.Windows
         {
             var filename = Policy.BaseName(Str(request, "name") ?? "");
             var ext = Policy.Extension(filename);
-            if (!Policy.ExchangeOutputs.Contains(ext) && filename != "waffle-diagnostics.json") { Reply(id, null, "Unrecognised save type."); return; }
+            if (!Policy.ExportTypes.Contains(ext)) { Reply(id, null, "Unrecognised save type."); return; }
             byte[] payload;
             var text = Str(request, "text");
             var data = Str(request, "data");

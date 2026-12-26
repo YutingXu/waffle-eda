@@ -5,17 +5,8 @@
 //   2. one it does not offer changes nothing and says so when a key runs it;
 //   3. a file that an output command writes is of a type that the three desktop hosts save.
 // Run: node tests/editor/browser-catalogue-commands.cjs (NODE_PATH for Playwright Core).
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-const S = require("../support/docs-family-ui.cjs");
-
-// The export types of each desktop host, read from its source; its Gerber layers g1 to g30 are made in a loop.
-const hostTypes = Object.entries({
-  "macos/main.swift":/exchangeOutputs: Set<String> = \{([^}]*?)\]\)/, "windows/src/Core/Policy.cs":/HashSet<string> Outputs\(\)\s*\{([^}]*?)\);/,
-  "linux/waffle.py":/ exchange = \{([^}]*)\}[^]*? exchange_outputs = exchange \| \{([^}]*)\}/
-}).map(([file, list]) => {
-  const found = list.exec(fs.readFileSync(path.join(__dirname, "../../native", file), "utf8"));
-  return [...found.slice(1).join().matchAll(/"\.?([\w-]+)"/g)].map(m => m[1]).sort();
-});
+const assert = require("node:assert/strict");
+const S = require("../support/docs-family-ui.cjs"), exportTypes = require("../../app/shell/project-io-staging/export-types.json");
 
 // Runs every output command, in each of its formats, and returns the names it gives the host's export.
 const outputNames = (page, board) => page.evaluate(async board => {
@@ -79,11 +70,9 @@ module.exports = async function catalogueCommands(browser) {
     }
     for (const id of ["butter.odb.export", "butter.slides.export-pdf", "butter.links.copy-link"]) assert.ok(offered.has(id), id + " is offered");
     assert.ok(files.some(name => name.endsWith(".tgz")) && files.some(name => name.endsWith("-Slides.pdf")), "outputs write their files: " + files);
-    const [mac, ...others] = hostTypes, outputs = await outputNames(page, board);
-    assert.ok(mac.includes("pdf"), "control: the hosts' lists are read");
-    for (const list of others) assert.deepEqual(list, mac, "the desktop hosts save the same types");
+    const outputs = await outputNames(page, board);
     assert.ok(Object.values(outputs).every(names => names.length), "every output command writes: " + JSON.stringify(outputs));
-    assert.deepEqual(Object.entries(outputs).flatMap(([id, names]) => names.filter(name => !mac.includes(name.split(".").pop())).map(name => id + ": " + name)), [], "the desktop hosts save what an output command writes");
+    assert.deepEqual(Object.entries(outputs).flatMap(([id, names]) => names.filter(name => !exportTypes.includes("." + name.split(".").pop().toLowerCase())).map(name => id + ": " + name)), [], "the desktop hosts save what an output command writes");
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
   return {offered:offered.size, files:files.length};

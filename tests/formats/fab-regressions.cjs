@@ -263,6 +263,8 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.equal(titles["Flex.GM15"], "Mechanical 15 (GM15)"); assert.equal(titles["Flex.GM16"], "Mechanical 16 (GM16)");
   assert.match(titles["Flex.GM17"], /board regions and bend lines/); assert.match(file(busy, "-Fabrication-Readme.txt"), /Mechanical 17 \(GM17\) shows the region outlines/);
   assert.equal(ff(file(busy, ".GM17")), "OtherDrawing,BoardRegions");
+  const types = require("../../app/shell/project-io-staging/export-types.json");
+  assert.deepEqual(busy.files.map(f => f.name).filter(n => !types.includes(n.slice(n.lastIndexOf(".")).toLowerCase())), [], "the desktop hosts save each file on its own");
   doc.items.splice(-2);
   // Footprint artwork there is plotted on request only: the region drawing keeps its name and the request does not meet it.
   p.library.push({id: "cy", name: "CY", footprint: {pads: [], shapes: [{layer: "Mechanical 15", width: .1, points: [[0, 0], [2, 0]]}]}});

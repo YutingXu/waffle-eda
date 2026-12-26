@@ -5,7 +5,48 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+// The desktop hosts save only the types of export-types.json. Every script that saves a file is walked: the types of the
+// names it builds are read from it. Listed here are the types of a name built elsewhere (none: a caller's name, or a
+// format of translators.json) and, after "!", endings in a script that are not of a file it saves.
+const root = path.join(__dirname, "../.."), member = ".waffle .wsch .wpcb .wdraw .wpanel .wlib .wblock";
+const namedElsewhere = {
+  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js",
+  "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
+  "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
+  "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
+  "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
+  "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
+  "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
+  "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
+};
+function exportTypes() {
+  const source = "app/shell/project-io-staging/export-types.json", types = JSON.parse(fs.readFileSync(path.join(root, source), "utf8")), refused = [], callers = [];
+  for (const host of ["macos/main.swift", "windows/Waffle.Windows.csproj", "linux/waffle.py"]) assert.ok(fs.readFileSync(path.join(root, "native", host), "utf8").includes(source), host + " reads the shared list");
+  const written = (from, list) => refused.push(...list.filter(type => !types.includes(type.toLowerCase())).map(type => from + ": " + type));
+  for (const top of ["app/kernel", "app/shell", "app/packages", "extensions"]) for (const name of fs.readdirSync(path.join(root, top), {recursive:true})) {
+    const file = path.join(top, name).replaceAll("\\", "/"), code = file.endsWith(".js") ? fs.readFileSync(path.join(root, file), "utf8") : "";
+    if (!/exportFile\b|files\.export\(/.test(code)) continue;
+    const listed = Object.keys(namedElsewhere).find(end => file.endsWith("/" + end)), named = namedElsewhere[listed]?.split(" ").filter(Boolean) ?? [];
+    const built = Array.from(code.matchAll(/(?:\+|\|\||\bname ?=|(?:exportFile|files\.export|download)\)?(?:\?\.)?\()\s*"[^"\n]*(\.[a-zA-Z][\w-]*)"|[?:] ?"(\.\w+)"/g), m => m[1] || m[2]);
+    assert.ok(listed || built.length, file + " saves a file: name its types in namedElsewhere");
+    callers.push(listed);
+    written(file, [...built, ...named].filter(type => type[0] !== "!" && !named.includes("!" + type)));
+  }
+  assert.deepEqual(Object.keys(namedElsewhere).filter(end => !callers.includes(end)), [], "each script named here still saves a file");
+  written("translators.json", JSON.parse(fs.readFileSync(path.join(root, "app/translators.json"), "utf8")).filter(row => row.export).flatMap(row => row.extensions));
+  // Copper films, and a numbered film for each mechanical layer, the board regions and a panel's V-cuts.
+  require("../../app/kernel/model/layers.js");
+  const {keys, copperExtension} = globalThis.WaffleLayers, copper = ["Top", ...Array.from({length:126}, (_, i) => "Inner " + (i + 1)), "Bottom"];
+  const numbered = keys([]).filter(key => key.startsWith("Mechanical")).length + 2;
+  written("fabrication films", [...copper.map(copperExtension), ...Array.from({length:numbered}, (_, i) => "GM" + (i + 1))].map(type => "." + type));
+  assert.deepEqual(refused, [], "the desktop hosts save every type that Waffle writes");
+  assert.deepEqual(types.filter(type => !/^\.[a-z0-9_-]{1,30}$/.test(type)), [], "the hosts read every type of the list");
+  assert.deepEqual(types.filter(type => /^\.(?:app|atrium|bash|bat|cjs|cmd|com|command|cpl|deb|desktop|dll|dmg|exe|hta|jar|jse?|lnk|mjs|msi|pif|pkg|ps1|py|reg|rpm|scpt|scr|sh|tool|url|vb[es]?|webloc|wsf|wsh|zsh)$/.test(type)), [], "and none that a system runs");
+  console.log("Passed export types: the desktop hosts save what " + callers.length + " scripts write.");
+}
+
 async function main() {
+  exportTypes();
   const calls = [];
   const events = [];
   const window = {webkit:{messageHandlers:{atriumHost:{postMessage(s){calls.push(JSON.parse(s));}}}}, dispatchEvent(e){events.push(e);}};

@@ -3,6 +3,7 @@
 // These mirror native/macos/main.swift and native/linux/waffle.py; keep them in step.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -49,17 +50,13 @@ namespace Waffle.Windows
             "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
             "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif");
 
-        /// Exchange files, extension packages and manufacturing outputs: reports, drawings, archives, Gerber layers
-        /// (Altium extensions, G1-G30 for inner layers) and Excellon drill files.
-        public static readonly HashSet<string> ExchangeOutputs = Outputs();
+        /// The types page code may save through a save dialog: one list for the three desktop hosts, built into this program.
+        public static readonly HashSet<string> ExportTypes = SharedTypes("export-types.json");
 
-        static HashSet<string> Outputs()
+        static HashSet<string> SharedTypes(string resource)
         {
-            var set = Set("waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "kicad_pcb", "kicad_sch", "csv",
-                          "txt", "drl", "svg", "png", "html", "zip", "tgz", "xlsx", "pdf", "step", "stp", "glb", "waffle-extension",
-                          "gtl", "gbl", "gto", "gbo", "gts", "gbs", "gtp", "gbp", "gm1", "gko");
-            for (int layer = 1; layer <= 30; layer++) set.Add("g" + layer);
-            return set;
+            using (var reader = new StreamReader(typeof(Policy).Assembly.GetManifestResourceStream(resource)))
+                return Set(((List<object>)Json.Parse(reader.ReadToEnd())).ConvertAll(type => ((string)type).Substring(1)).ToArray());
         }
 
         static HashSet<string> Set(params string[] items) => new HashSet<string>(items, StringComparer.Ordinal);
