@@ -421,7 +421,7 @@ globalThis.WaffleAltiumExport = (() => {
   const HEADER = new Set(["RULEKIND","NAME","ENABLED","PRIORITY","COMMENT","UNIQUEID","SCOPE1EXPRESSION","SCOPE2EXPRESSION","LAYERKIND","NETSCOPE","DEFINEDBYLOGICALDOCUMENT"]);
   // Designer 26 reads DXPRule as the authoritative constraints. Its own ASCII
   // writer also emits a Protel legacy Rule that can disable a complex query.
-  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField) {
+  function writeBoardRules(doc, project, set, encode, write, skipped, report, observer, scopeProblems, layerField, layerName) {
     const R = globalThis.WaffleRules, conversion = globalThis.WaffleAltiumRuleConversion, sources = doc.sourceRules || [], current = (set?.list || []).map(r => observer?.precision?.rule(doc,r) || r);
     const renamed = fields => new Map([...fields].flatMap(([k, v]) => { const key = layerField(k); return key ? [[key, v]] : []; }));
     const records = sources.map(line => renamed(sourceRuleFields(line)));
@@ -449,7 +449,19 @@ globalThis.WaffleAltiumExport = (() => {
     if (records.length && conversion && globalThis.WaffleAltiumRules) {
       const defaults = R.migrate(null);
       for (const rule of defaults.list) {stock.set(rule.id, rule); stockByTypeAndName.set(slot(rule), rule);}
-      const baseline = conversion.replaceWithSource(defaults, sources, doc, doc.appliedSourceRuleRecords?.length ? new Set(doc.appliedSourceRuleRecords) : undefined);
+      if (set) for (const [id,n] of projectRules?.originRecords(doc,project.rules?.list || []) || []) {
+        origins.set(id,n); controlled.add(n);
+      }
+      // A scope names a layer as the source's stack-up did: a layer renamed since is read by that name and written by its own.
+      const renamed = conversion.renamedLayers(sources, doc, new Map(current.filter(r => origins.has(r.id)).map(r => [origins.get(r.id),r])));
+      const was = new Map([...renamed].map(([name,key]) => [key,name]));
+      const board = renamed.size ? {...doc, stackup:{...doc.stackup, layers:doc.stackup.layers.map(l => was.has(l.key) ? {...l, name:was.get(l.key)} : l)}} : doc;
+      if (renamed.size) for (const f of records) for (const key of ["SCOPE1EXPRESSION","SCOPE2EXPRESSION"]) if (f.has(key))
+        f.set(key, f.get(key).replace(/\bOnLayer\s*\((?:\s*'(?:[^']|'')*'\s*,?)+\)/gi, call => call.replace(/'((?:[^']|'')*)'/g, (text,name) => {
+          const layer = renamed.get(name.replace(/''/g,"'").trim().toLowerCase());
+          return layer ? "'" + layerName(layer).replace(/'/g,"''") + "'" : text;
+        })));
+      const baseline = conversion.replaceWithSource(defaults, sources, board, doc.appliedSourceRuleRecords?.length ? new Set(doc.appliedSourceRuleRecords) : undefined);
       for (const rule of baseline.set.list) {
         const n = baseline.origins.get(rule.id);
         if (n) {
@@ -465,9 +477,6 @@ globalThis.WaffleAltiumExport = (() => {
         const key = identity(f);
         byName.set(key, byName.has(key) ? null : i + 1);
       });
-      if (set) for (const [id,n] of projectRules?.originRecords(doc,project.rules?.list || []) || []) {
-        origins.set(id,n); controlled.add(n);
-      }
     }
     const updated = new Set(), appended = [];
     // Names Waffle wrote for a rule's values before it wrote Altium's own. A record that has one gets all its values anew when
@@ -1545,7 +1554,7 @@ globalThis.WaffleAltiumExport = (() => {
         return new Map(fields);
       }
       const noteSkipped = r => {const name = R.types[r.type]?.title || r.type; skipped.set(name, (skipped.get(name) || 0) + 1);};
-      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField);
+      writeBoardRules(doc, project, set, ruleFields, writeRule, noteSkipped, report, observer, scopeProblems, ruleLayerField, scopeLayerName);
       if (skipped.size) report("Design rules with no Altium rule kind written here were left out: " + [...skipped.keys()].join(", ") + ".");
       // Classes and pairs (signals.js views: tags are net / pair classes, a diff signal is one pair per stage),
       // as Class (KIND 0 nets, 6 pairs, 10 xSignals) and DifferentialPair records; UNIQUEIDs from the import.

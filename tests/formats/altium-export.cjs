@@ -600,6 +600,23 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.ok(!file.diagnostics.some(d=>/“Delay”/.test(JSON.stringify(d))));
 }
 
+// Rules scoped to a layer follow it when the stack-up gives it another name: they are written with the name the file gives
+// the layer, and an edit of one is written too.
+{
+  const p=A.project("Renamed layer"),board=p.documents.find(d=>d.kind==="pcb"),copper=(key,name)=>({key,type:"Signal",name,material:"Copper",thickness:.035}),core=name=>({type:"Dielectric",name,dielectric:"Core",material:"FR-4",thickness:.5,dk:4.3});
+  board.stackup={version:1,source:"Altium",layers:[copper("Top","L1"),core("Core 1"),copper("Inner 1","L2"),core("Core 2"),copper("Inner 2","L3's"),core("Core 3"),copper("Bottom","L4")],drillPairs:[]};
+  const gap=(name,priority,scope)=>"RULEKIND=Clearance|NAME="+name+"|ENABLED=TRUE|PRIORITY="+priority+"|SCOPE1EXPRESSION="+scope+"|SCOPE2EXPRESSION=All|NETSCOPE=DifferentNets|LAYERKIND=SameLayer|GAP=5mil|GENERICCLEARANCE=5mil";
+  board.sourceRules=[gap("One",1,"InNet('GND') And OnLayer('L2')"),gap("Two",2,"OnLayer('L1', 'L3''s')"),gap("Net",3,"InNet('L2')"),gap("All",4,"All")];
+  assert.equal(WaffleImportRules.apply(board,p).converted,4);
+  const written=()=>{const file=X.exportBoard(p,board);assert.ok(!file.diagnostics.some(d=>/retained/.test(JSON.stringify(d))));return WafflePCB.asciiRuleRecords(file.content).map(WaffleAltiumRules.describe).map(r=>[r.name,r.priority,r.first,r.fields.GAP]);};
+  const before=written();assert.deepEqual(before.map(r=>r[2]),["InNet('GND') And OnLayer('L2')","OnLayer('L1', 'L3''s')","InNet('L2')","All"]);
+  board.stackup.layers.find(l=>l.key==="Inner 1").name="Ground";board.stackup.layers.find(l=>l.key==="Inner 2").name="Power";
+  const after=before.map(r=>r.slice());after[0][2]="InNet('GND') And OnLayer('Ground')";after[1][2]="OnLayer('L1', 'Power')";
+  assert.deepEqual(written(),after);
+  WaffleProjectRules.edit(p,b=>{b.list.find(r=>r.name==="One").gap=.254;});after[0][3]="10mil";
+  assert.deepEqual(written(),after);
+}
+
 // An edited rule is written in the fields Altium keeps its values in, and an unedited one as it was. Raw fields are compared:
 // a reader of both spellings hides a value written beside the one Altium uses.
 {
