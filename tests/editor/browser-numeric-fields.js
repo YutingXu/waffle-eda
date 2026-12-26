@@ -464,8 +464,10 @@ async function run() {
       await x.pressSequentially("10mil + 0.1mm");
       assert.equal(await x.inputValue(),"10mil + 0.1mm");
       assert.equal(await page.evaluate(()=>window.numericTrustedKeystrokes),13);
-      await x.press("Enter");
+      const unentered=await snap();await x.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="r7").x===.354);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      const entered=await snap();assert.equal(entered.h,unentered.h+1,"Enter is one Undo step");assert.match(entered.active,/^<body/,"after Enter the keys are the drawing's");
       assert.equal(await page.locator(".numeric-field-preview,.numeric-field-chip").count(),0);
       assert.equal(await page.locator('link[href$="/numeric-fields.css"]').count(),0);
       await actNow(page,"undo");
@@ -655,6 +657,7 @@ async function run() {
         .catch(()=>assert.fail("a length committed on blur under a held rebuild was dropped"));
       await padWidth.focus();await padWidth.fill("2 mm");await padWidth.press("Enter");
       await page.waitForFunction(()=>WaffleNavHost.doc().items.find(i=>i.id==="field-pad").w===2);
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))); // Enter's own rebuild
       // A held rebuild leaves Properties dirty. A resize that catches up a dirty panel waits for the draft too.
       await padWidth.focus();await padWidth.fill("3 mm");
       await padWidth.evaluate(input=>{window.draftField=input;WaffleNavHost.moduleLoaded("WafflePCBTextRich");});

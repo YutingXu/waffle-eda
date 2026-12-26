@@ -176,7 +176,8 @@ globalThis.WafflePCBAppearance = (() => {
     }
     const row=padStackRow(p,layer,copperLayers);
     if(!row)return null;
-    return {w:row.w??p.w??p.diameter,h:row.h??p.h??p.diameter,
+    // A row of a footprint's via, which the DRC reads as a pad, has a diameter.
+    return {w:row.w??row.diameter??p.w??p.diameter,h:row.h??row.diameter??p.h??p.diameter,
       shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
       x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
   }
@@ -237,16 +238,45 @@ globalThis.WafflePCBAppearance = (() => {
     const active=opts.layer||"Top";
     return order(flipped?oppositeLayer(layer):layer,flipped?oppositeLayer(active):active,opts.layerMode);
   }
-  // The board stores expansion on the copper path. The editor and plotter both
+  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
+  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, by region-limits.js, and for the openings of filled copper.
+  function offsetPoly(pts, e) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
+    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
+    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
+    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
+    const a1 = area(out);
+    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
+  }
+  function insetArea(points,by){
+    const closed=points.length>1 && points[0].every((v,k)=>v===points.at(-1)[k]),ring=closed?points.slice(0,-1):points;
+    const inner=offsetPoly(ring,-by);
+    // An edge that turned round has gone from the inset.
+    const turned=inner?.some((a,i)=>{
+      const j=(i+1)%ring.length;
+      return (inner[j][0]-a[0])*(ring[j][0]-ring[i][0])+(inner[j][1]-a[1])*(ring[j][1]-ring[i][1])<0;
+    });
+    return inner && !turned ? inner : null;
+  }
+  // The board stores expansion on the copper. The editor and plotter both
   // derive openings from its current geometry, including after a routing edit.
   function traceOpenings(shape,layer){
     if(!Number.isFinite(shape.maskExpansion) && !Number.isFinite(shape.pasteExpansion))return empty;
-    if((layer!=="Top" && layer!=="Bottom") || !shape.points?.length || shape.fill || shape.keepout || !(shape.width>0))return empty;
-    const openings=[];
+    if((layer!=="Top" && layer!=="Bottom") || !shape.points?.length || shape.keepout || !shape.fill && !(shape.width>0))return empty;
+    const openings=[],stroke=!shape.fill || shape.strokeOutline ? shape.width||0 : 0;
     for(const [field,film] of [["maskExpansion"," mask"],["pasteExpansion"," paste"]]){
       if(!Number.isFinite(shape[field]))continue;
-      const width=shape.width+2*shape[field];
-      if(width>0)openings.push({...shape,kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""});
+      const width=stroke+2*shape[field],opening={...shape,kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""};
+      if(!shape.fill){if(width>0)openings.push(opening);continue;}
+      // An area grows by a stroke along its outline, and shrinks to its inset. One too thin for the inset, or with holes, stays covered.
+      opening.strokeOutline=width>0;
+      if(width<0){
+        opening.points=shape.regionShape?.cutouts?.length?null:insetArea(shape.points,-width/2);opening.width=0;delete opening.regionShape;
+        if(!opening.points)continue;
+      }
+      openings.push(opening);
     }
     return openings;
   }
@@ -600,7 +630,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,offsetPoly,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

@@ -572,6 +572,11 @@ interface PcbDocument extends DocumentBase, PcbBodyGeometry {
   sourceUnionVersion?: 1;
   /** Set by an import that read the source's substacks, board regions and bending lines (source-copy.js). */
   sourceFlexVersion?: 1;
+  /** Set by an import that read the layer of the source's objects on mechanical layers above 16 and found some (source-copy.js). */
+  sourceLayerVersion?: 1;
+  /** Set by an import that read the source's exact texts, land stacks, copper offsets and mask openings, and paired its region
+      records by row, where one of them changed an object (source-copy.js). */
+  sourceRecordVersion?: 1;
 }
 /** A panel (step and repeat) document: no items, the layout is in `panel` (panel.js). */
 interface PanelDocument extends DocumentBase { kind: "panel"; panel: Record<string, unknown>; }

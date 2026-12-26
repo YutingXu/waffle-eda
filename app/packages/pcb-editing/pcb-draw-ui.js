@@ -859,9 +859,10 @@ globalThis.WafflePCBDrawUI = (() => {
   // ---------- pointer
   function worldOf(e) { const c = H.canvas(), b = c.getBoundingClientRect(); return H.view().screenToWorld([e.clientX - b.left, e.clientY - b.top]); }
   const ours = e => H && e.target === H.canvas?.() && isPcb();
-  let tap = null, box = null;
+  // The region under a press: around, until the press has gone past the editor untaken, then tap.
+  let around = null, tap = null, box = null;
   function onPointerDown(e) {
-    tap = null;
+    around = tap = null;
     if (!ours(e) || e.button !== 0 || H.panHeld?.()) return;
     const touch=e.pointerType==="touch", alt=e.altKey && !touch;
     if (touch && (e.ctrlKey || e.shiftKey)) return;
@@ -877,17 +878,17 @@ globalThis.WafflePCBDrawUI = (() => {
     if (!h) {
       // A line or an outline is taken at once and moves with the pointer. Inside a stiffener or a region the press may
       // also be the start of a selection box, so that one is taken when the pointer goes up in place.
-      const o = !alt && plannedAt(p, 6 / H.view().scale()), around = !alt && !o && plannedAround(p), now = plannedList(), on = q => now.some(n => same(n, q));
+      const o = !alt && plannedAt(p, 6 / H.view().scale()), inside = !alt && !o && plannedAround(p), now = plannedList(), on = q => now.some(n => same(n, q));
       if (o && add) { togglePlanned(o); swallow(e); grab(e, false); return; }
-      if (o || around && !add && around.kind === "stiffeners" && on(around)) {
-        const one = o || around;
+      if (o || inside && !add && inside.kind === "stiffeners" && on(inside)) {
+        const one = o || inside;
         if (!on(one)) pickPlanned([one]);
         const list = plannedList();
         // A straight line moves square to itself, which keeps its ends on the board's edges.
         vdrag = list.length === 1 && one.open && one.points.length === 2 ? {id: one.id, plan: one, h: {type: "edge", index: 0}, pts: one.points, origin: snapped(p), preview: null, moved: false}
           : {group: list, origin: snapped(p), preview: null, moved: false};
         swallow(e); grab(e);
-      } else if (around) tap = {o: around, add, at: [e.clientX, e.clientY]};
+      } else if (inside) around = {o: inside, add};
       return;
     }
     vdrag = {id: it.id, plan: it.row && it, h, pts: it.points.map(q => q.slice()), origin: snapped(p), alt, preview: null, moved: false};
@@ -1758,12 +1759,13 @@ globalThis.WafflePCBDrawUI = (() => {
     host.on("move-end", boxPlanned);
     host.on("selection", () => { planned = []; hover = null; clearHandleCursor(); });
     host.on("layer", () => { prefs.line.layer = null; prefs.copper.layer = null; prefs.cutout.layer = null; });
-    const resetDraw = () => { session = null; planned = []; tap = box = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
+    const resetDraw = () => { session = null; planned = []; around = tap = box = null; vdrag = null; result = null; hover = null; clearHandleCursor(); };
     host.on("document", resetDraw);
     if (host.onProjectScope) host.onProjectScope(scope => scope.add(resetDraw));
     else host.on("replace", resetDraw);
     if (typeof window !== "undefined") {
       window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("pointerdown", () => { tap = around; });
       window.addEventListener("pointermove", e => { onPointerMove(e); const k = !vdrag && !H.drag?.() && e.target === H.canvas?.() && active()?.def.kind; if (k === "board") boardHover(worldOf(e), e); else if (k === "room") roomHover(worldOf(e), e); }, true);
       window.addEventListener("pointerup", onPointerUp, true);
       const cancelDraw = e => {

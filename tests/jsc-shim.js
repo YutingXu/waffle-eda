@@ -14,12 +14,12 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
   G.__waffleUUIDSeed ??= Array.from({length:20}, () => Math.floor(Math.random()*16).toString(16)).join("");
   // ---- text codecs ----
   const cp1252={0x80:0x20ac,0x82:0x201a,0x83:0x192,0x84:0x201e,0x85:0x2026,0x86:0x2020,0x87:0x2021,0x88:0x2c6,0x89:0x2030,0x8a:0x160,0x8b:0x2039,0x8c:0x152,0x8e:0x17d,0x91:0x2018,0x92:0x2019,0x93:0x201c,0x94:0x201d,0x95:0x2022,0x96:0x2013,0x97:0x2014,0x98:0x2dc,0x99:0x2122,0x9a:0x161,0x9b:0x203a,0x9c:0x153,0x9e:0x17e,0x9f:0x178};
-  function utf8Decode(b){let s="";for(let i=0;i<b.length;){const c=b[i++];
-    if(c<0x80)s+=String.fromCharCode(c);
-    else if(c>=0xc0&&c<0xe0&&i<b.length)s+=String.fromCharCode(((c&31)<<6)|(b[i++]&63));
-    else if(c>=0xe0&&c<0xf0&&i+1<b.length){s+=String.fromCharCode(((c&15)<<12)|((b[i++]&63)<<6)|(b[i++]&63));}
-    else if(c>=0xf0&&i+2<b.length){const cp=((c&7)<<18)|((b[i++]&63)<<12)|((b[i++]&63)<<6)|(b[i++]&63);s+=cp<=0x10ffff?String.fromCodePoint(cp):"\ufffd";}
-    else s+="�";}return s;}
+  // A sequence cut short is one U+FFFD, and the byte that cut it is read again, as TextDecoder does.
+  function utf8Decode(b){let s="";for(let i=0;i<b.length;){
+    const c=b[i++],n=c<0x80?0:c>=0xc2&&c<0xe0?1:c>=0xe0&&c<0xf0?2:c>=0xf0&&c<0xf5?3:-1;
+    let cp=n<0?0xfffd:n?c&(63>>n):c,k=0;
+    for(;k<n&&i<b.length&&(b[i]&0xc0)===0x80;k++)cp=cp<<6|b[i++]&63;
+    s+=String.fromCodePoint(k<n||cp>0x10ffff?0xfffd:cp);}return s;}
   function utf8Encode(s,replaceUnpaired=false){const out=[];for(const ch of String(s)){let cp=ch.codePointAt(0);
     if(replaceUnpaired&&cp>=0xd800&&cp<=0xdfff)cp=0xfffd;
     if(cp<0x80)out.push(cp);else if(cp<0x800)out.push(0xc0|cp>>6,0x80|cp&63);
