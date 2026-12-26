@@ -110,11 +110,12 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   // It lies on the face of the coverlay: under the copper and coverlay the board's own solid leaves out.
   const L=RF.regionsResolved(doc,new Map()).regions[0].layers,base=L.filter(l=>l.type==="Dielectric").at(-1).z1;
   near(before.bbox[2]-flat.bbox[2],L.at(-1).z1-base+.3,1e-5,"below the board");assert.ok(L.at(-1).z1-base>.05);
-  // A hole across its edge cuts the stiffener as it cuts the board.
+  // A hole across its edge cuts the stiffener as it cuts the board, with a true arc in both.
+  const solid=()=>vol(S.mesh(S.model(p,doc,{}),{tolerance:1e-4})),whole=solid();
   doc.items.push({id:"v",kind:"via",x:48.3,y:6,diameter:1.6,drill:1,layer:"Multi",net:"S"});
-  const cut=S.build(p,doc,{deterministic:true});checkStepShell(S.parse(cut.text),{folded:true});
+  assert.equal(checkStepShell(S.parse(S.build(p,doc,{deterministic:true}).text),{folded:true}).cyl,3);
   const past=Math.acos(-.3/.5)*.25+.3*Math.sqrt(.25-.09); // the part of the hole over the stiffener, whose edge is 0.3 mm left of its centre
-  near(vol(flat)-vol(SI.tessellate(cut.text)),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
+  near(whole-solid(),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
   assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
 }
 
