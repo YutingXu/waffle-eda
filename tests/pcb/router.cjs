@@ -100,6 +100,14 @@ test("the obstacle index respects track-only and via-only keepouts", () => {
   assert.equal(hits(10, "via"), true);
 });
 
+test("a via may cross an aperture in a plane, and not a keep-out there", () => {
+  const blocked = extra => {
+    const world = R.world({kind:"pcb", items:[{id:"k", kind:"graphic", layer:"Inner 1", keepout:true, width:.25, points:[[0, -1], [0, 1]], ...extra}]}, new Map(), {revision:1});
+    return R.core.candidates(world, 0, 0, 0, 0, .2, 0, 127, "via") > 0;
+  };
+  assert.deepEqual([blocked({}), blocked({planeVoid:true})], [true, false]);
+});
+
 test("walkaround routes around vias and tracks, keeps clearance and reaches the pad", () => {
   const board = obstacleBoard();
   for (const corner of ["45", "90", "45arc", "90arc", "any"]) {

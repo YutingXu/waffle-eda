@@ -1001,7 +1001,7 @@ globalThis.WaffleRouter = (() => {
     if (it.kind === "track" || it.kind === "graphic" || it.kind === "path") {
       const layer = it.layer, li = layerIndex(layer), all = layer === "Keepout", keep = all || it.keepout === true && li >= 0;
       if (it.cutout || li < 0 && !keep) return finish();
-      if (keep && it.keepoutRestrictions != null && it.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
+      if (keep && (it.planeVoid || it.keepoutRestrictions != null && it.keepoutRestrictions !== 31)) W.restrictedKeepouts = true;
       if (!Array.isArray(it.points) || it.points.length < 1) return finish();
       const lo = all ? 0 : li, hi = all ? 127 : li, net = keep ? KEEPOUT : W.nid(netName), r = Math.max(0, (it.width || 0) / 2);
       const points = WaffleGeometryCurves.pathPoints(it, .001), pts = parent ? points.map(p => Waffle.world(p, parent)) : points;
@@ -1173,7 +1173,7 @@ globalThis.WaffleRouter = (() => {
         }
         if (TW.r[g] > W.maxR) W.maxR = TW.r[g];
       }
-      if (rec.kind === "keepout" && rec.item.keepoutRestrictions != null && rec.item.keepoutRestrictions !== 31) W.restrictedKeepouts = true;
+      if (rec.kind === "keepout" && (rec.item.planeVoid || rec.item.keepoutRestrictions != null && rec.item.keepoutRestrictions !== 31)) W.restrictedKeepouts = true;
       if (!r.parent && it.id != null) W.ownerById.set(it.id, o);
     }
     W.itemOwners.set(it.id, [first, W.owners.length]);
