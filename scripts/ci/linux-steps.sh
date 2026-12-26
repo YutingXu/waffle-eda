@@ -129,6 +129,7 @@ case $step in
   webkitgtk)
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
     run "GTK3 native editor startup" xvfb-run -a -s "-screen 0 1440x900x24" python3 native/tests/linux-harness/gdk-startup.py
+    run "Mouse thumb buttons in the native editor" xvfb-run -a -s "-screen 0 1380x860x24" python3 native/tests/linux-harness/thumb-buttons.py
     # The real host: it must still be running after 20 s (timeout's 124) without a traceback.
     echo "::group::waffle.py under Xvfb"
     xvfb-run -a -s "-screen 0 1440x900x24" timeout 20 python3 native/linux/waffle.py > /work/host.log 2>&1; rc=$?

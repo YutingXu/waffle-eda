@@ -1680,6 +1680,24 @@ def editor_shortcuts(editor, is_open, script_error):
     return offer, released
 
 
+def take_thumb_buttons(Gdk, view, *, step=False):
+    """Keep the buttons after the third from the page, because WebKitGTK reports them to it as the left button.
+
+    With `step`, the thumb buttons then reach the page as back and forward (DOM buttons 3 and 4) when they are let go.
+    The page owns what they do, and that they do nothing under a modal dialog (editor.js).
+    """
+    held = Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK
+
+    def taken(view, event):
+        # A page gets no pointerup for one button while another is still down.
+        if step and event.type == Gdk.EventType.BUTTON_RELEASE and event.button in (8, 9) and not event.state & held:
+            view.run_javascript("document.body?.dispatchEvent(new PointerEvent('pointerup', " + json.dumps(
+                {"button": event.button - 5, "pointerType": "mouse", "bubbles": True, "cancelable": True}) + ")); void 0",
+                None, None, None)
+        return event.button > 3
+    return [view.connect(signal, taken) for signal in ("button-press-event", "button-release-event")]
+
+
 def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
@@ -3619,6 +3637,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             child_view.connect("ready-to-show", on_ready_to_show),
             child_view.connect("close", on_view_close),
             child_view.connect("permission-request", lambda _v, req: (req.deny(), True)[1]),
+            *take_thumb_buttons(Gdk, child_view),
         ]
 
         win_handlers = [
@@ -3844,6 +3863,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         editor.connect("web-process-terminated", renderer_terminated),
         editor.connect("decide-policy", policy),
         editor.connect("create", create_tool_window),
+        *take_thumb_buttons(Gdk, editor, step=True),
     ]
     if editor.find_property("is-web-process-responsive") is not None:  # WebKitGTK 2.34 and later
         editor_handlers.append(editor.connect("notify::is-web-process-responsive", responsiveness_changed))
