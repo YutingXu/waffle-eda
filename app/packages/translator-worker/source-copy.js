@@ -962,6 +962,37 @@ globalThis.WaffleSourceCopy = (() => {
     const written = CFB.write(cfb, {type: "array"});
     return written instanceof Uint8Array ? written : new Uint8Array(written);
   }
+  // The reader works some values out of the sheet around an item (sch-import.js): the end at which a port is met,
+  // the wire that joins its two ends, and the last bit of a wire to a pin. An edit nearby changes them, so items
+  // are compared by what their own record says, and the nets once more when such a value did change.
+  const portBridge = i => i.schSource?.role === "portBridge";
+  function ownRecord(i) {
+    const offset = i.schSource?.role === "portLabel" && i.schPaint?.offset;
+    if (offset) return {...i, x: i.x + offset[0], y: i.y + offset[1], schPaint: {...i.schPaint, offset: [0, 0]}};
+    if (i.kind !== "wire" || !(i.points?.length > 2)) return i;
+    const short = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= WaffleSCH.PIN_REACH + tickTolerance;
+    let points = i.points;
+    if (short(points[0], points[1])) points = points.slice(1);
+    if (points.length > 2 && short(points.at(-1), points.at(-2))) points = points.slice(0, -1);
+    return points === i.points ? i : {...i, points};
+  }
+  function sameNets(a, defsA, b, defsB) {
+    const nets = (doc, defs) => {
+      const {byPin, byWire, autoNames} = Waffle.connectivity(doc, defs), out = {}, order = new Map();
+      // A name that Waffle made up can differ between the two sheets, so such a net goes by its place in the order.
+      const net = name => {
+        if (!name || !autoNames.has(name)) return name || "";
+        if (!order.has(name)) order.set(name, order.size);
+        return order.get(name);
+      };
+      for (const i of doc.items) {
+        if (i.kind === "wire" && !portBridge(i)) out["w" + Waffle.pointKey(ownRecord(i).points[0])] = net(byWire.get(i.id));
+        if (i.kind === "part") for (const p of Waffle.pins(i, defs.get(i.def), "schematic")) out[i.ref + "-" + p.number + "@" + Waffle.pointKey(p.at)] = net(byPin.get(i.id + "/" + p.number));
+      }
+      return out;
+    };
+    return equal(nets(a, defsA), nets(b, defsB));
+  }
   // appended: item id -> its new record (a schematic {record, role}, a board record key); renamed: a
   // board/schematic record key -> the key it has in the copy, after records before it were removed.
   function verifyResult(doc,defs,reopened,appended,storedRepours,renamed,unions,flippedParts,removedParts,baseDoc,project,extra={}) {
@@ -1013,12 +1044,15 @@ globalThis.WaffleSourceCopy = (() => {
       removedRefs, rotatedKeys, addedPartRecords, allowAddedModels: addedPartRecords.size > 0 ? "before" : false
     });
     const keyed=index(reopened.doc);
-    if(keyed.size!==doc.items.length)throw Error("Reopening the copy changed the number of projected objects.");
+    const bridges=items=>items.filter(portBridge).map(sourceKey).sort(), bridged=bridges(doc.items), rebridged=bridges(reopened.doc.items), renamedPairs=[];
+    let resettled=!equal(bridged,rebridged);
+    if(keyed.size-rebridged.length!==doc.items.length-bridged.length)throw Error("Reopening the copy changed the number of projected objects.");
     const baseUnions = new Set((baseDoc?.items || []).map(x => x.unionId).filter(Boolean));
     const verifiedUnions = new Map(), seenActualUnions = new Set();
     for(const i of doc.items){
       const newRecord=appended?.get(i.id),key=sourceKey(i);
       const actual=keyed.get(typeof newRecord==="string"?newRecord:newRecord?sourceKey({schSource:newRecord}):renamed?.get(key)||key);
+      if(portBridge(i)&&!actual)continue;
       const isRotated = rotatedParts?.has(key) || (!!newRecord && i.kind === "part" && doc.kind === "pcb" && Math.abs(((i.angle || 0) % 90 + 90) % 90) > 1e-6);
       const tol = isRotated ? rotationTickTolerance : (newRecord && i.kind === "part" && doc.kind === "pcb" ? 2 * tickTolerance : tickTolerance);
       // An object drawn in Waffle acquires source styling on its first native export.
@@ -1049,6 +1083,17 @@ globalThis.WaffleSourceCopy = (() => {
       }
       let expectedItem = i, actualItem = actual ? sourceItemProjection(actual, i) : null;
       const expectedDef = i.kind === "part" ? defs.get(i.def) : null;
+      if (actualItem && doc.kind === "schematic" && !newRecord) {
+        const own = ownRecord(i), its = ownRecord(actualItem);
+        if (own !== i || its !== actualItem) {
+          resettled ||= !equal(i.points || [i.x, i.y], actualItem.points || [actualItem.x, actualItem.y], tol);
+          [expectedItem, actualItem] = [own, its];
+        }
+        // A pair's name comes from its nets, so in the copy it follows a label that was renamed.
+        for (const f of ["signal", "diffPair"]) if (i[f] && actualItem[f] && i[f] !== actualItem[f]) {
+          renamedPairs.push(i[f] + " is " + actualItem[f]); ignored.add(f);
+        }
+      }
       if (actualItem && i.kind === "part") {
         if (newRecord && doc.kind === "pcb") {
           const expectedFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expectedDef, i) : expectedDef?.footprint;
@@ -1093,7 +1138,12 @@ globalThis.WaffleSourceCopy = (() => {
         }
         actualItem = {...actualItem, unionId: i.unionId};
       }
-      if(!actualItem || !equal(without(expectedItem,ignored),without(actualItem,ignored),tol))throw Error("Reopening the copy did not reproduce "+describe(i)+". No file was written.");
+      if(!actualItem || !equal(without(expectedItem,ignored),without(actualItem,ignored),tol)){
+        const directive=new Set([...ignored,"signal","polarity","diffPair","netClass","tags"]);
+        throw Error(actualItem && equal(without(expectedItem,directive),without(actualItem,directive),tol)
+          ? "After these edits the Altium directive on "+describe(i)+" would no longer give it the same net class or differential pair. Undo the last change of its place or net name, or export as KiCad / Save as Waffle project."
+          : "Reopening the copy did not reproduce "+describe(i)+". No file was written.");
+      }
       if(i.kind==="part"){
         const expected=defs.get(i.def),observed=reopened.defs.get(actual.def);
         if (newRecord) {
@@ -1106,6 +1156,9 @@ globalThis.WaffleSourceCopy = (() => {
           throw Error("Reopening the copy changed the library geometry of "+describe(i)+". No file was written.");
       }
     }
+    if(resettled&&!sameNets(doc,defs,reopened.doc,reopened.defs))
+      throw Error("After these edits Altium would connect a port at its other end, or a wire to a pin close to it, and so change the nets. Undo the last move of a wire or part, or export as KiCad / Save as Waffle project.");
+    return renamedPairs.length?["Altium names a differential pair after its nets, so in the copy "+[...new Set(renamedPairs)].sort().join(", ")+"."]:[];
   }
   // After an edit, the pour engine's fill for each polygon whose stored islands it no longer matches
   // (WafflePolygonPour.outputCopper, as the KiCad writer saves it). The board adapter writes those
@@ -1442,7 +1495,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(written){
         const forceModernArcs=activeDoc.kind==="pcb"&&addedParts.size>0&&plan.replacements.has("arcs6/data")&&!base.streams.has("arcs6/data");
         const reopened=readSource(fileName,activeDoc,bytes,{renamed:plan.renamed,forceModernArcs});
-        verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project,{removedRefs,rotatedParts,addedParts});
+        diagnostics.push(...verifyResult(activeDoc,currentDefs,reopened,plan.appended,new Set([...storedRepours,...refill.owners]),plan.renamed,plan.unions,flippedParts,removedParts,beforeDoc,project,{removedRefs,rotatedParts,addedParts}));
         verifyFill(reopened,refill);
         if(activeDoc.kind==="pcb"){
           if(refill.owners.size)diagnostics.push("The edited board’s pour fill was written for "+refill.owners.size+" polygon"+(refill.owners.size===1?"":"s")+", as Waffle pours it.");

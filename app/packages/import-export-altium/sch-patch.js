@@ -133,6 +133,29 @@ globalThis.WaffleSchPatch = (() => {
       record.coordinate("X"+(k+1),tickOf(p[0]));record.coordinate("Y"+(k+1),tickOf(-p[1]));
     }
   }
+  // A wire of more than 50 points: its record, with the points past the fiftieth in EX# and EY#, and the
+  // record after it, which repeats those from the fiftieth on (sch-import.js vertices). Null for another wire.
+  function longWire(records,index){
+    const first=records[index].raw("IgnoreOnLoad")==="T"&&index?index-1:index,[wire,rest]=records.slice(first,first+2);
+    if(wire.flags||wire.raw("RECORD")!=="27"||!wire.integer("ExtraLocationCount"))return null;
+    if(!rest||rest.flags||rest.raw("IgnoreOnLoad")!=="T"||rest.raw("UniqueID")!==wire.raw("UniqueID"))throw Error("The second record of a long wire is missing. Edit this wire in Altium.");
+    return {wire,rest,whole:index===first};
+  }
+  function setLongWire({wire,rest,whole},before,points){
+    const count=wire.integer("LocationCount");
+    // Earlier imports read the two records as two wires.
+    if(!whole||before.length===count)return setWirePoints(whole?wire:rest,points);
+    if(points.length<before.length)throw Error("Points cannot be taken out of a wire of more than "+count+" points. Edit this wire in Altium.");
+    for(let k=0;k<count;k++){wire.coordinate("X"+(k+1),tickOf(points[k][0]));wire.coordinate("Y"+(k+1),tickOf(-points[k][1]));}
+    setWirePoints(rest,points.slice(count-1));
+    wire.set("ExtraLocationCount",String(points.length-count));
+  }
+  function settleLongWire({wire,rest}){
+    const count=wire.integer("LocationCount"),extra=wire.integer("ExtraLocationCount");
+    if(rest.integer("LocationCount")!==extra+1||["X","Y"].some(a=>wire.ticks(a+count)!==rest.ticks(a+1)))
+      throw Error("A wire of more than "+count+" points is in two parts here. Move both parts together, and keep their number of points.");
+    for(let k=1;k<=extra;k++)for(const a of ["X","Y"])wire.coordinate("E"+a+(count+k),rest.ticks(a+(k+1)));
+  }
   function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){
     const additions=(context.additions||[]).filter(i=>i.kind!=="part");
     if(!additions.length)return;
@@ -194,13 +217,6 @@ globalThis.WaffleSchPatch = (() => {
       changes.push({record,object:label,field:"Added "+item.kind,before:"—",after:w?item.points:[item.x,item.y]});
     }
     header.set("Weight",String(records.length));
-  }
-  function lineWidthCode(w){
-    if(!Number.isFinite(w)||w<=0)return 1;
-    const pens=[.10,.254,.508,.762];
-    let best=1,diff=Infinity;
-    pens.forEach((p,i)=>{const d=Math.abs(p-w);if(d<diff){diff=d;best=i;}});
-    return best;
   }
   function deleteParts(streams,header,records,children,context,changes){
     const removedParts=(context.removals||[]).filter(i=>i.kind==="part");
@@ -297,17 +313,7 @@ globalThis.WaffleSchPatch = (() => {
       const idx=sheetFonts.findIndex(f=>f&&f.family===paint.family&&Math.abs((f.size||0)-(paint.size||0))<1e-3&&!!f.bold===!!paint.bold&&!!f.italic===!!paint.italic&&!!f.underline===!!paint.underline);
       return idx>=0?idx+1:1;
     };
-    const justCode=(paint,swapMirror=false)=>{
-      let align=paint?.align||"left";
-      if(swapMirror)align=align==="left"?"right":align==="right"?"left":align;
-      const col=align==="center"?1:align==="right"?2:0;
-      const row=paint?.baseline==="middle"?1:paint?.baseline==="top"?2:0;
-      return row*3+col;
-    };
-    const textOrient=(paint,partAngle)=>{
-      const total=R.mod((paint?.angle||0)+(partAngle||0),360);
-      return ((4-Math.round(total/90)%4)%4);
-    };
+    const {justCode,textOrient,lineWidthCode}=R;
 
     for(const item of addedParts){
       const label=globalThis.WafflePCBPatch?.describeItem?.(item)||item.ref||"Component";
@@ -489,7 +495,7 @@ globalThis.WaffleSchPatch = (() => {
   const ignored=new Set(["id","def","link","schSource"]);
   function plan(streams,edits,context={}){
     const source=streams.get("fileheader");if(!source)throw Error("Missing SchDoc FileHeader stream.");
-    const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map();
+    const {header,records:initialRecords}=split(source),children=new Map(),changes=[],renamedDesig=new Map(),longWires=[];
     let records=initialRecords;
     for(let i=0;i<records.length;i++){
       const owner=records[i].raw("OWNERINDEX");
@@ -600,8 +606,10 @@ globalThis.WaffleSchPatch = (() => {
     }
     for(const {before,after} of edits){
       const sourceId=before?.schSource;
-      if(!before||!after||!sourceId||!Number.isInteger(sourceId.record)||!same(sourceId,after.schSource))throw Error("A schematic object has no matching original record. New or removed schematic objects cannot be transferred.");
-      const index=sourceId.record,record=records[index];if(!record||record.flags)throw Error("The original schematic record is unavailable.");
+      if(!before||!after||!sourceId||!Number.isInteger(sourceId.record)||sourceId.record!==after.schSource?.record||sourceId.role!==after.schSource.role)throw Error("A schematic object has no matching original record. New or removed schematic objects cannot be transferred.");
+      const index=sourceId.record,record=records[index];
+      if(index>=records.length&&streams.has("additional"))throw Error("Signal harnesses and blankets cannot be changed in a copy of the Altium sheet. Undo this change, or export as KiCad / Save as Waffle project.");
+      if(!record||record.flags)throw Error("The original schematic record is unavailable.");
       const type=Number(record.raw("RECORD")),kind=before.kind,role=sourceId.role;
       const fields=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>!ignored.has(k)&&!same(before[k],after[k]));
       const part=kind==="part"&&role==="part"&&type===1, wire=kind==="wire"&&role==="wire"&&type===27;
@@ -636,11 +644,14 @@ globalThis.WaffleSchPatch = (() => {
           record.coordinate(key,value);
         }
         else if(wire&&field==="points"){
-          setWirePoints(record,after.points);
+          const long=longWire(records,index);
+          if(long){setLongWire(long,before.points,after.points);longWires.push(long);}
+          else setWirePoints(record,after.points);
         }
         changes.push({record:target,object:globalThis.WafflePCBPatch?.describeItem?.(after)||label,field,before:before[field],after:after[field]});
       }
     }
+    longWires.forEach(settleLongWire);
     if(renamedDesig.size){
       const used=new Map();
       for(let n=0;n<records.length;n++){
