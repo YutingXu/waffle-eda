@@ -11327,6 +11327,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
   }
   async function run(doc=live.host?.doc?.()){
+    const land=globalThis.WaffleDiagnostics?.performance?.carry(publishLiveCopper)??publishLiveCopper;
     if(storedReads.has(doc))await waitingReader(doc);
     const H=live.host;
     if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before){
@@ -11426,7 +11427,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(storedReads.has(doc))await waitingReader(doc);
         if(!still())return;
         const start=now();
-        publishLiveCopper(H,doc,()=>{
+        land(H,doc,()=>{
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
@@ -12731,7 +12732,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       const tDiff=only?now()-t0:tScan,tr=[];for(const x of d.diffs)tr.push(x.pack.data.buffer);
       let shown=false;
-      const publish=r=>{
+      const publish=(globalThis.WaffleDiagnostics?.performance?.carry??(f=>f))(r=>{
         if(tiles.state!==st)return false;
         if(H.doc?.()!==doc||revisionOf(H)!==tiles.syncRev||record&&!record.current()||!liveEnabled()){retainTileOut(st,r.out);return false;}
         const t1=now(),reveal=(!only||!!record)&&!shown;
@@ -12742,7 +12743,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
         tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
         return true;
-      };
+      });
       // The mirror reveals patches as one revision. Reconcile any outstanding
       // patches together before exposing them under a newer revision.
       const pending=st.unshown?.size||st.mirror&&tiles.patches.size;

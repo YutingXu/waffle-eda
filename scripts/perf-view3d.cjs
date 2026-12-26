@@ -5,6 +5,7 @@
 // WAFFLE_BENCH_TRACE=1 enables the compositor feedback used by the summary.
 const assert=require("node:assert/strict"), fs=require("node:fs/promises"), path=require("node:path"), os=require("node:os");
 const {createStaticServer}=require("../tests/support/browser-app-server.cjs");
+const {startTrace}=require("./ci/interaction_trace.cjs");
 const {createHash}=require("node:crypto"), {setTimeout:wait}=require("node:timers/promises");
 const {chromium}=require(process.env.WAFFLE_PLAYWRIGHT_MODULE || "playwright-core");
 const root=process.cwd(), app=path.join(root,"app"), out=process.env.WAFFLE_BENCH_OUTPUT;
@@ -80,14 +81,6 @@ function stat(xs, limit) {
   const order=[...xs].sort((a,b)=>a-b), q=p=>order[Math.ceil(order.length*p)-1];
   return {n:order.length,p50:timed(q(.5)),p95:timed(q(.95)),worst:timed(order.at(-1)),overPct:timed(order.filter(x=>x>limit).length*100/order.length)};
 }
-async function readTrace(cdp) {
-  const completed=new Promise(done=>cdp.once("Tracing.tracingComplete",done));
-  await cdp.send("Tracing.end");
-  const {stream}=await completed, chunks=[];
-  for(;;){const row=await cdp.send("IO.read",{handle:stream});chunks.push(row.base64Encoded?Buffer.from(row.data,"base64"):Buffer.from(row.data));if(row.eof)break;}
-  await cdp.send("IO.close",{handle:stream});
-  return Buffer.concat(chunks);
-}
 // Measure the loaded viewport’s draw commands. Read completed queries on
 // later animation frames.
 async function sampleGpuDraws() {
@@ -134,11 +127,8 @@ async function testBoard(browser,id) {
     assert(await page.evaluate(()=>WaffleNavHost.doc().kind==="pcb"));
     const stage=(name)=>page.evaluate(name=>{w3dProbe.stage=name;},name);
     const trace=!runGpuTimer&&process.env.WAFFLE_BENCH_TRACE==="1";
-    if(trace) {
-      await cdp.send("Tracing.start",{transferMode:"ReturnAsStream",traceConfig:{recordMode:"recordAsMuchAsPossible",
-        includedCategories:["benchmark","cc","viz","devtools.timeline","blink.user_timing","input","latencyInfo"]}});
-      await page.evaluate(()=>{w3dProbe.trace=true;});
-    }
+    const stop=trace && await startTrace(cdp,["benchmark","cc","viz","devtools.timeline","blink.user_timing","input","latencyInfo"]);
+    if(trace) await page.evaluate(()=>{w3dProbe.trace=true;});
     await stage("cold");
     await page.keyboard.press("3");
     if(webglDisabled){
@@ -270,7 +260,10 @@ async function testBoard(browser,id) {
       return s?.hasLayers && s.parts.filter(p=>p.bodyRecord&&!p.boundsOnly).length>=n;
     },expected[id],{timeout:35000});
     await wait(250);
-    if(trace) await fs.writeFile(path.join(out,id+"-trace.json"),await readTrace(cdp));
+    if(trace) {
+      const file=path.join(out,id+"-trace.json.gz");
+      await fs.rm(file,{force:true});await stop(file);
+    }
     const probe=await page.evaluate(()=>w3dProbe);
     const draw=probe.frames.filter(f=>f.draw);
     assert(probe.events.every(e=>e.trusted));

@@ -202,7 +202,7 @@ globalThis.WaffleMotion = (() => {
     fromInput = false, step = () => {}, done} = {}) {
     updateClock();
     const k = {id:++sequence, start:fromInput ? now() : null, ms:boundedDuration(ms ?? name,camera),
-      ease:ease(e), kind, step, done};
+      ease:ease(e), kind, step:G.WaffleDiagnostics?.performance?.carry(step) ?? step, done};
     const handle = {cancel(land = false) { if (removeTrack(k) && land) { step(1, 1); done?.(); } }, get running() { return tracks.has(k); }};
     k.handle = handle;
     if (k.ms <= 0 || shouldLand(k, level()) || !G.requestAnimationFrame) { step(1, 1); done?.(); }

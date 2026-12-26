@@ -1,10 +1,10 @@
 {
   "sample": {
-    "bytes": 113984,
-    "fnv1a": "ff34cd72"
+    "bytes": 109250,
+    "fnv1a": "1b38e20b"
   },
   "extended": {
-    "bytes": 128718,
-    "fnv1a": "eee4c2b6"
+    "bytes": 123984,
+    "fnv1a": "485432e5"
   }
 }

@@ -1,6 +1,7 @@
 """Summarize the real Chromium compositor latency spans captured by the 3D probe."""
 import bisect
 import collections
+import gzip
 import json
 import math
 import statistics
@@ -21,7 +22,7 @@ def stat(values):
 def report(probe_path):
     source=json.loads(probe_path.read_text())
     probe=source["probe"]
-    events=json.loads(probe_path.with_name(probe_path.name.replace("-probe.json","-trace.json")).read_text())["traceEvents"]
+    events=json.loads(gzip.decompress(probe_path.with_name(probe_path.name.replace("-probe.json","-trace.json.gz")).read_bytes()))["traceEvents"]
     frames,marks={},{}
     started={}
     reported=collections.defaultdict(list)

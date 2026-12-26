@@ -198,7 +198,8 @@ row covers monotonic elapsed tool time, including time in a child process. When
 the host cannot supply a monotonic clock, the snapshot still reports counts and
 uses `null` for exact durations or `not-measured` for shareable durations. The shareable
 projection groups counts and timings into ranges. Both projections use fixed
-categories. Snapshots contain no tool names,
+categories. The exact projection adds `trace`: one line of text for each kind of work the
+tools caused, with the requests of an analysis under it. Snapshots contain no tool names,
 arguments, design details, file paths, or credentials. Performance recording
 does not write a file, send network data, or change tool permissions.
 

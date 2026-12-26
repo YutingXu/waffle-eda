@@ -2,17 +2,10 @@
 // Real Chromium input and trace on a dense multi-sheet project. The compositor's
 // refresh period, renderer main-thread work and input dispatch are separate metrics.
 const assert=require("node:assert/strict"), path=require("node:path"), fs=require("node:fs/promises");
-const {pathToFileURL}=require("node:url"), {chromium}=require("../support/playwright.cjs");
+const {pathToFileURL}=require("node:url"), {chromium}=require("../support/playwright.cjs"), {startTrace}=require("../../scripts/ci/interaction_trace.cjs");
 function stats(samples) {
   const s=samples.slice().sort((a,b)=>a-b), at=q=>+(s[Math.min(s.length-1,Math.floor(s.length*q))] || 0).toFixed(3);
   return {n:s.length,p50:at(.5),p95:at(.95),max:at(1),over16:s.filter(v=>v>16).length};
-}
-async function readTrace(cdp) {
-  const done=new Promise(resolve=>cdp.once("Tracing.tracingComplete",resolve));
-  await cdp.send("Tracing.end");
-  const {stream}=await done, parts=[];
-  for (;;) {const r=await cdp.send("IO.read",{handle:stream});parts.push(r.base64Encoded?Buffer.from(r.data,"base64").toString():r.data);if(r.eof)break;}
-  await cdp.send("IO.close",{handle:stream});return JSON.parse(parts.join("")).traceEvents;
 }
 async function main() {
   const browser=await chromium.launch(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"});
@@ -66,7 +59,7 @@ async function main() {
     await page.mouse.move(...points.off);
     await card.waitFor({state:"detached"});
     const cdp=await page.context().newCDPSession(page);
-    await cdp.send("Tracing.start",{categories:"toplevel,blink.user_timing,devtools.timeline,cc,viz",transferMode:"ReturnAsStream"});
+    const stop=await startTrace(cdp,["toplevel","blink.user_timing","devtools.timeline","cc","viz"]);
     await page.evaluate(()=>{
       window.bench={running:true,times:[],compiles:0};
       const old=WaffleHierarchy.compileCached;
@@ -101,7 +94,7 @@ async function main() {
       await card.waitFor({state:"detached"});
     }
     const bench=await page.evaluate(()=>{bench.running=false;performance.mark("sheet-hover-end");return bench;});
-    const trace=await readTrace(cdp), start=trace.find(x=>x.name==="sheet-hover-start"), end=trace.find(x=>x.name==="sheet-hover-end");
+    const trace=await stop(), start=trace.find(x=>x.name==="sheet-hover-start"), end=trace.find(x=>x.name==="sheet-hover-end");
     if(process.env.CONNECTION_TRACE_GZ) await fs.writeFile(process.env.CONNECTION_TRACE_GZ,require("node:zlib").gzipSync(JSON.stringify(trace)));
     assert.ok(start && end);
     const main=trace.filter(x=>x.pid===start.pid && x.tid===start.tid && x.ts<=end.ts && x.ts+(x.dur||0)>=start.ts);
