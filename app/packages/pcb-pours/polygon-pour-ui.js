@@ -32,15 +32,18 @@ globalThis.WafflePolygonPourUI=(()=>{
     }
     return [...names].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
   }
-  // open(ctx): ctx = {doc, defs, polygon?|outline?, edit(fn), info?(text),
-  //   unit?:"mm"|"mil", select?(id)}. With `polygon` it edits that item;
-  // with `outline` (from a Place » Polygon pour tool) it creates one.
+  // open(ctx): ctx = {doc, defs, project, polygon?|outline?, edit(fn), info?(text),
+  //   unit?:"mm"|"mil"}. With `polygon` it edits that item;
+  // with `outline` (from a Place » Polygon pour tool) it creates one. doc, defs and project are
+  // read at each use: a second window replaces the objects while the dialog is open.
   function open(ctx){
-    const {doc,defs}=ctx,A=globalThis.Waffle,unit=ctx.unit==="mil"?"mil":"mm";
+    const A=globalThis.Waffle,unit=ctx.unit==="mil"?"mil":"mm";
     const existing=ctx.polygon||null;
+    // Pour writes every setting, so the ones it was opened on must still be the pour's.
+    const unchanged=WaffleProjectSession.holdValue(()=>{const p=existing&&ctx.doc.items.find(i=>i.id===existing.id);return p&&settings(p);});
     // A new pour starts on ground (or the busiest net) rather than No Net; the dialog says so.
-    const autoNet=!existing&&!ctx.net?defaultNet(doc,defs):"";
-    const base=existing?{...existing}:make(ctx.outline||[],{layer:ctx.layer&&COPPER.test(ctx.layer)?ctx.layer:"Top",net:ctx.net||autoNet,pourIndex:polygons(doc).length});
+    const autoNet=!existing&&!ctx.net?defaultNet(ctx.doc,ctx.defs):"";
+    const base=existing?{...existing}:make(ctx.outline||[],{layer:ctx.layer&&COPPER.test(ctx.layer)?ctx.layer:"Top",net:ctx.net||autoNet,pourIndex:polygons(ctx.doc).length});
     const S=settings(base);
     const fmt=v=>A?.units?A.units.value(v,unit):+(+v).toFixed(4);
     const parse=t=>A?.units?A.units.parse(t,unit):Number(t);
@@ -77,7 +80,7 @@ globalThis.WafflePolygonPourUI=(()=>{
       const input=el("input",{class:"ui-checkbox",type:"checkbox",checked:!!S[key]});fields.set(key,{input,kind:"bool",label});
       return el("label",{class:"ui-checkbox-row pp-check"},input,el("span",{text:label}));
     };
-    const nets=netNames(doc,defs);if(S.net&&!nets.includes(S.net))nets.unshift(S.net);
+    const nets=netNames(ctx.doc,ctx.defs);if(S.net&&!nets.includes(S.net))nets.unshift(S.net);
     const name=el("input",{class:"ui-field",type:"text",value:S.name||"","aria-label":"Name",placeholder:"Polygon"});
     const preview=el("div",{class:"pp-preview","aria-label":"Pour preview"});
     const previewBadge=el("span",{class:"ui-overlay-label"});
@@ -160,7 +163,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     });
     const head=el("header",{class:"pp-head"},
       el("h2",{class:"ui-dialog-title",text:"Polygon pour"}),layerBadge,netBadge,el("span",{class:"pp-spacer"}),orderSub);
-    const layerRow=choice("layer","Layer",copperLayers(doc,defs).map(l=>[l,WaffleLayers.name(l)]));
+    const layerRow=choice("layer","Layer",copperLayers(ctx.doc,ctx.defs).map(l=>[l,WaffleLayers.name(l)]));
     const netRow=choice("net","Connect to net",[["","No Net"],...nets.map(n=>[n,n])]);
     const orderRow=number("pourIndex","Pour order","");
     const pourOverRow=choice("pourOverSameNet","Pour over",[["true","All same-net objects"],["false","Don't pour over same net"]]);
@@ -171,7 +174,7 @@ globalThis.WafflePolygonPourUI=(()=>{
     // it uses the rows' pour reliefs.
     const planeRow=check("powerPlane","Internal plane"),RELIEF={reliefEntries:"entries",reliefConductorWidth:"width",reliefAirGap:"airGap"};
     const planeGroup=S.powerPlane?.pad||S.powerPlane?.via||null;
-    const planeOK=()=>{const l=fields.get("layer").input.value;return !!S.powerPlane&&l===S.layer||planeLayer(doc,l,defs);};
+    const planeOK=()=>{const l=fields.get("layer").input.value;return !!S.powerPlane&&l===S.layer||planeLayer(ctx.doc,l,ctx.defs);};
     let planeShown=false;
     const syncPlane=()=>{
       const ok=planeOK();planeRow.hidden=!ok;
@@ -231,7 +234,7 @@ globalThis.WafflePolygonPourUI=(()=>{
       // changed sets that one value for pads and vias; the pour's reliefs stay as they were.
       if(out.powerPlane&&planeOK()){
         let plane=S.powerPlane||{};
-        if(out.layer!==S.layer||!PLANE_ID.test(plane.sourceLayer||"")){const s=planeSource(doc,out.layer,base.id);if(!s)throw planesFull(out.layer);plane={...plane,sourceLayer:s};}
+        if(out.layer!==S.layer||!PLANE_ID.test(plane.sourceLayer||"")){const s=planeSource(ctx.doc,out.layer,base.id);if(!s)throw planesFull(out.layer);plane={...plane,sourceLayer:s};}
         if(planeShown){
           const changed={};
           for(const [k,n] of Object.entries(RELIEF)){const v=out[k];out[k]=S[k];if(n==="entries"?v!==planeGroup.entries:Math.abs(v-parse(fmt(planeGroup[n])))>1e-9)changed[n]=v;}
@@ -259,7 +262,7 @@ globalThis.WafflePolygonPourUI=(()=>{
       return p;
     }
     function showPreview(regions,p,decisions=[]){
-      const pts=outlineOf(p),board=doc.outline?.length>=3?doc.outline:[];
+      const pts=outlineOf(p),board=ctx.doc.outline?.length>=3?ctx.doc.outline:[];
       const all=[...pts,...board];if(!all.length){preview.replaceChildren();return;}
       const b=boxOf(all.flatMap(q=>[+q[0],+q[1]])),pad=Math.max(b[2]-b[0],b[3]-b[1])*.04+.1;
       const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
@@ -277,8 +280,8 @@ globalThis.WafflePolygonPourUI=(()=>{
       preview.replaceChildren(svg,previewBadge);
     }
     function run(values){
-      const p=draft(values),stats={};
-      const regions=pour(doc,defs,p,{...(ctx.options||{}),poured:copperBefore(doc,p),stats});
+      const p=draft(values),stats={},{doc}=ctx;
+      const regions=pour(doc,ctx.defs,p,{project:ctx.project,poured:copperBefore(doc,p),stats});
       showPreview(regions,p,stats.connections||[]);showConnections(stats.connections||[]);
       status.textContent=regions.length+" region"+(regions.length===1?"":"s")+" · "+(stats.deadIslands||0)+" dead island"+(stats.deadIslands===1?"":"s")+" removed · "+Math.round(stats.ms||0)+" ms";
       if(stats.warning){status.textContent+=" · Warning: "+stats.warning;status.dataset.kind="warning";}else delete status.dataset.kind;
@@ -292,6 +295,8 @@ globalThis.WafflePolygonPourUI=(()=>{
         button("Pour",()=>{
           const values=read();
           if(outlineOf(base).length<3)throw Error("The polygon outline needs at least three vertices.");
+          if(!unchanged())throw Error("The polygon pour changed. Reopen its properties.");
+          const {doc,defs}=ctx;
           let result,item,only;
           // A refused edit (another draft, a locked object) has already said why; the dialog stays open.
           const accepted=ctx.edit(()=>{
@@ -304,7 +309,7 @@ globalThis.WafflePolygonPourUI=(()=>{
             // Pour on commit in the same undo step: this polygon and every pour it
             // affects (a new pour fills at once; Altium pours on OK).
             only=affected(doc,[item.id],defs);
-            result=apply(doc,defs,{...(ctx.options||{}),only});
+            result=apply(doc,defs,{project:ctx.project,only});
           },undefined,()=>[{doc,items:[item,...only],fields:["pcbDrawing","sourcePourSignature"]}]);
           if(accepted===false)return;
           const n=pourOutcome(result).regions;
@@ -319,16 +324,19 @@ globalThis.WafflePolygonPourUI=(()=>{
     return dlg;
   }
 
+  // Opens it on the board in front of host: o = {polygon}, or {outline, layer} for a new pour.
+  const openOn = (host, o) => open(Object.assign(WaffleProjectSession.command(host), {unit: host.units()}, o));
+
   // Place a new pour or edit the selected one. Repour All commits a single undo step.
-  function command(action, {doc, defs, project, edit, info}, selected, layer) {
+  function command(action, ctx, selected, layer) {
+    const {doc, defs, project, edit, info} = ctx;
     if (action === "repour") return repour(doc, defs, {project}, fn => edit(fn, undefined, () => repourHint(doc)), info);
-    const base = {doc, defs, unit: project.units || "mm", edit, info, layer: layer || "Top", options: {project}};
     const draw = globalThis.WafflePCBDrawUI;
     if (draw?.drawPour) { draw.drawPour(); return; }
-    if (selected?.kind === "polygon") { open({...base, polygon: selected}); return; }
+    if (selected?.kind === "polygon") { open(Object.assign(ctx, {unit: project.units, polygon: selected})); return; }
     if (!doc.outline?.length) { info("Set the board perimeter first."); return; }
-    open({...base, outline: doc.outline.map(p => [...p])});
+    open(Object.assign(ctx, {unit: project.units, layer, outline: doc.outline.map(p => [...p])}));
   }
 
-  return Object.freeze({open,command});
+  return Object.freeze({open,openOn,command});
 })();
