@@ -599,6 +599,37 @@ test("a connectivity pass that failed leaves its last findings listed, and says 
   });
 }));
 
+test("switching Online DRC off cancels in-flight connectivity and clears its failure, and a failed board is not retried on replan", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, warn = console.warn;
+  const {project, doc, defs} = makeBoardProject("Cancel and retry", [], {items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]}, R.create());
+  U.touch(project); U.sync(project);
+  const tick = () => new Promise(done => setTimeout(done, 15));
+  console.warn = () => {};
+  await withHostedMock(async () => ({violations: [], complete: true}), async () => {
+    const host = makeHost({project, doc, defs});
+    let stepped = 0;
+    try {
+      globalThis.WaffleConnectivityLive = {...live, *stages(...a) { stepped++; yield true; return yield* live.stages(...a); }};
+      startOnline(host, doc, false); F.plan("drc", {now: true});
+      for (let n = 0; n < 200 && !stepped; n++) await new Promise(done => setTimeout(done, 1));
+      assert.equal(stepped, 1, "connectivity started and yielded");
+      V.setEnabled(false);
+      await tick(); await tick();
+      assert.equal(F.running("drc-shorts"), false, "in-flight connectivity was cancelled");
+      assert.deepEqual(K.violations({doc: doc.id, source: "drc-net"}), [], "nothing republished while Online DRC is off");
+      let tries = 0;
+      globalThis.WaffleConnectivityLive = {...live, stages() { tries++; throw Error("no connectivity"); }};
+      V.setEnabled(true); F.plan("drc", {now: true}); F.plan("drc-shorts", {now: true});
+      for (let n = 0; n < 2000 && F.state("drc-shorts", doc) !== "failed"; n++) await new Promise(done => setTimeout(done, 1));
+      assert.equal(tries, 1);
+      F.replan(); await tick(); await tick();
+      assert.equal(tries, 1, "replan does not retry a failed connectivity pass on the same revision");
+      V.setEnabled(false);
+      assert.equal(F.state("drc-shorts", doc), "old", "switching Online DRC off clears the failure");
+    } finally { globalThis.WaffleConnectivityLive = live; console.warn = warn; }
+  });
+}));
+
 test("net checks and waiver requests stay on their original board", async () => withClean(async () => {
   const source = makeBoardProject("Delayed net check", [], {
     items: [track("t1", "NET A", [[0, 0], [5, 0]], .025)]

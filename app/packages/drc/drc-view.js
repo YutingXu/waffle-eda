@@ -658,7 +658,8 @@ globalThis.WaffleDRCView = (() => {
   const failed = (d, error) => {if (visibleBoards().includes(d)) unavailable(d, error);};
   function cancelChecks() {
     for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
-    fixesLoad?.clear(); if (attached("drc")) WaffleFollow.cancel("drc");
+    fixesLoad?.clear();
+    for (const id of ["drc", "pour-drc", "drc-shorts", "drc-certs"]) if (attached(id)) WaffleFollow.cancel(id);
   }
   function client(h) {
     globalThis.WaffleChecks?.attach?.(h);
@@ -712,14 +713,14 @@ globalThis.WaffleDRCView = (() => {
     WaffleFollow.client({id:"pour-drc", owner:"drc", key:d => "pour-drc:" + d.id, reads:stamp, unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
       enabled:() => enabled, docs:() => visibleBoards(), failed,
-      due:d => {
+      due:(d, o) => {
         if (!d.pcbDrawing?.pours?.length && !d.items.some(i => i.kind === "polygon")) return false;
         if (!globalThis.WaffleDRCPours || !R()) {
           const L = globalThis.WaffleLazy;
           if (!poursLoad && L?.modules?.().includes("WaffleRules")) poursLoad = L.need("WaffleRules").then(() => WaffleFollow.plan("pour-drc", {now:true}), () => {});
           return false;
         }
-        return needsPourCheck(d) && stateFor(d).poursAt !== stamp(d);
+        return needsPourCheck(d) && stateFor(d).poursAt !== stamp(d) && !(o?.follows && stateFor(d).errorAt === stamp(d));
       },
       start(d) {
         // One session per board (drc-pours.js session()): from the undo journal's change summary since
@@ -826,8 +827,8 @@ globalThis.WaffleDRCView = (() => {
         host.info?.(error.message);
         if (state.publishedAt === stamp(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
       },
-      due:d => {
-        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || connectedNow(d)) return false;
+      due:(d, o) => {
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || (o?.follows ? connectionsIn(d) : connectedNow(d))) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))

@@ -385,6 +385,21 @@ cases["a client whose hook throws has failed, and the others are planned"] = h =
     assert.deepEqual([e.take().at(-1), F.fault("bad", a)?.message, bad.take(), h.failed], ["done a" + a.at, "no " + hook, ["failed a no " + hook], [["bad", "no " + hook]]], hook);
   }
 };
+cases["an answer is heard when what was read becomes known and nothing was edited"] = h => {
+  const a = {id: "a", at: 1}; let known = false;
+  const e = engine("rules", [a], {reads: () => known ? a.at : null, *start(d) { const at = d.at; e.log.push("heard " + at + (yield {ask: 1})); e.done.set(d, at); return at; }});
+  F.plan("rules"); h.settle(); known = true; h.say({value: "!"});
+  assert.deepEqual([e.take(), F.state("rules", a)], [["heard 1!", "done a1"], "current"]);
+};
+cases["queuing a second document under the same key replaces the first"] = h => {
+  const a = {id: "a", at: 1}, b = {id: "b", at: 1};
+  const e = engine("rules", [a, b], {key: () => "shared", *start(d) { e.log.push("start " + d.id); e.done.set(d, yield {ask: d.id}); return d.id; }});
+  F.queue("rules", a, "check"); h.settle(); e.take();
+  F.queue("rules", b, "check"); h.settle();
+  assert.deepEqual([e.take(), h.waits.map(w => w.value.ask)], [["start b"], ["a", "b"]]);
+  h.say({value: 1}, 0); assert.deepEqual(e.take(), [], "the replaced document's answer is dropped");
+  h.say({value: 1}, 0); assert.deepEqual(e.take(), ["done bb"]);
+};
 cases["an unknown client is a mistake"] = () => {
   for (const ask of [() => F.plan("ruels"), () => F.cancel("ruels"), () => F.queue("ruels", {})]) assert.throws(ask, /ruels is not a client/);
 };

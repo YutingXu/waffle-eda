@@ -184,8 +184,8 @@ globalThis.WaffleFollow = (() => {
   // Starts a document's work, or goes on with it. o.restart replaces what is in flight, once.
   function queue(c, d, rank, o = {}) {
     const key = c.key(d), was = c.tasks.get(key);
-    if (!o.restart && was?.waits) return;
-    if (!o.restart && was?.it) { put(was, rankOf(rank)); return; }
+    if (!o.restart && was?.d === d && was.waits) return;
+    if (!o.restart && was?.d === d && was.it) { put(was, rankOf(rank)); return; }
     drop(c, key);
     const task = {c, d, key, o: o.restart ? {...o, restart: false} : o, edit: edits, reads: readsOf(c, d), it: null, waits: 0, answer: null, over: false, ended: false, slice: null,
       span: driver.span(c.owner, c.manual ? "compute" : "check", c.id)};
