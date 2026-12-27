@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {scan} = require("../support/app-scripts.cjs");
 
-// ---- What the two files may name -------------------------------------------------------------
+// ---- What the kernel's files may name --------------------------------------------------------
 {
   const BANNED = /^(?:(?:set|clear)(?:Timeout|Interval|Immediate)|(?:request|cancel)(?:AnimationFrame|IdleCallback)|queueMicrotask|Promise|async|await|then|scheduler|(?:Message|Broadcast)Channel|MessagePort|postMessage|(?:Shared|Service)?Worker|importScripts|document|window|self|navigator|location|(?:local|session)Storage|indexedDB|caches|fetch|XMLHttpRequest|process)$/;
   const names = src => [...new Set(scan(src).filter((t, k, all) => t.t === "id" && (BANNED.test(t.v) || /^Waffle/.test(t.v) && !/^Waffle(?:Jobs|Trace)$/.test(t.v)) &&
@@ -16,6 +16,9 @@ const {scan} = require("../support/app-scripts.cjs");
     ["setTimeout", "Worker", "WafflePrefs", "async", "await", "then"], "the check sees what it should");
   for (const file of ["jobs/jobs.js", "trace/trace.js"])
     assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel", file), "utf8"))), [], file + " stays free of the page, workers and timers");
+  // (The journal still names the modules layer-direction-baseline.json lists; its timers are its owner's, undo-store.js.)
+  assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel/journal/journal.js"), "utf8"))).filter(n => !/^Waffle/.test(n)), [],
+    "the journal stays free of the page, workers and timers");
 }
 
 const kept = {}, GONE = ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "queueMicrotask"];

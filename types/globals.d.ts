@@ -1323,6 +1323,7 @@ declare var WaffleTranslators: WaffleGen<"WaffleTranslators">; // app/translator
 declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/translator-table.js
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
+declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js
 declare var WaffleTooltip: WaffleGen<"WaffleTooltip">; // app/shell/ui/tooltip.js
 declare var WaffleSpatialMotion: WaffleGen<"WaffleSpatialMotion">; // app/shell/ui/spatial-motion.js

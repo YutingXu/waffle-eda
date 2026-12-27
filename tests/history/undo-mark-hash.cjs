@@ -94,13 +94,14 @@ assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frame
 // recordLater: the same random edits, undos and redos recorded at once and left for later, read back between them
 // in random ways (a version, the recorded changes, a mark, an undo, the frame's settleLater, or nothing until the
 // next edit): every reading is the same, and so are the hashes and the project at the end.
-// (Each run with a store of its own: the journal's counts go on across a reset.)
+// (Each run with a journal and a store of its own: the journal's counts go on across a reset.)
 const STORE = require.resolve(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+const JOURNAL = require.resolve("../../app/kernel/journal/journal.js");
 function lazily(n, seed, later) {
-  const kept = globalThis.WaffleUndoStore;
-  delete require.cache[STORE]; require(STORE);
+  const kept = [globalThis.WaffleJournal, globalThis.WaffleUndoStore];
+  delete require.cache[STORE]; delete require.cache[JOURNAL]; require(JOURNAL); require(STORE);
   const U = globalThis.WaffleUndoStore;
-  globalThis.WaffleUndoStore = kept;
+  [globalThis.WaffleJournal, globalThis.WaffleUndoStore] = kept;
   let p = project(n);
   const r = rng(seed), history = [], future = [], board = () => p.documents[0], seen = [];
   U.record(p); U.prime();

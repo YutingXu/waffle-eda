@@ -568,8 +568,10 @@ globalThis.WaffleLazy = (() => {
   register("WaffleClipboardMedia",{scripts:["packages/editor-tools/clipboard-media.js"]});
   register("WaffleHistoryArtwork", {scripts:["packages/history-diff-merge/history-artwork.js"],css:["packages/history-diff-merge/history-artwork.css"],deps:["WafflePCBText"]});
   register("WaffleClipHistory", {scripts: ["packages/editor-tools/clip-history.js"], css: ["shell/ui/history-panels.css", "packages/editor-tools/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
+  // The change journal and the undo steps kept from it. They come together: a journal that no undo store has in front
+  // hears of no edit, so a reader must find both or neither.
   // History panel (history-panel.js): undo steps, branches and the local history timeline.
-  register("WaffleUndoStore", {scripts: ["kernel/transactions/undo-store.js"]});
+  register("WaffleUndoStore", {scripts: ["kernel/journal/journal.js", "kernel/transactions/undo-store.js"]});
   // What the edits between two journal positions changed, shared by every reader of the journal
   // (each names it as a module it needs, and hands it the journal it reads).
   register("WaffleEditSummary", {scripts: ["kernel/transactions/edit-summary.js"]});

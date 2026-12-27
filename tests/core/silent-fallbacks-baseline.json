@@ -12,6 +12,8 @@
   "kernel/format2/format-2-worker.js|catch": 1,
   "kernel/geometry/board-shape-core.js|catch": 1,
   "kernel/geometry/mask-openings.js|catch": 1,
+  "kernel/journal/journal.js|catch": 3,
+  "kernel/journal/journal.js|dependency": 1,
   "kernel/model/model.js|catch": 4,
   "kernel/model/net-ties.js|catch": 1,
   "kernel/model/signals.js|catch": 14,
@@ -30,8 +32,8 @@
   "kernel/runtime/power.js|catch": 3,
   "kernel/runtime/power.js|dependency": 3,
   "kernel/transactions/edit-summary.js|catch": 16,
-  "kernel/transactions/undo-store.js|catch": 5,
-  "kernel/transactions/undo-store.js|dependency": 5,
+  "kernel/transactions/undo-store.js|catch": 2,
+  "kernel/transactions/undo-store.js|dependency": 4,
   "lazy.js|.catch": 12,
   "lazy.js|catch": 9,
   "lazy.js|dependency": 22,
@@ -796,5 +798,8 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
+ },
+ "moved": {
+  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

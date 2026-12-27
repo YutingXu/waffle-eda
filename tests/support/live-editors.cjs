@@ -5,7 +5,8 @@ const vm = require("node:vm"), fs = require("node:fs"), path = require("node:pat
 const root = path.resolve(__dirname, "../..");
 const FILES = ["app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/kernel/records/revision-record.js", "app/kernel/model/layers.js", "app/kernel/geometry/copper.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js",
   "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
-const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+const JOURNAL = ["app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"];
+const code = Object.fromEntries([...FILES, ...JOURNAL, "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
 async function until(test, what, n = 400) { for (let i = 0; i < n; i++) { if (test()) return; await tick(); await new Promise(r => setTimeout(r, 2)); } throw Error("timed out: " + what); }
@@ -117,7 +118,7 @@ function editor(net, name, project, o = {}) {
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
   // (The folder session and the live session of a window ask one record module, as in the app.)
   if (o.folder) ctx.WaffleRevisionRecord = globalThis.WaffleRevisionRecord;
-  if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
+  if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; for (const f of JOURNAL) vm.runInContext(code[f], ctx, {filename: f}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
   Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
   Object.assign(ctx, {

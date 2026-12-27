@@ -523,7 +523,7 @@ async function main() {
   }
   assert.deepEqual(await L.need(required), kernels);
   Object.assign(defines, {"packages/history-diff-merge/history-artwork.js":"WaffleHistoryArtwork", "packages/editor-tools/clip-history.js":"WaffleClipHistory",
-    "kernel/transactions/undo-store.js":"WaffleUndoStore", "packages/history-diff-merge/history-panel.js":"WaffleHistoryPanel", "packages/drc/rule-groups.js":"WaffleRuleGroups"});
+    "kernel/journal/journal.js":"WaffleJournal", "kernel/transactions/undo-store.js":"WaffleUndoStore", "packages/history-diff-merge/history-panel.js":"WaffleHistoryPanel", "packages/drc/rule-groups.js":"WaffleRuleGroups"});
   appended.length = 0;
   await Promise.all([L.need("WaffleClipHistory"), L.need("WaffleHistoryPanel"), L.need("WaffleRuleGroups")]);
   assert.deepEqual(appended.filter(file=>file.endsWith(".css")), ["packages/history-diff-merge/history-artwork.css", "shell/ui/history-panels.css",
