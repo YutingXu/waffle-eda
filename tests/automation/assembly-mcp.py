@@ -93,11 +93,11 @@ class Assembly(Client, unittest.TestCase):
         self.path = self.root / "Product/Instrument.waffle"
 
     @contextmanager
-    def product(self, *flags, roots=True, **options):
+    def product(self, *flags, roots=True):
         """The server on the product. Whatever is asked of it, the folders of the boards stay as they are."""
         folders = lambda: {name: {p: p.read_bytes() for p in (self.root / name).rglob("*") if p.is_file()} for name in ("Host", "Card")}  # noqa: E731
         before = folders()
-        with self.server(self.path, *(("--workspace-root", str(self.root)) if roots else ()), *flags, **options):
+        with self.server(self.path, *(("--workspace-root", str(self.root)) if roots else ()), *flags):
             yield
         self.assertEqual(folders(), before, "a board's own project is never written")
 
@@ -133,9 +133,9 @@ class Assembly(Client, unittest.TestCase):
         return self.tool(name, args, error=error, timeout=60)
 
     @contextmanager
-    def server(self, path, *flags, butter=("--enable-butter", "assemblies")):
+    def server(self, path, *flags):
         self.seq = 0
-        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *butter, *flags],
+        self.proc = subprocess.Popen([sys.executable, "-B", str(SERVER), "--project", str(path), *flags],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
         try:
             self.initialize()
@@ -592,7 +592,7 @@ class Assembly(Client, unittest.TestCase):
 
     def test_nothing_is_written_when_a_board_changes_during_the_release(self):
         from server import Server
-        server = Server(self.path, allow_write=True, workspace_roots=[str(self.root)], butter_enabled=["assemblies"])
+        server = Server(self.path, allow_write=True, workspace_roots=[str(self.root)])
         self.addCleanup(server.close)
         automation, card = server.automation, self.root / "Card/Card.waffle"
         ask, before = automation.js, authored_files(self.root / "Product")
@@ -635,17 +635,17 @@ class Assembly(Client, unittest.TestCase):
         faces = [v["name"] for k, v in read_design(host).items() if k.startswith("interface.")]
         self.assertEqual(sorted(faces), ["Bay 2", "Port"])
 
-    def test_the_tools_are_a_beta_feature(self):
-        with self.product(butter=()):
-            self.assertEqual(ASSEMBLY & {t["name"] for t in self.request("tools/list", {}, 30)["result"]["tools"]}, set())
-            self.assertNotIn("publish_interface", json.dumps(self.call("list_commands")))
+    def test_every_session_has_the_tools_and_they_stay_small(self):
         with self.product():
-            self.assertLessEqual(ASSEMBLY, {t["name"] for t in self.request("tools/list", {}, 30)["result"]["tools"]})
+            tools = {t["name"]: t for t in self.request("tools/list", {}, 30)["result"]["tools"]}
+            self.assertLessEqual(ASSEMBLY, tools.keys())
+            # Every agent session pays for them, also one that never builds a product.
+            self.assertLess(sum(len(json.dumps(tools[name], ensure_ascii=False)) for name in ASSEMBLY), 12_000)
             self.assertIn("publish_interface", json.dumps(self.call("list_commands")))
 
     def test_command_line(self):
         def run(tool, args):
-            return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--enable-butter", "assemblies", "--cli", tool, "--args", json.dumps(args)],
+            return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],
                                   capture_output=True, text=True, timeout=60)
         out = run("assembly_report", {"section": "findings"})
         self.assertEqual(out.returncode, 0, out.stderr)

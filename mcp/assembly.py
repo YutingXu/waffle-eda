@@ -7,7 +7,6 @@
 A product is an ordinary project whose rows name boards of other projects, its children. A child is found by the path
 its row holds, resolved against the product's folder and confined to the workspace roots like open_project, and it
 counts only when the project there has the ID and the revision the row names. It is read and never written.
-The tools are a beta feature: --enable-butter assemblies.
 """
 import base64
 import hashlib
@@ -44,15 +43,19 @@ class Unread(ValueError):
 
 
 # ---------------------------------------------------------------- tools
+# Every session lists these tools, also one that never builds a product: what is not needed to choose and call one is in
+# docs/mcp-and-cli.md, and a wrong call is refused with what it takes.
 S, BOOL = commands.S, commands.BOOL
+NAME = S(160, minLength=1)
 XYZ = {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}
-END = {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 2}
-REVISION = S(80, minLength=1, description="Revision letter or ID, or working for the saved design.")
-CHILD_VARIANT = {"type": ["string", "null"], "maxLength": 300, "description": "Variant of the child by ID or name; null is the base design."}
-CONTACT = {"type": "array", "items": S(160, minLength=1), "minItems": 2, "maxItems": 3}
+END = {"type": "array", "items": NAME, "minItems": 1, "maxItems": 2}
+REVISION = S(80, minLength=1, description="Letter or ID, or working for the saved design.")
+CHILD_VARIANT = {"type": ["string", "null"], "maxLength": 300, "description": "ID or name; null is the base design."}
+CONTACT = {"type": "array", "items": NAME, "minItems": 2, "maxItems": 3}
 PART = {"type": "object", "additionalProperties": False, "required": ["id", "quantity"], "properties": {
-    "id": S(160, minLength=1, description="Any ID that is unique in this harness; a pin's via names it."), "comment": S(1024), "footprint": S(1024),
-    "mpn": S(1024), "manufacturer": S(1024), "quantity": {"type": "integer", "minimum": 1, "maximum": 100000}}}
+    "id": NAME, "comment": S(1024), "footprint": S(1024), "mpn": S(1024), "manufacturer": S(1024), "quantity": {"type": "integer", "minimum": 1, "maximum": 100000}}}
+CONTACTS = dict(commands.CONTACTS, description="publish: as for run_command publish_interface.",
+                items=dict(commands.CONTACTS["items"], properties={k: {n: v for n, v in p.items() if n != "description"} for k, p in commands.CONTACTS["items"]["properties"].items()}))
 # What each edit needs and what else it takes.
 EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant")), "set": (("id",), ("name", "variant", "path")), "remove": (("id",), ()),
          "connect": (("from", "to"), ("id", "name", "pins", "harness")), "copy_pairing": (("id", "copies"), ()),
@@ -63,57 +66,50 @@ def tools(T, edit, page):
     import automation as AU
     entry = {"type": "object", "additionalProperties": False, "required": ["op"], **AU.needs(*(({"op": op}, *required) if required else {"op": op} for op, (required, _) in EDITS.items())), "properties": {
         "op": {"enum": list(EDITS)},
-        "id": S(160, minLength=1, description="ID or name of the row to change (assembly_report lists them)."),
-        "name": S(160, minLength=1),
-        "project": S(1024, minLength=1, description="add_board: path of the other Waffle project, relative to this project's folder. It is only read, and must be inside the workspace roots."),
-        "path": S(1024, minLength=1, description="set, on a board source: where its project is now, relative to this project's folder."),
-        "board": S(256, minLength=1, description="add_board: PCB name or ID in that project. Omitted: its only board."),
+        "id": dict(NAME, description="ID or name of the row to change."),
+        "name": NAME,
+        "project": S(1024, minLength=1, description="add_board: path of the other project, relative to this project's folder and inside the workspace roots."),
+        "path": S(1024, minLength=1, description="set, on a board source: where its project is now."),
+        "board": S(256, minLength=1, description="add_board: PCB name or ID, when the project has several."),
         "revision": REVISION, "variant": CHILD_VARIANT,
-        "instances": {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 200, "uniqueItems": True, "description": "update_revision: only these installed boards. Omitted: all of the source."},
-        "from": dict(END, description="[installed board, interface]; the interface may be left out when the board has one."), "to": dict(END, description="As from."),
-        "pins": {"type": "array", "minItems": 1, "maxItems": 2000, "description": "Contact pairs by name or ID. Omitted: the contacts with equal names.",
+        "instances": {"type": "array", "items": NAME, "minItems": 1, "maxItems": 200, "uniqueItems": True, "description": "update_revision: only these installed boards."},
+        "from": dict(END, description="[installed board, interface]; one name when it has one interface."), "to": END,
+        "pins": {"type": "array", "minItems": 1, "maxItems": 2000, "description": "Contact pairs. Omitted: equal names.",
                  "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {
-                     "from": S(160, minLength=1), "to": S(160, minLength=1), "via": S(160, minLength=1, description="ID of the harness part the wire runs through; the nets on both sides stay apart.")}}},
-        "harness": {"type": "object", "additionalProperties": False, "required": ["name", "parts"], "description": "Given for a cable or lead between the boards. Without it the boards touch, and a contact is used once.",
-                    "properties": {"name": S(160, minLength=1), "parts": {"type": "array", "maxItems": 2000, "items": PART}}},
-        "copies": {"type": "array", "minItems": 1, "maxItems": 500, "description": "copy_pairing: the other places that get the same wires, matched by contact name.",
-                   "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {"name": S(160, minLength=1), "from": END, "to": END}}},
-        "pose": {"type": ["object", "null"], "additionalProperties": False, "description": "Position of an installed board, or null to take it away.", "properties": {
-            "on": dict(CONTACT, description="[installed board, interface, contact] it stands on. Omitted: the origin of the product."),
-            "datum": {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 2, "description": "[interface, contact] of this board that is put there. Omitted: its own origin."},
-            "at": dict(XYZ, description="Offset in mm [x, y, z]."), "turn": dict(XYZ, description="Degrees about X, then Y, then Z.")}},
-        "connection": S(160, minLength=1, description="seat: ID or name of the connection the board is placed by. The boards touch there, so it has no harness."),
-        "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts that face each other, such as the height of a pressed spring (default 0)."},
-        "interface": S(160, minLength=1, description="publish: the interface kept in this product to change, by ID or name, when name is a new name for it."),
-        "contacts": commands.CONTACTS}}
-    T.append(("assembly_report", "Report on a product made of boards of other Waffle projects (read-only; the other projects are only read). section: findings (default: open, missing or "
-              "mismatched contacts, joined nets, unreadable or unreleased children), instances (installed boards with revision and variant), interfaces (the contacts each board offers), "
-              "connections (every wire with net, role and state), quantities (parts for a build), outputs (the PCB orders for it) or clearance (boards that go into each other or come nearer "
-              "than gap, and contacts that do not meet, for boards that have a position; the 3D bodies of parts are read). uses lists the installed boards of one child, trace follows "
-              "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
-              "then no finding does not mean that all is well. For clearance it is also false when a board has no position, a contact could not be compared, or the size of a part is not known. try does not compare the clearance." + AU.UNTRUSTED_NOTE,
+                     "from": NAME, "to": NAME, "via": dict(NAME, description="ID of the harness part in this wire.")}}},
+        "harness": {"type": "object", "additionalProperties": False, "required": ["name", "parts"], "description": "A cable between the boards. Without it they touch.",
+                    "properties": {"name": NAME, "parts": {"type": "array", "maxItems": 2000, "items": PART}}},
+        "copies": {"type": "array", "minItems": 1, "maxItems": 500, "description": "copy_pairing: where to repeat the wires.",
+                   "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {"name": NAME, "from": END, "to": END}}},
+        "pose": {"type": ["object", "null"], "additionalProperties": False, "description": "null takes the position away.", "properties": {
+            "on": dict(CONTACT, description="[installed board, interface, contact] it stands on. Omitted: the origin."),
+            "datum": dict(END, description="[interface, contact] of its own that is put there. Omitted: its origin."),
+            "at": dict(XYZ, description="Offset in mm."), "turn": dict(XYZ, description="Degrees about X, then Y, then Z.")}},
+        "connection": dict(NAME, description="seat: a connection without a harness."),
+        "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts (default 0)."},
+        "interface": dict(NAME, description="publish: the one to change, when name is new."),
+        "contacts": CONTACTS}}
+    T.append(("assembly_report", "Report on a product made of boards of other Waffle projects. section: findings (default), instances, interfaces, connections, quantities, outputs (PCB orders) "
+              "or clearance (boards with a position). uses lists where a child is installed, trace follows one contact, try compares with another revision or variant. "
+              "complete: false means that something could not be read or compared, so no finding does not mean that all is well." + AU.UNTRUSTED_NOTE,
               dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
-                   trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
+                   trace=dict(CONTACT, description="[installed board, interface, contact]; the interface may be left out when the board has one."),
                    **{"try": {"type": "object", "additionalProperties": False, "required": ["id"], **AU.needs("revision", "variant", only=True), "properties": {
-                       "id": S(160, minLength=1, description="A board source, or one installed board, by ID or name."), "revision": REVISION, "variant": CHILD_VARIANT}}},
-                   build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products, for quantities and outputs (default 1)."},
-                   gap={"type": "number", "minimum": 0, "maximum": 1000, "description": "Least distance between boards in mm, for clearance (default 1)."}, **page), [], "read"))
-    T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. The edits run in order, all or none, and later ones can name what "
-              "earlier ones added. add_board installs a board at one revision and variant; set renames a row, changes a variant or the path of a source; remove takes a row away with what "
-              "depends on it; connect joins two interfaces, or replaces the connection id; copy_pairing repeats its wires for other boards; update_revision moves a source, or some of its "
-              "boards, to another revision; place sets a position; seat works one out from the contacts of a connection; publish keeps an interface here for a board that was released "
-              "without one (run_command publish_interface makes one in the board's own project). The other projects are never changed." + AU.UNTRUSTED_NOTE,
+                       "id": dict(NAME, description="A board source or an installed board."), "revision": REVISION, "variant": CHILD_VARIANT}}},
+                   build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products (default 1)."},
+                   gap={"type": "number", "minimum": 0, "maximum": 1000, "description": "clearance: least distance in mm (default 1)."}, **page), [], "read"))
+    T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. Edits run in order, all or none, and take IDs or names of "
+              "assembly_report. remove also takes away what depends on the row; connect with id replaces a connection; seat works out a position from the contacts of a connection; "
+              "publish keeps contacts here for a board released without them. The other projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
-    T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
-              "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
-              "or have an override with a reason. dry_run returns the board orders, each with the output job set its files are made with, and the checks, and writes nothing: ready says that nothing stops "
-              "the release, and complete is false when something was not checked, such as the clearance of a board without a position. A release is recorded "
-              "in the product, so without dry_run the server must run with --allow-write. A release never replaces an earlier one. The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
-              dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product, for the package name."),
+    T.append(("release_assembly", "Make the release packages of every board of a product, with its connections and quantities, in <project>-outputs/releases/. Boards must be at released revisions, "
+              "and every check must pass or have an override. dry_run writes nothing and returns the board orders and checks: ready means that nothing stops the release, complete that "
+              "everything was checked. The release is recorded in the product, which needs --allow-write." + AU.UNTRUSTED_NOTE,
+              dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product."),
                    notes=S(4000), date=AU.DATE,
-                   jobs={"type": "object", "maxProperties": 1000, "additionalProperties": S(256, minLength=1), "description": "Output job set to make a board with, by the key of its order in dry_run. Default: the board's first job set with fabrication files, or else a fabrication preset."}, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
-                   overrides={"type": "array", "maxItems": 1000, "description": "Failed checks to accept, each with a recorded reason. dry_run lists the check IDs.", "items": {
+                   jobs={"type": "object", "maxProperties": 1000, "additionalProperties": S(256, minLength=1), "description": "Output job set for a board order, by its key in dry_run."}, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
+                   overrides={"type": "array", "maxItems": 1000, "description": "Failed checks of dry_run to accept.", "items": {
                        "type": "object", "additionalProperties": False, "required": ["check", "reason"], "properties": {
                            "check": S(512, minLength=1), "reason": S(500, minLength=3, pattern=r"\S")}}}), ["build"], "output"))
 

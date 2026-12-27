@@ -332,7 +332,7 @@ class ReleasedDesign(unittest.TestCase):
             shutil.copy(ROOT / "tests/fixtures" / file, path.parent)
         pdf = folder / "Part.pdf"
         pdf.write_bytes(subprocess.check_output(["node", "-p", 'require("./tests/support/datasheet-pdf.cjs").fixture(1).toString()'], cwd=ROOT))
-        flags = ["--allow-write", "--datasheet-input", f"part={pdf}", *(flag for name in (*FEATURE_HANDLERS, "assemblies") for flag in ("--enable-butter", name))]
+        flags = ["--allow-write", "--datasheet-input", f"part={pdf}", *(flag for name in FEATURE_HANDLERS for flag in ("--enable-butter", name))]
         env = {"XDG_CACHE_HOME": str(folder / "cache"), "LOCALAPPDATA": str(folder / "cache"), **({"ATRIUM_MCP_ENGINE": engine} if engine else {})}
         draft = Server(self, path, flags, **env)
         draft.path = path

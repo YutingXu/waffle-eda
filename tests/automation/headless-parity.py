@@ -281,9 +281,6 @@ class Smoke(unittest.TestCase):
         self.path = self.dir / "Sensor.waffle"
 
     def cli(self, tool, args, *flags):
-        feature = C.COMMANDS.get(args.get("command"), {}).get("feature")
-        if feature:
-            flags = (*flags, "--enable-butter", feature)
         r = subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), *flags, "--cli", tool, "--args", json.dumps(args)],
                            capture_output=True, text=True, timeout=120)
         self.assertNotIn("Traceback", r.stderr)

@@ -143,16 +143,11 @@ GROUPS = ("place and edit items", "move and align", "routing clean-up", "vias an
           "flex regions, bends and stiffeners", "revisions and variants", "documents, rules and panels")
 
 
-def cmd(description, kind, modules, props, required=(), actions=(), *, group=None, feature=None):
+def cmd(description, kind, modules, props, required=(), actions=(), *, group=None):
     if (group in GROUPS) != (kind == "edit"):
         raise ValueError("An edit command takes one of GROUPS, and a read command none.")
     return {"description": description, "kind": kind, "group": group, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
-            "required": list(required), "actions": list(actions), "feature": feature}
-
-
-def names(automation):
-    """The commands this session offers: one of a beta feature only when it is on (--enable-butter)."""
-    return sorted(n for n, s in COMMANDS.items() if s["feature"] is None or s["feature"] in automation.butter_enabled)
+            "required": list(required), "actions": list(actions)}
 
 
 # One contact of an interface (WaffleAssembly.named), also an argument of edit_assembly.
@@ -321,9 +316,9 @@ COMMANDS = {
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
     "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
-                             "An interface of the same name is changed; its contacts keep their identity by name. Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             "One of the same name is changed; its contacts keep their identity by name. Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
                              dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
-                                  contacts=CONTACTS), ["name", "contacts"], group="revisions and variants", feature="assemblies"),
+                                  contacts=CONTACTS), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),
@@ -831,25 +826,24 @@ def read_commands(automation):
 
 
 # ---------------------------------------------------------------- MCP tools
-def tools(edit, automation):
+def tools(edit):
     """(name, description, props, required, kind) rows for automation.build_tools."""
     mode = dict(edit["mode"], enum=["read", "plan"] + edit["mode"]["enum"],
                 description="read runs read-only commands; plan reports the change without writing anything. " + edit["mode"]["description"])
-    own = names(automation)
-    offered = own + sorted(ALIASES)
-    edits = "; ".join(g + ": " + ", ".join(n for n in own if COMMANDS[n]["group"] == g) for g in GROUPS)
-    reads = ", ".join(n for n in own if COMMANDS[n]["kind"] == "read")
+    names = sorted(COMMANDS) + sorted(ALIASES)
+    edits = "; ".join(g + ": " + ", ".join(n for n in sorted(COMMANDS) if COMMANDS[n]["group"] == g) for g in GROUPS)
+    reads = ", ".join(n for n in sorted(COMMANDS) if COMMANDS[n]["kind"] == "read")
     return [
         ("run_command", "Run one editor command headlessly, as the menu or key action would; list_commands gives each command's kind "
          "(read or edit) and argument schema. Edit commands by purpose: " + edits + ". Reads and reports: " + reads + ". Tools that also run as "
          "commands, with the tool's arguments: " + ", ".join(sorted(ALIASES)) + ". Enabled feature commands are named butter.<feature>.<command>. "
          "Edits finish as a proposal (default), a plan, or a write with --allow-write." + UNTRUSTED,
-         {"command": {"enum": offered}, "args": {"type": "object", "maxProperties": 64}, "mode": mode, "source_sha256": edit["source_sha256"]},
+         {"command": {"enum": names}, "args": {"type": "object", "maxProperties": 64}, "mode": mode, "source_sha256": edit["source_sha256"]},
          ["command"], "edit"),
         ("list_commands", "List the headless editor commands: without command, each command's name, kind, one-line description and argument "
          "names (a * marks a required one); with command, that command's strict argument schema and the menu actions it covers; with action, "
          "the editor's menu and key actions matching it, each with its headless command or tool or, when it has none, the reason.",
-         {"command": {"enum": offered}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."},
+         {"command": {"enum": names}, "detail": {"enum": ["names", "full"], "description": "Without command: names (default) or every full schema."},
           "action": S(80, minLength=1, description="An editor action ID, menu label or part of one, such as sheet-template, annotate or New Project.")},
          [], "read"),
     ]
@@ -890,11 +884,11 @@ def list_commands(automation, a):
         return dict({"actions": [dict(action=n, **coverage(n)) for n in hits[:ACTIONS_SHOWN]], "total": len(hits)},
                     **({"truncated": True} if len(hits) > ACTIONS_SHOWN else {}))
     butter = automation.butter_catalog()
-    listed = [a["command"]] if "command" in a else names(automation) + sorted(ALIASES) + sorted(butter)
+    names = [a["command"]] if "command" in a else sorted(COMMANDS) + sorted(ALIASES) + sorted(butter)
     if "command" not in a and a.get("detail", "names") == "names":
         # Every full schema is far more than a client will load in one result: names first, one schema on request.
         out = []
-        for n in listed:
+        for n in names:
             if n in butter:
                 spec = butter[n][1]
                 out.append(dict({"command": n, "kind": spec["kind"]}, **_brief(spec["title"], spec["properties"], spec["required"])))
@@ -911,7 +905,7 @@ def list_commands(automation, a):
         if v[0] != "interactive":
             actions.setdefault(v[1], []).append(action)
     out = []
-    for n in listed:
+    for n in names:
         if n in butter:
             feature, spec = butter[n]
             out.append({"command": n, "kind": spec["kind"], "description": spec["title"],

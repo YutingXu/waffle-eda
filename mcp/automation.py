@@ -1440,14 +1440,13 @@ class Automation:
                   document_id=DOC,
                   mode={"enum": ["read", "plan", "proposal", "write"] if self.allow_write else ["read", "plan", "proposal"]},
                   source_sha256=SHA), ["command"], "edit")
-        T.extend(__import__("commands").tools(edit, self))  # headless-parity: run_command, list_commands
+        T.extend(__import__("commands").tools(edit))  # headless-parity: run_command, list_commands
         T.extend(__import__("diff_designs").tools(page))  # design diff: diff_designs (diff_designs.py, app/packages/history-diff-merge/diff.js)
         T.extend(__import__("review").tools(edit, page))  # review comments: list_comments, add_comment, resolve_comment (review.py)
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
-        if "assemblies" in self.butter_enabled:
-            __import__("assembly").tools(T, edit, page)  # product assemblies: assembly_report, edit_assembly, release_assembly (assembly.py)
+        __import__("assembly").tools(T, edit, page)  # product assemblies: assembly_report, edit_assembly, release_assembly (assembly.py)
         T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
         T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
