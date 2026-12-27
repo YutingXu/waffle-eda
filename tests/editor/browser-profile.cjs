@@ -41,6 +41,7 @@ require("../support/async-suite.cjs")(async () => {
       const check = move.spans.find(s => s.type === "check" && s.name === "drc"), request = move.spans.find(s => s.type === "request" && s.owner === "drc");
       assert.deepEqual([check, request, move.spans.find(s => s.type === "draw")].map(s => root(s).type), ["edit", "edit", "edit"], move.text);
       assert.equal(request.parent, check.id, move.text);
+      assert.deepEqual(["drc check drc", "drc check drc-shorts", "erc check erc", "insights check insights", "erc check cross"].map(what => move.count(what)), [1, 1, 1, 1, 1], "one edit starts each check once: " + move.text);
       assert.deepEqual(move.open, []);
       assert.match(move.text, /^move\n/);
       // Sampling slows the workers down, so nobody samples them unasked.
