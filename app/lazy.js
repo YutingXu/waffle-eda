@@ -405,7 +405,7 @@ globalThis.WaffleLazy = (() => {
     WafflePCBDraw: {scripts: ["packages/pcb-editing/pcb-draw.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours", "WaffleDesignators", "WafflePCBText"]},
     WafflePCBDrawUI: {scripts: ["packages/pcb-editing/pcb-draw-ui.js"], css: ["packages/pcb-editing/pcb-draw.css"], deps: ["WafflePCBDraw", "WaffleRigidFlex"]},
     // Panelization (Tools › Panelize…): panel documents, panel outputs and order notes.
-    WafflePanel: {scripts: ["packages/panelize/panel.js"], css: ["packages/panelize/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles", "WaffleBoardEdit"]},
+    WafflePanel: {scripts: ["packages/panelize/panel-geometry.js", "packages/panelize/panel.js"], css: ["packages/panelize/panel.css"], deps: ["WaffleFabOutputs", "WaffleFabProfiles", "WaffleBoardEdit"]},
     // Panelize dialog, canvas handles and the panel Properties panel (panel.js loads it on first use).
     WafflePanelUI: {scripts: ["packages/panelize/panel-ui.js"], css: ["packages/panelize/panel.css"], deps: ["WafflePanel", "WaffleCanvasInput"]}
   };

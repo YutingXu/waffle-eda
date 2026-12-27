@@ -582,7 +582,10 @@ globalThis.WaffleHeadless = (() => {
   function panelize(a) {
     const PN = need("WafflePanel", "packages/panelize/panel.js"), apply = a.mode === "proposal" || a.mode === "write", p = apply ? mutable() : scratch();
     const opts = panelOptions(a), date = dateOf(a.date);
-    if (a.cuts) { const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS; PN.validate({board: "", rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols, cuts: a.cuts}); }
+    if (a.cuts || a.cells) {
+      const cur = a.panel_id != null ? PN.normalize(PN.panelOf(p, a.panel_id).panel) : PN.DEFAULTS, size = {rows: opts.rows ?? cur.rows, cols: opts.cols ?? cur.cols};
+      PN.validate({board: "", ...size, cuts: a.cuts}); PN.requireCells({...size, cells: a.cells});
+    }
     let doc;
     if (a.panel_id != null) {
       doc = PN.panelOf(p, a.panel_id);

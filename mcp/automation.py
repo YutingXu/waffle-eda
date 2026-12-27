@@ -885,7 +885,7 @@ class Automation:
         tool("panelize", "Create or update a panel document (an embedded array that references a board, so board edits flow into it): rows x columns, spacing, "
              "rotation, rails, mouse-bite tab routing or V-score, fiducials, tooling holes and rail text. Returns the layout and an approximate panel check "
              "(tab and mouse-bite spacing, V-score copper clearance, minimum panel size for the fab profile). generate also writes the panel Gerber, drill "
-             "(mouse bites as NPTH, V-score on GM2) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
+             "(mouse bites as NPTH, V-score on its own mechanical layer) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
              dict(document_id=DOC, panel_id={"type": "string", "maxLength": 256, "description": "Update this panel (ID or name) instead of creating one."},
                   name={"type": "string", "maxLength": 120}, rows={"type": "integer", "minimum": 1, "maximum": 30}, cols={"type": "integer", "minimum": 1, "maximum": 30},
                   spacing={"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between boards in mm (0 for V-score)."},

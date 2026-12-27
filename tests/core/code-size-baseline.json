@@ -131,7 +131,6 @@
   "packages/onboarding-compat/tutorial.js|function": 1,
   "packages/panelize/panel-ui.js|function": 2,
   "packages/panelize/panel.js|file": 1,
-  "packages/panelize/panel.js|function": 1,
   "packages/pcb-autorouter/autorouter.js|file": 1,
   "packages/pcb-autorouter/autorouter.js|function": 4,
   "packages/pcb-autorouter/fanout.js|function": 2,
