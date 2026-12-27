@@ -112,7 +112,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {sources: [...rows.values()]};
   }
   // The clearance of the boards that have a position.
-  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap});
+  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, more);
   // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies.
   function models({release, make, ...a}, ctx) {
     const p = ctx.project(), PM = G.WafflePartModels, {instances} = S.read(p), files = new Map(), enclosures = new Map();
@@ -217,11 +217,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       items = section === "outputs" ? out.jobs : out.parts;
       if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, cables: out.cables, unplaced: out.unplaced});
     } else if (section === "clearance") {
-      const fit = clearance(p, a.gap), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
+      const fit = clearance(p, {gap: a.gap, propose: true}), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
       items = fit.findings;
       Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
       head.examined.not_checked = [];
-      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: G.WaffleAssemblyFit.cables(p, children, {propose: true}).cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
+      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (section !== "findings") items = table(p, model, r, section, a.uses);
     const shown = ctx.page(items, a);
     return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};

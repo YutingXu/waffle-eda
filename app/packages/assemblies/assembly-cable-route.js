@@ -2,8 +2,12 @@
 // Where a flat cable runs between two of its ends that stand in space: the least length it needs at a bend radius, its
 // shape at the length it has, and the solids of that shape. Pure: no boards, no project. Lengths in mm.
 //
-//   route(a, b, stock, [m, n])  -> {runs, folds, length, creases} the shortest way found, or null when only a twist joins the
-//                                  two. It goes straight on for at least m from a, and for n before b
+//   lies(a, b, stock)           -> how the widths of two ends lie: 1 the same way, -1 the other way, 0 square, or null: at an angle for
+//                                  which no way is worked out. A cable gives a little, so a few degrees count as none
+//   routes(a, b, stock, [m, n]) -> [{runs, folds, length, creases}] the ways found, the best first, since the shortest may go through
+//                                  something. None at such an angle, or when only a twist joins the two. Each goes straight on for at
+//                                  least m from a, and for n before b
+//   route(…)                    -> the first of them, or null
 //   shaped(way, length, up)     -> the same way at a length it has to spare, or null when it cannot take that length
 //   solids(way, stock)          -> [{body: {loops, z0, z1}, matrix, mark?}], flat bodies as WaffleSTEP and the clearance check take them
 //
@@ -13,17 +17,18 @@
 // way with a least radius is one of six words of turns and straights (Dubins 1957). A fold is a crease of 45 degrees, and
 // turns the cable by 90. One fold joins widths that are square to each other. Two make a step to the side, or turn back.
 globalThis.WaffleCableRoute = (() => {
-  const {dot, cross, sub} = globalThis.WaffleMeshDistance, EPS = 1e-6, TAU = 2 * Math.PI;
+  const {dot, cross, sub} = globalThis.WaffleMeshDistance, EPS = 1e-6, PI = Math.PI, TAU = 2 * PI, MANY = 40, FEW = 6;
+  // What a flat cable gives without a fold: 5 degrees, and no more than 3 mm between its middle and its edge.
+  const GIVE = Math.sin(5 * PI / 180), EDGE = 3;
   const times = (k, v) => v.map(x => k * x + 0), plus = (...v) => v.reduce((a, b) => a.map((x, i) => x + b[i])), unit = v => times(1 / Math.hypot(...v), v);
   const mod = a => (a % TAU + TAU) % TAU, sum = runs => runs.reduce((n, g) => n + g.length, 0);
 
   // ------------------------------------------------------------------ in the plane
-  // The shortest path with turns of radius r from (0, 0) along +x to (x, y) in the direction h: {length, parts: [[turn -1 | 0 | 1, length]]}
-  function dubins(x, y, h, r) {
+  // The paths of three pieces with turns of radius r from (0, 0) along +x to (x, y) in the direction h: [{length, turns: [-1 | 0 | 1], by}], in r
+  function words(x, y, h, r) {
     const d = Math.hypot(x, y) / r, th = mod(Math.atan2(y, x)), a = mod(-th), b = mod(h - th), [sa, ca, sb, cb] = [Math.sin(a), Math.cos(a), Math.sin(b), Math.cos(b)], cab = Math.cos(a - b);
     const tidy = v => { v = mod(v); return TAU - v < 1e-9 ? 0 : v; };
-    let best = null;
-    const take = (turns, t, p, q) => { const length = t + p + q; if (Number.isFinite(length) && (!best || length < best.length - 1e-12)) best = {length, turns, by: [t, p, q]}; };
+    const out = [], take = (turns, t, p, q) => { const length = t + p + q; if (Number.isFinite(length)) out.push({length, turns, by: [t, p, q]}); };
     for (const k of [1, -1]) {
       // Two turns the same way with a straight between them, then two opposite ones, then three turns.
       const same = 2 + d * d - 2 * cab + 2 * d * k * (sa - sb), other = d * d - 2 + 2 * cab + 2 * d * k * (sa + sb), three = (6 - d * d + 2 * cab + 2 * d * k * (sa - sb)) / 8;
@@ -31,13 +36,25 @@ globalThis.WaffleCableRoute = (() => {
       if (other >= 0) { const p = Math.sqrt(other), m = Math.atan2(k * (-ca - cb), d + k * (sa + sb)) - Math.atan2(-2 * k, p); take([k, 0, -k], tidy(k * (m - a)), p, tidy(k * (m - b))); }
       if (Math.abs(three) <= 1) { const p = mod(TAU - Math.acos(three)), t = mod(k * (a - Math.atan2(k * (ca - cb), d - k * (sa - sb))) + p / 2); take([-k, k, -k], t, p, mod(k * (a - b) - t + p)); }
     }
-    return {length: best.length * r, parts: best.turns.map((k, i) => [k, best.by[i] * r]).filter(([, l]) => l > 1e-7)};
+    return out;
+  }
+  // The shortest of them: {length, parts: [[turn, length]]}
+  function dubins(x, y, h, r) {
+    const best = words(x, y, h, r).reduce((a, b) => b.length < a.length - 1e-12 ? b : a);
+    return {length: best.length * r, parts: best.turns.map((k, i) => [k, best.by[i] * r]).filter(([, l]) => l > 1e-4)};
   }
   // A stretch without a fold from p along t to q along t2, both square to w. In its plane x is t, and y is n, the way off the front.
   function stretch(p, t, w, q, t2, r) {
     const n = cross(t, w), v = sub(q, p);
     return {...dubins(dot(v, t), dot(v, n), Math.atan2(dot(t2, n), dot(t2, t)), r), p, t, w, n, r};
   }
+  // Between two places in the plane, each [x, y, direction]: the least length, and the straight pieces of the paths, [{x, y, g: direction, l: length}]
+  const seen = ([x, y, h], [u, v, k]) => { const c = Math.cos(h), s = Math.sin(h); return [c * (u - x) + s * (v - y), c * (v - y) - s * (u - x), k - h]; };
+  const far = (A, B, r) => { let least = Infinity; for (const w of words(...seen(A, B), r)) if (w.length < least) least = w.length; return least * r; };
+  const straights = (A, B, r) => words(...seen(A, B), r).filter(w => !w.turns[1]).map(({turns: [turn], by: [t, l]}) => {
+    const [x, y, h] = A, g = h + turn * t;
+    return {x: x + turn * r * (Math.sin(g) - Math.sin(h)), y: y - turn * r * (Math.cos(g) - Math.cos(h)), g, l: l * r};
+  });
   const straight = (p, t, w, length, r) => ({length, parts: length > 1e-7 ? [[0, length]] : [], p, t, w, n: cross(t, w), r});
   // The ends of the pieces of a stretch: [{p, t}]
   function trace({p, t, n, parts, r}) {
@@ -52,44 +69,72 @@ globalThis.WaffleCableRoute = (() => {
   }
 
   // ------------------------------------------------------------------ the way
-  function route(from, to, stock, [m = 0, n = 0] = []) {
-    const ahead = (end, by) => ({...end, p: plus(end.p, times(by, end.t))}), a = ahead(from, m), b = ahead(to, -n), found = shortest(a, b, stock), r = stock.radius;
-    return found && {folds: found.folds, runs: [...(m ? [straight(from.p, a.t, a.w, m, r)] : []), ...found.runs, ...(n ? [straight(b.p, b.t, b.w, n, r)] : [])], length: found.length + m + n, creases: found.folds.reduce((c, f) => c + (f.step ? 2 : 1), 0)};
+  function lies(a, b, {width}) {
+    const same = dot(a.w, b.w), give = Math.min(GIVE, EDGE / (width / 2)) + EPS;
+    return Math.abs(same) <= give ? 0 : Math.hypot(...cross(a.w, b.w)) <= give ? Math.sign(same) : null;
   }
-  function shortest(a, b, {width, thickness, radius: r}) {
-    const v = sub(b.p, a.p), same = dot(a.w, b.w), side = dot(v, a.w), free = Math.hypot(...v), found = [], keep = (folds, runs) => found.push({folds, runs, length: sum(runs) + folds.reduce((n, f) => n + f.length, 0)});
+  const route = (...ends) => routes(...ends)[0] ?? null;
+  function routes(from, end, stock, [m = 0, n = 0] = []) {
+    const lie = lies(from, end, stock);
+    if (lie === null) return [];
+    // The end as it would lie without the few degrees that the cable gives.
+    const w = lie ? times(lie, from.w) : unit(sub(end.w, times(dot(end.w, from.w), from.w))), to = {...end, w, t: unit(sub(end.t, times(dot(end.t, w), w)))};
+    const ahead = (end, by) => ({...end, p: plus(end.p, times(by, end.t))}), a = ahead(from, m), b = ahead(to, -n), r = stock.radius;
+    return found(a, b, lie, stock).map(found => ({folds: found.folds, runs: [...(m ? [straight(from.p, a.t, a.w, m, r)] : []), ...found.runs, ...(n ? [straight(b.p, b.t, b.w, n, r)] : [])], length: found.length + m + n, creases: found.folds.reduce((c, f) => c + (f.step ? 2 : 1), 0)}));
+  }
+  function found(a, b, lie, {width, thickness, radius: r}) {
+    const v = sub(b.p, a.p), side = dot(v, a.w), free = Math.hypot(...v), list = [], keep = (folds, runs) => list.push({folds, runs, length: sum(runs) + folds.reduce((n, f) => n + f.length, 0)});
     // A cable gives a little to the side without a fold.
-    if (same > 1 - EPS && Math.abs(side) <= Math.max(.5, free / 20)) keep([], [stretch(a.p, a.t, a.w, sub(b.p, times(side, a.w)), b.t, r)]);
-    if (Math.abs(same) < EPS && Math.abs(dot(b.t, b.w)) < EPS) oneFold(a, b, v, width, thickness, r, keep);
-    if (Math.abs(same) > 1 - EPS && Math.abs(side) >= (same > 0 ? .5 : width)) twoFolds(a, b, v, side, Math.sign(same), width, thickness, r, keep);
+    if (lie > 0 && Math.abs(side) <= Math.max(.5, free / 20)) keep([], [stretch(a.p, a.t, a.w, sub(b.p, times(side, a.w)), b.t, r)]);
+    if (!lie) oneFold(a, b, v, width, thickness, r, keep);
+    if (lie && Math.abs(side) >= (lie > 0 ? .5 : width)) twoFolds(a, b, v, side, lie, width, thickness, r, keep);
     // A fold is work: it must save two widths.
     const cost = x => x.length + x.folds.length * 2 * width;
-    return found.reduce((m, x) => !m || cost(x) < cost(m) ? x : m, null);
+    return list.sort((x, y) => cost(x) - cost(y));
   }
-  // One fold: the cable goes on along its old width, and its new width lies along its old way.
-  function oneFold(a, b, v, width, thickness, r, keep) {
-    const h = width / 2, z = cross(a.w, b.w), base = plus(a.p, times(dot(v, b.w), b.w)), low = Math.min(0, dot(v, z)) - 8 * r, high = Math.max(0, dot(v, z)) + 8 * r;
-    for (const k of [1, -1]) for (const over of [1, -1]) {
-      const t1 = times(k, b.w), t2 = times(k, a.w), n1 = cross(t1, a.w);
-      let best = null;
-      for (let i = 0; i <= 80; i++) {
-        const c = plus(base, times(low + (high - low) * i / 80, z)), runs = [stretch(a.p, a.t, a.w, sub(c, times(h, t1)), t1, r), stretch(plus(c, times(h, t2), times(over * thickness, n1)), t2, b.w, b.p, b.t, r)], length = sum(runs);
-        if (!best || length < best.length) best = {c, runs, length};
+  // The places of the least f that are found, the best first, from many starts: a way changes by a jump where a turn becomes a full one. Each start goes
+  // on in steps that halve, the best of them to the end.
+  function least(f, starts, steps) {
+    const down = (list, from, to) => list.map(m => {
+      for (let by = from; by > to; ) {
+        const l = m.l;
+        steps.forEach((s, i) => { for (const d of [s * by, -s * by]) { const q = m.q.map((v, k) => k === i ? v + d : v), l = f(q); if (l < m.l - 1e-6) { m = {q, l}; break; } } });
+        if (m.l === l) by /= 2;
       }
-      keep([{c: best.c, t1, t2, n1, over, length: width}], best.runs);
+      return m;
+    }).sort((a, b) => a.l - b.l);
+    const apart = list => list.sort((a, b) => a.l - b.l).filter((m, i) => !list.slice(0, i).some(o => m.q.every((v, k) => Math.abs(v - o.q[k]) < steps[k] / 8))), all = starts.map(q => ({q, l: f(q)}));
+    const near = apart(down(apart([...all]).slice(0, MANY), 1, 1 / 8)).slice(0, FEW);
+    return [...down(near, 1 / 8, 1 / 512), ...apart(all).slice(0, 4 * FEW)].map(m => m.q);
+  }
+  // One fold: the cable goes on along its old width, and its new width lies along its old way. Its place is on one line.
+  function oneFold(a, b, v, width, thickness, r, keep) {
+    const h = width / 2, z = cross(a.w, b.w), base = plus(a.p, times(dot(v, b.w), b.w)), e = dot(v, z), low = Math.min(0, e) - 8 * r, high = Math.max(0, e) + 8 * r;
+    // Where one turn from the end leads straight on to the fold.
+    const once = (end, x) => { const n = r * dot(cross(end.t, end.w), z); return [n, -n].flatMap(c => [x + c + r, x + c - r]); };
+    for (const k of [1, -1]) for (const over of [1, -1]) {
+      const t1 = times(k, b.w), t2 = times(k, a.w), n1 = cross(t1, a.w), at = ([x]) => plus(base, times(x, z));
+      const runs = c => [stretch(a.p, a.t, a.w, sub(c, times(h, t1)), t1, r), stretch(plus(c, times(h, t2), times(over * thickness, n1)), t2, b.w, b.p, b.t, r)];
+      const starts = [...Array.from({length: 41}, (_, i) => low + (high - low) * i / 40), ...once(a, 0), ...once(b, e - over * thickness * dot(n1, z))];
+      for (const c of least(q => sum(runs(at(q))), starts.map(x => [x]), [r / 2]).map(at)) keep([{c, t1, t2, n1, over, length: width}], runs(c));
     }
   }
-  // Two folds: to the side along the width, then on the same way round (on 1) or back (on -1). The place of the first fold is
-  // one of three, and its direction one of five.
+  // Two folds: to the side along the width, then on the same way round (on 1) or back (on -1). The first one may be anywhere in the
+  // plane square to the width, in any direction. It is best where the way between the ends is straight anyhow. To turn back, both ends
+  // go to one place in one direction.
   function twoFolds(a, b, v, side, on, width, thickness, r, keep) {
-    const h = width / 2, k = Math.sign(side), t2 = times(k, a.w), flat = sub(v, times(side, a.w)), across = cross(a.t, a.w), ways = [a.t, times(on, b.t), across, times(-1, across), ...(Math.hypot(...flat) > EPS ? [unit(flat)] : [])];
-    const spots = [plus(a.p, times(.5, flat)), plus(a.p, times(h + .01, a.t)), sub(plus(a.p, flat), times(h + .01, b.t))];
-    for (const t1 of ways) for (const c of spots) {
-      const n1 = cross(t1, a.w), c2 = plus(c, times(side, a.w)), first = stretch(a.p, a.t, a.w, sub(c, times(h, t1)), t1, r), t3 = times(on, t1);
-      // A step to the side of any size: three layers between two parallel creases.
-      if (on > 0) keep([{c, t1, w: a.w, n1, side: k, step: Math.abs(side), length: width + Math.abs(side)}], [first, stretch(plus(c2, times(h, t1), times(2 * thickness, n1)), t1, b.w, b.p, b.t, r)]);
+    const h = width / 2, k = Math.sign(side), t2 = times(k, a.w), across = cross(a.t, a.w), [x, y] = [a.t, across].map(e => dot(v, e)), end = Math.atan2(dot(b.t, across), dot(b.t, a.t)), A = [0, 0, 0], B = [x, y, end], back = on < 0 ? PI : 0, C = [x, y, end + back];
+    const on_ = ({x, y, g}, by) => [g, x + by * Math.cos(g), y + by * Math.sin(g)], ahead = Array.from({length: 12}, (_, i) => i * PI / 6);
+    const starts = [on_({x: 0, y: 0, g: 0}, h), on_({x, y, g: end + back}, -on * h), ...ahead.flatMap(g => [[g, x / 2, y / 2], on_({x: 0, y: 0, g}, h), ...[0, 1, 2, 3].flatMap(i => [0, 1, 2, 3].map(j => [g, Math.min(0, x) - 2 * r + (Math.abs(x) + 4 * r) * i / 3, Math.min(0, y) - 2 * r + (Math.abs(y) + 4 * r) * j / 3]))]),
+      ...on > 0 ? straights(A, B, r).flatMap(s => [on_(s, h), on_(s, s.l / 2), on_(s, s.l - h)]) : [...straights(A, C, r), ...straights(C, A, r)].map(s => on_(s, s.l + h))];
+    // The first fold is on the way from x - h cos g, in the direction g. A step to the side of any size has three layers between two parallel creases.
+    const length = ([g, x, y]) => { const c = Math.cos(g), s = Math.sin(g), up = on > 0 ? 2 * thickness : 0; return far(A, [x - h * c, y - h * s, g], r) + far([x + on * h * c - up * s, y + on * h * s + up * c, g + back], B, r); };
+    const at = ([g, x, y]) => { const t1 = plus(times(Math.cos(g), a.t), times(Math.sin(g), across)), c = plus(a.p, times(x, a.t), times(y, across)); return {t1, n1: cross(t1, a.w), c, c2: plus(c, times(side, a.w)), t3: times(on, t1)}; };
+    for (const {t1, n1, c, c2, t3} of least(length, starts, [.4, r, r]).map(at)) {
+      const first = stretch(a.p, a.t, a.w, sub(c, times(h, t1)), t1, r), last = stretch(plus(c2, times(h, t3), times(on > 0 ? 2 * thickness : 0, n1)), t3, b.w, b.p, b.t, r);
+      if (on > 0) keep([{c, t1, w: a.w, n1, side: k, step: Math.abs(side), length: width + Math.abs(side)}], [first, last]);
       else keep([{c, t1, t2, n1, over: 1, length: width}, {c: plus(c2, times(thickness, n1)), t1: t2, t2: t3, n1: times(-1, n1), over: 1, length: width}],
-        [first, straight(plus(c, times(h, t2), times(thickness, n1)), t2, times(k, t1), Math.abs(side) - width, r), stretch(plus(c2, times(h, t3)), t3, b.w, b.p, b.t, r)]);
+        [first, straight(plus(c, times(h, t2), times(thickness, n1)), t2, times(k, t1), Math.abs(side) - width, r), last]);
     }
   }
 
@@ -134,7 +179,8 @@ globalThis.WaffleCableRoute = (() => {
   // A flat polygon, counter-clockwise, as a loop of lines.
   function ring(pts) {
     const area = pts.reduce((n, a, i) => { const b = pts[(i + 1) % pts.length]; return n + a[0] * b[1] - a[1] * b[0]; }, 0), list = area > 0 ? pts : [...pts].reverse();
-    return list.map((a, i) => ({a, b: list[(i + 1) % list.length]}));
+    // Two corners at one place are one: an edge without a length makes a faulty solid.
+    return list.filter((a, i) => Math.hypot(...sub([...a, 0], [...list.at(i - 1), 0])) > EPS).map((a, i, own) => ({a, b: own[(i + 1) % own.length]}));
   }
   // A stretch is its outline pulled out over the width, with the marked conductor as a body of its own. A fold is its layers.
   function solids({runs, folds}, {width, thickness, mark = 0}) {
@@ -158,6 +204,6 @@ globalThis.WaffleCableRoute = (() => {
     }
     return out;
   }
-  return Object.freeze({route, shaped, solids, trace});
+  return Object.freeze({lies, route, routes, shaped, solids, trace});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCableRoute;

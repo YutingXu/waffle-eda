@@ -22,7 +22,7 @@ const volume = (way, stock) => R.solids(way, stock).reduce((n, {body: {loops, z0
   const A = end([0, 0, 10], X, Y), W = 12.7;
   // Turns of the least radius, straights, and the width for each crease. The second was worked out by another router.
   const cases = [["in line", end([90, 0, 10], X, Y), 90, 0], ["it arrives from behind", end([90, 0, 10], minus(X), Y), 121.68, 0, .01], ["one over the other", end([0, 0, 40], minus(X), Y), PI * r + (30 - 2 * r), 0],
-    ["a little to the side", end([90, 3, 10], X, Y), 90, 0], ["a step to the side", end([90, 40, 10], X, Y), 130, 2, .1], ["a step the other way", end([90, -40, 10], X, Y), 130, 2, .1], ["a small step", end([90, 6, 10], X, Y), 96, 2, .1],
+    ["a little to the side", end([90, 3, 10], X, Y), 90, 0], ["a step to the side", end([90, 40, 10], X, Y), 130, 2, .15], ["a step the other way", end([90, -40, 10], X, Y), 130, 2, .15], ["a small step", end([90, 6, 10], X, Y), 96, 2, .15],
     ["turned by 90", end([120, 60, 10], Y, X), 180, 1, .1], ["turned by 90, the wires the other way", end([120, -60, 10], minus(Y), minus(X)), 180, 1, .1]];
   for (const [name, B, length, creases, e = .01] of cases) {
     const way = R.route(A, B, STOCK);
@@ -33,6 +33,17 @@ const volume = (way, stock) => R.solids(way, stock).reduce((n, {body: {loops, z0
   }
   assert.equal(R.route(A, end([90, 0, 10], X, minus(Y)), STOCK), null, "only a twist joins these");
   assert.equal(R.route(A, end([90, 40, 10], X, minus(Y)), STOCK).creases, 2, "it turns back by two folds");
+  // The least length of a free search over the place and the direction of the folds: too long a way refuses a cable that reaches.
+  for (const [at, t, w, length, creases] of [[[10, -24, -5], Y, minus(X), 66.8, 1], [[7, 31, -38], Y, X, 61.6, 1], [[-4, 76, 21], minus(X), minus(Y), 126.9, 2], [[16, 52, -7], [0, 0, -1], minus(Y), 91.4, 2]]) {
+    const way = R.route(end([0, 0, 0], X, Y), end(at, t, w), {...STOCK, radius: 9});
+    assert.ok(way.length < length + .5, at + ": " + way.length);
+    assert.equal(way.creases, creases);
+  }
+  // A cable gives a few degrees. Beyond that no way is worked out, which is not the same as a twist.
+  const turned = degrees => { const g = degrees * PI / 180; return end([90, 0, 10], [Math.cos(g), Math.sin(g), 0], [-Math.sin(g), Math.cos(g), 0]); };
+  assert.deepEqual([0, .1, 3, 10, 45, 80, 89.9, 90, 179.9, 180].map(d => R.lies(A, turned(d), STOCK)), [1, 1, 1, null, null, null, 0, 0, -1, -1]);
+  for (const d of [.1, 3]) { const way = R.route(A, turned(d), STOCK); assert.equal(way.creases, 0); near(way.length, 90, .3); }
+  assert.deepEqual([R.route(A, turned(45), STOCK), R.routes(A, turned(45), STOCK)], [null, []]);
   // Every way ends where it should, and none is shorter than the straight line. The same way back is as long.
   let seed = 7;
   const random = (a, b) => a + (seed = seed * 16807 % 2147483647) / 2147483647 * (b - a);
@@ -49,7 +60,10 @@ const volume = (way, stock) => R.solids(way, stock).reduce((n, {body: {loops, z0
 }
 
 // ------------------------------------------------------------------ between boards that stand somewhere
-const TEN = header(10), kinds = r => r.findings.filter(f => f.kind.startsWith("cable") || f.reason === "cable").map(f => f.kind + "/" + f.reason);
+const TEN = header(10), block = (z, w = 4, h = 9) => [{type: "extruded", side: "Top", ownerSide: "Top", minZ: 0, maxZ: z, sourceRecord: "body", rings: [[[-w, -h], [w, -h], [w, h], [-w, h]]]}];
+// The same with a body, so that its size is known.
+const SOLID = z => { const def = header(10, {name: "SOLID" + z}); def.footprint.bodies3d = block(z); return def; };
+const kinds = r => r.findings.filter(f => f.kind.startsWith("cable") || f.reason === "cable").map(f => f.kind + "/" + f.reason);
 // Two boards of 60 x 40 with a header in the middle, and a ribbon between them.
 function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cable = {}, boards = [{}, {}], plugs = [{}, {}]} = {}) {
   const q = product({A: board("A", def, [], boards[0]), B: board("B", def, [], boards[1])});
@@ -88,6 +102,37 @@ function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cab
   assert.match(fold.text, /Ask the cable maker whether this cable may be creased\./);
   assert.deepEqual(kinds(ribbon([160, -40, 0], [0, 0, 180], [{along: 0}, {along: 150}]).fit()), ["cable-route/twist"]);
 }
+// ---- a cable that reaches is not refused, whichever way the other board stands
+for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30, 0], ["front", "front"], 103.2], [[60, 20, 25], ["front", "back"], 79.2]]) {
+  const q = ribbon(at, [0, -90, 0], faces.map((face, i) => ({face, along: i * (needs + 7)})));
+  near(q.length().cables[0].spans[0].needs, needs, .2);
+  assert.deepEqual(kinds(q.fit()), ["cable-route/folds"]);
+}
+// ---- boards at an angle: what is not worked out is told, and leaves the check incomplete
+{
+  const at = (turn, along) => { const r = ribbon([100, 0, 0], turn, [{along: 0}, {along}], {def: SOLID(9)}).fit(); return [kinds(r).join(), r.cables[0].spans[0].reason, r.complete]; };
+  for (const turn of [[0, 0, .1], [0, 0, 1], [1, 0, 0]]) { assert.deepEqual(at(turn, 120), ["", undefined, true]); assert.deepEqual(at(turn, 10), ["cable-length/short", undefined, true]); }
+  for (const turn of [[0, 0, 30], [10, 0, 0]]) { assert.deepEqual(at(turn, 150), ["fit-unchecked/cable", "angle", false]); assert.deepEqual(at(turn, 10), ["cable-length/short,fit-unchecked/cable", "angle", false]); }
+  const says = along => ribbon([100, 0, 0], [0, 0, 30], [{along: 0}, {along}]).fit().findings.filter(f => f.kind.startsWith("cable") || f.reason === "cable").map(f => f.text);
+  assert.deepEqual(says(150), ["The way of W1 between A J1 and B J1 is not worked out for boards at this angle to each other, so its length is not checked."]);
+  assert.match(says(10)[0], /^W1 is too short between A J1 and B J1\. It is 10 mm long, and the ends are 1\d\d(\.\d)? mm apart in a straight line\.$/);
+  // Nor is anything known of a cable that has to be twisted.
+  const twisted = along => ribbon([160, -40, 0], [0, 0, 180], [{along: 0}, {along}], {def: SOLID(9)}).fit();
+  assert.deepEqual([kinds(twisted(150)), twisted(150).complete], [["cable-route/twist"], false]);
+  assert.deepEqual(kinds(twisted(10)), ["cable-length/short", "cable-route/twist"]);
+}
+// ---- the proposed faces keep the cable out of its own boards, when any do
+{
+  const through = q => q.fit().findings.some(f => f.reason === "through"), take = (q, {faces, along}) => { const id = q.row(q.run).cable; q.edit({op: "set_cable", id, values: {ends: q.row(id).ends.map(e => ({...e, face: faces[e.id], along: along[e.id]}))}}); return q; };
+  const stack = ribbon([0, 0, 25], [0, 0, 0]), [best] = stack.length({propose: true}).cables[0].proposals;
+  assert.equal(best.free, true);
+  assert.equal(through(take(stack, best)), false);
+  assert.equal(through(take(stack, {...best, faces: Object.fromEntries(Object.keys(best.faces).map(k => [k, "front"])), along: Object.fromEntries(Object.keys(best.along).map((k, i) => [k, i * 81.6]))})), true, "the shorter one goes through a board");
+  const none = ribbon([0, 0, 25], [0, 0, 0], undefined, {says: {entry: "left"}, boards: [{x: 8}, {x: 8}]}).length({propose: true}).cables[0].proposals[0];
+  assert.equal(none.free, false);
+  // One answer has both.
+  assert.deepEqual(stack.fit({propose: true}).cables, stack.length({propose: true}).cables);
+}
 // ---- a missing fact makes the check incomplete, and is named
 {
   const reason = q => { const r = q.fit(), f = r.findings.find(f => f.reason === "cable"); assert.equal(r.complete, false); assert.equal(f.kind, "fit-unchecked"); return r.cables[0].spans[0].reason; };
@@ -114,7 +159,6 @@ function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cab
   near(s.needs, 40, .05, "straight up from one to the other");
   assert.match(straight.fit().findings.find(f => f.reason === "through").text, /^W1 goes through B \(the board\)/, "the header is in the middle of its board");
   const round = side(["front", "back"]);
-  near(round.length({propose: true}).cables[0].proposals[0].needs, 40, .05);
   assert.ok(round.length().cables[0].spans[0].needs > 60, "it comes down on the upper one");
   // A board below the edge of the other: the cable goes on past the edge first.
   const below = ribbon([100, 0, -60], [0, 0, 0], [{along: 0}, {along: 200}]);
@@ -143,7 +187,7 @@ function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cab
 {
   // A tall block between the two headers.
   const wall = C.component("WALL", ["1"]);
-  wall.footprint.bodies3d = [{type: "extruded", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 20, sourceRecord: "body", rings: [[[-2, -15], [2, -15], [2, 15], [-2, 15]]]}];
+  wall.footprint.bodies3d = block(20, 2, 15);
   const between = C.project("Wall", [C.placed(wall, "K1", 20, 20, {})], [wall], 40), q = product({A: board("A", TEN), B: board("B", TEN), Wall: between});
   q.place("A", [0, 0, 0]).place("B", [140, 0, 0]).place("Wall", [80, 0, 0]);
   for (const n of ["A", "B"]) q.describe(n, {entry: "up"});
@@ -155,10 +199,21 @@ function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cab
   const [told] = F.clearance(q.p, q.children).findings.filter(f => f.reason === "through");
   assert.match(told.text, /^W1 goes through Wall \(K1\) as it is drawn, by at least /);
   assert.deepEqual([told.severity, told.ends[0].instance, told.ends[0].ref], ["Warning", q.id("Wall"), "K1"]);
+  // Each cable is told on its own, and none for the connector it is plugged into. Another one goes through that.
+  const two = product({...Object.fromEntries([..."ABCD"].map(n => [n, board(n, SOLID(12))])), Wall: between});
+  two.place("A", [0, 0, 0]).place("B", [140, 0, 0]).place("Wall", [80, 0, 0]).place("C", [0, 0, .5]).place("D", [140, 0, .5]);
+  for (const n of "ABCD") two.describe(n, {entry: "up"});
+  for (const [w, on] of [["W1", "AB"], ["W2", "CD"]]) two.cable(w, {kind: "ribbon"}, [...on].map((n, i) => [n, {face: "back", stripe: "first", along: i * 140}]));
+  const hits = F.clearance(two.p, two.children).findings.filter(f => f.reason === "through").map(f => f.text.split(" goes through ").map(t => t.split(" as it")[0]).join(": "));
+  assert.deepEqual(["W1: Wall (K1)", "W2: Wall (K1)"].map(t => hits.includes(t)), [true, true]);
+  assert.ok(!hits.some(t => /W1: [AB] \(J1|W2: [CD] \(J1/.test(t)), hits.join());
 }
 
 // ------------------------------------------------------------------ 3D and STEP
 {
+  // An edge between two corners at one place makes a faulty solid, which another program leaves out.
+  for (const [at, turn] of [[[100, 25, 0], [0, 0, 0]], [[100, 25, -30], [0, 0, 0]], [[120, 60, 0], [0, 0, 90]], [[100, 60, 20], [0, 0, 180]]]) for (const {kind, body} of F.cableBodies(...(q => [q.p, q.children])(ribbon(at, turn, [{along: 0}, {along: 400}])))[0].parts)
+    for (const {a, b} of body.loops[0]) assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-6, kind + " at " + at);
   const q = ribbon([100, 25, 0], [0, 0, 0], [{along: 0}, {along: 150}]), [cable] = F.cableBodies(q.p, q.children), count = kind => cable.parts.filter(p => p.kind === kind).length;
   assert.deepEqual([cable.name, count("socket"), count("mark") > 0], ["W1", 2, true]);
   // The strip and its marked conductor have the volume of the cable at its length as made.

@@ -4,7 +4,7 @@
 //
 //   poses(product, children)                          -> {matrices: Map(instance -> 16 numbers, column-major), findings}
 //   seat(product, children, mate, {instance, height}) -> the pose that puts one board of a direct connection on the other
-//   clearance(product, children, {gap, modelMesh})    -> {complete, gap, findings, mates, simplified, cables}
+//   clearance(product, children, {gap, modelMesh, propose}) -> {complete, gap, findings, mates, simplified, cables}
 //   cables(product, children, {propose, modelMesh})   -> {cables, findings}, the way and the length of the flat cables alone
 //   cableBodies(product, children, {modelMesh})       -> [{run, cable, name, parts}], the cables as they stand in the product
 //
@@ -204,11 +204,11 @@ globalThis.WaffleAssemblyFit = (() => {
   // ------------------------------------------------------------------ flat cables
   // Assumed, because nothing in a project tells it. A ribbon lies 10 mm over the board in the socket of an upright header, and 15 mm
   // in front of a right-angle one, 4.5 mm high. An FFC reaches 4 mm into its connector, 1 mm high. So a length is good to about 3 mm.
-  const AT = {up: 10, front: 15, high: 4.5, ffc: 1, inserted: 4}, NEAR = 3, SOCKET = {deep: 6.1, below: 7.5, above: 3.5, wider: 7.6};
+  const AT = {up: 10, front: 15, high: 4.5, ffc: 1, inserted: 4}, NEAR = 3, SOCKET = {below: 7.5, above: 3.5, wider: 7.6};
   const COLOR = {strip: [.64, .65, .68], mark: [.74, .15, .13], socket: [.13, .13, .14]};
   // The cable as its way takes it. A maker that gives no least radius gets ten times the thickness.
   function stockOf({kind, ways, pitch, ribbon}) {
-    const thickness = ribbon?.thickness ?? (kind === "ffc" ? .3 : .9);
+    const thickness = G.WaffleAssemblyCable.thickOf({kind, ribbon});
     return {width: (kind === "ffc" ? ways + 1 : ways) * pitch, thickness, radius: ribbon?.radius ?? 10 * thickness, assumed: ribbon?.radius === undefined, mark: (kind === "ffc" ? 1.5 : 1) * pitch};
   }
   // The end of a cable in the product: {p, t, w, n, out, up, lead: how far it goes straight on}, or null when its board or it has no place.
@@ -237,12 +237,17 @@ globalThis.WaffleAssemblyFit = (() => {
     const {matrices, list} = stage, slabs = list.filter(v => v.id === "board" && (v.instance === a.instance || v.instance === b.instance));
     const free = way => { let hit = false; if (slabs.length) C.pairs([...piecesOf(way, {...stock, mark: 0}), ...slabs], EPS, true, (p, q) => { hit ||= (p.instance === null) !== (q.instance === null) && meet(p, q, 0)?.depth !== undefined; }); return !hit; };
     const leads = [[a, 1], [b, -1]].map(([end, k]) => { const board = slabs.find(v => v.instance === end.instance), past = board ? pastEdge(matrices.get(end.instance), board.own, end.p, end.t.map(v => k * v)) : 0; return past > 0 ? [end.lead, Math.max(end.lead, past + stock.thickness + .5)] : [end.lead]; });
-    const first = Way.route(a, b, stock, [a.lead, b.lead]);
-    if (!first || free(first)) return first;
-    const others = leads[0].flatMap(m => leads[1].map(n => [m, n])).slice(1).map(lead => Way.route(a, b, stock, lead)).filter(Boolean).sort((x, y) => x.length - y.length);
-    return others.find(free) ?? first;
+    const ways = Way.routes(a, b, stock, [a.lead, b.lead]), [first] = ways, told = (way, free) => ({...way, free});
+    if (!first || free(first)) return first ? told(first, true) : null;
+    const others = leads[0].flatMap(m => leads[1].map(n => [m, n])).slice(1).flatMap(lead => Way.routes(a, b, stock, lead)), clear = [...ways.slice(1), ...others].sort((x, y) => costOf(x, stock) - costOf(y, stock)).find(free);
+    return clear ? told(clear, true) : told(first, false);
   }
+  // More than any cable is long: a way through a board loses to every other.
+  const THROUGH = 1e6;
+  // A fold is work: it must save two widths.
+  const costOf = (way, stock) => way.length + way.creases * 2 * stock.width;
   const lengthFor = needs => Math.ceil(needs * 1.1 / 5 - EPS) * 5, UNKNOWN = {wires: "how it is plugged is not known", face: "the face of the cable at a socket is not told", entry: "the side a plug comes from is not told", clamp: "a strain relief on a middle socket is not worked out", position: "a board has no position"};
+  const straightOf = (a, b) => Math.hypot(...sub(b.p, a.p));
   // Every flat cable: [{run, cable, stock, plugs, spans, proposals?}], and findings. A span is the cable from one plug to the next:
   // {from, to, needs, has: its length as made | null, spare, creases, way, drawn} or {from, to, reason: why its way is not known}.
   function cablesOf(stage, product, children, propose) {
@@ -255,7 +260,14 @@ globalThis.WaffleAssemblyFit = (() => {
         const p = on[i], out = {from: p.id, to: q.id}, ends = " between " + nameOf(p) + " and " + nameOf(q), has = p.end.along === undefined || q.end.along === undefined ? null : q.end.along - p.end.along, why = lacks(p) ?? lacks(q);
         if (why) { say("fit-unchecked", "Hint", p, q, "cable", "The way and the length of " + run.name + ends + " are not checked, because " + UNKNOWN[why] + "."); return {...out, has, reason: why}; }
         const [a, b] = [at(p), at(q)], way = between(stage, a, b, stock);
-        if (!way) { say("cable-route", "Warning", p, q, "twist", run.name + " must be twisted" + ends + ". Turn a socket or a board, or plug it the other way round."); return {...out, has, reason: "twist"}; }
+        if (!way) {
+          // No way is worked out, but no cable is shorter than the straight line.
+          const least = round(straightOf(a, b), 1), angle = Way.lies(a, b, stock) === null, short = has !== null && has < least - EPS;
+          if (short) say("cable-length", "Error", p, q, "short", run.name + " is too short" + ends + ". It is " + mm(has) + " long, and the ends are " + least + " mm apart in a straight line.", [has, least]);
+          if (angle) say("fit-unchecked", "Hint", p, q, "cable", "The way of " + run.name + ends + " is not worked out for boards at this angle to each other" + (short ? "." : ", so its length is not checked."));
+          else say("cable-route", "Warning", p, q, "twist", run.name + " must be twisted" + ends + ". Turn a socket or a board, or plug it the other way round.");
+          return {...out, has, reason: angle ? "angle" : "twist"};
+        }
         const needs = round(way.length, 1), told = needs + " mm", less = cable.tolerance?.[0] ?? 0;
         if (has === null) say("cable-length", "Hint", p, q, "missing", "The length of " + run.name + ends + " is not told. It needs " + told + ". " + lengthFor(needs) + " mm would leave some to spare.", [needs, lengthFor(needs)]);
         else if (has < needs - EPS) say("cable-length", "Error", p, q, "short", run.name + " is too short" + ends + ". It is " + mm(has) + " long and needs " + told + ".", [has, needs]);
@@ -268,19 +280,20 @@ globalThis.WaffleAssemblyFit = (() => {
     });
     return {rows, findings};
   }
-  // The faces that give the shortest cable: [{faces: {<end>: face}, needs: [of each span], creases, along: {<end>: proposed}}]. For an FFC
+  // The faces that give the shortest cable of those that keep out of the boards they are plugged into: [{faces: {<end>: face}, needs: [of each span], creases,
+  // along: {<end>: proposed}, free: false when all of them go through one}]. For an FFC
   // both types, the shorter first, since its wiring decides. null: a fact is missing without which no way is known.
   function proposalsOf(stage, cable, on, at, stock) {
     const FRONT = ["front", "back"], ends = on.map(p => FRONT.map(face => { const met = p.as?.(face); return met?.frame ? at(p, met.frame) : null; }));
     if (on.length < 2 || ends.some(e => e.includes(null)) || on.slice(1, -1).some(p => p.end.clamp)) return null;
-    const ways = ends.slice(1).map((e, i) => ends[i].map(a => e.map(b => between(stage, a, b, stock)))), cost = way => way ? way.length + way.creases * 2 * stock.width : Infinity;
+    const ways = ends.slice(1).map((e, i) => ends[i].map(a => e.map(b => between(stage, a, b, stock)))), cost = way => way ? costOf(way, stock) + (way.free ? 0 : THROUGH) : Infinity;
     // The best list of faces that ends in each face, one plug after the other.
     const best = first => ways.reduce((lists, way) => FRONT.map((_, b) => lists.map((l, a) => ({faces: [...l.faces, b], way: [...l.way, way[a][b]], cost: l.cost + cost(way[a][b])})).reduce((m, l) => l.cost < m.cost ? l : m)), first);
     const none = {faces: [], way: [], cost: Infinity}, start = [0, 1].map(k => ({faces: [k], way: [], cost: 0})), all = best(cable.kind === "ffc" ? [start[0], none] : start);
     const found = all.filter(l => l.cost < Infinity).sort((a, b) => a.cost - b.cost);
     return (cable.kind === "ffc" ? found : found.slice(0, 1)).map(({faces, way}) => {
       let along = 0;
-      return {faces: Object.fromEntries(on.map((p, i) => [p.id, FRONT[faces[i]]])), needs: way.map(w => round(w.length, 1)), creases: way.reduce((n, w) => n + w.creases, 0),
+      return {faces: Object.fromEntries(on.map((p, i) => [p.id, FRONT[faces[i]]])), needs: way.map(w => round(w.length, 1)), creases: way.reduce((n, w) => n + w.creases, 0), free: way.every(w => w.free),
         along: Object.fromEntries(on.map((p, i) => [p.id, i ? along += lengthFor(way[i - 1].length) : 0]))};
     });
   }
@@ -306,7 +319,7 @@ globalThis.WaffleAssemblyFit = (() => {
         const end = p.plug && endAt(stage, cable.kind, p);
         if (!end) continue;
         // Its size is a guess from the ways and the pitch. x: along the cable, z: the way the plug comes from.
-        const {t, out} = end, y = [out[1] * t[2] - out[2] * t[1], out[2] * t[0] - out[0] * t[2], out[0] * t[1] - out[1] * t[0]], [x1, y1] = [SOCKET.deep / 2, (stock.width + SOCKET.wider) / 2], ring = [[-x1, -y1], [x1, -y1], [x1, y1], [-x1, y1]];
+        const {t, out} = end, y = [out[1] * t[2] - out[2] * t[1], out[2] * t[0] - out[0] * t[2], out[0] * t[1] - out[1] * t[0]], [x1, y1] = [G.WaffleAssemblyCable.DEPTH / 2, (stock.width + SOCKET.wider) / 2], ring = [[-x1, -y1], [x1, -y1], [x1, y1], [-x1, y1]];
         add("socket", {loops: [ring.map((a, i) => ({a, b: ring[(i + 1) % 4]}))], z0: -SOCKET.below, z1: SOCKET.above}, [...t, 0, ...y, 0, ...out, 0, ...end.p, 1]);
       }
       return {run: run.id, cable: cable.id, name: run.name, parts};
@@ -315,18 +328,20 @@ globalThis.WaffleAssemblyFit = (() => {
 
   // What a cable goes through on its way, apart from the parts it is plugged into. How near it comes to others is not told: it gives.
   function throughOf({view, list}, rows) {
-    const out = [];
+    const out = [], pieces = [], worst = new Map(), keyOf = v => JSON.stringify([v.instance, v.id]);
     for (const {run, stock, plugs, spans} of rows) {
-      const own = new Set(plugs.filter(p => p.part).map(p => JSON.stringify([p.instance, p.part]))), worst = new Map();
-      const pieces = spans.flatMap(s => s.drawn ? piecesOf(s.drawn, {...stock, mark: 0}) : []);
-      if (pieces.length) C.pairs([...pieces, ...list.filter(v => !own.has(JSON.stringify([v.instance, v.id])))], EPS, true, (p, q) => {
-        if ((p.instance === null) === (q.instance === null)) return;
-        const other = p.instance === null ? q : p, key = JSON.stringify([other.instance, other.id]), found = meet(p, q, 0);
-        if (found?.depth !== undefined && !(worst.get(key)?.depth >= found.depth)) worst.set(key, {...found, other});
-      });
-      for (const [key, {depth, at, other}] of worst) out.push(finding("cable-route", "Warning", [run.id, key], run.name + " goes through " + view.nameOf(other.instance) + " (" + other.called + ") as it is drawn" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
-        [{instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}], {reason: "through", at, values: [depth], run: run.id}));
+      const own = new Set(plugs.filter(p => p.part).map(p => JSON.stringify([p.instance, p.part])));
+      for (const s of spans) if (s.drawn) pieces.push(...piecesOf(s.drawn, {...stock, mark: 0}, {run, own}));
     }
+    if (pieces.length) C.pairs([...pieces, ...list], EPS, true, (p, q) => {
+      if ((p.instance === null) === (q.instance === null)) return;
+      const [strip, other] = p.instance === null ? [p, q] : [q, p], solid = keyOf(other);
+      if (strip.own.has(solid)) return;
+      const key = JSON.stringify([strip.run.id, solid]), found = meet(p, q, 0);
+      if (found?.depth !== undefined && !(worst.get(key)?.depth >= found.depth)) worst.set(key, {...found, other, solid, run: strip.run});
+    });
+    for (const {depth, at, other, solid, run} of worst.values()) out.push(finding("cable-route", "Warning", [run.id, solid], run.name + " goes through " + view.nameOf(other.instance) + " (" + other.called + ") as it is drawn" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
+      [{instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}], {reason: "through", at, values: [depth], run: run.id}));
     return out;
   }
   // The boards of a product where they stand: {view, matrices, findings, boards: Map(selection -> its solids), list: every solid}
@@ -346,11 +361,12 @@ globalThis.WaffleAssemblyFit = (() => {
   //   far apart their lands are, and how far a part with a contact goes into what it touches, square to the lands. A part whose
   //   height is not known tells nothing of that.
   // simplified: [{source, variant, object, ref, reason}], the parts that take part with less than their own body, or without one.
+  // cables: as cables() tells them, with proposals when propose is true.
   // modelMesh: as WaffleCollision3D.bodies takes it, for STEP models a project only refers to.
   const UNCHECKED = ["position", "contact", "cable", "model", "size", "flexible", "estimate"];
-  function clearance(product, children, {gap = GAP, modelMesh} = {}) {
+  function clearance(product, children, {gap = GAP, modelMesh, propose = false} = {}) {
     if (!Number.isFinite(gap) || gap < 0) fail("Give the clearance between boards in mm, 0 or more.");
-    const view = open(product, children), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage, product, children);
+    const view = open(product, children), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage, product, children, propose);
 
     const unchecked = (reason, ids, text, ends = []) => findings.push(finding("fit-unchecked", "Hint", [reason, ...ids], text, ends, {reason}));
     // What a contact is touched on: its part, or the board when no body stands there. Of a part with a guessed size nobody knows.
@@ -414,7 +430,7 @@ globalThis.WaffleAssemblyFit = (() => {
       if (bends) unchecked("flexible", ids, name + " is flexible. It is placed and checked flat.");
     }
     const rank = {Error: 0, Warning: 1, Hint: 2};
-    return {complete: !view.problems.length && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"), gap, mates, simplified, cables: flat.rows.map(toldOf),
+    return {complete: !view.problems.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"), gap, mates, simplified, cables: flat.rows.map(toldOf),
       findings: findings.sort((a, b) => rank[a.severity] - rank[b.severity] || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
