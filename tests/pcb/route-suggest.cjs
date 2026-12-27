@@ -4,6 +4,7 @@
 // the Tab key policy in the keymap, and the router's all-layer holes and edges.
 // The evaluation against human routing is tests/pcb/route-suggest-eval.cjs (thresholds there).
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));

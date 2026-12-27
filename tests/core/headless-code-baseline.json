@@ -524,7 +524,6 @@
   "shell/problems-diagnostics/checks.js|WaffleProblemMarks": 1,
   "shell/problems-diagnostics/checks.js|WaffleSchMarkers": 3,
   "shell/problems-diagnostics/checks.js|document": 3,
-  "shell/problems-diagnostics/checks.js|requestAnimationFrame": 2,
   "shell/problems-diagnostics/diagnostics.js|WaffleNavHost": 2,
   "shell/problems-diagnostics/diagnostics.js|localStorage": 1,
   "shell/project-io-staging/import-export.js|WaffleBrowserImportExport": 2,

@@ -3,6 +3,7 @@
 // the same problems, with the mask openings the board's output job set plots, and an edit of the board drops them.
 // Run: node tests/checks/dfm-live.cjs   (or scripts/test-jsc.sh dfm-live)
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
   "rules", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "undo-store", "project-session", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
@@ -25,7 +26,7 @@ const project = {format: "atrium", name: "P", library: [], documents: [board]};
 U.reset(); U.touch(project); U.sync(project);
 const host = {project: () => project, doc: () => board, currentId: () => board.id, docById: id => id === board.id ? board : null, defs: () => new Map(), revision: () => 0, authoredRevision: () => 0,
   on(name, fn) { if (name === "change") changed.push(fn); }, registerAction: (id, fn) => actions.set(id, fn), selectDocument() {}, info: text => told.push(text), act() {}, putMoveBack() {}};
-K.attach(host);
+WaffleFollowHost.attach(host); K.attach(host);
 const webs = () => K.violations({doc: "b", source: "dfm"}).filter(v => v.check === "layout.fab.maskWeb").map(v => v.text);
 const byTool = async () => { K.clear("b", "dfm"); await actions.get("dfm-check")(); return webs(); };
 const byDesign = async () => { K.clear("b", "dfm"); await K.checkDesign(host, {domains: ["layout"]}); return webs(); };

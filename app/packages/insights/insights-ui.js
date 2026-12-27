@@ -17,7 +17,7 @@
 //     collaborators share them.
 // Runs only after an edit, debounced and on idle, in slices of a few milliseconds, and abandons a
 // run when a newer edit arrives; nothing runs while the document is unchanged. The one check
-// scheduler (checks.js) runs it, after the layout rules of the same edit (client "insights"). In
+// service for the work after an edit (WaffleFollow) runs it, after the layout rules of the same edit (client "insights"). In
 // Efficiency mode (WafflePower) the debounce is longer and the heavy checks (pour necks, return
 // paths, crosstalk) wait until the editor has been quiet for a while. Motion follows Preferences ›
 // Appearance › Animations (CSS motion tokens; data-motion off shows the card at once).
@@ -88,7 +88,6 @@ globalThis.WaffleInsightsUI = (() => {
 
   // ---------------------------------------------------------------- running
   const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
-  const S = () => G.WaffleChecks?.scheduler;
   const workerSchematic = d => d?.kind === "schematic" && doc && G.WaffleNavHost === host;
   const workerCreepage = d => d?.kind === "pcb" && doc && G.WaffleNavHost === host && d.items.length &&
     E().enabledChecks(d.kind).some(check => check.id === "creepage");
@@ -99,7 +98,7 @@ globalThis.WaffleInsightsUI = (() => {
     return {locale, catalogue: messages && Object.fromEntries(Object.entries(messages).filter(([k]) => /^(insights|intent|creepage)\./.test(k)))};
   }
   // o.now: no debounce; o.force: a pass even without an edit; o.heavy: the heavy checks too in Efficiency mode.
-  function schedule(o = {}) { if (host && enabled) S()?.plan?.("insights", o); }
+  function schedule(o = {}) { if (host && enabled) WaffleFollow.plan("insights", o); }
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
   function stampOf(d) {
     if (workerSchematic(d)) {
@@ -135,7 +134,8 @@ globalThis.WaffleInsightsUI = (() => {
   const owes = d => !!engine?.state(d.id)?.owed?.size;
   function client(h) {
     G.WaffleChecks?.attach?.(h);
-    S()?.client?.({id: "insights", key: d => "insights:" + d.id, phase: () => "idle",
+    WaffleFollow.client({id: "insights", owner: "insights", key: d => "insights:" + d.id, moved: () => G.WaffleChecks.changed(),
+      ...G.WaffleChecks.live("insights", () => t("insights.pref.title")),
       unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       // A large board's pass waits for a pause in editing, which a refill that lands does not lengthen: each edit
       // and each refill would drop the pass and start it again.
@@ -176,7 +176,6 @@ globalThis.WaffleInsightsUI = (() => {
       U?.reconciledVersion?.() === disk;
     let background;
     if (remote) {
-      while (host.drag?.()?.before) yield S().WAIT;
       const active = E().enabledChecks(d.kind), supported = active.filter(c => c.restoreFix);
       opts.checks = active.filter(c => !c.restoreFix).map(c => c.id);
       // Blank sheets have nothing for the worker's checks to find, so a new project starts no design worker.
@@ -187,32 +186,25 @@ globalThis.WaffleInsightsUI = (() => {
           force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
         try {
           background = yield G.WaffleDesignWorker.run(host, "schematic-insights", {docId:d.id, ...workerLanguage(), options},
-            {signal:controller.signal, isCurrent});
+            {signal:controller.signal, isCurrent, inDrag:true});
         } catch (error) {
           if (error?.name !== "AbortError") throw error;
-          if (isCurrent()) queueMicrotask(() => schedule({now:true}));
-          return;
+          return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
         } finally {controller.abort();}
-        while (host.drag?.()?.before) yield S().WAIT;
         if (!isCurrent()) return;
       }
     } else if (workerCreepage(d)) {
-      while (host.drag?.()?.before) yield S().WAIT;
       const controller = new AbortController(), language = workerLanguage();
       try {
         opts.creepageEvidence = yield G.WaffleDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
-          {signal:controller.signal, isCurrent});
+          {signal:controller.signal, isCurrent, inDrag:true});
       } catch (error) {
-        if (error?.name === "AbortError") {
-          if (isCurrent()) queueMicrotask(() => schedule({now:true}));
-          return;
-        }
+        if (error?.name === "AbortError") return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
         // The local check is also the fallback when a worker cannot start.
       } finally {controller.abort();}
-      yield S().WAIT;
-      while (host.drag?.()?.before) yield S().WAIT;
+      yield WaffleFollow.WAIT;
       if (!isCurrent()) return;
-      if (language.locale !== localeOf()) { queueMicrotask(() => schedule({now:true})); return; }
+      if (language.locale !== localeOf()) return WaffleFollow.again({now:true});
     }
     let local, seq;
     if (!remote || opts.checks.length) {
@@ -226,13 +218,16 @@ globalThis.WaffleInsightsUI = (() => {
       };
       // The engine reads the journal from where its last pass ended. A sheet the worker also checks
       // leaves an edit that is not recorded yet alone.
-      local = yield* engine.update(project, d, host.defs(), U ? {store:U, settle:!remote} : null, opts);
+      const work = engine.update(project, d, host.defs(), U ? {store:U, settle:!remote} : null, opts);
+      let step = work.next();
+      try { for (; !step.done; step = work.next()) yield; } finally { work.return(); }
+      local = step.value;
       seq = local.at;
     }
     if (remote) {
       if (!isCurrent()) return;
       // An edit that a refill's record brought in has moved the stamp, and is not planned yet.
-      if (initialStamp != null && stampOf(d) !== initialStamp) { queueMicrotask(() => schedule({now:true})); return; }
+      if (initialStamp != null && stampOf(d) !== initialStamp) return WaffleFollow.again({now:true});
       const insights = background?.insights.map(({fix, ...ins}) => {
         if (fix) {
           ins.fix = E().check(ins.check)?.restoreFix(fix);
@@ -748,7 +743,7 @@ globalThis.WaffleInsightsUI = (() => {
   function setEnabled(on, o = {}) {
     enabled = !!on;
     if (!o.quiet) try { G.WafflePref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); S()?.cancel?.("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!enabled) { closeCard(); WaffleFollow.cancel("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
@@ -775,11 +770,11 @@ globalThis.WaffleInsightsUI = (() => {
     h.registerAction("insights-panel", () => showMessages());
     h.registerAction("insights-markers", () => setMarkers(!markers));
     h.addRenderer(d => render(d));
-    // The scheduler plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
+    // WaffleFollow plans the passes (change, document, panes, visibility, Efficiency mode); here only the card.
     // (In the edit's task: a card opened after the edit stays.)
     h.on("change", () => { if (!pinned) closeCard(); });
     h.on("replace", () => {
-      S()?.cancel?.("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
+      WaffleFollow.cancel("insights"); engine.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); closeCard();
     });
     h.on("folder-owner", () => {const d = h.doc(); if (workerSchematic(d) || workerCreepage(d)) schedule();});
     client(h);
@@ -799,5 +794,5 @@ globalThis.WaffleInsightsUI = (() => {
   C()?.ready?.(attach);
   G.WaffleChecks.engine({id: "insights", open: ins => openCard(ins, null, {pinned: true})});
   return Object.freeze({schedule, current: () => host ? current(host.doc()) : [], open: (ins, o) => openCard(ins, null, {pinned: true, ...o}), close: closeCard, next: () => go(1), prev: () => go(-1),
-    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!S()?.running?.("insights"), _card: () => card});
+    showMessages, setEnabled, setMarkers, enabled: () => enabled, expandOnHover, markerAt, groupAt, cardFor: () => cardFor, _render: d => render(d), _markAt: markAt, lastPass: () => lastPass, engine: () => ({...engine, state:stateFor}), _engine: () => engine, running: () => !!WaffleFollow.running("insights"), _card: () => card});
 })();

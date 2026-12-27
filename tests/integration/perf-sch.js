@@ -54,8 +54,8 @@ async function schProbe(options) {
   const rafTime = {ms: 0, max: 0};
   const flushRAF = () => {for (let k = 0; k < 5 && RQ.length; k++) for (const {cb, s} of RQ.splice(0)) {count("raf", s); const t = performance.now(); cb(t); const d = performance.now() - t; rafTime.ms += d; rafTime.max = Math.max(rafTime.max, d);}};
   const H = () => WaffleNavHost, cv = () => H().canvas(), g2 = () => cv().getContext("2d");
-  // Which edit-pipeline jobs are staged while counting (an idle window should stage none).
-  {const st = H().stageEdit; if (st) H().stageEdit = (phase, key, cb, o) => {if (counting) wake.sources.set("stage " + phase + " " + (typeof key === "string" ? key : key?.constructor?.name || typeof key) + " " + site(), (wake.sources.get("stage " + phase + " " + key) || 0) + 1); return st(phase, key, cb, o);};}
+  // Which work that follows an edit is staged while counting (an idle window should stage none).
+  {const F = WaffleFollow, st = F.stage; globalThis.WaffleFollow = {...F, stage(phase, key, cb, o) {if (counting) wake.sources.set("stage " + phase + " " + (typeof key === "string" ? key : key?.constructor?.name || typeof key) + " " + site(), (wake.sources.get("stage " + phase + " " + key) || 0) + 1); return st(phase, key, cb, o);}};}
   const pct = (a, p) => {const s = [...a].sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)].toFixed(2);};
   const stat = a => a.length ? {n: a.length, p50: pct(a, .5), p95: pct(a, .95), p99: pct(a, .99), max: +Math.max(...a).toFixed(2)} : null;
   const raster = () => {try {g2().getImageData(0, 0, 1, 1);} catch {}};
@@ -72,7 +72,7 @@ async function schProbe(options) {
   // Waits until two seconds pass with no wake-up at all (timers, frames, idle callbacks), at most
   // 30 s; returns the time the editor kept working and the sources counted meanwhile.
   // o.armed: also wait while a check client has a timer armed (an Efficiency-mode heavy pass to come).
-  const armed = () => (globalThis.WaffleChecks?.scheduler?.stats?.().armed || []).length > 0;
+  const armed = () => WaffleFollow.stats().armed.length > 0;
   const untilQuiet = async (o = {}) => {
     const q0 = performance.now(); let quietSince = q0, total = 0;
     wake.timeout = wake.interval = wake.raf = wake.idle = 0; wake.sources.clear(); counting = true;
@@ -195,7 +195,7 @@ async function schProbe(options) {
     }
     const pass = globalThis.WaffleInsightsUI?.lastPass?.();
     checks.insights = pass && {mode: pass.mode, why: pass.why, ms: Math.round(pass.ms)};
-    checks.scheduler = globalThis.WaffleChecks?.scheduler?.stats?.();
+    checks.scheduler = WaffleFollow.stats();
     return {metrics, checks, env: {refreshHz, ua: navigator.userAgent, dpr: devicePixelRatio, canvas: [cv().width, cv().height]}};
   }
 

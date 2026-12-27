@@ -9,7 +9,7 @@
 // Run: node tests/checks/insights-publish-kept.cjs   (or scripts/test-jsc.sh insights-publish-kept)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const timers = new Map(), jobs = new Map(), listeners = new Map();
+const timers = new Map(), listeners = new Map();
 let serial = 0;
 globalThis.setTimeout = (fn, delay) => { const id = ++serial; timers.set(id, {fn, delay}); return id; };
 globalThis.clearTimeout = id => timers.delete(id);
@@ -20,8 +20,9 @@ const board = {kind: "pcb", id: "b", name: "Board", outline: [[-30, -30], [30, -
 const project = {format: "atrium", name: "Kept", library: [], documents: [board]};
 globalThis.WaffleNavHost = {project: () => project, doc: () => board, panes: () => [{docId: board.id}], docById: id => project.documents.find(d => d.id === id),
   defs: () => new Map(), invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info() {},
-  on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); },
-  stageEdit(phase, key, fn) { const job = {phase, key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
+  on(name, fn) { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn); }};
+const page = require("../support/follow.cjs").page(), {jobs} = page;
+globalThis.WaffleFollowHost.attach(WaffleNavHost);
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
@@ -59,11 +60,9 @@ function settle() {
   for (let guard = 0; guard < 2000; guard++) {
     const t = [...timers][0];
     if (t) { timers.delete(t[0]); t[1].fn(); continue; }
-    const job = [...jobs.values()][0];
-    if (!job) return;
-    jobs.delete(job.key); job.fn(() => true, {timeRemaining: () => 100});
+    if (!page.turn()) return;
   }
-  throw Error("the scheduler does not settle");
+  throw Error("the work does not settle");
 }
 const edit = fn => { fn(); U.touch(project); U.sync(project); emit("change"); settle(); };
 let seed = 11;

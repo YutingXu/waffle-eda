@@ -42,7 +42,7 @@ if (typeof require === "function") {
 //     through a region (what the board's objects join without one is connectivity's to report);
 //   - Board Outline Clearance ("boardOutlineClearance"): a region nearer to the outline or a board cutout than the rule
 //     asks, or off the board. An internal plane that has an edge distance of its own is held to that.
-// It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
+// It runs lazily in idle slices after a refill (drc-view.js, through a session) and
 // always in full before outputs (fab-outputs.js), which report what it finds. What it needs loaded is NEEDS: it throws
 // without one of them, and each loader names them (app/lazy.js WaffleRules, diff-worker.js and, for the MCP server and
 // the workers that scripts/bundle-worker.py lists, mcp/board_runner.py "drc-pours"; tests/checks/drc-hosts.cjs compares them).
