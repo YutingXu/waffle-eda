@@ -218,7 +218,7 @@ globalThis.WaffleDRCView = (() => {
     const bodies = state?.wantsBodies?.clears ? state.bodies?.list || EMPTY : null, c = state?.netWideOnline;
     if (!un.length && !bodies) return nw;
     if (c && c.nw === nw && c.un === un && c.bodies === bodies) return c.list;
-    return (state.netWideOnline = {nw, un, bodies, list: (bodies ? (nw || EMPTY).filter(v => v.type !== "componentClearance") : nw || EMPTY).concat(un, bodies || EMPTY)}).list;
+    return (state.netWideOnline = {nw, un, bodies, list: (nw || EMPTY).concat(un, bodies || EMPTY)}).list;
   }
   function publishNetWide(d, pending = false, a = adapterFor(d)) {
     const K = globalThis.WaffleChecks;
@@ -585,13 +585,13 @@ globalThis.WaffleDRCView = (() => {
         state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
         if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short" && !v.poured); list = list.filter(v => v.type !== "short").concat(state.shorts);}
-        // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
+        // (and its un-routed nets and 3D bodies, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore;
         state.bodies = hosted() ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
-        adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
+        adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && (x.type === "unrouted" || x.type === "componentClearance"))), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
         if (result.complete === false) unavailable(d, Error("Design Rule Check is incomplete."));

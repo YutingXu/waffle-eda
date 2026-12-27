@@ -84,6 +84,23 @@ for (const folded of [false, true]) test("random edits" + (folded ? " of a board
   assert.ok(findings > 40, "the edits bring parts together: " + findings);
 });
 
+test("of two bodies that are as near, the same one is told as by a full check", async () => {
+  const body = (y, w) => ({type: "extruded", side: "Top", rings: [[[-w, y - w], [w, y - w], [w, y + w], [-w, y + w]]], minZ: 0, maxZ: 2});
+  const part = (id, bodies3d) => ({id, name: id, prefix: "U", footprint: {name: id, pads: [{number: "1", x: 0, y: 0, w: .8, h: .8}], bodies3d}});
+  // Beside each "one" stands a "two", whose upper and lower body are equally far from it.
+  const library = [part("two", [body(-1, .4), body(1, .4)]), part("one", [body(0, .5)]), part("wide", [body(0, 6)])];
+  const p = page([...Array.from({length: 120}, (_, k) => ({def: k % 2 ? "one" : "two", x: 4 + (k % 12) * 1.1, y: 2 + Math.floor(k / 12) * 2.9})), {def: "wide", x: 85, y: 15}], [CLEAR], {library});
+  await p.ask("online");
+  let told = 0;
+  for (let k = 0; k < 6; k++) {
+    if (k) p.edit(list => { const at = k * 14, to = list[k * 22 + 1]; list[at] = {...list[at], x: to.x, y: to.y + .4}; });
+    const made = await p.ask("bodies");
+    assert.deepEqual(found(made), found(p.full()), "after edit " + k);
+    told += made.violations.length;
+  }
+  assert.ok(told > 500, "the bodies stand together: " + told);
+});
+
 test("an edit makes only the parts that it changed due", async () => {
   const p = page([...Array.from({length: 40}, (_, k) => ({def: "plain", x: 5 + (k % 10) * 4.2, y: 5 + Math.floor(k / 10) * 2.2})), {def: "pin", x: 90, y: 20}], [CLEAR]);
   const session = WaffleDRCBodies.session(), rules = R.stored(p.doc, p.project);

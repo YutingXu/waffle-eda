@@ -29,7 +29,7 @@ async function main() {
         const label = document.querySelector("#status-problems .status-problems-label");
         new MutationObserver(() => { const row = WaffleNavHost.doc()?.kind + ": " + label.textContent; if (window.said.at(-1) !== row) window.said.push(row); }).observe(label, {childList: true, characterData: true, subtree: true});
         const post = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === "drc") window.asked.push(m.operation); if (m?.type === "models") window.asked.push("models " + m.rows.map(r => r.shape ? "shape" : "file")); return post.call(this, m, ...rest); };
+        Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === "drc") window.asked.push(m.operation); if (m?.type === "reset") window.asked.push("whole board"); if (m?.type === "models") window.asked.push("models " + m.rows.map(r => r.shape ? "shape" : "file")); return post.call(this, m, ...rest); };
       }
       WafflePower.setMode("always"); WaffleNavHost.act("open");
     }, watch);
@@ -97,9 +97,14 @@ async function main() {
     await settle(page);
     assert.deepEqual(await clearances(page), near);
     assert.deepEqual(await full(page), near, "what a full check finds");
-    // Manual DRC says it once, and so does the edit after it.
+    // Manual DRC says it once, and an edit after it takes it back.
     await page.evaluate(() => WaffleDRCView.run());
     assert.deepEqual(await clearances(page), near);
+    await move(ids.j1, 3);
+    await settle(page);
+    assert.deepEqual(await clearances(page), []);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await settle(page);
     await move(ids.j1, .05);
     await settle(page);
     assert.equal((await clearances(page)).length, 1);
@@ -115,6 +120,19 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => [document.querySelector(".msg-empty").textContent, document.querySelector("#status-problems .status-problems-label").textContent]),
       ["1 part not fully checked in 3D: run DRC for details", "Not fully checked"]);
     if (SHOTS) await page.screenshot({path: path.join(SHOTS, "partly.png")});
+
+    // A folder that nobody has edited has no journal: its bodies are judged without sending the board a second time.
+    await page.evaluate(() => {
+      const P = WaffleNavHost.project();
+      WaffleDRCView.setEnabled(false);
+      WaffleUndoStore.reset(P);
+      WaffleUndoStore.reconcile(P, () => {}); // (as a folder's load leaves it)
+      asked.length = 0;
+      WaffleDRCView.setEnabled(true);
+    });
+    await page.waitForFunction(() => asked.includes("bodies"));
+    await settle(page);
+    assert.deepEqual(await page.evaluate(() => [!!WaffleUndoStore.verifiedDocumentVersions(WaffleNavHost.doc(), WaffleNavHost.project()), asked.filter(x => x === "whole board").length]), [true, 1]);
 
     // Without the rule there is nothing to say, and nothing is asked.
     await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(), rules = structuredClone(WaffleRules.stored(d, H.project())); rules.list = rules.list.filter(r => r.type !== "componentClearance"); H.edit(() => WaffleProjectRules.store(H.project(), d, rules), "Rules"); });

@@ -860,6 +860,7 @@ globalThis.WaffleCollision3D = (() => {
       const due = new Set([...L.due].sort(inOrder).slice(0, size)), items = [...due].filter(id => id !== doc.id).map(id => order.get(id)), seen = new Map(), rows = [], without = [], made = [];
       for (const S of L.states) {
         const B = bodies(doc, defs, {t: S.t, project: o.project, modelMesh: o.modelMesh, items, own: due.has(doc.id), include, holes: due.has(doc.id) && !!(S.t || o.enc)}), fresh = B.list, gaps = B.gaps;
+        yield;
         const R = rulesAt(doc, defs, o, B);
         for (const b of [...fresh, ...gaps]) R.mark(b);
         const others = [...S.bodies].filter(([id]) => !L.due.has(id)).flatMap(([, list]) => list);
