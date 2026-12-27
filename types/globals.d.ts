@@ -1179,6 +1179,12 @@ declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/rele
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
 declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
 declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
+declare var WaffleDesignCopy: WaffleGen<"WaffleDesignCopy">; // app/shell/project-io-staging/design-copy.js
+declare var WaffleDesignSession: WaffleGen<"WaffleDesignSession">; // app/shell/project-io-staging/design-session.js
+declare var WaffleEngineCalls: WaffleGen<"WaffleEngineCalls">; // app/shell/extension-host/engine-calls.js
+declare var WaffleExtensionJobs: WaffleGen<"WaffleExtensionJobs">; // app/shell/extension-host/extension-jobs.js
+declare var WaffleExtensionTurns: WaffleGen<"WaffleExtensionTurns">; // app/shell/extension-host/turns.js
+declare var WaffleAPICalls: WaffleGen<"WaffleAPICalls">; // app/kernel/runtime/api-calls.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js

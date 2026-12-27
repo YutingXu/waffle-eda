@@ -392,7 +392,7 @@ globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, 
       let said = -Infinity;
       // At most 20 a second reach the editor; the last one before a pause may be left out.
       const progress = value => { if (now() - said >= 50) { said = now(); post({type: "progress", id, value: toPlain(value)}); } };
-      const run = loader(files, entry.replace(/^\.\//, "")).run;
+      const run = loader(files, entry).run;
       if (typeof run !== "function") throw Error("A job's entry file must export run(input, {progress}).");
       const text = JSON.stringify(toPlain(await run({...given.input, args}, Object.freeze({progress}))) ?? null);
       if (text.length > resultBytes) throw Error("The job's result is larger than its limit of " + resultBytes + " bytes.");

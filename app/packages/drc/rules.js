@@ -2531,10 +2531,10 @@ globalThis.WaffleRules = (() => {
     return {features,unavailable};
   }
   // Authoring checks use the rules' mask expansion rather than output-job defaults.
-  function legendMaskCheck(doc,defs,R,ink,flag,notes){
+  function legendMaskCheck(doc,defs,R,ink,flag,notes,lacks){
     if(!ink.length)return 0;
     const M=globalThis.WaffleMaskOpenings,PCB=globalThis.WafflePCBAppearance;
-    if(!M||!PCB){notes.push("Legend-to-mask clearance needs the solder mask openings module.");return 0;}
+    if(!M||!PCB){lacks("Legend-to-mask clearance needs the solder mask openings module.");return 0;}
     const policy={maskExpansion:DEFAULT_SOLDER},openings=[],regions=WaffleLayers.regionsOf(doc),growth=coverlayGrowth(R);
     let maxExpansion=0;
     function padFeature(subject,profile){
@@ -2959,6 +2959,8 @@ globalThis.WaffleRules = (() => {
       return true;
     };
     const cap=options.limit??2000,tallies=new Map(),violations=[],notes=[],stats={candidates:0};
+    // stats.lacks: rules here were not checked, for want of a module that checks them.
+    const lacks=text=>{stats.lacks=true;notes.push(text);};
     // What Waffle's defaults of these kinds govern is not checked (WHILE_DEFAULT): their findings are none.
     const unheld=new Set((selection??[]).some(t=>t.endsWith(WHILE_DEFAULT))?set.list.filter(r=>selection.includes(r.type+WHILE_DEFAULT)&&stockRule(r)).map(r=>r.id):[]);
     if(selection?.length&&mode==="batch"){
@@ -3184,7 +3186,7 @@ globalThis.WaffleRules = (() => {
     let copperReport;
     if(begin("modifiedPolygon")&&doc.items.some(i=>i.kind==="polygon"&&!i.cutout)){
       const P=globalThis.WafflePolygonPour;
-      if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
+      if(!P)lacks("Modified Polygon checks need the polygon pour module.");
       else{
         copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
         if(copperReport.state==="pending"||copperReport.state==="unknown"){
@@ -3233,7 +3235,7 @@ globalThis.WaffleRules = (() => {
       if(!outlineInk&&legend.unavailable)notes.push(legend.unavailable+(legend.unavailable===1?" overlay text object":" overlay text objects")+" had missing or substituted glyph geometry.");
       // The earlier mask pass owns linework even when outline clearance needs all overlay ink.
       const text=outlineInk?legend.features.filter(f=>f.kind==="text"):legend.features;
-      stats.candidates+=legendMaskCheck(doc,defs,R,text,flag,notes);
+      stats.candidates+=legendMaskCheck(doc,defs,R,text,flag,notes,lacks);
     }
     if(begin("silkToSilk")&&geo.silk.length){
       const reach=Math.max(...R.byType.silkToSilk.map(r=>r.gap)),found=new Map(),owners=new Map();
@@ -3252,7 +3254,7 @@ globalThis.WaffleRules = (() => {
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
       try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
-      if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
+      if(!conn)lacks("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
         if(active("short"))shortFlags(R,conn,flag);
         for(const t of conn.ties||[])notes.push("Net tie "+(t.ref||t.id)+" joins "+t.nets.join(" and ")+" (allowed short).");
@@ -3262,7 +3264,7 @@ globalThis.WaffleRules = (() => {
     // Return path vias (via-fence.js): layer-changing signal vias need a reference via nearby.
     if(begin("returnPathVia")){
       const F=globalThis.WaffleViaFence;
-      if(!F)notes.push("Return path via checks need the via fencing module.");
+      if(!F)lacks("Return path via checks need the via fencing module.");
       else{const fullDoc=options.scopeDoc||doc,nets=F.boardNets(fullDoc,defs);
         // A rule's references: the board's nets in its second scope (All: the ground nets).
         const refs=new Map(R.byType.returnPathVia.map(r=>[r,nets.filter(n=>allScope(r.scope2)?F.isGround(n):r.m2(netSubject(n)))]));
@@ -3273,17 +3275,17 @@ globalThis.WaffleRules = (() => {
           for(const v of F.returnPathCheck(doc,defs,{signal:(_net,via)=>governs(r,via),referenceNets,distance:r.distance,most:R.most,boardNetsDoc:fullDoc}))flag(r,v);
       }
     }
-    if(begin("layerPairs")||begin("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),least:R.least,flag,notes,active});else notes.push("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
-    if(begin("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),most:R.most,flag,notes,project:options.project});else notes.push("Via stub checks need the via stub module.");}
-    if(begin("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,board:scopeDoc,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),least:R.least,pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else notes.push("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
-    if(begin("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else notes.push("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
-    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR){const mrDoc=netSet?getNetDoc():doc,mrGeo=netSet&&!pureNetWide?{...geo,pads:geo.pads.filter(p=>p.net&&netSet.has(p.net)),tracks:geo.tracks.filter(t=>t.net&&netSet.has(t.net)),vias:geo.vias.filter(v=>v.net&&netSet.has(v.net))}:geo;stats.candidates+=MR.drc(mrDoc,defs,{geo:mrGeo,R,active,flag,notes,scopeDoc:netSet?mrDoc:scopeDoc})||0;}else notes.push("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
-    if(begin("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project,journal:options.journal})||0;else notes.push("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
-    if(begin("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else notes.push("Creepage checks need the creepage module (creepage.js).");}
-    if(begin("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,least:R.least,flag,notes,stats});else notes.push("DFA spacing checks need the DFA module (dfa.js).");}
-    if(begin("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,least:R.least,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
+    if(begin("layerPairs")||begin("hdiVias")){const VS=globalThis.WaffleViaStack;if(VS?.hdi)VS.hdi.drc(doc,defs,{first:(t,o)=>R.first(t,o),least:R.least,flag,notes,active});else lacks("Layer pair and HDI via checks need the via stack module.");}/* hdi-drc */
+    if(begin("viaStub")){const VS=globalThis.WaffleViaStubs;if(VS)VS.drc(doc,defs,{first:(t,o)=>R.first(t,o),most:R.most,flag,notes,project:options.project});else lacks("Via stub checks need the via stub module.");}
+    if(begin("zClearance")){const Z=globalThis.WaffleZClearance;if(Z)stats.candidates+=Z.drc(doc,defs,{geo,board:scopeDoc,rules:R.byType.zClearance,first:(t,o)=>R.first(t,o),least:R.least,pairs,pieceGap,flag,notes,candidate:options.onRulePair})||0;else lacks("Z-axis clearance checks need the Z-axis module (z-clearance.js).");}
+    if(begin("sameNetClearance")){const SN=globalThis.WaffleSameNetClearance;if(SN)stats.candidates+=SN.drc(doc,defs,{geo,R,flag})||0;else lacks("Same-net clearance checks need the same-net clearance module (same-net-clearance.js).");}
+    if(MORE_RULE_TYPES.some(active)){const MR=globalThis.WaffleMoreRules;if(MR){const mrDoc=netSet?getNetDoc():doc,mrGeo=netSet&&!pureNetWide?{...geo,pads:geo.pads.filter(p=>p.net&&netSet.has(p.net)),tracks:geo.tracks.filter(t=>t.net&&netSet.has(t.net)),vias:geo.vias.filter(v=>v.net&&netSet.has(v.net))}:geo;stats.candidates+=MR.drc(mrDoc,defs,{geo:mrGeo,R,active,flag,notes,scopeDoc:netSet?mrDoc:scopeDoc})||0;}else lacks("Additional manufacturing and SMT checks need the more-rules module (more-rules.js).");}
+    if(begin("currentCapacity")){const CC=globalThis.WaffleIPC2152;if(CC)stats.candidates+=CC.drc(doc,defs,{rules:R.byType.currentCapacity,first:(t,o)=>R.first(t,o),flag,notes,geo,set,project:options.project,journal:options.journal})||0;else lacks("Current capacity checks need the IPC-2152 module (ipc2152.js).");}
+    if(begin("creepage")){const K=globalThis.WaffleCreepage;if(K)stats.candidates+=K.drc(doc,defs,{geo,R,flag,notes,project:options.project})||0;else lacks("Creepage checks need the creepage module (creepage.js).");}
+    if(begin("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,least:R.least,flag,notes,stats});else lacks("DFA spacing checks need the DFA module (dfa.js).");}
+    if(begin("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,least:R.least,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else lacks("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(begin("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,off("clearance")?null:pairNeed);
-    if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});else if([...R.byType.width,...R.byType.diffPairsRouting].some(r=>r.impedanceProfile))lacks("Impedance profile checks need the impedance check module (impedance-checks.js).");}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
     if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
@@ -3296,12 +3298,12 @@ globalThis.WaffleRules = (() => {
     }
     const paths=flexBoard&&(active("bendCrossing")||active("flexRouting"))?WaffleRigidFlex.copperPaths(geo):null;
     if(flexBoard&&[...RIGID_FLEX].some(active))WaffleRigidFlex.check(doc,defs,{model:flexModel,geo,paths,active:t=>active(t)&&RIGID_FLEX.has(t),first:(t,o)=>R.first(t,o),least:R.least,flag,notes});
-    if(flexBoard&&(begin("flexLayers")||begin("flexRouting")||begin("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),least:R.least,most:R.most,flag,pairs,stackNets:options.stackNets,coverlayLeft:options.coverlayLeft});else notes.push("Checks of holes in flex, flex routing and construction need the flex DRC module (flex-drc.js).");}
+    if(flexBoard&&(begin("flexLayers")||begin("flexRouting")||begin("flexBuild"))){const FD=globalThis.WaffleFlexDRC;if(FD)FD.drc(doc,defs,{model:flexModel,geo,paths,active,first:(t,o)=>R.first(t,o),least:R.least,most:R.most,flag,pairs,stackNets:options.stackNets,coverlayLeft:options.coverlayLeft});else lacks("Checks of holes in flex, flex routing and construction need the flex DRC module (flex-drc.js).");}
     const flexNotes=notes.slice(flexFrom); A.units.record(flexNotes,...flexNotes.keys());
     // Starved thermals: obstacles that cut relief spokes below the rule minimum.
     if(begin("polygonConnect")&&R.byType.polygonConnect.some(r=>r.minEntries>0)&&WaffleCopper.regions(doc).some(r=>r.polygon!=null)){
       const P=globalThis.WafflePolygonPour;
-      if(!P)notes.push("Polygon connect checks need the polygon pour module.");
+      if(!P)lacks("Polygon connect checks need the polygon pour module.");
       else{
         // A caller's intervening callbacks can change the board or project.
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
@@ -3339,7 +3341,7 @@ globalThis.WaffleRules = (() => {
     const routingIndex=timing&&L ? L.routingIndex(doc,defs,{project:options.project}) : undefined;
     if(begin("length")||begin("matchedLengths")){
       const lengths=globalThis.WaffleLength?.netLengths?netLengths(doc,defs,{viaHeights:options.viaHeights,...(netSet?{nets:netSet}:null)}):null;
-      if(!lengths)notes.push("Length checks need the length module (length-tuning.js).");
+      if(!lengths)lacks("Length checks need the length module (length-tuning.js).");
       else if(!boardThickness(doc))notes.push(["Board thickness is unknown, so via heights use a ",1.6," board."]);
       if(lengths&&active("length"))for(const e of lengths.values()){
         const r=R.first("length",{...netSubject(e.net),length:e.length});if(!r)continue;
@@ -3359,12 +3361,12 @@ globalThis.WaffleRules = (() => {
       }
     }
     // Propagation Delay, Matched Delays and Relative Delay (timing-vision.js): delays from the layer stack.
-    if(begin("delay")||begin("matchedDelays")||begin("relativeDelay")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project,filterNets:netSet});else notes.push("Delay checks need the timing module (timing-vision.js).");}
-    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes,filterNets:netSet});else notes.push("xSignal rules need the xSignals module (xsignals.js).");}
+    if(begin("delay")||begin("matchedDelays")||begin("relativeDelay")){const T=globalThis.WaffleTiming;if(T)T.drc(doc,defs,{R,active,flag,notes,routingIndex,project:options.project,filterNets:netSet});else lacks("Delay checks need the timing module (timing-vision.js).");}
+    if(xsActive){const X=globalThis.WaffleXSignals;if(X)X.drc(doc,defs,{routingIndex,project:options.project,R:{...R,byType:{...R.byType,...xsBy}},active:t=>(!only||only.has(t))&&xsBy[t]?.length>0,flag,notes,filterNets:netSet});else lacks("xSignal rules need the xSignals module (xsignals.js).");}
     // hs-rules: routing topology (topology.js), parallel segments (parallel-segment.js), return path (return-path.js).
-    if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else notes.push("Routing topology checks need the topology module (topology.js).");}
-    if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else notes.push("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
-    if(begin("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,most:R.most,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else notes.push("Return path checks need the return path module (return-path.js).");}
+    if((!only||only.has("routingTopology"))&&R.byType.routingTopology.some(r=>TOPO_CHECKED.has(r.topology))){const T=globalThis.WaffleTopology;if(T)T.drc(doc,defs,{R,flag,notes,project:options.project});else lacks("Routing topology checks need the topology module (topology.js).");}
+    if(begin("parallelSegment")){const P=globalThis.WaffleParallelSegment;if(P)stats.candidates+=P.drc(doc,defs,{R,rules:R.byType.parallelSegment,flag,notes})||0;else lacks("Parallel segment checks need the parallel segment module (parallel-segment.js).");}
+    if(begin("returnPath")){const RP=globalThis.WaffleReturnPath;if(RP)RP.drc(doc,defs,{R,rules:R.byType.returnPath,most:R.most,flag,notes,project:options.project,boardNetsDoc:options.scopeDoc||doc});else lacks("Return path checks need the return path module (return-path.js).");}
     if(geo.unassigned&&active("clearance"))notes.push(geo.unassigned+(geo.unassigned===1?" copper object without a net was ":" copper objects without a net were ")+(pairedClearance?"checked for clearance against copper of a net"+(geo.unassigned===1?".":", not against each other."):"not checked for clearance."));
     if(geo.excluded)notes.push(geo.excluded+(geo.excluded===1?" copper object with an unsupported shape was":" copper objects with unsupported shapes were")+" not checked.");
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));

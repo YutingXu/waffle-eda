@@ -9371,12 +9371,17 @@ globalThis.WafflePolygonPour=(()=>{
     const poured=[];for(const r of regionsOf)poured.push(...r);
     return {regions:poured,failed,blocked,unverified,stats:{ms:now()-t0,polygons:perPolygon,reuseSeq:rc?rc.seq:null}};
   }
-  // Solves here; a solve that throws is thrown into the pour's steps (guardedPourSteps).
-  function runSync(gen){
-    let r=gen.next();
+  // Solves here; a solve that throws is thrown into the pour's steps (guardedPourSteps). tell({solved}) hears of each,
+  // and of each phase of one.
+  function runSync(gen,tell){
+    let r=gen.next(),solved=0;
     while(!r.done){
       if(r.value===PAUSE||r.value===WAIT){r=gen.next();continue;}
-      let v;try{v=CORE.solve(r.value.task);}catch(e){r=gen.throw(e);continue;}
+      let v;
+      try{
+        if(tell){const steps=CORE.solveSteps(r.value.task);let s;do{tell({solved});s=steps.next();}while(!s.done);v=s.value;solved++;}
+        else v=CORE.solve(r.value.task);
+      }catch(e){r=gen.throw(e);continue;}
       r=gen.next(v);
     }
     return r.value;
@@ -10085,7 +10090,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!rulesReadyForEdit(doc,options))throw Error(ruleDependency(doc,options)==="WaffleRigidFlex"?NO_REGIONS:"Load the design rules before repouring polygons.");
     const publication=preparedSource||{keepItemHashes:value=>{publication.itemHashes=value;}};
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false,publication);
-    const result=options.result||runSync(repourSteps(doc,defs,options)),previous=doc.pcbDrawing?.pours||[];
+    const result=options.result||runSync(repourSteps(doc,defs,options),options.onProgress),previous=doc.pcbDrawing?.pours||[];
     const repoured=filledBy(doc,options,result),imported=importedStamp(doc,defs,options);
     // Imported pour tracks (sourcePour: hatched or pre-region Altium pours) are replaced by the new copper.
     if((doc.items||[]).some(i=>i.sourcePour!=null&&repoured.has(i.sourcePour))){
@@ -11912,7 +11917,7 @@ globalThis.WafflePolygonPour=(()=>{
     const filled=new Set();
     for(let guard=active.length+1;ids.length;guard--){
       if(guard<0)throw Error("The copper pours did not settle to one fill, so no outputs were made. Run Repour all and check the pours.");
-      const {signatures,failed}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false});
+      const {signatures,failed}=apply(view,defs,{...viewOptions,only:ids,detached:true,reuse:false,onProgress:options.onProgress});
       if(failed.length)throw Error("The copper pours could not be filled, so no outputs were made: "+failed[0].reason+".");
       for(const id of ids)filled.add(id);
       ids=requested(staleFromSignatures(view,signatures));

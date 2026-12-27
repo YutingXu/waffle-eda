@@ -518,8 +518,9 @@ globalThis.WaffleLazy = (() => {
   // The engine calls of WaffleAPI: what each package registers, and their worker.
   register("WaffleAPICalls", {scripts: ["kernel/runtime/api-calls.js", ...["drc/drc", "erc/erc", "bom/bom", "annotate/annotate", "connectivity/connectivity", "fab-outputs/output", "pcb-routing/length",
     "pcb-stackup/stackup", "pcb-pours/pour", "pcb-autorouter/autorouter", "pcb-placement/plan", "si/channel"].map(name => "packages/" + name + "-calls.js")], deps: ["WaffleJobs"]});
-  register("WaffleEngineCalls", {scripts: ["shell/extension-host/engine-calls.js"], deps: ["WaffleDesignSession"]});
-  register("WaffleExtensionJobs", {scripts: ["shell/extension-host/extension-jobs.js"], deps: ["WaffleAPICalls", "WaffleDesignSession"]});
+  register("WaffleExtensionTurns", {scripts: ["shell/extension-host/turns.js"], deps: []});
+  register("WaffleEngineCalls", {scripts: ["shell/extension-host/engine-calls.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
+  register("WaffleExtensionJobs", {scripts: ["shell/extension-host/extension-jobs.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});

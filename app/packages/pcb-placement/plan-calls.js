@@ -6,7 +6,7 @@
   const call = (kind, name, label) => ({
     name, engine: "WaffleAutoplace", label, dry: true,
     ready: (P, {project, doc}, o) => P.ready(kind, o.dryRun ? null : doc, project),
-    plan(P, {project, defs, doc}, o) { const {moves, ...out} = P.feature(kind, project, doc.id, defs, o); return {out: toPlain(out), shown: moves && toPlain(moves)}; },
+    plan(P, {project, defs, doc, tell}, o) { const {moves, ...out} = P.feature(kind, project, doc.id, defs, o, tell); return {out: toPlain(out), shown: moves && toPlain(moves)}; },
     show(P, {doc, defs}, moves) { P.preview.show(doc, defs, moves); return () => P.preview.clear(); }
   });
   register("autoplace", "pcb", {

@@ -197,7 +197,7 @@ VS Code language extension uses an interpreter path:
 ### Long work
 
 A calculation that can take more than a moment is declared as a job. It runs in a worker of its own, so your commands
-and the editor stay free, and after a second the user sees its progress with **Cancel**. `extensions/examples/teardrop-audit` has one.
+and the editor stay free. The status bar shows that it runs after a second, and its progress with **Cancel** after three. `extensions/examples/teardrop-audit` has one.
 
 ```json
 "contributes": {"jobs": [{"id": "audit", "title": "Teardrop audit", "entry": "audit.js",
@@ -218,12 +218,14 @@ exports.run = function ({tracks, args}, {progress}) {   // may be async
   extension's own permissions. The job has no `api` and no network: only these, `args`, and `require` for the package's own files.
   When the design changes before a job with an `input` ends, its answer is refused as every read's is.
 - `merge` says what a second run does while one is at work: `replace` ends it (the default), `queue` waits for it, and `join`
-  gives its answer to a run with the same `args`; one with other `args` waits.
+  gives its answer to a run with the same `args`; one with other `args` waits. Two jobs of an extension run at once, and up to
+  32 more wait.
 - `limits`: `ms` for the whole run (60,000 when left out, at most 600,000), `silenceMs` without progress (30,000, at most 60,000)
   and `resultBytes` for the result as JSON (1,000,000, at most 8,000,000). More than the most counts as the most.
 - `progress: true` says that the job reports how far it is. Without it the bar has no measure.
 - Your command's own time limit stands still while it waits for a job, and for the editor's engines (`api.drc()`, `api.route()`
   and the like). Stopping or disabling the extension, and closing the project, end the job too.
+- A job that no command waits for counts as the extension's background work: more than 5 s of it in 10 s stops the extension.
 
 ### Panel UI kit
 

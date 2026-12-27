@@ -195,7 +195,7 @@ globalThis.WaffleRoutePlanner = (() => {
       const rest = active.slice(active.indexOf(id)).reduce((s, k) => s + weights[k], 0) + 0.15;
       const ms = Math.max(200, left * weights[id] / rest);
       const t1 = now();
-      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: new Set(list)}, layers: o.layers, fanout: false, router: {...router, timeLimit: ms}});
+      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: new Set(list)}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: ms}});
       AR.apply(doc, plan);
       const r = plan.report || {};
       row.routed = r.routed || 0; row.failed = (r.failures || []).length; row.ms = Math.round(now() - t1);
@@ -206,7 +206,7 @@ globalThis.WaffleRoutePlanner = (() => {
     let open = scopeAirwires(doc, defs, nets);
     if (open.length && o.completion !== false && seqLimit - (now() - t0) > 300) {
       const t1 = now(), names = new Set(open.map(a => a.net));
-      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, router: {...router, timeLimit: Math.max(300, seqLimit - (now() - t0))}});
+      const plan = AR.routeBoard(doc, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: Math.max(300, seqLimit - (now() - t0))}});
       AR.apply(doc, plan);
       const r = plan.report || {};
       for (const f of r.failures || []) lastReason.set(f.net + "|" + (f.fromLabel || "") + "|" + (f.toLabel || ""), f.reason);
@@ -216,7 +216,7 @@ globalThis.WaffleRoutePlanner = (() => {
     report.method = "priority";
     if (open.length && joint && limit - (now() - t0) > 500) {
       const t1 = now(), alt = {...doc, items: JSON.parse(fanned)}, names = new Set(before.map(a => a.net));
-      const plan = AR.routeBoard(alt, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, router: {...router, timeLimit: Math.max(500, limit - (now() - t0))}});
+      const plan = AR.routeBoard(alt, defs, {project: o.project, scope: {nets: names}, layers: o.layers, fanout: false, onProgress: o.onProgress, router: {...router, timeLimit: Math.max(500, limit - (now() - t0))}});
       AR.apply(alt, plan);
       const left = scopeAirwires(alt, defs, nets), r = plan.report || {};
       report.groups.push({group: "joint", label: "All nets together (negotiated)", nets: names.size, connections: before.length, routed: r.routed || 0, failed: (r.failures || []).length, ms: Math.round(now() - t1)});

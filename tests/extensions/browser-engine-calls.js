@@ -2,6 +2,8 @@
 // Long work of scripts and extensions in the real editor: an engine call answers from a worker while the window keeps
 // drawing, though it takes longer than the script's limit, and Stop ends it; an extension's declared job
 // (contributes.jobs) runs in its sandbox, shows its progress with Cancel, and Cancel ends it. Nothing is left open.
+// An edit followed by a check answers though the copper refill lands meanwhile, and the first call in a fresh page
+// answers as one with every module loaded.
 // Run: node tests/extensions/browser-engine-calls.js (NODE_PATH for Playwright Core).
 const assert = require("node:assert/strict"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -15,14 +17,58 @@ const PACKAGE = {"waffle-extension.json": JSON.stringify({id: "test.counts", nam
     return {tracks: tracks.length};
   };`};
 
-module.exports = async function engineCalls(browser) {
-  const page = await browser.newPage(), errors = [];
+async function editor(browser, errors) {
+  const page = await browser.newPage();
   page.on("pageerror", e => errors.push(e.message));
   page.setDefaultTimeout(30000);
+  await page.addInitScript(() => {if (top === self) localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never"}}));});
+  await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+  await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+  return page;
+}
+
+// Each call first in a fresh page, for a board that was never shown, and again once every module that it can use is there.
+const FIRST = {bom: "api.bom()", drc: "api.drc({doc: board, rules})", erc: "api.erc()", connectivity: "api.query.connectivity(board)", length: "api.length({doc: board})",
+  channel: "api.simulation.channel('VIN', {doc: board, neighbours: 2})", outputs: "api.outputs.build({doc: board})", autoplace: "api.autoplace({doc: board, dryRun: true})",
+  routePlan: "api.routePlan({doc: board, dryRun: true})", planes: "api.planes({doc: board, dryRun: true})"};
+async function firstCalls(browser) {
+  for (const [name, call] of Object.entries(FIRST)) {
+    const errors = [], page = await editor(browser, errors);
+    try {
+      const r = await page.evaluate(async ([name, call]) => {
+        const h = WaffleNavHost, L = WaffleLazy;
+        await h.openProject(WaffleParts.example(), {copy: true, dirty: false, forceNewSlot: true});
+        await h.selectDocument(h.project().documents.find(d => d.kind !== "pcb").id);
+        await L.need("WaffleExtensions");
+        const drc = !!globalThis.WaffleDRC, project = h.project(), board = project.documents.find(d => d.kind === "pcb");
+        let rules = null;
+        if (name === "drc") { // a rule of each type, as a new one is
+          await L.need("WaffleRules");
+          const all = WaffleRules.stored(board, project), {scope} = all.list[0];
+          rules = {...all, list: Object.entries(WaffleRules.types).map(([type, {two, fields = []}]) => ({id: "all" + type, type, name: type, comment: "", enabled: true, priority: 1, scope, ...(two && {scope2: scope}),
+            ...Object.fromEntries(fields.filter(f => !f.info && f.def != null).map(f => [f.key, f.def])), ...(type === "viaCount" && {max: 0})}))};
+        }
+        const ask = async () => {
+          const r = await WaffleExtensions.runScript("const board = " + JSON.stringify(board.id) + ", rules = " + JSON.stringify(rules) + "; return await " + call + ";", {timeoutMs: 20000});
+          return JSON.stringify(r.ok ? r.value : r.error.message, (k, v) => k === "ms" || /Ms$/.test(k) ? undefined : v).replace(/\d\d:\d\d(:\d\d)?(\.\d+Z)?/g, "now");
+        };
+        const first = await ask();
+        await L.need(["WaffleRules", "WaffleDRC", "WaffleBOM", "WaffleERC", "WaffleAutoplace", "WaffleRoutePlanner", "WafflePlanePlanner", "WaffleViaStubs", "WaffleFabOutputs"].filter(n => L.modules().includes(n)));
+        await L.need(WaffleRules.modulesFor({list: Object.keys(WaffleRules.types).map(type => ({type, scope: "xsignal"}))}));
+        const loaded = await ask();
+        return {drc, first, loaded};
+      }, [name, call]);
+      assert.equal(r.drc, false, name + ": no check has loaded its modules yet");
+      assert.ok(r.first.length > 100, name + ": " + r.first);
+      assert.equal(r.first, r.loaded, name + ": the first call answers as any other");
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }
+}
+
+module.exports = async function engineCalls(browser) {
+  const errors = [], page = await editor(browser, errors);
   try {
-    await page.addInitScript(() => {if (top === self) localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.startPage": "never"}}));});
-    await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
-    await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     // A board whose rule check takes a while: rows of close tracks of two nets.
     await page.evaluate(async () => {
       const h = WaffleNavHost, project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), tracks = board.items.filter(i => i.kind === "track"), nets = [...new Set(tracks.map(t => t.net))];
@@ -62,6 +108,24 @@ module.exports = async function engineCalls(browser) {
     assert.equal(stopped.ok, false); assert.ok(stopped.ms < 1000, "Stop ends it at once: " + stopped.ms);
     assert.deepEqual(await open(), [], "after Stop");
 
+    // An edit, and a check at once: the refill of the board's copper lands while the design is sent, and is in the answer.
+    const poured = await page.evaluate(async () => {
+      const h = WaffleNavHost, P = await WaffleLazy.need("WafflePolygonPour"), defs = () => new Map(h.project().library.map(d => [d.id, d])), area = [[195, -5], [505, -5], [505, 40], [195, 40]];
+      h.edit(() => { h.doc().items.push(...["Top", "Bottom"].map((layer, pourIndex) => P.make(area, {net: "GND", layer, pourIndex}))); P.apply(h.doc(), defs(), {project: h.project()}); }, "Pour");
+      await new Promise(give => setTimeout(give, 2500));
+      const answers = []; let landed = 0;
+      for (let k = 0; k < 4; k++) {
+        const from = [h.authoredRevision(), h.revision()];
+        const r = await WaffleExtensions.runScript("const e = await api.transaction('Widen', t => t.update('row" + (6000 + k) + "', {width: " + (0.21 + k / 100) + "})); return e.applied + ' edit, ' + typeof (await api.drc({limit: 1})).total;", {timeoutMs: 20000, write: true});
+        answers.push(r.ok ? r.value : r.error.message);
+        if (h.revision() - from[1] > h.authoredRevision() - from[0]) landed++;
+        await new Promise(give => setTimeout(give, 1000));
+      }
+      return {answers, landed};
+    });
+    assert.deepEqual(poured.answers, Array(4).fill("1 edit, number")); assert.ok(poured.landed > 0, "a refill landed while a check worked");
+    assert.deepEqual(await open(), [], "after the refills");
+
     // The user opens another board while the engine works: the edit goes to the board it was asked for, and Undo takes it back.
     const moved = await page.evaluate(async () => {
       const h = WaffleNavHost, project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), other = {...Waffle.clone(board), id: Waffle.id(), name: "Other board"};
@@ -86,17 +150,30 @@ module.exports = async function engineCalls(browser) {
     await installing;
     const go = steps => page.evaluate(steps => WaffleExtensions.execute("test.counts.go", steps).then(value => ({value}), error => ({error: error.message})), steps);
     assert.deepEqual(Object.keys((await go(2)).value), ["tracks"]);
-    const long = go(2000), bar = page.getByRole("dialog", {name: "Counts", exact: true});
-    await bar.getByText("Counting tracks").first().waitFor();
+    // Its progress is in the status bar: nothing for a second, then a spinner, from three seconds the bar and Cancel. It
+    // takes no keyboard from what the user does, and no dialog opens.
+    await page.evaluate(() => { const i = document.createElement("input"); i.id = "typed"; document.body.append(i); i.focus(); });
+    const from = Date.now(), long = go(2000), bar = page.locator(".statusbar"), dialogs = () => page.locator("dialog[open]").count(), at = {}, opened = await dialogs();
+    await page.keyboard.type("a");
+    await bar.locator(".ui-spinner").waitFor(); at.spinner = Date.now() - from;
+    assert.equal(await bar.getByText("Counts: Counting tracks…").first().isVisible(), true);
+    await bar.locator(".ui-progress-row").waitFor(); at.bar = Date.now() - from;
+    assert.ok(at.spinner > 800 && at.spinner < 1900 && at.bar > 2800 && at.bar < 3900, JSON.stringify(at));
+    await page.keyboard.press("Space"); await page.keyboard.type("b");
+    assert.equal(await page.evaluate(() => document.activeElement.value), "a b", "typing goes on where it was");
+    assert.equal(await dialogs(), opened, "no dialog");
+    if (process.env.SHOT) await page.screenshot({path: process.env.SHOT});
     await bar.getByRole("button", {name: "Cancel", exact: true}).click();
     assert.equal((await long).error, "Cancelled.");
-    await bar.waitFor({state: "detached"});
+    await bar.locator(".ui-progress-row").waitFor({state: "detached"});
     assert.deepEqual(await open(), [], "after Cancel");
     assert.deepEqual(errors, []);
     console.log("PASS engine calls and declared jobs in the editor: " + Math.round(checked.ms) + " ms of rule check held the window for at most " + Math.round(checked.held) + " ms; Stop and Cancel end the work");
   } finally {
     await page.close();
   }
+  await firstCalls(browser);
+  console.log("PASS each engine call first in a fresh page: " + Object.keys(FIRST).join(", "));
 };
 
 if (require.main === module)

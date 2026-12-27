@@ -539,7 +539,7 @@ globalThis.WaffleExtensions = (() => {
     let p = pools.get(key);
     if (p) { if (!p.worker) p.config = config; return p; }
     p = {key, config, owner, worker: null, ready: null, queue: [], moving: [], scheduled: false, requests: new Map(), nextCid: 0,
-      members: new Set(), subs: new Map(), nets: new Map(), idle: null, inline: false, paused: 0, pausedAt: 0, waited: 0, jobs: new Set(), cpu: [], watch: 0, lastUse: Date.now()};
+      members: new Set(), subs: new Map(), nets: new Map(), idle: null, inline: false, paused: 0, pausedAt: 0, waited: 0, jobs: new Set(), atWork: 0, workMs: 0, workFrom: 0, cpu: [], watch: 0, lastUse: Date.now()};
     p.post = (m, transfer) => { p.queue.push(m); if (transfer) p.moving.push(...transfer); if (!p.scheduled) { p.scheduled = true; Promise.resolve().then(() => flush(p)); } };
     pools.set(key, p);
     return p;
@@ -629,6 +629,17 @@ globalThis.WaffleExtensions = (() => {
     stop(p, name + " " + why + " and was stopped.");
     if (e && e.strikes >= 3) setEnabled(e.id, false, "Disabled after repeatedly overrunning its limits.");
   }
+  // The declared jobs of an extension work for it: while no command of it runs, their time is its own in the background.
+  function countWork(p, more) {
+    const now = Date.now();
+    p.workMs += p.atWork * (now - p.workFrom); p.workFrom = now; p.atWork += more;
+  }
+  function jobWorker(p, place) {
+    const worker = createWorker({network: [], job: true}, place), end = worker.terminate;
+    countWork(p, 1);
+    worker.terminate = () => { worker.terminate = () => {}; countWork(p, -1); end.call(worker); };
+    return worker;
+  }
   function watch(p) {
     clearTimeout(p.watch);
     if (!p.worker || !(heartbeatMs())) return;
@@ -636,9 +647,11 @@ globalThis.WaffleExtensions = (() => {
   }
   const heartbeatMs = () => options.heartbeatMs ?? (options.createWorker ? 0 : cpu().beatMs);
   function onBeat(p, busy) {
-    watch(p);
+    watch(p); countWork(p, 0);
+    const ownWork = p.requests.size ? 0 : p.workMs;
+    p.workMs = 0;
     if (!unattended(p)) { p.cpu = []; return; }
-    p.cpu.push(Math.max(0, Number(busy) || 0));
+    p.cpu.push(Math.max(0, Number(busy) || 0) + ownWork);
     if (p.cpu.length > cpu().window) p.cpu.shift();
     if (p.cpu.length >= 3 && p.cpu.reduce((a, b) => a + b, 0) > cpu().budgetMs) cpuStop(p, "used too much processor time in the background");
   }
@@ -685,14 +698,15 @@ globalThis.WaffleExtensions = (() => {
     });
   }
   let page = null;   // {engine, show} in an editor window (extension-page.js); a host without one runs an engine straight through
-  // An engine call of an extension or script (engine-calls.js). It ends with the extension's worker.
-  async function runEngine(id, method, input) {
+  // An engine call of an extension or script (engine-calls.js). It ends with the extension's worker, and with signal.
+  async function runEngine(id, method, input, signal) {
     const p = contexts.get(id)?.pool, worker = p?.worker, job = await page.engine(method, input);
-    if (!worker || p.worker !== worker) {
+    if (!worker || p.worker !== worker || signal?.aborted) {
       job.done.catch(() => {}); // silent: cancelled
       job.cancel();
       throw Error("The request was cancelled.");
     }
+    signal?.addEventListener("abort", job.cancel, {once: true});
     return track(p, job);
   }
   async function track(p, job) {
@@ -707,13 +721,13 @@ globalThis.WaffleExtensions = (() => {
     const reads = Object.entries(spec.input || {});
     const files = await packageOf(e), E = globalThis.WaffleExtensionJobs || await globalThis.WaffleLazy.need("WaffleExtensionJobs");
     if (!worker || p.worker !== worker) throw Error("The request was cancelled.");
-    const job = E.run({key: e.id + ":" + id, spec, show: page && (job => page.show(job, spec, e.manifest.name)), args, worker: place => createWorker({network: [], job: true}, place),
+    const job = E.run({owner: e.id, spec: {...spec, entry: norm(spec.entry)}, begins: page && (job => page.show(job, spec, e.manifest.name)), args, worker: place => jobWorker(p, place),
       files: Object.fromEntries(Object.entries(files).filter(([k]) => /\.(js|json)$/.test(k))),
-      async read() {
+      async read(signal) {
         const input = {}, current = reads.length ? globalThis.WaffleProjectSession.capture(host, {revision: true, object: false}) : () => true;
         for (const [name, [method, ...given]] of reads) {
           if (c.core.handlers[method]?.[0] !== "read:project") throw Error("Job " + id + " may only read: " + method + " is no read of the API.");
-          input[name] = await c.core.call(method, given, false);
+          input[name] = await c.core.call(method, given, false, signal);
         }
         return {input, current};
       }});
@@ -946,7 +960,7 @@ globalThis.WaffleExtensions = (() => {
       approve: e ? info => approve(e, info) : undefined,
       assets: e ? path => readAsset(e, path) : undefined,
       external: e ? externalFor(e) : undefined,
-      engines: page ? (method, input) => runEngine(id, method, input) : undefined,
+      engines: page ? (method, input, signal) => runEngine(id, method, input, signal) : undefined,
       job: e ? (name, args) => runJob(e, name, args) : undefined,
       alive: () => contexts.get(id)?.core === core && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
       commandCurrent: extra.current,

@@ -744,6 +744,11 @@ globalThis.WaffleAPI = (() => {
         checkDeadline();
       }};
     }
+    // What the call at hand was made with, while its handler runs: the document that was in front then, also when the
+    // call had to wait before it could start, and the signal that ends it.
+    let asked = null;
+    const frontId = () => asked ? asked.front : host.documentId?.();
+    function under(at, fn) { const outer = asked; asked = at; try { return fn(); } finally { asked = outer; } }
     // An engine call (api-calls.js), for the document with this id or the whole project. Its engine, and what else the
     // call needs, load on first use. options.engines runs it away from this thread and answers later; without it the
     // answer is here at once. A read gives its answer; an edit what it proposes, for conclude() below. The document is
@@ -754,20 +759,20 @@ globalThis.WaffleAPI = (() => {
     function ask(method, args, id, {request, draft} = {}) {
       const call = C.find(method), feature = Object.keys(FEATURES).find(k => FEATURES[k] === method) || method;
       if (!call || !globalThis[call.engine] && !globalThis.WaffleLazy?.need) throw Error("The " + feature + " feature is unavailable in this build.");
-      const current = !request && capture({document: false}), go = f => request?.denied() || (request || checkRead(current), f());
+      const current = !request && capture({document: false}), signal = asked?.signal, go = f => request?.denied() || (request || checkRead(current), f());
       const design = () => { const p = project(); return {project: p, defs: defs(), doc: id ? documentById(p, id) : null}; };
       return then(engineOf(call), () => go(() =>
         then(call.ready?.(globalThis[call.engine], design(), args), () => go(() => {
           const input = {document: id, options: args, tool: ext.id, draft};
           if (call.lookup) return C.compute(method, input, design());
-          if (options.engines) return options.engines(method, input).catch(error => go(() => { throw error; })); // the caller checks an answer
+          if (options.engines) return options.engines(method, input, signal).catch(error => go(() => { throw error; })); // the caller checks an answer
           return globalThis.WaffleJobs.runNow("api." + method, {...input, project: project(), defs: defs()});
         }))));
     }
     const docOf = id => {
       const p = project();
       if (id) return documentById(p, id);
-      const d = p.documents.find(x => x.id === host.documentId?.()) || p.documents[0];
+      const d = p.documents.find(x => x.id === frontId()) || p.documents[0];
       if (!d) throw Error("Unknown document " + id + ".");
       return d;
     };
@@ -981,8 +986,8 @@ globalThis.WaffleAPI = (() => {
       }
       // The sheet transform comes with a sheet, or with the first script that changes objects of one.
       if (!globalThis.WaffleSchPlace && globalThis.WaffleLazy && live.documents.some(d => d.kind === "schematic" && d.items.some(i => ids.has(i.id)))) {
-        const request = pending || editRequest({mode});
-        return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || commit(label, ops, select, mode, request));
+        const request = pending || editRequest({mode}), at = asked;
+        return WaffleLazy.need("WaffleSchPlace").then(() => request.denied() || under(at, () => commit(label, ops, select, mode, request)));
       }
       const work = {...live, library: [...live.library], documents: live.documents.map(d => {
         const target = named.has(d.id) || ids.size && d.items.some(i => ids.has(i.id));
@@ -992,7 +997,7 @@ globalThis.WaffleAPI = (() => {
       // A small board move changes only the guarded geometric fields of the copied items.
       // Schematic transforms can also reroute wires; mixed and structural edits use the full diff.
       const moved = ops.length <= 32 && ops.every(o => o?.op === "move") && work.documents.every(d => !docs.has(d.id) || d.kind === "pcb") ? new Map() : null;
-      const active = host.documentId?.(), current = select && capture({revision: false});
+      const active = frontId(), current = select && capture({revision: false});
       const made = () => {
         const out = applyOps(work, ops, active, true, moved), order = moved?.size && new Map(live.documents.map((d, n) => [d.id, n]));
         const itemPairs = order ? [...moved].sort(([, a], [, b]) => order.get(a.d.id) - order.get(b.d.id) || a.at - b.at) : undefined;
@@ -1103,14 +1108,17 @@ globalThis.WaffleAPI = (() => {
       return then(ask(method, id ? {...o, doc: id} : o, id, {request, draft: mode === DRAFT}), made => {
         const denied = request.denied();
         if (denied || !("proposal" in made)) return denied || made;
-        const off = made.shown && call.show(globalThis[call.engine], {defs: defs(), doc: docOf(id)}, made.shown);
-        const done = conclude(call.label, made, id ? new Set([id]) : "all", request);
-        if (off) Promise.resolve(done).then(off, off); // silent: the caller has the error
-        return done;
+        const finish = () => conclude(call.label, made, id ? new Set([id]) : "all", request);
+        if (!made.shown) return finish();
+        const off = call.show(globalThis[call.engine], {defs: defs(), doc: docOf(id)}, made.shown);
+        return Promise.resolve().then(finish).finally(off);
       });
     }
     // These answer later in every host unless the call only asks for a report.
-    const aiPlan = (method, o) => o.dryRun ? planned(method, o) : Promise.resolve().then(() => planned(method, o));
+    function aiPlan(method, options) {
+      const o = {...options, doc: board(options.doc).id};
+      return o.dryRun ? planned(method, o) : Promise.resolve().then(() => planned(method, o));
+    }
     // Schematic netlist: JSON for tools, SPICE text for simulators. Nets with the same name
     // join across sheets; ground names map to SPICE node 0. Models and subcircuits are the
     // simulator's job: X lines name the component value as the subcircuit.
@@ -1575,6 +1583,8 @@ globalThis.WaffleAPI = (() => {
     }
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
+    // Reads of what is in front and not of one document, so another one in front makes their answer old.
+    const READS_FRONT = new Set(["project.info", "documents.active", "selection.get", "selection.items"]);
     // A command that outlives its draft still reads, and still has what is its own. Every other call may change the
     // design, the view or the selection, or run a command that does, and is refused.
     const OWN = new Set(["proposals.discard", "proposals.fields", "motion.inspect", "units.get", "features.list", "settings.get", "events.subscribe",
@@ -1585,7 +1595,8 @@ globalThis.WaffleAPI = (() => {
     // A folder project loads its members and definitions on demand. A call that reads or edits the project
     // (read:project or an edit, and documents.activate) waits until all of them are loaded, as MCP does, so
     // no document, part, net or definition is left out of its answer. Every call returns a Promise already.
-    function call(method, args = [], inProcess = true) {
+    // signal ends the engine that works for a read.
+    function call(method, args = [], inProcess = true, signal = null) {
       // A callback can read a second project or document, then switch back before commit.
       // Once another call observes the switch, the original token stays invalid.
       commandCurrent?.();
@@ -1611,9 +1622,11 @@ globalThis.WaffleAPI = (() => {
       // A script can wait before its first edit or view change. Its own edits
       // advance the edit counter, but must stay in the invoking session and draft.
       if (stale && perm !== R && !OWN.has(method)) return perm === E ? {applied:0, stale:true} : false;
-      const run = () => fn(...(Array.isArray(args) ? args : [args]));
+      // The document is settled here: the user may open another one before the answer.
+      const at = {front: host.documentId?.(), signal};
+      const run = () => under(at, () => fn(...(Array.isArray(args) ? args : [args])));
       const reads = perm === R, activate = method === "documents.activate";
-      const current = (reads || activate) && capture();
+      const current = (reads || activate) && capture({document: activate || READS_FRONT.has(method)});
       const folder = (reads || perm === E || activate) && !READS_ON_DEMAND.has(method) && folderOf(project());
       const waiting = folder && !folder.completeFor("extension") ? folder.requireClosure({purpose:"extension"}) : perm === E && arriving;
       let value;

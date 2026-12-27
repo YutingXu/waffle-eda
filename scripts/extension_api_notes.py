@@ -38,7 +38,11 @@ AREAS = [
     ("jobs", "Long work", "Jobs that the extension declares in its manifest (`contributes.jobs`)."),
     ("external", "External programs", "Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only)."),
     ("transfer", "Files", ""),
-    ("features", "Features", "Editor features exposed to extensions. Reads need read:project; edits go through proposals."),
+    ("features", "Features", "Editor features exposed to extensions. Reads need read:project; edits go through proposals. "
+        "Their engines work beside the editor, and your command's time limit stands still while it waits for one. "
+        "An answer about a design that changed meanwhile is refused, also when your own extension made the edit: wait for the answer before you edit. "
+        "One engine works at a time and extensions take turns, so a quick call can wait behind a long one of another extension. `length` and `query.connectivity` do not wait for an engine. "
+        "An extension can have 32 calls waiting, and an engine that says nothing for 5 minutes is stopped."),
     ("outputs", "Features", ""),
     ("log", "Logging", ""),
     ("version", "Logging", ""),

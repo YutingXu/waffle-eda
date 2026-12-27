@@ -3,9 +3,17 @@
 globalThis.WaffleAPICalls.register("drc", "drc", {
   drc: {
     name: "design rule check", engine: "WaffleRules",
-    // The rule modules that these rules need: a check without one says that it is missing.
-    ready: (R, {project, doc}, o) => globalThis.WaffleDRC?.prepare(o.rules || R.stored(doc, project) || undefined),
-    run: (R, {project, defs, doc}, o) => WaffleAPICalls.toPlain(R.checkBoard(doc, defs, o.rules || R.stored(doc, project) || undefined, {project, types: o.types, limit: o.limit}))
+    // The rule modules that these rules need (WaffleDRC.prepare): a check without one skips its rules. A board that was
+    // never shown has none of them, nor WaffleDRC.
+    ready(R, {project, doc}, o) {
+      const prepare = () => globalThis.WaffleDRC?.prepare(o.rules || R.stored(doc, project) || undefined), L = globalThis.WaffleLazy;
+      return globalThis.WaffleDRC || !L?.need ? prepare() : L.need("WaffleDRC").then(prepare);
+    },
+    run(R, {project, defs, doc, tell}, o) {
+      const rules = o.rules || R.stored(doc, project) || undefined, r = R.checkBoard(doc, defs, rules, {project, types: o.types, limit: o.limit, tell});
+      if (r.stats.lacks) r.complete = false;   // (a note names what is missing)
+      return WaffleAPICalls.toPlain(r);
+    }
   },
   "rules.query": {
     name: "rule query", engine: "WaffleRules", lookup: true,

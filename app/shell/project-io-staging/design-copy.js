@@ -2,6 +2,7 @@
 // A copy of the open design for a worker that is asked more than one thing about it (WaffleJobHost.open): a release
 // (release-jobs.js) and the engine calls of extensions (engine-calls.js). design-session.js keeps it up to date.
 //   design(project, options)   the copy, in parts small enough to send between two frames (open's init)
+//   again(doc, index)          one document of it again, which changed while the copy was sent
 //   take(part), project()      in the worker: puts the parts together again, and the whole design
 // The worker holds nothing that the page could not send again, so a lost worker costs time and nothing else.
 globalThis.WaffleDesignCopy = (() => {
@@ -36,11 +37,13 @@ globalThis.WaffleDesignCopy = (() => {
     const I = globalThis.WaffleI18n, language = I?.locale?.() || "en";
     yield {files, settings, language, messages: I?.catalogue?.(language) || null};
     yield* cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
-    for (const doc of project.documents) {
-      const enclosure = globalThis.WaffleMCADStep?.sendable(doc);
-      if (enclosure) yield {doc: doc.id, enclosure};
-    }
+    for (const doc of project.documents) yield* enclosure(doc);
   }
+  function* enclosure(doc) {
+    const enclosure = globalThis.WaffleMCADStep?.sendable(doc);
+    if (enclosure) yield {doc: doc.id, enclosure};
+  }
+  function* again(doc, index) { yield* cut(doc, ["project", "documents", index]); yield* enclosure(doc); }
 
   // ---------------------------------------------------------------- in the worker
   let held = null;
@@ -65,6 +68,6 @@ globalThis.WaffleDesignCopy = (() => {
     if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); }
     return held.project;
   }
-  return Object.freeze({design, cut, place, take, project, worker: Object.freeze({file: "packages/translator-worker/import-worker.js",
+  return Object.freeze({design, again, cut, place, take, project, worker: Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + globalThis.WaffleImportWorkerSource})});
 })();

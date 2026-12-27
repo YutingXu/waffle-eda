@@ -872,12 +872,12 @@ globalThis.WaffleAutoplace = (() => {
 
   // ------------------------------------------------------------------ WaffleAPI feature (AI Assistant)
   // feature(kind, project, docId, defs, o): edits the forked project (plan-calls.js), returning a report and, for
-  // place, the moves it made; dryRun leaves it alone. kind: place | route | planes.
+  // place, the moves it made; dryRun leaves it alone. kind: place | route | planes. onProgress(x): while it routes or pours.
   // What feature(kind) needs loaded first: the plane planner's calculators (WafflePlanePlanner.ready) and, to pour the
   // planes on `board`, the modules its copper rules need.
   const ready = (kind, board, project) => (kind === "planes" ? Promise.resolve(globalThis.WafflePlanePlanner?.ready())
     .then(() => board && globalThis.WafflePolygonPour?.queryReady(board, {project})) : undefined);
-  function feature(kind, project, docId, defs, o = {}) {
+  function feature(kind, project, docId, defs, o = {}, onProgress = undefined) {
     const doc = project.documents.find(d => d.id === docId) || fail("No board " + docId + ".");
     const opts = options(o);
     delete opts.doc; delete opts.dryRun;
@@ -892,12 +892,12 @@ globalThis.WaffleAutoplace = (() => {
     if (kind === "route") {
       const RP = globalThis.WaffleRoutePlanner || fail("Route planning is unavailable in this build.");
       const target = o.dryRun ? JSON.parse(JSON.stringify(doc)) : doc;
-      return {report: RP.summary(RP.run(target, defs, {...opts, project}))};
+      return {report: RP.summary(RP.run(target, defs, {...opts, project, onProgress}))};
     }
     if (kind === "planes") {
       const PL = globalThis.WafflePlanePlanner || fail("Plane planning is unavailable in this build.");
       const pl = PL.plan(doc, defs, {...opts, project});
-      return {report: PL.summary(pl, o.dryRun ? null : PL.apply(doc, defs, pl, {project}))};
+      return {report: PL.summary(pl, o.dryRun ? null : PL.apply(doc, defs, pl, {project, onProgress}))};
     }
     fail("Unknown planner " + kind + ".");
   }

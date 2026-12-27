@@ -9,13 +9,17 @@ if (!globalThis.WaffleJobs && typeof require === "function") require("../jobs/jo
 //         engine   the global it runs, handed to the functions below; it is loaded first where modules load on demand
 //         ready(engine, design, options)         loads what else this call needs, on the page; may answer later
 //         run(engine, design, options)           a read: its answer, as plain data
+//     or  steps(engine, design, options)         a read of what the page keeps up to date from edit to edit, as a generator:
+//                                                the editor answers it on the page, between two frames. undefined: the
+//                                                design changed meanwhile, or another reader took the pass, so ask again
 //     or  plan(engine, design, options)          an edit of design.project, which is a copy: {out, shown}. out goes
 //                                                back to the caller, with what became of the edit
 //         label    the edit's name; whole: it may change any document, not only the one asked for
 //         dry      options.dryRun asks for out alone
 //         show(engine, design, shown)            draws `shown` while the user reviews the edit, on the page. Gives what ends it
 //         lookup   a read of what the page keeps ready anyway (milliseconds on a large board), so it makes no job
-//   design: {project, defs, doc, draft, tell}     doc: the document asked for; draft: for a drafted preview; tell(x): progress
+//   design: {project, defs, doc, draft, tell, journal}   doc: the document asked for; draft: for a drafted preview;
+//     tell(x): progress, which a long engine must give (engine-calls.js ends one that is silent); journal: with steps, on the page
 globalThis.WaffleAPICalls = (() => {
   const J = globalThis.WaffleJobs, calls = new Map();
   const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -98,6 +102,7 @@ globalThis.WaffleAPICalls = (() => {
    *  {proposal, out, shown}: nothing is changed here. */
   function compute(method, {document: id, options, tool, draft}, {project, defs}, tell) {
     const call = calls.get(method), engine = globalThis[call.engine], at = p => id ? documentById(p, id) : null;
+    if (call.steps) { const steps = call.steps(engine, {project, defs, doc: at(project)}, options); let step; do step = steps.next(); while (!step.done); return step.value; }
     if (call.run) return call.run(engine, {project, defs, doc: at(project), tell}, options);
     const dry = call.dry && options.dryRun, after = dry ? fork(project, "all", true) : fork(project, id && !call.whole ? new Set([id]) : "all", false);
     const {out, shown} = call.plan(engine, {project: after, defs, doc: at(after), draft, tell}, options);

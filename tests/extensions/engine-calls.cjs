@@ -1,15 +1,17 @@
 "use strict";
 // The engine calls of WaffleAPI in the background (api-calls.js, engine-calls.js), from the packaged worker on a real
 // thread: each answers what the same call answers without a page, the window stays free, an extension's own time limit
-// stands still meanwhile, and whatever ends the extension or leaves the project ends the engine too.
+// stands still meanwhile, and whatever ends the extension or leaves the project ends the engine too. Extensions take
+// turns, a copper refill while the design is sent is sent too, and there is never a second worker. What the page keeps up
+// to date from edit to edit is answered there, in steps, and a long engine says that it works.
 require("../support/utc.cjs");
-const assert = require("node:assert/strict"), path = require("node:path");
+const assert = require("node:assert/strict"), path = require("node:path"), fs = require("node:fs");
 const threads = require("../support/worker-threads.cjs"), {realmWorker} = require("./extension-realm.js"), {appFile} = require("../support/app-source-paths.cjs");
 const app = path.join(__dirname, "../../app/");
 require(app + "translator-worker-modules.js"); require(app + "worker-source.js");
 const ALL = WaffleTranslatorWorkerModules.design;
 for (const name of ALL) require(app + name);
-for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js", "kernel/runtime/project-session.js"]) require(app + name);
+for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js", "kernel/runtime/project-session.js", "kernel/transactions/undo-store.js", "packages/connectivity/connectivity-live.js"]) require(app + name);
 globalThis.WaffleBuiltinExtensionManifests = [];
 globalThis.WaffleDiagnostics = {performance: null};
 globalThis.WafflePref = {get: (key, fallback) => fallback};
@@ -18,18 +20,20 @@ globalThis.WafflePref = {get: (key, fallback) => fallback};
 let BUSY = 0;
 const slow = ms => `{ let real; Object.defineProperty(globalThis, "WaffleRules", {configurable: true, get: () => real, set(v) {
   real = Object.freeze({...v, checkBoard(...a) { const t = Date.now(); while (Date.now() - t < ${ms}); return v.checkBoard(...a); }}); }}); }\n`;
-const page = threads.install({prepare: text => BUSY ? slow(BUSY) + text : text});
-for (const name of ["shell/loader-workers/job-host.js", "packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js", "shell/project-io-staging/design-session.js", "shell/extension-host/engine-calls.js",
+let together = 0;   // the most workers at once
+const page = threads.install({prepare: text => { together = Math.max(together, page.alive() + 1); return BUSY ? slow(BUSY) + text : text; }});
+for (const name of ["shell/loader-workers/job-host.js", "packages/translator-worker/import-worker-client.js", "packages/translator-worker/translator-jobs.js", "shell/project-io-staging/design-session.js", "shell/extension-host/turns.js", "shell/extension-host/engine-calls.js", "shell/extension-host/extension-jobs.js",
   "kernel/runtime/atrium-api.js", "kernel/runtime/extension-host-worker.js"]) require(app + name);
 // Without a page, as MCP and the command line have it: straight through.
 const headless = project => WaffleAPI.headless(Waffle.clone(project), {extension: {id: "test.calls", permissions: WaffleAPI.SCRIPT_PERMISSIONS}}).api;
 
 const listeners = new Map();
-let project = WaffleParts.example(), epoch = 1, revision = 0;
+let project = WaffleParts.example(), epoch = 1, revision = 0, refills = 0;   // refills: they move the revision and are no edit
 const board = project.documents.find(d => d.kind === "pcb").id;
-let front = board; // the document in front
+let front = board, defs = null, drag = null; // front: the document in front
 const editor = {
-  project: () => project, activeProjectId: () => "session", session: () => ({projectEpoch: epoch}), projectEpoch: () => epoch, revision: () => revision, authoredRevision: () => revision, afterWorkspaceGesture: copy => copy(),
+  project: () => project, activeProjectId: () => "session", session: () => ({projectEpoch: epoch}), projectEpoch: () => epoch, revision: () => revision + refills, authoredRevision: () => revision, afterWorkspaceGesture: copy => copy(),
+  defs: () => { if (defs?.of !== project) defs = {of: project, map: WaffleAPICalls.defsOf(project)}; return defs.map; }, drag: () => drag,
   doc: () => project.documents.find(d => d.id === front), currentId: () => front, documentId: () => front, folderProject: () => undefined, selection: () => new Set(), select() {},
   capture: o => WaffleProjectSession.capture(editor, o), edit(fn) { fn(); revision++; }, amend(fn) { fn(); revision++; }, info() {}, activate() {}, runAction() {}, exportFile: () => true, locate() {},
   on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); return () => listeners.get(event).delete(fn); }
@@ -42,7 +46,7 @@ const X = WaffleExtensions, T = WaffleTrace, wait = ms => new Promise(give => se
 // Ids that a call makes are new each time: they are compared by their order, and a digest that covers them is left out.
 function plain(x) {
   const ids = new Map();
-  return JSON.stringify(x, (k, v) => k === "ms" || /Ms$|^time$|^created|^contours$/.test(k) ? undefined : v)?.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, id => { if (!ids.has(id)) ids.set(id, "id" + ids.size); return ids.get(id); })
+  return JSON.stringify(x, (k, v) => k === "ms" || k === "candidates" || /Ms$|^time$|^created|^contours$/.test(k) ? undefined : v)?.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, id => { if (!ids.has(id)) ids.set(id, "id" + ids.size); return ids.get(id); })
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/g, "now");
 }
 const quiet = what => { assert.deepEqual(T.openSpans(), [], what + ": nothing is left open"); assert.equal(page.alive(), 0, what + ": no worker is left"); };
@@ -52,6 +56,8 @@ function watchWindow() {
   const timer = setInterval(() => { const now = Date.now(); gap = Math.max(gap, now - last); last = now; }, 5);
   return () => { clearInterval(timer); return Math.max(gap, Date.now() - last); };
 }
+
+const atWork = async name => { for (let i = 0; i < 400 && !T.openSpans().some(s => s.name === name && s.type === "request"); i++) await wait(5); assert.ok(T.openSpans().some(s => s.name === name), name + " is at work"); };
 
 require("../support/async-suite.cjs")(async () => {
   // ---- each call, in the worker and straight through
@@ -123,6 +129,47 @@ require("../support/async-suite.cjs")(async () => {
     for (let i = 0; i < 400 && !T.openSpans().some(s => s.name === "api.erc" && s.type === "request"); i++) await wait(5);
     editor.edit(() => { editor.doc().name = "Renamed again"; });
     await assert.rejects(late, /The design changed while preparing the request/, "an answer about the design before an edit is refused");
+
+    // A copper refill that lands while the design is sent is no edit: what changed is sent again, and the answer is about
+    // the copper as it is now. An edit refuses the call, and so does a design that never comes to rest.
+    const real = WaffleDesignCopy, refill = () => { editor.doc().name = "Refill " + ++refills; };
+    const during = (change, always) => {   // once the board's name is sent
+      let once = true;
+      globalThis.WaffleDesignCopy = {...real, *design(...given) {
+        const all = real.design(...given), at = project.documents.indexOf(editor.doc());
+        for (let took, first = true;;) {
+          const {done, value} = all.next(took);
+          if (done) return;
+          took = yield value;
+          if (first && +value.path?.[2] === at && (once || always)) { first = once = false; change(); }
+        }
+      }};
+    };
+    during(refill);
+    editor.edit(() => {});
+    const workers = page.started.length;
+    assert.equal((await core.api.simulation.channel(net, {doc: board})).doc.name, "Refill 1", "the refill is in the copy");
+    assert.equal((await core.api.simulation.channel(net, {doc: board})).doc.name, "Refill 1");
+    assert.equal(page.started.length, workers + 1, "by the same worker, which is kept");
+    for (const [what, change, always] of [["an edit", () => editor.edit(() => {}), false], ["a refill without end", refill, true]]) {
+      during(change, always); editor.edit(() => {});
+      await assert.rejects(core.api.erc(), /The design changed while preparing the request/, what);
+    }
+    // A release holds what its checks read: there a refill refuses too.
+    during(refill); editor.edit(() => {});
+    const copy = WaffleDesignSession.open("The design changed while preparing the release.", {worker: WaffleDesignCopy.worker});
+    await copy.ready(new AbortController().signal);
+    await assert.rejects(copy.run("api.erc", {options: {}, files: ALL}).done, /while preparing the release/);
+    copy.close(); globalThis.WaffleDesignCopy = real;
+
+    // ---- turns
+    const ask = tool => { const c = WaffleEngineCalls.run("erc", {options: {}, tool}); return {...c, done: c.done.then(() => ended.push(tool), error => error.message)}; }, ended = [];
+    const many = Array.from({length: 40}, () => ask("greedy")), other = ask("other");
+    await other.done;
+    assert.ok(ended.length <= 3, "another extension has its turn after the call at work, not after all of them: " + ended);
+    const refused = (await Promise.all(many.map(c => c.done))).filter(x => typeof x === "string");
+    assert.equal(refused.length, 7, "one at work and 32 that wait"); assert.match(refused[0], /already has 32 calls waiting/);
+
     epoch++; // another project
     const left = [core.api.erc(), core.api.bom()].map(call => call.then(() => "answered", error => error.message));
     await wait(0); epoch++; emit("replace");
@@ -171,6 +218,138 @@ require("../support/async-suite.cjs")(async () => {
     quiet(name);
     X.setSafeMode(false); await X.setEnabled("test.long", true);
   }
+  // Ending a call that waits ends neither the one at work nor its place: the next one waits on.
+  {
+    for (const id of ["test.waits", "test.next"]) await install(id, main(id), 300);
+    editor.edit(() => {});
+    const first = X.execute("test.long.go");
+    await atWork("api.drc");
+    const waits = X.execute("test.waits.go").catch(error => error.message);
+    await wait(50);
+    const next = X.execute("test.next.go"), before = page.started.length;
+    await wait(50); X.setEnabled("test.waits", false);
+    assert.equal(typeof await waits, "string");
+    assert.equal(await first, await next, "both are answered");
+    assert.equal(page.started.length, before, "by one worker");
+  }
+  // Another document in front changes no answer about the one asked for: named, in front at the call, or in front when
+  // the call began to wait for a folder project's files.
+  {
+    const sheet = project.documents.find(d => d.kind !== "pcb").id, found = headless(project).drc().violations.length;
+    const said = async code => { const r = await X.runScript(code, {timeoutMs: 5000}); return r.ok ? r.value : r.error.message; };
+    editor.edit(() => {});
+    for (const code of ["return (await api.drc({doc: " + JSON.stringify(board) + "})).violations.length;", "return (await api.drc()).violations.length;"]) {
+      const answer = said(code);
+      await atWork("api.drc"); front = sheet;
+      assert.equal(await answer, found, code);
+      front = board;
+    }
+    let loaded; const closure = new Promise(give => { loaded = give; }), folder = {completeFor: () => false, requireClosure: () => closure};
+    editor.folderProject = () => folder;
+    const core = WaffleAPI.create(editor, {extension: {id: "test.folder", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+    const count = core.api.items.count(), fronts = [core.api.selection.items(), core.api.documents.active(), core.api.project.info()].map(p => p.catch(error => error.message));
+    front = sheet; loaded();
+    assert.equal(await count, project.documents.find(d => d.id === board).items.length, "the document in front at the call");
+    for (const answer of await Promise.all(fronts)) assert.match(answer, /The design changed/, "what tells of the one in front");
+    front = board; editor.folderProject = () => undefined;
+  }
+  // Cancel in the bar of a declared job ends the engine that reads its input.
+  {
+    const bars = [];
+    globalThis.WaffleUIKit = {statusJob(job, words) { bars.push({job, said: null}); job.subscribe(p => { bars[0].said ??= words(p); }); }};
+    await X.install({"main.js": `exports.activate = api => { api.commands.register("test.reads.go", () => api.jobs.run("read")); };`, "read.js": "exports.run = () => 1;",
+      "waffle-extension.json": JSON.stringify({id: "test.reads", name: "Reads", version: "1.0.0", apiVersion: 1, main: "main.js", permissions: ["read:project", "ui:command"], activationEvents: ["onCommand:test.reads.go"],
+        contributes: {commands: [{command: "test.reads.go", title: "Go"}], jobs: [{id: "read", title: "Read", entry: "read.js", input: {found: ["drc"]}}]}})});
+    editor.edit(() => {});
+    const outcome = X.execute("test.reads.go").then(() => "finished", error => error.message);
+    await atWork("api.drc");
+    for (let i = 0; i < 400 && !bars.length; i++) await wait(5);
+    assert.equal(bars[0].said, "Reads: Read", "the extension and the job, before the job says anything");
+    bars[0].job.cancel();
+    assert.equal(await outcome, "Cancelled.");
+    await wait(20); quiet("Cancel in the bar");
+  }
+  // What the page keeps up to date is answered there: no copy is sent after an edit, the page has its turns, and an engine
+  // at work holds nothing up.
+  {
+    const doc = editor.doc(), nets = [...new Set(doc.items.filter(i => i.kind === "track").map(i => i.net))], count = doc.items.length;
+    editor.edit(() => { for (let i = 0; i < 6000; i++) { const x = 200 + (i % 100) * 3, y = Math.floor(i / 100); doc.items.push({id: "row" + i, kind: "track", layer: "Top", net: nets[i % nets.length], width: 0.2, points: [[x, y], [x + 2.5, y + 0.1]]}); } });
+    const reads = {length: {options: {doc: board}}, "query.connectivity": {options: {}}}, ask = method => WaffleEngineCalls.run(method, {...reads[method], document: board, tool: "test"});
+    const long = X.execute("test.long.go").catch(error => error.message);
+    await atWork("api.drc");
+    const started = page.started.length;
+    let clock = performance.now(); performance.now = () => clock += 7;   // each step takes its slice of the page's time
+    for (const method of Object.keys(reads)) {
+      let turns = 0, over = false;
+      const count = () => { turns++; if (!over) setImmediate(count); }; setImmediate(count);
+      const answer = await ask(method).done; over = true;
+      assert.ok(turns > 3, method + ": the page had " + turns + " turns meanwhile");
+      assert.equal(plain(answer), plain(WaffleAPICalls.compute(method, {document: board, options: reads[method].options}, {project: Waffle.clone(project), defs: editor.defs()})), method + ": as without a page");
+    }
+    assert.ok(T.openSpans().some(s => s.name === "api.drc"), "the engine still works");
+    assert.equal(typeof await long, "number");
+    for (const method of Object.keys(reads)) {
+      editor.edit(() => { doc.items.at(-1).width += 0.01; });
+      await ask(method).done;
+      // An edit refuses it, as it does everywhere; a refill or a drag does not.
+      editor.edit(() => { doc.items.at(-1).width += 0.01; });
+      const late = ask(method); await new Promise(setImmediate); editor.edit(() => { doc.items.at(-1).width += 0.01; });
+      await assert.rejects(late.done, /The design changed while preparing the request/, method);
+      const refilled = ask(method); await new Promise(setImmediate); refills++;
+      assert.ok(await refilled.done, method + ": a refill");
+      drag = {before: {}};
+      let given = false; const held = ask(method); held.done.then(() => { given = true; });
+      await wait(150); assert.equal(given, false, method + ": a drag moves objects without an edit"); drag = null;
+      assert.ok(await held.done);
+      const stopped = ask(method); await new Promise(setImmediate); stopped.cancel();
+      await assert.rejects(stopped.done, {cancelled: true});
+    }
+    delete performance.now; assert.equal(page.started.length, started, "no copy was sent");
+    // One large net is no single step.
+    const net = {...doc, items: Array.from({length: 400}, (_, i) => ({id: "v" + i, kind: "via", net: "GND", x: i % 20, y: Math.floor(i / 20), diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}))};
+    assert.ok([...WaffleLength.lengthSteps(net, editor.defs())].length > 50, "one net in steps");
+    editor.edit(() => { doc.items.length = count; });
+    await wait(20); assert.deepEqual(T.openSpans(), [], "reads on the page");
+  }
+  // An engine that may work for minutes says that it does, or the silence limit would end it.
+  {
+    const bare = Waffle.clone(project), doc = bare.documents.find(d => d.id === board);
+    doc.items = doc.items.filter(i => !["track", "via"].includes(i.kind));
+    const area = [[2, 2], [28, 2], [28, 18], [2, 18]];
+    doc.items.push(WafflePolygonPour.make(area, {net: "GND", layer: "Bottom", pourIndex: 0}));
+    for (const [method, options] of [["drc", {}], ["pour", {}], ["route", {}], ["routePlan", {}], ["planes", {}], ["outputs.build", {}]]) {
+      const call = WaffleAPICalls.find(method), defs = WaffleAPICalls.defsOf(bare); let told = 0;
+      await call.ready?.(globalThis[call.engine], {project: bare, doc}, options);
+      WaffleAPICalls.compute(method, {document: board, options}, {project: bare, defs}, () => { told++; });
+      assert.ok(told > 0, method + " tells its progress");
+    }
+  }
+  // Rules that no module here can check: the check is not complete, and says what is missing.
+  {
+    const kept = globalThis.WaffleCreepage, rules = Waffle.clone(WaffleRules.stored(editor.doc(), project) || WaffleRules.defaults());
+    rules.list = [...rules.list, WaffleRules.make("creepage", "Creepage")];
+    const check = () => WaffleAPICalls.compute("drc", {document: board, options: {rules}}, {project, defs: editor.defs()});
+    assert.equal(check().complete, true);
+    globalThis.WaffleCreepage = undefined;
+    const r = check(); globalThis.WaffleCreepage = kept;
+    assert.equal(r.complete, false); assert.ok(r.notes.some(n => /need the creepage module/.test(n)));
+  }
+  // Every *-calls.js there is, is loaded in each of the three places: the page and its worker (lazy.js, of which the
+  // worker's list is made) and Python's.
+  {
+    const packages = path.join(app, "packages"), there = fs.readdirSync(packages).flatMap(p => fs.statSync(path.join(packages, p)).isDirectory() ? fs.readdirSync(path.join(packages, p)).filter(f => f.endsWith("-calls.js")).map(f => "packages/" + p + "/" + f) : []).sort();
+    assert.deepEqual(ALL.filter(f => f.startsWith("packages/") && f.endsWith("-calls.js")).sort(), there, "app/lazy.js");
+    assert.deepEqual([...fs.readFileSync(path.join(app, "../mcp/board_runner.py"), "utf8").matchAll(/"([\w-]+\/[\w-]+-calls)"/g)].map(m => "packages/" + m[1] + ".js").sort(), there, "mcp/board_runner.py");
+  }
+  // The preview of a plan ends also when its edit fails at once.
+  {
+    const calls = [], real = WaffleAutoplace;
+    globalThis.WaffleAutoplace = {...real, ready() {}, preview: {show: () => calls.push("show"), clear: () => calls.push("clear")}};
+    const core = WaffleAPI.create(editor, {extension: {id: "test.preview", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, engines: async () => ({proposal: {version: 2, ops: [], pad: "x".repeat(9e6)}, out: {}, shown: []})});
+    await assert.rejects(async () => core.api.proposals.draft("autoplace", {doc: board}), /too large to hold for review/);
+    assert.deepEqual(calls, ["show", "clear"]);
+    globalThis.WaffleAutoplace = real;
+  }
   // An answer about a design that changed since is refused.
   {
     const outcome = X.execute("test.long.go").then(() => "finished", error => error.message);
@@ -180,6 +359,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(await outcome, /The design changed while preparing the request/);
   }
   X.shutdown(); epoch++; emit("replace");
+  assert.equal(together, 1, "never two workers, so never two copies of the design");
+  // The copy is let go 30 s after the last call (shorter here).
+  {
+    const later = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...given) => later(fn, ms === 30000 ? 300 : ms, ...given);
+    BUSY = 0;
+    await WaffleEngineCalls.run("erc", {options: {}, tool: "test"}).done;
+    assert.equal(page.alive(), 1, "kept for the next call"); await wait(600);
+    quiet("30 s later"); globalThis.setTimeout = later;
+  }
   page.restore();
   console.log("PASS engine calls: the worker's answers are those without a page; the window stays free; every way to stop ends the engine");
 });
