@@ -4,7 +4,9 @@
 //   op assembly_child    {keys, working, manufacturing, notes}  takes the project folder-project.js read beside the bound
 //                                                  one, for a release with the import data its files are made with
 //   op assembly_missing  {keys, reason, text}      or why it could not be read
-//   op assembly_report   {section, uses, trace, attempt, build, offset, limit}
+//   op assembly_models   {keys}                    -> {models: [{sha256, byteLength, path}]}, the STEP files the clearance of
+//                                                  these children needs; assembly_model takes the text of one, as its shape
+//   op assembly_report   {section, uses, trace, attempt, build, gap, offset, limit}
 //   op assembly_edit     {edits}                   on the working copy
 //   op assembly_plan     {build, date, overrides, ...}  the checks and board orders of a release
 //   op assembly_release  the same                       its files, fetched with release_file; assembly_record adds the record
@@ -16,7 +18,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const quote = v => JSON.stringify(v);
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
-  let children = new Map();
+  let children, shapes; // shapes: of the STEP models the children only refer to
+  const letGo = () => { children = new Map(); shapes = new Map(); };
+  letGo();
 
   // ------------------------------------------------------------------ names
   // One row of a list by its ID or name. A name that several have is refused.
@@ -77,7 +81,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // Names and paths are followed through the edits, since a later one may use what an earlier one gave.
   function sources({edits = [], attempt}, ctx) {
     const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
-    children = new Map();
+    letGo();
     const ask = (row, revision) => { if (revision === "working") row.working = true; else if (revision !== undefined) row.revisions.push(revision.id ?? revision); };
     const named = ref => [...names].filter(([id, {name}]) => id === ref || name.toLowerCase() === String(ref).trim().toLowerCase()).map(([, entry]) => entry);
     if (edits.some(e => e.op !== "remove") || !edits.length) for (const s of model.sources.values()) if (s.project.id !== p.id) {
@@ -98,6 +102,22 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (op === "set" && name !== undefined) for (const entry of named(id)) entry.name = name;
     }
     return {sources: [...rows.values()]};
+  }
+  // The clearance of the boards that have a position. A shape is kept by the file it is in, and its text is not.
+  const fileOf = ref => ref.sha256 + "/" + ref.byteLength, placed = p => [...S.read(p).instances.values()].some(i => i.pose);
+  const clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap, modelMesh: (asset, text) => text ? G.WaffleSTEPImport.ensure(text) : asset?.model && shapes.get(fileOf(asset.model)) || G.WaffleSTEPImport.cachedAsset(asset)});
+  function models({keys}, ctx) {
+    const p = ctx.project(), {instances} = S.read(p), need = new Map();
+    for (const {path, project, board} of S.select(p, children).selected) if (instances.get(path[0]).pose && keys.includes(instances.get(path[0]).source))
+      for (const {slot: {model}} of G.WafflePartModels.files(project, [project.documents.find(d => d.id === board)])) if (!shapes.has(fileOf(model))) need.set(fileOf(model), model);
+    return {models: [...need.values()].map(ref => ({sha256: ref.sha256, byteLength: ref.byteLength, path: G.WaffleFormat2Model.modelPath(ref)}))};
+  }
+  function model(ref, _, body) {
+    const SI = G.WaffleSTEPImport;
+    let shape;
+    try { shape = SI.tessellate(body); } catch (error) { shape = SI.failure(error.message); } // silent: probe. The clearance names the part whose model has no shape.
+    shapes.set(fileOf(ref), shape);
+    return {};
   }
   const keep = (keys, child) => { for (const key of keys) children.set(key, child); return {}; };
 
@@ -136,6 +156,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   function report(a, ctx) {
     const p = ctx.project(), model = S.read(p), section = a.section || (a.uses !== undefined ? "instances" : "findings"), r = S.report(p, children);
+    if (a.gap !== undefined && section !== "clearance") fail("gap: It is the least distance between boards in section clearance, not in " + section + ".");
     if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
     const names = new Map([...model.sources.values()].map(s => [s.id, s.name])), design = {sources: r.sources.map(s => ({...s, name: names.get(s.source)}))};
     const head = {complete: r.complete, blocking: countOf(r.findings).errors, findings: countOf(r.findings),
@@ -155,6 +176,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
       head.build = a.build ?? 1;
       items = section === "outputs" ? out.jobs : out.parts;
       if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, unplaced: out.unplaced});
+    } else if (section === "clearance") {
+      const fit = clearance(p, a.gap), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
+      items = fit.findings;
+      Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
+      head.examined.not_checked = [];
+      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (section !== "findings") items = table(p, model, r, section, a.uses);
     const shown = ctx.page(items, a);
     return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};
@@ -202,6 +229,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const row = instance(S.read(p), id, at + ".id"), on = pose?.on && contactOf(p, pose.on, at + ".pose.on");
       return S.edit(p, {op: "place", instance: row.id, pose: pose && {datum: pose.datum ? contactOf(p, [row.id, ...pose.datum], at + ".pose.datum").contact : null, on: on || null, at: pose.at || [0, 0, 0], turn: pose.turn || [0, 0, 0]}});
     },
+    // The position a direct connection gives, stored like any other: the connection does not hold the board there.
+    seat(p, {id, connection, height}, at) {
+      const model = S.read(p), row = instance(model, id, at + ".id");
+      return S.edit(p, {op: "place", instance: row.id, pose: G.WaffleAssemblyFit.seat(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height})});
+    },
     publish(p, {id, name, interface: which, contacts}, at) {
       const model = S.read(p), row = source(model, id, at + ".id"), {selected} = S.select(p, children), hit = selected.find(s => model.instances.get(s.path[0]).source === row.id);
       if (!hit) fail(at + ".id: The board of " + row.name + " cannot be read. " + (children.get(row.id)?.text || ""));
@@ -222,17 +254,20 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
 
   // ------------------------------------------------------------------ quantities, board orders and release
+  // What a release checks of the positions. A product without any has no such check, and its row says so.
+  const checked = (p, a) => placed(p) ? {...a, fit: clearance(p)} : a;
   // The checks and board orders of a release, which is not made.
   function plan(a, ctx) {
-    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build, a), checks = D.gate(p, children, a);
+    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build, a), checks = D.gate(p, children, checked(p, a));
     const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blocking = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]).map(c => c.id);
     // The ID of a check has that of a child's variant in it, which is the child's own text.
     return {complete, ready: complete && !blocking.length, blocking: blocking.length, untrusted_design_text: {blocking, jobs, checks}};
   }
   // The files wait in ctx.state for release_file, as those of a board's release do.
   function release(a, ctx) {
+    const p = ctx.project();
     let out;
-    try { out = G.WaffleAssemblyRelease.release(ctx.project(), children, a); }
+    try { out = G.WaffleAssemblyRelease.release(p, children, checked(p, a)); }
     catch (error) { throw error.gates ? Error(error.message + " With dry_run, the same build lists every check with its ID.") : error; }
     ctx.state.release = out;
     return {name: out.name, ok: out.ok, files: out.files.length, untrusted_design_text: {notes: out.notes, instances: out.record.build.instances}};
@@ -251,13 +286,14 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return {imported: !!child.provenance?.length};
     },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
+    assembly_models: models, assembly_model: model,
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
   };
-  // The decoded children are let go once the call that read them has its answer.
-  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing"]);
-  return Object.freeze({headless(op, a, ctx) {
+  // The decoded children and the shapes are let go once the call that read them has its answer.
+  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing", "assembly_models", "assembly_model"]);
+  return Object.freeze({headless(op, a, ctx, body) {
     const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
-    try { return run(a, ctx); }
-    finally { if (!READING.has(op)) children = new Map(); }
+    try { return run(a, ctx, body); }
+    finally { if (!READING.has(op)) letGo(); }
   }});
 })();

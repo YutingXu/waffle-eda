@@ -14,21 +14,24 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import time
+import zlib
 
 from board_runner import APP, HERE, MODULES, ToolLimit
 import commands
-from folder_design import FolderProject
+from folder_design import FolderProject, verified_model
 from folder_files import FolderError, FolderFiles, is_folder_selection
 from foreign_design import resolve_workspace_path
 
 MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "folder-project-mcp", "revision-store"), False)
+MODULES["assembly-fit"] = (APP / "packages/assemblies/assembly-fit.js", ("assembly", "collision-3d", "geometry-material", "part-models"), False)
 MODULES["assembly-release"] = (APP / "packages/assemblies/assembly-release.js", ("assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom"), False)
 ENGINE = ("assembly-mcp",)
+FIT = (*ENGINE, "assembly-fit")
 
 
 def release_engine(au):
     """What the release of a board needs, for each child."""
-    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", *(("odb",) if "odb" in au.butter_enabled else ()))
+    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", *(("odb",) if "odb" in au.butter_enabled else ()))
 
 
 class Unread(ValueError):
@@ -51,7 +54,7 @@ PART = {"type": "object", "additionalProperties": False, "required": ["id", "qua
 # What each edit needs and what else it takes.
 EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant")), "set": (("id",), ("name", "variant", "path")), "remove": (("id",), ()),
          "connect": (("from", "to"), ("id", "name", "pins", "harness")), "copy_pairing": (("id", "copies"), ()),
-         "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "publish": (("id", "name", "contacts"), ("interface",))}
+         "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("id", "name", "contacts"), ("interface",))}
 
 
 def tools(T, edit, page):
@@ -77,24 +80,28 @@ def tools(T, edit, page):
             "on": dict(CONTACT, description="[installed board, interface, contact] it stands on. Omitted: the origin of the product."),
             "datum": {"type": "array", "items": S(160, minLength=1), "minItems": 1, "maxItems": 2, "description": "[interface, contact] of this board that is put there. Omitted: its own origin."},
             "at": dict(XYZ, description="Offset in mm [x, y, z]."), "turn": dict(XYZ, description="Degrees about X, then Y, then Z.")}},
+        "connection": S(160, minLength=1, description="seat: ID or name of the connection the board is placed by. The boards touch there, so it has no harness."),
+        "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts that face each other, such as the height of a pressed spring (default 0)."},
         "interface": S(160, minLength=1, description="publish: the interface kept in this product to change, by ID or name, when name is a new name for it."),
         "contacts": commands.CONTACTS}}
     T.append(("assembly_report", "Report on a product made of boards of other Waffle projects (read-only; the other projects are only read). section: findings (default: open, missing or "
               "mismatched contacts, joined nets, unreadable or unreleased children), instances (installed boards with revision and variant), interfaces (the contacts each board offers), "
-              "connections (every wire with net, role and state), quantities (parts for a build) or outputs (the PCB orders for it). uses lists the installed boards of one child, trace follows "
+              "connections (every wire with net, role and state), quantities (parts for a build), outputs (the PCB orders for it) or clearance (boards that go into each other or come nearer "
+              "than gap, and contacts that do not meet, for boards that have a position; the 3D bodies of parts are read). uses lists the installed boards of one child, trace follows "
               "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
-              "then no finding does not mean that all is well." + AU.UNTRUSTED_NOTE,
-              dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs"]},
+              "then no finding does not mean that all is well. For clearance it is also false when a board has no position or a 3D body could not be read." + AU.UNTRUSTED_NOTE,
+              dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
                    **{"try": {"type": "object", "additionalProperties": False, "required": ["id"], **AU.needs("revision", "variant", only=True), "properties": {
                        "id": S(160, minLength=1, description="A board source, or one installed board, by ID or name."), "revision": REVISION, "variant": CHILD_VARIANT}}},
-                   build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products, for quantities and outputs (default 1)."}, **page), [], "read"))
+                   build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products, for quantities and outputs (default 1)."},
+                   gap={"type": "number", "minimum": 0, "maximum": 1000, "description": "Least distance between boards in mm, for clearance (default 1)."}, **page), [], "read"))
     T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. The edits run in order, all or none, and later ones can name what "
               "earlier ones added. add_board installs a board at one revision and variant; set renames a row, changes a variant or the path of a source; remove takes a row away with what "
               "depends on it; connect joins two interfaces, or replaces the connection id; copy_pairing repeats its wires for other boards; update_revision moves a source, or some of its "
-              "boards, to another revision; place sets a position; publish keeps an interface here for a board that was released without one (run_command publish_interface makes one in the "
-              "board's own project). The other projects are never changed." + AU.UNTRUSTED_NOTE,
+              "boards, to another revision; place sets a position; seat works one out from the contacts of a connection; publish keeps an interface here for a board that was released "
+              "without one (run_command publish_interface makes one in the board's own project). The other projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
     T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
               "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
@@ -133,10 +140,11 @@ def locate(au, path):
     return real
 
 
-def read_children(au, release=False, **ask):
+def read_children(au, release=False, models=False, **ask):
     """Read every child the call needs into the engine, beside the bound project. One that cannot be read is kept as
     missing with the reason, so the answer is incomplete, not refused. release: with the import data its files are made
-    with. Returns ({manifest path: {member: SHA-256} of what must stay as it was read}, whether a child has import data)."""
+    with. models: with the STEP models of the boards that have a position. Returns ({manifest path: {member: SHA-256} of
+    what must stay as it was read}, whether a child has import data)."""
     groups, versions, imported = {}, {}, False
 
     def miss(rows, reason, text):
@@ -150,7 +158,7 @@ def read_children(au, release=False, **ask):
             miss([row], "no-access", unreadable(row["path"], error))
     for path, rows in groups.items():
         try:
-            manifest, versions[manifest], data = read_child(au, path, rows, release)
+            manifest, versions[manifest], data = read_child(au, path, rows, release, models)
             imported = imported or data
         except ToolLimit:
             raise
@@ -168,8 +176,8 @@ def unreadable(path, error):
     return "The project at " + path[:200] + " cannot be read: " + (error.strerror or type(error).__name__) + "."
 
 
-def read_child(au, path, rows, release):
-    files = FolderFiles(path)
+def read_child(au, path, rows, release, models):
+    files, packed, keys = FolderFiles(path), [], [r["key"] for r in rows]
     try:
         child = FolderProject(files, au.runner, beside=True)
         with files.snapshot() as (read, seen):
@@ -189,10 +197,32 @@ def read_child(au, path, rows, release):
                     child.run("start", manifest)
             need = child.run("revision_needs", revisions=[ref for r in rows for ref in r["revisions"]])[0]
             child.read_packs(read, need["packs"], need["assets"])
-            made = au.js("assembly_child", {"keys": [r["key"] for r in rows], "working": working, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
+            made = au.js("assembly_child", {"keys": keys, "working": working, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
+            for ref in au.js("assembly_models", {"keys": keys}, modules=FIT)[0]["models"] if models else ():
+                try:
+                    packed.append((ref, read(ref["path"])))
+                except FolderError as error:
+                    # The model is missing or not what its name says. The clearance names the part that has it.
+                    if error.state == "conflict" and list(error.paths) != [ref["path"]]:
+                        raise
+        for ref, data in packed:
+            read_model(au, ref, data)
         return files.path, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"]
     finally:
         files.close()
+
+
+def read_model(au, ref, data):
+    """The shape of a STEP model a child keeps. One that is damaged stays unread, like one that is missing."""
+    try:
+        proof, material, encoding = verified_model(data, True)
+    except FolderError:
+        return
+    if material is None or proof != {"sha256": ref["sha256"], "length": ref["byteLength"]}:
+        return
+    if encoding == "zlib":
+        material = zlib.decompress(material)
+    au.js("assembly_model", ref, material.decode("utf-8", "replace").replace("\0", " "), modules=FIT)
 
 
 def unchanged(au, path, read_set):
@@ -210,8 +240,9 @@ def unchanged(au, path, read_set):
 def assembly_report(au, a):
     args = {("attempt" if k == "try" else k): v for k, v in a.items()}
     args["odbEnabled"] = "odb" in au.butter_enabled
-    read_children(au, **({"attempt": a["try"]} if "try" in a else {}))
-    modules = release_engine(au) if a.get("section") in ("quantities", "outputs") else ENGINE
+    section = a.get("section")
+    read_children(au, models=section == "clearance", **({"attempt": a["try"]} if "try" in a else {}))
+    modules = release_engine(au) if section in ("quantities", "outputs") else FIT if section == "clearance" else ENGINE
     return dict(au.js("assembly_report", args, modules=modules)[0], file_revision=au.server.digest)
 
 
@@ -225,7 +256,7 @@ def edit_assembly(au, a):
     # One spelling for one folder, since its path tells two copies of a project apart.
     edits = [{k: posixpath.normpath(v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
     read_children(au, edits=edits)
-    result = au.js("assembly_edit", {"edits": edits}, modules=ENGINE)[0]
+    result = au.js("assembly_edit", {"edits": edits}, modules=FIT if any(e["op"] == "seat" for e in edits) else ENGINE)[0]
     return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
 
 
@@ -236,7 +267,7 @@ def release_assembly(au, a):
     dry = a.get("dry_run", False)
     if not dry and not au.allow_write:
         raise ToolError("A release is recorded in the product, so making one needs the server to run with --allow-write. dry_run shows the board orders and the checks without it.", "write_not_allowed")
-    (versions, imported), modules = read_children(au, release=not dry), release_engine(au)
+    (versions, imported), modules = read_children(au, release=not dry, models=True), release_engine(au)
     if imported:
         modules = (*modules, "translator-precision", "translator-provenance")
     if dry:

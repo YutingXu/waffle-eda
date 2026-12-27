@@ -1645,7 +1645,7 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120, "assembly_release": 300, "assembly_plan": 300,
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120, "assembly_release": 300, "assembly_plan": 300, "assembly_report": 300,
                 "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):

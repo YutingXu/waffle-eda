@@ -316,6 +316,89 @@ class Assembly(Client, unittest.TestCase):
         self.assertEqual(why["Card"], "not-found")
         self.assertIn("Import a design of another tool", text)
 
+    def clearance(self, **args):
+        """The clearance section: the report, and its findings as (kind, reason or None)."""
+        out = self.report(section="clearance", **args)
+        return out, [(f["kind"], f.get("reason")) for f in out["items"]]
+
+    def test_positions_and_clearance(self):
+        touch = [{"op": "connect", "id": "Bay 1", "name": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}]
+        with self.product("--allow-write"):
+            out, found = self.clearance()
+            self.assertEqual((out["complete"], out["blocking"], found, out["examined"]["not_checked"]), (False, 0, [("fit-unchecked", "position")], []))
+            self.assertIn("3 boards are not checked for clearance", out["items"][0]["text"])
+            self.assertIn("gap: It is the least distance", self.call("assembly_report", {"gap": 2}, error=True))
+            seat = {"op": "seat", "id": "Left", "connection": "Bay 1", "height": 3}
+            self.assertIn("Bay 1 is a harness", self.edit([seat], error=True))
+            self.assertIn("There is no connection \"Bay 9\"", self.edit([dict(seat, connection="Bay 9")], error=True))
+            self.assertIn("edits[0].height: set does not take it", self.edit([{"op": "set", "id": "Left", "name": "L", "height": 3}], error=True))
+            row = lambda: [(c["id"], c["status"]) for c in self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["checks"] if c["id"] in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
+            self.assertEqual(row(), [("fit", "skip")], "a product without positions is not checked for them")
+            # The card on the springs of its bay. The other card has no position yet.
+            self.edit([*touch, {"op": "place", "id": "Host", "pose": {}}, seat], "write")
+            out, found = self.clearance()
+            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "estimate"), ("fit-unchecked", "position")]))
+            wire, = out["connections"]
+            self.assertEqual((wire["connection"], wire["height"], wire["compression"]), ("Bay 1", [3, 3], None))
+            self.assertEqual((out["simplified_total"], {s["ref"] for s in out["simplified"]}), (6, {"X%d" % n for n in range(1, 7)}))
+            self.assertEqual(row(), [("fit-unchecked", "warn")], "what was not looked at does not pass")
+            self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 30]}}], "write")
+            out, found = self.clearance()
+            self.assertEqual((out["complete"], out["blocking"], found), (True, 0, [("fit-unchecked", "estimate")]))
+            out, found = self.clearance(gap=30)
+            self.assertEqual((out["gap"], {kind for kind, _ in found[:-1]}), (30, {"boards-close"}))
+            self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 1]}}], "write")
+            out, found = self.clearance()
+            self.assertIn(("boards-collide", None), found)
+            self.assertEqual(out["blocking"], sum(kind == "boards-collide" for kind, _ in found))
+            self.assertEqual(self.report()["blocking"], 0)
+            self.assertIn(("boards-collide", "fail"), row())
+            self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
+            overrides = [{"check": "boards-collide", "reason": "The cards are not fitted together"}]
+            self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
+
+    def test_the_clearance_reads_the_models_of_a_board(self):
+        # A board 4 mm by 12 mm is the 3D model of a post that stands 12 mm high.
+        block = model("Block", [])
+        block["documents"][0]["outline"] = [[0, 0], [4, 0], [4, 12], [0, 12]]
+        with self.server(write_design(self.root / "Block/Block.waffle", block), "--allow-write"):
+            step = Path(self.call("export_step", {})["path"]).read_text(encoding="utf-8")
+        post = dict(SPRING, id="post", name="Post", footprint=dict(SPRING["footprint"], name="Post", model3d={"file": "post.step", "stepText": step, "offset": [0, 0, 0], "rotation": [-90, 0, 0]}))
+        tall = write_design(self.root / "Tall/Tall.waffle", model("Tall", [dict(spring(1, "SIG"), **{"def": "post", "ref": "H1", "x": 20})], [post]))
+        packed, = (self.root / "Tall/models").iterdir()
+        with self.server(tall, "--allow-write"):
+            self.command("release_revision", {"letter": "A", "overrides": [{"check": "drc", "reason": "The net has one end"}]})
+        before = authored_files(tall.parent)
+        with self.product("--allow-write"):
+            for revision in ("A", "working"):
+                self.edit([{"op": "add_board", "name": "Tall " + revision, "project": "../Tall/Tall.waffle", "revision": revision}, {"op": "place", "id": "Tall " + revision, "pose": {}},
+                           {"op": "place", "id": "Left", "pose": {"at": [0, 0, 8]}}], "write")
+                out, found = self.clearance()
+                self.assertEqual(found, [("boards-collide", None), ("fit-unchecked", "position")], revision)
+                self.assertRegex(out["items"][0]["text"], r"\(H1\).* go into each other")
+                self.edit([{"op": "place", "id": "Left", "pose": {"at": [0, 0, 16]}}], "write")
+                self.assertEqual(self.clearance()[1], [("fit-unchecked", "position")], revision)
+                whole = packed.read_bytes()
+                for damaged in (None, b"no model", whole[:-8] + bytes(8)):
+                    packed.unlink(missing_ok=True)
+                    if damaged is not None:
+                        packed.write_bytes(damaged)
+                    out, found = self.clearance()
+                    self.assertFalse(out["complete"])
+                    # A saved design is not used at all with a damaged file, nor a revision without one it names.
+                    self.assertIn("Tall " + revision + " cannot be read" if damaged is None or revision == "working" else "H1 (3D model missing or not readable)", " ".join(f["text"] for f in out["items"]))
+                packed.write_bytes(whole)
+                self.edit([{"op": "remove", "id": "Tall " + revision}] if revision == "working" else [{"op": "place", "id": "Tall A", "pose": None}], "write")
+        self.assertEqual(authored_files(tall.parent), before)
+        # A file that is whole but no STEP model is told like one that is missing.
+        post["footprint"]["model3d"]["stepText"] = "ISO-10303-21;\nEND-ISO-10303-21;\n"
+        write_design(self.root / "Odd/Odd.waffle", model("Odd", [dict(spring(1, "SIG"), **{"def": "post", "ref": "H1"})], [post]))
+        with self.product("--allow-write"):
+            self.edit([{"op": "add_board", "name": "Odd", "project": "../Odd/Odd.waffle", "revision": "working"}, {"op": "place", "id": "Odd", "pose": {}}], "write")
+            out, _ = self.clearance()
+            self.assertIn("Odd is not checked in full: H1 (", " ".join(f["text"] for f in out["items"]))
+            self.assertFalse(out["complete"])
+
     def test_release(self):
         with self.product():
             plan = self.call("release_assembly", {"build": 5, "dry_run": True})

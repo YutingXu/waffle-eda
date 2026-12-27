@@ -26,7 +26,7 @@ globalThis.WafflePartModels = (() => {
   }
   /** Whether the checks of this board measure the bodies of parts. */
   const measured = (project, doc) => G.WaffleRules.measuresBodies(G.WaffleRules.stored(doc, project), doc);
-  // One of each file.
+  // One of each file: [{ownerId, slot}].
   const files = (project, docs) => [...new Map([...references(project, docs)].map(r => [keyOf(r.slot), r])).values()];
   // known: keys to leave out. The bytes may be the folder's own (a file not saved yet): send them, never transfer them.
   async function read(project, docs, folder, {signal, known} = {}) {
@@ -69,5 +69,5 @@ globalThis.WafflePartModels = (() => {
       .finally(() => { own.reading = null; });
     return {reading: own.reading, modelMesh: (asset, text) => text ? SI.ensure(text) : asset?.model && own.held.get(keyOf(asset)) || SI.cachedAsset(asset)};
   }
-  return Object.freeze({writers, measured, read, keep, fill, clear, meshes});
+  return Object.freeze({writers, measured, files, read, keep, fill, clear, meshes});
 })();
