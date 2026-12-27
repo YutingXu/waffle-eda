@@ -3474,6 +3474,7 @@
   "plural.highlighted_change": "{count, plural, one {# highlighted change} other {# highlighted changes}}",
   "plural.highlighted_component": "{count, plural, one {# highlighted component} other {# highlighted components}}",
   "plural.hole": "{count, plural, one {# hole} other {# holes}}",
+  "plural.installed_board": "{count, plural, one {# installed board} other {# installed boards}}",
   "plural.island": "{count, plural, one {# island} other {# islands}}",
   "plural.issue": "{count, plural, one {# issue} other {# issues}}",
   "plural.item": "{count, plural, one {# item} other {# items}}",
