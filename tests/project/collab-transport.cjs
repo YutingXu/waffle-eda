@@ -209,8 +209,8 @@ async function testKeys() {
   await assert.rejects(T.open(a, sealed.replace(P, R)), "a frame cannot be relabelled with another sender");
   await assert.rejects(T.seal(a, {p: P, s: 1}, "", R).then(text => T.open(a, text)), /sender/, "the inner sender must match the frame");
   // Two versions that sign poured copper differently would fill each other's pours again without end: count up both.
-  require("../../app/kernel/geometry/copper.js");
-  assert.deepEqual([T.constants.PROTOCOL, globalThis.WaffleCopper.SIGNATURE_VERSION], [5, 6]);
+  assert.equal(T.constants.PROTOCOL, 5);
+  assert.match(require("node:fs").readFileSync(require("../support/app-source-paths.cjs").appFile("polygon-pour.js"), "utf8"), /const SIGNATURE_VERSION=6\b/);
   await assert.rejects(T.open(a, sealed.replace(/^\d+:/, "4:")), e => e.protocol === 4);
   const legacy = sealed.replace(/^\d+:/, "3:");
   await assert.rejects(T.open(a, legacy), e => e.protocol === 3,

@@ -487,7 +487,6 @@ globalThis.WaffleProjectWindowClient = (() => {
     for (;;) {
       const revision = editor.authoredRevision();
       const documents = await session.workspaceDocuments(id);
-      await G.WaffleCopper.lookFirst(editor.project(), documents);
       const packet = await editor.afterWorkspaceGesture(() => {
         checkWriter(session);
         if (revision !== editor.authoredRevision()) return null;

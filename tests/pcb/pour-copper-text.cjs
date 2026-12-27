@@ -106,7 +106,6 @@ test("a pour keeps its clearance from the plotted ink of every text on its coppe
 function signBefore(b, inputs) {
   Object.assign(b.doc.pcbDrawing, {pourSignatures: {...inputs}, pourSignatureVersion: 5});
   for (const id in inputs) find(b, id).copperBasis.inputs = inputs[id];
-  WaffleCopper.reads(b.doc);
 }
 
 test("copper from before reads stale where a text reaches it, and every other pour keeps its signature", () => {

@@ -151,9 +151,7 @@ globalThis.WaffleProjectHistoryData = (() => {
         if (signal?.aborted || pendingSignal?.aborted) abort();
       });
       if (!valid()) throw cancelled();
-      const own = typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
-      own.project?.documents.forEach(G.WaffleCopper.reads);
-      return own;
+      return typeof structuredClone === "function" ? structuredClone(value) : JSON.parse(JSON.stringify(value));
     } finally {
       entry.readers--;
       if (!entry.readers && entry.controller && entries.get(revision) === entry) {

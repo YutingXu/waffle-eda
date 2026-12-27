@@ -294,7 +294,6 @@ async function main() {
     // Nor of copper with the signatures of version 4.
     d.pcbDrawing.pourSignatures = P.polygonSignatures(d, defs, {project: p, signatureVersion: 4}); d.pcbDrawing.pourSignatureVersion = 4;
     for (const i of d.items) delete i.copperBasis;
-    WaffleCopper.reads(d);
     globalThis.WaffleDesignQuery = undefined;
     try { assert.deepEqual(P.polygonSignatures(d, defs, {project: p}), {pour: null}); P.stale(d, defs, {project: p}); } finally { globalThis.WaffleDesignQuery = query; }
     d.items.push({id: "farther", kind: "graphic", layer: "Mechanical", width: .1, points: [[95, 90], [97, 90]]});
@@ -320,7 +319,6 @@ async function main() {
     was.pcbDrawing.pourSignatures = {pour: version4.pour}; was.pcbDrawing.pourSignatureVersion = 4;
     for (const i of was.items) delete i.copperBasis;
     const p = opened(old), d = boardOf(p), defs = defsOf(p);
-    WaffleCopper.reads(d);
     assert.deepEqual(P.stale(d, defs, {project: p}), []); assert.equal(P.inspectCopper(d, defs, {project: p}).state, "current");
     move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
   });
@@ -329,7 +327,6 @@ async function main() {
     const row = was.items.find(i => i.id === "pour"); row.copperBasis = {...row.copperBasis, inputs};
     delete was.pcbDrawing.pourSignatures; delete was.pcbDrawing.pourSignatureVersion;
     const p = opened(old), d = boardOf(p), defs = defsOf(p);
-    WaffleCopper.reads(d);
     assert.equal(passes(() => assert.deepEqual(P.stale(d, defs, {project: p}), [])), 1);
     move(d, 5); assert.deepEqual(P.stale(d, defs, {project: p}), ["pour"]);
   });
@@ -506,7 +503,6 @@ async function main() {
         for (const i of d.items) delete i.copperBasis;
       });
       const q = opened({p}), b = boardOf(q), own = defsOf(q);
-      WaffleCopper.reads(b);
       // The gap above the track, where the hole around it ends: the rule asks for 1 mm, the one below it for .2.
       const gap = () => Math.round(10 * (Math.max(...[...WafflePCBPours.contours(b.pcbDrawing.pours[0])[1]].filter((y, k) => k % 2)) - 5.1)) / 10;
       assert.deepEqual(P.stale(b, own, {project: q}), was, say); assert.equal(WafflePCBPours.matchesSignature(b, own, q), !was.length, say); assert.equal(gap(), was.length ? .2 : 1, say);

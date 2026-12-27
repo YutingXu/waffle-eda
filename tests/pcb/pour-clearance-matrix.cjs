@@ -234,7 +234,7 @@ for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f
   assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
   assert.deepEqual(PP.stale(doc, null), []);
   // (The board as its file has it from the build that signed this.)
-  const read = () => { Object.assign(doc.pcbDrawing, {pourSignatures:{p:was}, pourSignatureVersion:5}); p.copperBasis.inputs = was; WaffleCopper.reads(doc); };
+  const read = () => { Object.assign(doc.pcbDrawing, {pourSignatures:{p:was}, pourSignatureVersion:5}); p.copperBasis.inputs = was; };
   read();
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
   for (const r of regs) r.source = "altium";
@@ -270,7 +270,7 @@ for (const [cells, gap, land, reach, was] of [[{"poly-hole":2}, .2, 1.4, .4 + 2,
   const regs = doc.pcbDrawing.pours, at = 30 + reach;
   assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the net's clearance at an unplated pad");
   assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
-  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was; WaffleCopper.reads(doc);
+  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), land === 1.4 && gap === 1 ? [] : ["p"], "copper from before");
 }
 // 6g. A hole cell that a query gives makes a pour with its own clearance stale when a part far from the pour changes the
@@ -295,7 +295,7 @@ for (const hole of [{...via(20, 20, "SIG")}, {id:id(), kind:"pad", shape:"circle
   const doc = {id:"wide", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[{...via(15.5, 20, "SIG"), id:"v"}, p]}, was = "5:ab3eb901cc666d59";
   PP.apply(doc, null);
   assert.deepEqual(PP.stale(doc, null), []);
-  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was; WaffleCopper.reads(doc);
+  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
 }
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.

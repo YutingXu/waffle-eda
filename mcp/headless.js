@@ -178,7 +178,23 @@ globalThis.WaffleHeadless = (() => {
   // itself once the operation edits it (mutable).
   const design = () => S.work || S.base || fail("Load the saved project first.");
   const project = () => edit.inPlace ? design() : reading(design());
-  const scratch = () => { lookFirst(); return JSON.parse(JSON.stringify(design())); };
+  const scratch = () => { look(); return JSON.parse(JSON.stringify(design())); };
+  // Copper that an earlier build signed is asked for on the saved project, before anything reads an edited one
+  // (polygon-pour.js priorSignatureSteps). The host loads the pour engine with such a project.
+  let looked = null;
+  function look() {
+    if (!S.base || looked === S.base) return;
+    looked = S.base;
+    globalThis.WafflePolygonPour?.look(S.base, defsOf(S.base));
+  }
+  // A project as a file or a proposal is to keep it (polygon-pour.js asSaved).
+  function asSaved(p) {
+    const documents = p.documents.map(d => WaffleCopper.asSaved(d, p));
+    if (documents.every((d, i) => d === p.documents[i])) return p;
+    const saved = {...p, documents};
+    globalThis.WaffleSignals?.attach?.(saved);
+    return saved;
+  }
   // The first read of an imported board finishes its copper (WafflePolygonPour.adopt): it links the fill the source file
   // stored, or pours an Eagle board, whose file stores none. Reads do that on a copy of the board, kept until the design
   // changes, so a read never changes what is saved, proposed or released.
@@ -215,25 +231,6 @@ globalThis.WaffleHeadless = (() => {
   // The operation in progress: the working copy the last one left, and whether this one edits the design. An edit that
   // finishes in a promise can land between two operations; it belongs to the one that comes for its result.
   let edit = {start: null, inPlace: false}, left = {work: null, version: 0};
-  // Copper that an earlier build of Waffle signed counts on the boards as their files have them (WaffleCopper.isRead):
-  // it is looked at before the first edit, which works on a copy. The host loads the pour engine with such a board.
-  function lookFirst() {
-    if (!S.work) WaffleCopper.lastLook(S.base, globalThis.WafflePolygonPour);
-  }
-  // What is saved or proposed keeps no such signature on copper that is not current now, as a save in the editor
-  // (WaffleCopper.lapsed). The working copy can share what an edit left alone with the saved project.
-  function dropLapsed(p) {
-    const defs = defsOf(p), lapsed = p.documents.map(d => d.kind === "pcb" ? WaffleCopper.lapsed(d, defs, p, globalThis.WafflePolygonPour).filter(id => !WaffleCopper.unverified(d.pcbDrawing)?.includes(id)) : []);
-    if (!lapsed.some(ids => ids.length)) return;
-    p.documents = p.documents.map((d, i) => {
-      if (!lapsed[i].length) return d;
-      const drawing = {annotations: {}, ...d.pcbDrawing};
-      WaffleCopper.setUnverified(drawing, [...WaffleCopper.unverified(drawing) || [], ...lapsed[i]]);
-      return {...d, pcbDrawing: drawing};
-    });
-    globalThis.WaffleSignals?.attach?.(p);
-    if (p === S.work) touched();
-  }
   function mutable() {
     if (!S.base) fail("Load the saved project first.");
     // dispatch judges an edit of locked objects or of a released design against what it began with: that stays as it was.
@@ -244,7 +241,7 @@ globalThis.WaffleHeadless = (() => {
     edit.inPlace = true;
     return S.work;
   }
-  function touched() { S.version++; S.cache.clear(); S.views.delete(S.work); S.fab = null; S.checkedButter = null; }
+  function touched() { S.version++; S.cache.clear(); S.views.delete(S.work); S.fab = null; S.checkedButter = null; if (S.work) look(); }
   // An operation that moved objects of a board: what hangs off them follows, as after an edit in the editor.
   function settled(p, doc) { WaffleBoardEdit.settle(doc, p, defsOf(p)); touched(); }
   function cached(key, make, p = project()) {
@@ -278,7 +275,6 @@ globalThis.WaffleHeadless = (() => {
       throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
     }
     const p = Waffle.validate(parsed);
-    p.documents.forEach(WaffleCopper.reads);
     S.base = p; S.digest = a.digest; S.work = null; S.baseCache.clear(); touched();
     const calculationDocuments=calculationSheets(p);
     return {name: p.name, documents: p.documents.map(d => ({id: d.id, kind: d.kind, name: d.name, items: d.items.length})),
@@ -663,7 +659,6 @@ globalThis.WaffleHeadless = (() => {
   // a.variant: id or name of an assembly variant; null or "" for the base design; omitted for the
   // project's active variant. Returns the resolved copy the outputs read.
   function variantOf(p, a) {
-    lookFirst();
     try { return Waffle.variants.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
   const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;
@@ -1001,7 +996,7 @@ globalThis.WaffleHeadless = (() => {
     const LT = need("WaffleLayoutTransplant", "packages/pcb-placement/layout-transplant.js");
     const apply = a.mode === "proposal" || a.mode === "write";
     // Work on an isolated deep clone so any mid-transplant error leaves S.work intact, and so DRC runs uncached.
-    const working = apply ? JSON.parse(JSON.stringify(mutable())) : scratch();
+    const working = JSON.parse(JSON.stringify(apply ? mutable() : design()));
     let block;
     if (a.saved_block != null) {
       const found = WaffleBlocks.find(working, String(a.saved_block));
@@ -1544,7 +1539,6 @@ globalThis.WaffleHeadless = (() => {
       if (a.pipeline && failure) return {error:failure.message, code:failure.code};
       const head = {result, changes:ops?.length ?? 0};
       if (ops?.length) {
-        if (mode !== "plan") lookFirst();
         const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
         if (P.editsRelease(p, prepared.project)) return readOnly(p); // dispatch judges what is kept, and a plan keeps nothing
         if (mode !== "plan") {
@@ -1651,10 +1645,10 @@ globalThis.WaffleHeadless = (() => {
   }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
-    dropLapsed(S.work);
-    if (!S.checkedButter) Waffle.validate(S.work);
-    const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
-      allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
+    const work = asSaved(S.work), checked = work === S.work ? S.checkedButter : null;
+    if (!checked) Waffle.validate(work);
+    const built = WaffleProposal.build(S.base, work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
+      allowV1:checked ? false : a.allow_v1, ops:checked?.ops});
     if (!built.proposal) return [{ops: 0}];
     const refused = built.proposal.version === 1 ? null : unsaved(built.proposal.ops);
     if (refused) return [refused];
@@ -1669,18 +1663,18 @@ globalThis.WaffleHeadless = (() => {
     const mode = folder.manifest.project.atriumCompat;
     if (mode) S.work.atriumCompat = {...mode};
     else delete S.work.atriumCompat;
-    dropLapsed(S.work);
-    if (!S.checkedButter) Waffle.validate(S.work);
-    const ops = S.checkedButter?.ops ?? WaffleProposal.diff(S.base, S.work);
+    const work = asSaved(S.work), checked = work === S.work ? S.checkedButter : null;
+    if (!checked) Waffle.validate(work);
+    const ops = checked?.ops ?? WaffleProposal.diff(S.base, work);
     if (!ops.length) return [{ops: 0}];
     let plan;
-    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, ops, S.checkedButter?.itemPositions);}
+    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, work, a.manifest, ops, checked?.itemPositions);}
     catch (error) {
       if (error.code === "read-only-format") return [{read_only_format:error.message}];
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!checked?.incremental}, JSON.stringify(plan)];
   }
   // A revision's snapshot is the design as a save would leave it (revision-store.js): the saved files with this design's
   // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
@@ -1688,14 +1682,13 @@ globalThis.WaffleHeadless = (() => {
   const designFiles = p => {
     const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
     if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
-    if (S.work) dropLapsed(p === project() ? S.work : p);
-    if (p === project()) return Save.designFiles(folder, S.base, design());
+    if (p === project()) return Save.designFiles(folder, S.base, asSaved(design()));
     // A command's own copy: its new pins and pads take the IDs their records are saved under, so that a proposal of a
     // release carries the definitions as its frozen copy holds them.
     for (const {library} of [p, ...(p.layoutBlocks || [])]) for (const def of library)
       for (const terminal of [...(def.symbol?.pins || []), ...(def.footprint?.pads || [])])
         if (!terminal.nativeId || (terminal.nativeIdOwner ?? def.id) !== def.id) Object.assign(terminal, {nativeId: Waffle.id(), nativeIdOwner: def.id});
-    return Save.designFiles(folder, S.base, p);
+    return Save.designFiles(folder, S.base, asSaved(p));
   };
   // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
   // project as its saved state, not an edit: the working copy and the saved base share them.
@@ -1714,7 +1707,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
-    S.base = S.work; S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
+    S.base = asSaved(S.work); S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
     return {digest: S.digest, calculationDocuments:calculationSheets(S.base)};
   }
   function commitButter(a, body) {
@@ -1723,7 +1716,6 @@ globalThis.WaffleHeadless = (() => {
     const installed = JSON.parse(body), documents = new Map(installed.documents.map(d=>[d.id,d]));
     const previous = S.base;
     S.base = {...previous, documents:previous.documents.map(d=>documents.get(d.id) ?? d)};
-    installed.documents.forEach(WaffleCopper.reads); // (nothing else is edited: S.work was what is saved now)
     if (typeof installed.name === "string") S.base.name = installed.name;
     globalThis.WaffleSignals?.attach(S.base);
     S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
@@ -1732,7 +1724,6 @@ globalThis.WaffleHeadless = (() => {
   function reset() { if (S.work) { S.work = null; touched(); } S.fab = null; return {}; }
   function release() { S.base = S.work = S.digest = null; S.baseCache.clear(); touched(); return {}; }
   function exportProject(a) {
-    lookFirst();
     const p = design(), head = {digest: S.digest, working: !!S.work};
     if (a.documentId != null) head.documentId = documentFor(p, a.documentId, a.kind).id;
     return [head, JSON.stringify(p)];

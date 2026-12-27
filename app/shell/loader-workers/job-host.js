@@ -160,7 +160,7 @@ globalThis.WaffleJobHost = (() => {
   function post(run, {job, transfer = []}) {
     const {id, work} = run.request;
     listen(run);
-    try { run.ready.postMessage({type: "solve", id, work, job}, transfer); }
+    try { run.ready.postMessage({type: "solve", id, work, job, signed: WaffleLayers.signed.pairs()}, transfer); }
     catch (error) { fail(run, "The " + run.words.name + " could not be sent to its background worker: " + error.message); }
   }
   // Does what the table decided.

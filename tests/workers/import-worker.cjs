@@ -85,14 +85,14 @@ if (!isMainThread) {
       }
       terminate(){this.thread?.terminate();}
     }
-    const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleCopper, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
+    const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    for (const file of ["trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+    for (const file of ["layers.js", "trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
       "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }

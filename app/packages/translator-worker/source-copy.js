@@ -526,19 +526,17 @@ globalThis.WaffleSourceCopy = (() => {
   }
   function verifiedNativeRepours(project, id) {
     const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.WafflePolygonPour;
-    if (!drawing || drawing.sourceFill || !engine) return new Set();
-    // (What this session has signatures of is found by them, and the board not signed for it: repouredOwners.)
-    const signed=drawing.pourSignatures || {};
+    if (!drawing || drawing.sourceFill || drawing.pourSignatures || !engine) return new Set();
     const retained=new Set((drawing.pours || []).filter(r=>Object.hasOwn(r,"source")).map(r=>r.polygon));
     const unverified=new Set(WaffleCopper.unverified(drawing));
-    const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !Object.hasOwn(signed, p.id) && !retained.has(p.id) && !unverified.has(p.id));
+    const owners=doc.items.filter(p=>p.kind==="polygon" && !p.cutout && !p.shelved && p.copperBasis && !retained.has(p.id) && !unverified.has(p.id));
     if (!owners.length) return new Set();
     WaffleLayers.signed.again();
     const inputs=engine.polygonSignatures(doc,refs(project.library),{project});
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
+      return b && engine.basisHolds(p.copperBasis,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");

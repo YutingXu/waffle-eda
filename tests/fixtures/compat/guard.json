@@ -17,7 +17,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "8382a734ec512c06bd07e81197a042ca4dd8cb7c66a88b7d8509f5a00d36b63b",
+  "contract": "ed03959319631dacff3d9bcfcfe377f37064174087034fc07ace9f25f58db8d0",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -266,11 +266,6 @@
    "contract": "ed03959319631dac",
    "version": "2.0",
    "why": "Add the optional clearanceMode of a polygon, with the pour-minimum-clearance project. Existing records and fixture bytes are unchanged."
-  },
-  {
-   "contract": "8382a734ec512c06",
-   "version": "2.0",
-   "why": "A revision's boards are marked as read from their file, which writes nothing"
   }
  ],
  "history": [

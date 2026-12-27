@@ -3,7 +3,6 @@
 // host's rules (exclusive create, owner-only replace and remove, explicit take-over), plus the
 // three-way region merge a save uses when someone else saved first. Runs under Node and JSC.
 const assert = require("node:assert/strict");
-require("../../app/kernel/geometry/copper.js");
 require("../../app/packages/collab-ui/collab-lock.js");
 const L = globalThis.WaffleCollabLock, {STALE, HEARTBEAT, ASK_TTL, IDLE_RELEASE} = L.constants;
 

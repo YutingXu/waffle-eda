@@ -141,7 +141,7 @@ test("it is joined by its own rule and leaves a land or another such hole of the
     assert.deepEqual(stale(H.reopen(old.p)), json(poured(old.d)) === json(poured(b.d)) ? [] : ["POUR"], text + ": its copper from before");
     // (the same copper on a board as a file of version 4 gave it)
     const first4 = make("1"), d4 = first4.d; earlier(() => { fill(first4); d4.pcbDrawing.pourSignatures = PP.polygonSignatures(d4, first4.defs, {project: first4.p, signatureVersion: 4}); });
-    d4.pcbDrawing.pourSignatureVersion = 4; for (const i of d4.items) delete i.copperBasis; WaffleCopper.reads(d4);
+    d4.pcbDrawing.pourSignatureVersion = 4; for (const i of d4.items) delete i.copperBasis;
     assert.deepEqual(stale(H.reopen(first4.p)), stale(H.reopen(old.p)), text + ": signed before version 5");
   }
 });

@@ -89,9 +89,7 @@ globalThis.WaffleFolderProjectUI = (() => {
           for (const [, def, text] of inserted) if (def?.id) Object.assign(get(def.id, "library"), {owner: JSON.parse(text), deleted: false});
         }
       } else if (!(n.path === "" && r.t === "k" && ["blobs", "documents", "library"].includes(r.key))) {
-        const change = get(project.id, "project");
-        change.settings = globalThis.WaffleFolderProject.projectSettings(project);
-        (change.fields ??= new Set()).add(n.path === "" && r.t === "k" ? r.key : n.path.split(".")[0]);
+        get(project.id, "project").settings = globalThis.WaffleFolderProject.projectSettings(project);
       }
     }
     if (dir > 0) for (const row of records) step(row);
@@ -199,7 +197,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     const say = notes => { if (notes.length) host.info?.(notes.join(" ") + " The other changes are recovered."); };
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
-      await WaffleCopper.lookFirst(session.project);
       const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)

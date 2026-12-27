@@ -176,7 +176,7 @@ async function pairedRepour() {
     row.copperBasis={...row.copperBasis,inputs:words[row.id]};
     for (const looked of [false,true]) {
       const mixed=structuredClone(both);
-      WaffleSignals.attach(mixed); WaffleCopper.reads(board(mixed));
+      WaffleSignals.attach(mixed);
       if (looked) assert.deepEqual(WafflePolygonPour.stale(board(mixed),index,{project:mixed}),[]);
       assert.deepEqual((await copy(mixed,saved.retained)).files[0].bytes,bytes,looked?"looked at":"not looked at");
     }

@@ -104,7 +104,6 @@ test("Remove Dead Copper keeps a pour for a part's copper only where that copper
 function signBefore(doc, inputs) {
   Object.assign(doc.pcbDrawing, {pourSignatures: {pour: inputs}, pourSignatureVersion: 5});
   doc.items[0].copperBasis.inputs = inputs;
-  WaffleCopper.reads(doc);
 }
 
 test("copper from before reads stale round a pad's own tab and over Multi copper, and nowhere else", () => {

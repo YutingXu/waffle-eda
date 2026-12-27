@@ -304,7 +304,6 @@ function queryRules(source, gap) {
       Object.assign(d.pcbDrawing, {pourSignatures: PP.polygonSignatures(d, defs, {project: p, signatureVersion: 4}), pourSignatureVersion: 4});
     });
     d.items = structuredClone(d.items).map(({copperBasis, ...i}) => i); // (as a file of then: nothing of this session is kept)
-    WaffleCopper.reads(d);
     assert.deepEqual(stale(p), source ? [] : ["POUR"]);
   }
   ok("only copper near such a pad needs a fill, and once");

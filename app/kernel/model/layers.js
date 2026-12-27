@@ -280,15 +280,20 @@ globalThis.WaffleLayers = (() => {
   let round=0;
   const remember=(signature,answer)=>{if(asked.size>8192)asked.clear();asked.set(signature,answer);};
   const signed=Object.freeze({
+    standsFor:signature=>standsFor.get(signature),
     holds:(signature,now)=>signature!=null&&(signature===now||standsFor.get(signature)===now),
     made(signatures,...board){if(named(...board))for(const signature of signatures)if(signature!=null)remember(signature,OVER_KEYS);},
-    open(signature,now,doc){
+    // earlier: a signature by an earlier version of the pours' signature (polygon-pour.js EARLIER), asked for every board.
+    open(signature,now,doc,earlier){
       if(signature===now){remember(signature,OVER_KEYS);return false;}
       if(standsFor.has(signature))return false;
       const last=asked.get(signature);
-      return last===undefined||last!==OVER_KEYS&&last.now!==now&&(last.round!==round||asRead(doc));
+      return last===undefined||last!==OVER_KEYS&&last.now!==now&&(earlier||last.round!==round||asRead(doc));
     },
     settle(signature,now,held){if(held)standsFor.set(signature,now);else remember(signature,{now,round});},
+    // What was settled, for a worker that is sent a board: it has not seen the board before its edits.
+    pairs:()=>standsFor.size?[...standsFor]:undefined,
+    take(pairs){for(const [signature,now] of pairs||[])standsFor.set(signature,now);},
     again(){round++;},
     // The rows of a board with stored copper, as its project with other names is read, until every signature is settled
     // (release). By the board's drawing, which a view of the board shares.

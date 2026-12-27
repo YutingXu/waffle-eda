@@ -167,7 +167,7 @@ globalThis.WaffleFolderDrafts = (() => {
       if (capturing && !enabled && !required) return false;
       if (!capture.current()) { if (!required && !disposed && !timer) changedLater(); return false; }
       for (const row of fresh.rows) {
-        const {owner,edits,copper,deps,binaries,nativeCopy,...meta} = row;
+        const {owner,edits,deps,binaries,nativeCopy,...meta} = row;
         before.set(row.id, edits ? {...meta,spliced:true} : meta);
       }
       const rows = [...before.values()].filter(r => active.has(r.id) && !capture.covered?.(r.id,r.seq));

@@ -152,59 +152,16 @@ globalThis.WaffleCopper = (() => {
     if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
     globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
   }
-  // ---- evidence of an earlier build: a pour whose copper basis names its inputs in an older signature (polygon-pour.js)
-  const SIGNATURE_VERSION = 6;
-  const signedBefore = doc => (doc.items || NONE).filter(p => p.kind === "polygon" && /^[45]:/.test(p.copperBasis?.inputs) && why(p) === null).map(p => p.id);
-  // The boards that are as their file has them: only there does such evidence count, and once (polygon-pour.js
-  // settleSteps). An edit of the board, or of anything the project shares, ends that. A view of a board is not in it.
-  const unedited = new WeakSet();
-  const reads = doc => { unedited.add(doc); }, edited = doc => { unedited.delete(doc); }, isRead = doc => unedited.has(doc);
-  // Whether such evidence can still be answered for: it was, or nothing has changed since.
-  const answers = doc => isRead(doc) || !!doc.pcbDrawing?.pourSignatures;
-  // Whether a board has such evidence that still counts and that nobody has asked for.
-  const toVerify = doc => isRead(doc) && signedBefore(doc).length > 0;
-  // Asks for it on these boards. engine: the pour engine, where it is loaded.
-  function look(project, engine, boards = project.documents) {
-    let defs;
-    if (engine) for (const doc of boards) if (toVerify(doc)) engine.inspectCopper(doc, defs ??= new Map(project.library.map(d => [d.id, d])), {project});
-  }
-  // The pour engine, for who has it not loaded: the page says how to load it, and the engine names itself.
-  let loadEngine = () => null;
-  const engineFrom = load => { loadEngine = load; };
-  // The same wherever boards are about to be copied, sent to a worker, shared or taken into another project, none of which
-  // can say that a board is as its file has it. Loads the engine and what it judges with. Boards without such evidence cost
-  // this question alone.
-  async function lookFirst(project, boards = project.documents) {
-    if (!boards.some(toVerify)) return;
-    const engine = await loadEngine();
-    await engine?.evidenceReady(project, boards);
-    look(project, engine, boards);
-  }
-  // The same for a project that is about to be edited, or taken into another one: it is answered for now, or never.
-  function lastLook(project, engine) { look(project, engine); project.documents.forEach(edited); }
-  // The signatures a board has now, as the fields of its drawing. null: none.
-  const evidence = ({pcbDrawing: d}) => d?.pourSignatures ? {pourSignatures: {...d.pourSignatures}, pourSignatureVersion: d.pourSignatureVersion} : null;
-  // The board without them, for who asks whether two designs are one: no edit adds them, and which boards have them depends
-  // on what was looked at. The document itself where it has none.
-  function unsigned(doc) {
-    if (!doc.pcbDrawing?.pourSignatures) return doc;
-    const {pourSignatures, pourSignatureVersion, ...pcbDrawing} = doc.pcbDrawing;
-    return {...doc, pcbDrawing};
-  }
-  // The pours whose evidence of an earlier build a file must not keep: their copper is not current on the board now. (A
-  // reader could take it for current again.) engine: the pour engine. Where it is not loaded nothing vouches for any.
-  function lapsed(doc, defs, project, engine) {
-    const before = signedBefore(doc);
-    if (!before.length || !engine || !answers(doc)) return before;
-    const verified = new Set(engine.inspectCopper(doc, defs, {project}).verified);
-    return before.filter(id => !verified.has(id));
-  }
-
   // Whether a save has evidence of this board's copper to write again over the values it rounds.
   const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, toVerify, look, engineFrom, lookFirst, lastLook, evidence, unsigned, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
+  // A board as a file or a draft is to keep it: the pour engine says so (polygon-pour.js), where it is loaded. Without it
+  // nobody has found out anything about the evidence there is.
+  let saving = doc => doc;
+  const asSaved = (doc, project) => doc.kind === "pcb" ? saving(doc, project) : doc, savedAs = rule => { saving = rule; };
+
+  return Object.freeze({asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

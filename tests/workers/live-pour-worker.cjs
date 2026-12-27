@@ -1219,36 +1219,33 @@ async function basisOfOtherCopper(how) {
     console.log("put back ("+how+"): one refill, its copper stored with its own basis");
   } finally {P.live.reset();P.live.useWorker(true);}
 }
-// Copper an earlier build signed is verified on the page, once, before anything is filled: no refill, and one signing in
-// each version however often the canvas asks meanwhile. ("unseen": nothing asks.)
+// Copper an earlier build signed is judged before anything is filled: no refill, and no edit. ("unseen": nothing asks.)
+// A mirrored track after that is told, and refilled.
 async function earlierCopper(how) {
   P.live.reset();
   U.reset();
   const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root), copper = doc.pcbDrawing.pours;
-  WaffleCopper.reads(doc);
   const changed = new Set();
   let rev = 0, landed = 0;
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
     derive(fn, {touched}) {fn();U.record(root, touched);landed++;rev++;for (const f of changed) f({source:"pours"});}};
-  const real = globalThis.WafflePCBPours;
-  let passes = 0;
-  globalThis.WafflePCBPours = {...real,signScopeLayers:(...a) => {passes++;return real.signScopeLayers(...a);}};
   const frames = how !== "unseen" && setInterval(() => P.displayState(doc, map), 1);
+  const known = () => doc.items.filter(row => row.copperBasis).every(({copperBasis: b}) => WaffleLayers.signed.standsFor(b.inputs + "|" + b.contours));
   try {
-    const before = U.mark(root);
-    U.touch(root); // Something derived still waits to be recorded.
+    U.record(root);
     P.live.setMode("live");P.live.useWorker(how === "worker");P.live.attach(H);P.live.schedule();
-    await until(() => doc.pcbDrawing.pourSignatures && !P.live.busy, "the copper is verified");
+    await until(() => known() && !P.live.busy, "the copper is judged");
     assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
     assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
-    assert.deepEqual(P.stale(doc, map, {project:root}), []);
     assert.equal(landed, 0, "no edit is told");
-    assert.ok(passes <= (how === "worker" ? 2 : 4), passes + " signings");
-    const early = U.project(before);
-    assert.deepEqual(P.stale(E.boardOf(early), E.defsOf(early), {project:early}), [], "a copy of the state before has the verdict");
-    console.log("copper of an earlier build stays ("+how+")");
-  } finally {clearInterval(frames);globalThis.WafflePCBPours = real;P.live.reset();P.live.useWorker(true);}
+    const track = doc.items.find(row => row.id === "track");
+    track.points = track.points.map(([x, y]) => [x, -y]);U.record(root, [{doc, items:[track]}]);rev++;for (const f of changed) f({source:"edit"});
+    await until(() => landed && !P.live.busy, "the mirrored track is refilled");
+    assert.ok(E.covers(doc, "Top", 0, -12) && !E.covers(doc, "Top", 0, 12));
+    assert.deepEqual(P.stale(doc, map, {project:root}), []);
+    console.log("copper of an earlier build stays until an edit ("+how+")");
+  } finally {clearInterval(frames);P.live.reset();P.live.useWorker(true);}
 }
 const cases = [
   [tileCap], [main], [dormantScope],

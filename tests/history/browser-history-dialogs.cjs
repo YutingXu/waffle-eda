@@ -7,7 +7,6 @@
 //  - Create Git branch (History view and History panel): Enter with an empty name says so under the field, and the
 //    field keeps the focus and what is typed; a name Git refuses keeps them too.
 //  - Resolve merge conflicts: Take ours and Take theirs put that side's value in the editor.
-//  - Merge three files: copper that an earlier build signed, right on the files, is current in the merged design, also in its comparison.
 //  - Comparison: a routing delta row filters the change list to its net; the Export menu carries each report's
 //    explanation.
 // Run: node tests/history/browser-history-dialogs.cjs
@@ -365,36 +364,6 @@ async function privateBranchSwitch(page) {
   assert.deepEqual(await page.evaluate(() => branchActions), [], "a pending branch confirmation cannot leave a new live session");
 }
 
-// Three saved files whose copper an earlier build of Waffle signed: what is right on them stays as it is in the merged design.
-async function mergeEarlierCopper(page) {
-  const [pours, filled] = await page.evaluate(async () => {
-    const h = WaffleNavHost, [P, A, merge] = await WaffleLazy.need(["WafflePolygonPour", "WaffleProjectArchiveUI", "WaffleMergeUI", "WaffleRules"]);
-    P.live.setMode("manual");
-    const base = structuredClone(h.project()), board = p => p.documents.find(d => d.kind === "pcb"), doc = board(base), defs = new Map(base.library.map(d => [d.id, d]));
-    doc.items.push({...P.make(doc.outline, {net: "GND", layer: "Bottom", pourIndex: 0, clearance: .2}), id: "ground"});
-    P.apply(doc, defs, {project: base, reuse: false});
-    const words = P.polygonSignatures(doc, defs, {project: base, signatureVersion: 5}), rows = doc.items.filter(i => i.kind === "polygon" && words[i.id]);
-    for (const row of rows) row.copperBasis = {...row.copperBasis, inputs: words[row.id]};
-    delete doc.pcbDrawing.pourSignatures; delete doc.pcbDrawing.pourSignatureVersion;
-    const files = [0, 1, 2].map(k => { const p = structuredClone(base); if (k) board(p).items.push({id: "side" + k, kind: "label", layer: "Top Overlay", x: 300, y: 10 * k, text: "Side", size: 1, angle: 0}); WaffleCopper.reads(board(p)); return p; }); // (as a saved design is read)
-    globalThis.WaffleProjectArchiveUI = {...A, chooseReference: async () => ({name: "Board.zip", project: files.shift()})};
-    try { await merge.openFiles(h); } finally { globalThis.WaffleProjectArchiveUI = A; }
-    return [rows.length, doc.pcbDrawing.pours.length > 0];
-  });
-  assert.ok(pours > 0 && filled);
-  const dialog = page.getByRole("dialog", {name: /^Merge result · /});
-  await page.evaluate(() => { const git = WaffleGit; globalThis.WaffleGit = {...git, compare: async (ours, merged) => { globalThis.WaffleGit = git; window.compared = merged.project; }}; });
-  await dialog.getByRole("button", {name: "Compare result with ours", exact: true}).click();
-  await page.waitForFunction(() => window.compared);
-  assert.deepEqual(await page.evaluate(() => WafflePolygonPour.stale(compared.documents.find(d => d.kind === "pcb"), new Map(compared.library.map(d => [d.id, d])), {project: compared})), []);
-  await dialog.getByRole("button", {name: "Apply to editor", exact: true}).click();
-  await dialog.waitFor({state: "detached"});
-  assert.deepEqual(await page.evaluate(() => {
-    const h = WaffleNavHost, d = h.project().documents.find(d => d.kind === "pcb"), polygons = d.items.filter(i => i.kind === "polygon" && i.copperBasis);
-    return [d.items.filter(i => /^side/.test(i.id)).length, WafflePolygonPour.stale(d, h.defs(), {project: h.project()}), polygons.filter(i => i.copperBasis.inputs.startsWith("5:")).length];
-  }), [2, [], pours]);
-}
-
 async function mergeSwitch(page) {
   await page.evaluate(async () => {
     const h = WaffleNavHost, base = structuredClone(h.project());
@@ -466,7 +435,7 @@ async function run(browser) {
   const server = appServer();
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   try {
-    for (const test of [boardRevisions, oneRuleCheck, reviewAgain, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeEarlierCopper, mergeSwitch, privateBranchSwitch, comparison]) {
+    for (const test of [boardRevisions, oneRuleCheck, reviewAgain, jobVariants, releaseComparison, createBranch, mergeSides, mergeDeletedBoard, mergeSwitch, privateBranchSwitch, comparison]) {
       const {page, errors} = await page_(browser, "http://127.0.0.1:" + server.address().port);
       try {
         await test(page);

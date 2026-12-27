@@ -321,25 +321,20 @@ globalThis.WaffleCollabLock = (() => {
   const extra = new Set();
   const emit = event => { for (const f of [...extra]) try { f(event); } catch (e) { G.console?.error?.(e); } };
 
-  // A board's copper signatures are no edit (WaffleCopper.unsigned): they are held beside its text.
-  const textOf = doc => JSON.stringify(G.WaffleCopper.unsigned(doc));
   // Refresh a locked owner's rollback snapshot only when the folder installs its saved bytes.
   function roSync() {
     const id = nav?.currentId?.(), doc = nav?.docById?.(id);
-    ro = doc && manager()?.blocked(id) ? {id, text: textOf(doc), evidence: G.WaffleCopper.evidence(doc)} : null;
+    ro = doc && manager()?.blocked(id) ? {id, text: JSON.stringify(doc)} : null;
   }
   function backstop() {
     if (reverting) return;
     const id = nav?.currentId?.(), doc = nav?.docById?.(id);
     if (!doc || !manager()?.blocked(id)) { ro = null; return; }
     if (!ro || ro.id !== id) { roSync(); return; }
-    if (textOf(doc) === ro.text) return;
+    if (JSON.stringify(doc) === ro.text) return;
     reverting = true;
     try {
-      const saved = JSON.parse(ro.text), pours = d => JSON.stringify(d.pcbDrawing?.pours);
-      // Signatures found after the snapshot are of the same copper, unless it was filled again.
-      if (!ro.evidence && pours(doc) === pours(saved)) ro.evidence = G.WaffleCopper.evidence(doc);
-      if (ro.evidence && saved.pcbDrawing) Object.assign(saved.pcbDrawing, clone(ro.evidence));
+      const saved = JSON.parse(ro.text);
       for (const key of Object.keys(doc)) delete doc[key];
       Object.assign(doc, saved);
       nav.derive?.(() => {}, {source:"collaboration-lock"});

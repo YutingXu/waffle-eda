@@ -84,7 +84,6 @@ test("saved: copper of a build that traced the scopes is current until an edit",
   Object.assign(saved.pcbDrawing, {pourSignatures: {ground: traced}, pourSignatureVersion: 5});
   for (const p of saved.items) if (p.copperBasis) p.copperBasis.inputs = traced;
   const opened = structuredClone(saved), edited = structuredClone(saved);
-  WaffleCopper.reads(opened); WaffleCopper.reads(edited);
   assert.deepEqual(P.stale(opened, defs), []);
   assert.deepEqual(P.stale(edited, defs), []);
   edited.items[0].ref = "U9";

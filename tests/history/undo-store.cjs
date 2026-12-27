@@ -1183,21 +1183,4 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
     console.log("outside changes: " + runs + " sequences, " + json(count) + ", " + Math.round(clock() - t) + " ms");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; U.reset(); }
 }
-// What is learned about a board is no change since it was saved. A reader of edits compares the whole project after it, and
-// the version of the board's copper alone moves. Before the first edit the project is not copied for it.
-{
-  U.reset();
-  const via = {id: "v", kind: "via", x: 0}, board = {id: "b", kind: "pcb", items: [via], pcbDrawing: {annotations: {}}}, p = {name: "Learned", library: [], documents: [board]};
-  U.record(p); U.prime();
-  const {cursor} = U.itemEdits(p, null), saved = U.savedMark(p), before = U.documentVersions(board);
-  const learn = signature => U.learn(p, () => { board.pcbDrawing.pourSignatures = {v: signature}; }, {doc: board, items: [], fields: ["pcbDrawing"]});
-  learn("6:1");
-  assert.equal(U.savedChanges(saved).size, 0);
-  assert.equal(U.itemEdits(p, cursor).updates, null);
-  assert.deepEqual(U.documentVersions(board), {...before, pours: before.pours + 1});
-  U.reset();
-  learn("6:2");
-  assert.equal(U.stats().shadow, 0);
-  U.reset();
-}
 console.log("PASS undo store: round trips, identity, random sequences, outside changes, derived changes, branches, labels, legacy, budget and compact tables");

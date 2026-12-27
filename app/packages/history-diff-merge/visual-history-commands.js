@@ -76,8 +76,7 @@
       .then(()=>C().prepareAssets(args.entry,clip,{target:host,document:doc,isCurrent})).then(apply);
   }
   function compareModels(before, after, args) {
-    const authored = project => ({...project, documents:project.documents.map(G.WaffleCopper.unsigned)});
-    const ops = G.WaffleProposal.diff(authored(before || {name:after.name, documents:[], library:[]}),authored(after));
+    const ops = G.WaffleProposal.diff(before || {name:after.name, documents:[], library:[]},after);
     const result = H().page(ops,args);
     return {...result, beforeExists:!!before, items:result.items.map(op => ({op:op.op, target:op.target,
       documentId:op.document ?? null, id:op.id ?? op.value?.id ?? null, path:op.path ?? null}))};

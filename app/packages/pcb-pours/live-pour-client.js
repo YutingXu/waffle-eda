@@ -210,6 +210,7 @@ globalThis.WaffleLivePourClient = (() => {
         const request = isSpec ? specActive : active;
         if (!request || data.id !== request.id) return;
         const t = performance.now();
+        WaffleLayers.signed.take(data.signed); // (what the worker found out of the copper of an earlier build)
         if (data.type === "started") request.started?.();
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
@@ -413,7 +414,7 @@ globalThis.WaffleLivePourClient = (() => {
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
-      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
+      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null, signed:edits ? undefined : WaffleLayers.signed.pairs(),
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, still, async id => {
         let item;
         do {
@@ -464,7 +465,6 @@ globalThis.WaffleLivePourClient = (() => {
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
-    await WaffleCopper.lookFirst(project, [doc]);
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
     // first, or one after a crash) loads it again above. The worker has the engine if the page did when it

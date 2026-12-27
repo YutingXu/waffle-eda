@@ -55,7 +55,7 @@ globalThis.WaffleCollabTransport = (() => {
   const RATE = {window: 10000, messages: 600, bytes: 32 * 1024 * 1024, penalty: 30000};
   const KINDS = new Set(["hello", "want", "snapshot", "ops", "cursor", "bye", "chunk", "restore", "group-library"]);
   // It counts up whenever two versions would not settle on one project. Before 4 peers kept fewer CRDT register writers
-  // and could disagree after undo. 4 signs poured copper in another version (WaffleCopper.SIGNATURE_VERSION): each side
+  // and could disagree after undo. 4 signs poured copper in another version (polygon-pour.js SIGNATURE_VERSION): each side
   // would fill the pours of the other again, without end.
   const PROTOCOL = 5, MIN_MANUAL_KEY = 24, INBOX_BYTES = 24 * 1024 * 1024, PENDING_BYTES = 2 * 1024 * 1024, HELD_BYTES = 32 * 1024 * 1024;
   const CONTROL = new Set(["id", "path"]);

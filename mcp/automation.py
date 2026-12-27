@@ -1620,9 +1620,8 @@ class Automation:
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
-            # Copper that an earlier build of Waffle signed is verified by the pour engine (app/kernel/geometry/copper.js),
-            # which measures nets where a copper rule asks for their length.
-            modules = ("polygon-pour", "length") if any(key in src for key in (b'"inputs":"4:', b'"inputs":"5:')) else ()
+            # Copper that an earlier build of Waffle signed is asked for before the first edit (headless.js look).
+            modules = ("polygon-pour", "length") if re.search(rb'"inputs": ?"5:|"pourSignatureVersion": ?[45]\b', src) else ()
             head, _ = runner.headless("load", {"digest": server.digest}, src, modules=modules, timeout=120, memory=4 << 30)
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)

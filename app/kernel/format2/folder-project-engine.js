@@ -881,8 +881,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
           return dataOf(bytes);
         }
         case "sameSettings": { const written = settings => codec.canonical(globalThis.WaffleLayers.projectAsWritten(settings)); return written(m.left) === written(m.right); }
-        // Whether this board's file can hold evidence of an earlier build (WaffleCopper.signedBefore). The board is not built.
-        case "signedBefore": return /"inputs":\s*"[45]:/.test(new TextDecoder().decode(bytesOf(m.record)));
         case "draftOwners": {
           // Work from the same immutable saved cursor and deltas used by Save, without advancing it.
           const staged = plan({...m,draft:true,changes:m.changes.filter(change => change.put)}), candidate = drafts.get(staged.token);
