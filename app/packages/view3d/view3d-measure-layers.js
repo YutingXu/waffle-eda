@@ -1177,19 +1177,27 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       : (count > 4000 ? 8 : count > 1000 ? 12 : 16);
     const halfSegs = Math.max(4, segs >> 1);
     const barrelBuf = new MeshBuf();
-    // A barrel that ends on an outer face is copper of that face: solder mask covers its rim or leaves it bare.
-    const faces = [["Top", "z1", 1], ["Bottom", "z0", -1]].map(([side, end, nz]) =>
-      ({side, end, nz, z: elevations.copper.get(side)?.[end], buf: new MeshBuf()}));
+    // A barrel that ends on an outer face is copper of that face, which solder mask covers or leaves bare. On a flex
+    // board the face is that of the stack at the hole, and its coverlay gives the colour: a part for each.
+    const rims = new Map();
+    function addRims(b, prof) {
+      const place = elevations.places?.hole([b.x, -b.y]), cover = place?.cover || null;
+      for (const [side, end, nz] of [["Top", 1, 1], ["Bottom", 0, -1]]) {
+        const z = (place || elevations).copper.get(place ? place.foil[side] : side), face = place ? z?.[end] : z?.["z" + end];
+        if (!(Math.abs(b["z" + end] - face) < 1e-5)) continue;
+        const key = side + (cover || "");
+        if (!rims.has(key)) rims.set(key, {side, cover, buf: new MeshBuf()});
+        emitRim(rims.get(key).buf, prof, b.rInner, b.rOuter, face, nz);
+        triangles += prof.length * 2;
+      }
+    }
     let triangles = 0, slots = 0;
 
     for (let i = 0; i < barrels.length; i++) {
       const b = barrels[i];
       const prof = b.endpoints ? (slots++, slotProfile(b.endpoints[0], b.endpoints[1], halfSegs)) : circleProfile(b.x, b.y, segs);
       triangles += emitHollowBarrelProfile(barrelBuf, prof, b.rInner, b.rOuter, b.z0, b.z1);
-      for (const face of faces) if (Math.abs(b[face.end] - face.z) < 1e-5) {
-        emitRim(face.buf, prof, b.rInner, b.rOuter, face.z, face.nz);
-        triangles += prof.length * 2;
-      }
+      addRims(b, prof);
       if (opts.includeInnerAnnularRings && b.padW > b.drill + 1e-4) {
         const ringR = Math.min(b.padW, b.padH || b.padW) / 2;
         for (const key of b.connectedLayers) {
@@ -1221,8 +1229,8 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       });
     }
 
-    for (const {side, buf} of faces) if (buf.i.length)
-      parts.push({name: side + " barrel rims", kind: "copper", side, layerKey: side, color: COPPER_BASE.slice(), matrix: IDENTITY.slice(), ...buf.toTypedArrays()});
+    for (const {side, cover, buf} of rims.values())
+      parts.push({name: side + " barrel rims", kind: "copper", side, layerKey: side, cover, color: COPPER_BASE.slice(), matrix: IDENTITY.slice(), ...buf.toTypedArrays()});
 
     if (opts.includeBackdrillBores !== false && backdrills.length) {
       const bdBuf = new MeshBuf();
