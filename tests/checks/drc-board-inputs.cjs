@@ -31,9 +31,9 @@ function board(change) {
   doc.outline = rect(0, 0, 60, 40); doc.name = "I"; project.parameters = {Rev: "I"};
   const via = (id, net, x, y, lands) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: .3, ...(lands && {stackMode: "full", padStack: lands})});
   const text = (id, y, more) => [{id, kind: "label", layer: "Top", x: 20, y, size: 1, net: "", ...more}, track("by-" + id, "Top", "T" + id, [[21, y - 2], [21, y + 2]])];
-  // Without a land on Inner 1, it is a hole there, unless Inner 2 (whose land is within the drill) is a layer of the board.
-  // It is drilled after the fill, which would keep clear of it.
-  const hole = via("hole", "A", 10, 10, {Top: {diameter: .6}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: .2}, Bottom: {diameter: .6}});
+  // Its back-drill leaves it a hole on Inner 1, which is measured where a land it keeps is within the drill: that on Inner 2,
+  // when that is a layer of the board. It is drilled after the fill, which would keep clear of it.
+  const hole = {...via("hole", "A", 10, 10, {"Inner 2": {diameter: .2}}), backdrill: {from: "top", toLayer: "Inner 2", diameter: .5}};
   doc.items = [
     // Its land on Inner 2 is the largest.
     via("wide", "GND", 10, 16, {Top: {diameter: .6}, "Inner 1": {diameter: .6}, "Inner 2": {diameter: 1.6}, Bottom: {diameter: .6}}),
