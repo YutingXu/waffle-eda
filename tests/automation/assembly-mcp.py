@@ -345,6 +345,57 @@ class Assembly(Client, unittest.TestCase):
         out = self.report(section="clearance", **args)
         return out, [(f["kind"], f.get("reason")) for f in out["items"]]
 
+    def test_flat_cables(self):
+        nets = ("+5V", "GND", "SDA", "SCL", "TX", "RX", "IRQ", "GND", "SPARE", "+3V3")
+        pins = [{"number": str(k + 1), "name": str(k + 1), "x": 0, "y": k * 2.54, "length": 2.54, "orientation": 0, "electrical": 4} for k in range(10)]
+        header = {"id": "header", "name": "Header", "prefix": "J", "value": "Header", "height": 9, "symbol": {"pins": pins, "shapes": []}, "footprint": {"name": "Header", "shapes": [], "pads": [
+            {"number": str(k + 1), "x": 1.27 if k % 2 else -1.27, "y": (k // 2 - 2) * 2.54, "w": 1, "h": 1, "shape": "rect", "angle": 0, "drill": 0, "layer": "Top"} for k in range(10)]}}
+        for name in ("Main", "Panel"):
+            path = self.root / name / (name + ".waffle")
+            write_design(path, model(name, [{"id": "j1", "kind": "part", "def": "header", "ref": "J1", "x": 20, "y": 10, "angle": 0, "value": "Header", "pinNets": {str(k + 1): net for k, net in enumerate(nets)}}], [header]))
+            with self.server(path, "--allow-write"):
+                self.command("publish_interface", {"name": "Data", "contacts": [{"object": "J1", "pad": str(k + 1), "name": str(k + 1)} for k in range(10)]})
+        boards = [{"op": "add_board", "name": name, "project": "../%s/%s.waffle" % (name, name), "revision": "working"} for name in ("Main", "Panel")]
+        join = {"op": "connect_cable", "name": "W1", "cable": {"kind": "ribbon", "name": "RC10", "supply": "drawing", "ends": [{"along": 0, "face": "back", "stripe": "first"}, {"along": 90, "face": "back", "stripe": "last"}]},
+                "plugs": [{"on": ["Main"]}, {"on": ["Panel", "Data"]}]}
+        with self.product("--allow-write"):
+            self.edit([*boards, join], "write")
+            finding, = [f for f in self.report()["items"] if f["kind"] == "cable-wiring"]
+            self.assertIn("W1 arrives reversed at Panel J1", finding["text"])
+            cable, = self.report(section="cables")["items"]
+            self.assertEqual((cable["name"], cable["cable"]["ways"], cable["cable"]["pitch"], cable["judged"]["state"]), ("W1", 10, 1.27, "wrong"))
+            self.assertEqual([(e["number"], e["board"], e["pattern"], e["stripe"]) for e in cable["ends"]], [(1, "Main", "straight", "first"), (2, "Panel", "ends", "last")])
+            # The repair, by the name of the cable. An end without an ID is the one at its place.
+            fixed = [dict(join["cable"]["ends"][k], stripe="first") for k in (0, 1)]
+            self.edit([{"op": "set_cable", "id": "RC10", "cable": {"ends": fixed, "tolerance": [2, 5]}}], "write")
+            again, = self.report(section="cables")["items"]
+            self.assertEqual((again["judged"], [e["end"] for e in again["ends"]]), ({"state": "right", "by": "names"}, [e["end"] for e in cable["ends"]]))
+            wire = [w for w in self.report(section="connections")["items"] if w["connection"] == "W1"][2]
+            self.assertEqual((wire["wire"], wire["state"], [e["net"] for e in wire["ends"]]), (3, "joined", ["SDA", "SDA"]))
+            self.assertEqual([r["wire"] for r in self.report(trace=["Main", "Data", "3"])["rows"]], [3])
+            # Only the wires that were looked at can be accepted.
+            self.assertIn("is not the one that was looked at", self.edit([{"op": "accept_wiring", "id": "W1", "wiring": cable["wiring"]}], error=True))
+            self.edit([{"op": "accept_wiring", "id": "W1", "wiring": again["wiring"]}], "write")
+            self.assertEqual(self.report(section="cables")["items"][0]["judged"]["by"], "want")
+            self.assertEqual([(c["name"], c["quantity"], c["length"]) for c in self.report(section="quantities", build=3)["cables"]], [("RC10", 3, 90)])
+            # The way of the cable: the side a plug comes from is a fact to be told. Then its least length is known.
+            self.edit([{"op": "place", "id": "Main", "pose": {}}, {"op": "place", "id": "Panel", "pose": {"at": [100, 0, 0]}}], "write")
+            self.assertIn(("fit-unchecked", "cable"), self.clearance()[1])
+            self.edit([{"op": "set_connector", "connector": [name], "kind": "ribbon", "entry": "up", "source": "Drawing of the header"} for name in ("Main", "Panel")], "write")
+            out, found = self.clearance()
+            self.assertIn(("cable-length", "short"), found)
+            self.assertEqual((out["cables"][0]["spans"][0]["needs"], out["cables"][0]["proposals"][0]["needs"]), (100, [100]))
+            dry = self.call("release_assembly", {"build": 1, "dry_run": True})
+            self.assertFalse(dry["ready"])
+            self.assertIn(("cable-length", "fail"), [(c["id"], c["status"]) for c in dry["untrusted_design_text"]["checks"]])
+            # An FFC on this header does not fit, and what is wrong with an edit is said at its place.
+            for entry, why in ((dict(join, plugs=[{"on": ["Main"]}, {"on": ["Rear"]}]), "edits[0].plugs[1].on: There is no installed board \"Rear\""), ({"op": "set_cable", "id": "RC11", "cable": {"note": "x"}}, "edits[0].id: There is no cable \"RC11\""),
+                               ({"op": "remove", "id": "RC10"}, "RC10 is used by W1"), (dict(join, plugs=[{"on": ["Main"], "end": 2}, {"on": ["Panel"]}]), "Leave end out"), ({"op": "connect_cable", "name": "W2", "like": "W1"}, "what the copy is plugged into"),
+                               ({"op": "set_connector", "connector": ["Main"], "kind": "ribbon", "first": "99"}, "J1 has no pad 99")):
+                self.assertIn(why, self.edit([entry], error=True))
+            self.edit([{"op": "connect_cable", "id": "W1", "plugs": [{"on": ["Main"], "end": 2}, {"on": ["Panel"], "end": 1}]}, {"op": "remove", "id": "W1"}], "write")
+            self.assertEqual(self.report(section="cables")["items"], [])
+
     def test_positions_and_clearance(self):
         touch = [{"op": "connect", "id": "Bay 1", "name": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}]
         with self.product("--allow-write"):
