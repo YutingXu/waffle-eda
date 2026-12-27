@@ -302,7 +302,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // Components
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
-  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody;
+  // Only model() asks for a part's body. A worker that writes a finished model (source) goes without.
+  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],

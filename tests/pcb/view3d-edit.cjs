@@ -552,6 +552,80 @@ function buildWorldScene(project, doc) {
   near(botSeated.centroid[2], boardBot.centroid[2], 1e-3, "bottom tilted STEP model sits flush on board bottom");
 }
 
+// ---- 9b. What a face snap says is what it did --------------------------------------------
+// Snaps a face of U1 (given by its normal) to the board top. Afterwards: the plan, and how far the scene's U1 stands off.
+// faces(face, top, U1's world box) puts other faces in their place.
+function snapU1(set, axis, sign, faces = (face, top) => [face, top]) {
+  const {project, doc, ctx} = makeBoardFixture(), item = doc.items.find(i => i.ref === "U1"), def = ctx.defsOf().get(item.def);
+  Object.assign(item, {x: 30, y: 10, angle: 0});
+  delete item.model3d; delete def.model3d; delete def.footprint.model3d; delete def.footprint.bodies3d;
+  set(item, def, doc); U.record(project);
+  const before = JSON.stringify(item), built = buildWorldScene(project, doc), at = b => b.scene.parts.filter(p => p.id === item.id);
+  const top = E.extractPlanarFaces(built.scene.batches.find(b => b.kind === "board").instances[0]).find(f => f.normal[2] > 0.999);
+  const face = E.extractPlanarFaces(at(built)[0]).find(f => f.normal[axis] * sign > 0.9);
+  const plan = E.computeFaceSnapTransform(...faces(face, top, at(built)[0].box), {doc, project, defs: ctx.defsOf(), item, def, thickness: built.scene.thickness, seatingZ: at(built)[0].matrix[14]}, {mode: "mate"});
+  if (plan.ok) E.applyFaceSnap(ctx, plan, {moved() {}, ended() {}});
+  const {batch: {positions: P}, matrix: M} = at(buildWorldScene(project, doc))[0], z = [];
+  for (let i = 0; i < P.length; i += 3) z.push(M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14] - top.centroid[2]);
+  return {plan, moved: JSON.stringify(item) !== before, z: z.sort((a, b) => a - b)};
+}
+{
+  const extruded = {type: "extruded", side: "Top", ownerSide: "Top", sourceRecord: "b0", identifier: "B", minZ: 0, maxZ: 2, angle: 0, at: [0, 0], rings: [[[-1.5, -.8], [2, -.8], [2, .8], [-1.5, .8]]]};
+  const step = {type: "step", modelId: "m", side: "Top", ownerSide: "Top", sourceRecord: "b1", at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0};
+  const bodies = (...list) => (item, def) => { def.footprint.bodies3d = JSON.parse(JSON.stringify(list)); def.footprint.bodyModels = [{id: "m", stepText: boxStep(-1, -1, 0, 1, 1, 3, "Both")}]; };
+  // An extruded body stands upright, alone or beside a STEP body. Its bottom can be seated; its wall cannot be laid down.
+  for (const list of [[extruded], [extruded, step], [step, extruded]]) {
+    const wall = snapU1(bodies(...list), 0, 1);
+    assert.equal(wall.plan.ok, false, "a wall of an extruded body is refused");
+    assert.match(wall.plan.message, /^U1 has an extruded 3D body, which cannot be tilted\./);
+    assert.equal(wall.moved, false);
+  }
+  const seated = snapU1(bodies({...extruded, minZ: .6, maxZ: 2.6}), 2, -1);
+  assert.equal(seated.plan.ok, true); near(seated.z[0], 0, 1e-4, "its bottom is seated");
+  // A model that leans by less than a degree is levelled, not only lowered: 0.3 degrees are 0.2 mm over 40 mm.
+  for (const tilt of [0.02, 0.3, 0.8, 0.9]) {
+    const {plan, z} = snapU1(item => { item.model3d = {stepText: boxStep(-20, -2, 0, 20, 2, 3, "Long"), offset: [0, 0, 1], rotation: [0, tilt, 0]}; }, 2, -1);
+    assert.equal(plan.ok, true);
+    near(z[0], 0, 1e-3, tilt + " degrees, lowest corner"); near(z[z.length / 2 - 1], 0, 1e-3, tilt + " degrees, highest corner of the bottom");
+  }
+  // A face from corners in order. One corner of a long, thin one is 0.4 µm off, as in the meshes of real STEP files: its
+  // normal is 0.1 degrees off, and yet it is flat.
+  const quad = (...corners) => E.extractPlanarFaces({positions: Float32Array.from(corners.flat()), indices: Uint32Array.from([0, 1, 2, 0, 2, 3])})[0];
+  const N = 4e-4, W = 0.2, offLevel = n => Math.acos(Math.min(1, Math.abs(n))) * 180 / Math.PI;
+  const strip = (x, y, z) => quad([x, y, z], [x + 12, y, z], [x + 12, y + W, z + N], [x, y + W, z + N]);
+  assert.ok(offLevel(strip(0, 0, 1).normal[2]) > 0.1);
+  const seatOn = snapU1(bodies(extruded), 2, -1, face => [face, strip(25, -10, 1.6)]);
+  assert.equal(seatOn.plan.ok, true, "an extruded body is seated on it: " + seatOn.plan.message);
+  assert.equal(seatOn.plan.kind, "z-standoff");
+  const wide = item => { item.model3d = {stepText: boxStep(-7, -4, 0, 7, 4, 3, "Wide"), offset: [0, 0, 1], rotation: [0, 0, 0]}; };
+  const {plan: level, z: corners} = snapU1(wide, 2, -1, (_, top, box) => [quad([24, -10, box[2]], [24, -10 + W, box[2] + N], [36, -10 + W, box[2] + N], [36, -10, box[2]]), top]);
+  assert.equal(level.ok, true); assert.deepEqual(level.model3d.rotation, [0, 0, 0], "a STEP part is not turned by it");
+  near(corners[0], 0, 1e-3); near(corners[corners.length / 2 - 1], 0, 1e-3, "all of its bottom is on the board");
+  // The same for upright faces: a wall of the extruded body goes against a wall.
+  const wall = quad([40, -16, 5], [40, -4, 5], [40 + N, -4, 5 + W], [40 + N, -16, 5 + W]);
+  assert.ok(wall.normal[0] * wall.normal[2] !== 0);
+  const against = snapU1(bodies(extruded), 0, -Math.sign(wall.normal[0]), face => [face, wall]);
+  assert.equal(against.plan.ok, true, against.plan.message); assert.equal(against.plan.kind, "board-plane");
+  // A face that slopes by 4 µm over 10 mm rises by less than 2 µm under the body.
+  const gentle = snapU1(bodies(extruded), 2, -1, face => [face, quad([25, -14, 1.6], [35, -14, 1.604], [35, -6, 1.604], [25, -6, 1.6])]);
+  assert.equal(gentle.plan.ok, true, gentle.plan.message);
+  // A face that does slope, by 0.01 mm over 1.4 mm, is no seat for a body that stands upright.
+  const slope = snapU1(bodies(extruded), 2, -1, face => [face, quad([29, -11, 1.6], [30.4, -11, 1.61], [30.4, -9, 1.61], [29, -9, 1.6])]);
+  assert.match(slope.plan.message, /cannot be tilted\. Choose a face that is parallel/); assert.equal(slope.moved, false);
+  // The top of an extruded body is parallel to the board's, but would have to be turned over. In Flush it needs no turning.
+  const over = snapU1(bodies(extruded), 2, 1);
+  assert.equal(over.plan.ok, false); assert.equal(over.moved, false);
+  assert.equal(over.plan.message, "U1 has an extruded 3D body, which cannot be turned over, and this face points the wrong way. Choose the opposite face, or switch to Flush.");
+  // A part without a body or model moves on the board alone, and is told what is left.
+  const flatPart = snapU1(() => {}, 2, -1, face => [face, quad([40, -20, 1.6], [40, 0, 1.6], [36, 0, 4.6], [36, -20, 4.6])]);
+  assert.equal(flatPart.plan.kind, "board-plane-fallback");
+  assert.match(flatPart.plan.summary, /^Aligned U1 to .* on the board only: the faces are still 36\.87° and \d+\.\d\d mm apart$/);
+  // A part with bodies is drawn with those, not with its model: a snap does not set the model nobody sees.
+  const both = snapU1((item, def, doc) => { bodies(step)(item, def); item.model3d = {stepText: boxStep(-9, -9, 0, 9, 9, 9, "Unseen"), offset: [0, 0, 0], rotation: [0, 0, 0]}; }, 0, 1);
+  assert.equal(both.plan.ok, true); assert.ok(both.plan.bodies3d && !both.plan.model3d);
+  near(both.z[0], 0, 1e-3, "the drawn body lies on its side");
+}
+
 // ---- 10. Interactive controller state machine smoke test (headless mock) -----------------
 {
   const {project, doc, ctx} = makeBoardFixture();

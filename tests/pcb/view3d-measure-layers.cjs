@@ -757,8 +757,37 @@ function make4LayerProject() {
   // An outline with arcs, as most flex boards have, is measured too.
   const BS = WaffleBoardShape, round = [BS.line([3, 0], [37, 0]), BS.arc([37, 3], 3, 90, 0, false), BS.line([40, 3], [40, 20]), BS.line([40, 20], [0, 20]), BS.line([0, 20], [0, 3]), BS.arc([3, 3], 3, 180, 90, false)];
   const rounded = A.sheet("pcb", "Rounded"); BS.apply(rounded, {contour: round, cutouts: []}, "test");
-  const corners = ML.extractSnapTargets({documents: [rounded], library: []}, rounded, {thickness: 1.6}).points.filter(p => p.kind === "board-vertex").map(p => p.point);
-  assert.ok(corners.some(p => Math.hypot(p[0] - 40, p[1] + 3) < 1e-6) && corners.every(p => p[0] < 37 || p[1] < -3 || Math.abs(Math.hypot(p[0] - 37, p[1] + 3) - 3) < 1e-6), "the corners lie on the arc");
+  // Its corners are the ends of its lines and arcs, each arc offers its centre, and a point on an arc's edge is on the arc.
+  const targetsOf = doc => {
+    const all = ML.extractSnapTargets({documents: [doc], library: []}, doc, {thickness: 1.6}), at = what => all.points.filter(p => p.label.endsWith(what + " (Top)")).map(p => p.point.slice(0, 2).map(v => +v.toFixed(6) + 0)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return {all, corners: at("corner"), centres: at("arc center")};
+  };
+  const onArc = (all, c, r, deg) => {
+    const p = [c[0] + r * Math.cos(deg * Math.PI / 180), -c[1] + r * Math.sin(deg * Math.PI / 180)];
+    const hit = ML.snapMeasurePoint(all, {ray: {o: [...p, 30], d: [0, 0, -1]}, worldSnapRadius: 0.3});
+    assert.equal(hit.kind, "board-edge"); near(Math.hypot(hit.point[0] - c[0], hit.point[1] + c[1]), r, 1e-6, "on the arc at " + deg + " degrees");
+  };
+  const shape = targetsOf(rounded);
+  assert.deepEqual(shape.corners, [[0, -20], [0, -3], [3, 0], [37, 0], [40, -20], [40, -3]]);
+  assert.deepEqual(shape.centres, [[3, -3], [37, -3]]);
+  for (const deg of [7, 31, 52, 80]) onArc(shape.all, [37, 3], 3, deg);
+  // A round board with a round cutout has no corners at all.
+  const disc = A.sheet("pcb", "Disc"), ring = (r, ccw) => [BS.arc([20, 20], r, 0, 180, ccw), BS.arc([20, 20], r, 180, 0, ccw)];
+  BS.apply(disc, {contour: ring(15, true), cutouts: [ring(4, false)]}, "test");
+  const circles = targetsOf(disc);
+  assert.deepEqual([circles.corners, circles.centres], [[], [[20, -20], [20, -20]]]);
+  for (const deg of [3, 100, 181, 299]) { onArc(circles.all, [20, 20], 15, deg); onArc(circles.all, [20, 20], 4, deg); }
+}
+
+// A body's faces: two leads in one plane are two faces with a centre each, not one with its centre in the air between them.
+{
+  const box = (x0, x1) => { const P = []; for (const z of [0, 1]) for (const y of [0, 2]) for (const x of [x0, x1]) P.push(x, y, z); return P; };
+  const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].flatMap(([a, b, c, d]) => [a, b, c, a, c, d]);
+  const positions = Float32Array.from([...box(0, 1), ...box(9, 10)]), indices = Uint32Array.from([...quads, ...quads.map(i => i + 8)]);
+  const {faces} = ML.extractMeshFeatures({id: "u", ref: "U1", matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), batch: {positions, indices}});
+  const top = faces.map(f => f.point).filter(p => Math.abs(p[2] - 1) < 1e-6).sort((a, b) => a[0] - b[0]);
+  assert.equal(faces.length, 12);
+  assert.equal(top.length, 2); vnear(top[0], [0.5, 1, 1], 1e-6); vnear(top[1], [9.5, 1, 1], 1e-6);
 }
 
 // 6.3 [HIGH] Direct inner-copper fallback: arc item.c + ccw, pour antipad preservation, mirrored pad angle
@@ -1046,7 +1075,7 @@ function make4LayerProject() {
         };
         return find(node);
       },
-      addEventListener() {}, removeEventListener() {},
+      addEventListener(type, fn) { if (type === "click") this.click = fn; }, removeEventListener() {},
       remove() { this.isConnected = false; }, focus() {}, contains: () => false,
       getContext: k => k === "webgl2" ? gl : null
     };
@@ -1215,8 +1244,117 @@ function make4LayerProject() {
     v.setOption("xray", true); v.renderNow();
     assert.equal(stiffBatch.translucent, true, "stiffener becomes translucent when xray=true");
     assert.ok(fakeStiff.rgba[3] < 0.5, "stiffener alpha uses boardAlpha in X-ray mode");
-
+    v.setOption("xray", false);
     v.close();
+    run(timers); run(frames);
+
+    // Inner layers are hidden on the board they were hidden on, in all its views, and not kept in the app's options.
+    const open = (proj, doc) => { const view = V.open({doc, stage: elt(), project: proj, revision: () => 1}); run(timers); run(frames); view.renderNow(); return view; };
+    const inner = view => [...new Set(view.scene().batches.filter(b => b.kind === "inner-copper" && b.gl.count).flatMap(b => b.instances.map(x => x.layerKey)))].sort();
+    const stored = new Map([["atrium-3d-v1", JSON.stringify({hiddenInnerLayers: ["Inner 1"]})]]);
+    install("localStorage", {getItem: k => stored.get(k) ?? null, setItem: (k, s) => stored.set(k, s), removeItem: k => stored.delete(k)});
+    const other = make4LayerProject(), one = open(proj, doc), again = open(proj, doc), two = open(other.proj, other.doc);
+    assert.deepEqual([inner(one), inner(two)], [["Inner 1", "Inner 2"], ["Inner 1", "Inner 2"]], "a choice stored for every board is not used");
+    one.togglePop(true);
+    one.root.children.find(c => String(c.className).includes("v3d-pop")).querySelector('[data-v3d-control="inner-Inner 2"]').click();
+    run(timers); run(frames);
+    assert.deepEqual([inner(one), inner(again)], [["Inner 1"], ["Inner 1"]]);
+    two.setOption("edge", false); two.renderNow();
+    assert.deepEqual(inner(two), ["Inner 1", "Inner 2"]);
+    assert.equal(JSON.parse(stored.get("atrium-3d-v1")).hiddenInnerLayers, undefined);
+    for (const view of [one, again, two]) view.close();
+    const later = open(proj, doc);
+    assert.deepEqual(inner(later), ["Inner 1"], "opened again, the board has the layers it was left with");
+    later.close();
+
+    // Snapping goes by them too, also when a layer is hidden after the pointer was there.
+    {
+      const {proj: p4, doc: d4} = make4LayerProject(), view = open(p4, d4);
+      view.setOption("xray", true); view.camera({pitch: 20}); view.renderNow();
+      const seen = key => { const t = ML.extractSnapTargets(p4, d4, {includeInner: true, includeComponents: false}).points.find(p => p.kind === "via" && p.layer === key); return view.snapAt(...M.project(view.lastMatrices.vp, t.point, 600, 400)).target?.layer; };
+      view.zoom?.(0.05, ...M.project(view.lastMatrices.vp, [18, -10, 0.8], 600, 400)); view.renderNow();
+      assert.deepEqual([seen("Inner 1"), seen("Inner 2")], ["Inner 1", "Inner 2"]);
+      view.togglePop(true);
+      view.root.children.find(c => String(c.className).includes("v3d-pop")).querySelector('[data-v3d-control="inner-Inner 2"]').click();
+      assert.equal(seen("Inner 1"), "Inner 1"); assert.notEqual(seen("Inner 2"), "Inner 2", "a hidden layer is not measured to");
+      view.setOption("xray", false); view.close();
+    }
+
+    // A pad on the far side of a thin flex is behind it: the point measured is the one under the pointer.
+    for (const [thickness, pitch] of [[0.05, 85], [0.05, 45], [0.3, 85], [0.3, 45]]) {
+      const thin = A.project("Thin"), board = thin.documents.find(d => d.kind === "pcb");
+      board.outline = [[0, 0], [40, 0], [40, 20], [0, 20]]; board.stackup = ST.build(["Signal", "Signal"]);
+      board.stackup.layers.find(l => l.type === "Dielectric").thickness = thickness;
+      board.items.push({id: "p", kind: "pad", x: 20, y: 10, w: 1, h: 1, layer: "Bottom", shape: "rect"});
+      const view = open(thin, board);
+      view.camera({pitch}); view.renderNow();
+      const pad = ML.extractSnapTargets(thin, board, {includeComponents: false}).points.find(p => p.kind === "pad");
+      const aim = () => view.snapAt(...M.project(view.lastMatrices.vp, pad.point, 600, 400));
+      const seen = aim();
+      assert.equal(seen.snapped, false, thickness + " mm at " + pitch + " degrees snaps to " + seen.label);
+      assert.ok(seen.point[2] > pad.point[2] + thickness, "the top of the board");
+      view.setOption("xray", true); view.renderNow();
+      assert.equal(aim().kind, "pad", "X-ray reaches it");
+      view.setOption("xray", false); view.camera({pitch: -pitch}); view.renderNow();
+      assert.equal(aim().kind, "pad", "from its own side too");
+      // It is in view through a translucent board, without the board, and where a section takes away what stands before it.
+      view.camera({pitch}); view.renderNow(); assert.equal(aim().snapped, false);
+      for (const [name, value, back] of [["boardOpacity", 0.5, 1], ["board", false, true]]) {
+        view.setOption(name, value); view.renderNow(); assert.equal(aim().kind, "pad", name + " " + value);
+        view.setOption(name, back); view.renderNow(); assert.equal(aim().snapped, false);
+      }
+      if (thickness === 0.3 && pitch === 45) {
+        view.camera({yaw: 0}); view.setClip("x", 20.05); view.renderNow();
+        assert.equal(aim().kind, "pad", "through the section"); view.setClip("x", 30); view.renderNow(); assert.equal(aim().snapped, false, "the section is elsewhere");
+        view.setClip(null);
+      }
+      // A stiffener over the pad hides it from its own side.
+      view.camera({pitch: -pitch}); view.renderNow(); assert.equal(aim().kind, "pad");
+      const z = pad.point[2] - 0.1, positions = Float32Array.from([15, -15, z, 25, -15, z, 25, -5, z, 15, -5, z]), stiffener = {kind: "stiffener", positions, normals: new Float32Array(12), indices: Uint32Array.of(0, 1, 2, 0, 2, 3)};
+      stiffener.instances = [{kind: "stiffener", batch: stiffener, box: [15, -15, z, 25, -5, z], matrix: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)}];
+      view.scene().batches.push(stiffener);
+      assert.equal(aim().snapped, false, "behind a stiffener");
+      view.close();
+    }
+
+    // However many targets the board hides, the one in view is found, and the board is gone through once for all of them.
+    {
+      const thin = A.project("Many"), board = thin.documents.find(d => d.kind === "pcb");
+      board.outline = [[0, 0], [40, 0], [40, 20], [0, 20]]; board.stackup = ST.build(["Signal", "Signal"]);
+      board.stackup.layers.find(l => l.type === "Dielectric").thickness = 0.1;
+      for (let i = 0; i < 60; i++) board.items.push({id: "p" + i, kind: "pad", x: 19 + i % 20 * 0.1, y: 0.1 + Math.floor(i / 20) * 0.1, w: 0.05, h: 0.05, layer: "Top", shape: "rect"});
+      const view = open(thin, board);
+      view.command("view3d-bottom"); view.camera({pitch: -80}); view.renderNow();
+      let reads = 0;
+      const most = view.scene().batches.filter(b => b.kind === "board").sort((a, b) => b.indices.length - a.indices.length)[0], {indices} = most;
+      Object.defineProperty(most, "indices", {get() { reads++; return indices; }, configurable: true});
+      const seen = view.snapAt(...M.project(view.lastMatrices.vp, [20, 0, 0], 600, 400));
+      assert.match(seen.label, /^Board edge \(Bottom\)$/);
+      assert.ok(reads <= 2, "the board was read " + reads + " times: for the point under the pointer, and for what it hides");
+      view.close();
+    }
+
+    // The point taken on a round outline is on the arc, not on a chord of its picture; so too on the regions of a rigid-flex board.
+    for (const split of [false, true]) {
+      const p = A.project("Round"), board = p.documents.find(d => d.kind === "pcb"), BS = WaffleBoardShape;
+      board.stackup = JSON.parse(JSON.stringify(ST.preset("4"))); delete board.stackup.derived;
+      BS.apply(board, {contour: [BS.line([0, 0], [30, 0]), BS.arc([30, 10], 10, -90, 90, true), BS.line([30, 20], [0, 20]), BS.line([0, 20], [0, 0])], cutouts: []}, "test");
+      if (split) {
+        board.stackup.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], board.stackup.layers.filter(ST.isCopper))}];
+        ST.splitRegion(board, {a: [15, -1], b: [15, 21]});
+        ST.assignStack(board, WaffleRigidFlex.regions(board).find(g => WaffleRigidFlex.geometry.inside([30, 10], g.points)).id, "flex");
+      }
+      const view = open(p, board);
+      view.command("view3d-top"); view.renderNow();
+      const top = ML.extractSnapTargets(p, board).edges.filter(e => e.layer === "Top" && e.on && e.a[0] > 31);
+      assert.ok(top.length > 3, "the arc is known as one");
+      for (const e of top.slice(1, 4)) {
+        const hit = view.snapAt(...M.project(view.lastMatrices.vp, [0, 1, 2].map(k => (e.a[k] + e.b[k]) / 2), 600, 400));
+        assert.equal(hit.kind, "board-edge"); near(Math.hypot(hit.point[0] - 30, hit.point[1] + 10), 10, 1e-6, "on the arc" + (split ? " of a region" : ""));
+      }
+      view.close();
+    }
+
     run(timers);
   } finally {
     V.close();

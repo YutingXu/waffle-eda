@@ -1253,8 +1253,11 @@ const named = ref => 'part where component.designator = "' + ref + '"';
       const b = makeFlatBoard(lib.map((d, i) => ({def: d.id, x: 5 + i, y: 10})), lib), of = WafflePartBody.heights(b.project, b.doc, b.defs, {});
       return b.doc.items.filter(i => i.kind === "part").map(i => of(i).reason);
     };
+    // The reader keeps 128 MB of the files it read last: as much of others before as after.
+    const others = name => { for (let i = 0; i < 66; i++) WaffleSTEPImport.ensure(Buffer.alloc(2.1e6, name + i + ";").toString("latin1")); };
+    others("before");
     const before = held(), reasons = measure();
-    for (let i = 0; i < 64; i++) WaffleSTEPImport.ensure("small" + i); // the reader keeps the last 64 files it read
+    others("after");
     const kept = held() - before;
     assert.deepEqual(reasons, Array(20).fill("3D model missing or not readable"));
     assert.ok(kept < 5e6, "20 files of 1 MB are gone with their project, " + Math.round(kept / 1e6) + " MB kept");

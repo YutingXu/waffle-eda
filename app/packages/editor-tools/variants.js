@@ -325,6 +325,15 @@ globalThis.WaffleVariants = (() => {
     const ad = lookupDef(project, defs, e.alternate.def);
     return ad && ad.id !== item.def ? ad : null;
   }
+  // The definitions the active variant fits in place of the board's own, whether or not the library has them.
+  function alternates(project, doc, variant) {
+    const v = activeOrApplied(project, variant), ids = new Set();
+    if (v) for (const i of doc?.items || []) {
+      const e = i.kind === "part" && partEntry(v, i);
+      if (e && e.fitted !== false && e.alternate?.def) ids.add(e.alternate.def);
+    }
+    return ids;
+  }
   // Stable key for 3D mesh cache invalidation when active variant swaps alternate 3D models or heights.
   function modelSignature(project, doc, variant) {
     const v = activeOrApplied(project, variant);
@@ -595,7 +604,7 @@ globalThis.WaffleVariants = (() => {
   }
 
   return Object.freeze({validate, list, find, current, resolve, apply, forOutput, appliedParameters, appliedDescription, includer,
-    signature, displayPair, displayItem, displayDef, modelDef, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
+    signature, displayPair, displayItem, displayDef, modelDef, alternates, modelSignature, compare, rows, keyOf, partEntry, baseDnp,
     create, duplicate, rename, remove, setActive, setParts, parseParams, formatParams, notFittedBoxes, paint, LIMIT,
     // for the dialog and the status bar (variants-ui.js)
     FIELDS, uniqueName, entryOf, natural, mayBeDnp});

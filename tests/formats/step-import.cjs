@@ -476,6 +476,13 @@ for(const bound of ["none","vertex","seam"]){
 }
 // The byte cap bounds a real file, not the entity cap: a 23.6 MB board model holds 430,000 entities (55 bytes each).
 assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is not refused for its entity count");
+// Every model of a board is read once, however many it has: a check over 100 models finds them all read by the one before.
+{
+  const texts=Array.from({length:100},(_,i)=>{const f=new StepModel();f.shape([f.cube(1+i/100)]);return f.text();});
+  const first=texts.map(t=>SI.ensure(t));
+  assert.ok(first.every(r=>r.parts.length));
+  assert.ok(texts.every((t,i)=>SI.cached(t)===first[i]&&SI.ensure(t)===first[i]),"no result was dropped for another");
+}
 // 6. Speed: a 400-hole plate.
 {
   const doc=A.sheet("pcb","Big");doc.outline=[[0,0],[200,0],[200,200],[0,200]];
