@@ -504,7 +504,7 @@ test("a via that is pushed aside, by the router or an accepted suggestion, has t
   // An accepted suggestion {net A along `points` on `layer`, the via moved to x}: whether it is taken.
   const taken = (items, x, more = {}, layer = "Inner 1", points = [[36, 14.7], [24, 14.7]]) => {
     const RS = WaffleRouteSuggest, b = made(items, more), before = globalThis.WaffleNavHost; let rev = 1;
-    globalThis.WaffleNavHost = {doc: () => b.d, defs: () => b.defs, revision: () => rev, project: () => b.p, tool: () => "route", activeLayer: () => layer, view: () => ({scale: () => 10}), redrawOverlay() {}, info() {}, edit(f) { f(); rev++; }};
+    globalThis.WaffleNavHost = {doc: () => b.d, defs: () => b.defs, revision: () => rev, project: () => b.p, tool: () => "route", activeLayer: () => layer, view: () => ({scale: () => 10}), connections: () => ({airwires: []}), redrawOverlay() {}, info() {}, edit(f) { f(); rev++; }};
     try {
       Object.assign(RS._state, {query: {net: "A", from: points[0], to: points[1], fromLayer: layer, doc: b.d, rev}, index: 0, key: "x",
         result: {ok: true, net: "A", alternatives: [{kind: "shove", label: "", legs: [{layer, width: .3, points}], vias: [], modify: [{id: "v", x, y: 15.4}], length: 12, viaCount: 0, bends: 0, layers: [layer]}]}});
