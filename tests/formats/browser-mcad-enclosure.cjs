@@ -89,12 +89,22 @@ require("../support/async-suite.cjs")(async () => {
       const replaced = note();
       H.act("undo"); await until(() => /↔ tray\.step/.test(hud()) && /tray\.step · \d+ triangles/.test(note()));
       const back = [hud(), note()];
+      // A value that is being typed when the enclosure comes back stays; the panel follows once the field is left.
+      H.act("redo"); await until(() => /other\.step · \d+ triangles/.test(note()));
+      H.act("undo");
+      for (let end = Date.now() + 5000; !/tray\.step · not loaded/.test(note()) && Date.now() < end;) await new Promise(requestAnimationFrame);
+      const field = document.querySelector(".panel-mcad [aria-label=Z]"); field.focus(); field.value = "3";
+      await until(() => WaffleMCADStep.current(d)); await new Promise(r => setTimeout(r, 200));
+      const typing = [field.isConnected, field.value, note()];
+      field.blur(); await until(() => /tray\.step · \d+ triangles/.test(note()));
+      typing.push(note());
       WaffleMCADStep.attach(d, null); d.mcad.enclosure.digest = "0".repeat(16);
       H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));
-      return {drawn, loaded, replaced, back, lost: hud()};
+      return {drawn, loaded, replaced, back, typing, lost: hud()};
     }, fs.readFileSync(path.join(repo, "tests/fixtures/mcad/tray.step"), "utf8"));
     assert.match(view.replaced, /other\.step · \d+ triangles/);
     assert.equal(view.back[0].replace(/ · [\d.]+ ms$/, ""), view.loaded.replace(/ · [\d.]+ ms$/, "")); assert.match(view.back[1], /tray\.step · \d+ triangles/);
+    assert.deepEqual(view.typing.slice(0, 2), [true, "3"]); assert.match(view.typing[2], /tray\.step · not loaded/); assert.match(view.typing[3], /tray\.step · \d+ triangles/);
     assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, / · enclosure tray\.step not loaded, not checked · /);
     assert.deepEqual(v.errors, []); await v.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
