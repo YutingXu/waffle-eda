@@ -637,6 +637,7 @@ test("online equals the batch over random edits and refills of pours, regions, k
     check(); check();
     for (let step = 0; step < 24; step++) {
       const i = pick(b.d.items), dx = rnd(3) - 1.5, dy = rnd(3) - 1.5, what = rnd(1);
+      U.mark(b.p); // (as the editor starts an edit: what a refill within it writes is recorded with it)
       if (what < .15 && i.kind !== "polygon" && !i.keepout) i.net = pick(NETS);
       else if (what < .25 && loose.length) loose.splice(Math.floor(rnd(loose.length)), 1);
       else if (what < .35) loose.push(region(pick(NETS), box(3, 2), {layer: pick(LAYERS)}));
