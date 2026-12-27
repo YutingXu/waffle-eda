@@ -656,7 +656,7 @@
           // What waits does not start from this check: another kind of check is next, or more than items and copper changed.
           // (With nothing waiting yet, the check of the edit that overtook this one is still on its way.)
           const wasted = () => (queue.find(q => q.type === "drc" && !cancelled.has(q.id))?.operation ?? "online") !== "online" || queue.some(q => REBUILDS.has(q.type));
-          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id),wasted);
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom,tell:value => G.postMessage({type:"progress", id:m.id, value})},{ids,items,was,reader:journal},() => cancelled.has(m.id),wasted);
           running = 0;
           // Online and batch checks advance the engine to this revision, unless they stopped before it (null).
           if (result && (m.operation === "online" || m.operation === "batch")) {ids.clear(); changesFrom = null; wasPos = position;}

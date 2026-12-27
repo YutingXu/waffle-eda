@@ -41,10 +41,10 @@ globalThis.WaffleLivePourClient = (() => {
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
-    function ask(data, still, drive, onPost) {
+    function ask(data, still, drive, onPost, progress) {
       return new Promise((resolve, reject) => {
         const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
-        const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
+        const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span, progress};
         active = request;
         if (specActive) cancelSpeculate();
         const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
@@ -210,6 +210,7 @@ globalThis.WaffleLivePourClient = (() => {
         if (!request || data.id !== request.id) return;
         const t = performance.now();
         if (data.type === "started") request.started?.();
+        else if (data.type === "progress") request.progress?.(data.value);
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
           if (data.skipped || (request.still && !request.still())) finishSpec(request, null, null);
@@ -328,7 +329,7 @@ globalThis.WaffleLivePourClient = (() => {
       const items = boardEdits(doc, journal, previous);
       return items && Object.assign(items, plan);
     }
-    async function send(doc, defs, project, journal, still, command) {
+    async function send(doc, defs, project, journal, still, command, progress) {
       if (!still()) throw moved();
       // A newer request supersedes the active one. The worker keeps every delta it received.
       if (active) cancel();
@@ -438,7 +439,7 @@ globalThis.WaffleLivePourClient = (() => {
         mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourRuns,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature,encKey:prevEncKey};
       }, () => {
         if (mirror) mirror.encKey = encKey;
-      });
+      }, progress);
       return {...result, transport:{...stats, receive:result.receive}};
     }
     function accept(r, doc, defs, project, journal) {
@@ -457,8 +458,9 @@ globalThis.WaffleLivePourClient = (() => {
     const refill = (doc, defs, project, journal, known, failed, still, probe) =>
       send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
     // (tables: the reply's findings come as finding tables, which this thread reads)
-    const check = (doc, defs, project, journal, still, options) =>
-      send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
+    // progress(value) hears how far a check is, from one that tells it.
+    const check = (doc, defs, project, journal, still, {progress, ...options}) =>
+      send(doc,defs,project,journal,still,{type:"drc",tables:true,...options},progress);
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
