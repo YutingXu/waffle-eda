@@ -579,6 +579,26 @@ test("a check that failed says so, and WaffleFollow holds its error: the board w
   } finally { globalThis.WaffleConnectivityLive = live; globalThis.WaffleDRCOnline = online; console.warn = warn; }
 }));
 
+test("a connectivity pass that failed leaves its last findings listed, and says that they are out of date", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, warn = console.warn;
+  const {project, doc, defs} = makeBoardProject("Failed later", [], {items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]}, R.create());
+  U.touch(project); U.sync(project);
+  const said = async text => { for (let n = 0; n < 2000 && V.status() !== text; n++) await new Promise(done => setTimeout(done, 1)); return [V.status(), K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw.type)]; };
+  const move = () => { doc.items[0].points[1][0] += .1; rec(project, doc, doc.items[0]); };
+  console.warn = () => {};
+  await withHostedMock(async () => ({violations: [], complete: true}), async () => {
+    const host = makeHost({project, doc, defs}); startOnline(host, doc, false); F.plan("drc", {now: true});
+    assert.deepEqual(await said(null), [null, ["unrouted"]]);
+    try {
+      globalThis.WaffleConnectivityLive = {...live, stages() { throw Error("no connectivity"); }};
+      move(); host.emit("change"); F.plan("drc", {now: true}); F.plan("drc-shorts", {now: true});
+      assert.deepEqual(await said("DRC: results out of date"), ["DRC: results out of date", ["unrouted"]]);
+    } finally { globalThis.WaffleConnectivityLive = live; console.warn = warn; }
+    F.plan("drc-shorts", {now: true});
+    assert.deepEqual(await said(null), [null, ["unrouted"]], "the next pass ends well");
+  });
+}));
+
 test("net checks and waiver requests stay on their original board", async () => withClean(async () => {
   const source = makeBoardProject("Delayed net check", [], {
     items: [track("t1", "NET A", [[0, 0], [5, 0]], .025)]

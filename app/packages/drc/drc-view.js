@@ -140,7 +140,7 @@ globalThis.WaffleDRCView = (() => {
       return;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
-    if (!batch && connected && !connectedNow(d, state)) {
+    if (!batch && connected && !connectionsIn(d, state)) {
       if (!held) pending(d);
       if (!WaffleFollow.pending("drc-shorts", d)) WaffleFollow.plan("drc-shorts", {doc: d});
       return;
@@ -149,6 +149,9 @@ globalThis.WaffleDRCView = (() => {
     if (replacesBatch) state.heldBatch = null;
     state.readyAt = key;
     state.pendingAt = state.errorAt = null;
+    // (the pass of the connectivity failed: its last findings are listed, and are not today's)
+    state.fault = batch || !connected || state.unconnectedAt !== key ? null :
+      state.connectedWith ? WaffleChecks.t("checks.status.old", {check:"DRC"}) : UNAVAILABLE;
     // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
     // the connectivity came last)
     if (enabled && state.wantsStore) WaffleFollow.plan("drc-certs", {doc: d});
@@ -156,7 +159,7 @@ globalThis.WaffleDRCView = (() => {
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
     const pours = state.pours?.length && checksPours(d) ? state.pours : EMPTY;
-    const found = shorts ? (connectedNow(d, state) && state.shorts || EMPTY) : EMPTY;
+    const found = shorts ? (connectionsIn(d, state) && state.shorts || EMPTY) : EMPTY;
     if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
     else if (pours.length) list = list.concat(pours);
     applyMarkerLists(d, list, () => current(d));
@@ -238,7 +241,7 @@ globalThis.WaffleDRCView = (() => {
   // The board's online net-wide findings: the board worker's, then (hosted) the un-routed nets of the editor's
   // connectivity at this revision, in its airwires' order. The same list while neither changed.
   function onlineNetWide(d) {
-    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) ? state.unrouted : null;
+    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectionsIn(d, state) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
     if (c && c.nw === nw && c.un === un) return c.list;
@@ -461,14 +464,16 @@ globalThis.WaffleDRCView = (() => {
   }
   function status() {
     if (!host || homeOpen()) return null;
-    const boards = visibleBoards(), failed = d => checks.get(d)?.errorAt === stamp(d);
-    if (boards.some(d => manual?.doc === d || enabled && !current(d) && !failed(d))) return checkingText;
-    if (boards.some(failed)) return "DRC unavailable";
-    return null;
+    const boards = visibleBoards();
+    if (boards.some(d => manual?.doc === d)) return checkingText;
+    // (what failed stays failed while it is checked again)
+    const faults = boards.map(d => checks.get(d)).filter((s, k) => s?.fault && (enabled || s.errorAt === stamp(boards[k])));
+    return faults[0]?.fault || (enabled && boards.some(d => !current(d)) ? checkingText : null);
   }
+  const UNAVAILABLE = "DRC unavailable";
   function unavailable(d, error) {
     const state = stateFor(d);
-    state.errorAt = stamp(d);
+    state.errorAt = stamp(d); state.fault = UNAVAILABLE;
     if (state.pendingAt === state.errorAt) withdraw(d);
     host.info?.(error.message);
     publish(d, true, String(error.message));
@@ -763,7 +768,7 @@ globalThis.WaffleDRCView = (() => {
   // keeps its connectivity, and nothing is read of the one that is moving.
   const dragging = d => host.doc() === d && !!host.drag?.()?.before;
   function connectedTo(d, state, revision, copper, readers) {
-    state.connectedAt = revision; state.connectedCopper = copper; state.connectedWith = readers;
+    state.unconnectedAt = null; state.connectedAt = revision; state.connectedCopper = copper; state.connectedWith = readers;
     if (copper === "pending") awaitCopper(d);
   }
   // The board's shorts and un-routed nets are those of this revision and of the copper as it reads now. The
@@ -777,6 +782,8 @@ globalThis.WaffleDRCView = (() => {
     state.connectedWith = readers;
     return true;
   }
+  // Whether that pass has ended for this revision: with its findings, or without new ones when it failed.
+  const connectionsIn = (d, state = stateFor(d)) => state.unconnectedAt === stamp(d) || connectedNow(d, state);
   // After each painted frame, whichever document it shows (the editor paints one when a module loads), and
   // when a folder project's member is ready: a visible board whose copper reads differently now, with no edit,
   // gets its pass, once.
@@ -812,9 +819,15 @@ globalThis.WaffleDRCView = (() => {
   function connectionsClient() {
     WaffleFollow.client({id:"drc-shorts", owner:"drc", key:d => "drc-shorts:" + d.id, reads:stamp, rank:() => "check", unrecorded:"sync",
       drag:d => dragging(d) ? "pause" : "go",
-      enabled:() => enabled, docs:() => visibleBoards(), failed,
+      enabled:() => enabled, docs:() => visibleBoards(),
+      failed(d, error) {
+        const state = stateFor(d);
+        state.unconnectedAt = stamp(d);
+        host.info?.(error.message);
+        if (state.publishedAt === stamp(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
+      },
       due:d => {
-        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || stateFor(d).errorAt === stamp(d) || connectedNow(d)) return false;
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || connectedNow(d)) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
@@ -1146,6 +1159,7 @@ globalThis.WaffleDRCView = (() => {
     else {
       cancelPrecommit("disabled"); unbindAdaptiveSensors(); restoreDrag();
       cancelChecks(); closeSessions(d => manual?.doc === d);
+      for (const d of host?.project().documents || []) {const state = checks.get(d); if (state) state.errorAt = state.fault = null;}
       for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
