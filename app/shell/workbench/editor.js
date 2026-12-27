@@ -2397,7 +2397,7 @@
       if(!target)return false;
       const commitSave=()=>fileSession===session&&project===owner&&docById(documentId)===target&&saveCommitted(o,pending,documentId);
       const copper=globalThis.WafflePolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
-      if(copper){info("Updating copper pours…");return copper.then(commitSave,fail);}
+      if(copper)return WaffleLazy.need("WafflePolygonPourUI").then(ui=>ui.finishPours(copper)).then(commitSave,e=>fail(e.cancelled?Error("Save cancelled."):e));
       return commitSave();
     });
     return commit?commit.then(ok=>ok&&write(),fail):write();

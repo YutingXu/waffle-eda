@@ -716,6 +716,12 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 .ui-foot-job {display:flex;align-items:center;justify-content:space-between;gap:var(--s-16);min-inline-size:0}
 [data-job] > .ui-foot-job {position:absolute;inset:0;padding:inherit}
 .ui-foot-job > .ui-progress-row {flex:0 1 calc(var(--s-16) * 20)}
+/* In the status bar (K.statusJob) all of it is on the bar's one line. */
+.statusbar > :is(.ui-status-line,.ui-foot-job) {flex:none;margin-inline-start:var(--s-4)}
+.statusbar > .ui-foot-job {gap:var(--s-8)}
+.statusbar > .ui-foot-job > .ui-progress-row {display:flex;flex:none}
+.statusbar > .ui-foot-job .ui-progress-label {font-size:var(--fs-11)}
+.statusbar > .ui-foot-job .ui-progress {order:-1;inline-size:calc(var(--s-16) * 4)}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);

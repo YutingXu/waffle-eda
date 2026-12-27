@@ -9,7 +9,10 @@ function load(names) {
   for (const name of names) require(appFile(name + ".js"));
 }
 
-load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "polygon-pour-ui"]);
+load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "polygon-pour-ui", "job-host"]);
+// The jobs handed to the status bar, the last one first.
+const shownJobs = [];
+globalThis.WaffleUIKit = {statusJob(job, words) { shownJobs.unshift({job, words}); }};
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
@@ -816,6 +819,49 @@ async function pooled() {
     assert.notEqual(H.doc(), doc);
     assert.equal(H.history, 0);
     assert.deepEqual(H.infos, [], "the previous board cannot publish progress in the replacement");
+  }
+  // Repour All and Repour Selected are jobs: progress and Cancel, which leaves the copper and Undo as they were.
+  for (const name of ["repour", "repour-selected"]) {
+    const b = board(), host = editor(b.p, b.defs, {emitChanges:false}), before = json(b.d), told = [];
+    host.setDrag(null, b.d.items.filter(i => i.kind === "polygon").map(i => i.id));
+    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
+    PP.reuse.clear();
+    const start = () => name === "repour"
+      ? WafflePolygonPourUI.command(name, {project:b.p, doc:b.d, defs:b.defs, edit:host.edit, info:host.info})
+      : WafflePolygonPourUI.repourSelected(host);
+    let release;
+    gate = new Promise(resolve => { release = resolve; });
+    const cancelled = start(), {job, words} = shownJobs[0];
+    job.subscribe(p => told.push(p));
+    assert.equal(words({done:0, total:0}), "Repouring polygon pours");
+    await until(() => pool.active, "a pour is being solved");
+    job.cancel();
+    await cancelled;
+    assert.deepEqual(host.infos, ["Repour cancelled."], "the job says that it began, the command what came of it");
+    release(); gate = null;
+    await until(() => !pool.active, "the cancelled jobs drained");
+    await wait(20);
+    assert.deepEqual([host.history, json(b.d)], [0, before], "a cancelled repour changes nothing");
+    const done = start();
+    shownJobs[0].job.subscribe(p => told.push(p));
+    await done;
+    assert.equal(host.history, 1);
+    const pours = PP.polygons(b.d).length;
+    assert.deepEqual(told.at(-1), {done:pours, total:pours}, "the job counts the pours");
+  }
+  // A Save shows the refill it waits for, once however often it is asked for. Cancel ends the Save, not the refill.
+  {
+    let filled;
+    const copper = new Promise(resolve => { filled = resolve; }), shown = shownJobs.length;
+    const first = WafflePolygonPourUI.finishPours(copper), again = WafflePolygonPourUI.finishPours(copper);
+    assert.equal(shownJobs.length, shown + 1);
+    assert.equal(shownJobs[0].words({}), "Updating copper pours");
+    shownJobs[0].job.cancel();
+    for (const save of [first, again]) await assert.rejects(save, error => error.cancelled);
+    const next = WafflePolygonPourUI.finishPours(copper);
+    filled();
+    await next;
+    assert.equal(shownJobs.length, shown + 2);
   }
   // A new draft can reuse the project and the board. It must never inherit a pending repour.
   {
