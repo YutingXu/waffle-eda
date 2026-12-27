@@ -2592,7 +2592,7 @@ globalThis.WaffleFabOutputs = (() => {
     const own = new Set(film.filter(({feature: f}) => f.sourceId != null).map(({feature: f}) => key(f))), openings = WaffleSpatial.create(film, p => p.box);
     const open = (model.flex?.exposed?.[side] || []).map(({points, bare}) => ({points, bare, box: A.bounds(points)}));
     const reached = ([x, y]) => {
-      const region = open.length ? model.flex.regionAt?.([x, y]) : null, masked = region?.mask[side];
+      const region = model.flex?.regionAt?.([x, y]), masked = region?.mask[side];
       if (region && !masked && !region.coverlay[side]) return true;
       const top = !region || masked ? openings.query([x, y, x, y]).findLast(p => p.holds(x, y)) : null;
       if (top && top.feature.polarity !== "clear") return true;

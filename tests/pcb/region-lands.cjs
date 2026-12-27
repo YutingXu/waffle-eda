@@ -150,6 +150,11 @@ const netlist = b => {
   }
   return out;
 };
+test("artwork on the mask layer opens the mask of the rigid part, and not the coverlay beside it", () => {
+  const b = board([["r", 10], ["f", 45]].flatMap(([id, x]) => [via(id, x, 15), {id: id + "Open", kind: "graphic", layer: "Top mask", fill: true, closed: true, width: 0, points: rect(x - 1, 14, x + 1, 16)}]));
+  const codes = WaffleIPC356.build(b.p, b.d, {date}).content.split(/\r?\n/).filter(l => /^317/.test(l)).map(l => [l.slice(3, 17).trim(), l.slice(72, 74)]);
+  assert.deepEqual(Object.fromEntries(codes), {r: "S2", f: "S3"}); assert.deepEqual(netlist(b), {r: "B m s", f: "B m c"});
+});
 test("beside a flex with neither coverlay nor mask, the region that holds a point says what is open there", () => {
   // Covered vias and a pad with a mask opening on Top alone, on the seam, in an overlap that the rigid stack holds, and in the flex.
   const at = [["seam", 30], ["over", 31], ["flex", 45]], items = at.flatMap(([k, x]) => [via(k + "V", x, 5), pad(k + "P", x, 15, {tent: {bottom: true}})]);
