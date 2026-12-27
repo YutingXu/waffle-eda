@@ -111,8 +111,13 @@ globalThis.WaffleLivePourClient = (() => {
     // it runs. One that could not be read is asked for again by the next check. known: each file's key and stamp.
     // read(known, give) returns the rows, or gives them one by one with the buffers to transfer; give is false once this worker is gone.
     let known = new Map(), reading = Promise.resolve();
-    function learn(read) {
+    function dropLinks() {
+      for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k);
+      if (worker) worker.postMessage({type:"models", rows:[{key:"${", drop:true}]});
+    }
+    function learn(read, onlyRunning = false) {
       const next = async () => {
+        if (onlyRunning && !worker) return;
         open();
         const to = worker, give = (rows = [], buffers = []) => {
           if (worker !== to) return false;
@@ -485,7 +490,7 @@ globalThis.WaffleLivePourClient = (() => {
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
-    return {refill, check, learn, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
+    return {refill, check, learn, dropLinks, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   // folder: the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js). A check of the
   // whole board waits for them; the online one asks for them and goes on (drc-bodies-live.js).

@@ -403,7 +403,8 @@ globalThis.WaffleDRCView = (() => {
     }
   }
   const findCurrent = id => current(host?.docById?.(id) || visibleBoards().find(d => d.id === id));
-  const batchCurrent = d => last?.doc === d && last.stamp === stamp(d) && (globalThis.WaffleDRCBodiesLive?.sameFit(d, last, host?.project?.(), journalVersion(d)?.others) ?? true);
+  const modelChanges = () => globalThis.WafflePartModels?.changes?.() || globalThis.WaffleKiCadModels?.changes?.() || 0;
+  const batchCurrent = d => last?.doc === d && last.stamp === stamp(d) && last.models === modelChanges() && (globalThis.WaffleDRCBodiesLive?.sameFit(d, last, host?.project?.(), journalVersion(d)?.others) ?? true);
   const checksPours = (d, options = onlineMode) => !!R()?.pourChecks(d,options).length;
   const needsPourCheck = d => checksPours(d) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
@@ -460,14 +461,30 @@ globalThis.WaffleDRCView = (() => {
     return !enabled || !asking.length ? null : globalThis.WaffleDRCBodiesLive ? WaffleDRCBodiesLive.note(asking) : {text:checkingText, busy:true};
   }
   const bodiesView = {enabled:() => enabled, boards:() => visibleBoards(), state:d => checks.get(d), stamp, current, idle:d => !manual && (stateFor(d).job?.operation ?? "bodies") === "bodies", others:d => journalVersion(d)?.others,
-    check:workerCheck, info:text => host.info?.(text), project:() => host.project(), folder:() => host.folderProject?.(), learn:(d, read) => sessionFor(d).worker.learn(read),
+    check:workerCheck, info:text => host.info?.(text), project:() => host.project(), folder:() => host.folderProject?.(),
+    learn:(d, read) => sessions.get(d)?.worker?.running() ? sessions.get(d).worker.learn(read, true) : Promise.reject(Object.assign(Error("Aborted"), {name:"AbortError"})),
     // again: the heights are to be judged again, by files that came in.
     publish(d, again) {
       const state = checks.get(d);
       if (current(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
-      if (again && !batchCurrent(d)) {state.onlineAt = null; schedule();}
+      if (again && !batchCurrent(d)) {state.onlineAt = null; pending(d); schedule();}
       else if (state.wantsStore) S()?.plan?.("drc-certs");
     }};
+  function modelsChanged() {
+    const project = host?.project?.();
+    if (!project) return;
+    for (const d of project.documents) checks.get(d)?.stopRead?.();
+    for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks();
+    for (const d of project.documents) {
+      const s = checks.get(d);
+      if (!s) continue;
+      if (s.bodies) s.bodies.at = null;
+      s.onlineAt = s.readyAt = null;
+      if (manual?.doc !== d) stopJob(d, s);
+    }
+    invalidateResults();
+    if (enabled) { schedule(); if (globalThis.WaffleDRCBodiesLive) S()?.plan?.("drc-bodies"); }
+  }
   function bodiesDue(d) {
     if (!(enabled && checks.get(d)?.wantsBodies) && !(last?.doc === d && last.unfit != null && !globalThis.WaffleDRCBodiesLive)) return;
     if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (last?.doc === d && !batchCurrent(d)) invalidateResults(); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
@@ -588,7 +605,7 @@ globalThis.WaffleDRCView = (() => {
         }
         let [list, pours] = !checked.serials ? [checked.list, checked.pours] : replies().adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
-        last = {doc:d, result, stamp:versionAtStart, options, others:journalVersion(d)?.others, unfit:checked.unfit};
+        last = {doc:d, result, stamp:versionAtStart, options, others:journalVersion(d)?.others, unfit:checked.unfit, models:modelChanges()};
         state.pours = pours;
         state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
@@ -1405,10 +1422,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function onDragPause(event) {
     if (!event || !host) return;
-    if (event.type === "reset" || event.type === "cancel") {
-      cancelPrecommitAsMiss(event.reason || event.type, event);
-      return;
-    }
+    if (event.type === "reset" || event.type === "cancel") { cancelPrecommitAsMiss(event.reason || event.type, event); return; }
     if (event.type === "commit") {
       if (event.outcome === "hit") {
         const hadHit = !!(precommit.handle && !precommit.handle.skipped && Array.isArray(precommit.violations));
@@ -1426,33 +1440,26 @@ globalThis.WaffleDRCView = (() => {
         if (eligible) globalThis.WaffleAdaptive?.timing?.recordOutcome?.(PRECOMMIT_CHANNEL, "late", {
           pauseMs: event.pauseMs, thresholdMs: event.thresholdMs, tool: event.tool, pointerType: event.pointerType
         });
-      } else {
-        clearPrecommitPreview();
-      }
+      } else { clearPrecommitPreview(); }
       return;
     }
     if (event.type !== "pause" || !enabled || homeOpen()) return;
     bindProject();
     const doc = host.doc?.();
     if (!canPreview(doc)) return;
-    const defs = host.defs?.(), project = host.project?.();
-    // What a drop here would leave different on the board, or null when that is not known.
-    const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
+    const defs = host.defs?.(), project = host.project?.(), next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
     if (!next) return;
     const rev = host.revision?.() ?? stamp(doc);
     const sig = JSON.stringify([doc.id, rev, next.rows, next.removed]);
     const rules = rulesOf(doc, project), unit = host.units?.() || "mm", changedIds = [...next.rows.map(i => i.id), ...next.removed];
     let ran = undefined, cancelled = false;
     const handle = globalThis.WaffleAdaptive.speculate({
-      channel: PRECOMMIT_CHANNEL,
-      signature: sig,
-      priority: "background",
+      channel: PRECOMMIT_CHANNEL, signature: sig, priority: "background",
       run(signal) {
         if (signal?.aborted || cancelled || !enabled || !host || host.doc?.() !== doc) return (ran = null);
         const res = O().previewTentative(doc, defs, rules, changedIds, {next, project, budgetMs: Math.min(20, budget), unit});
-        if (signal?.aborted || cancelled || res?.skipped) return (ran = null);
         const list = res?.violations || [];
-        if (res?.partial && !list.length) return (ran = null);
+        if (signal?.aborted || cancelled || res?.skipped || res?.partial && !list.length) return (ran = null);
         return (ran = {violations: list, partial: !!res?.partial});
       },
       onCancel(reason) {
@@ -1467,15 +1474,9 @@ globalThis.WaffleDRCView = (() => {
     });
     if (handle && handle === precommit.handle && precommit.signature === sig) return;
     if (!handle || handle.skipped || cancelled) { clearPrecommitPreview(); return; }
-    const priorDoc = precommit.doc;
+    const priorDoc = precommit.doc, checkedIds = new Set(changedIds);
     const priorActive = !!(precommit.violations?.length) || hidesCommittedFor(priorDoc, precommit.checkedIds);
-    const checkedIds = new Set(changedIds);
-    precommit.handle = handle;
-    precommit.signature = sig;
-    precommit.doc = doc;
-    precommit.violations = null;
-    precommit.checkedIds = null;
-    precommit.meta = {tool: event.tool, pointerType: event.pointerType};
+    Object.assign(precommit, {handle, signature: sig, doc, violations: null, checkedIds: null, meta: {tool: event.tool, pointerType: event.pointerType}});
     const applyPreview = out => {
       if (precommit.handle !== handle || precommit.signature !== sig || precommit.doc !== doc || !enabled || host?.doc?.() !== doc) return;
       const list = Array.isArray(out) ? out : (Array.isArray(out?.violations) ? out.violations : null);
@@ -1507,11 +1508,7 @@ globalThis.WaffleDRCView = (() => {
     if (!event || !host) return;
     const doc = host.doc?.(), adaptiveOwned = !!(precommit.handle || precommit.doc || precommit.violations !== null) ||
       (canPreview(doc) && !!heldBy(host.drag?.()));
-    if (adaptiveOwned) {
-      if (dragState) clearPreviewTimer();
-      onDragPause(event);
-      return;
-    }
+    if (adaptiveOwned) { if (dragState) clearPreviewTimer(); onDragPause(event); return; }
     handleDragSensorEvent(event);
   }
   function bindAdaptiveSensors() {
@@ -1635,6 +1632,7 @@ globalThis.WaffleDRCView = (() => {
     }, true);
   }
   C?.ready(attach);
+  globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
   const liveMap = (map, docId) => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? map.get(docId) || EMPTY : EMPTY;
   return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview: restoreDrag,
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,

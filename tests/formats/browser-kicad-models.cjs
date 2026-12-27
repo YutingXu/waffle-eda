@@ -109,6 +109,26 @@ module.exports = async function kicadModels(browser) {
     assert.equal(await high(), 1, "tall again before replacing in place");
     await put("other-project", box(3)); assert.equal(await high(), 0, "the file that is at the path now");
 
+    // Online Component Height (without any Component Clearance rule) updates when the KiCad model folder changes.
+    await put("other-project", box(20));
+    const waitHeights = (want, label) => page.waitForFunction(want => {
+      const d = WaffleNavHost.doc();
+      if (WaffleDRCView.status() !== null || WaffleDRCView.unchecked()?.busy) return false;
+      return WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").length === want;
+    }, want).catch(async e => {
+      const snap = await page.evaluate(() => {
+        const d = WaffleNavHost.doc();
+        return {status: WaffleDRCView.status(), unchecked: WaffleDRCView.unchecked(), heights: WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").length};
+      });
+      throw Error(label + ": " + JSON.stringify(snap) + " (" + e.message + ")");
+    });
+    await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitHeights(0, "online height initial clear");
+    await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitHeights(1, "online height after switching to tall model folder");
+    await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitHeights(0, "online height after switching back to short model folder");
+
     // Online Component Clearance follows a KiCad model folder change without running Batch DRC.
     const wide = (() => { const m = new StepModel(); m.product(m.shape([m.cube(60, [-30, -30, -6])]), "Body"); return m.text(); })();
     await put("other-project", wide);
@@ -139,7 +159,91 @@ module.exports = async function kicadModels(browser) {
     await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
     await waitBodies(0, "after switching back to small model folder");
 
+    // Background PCB tab: changing KiCad model folders while viewing a schematic updates Component Clearance on return.
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, p = H.project();
+      p.documents.push(Waffle.sheet("schematic", "Sheet"));
+      await H.replaceProject(p, {force: true, dirty: false});
+      H.selectDocument(p.documents.find(d => d.kind === "pcb").id);
+    });
+    await waitBodies(0, "background-tab setup clear");
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, p = H.project();
+      H.selectDocument(p.documents.find(d => d.kind === "schematic").id);
+      await new Promise(done => setTimeout(done, 150));
+      globalThis.folderToPick = "other-project";
+      await WaffleKiCadModels.choose("KIPRJMOD", p.id);
+      await new Promise(done => setTimeout(done, 150));
+      H.selectDocument(p.documents.find(d => d.kind === "pcb").id);
+    });
+    await waitBodies(1, "background PCB tab after switching to wide model folder");
+    await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitBodies(0, "background PCB tab after switching back to small model folder");
+
+    // Online DRC off: changing KiCad model folders never throws or spawns a worker, and invalidates Batch DRC.
+    const offCheck = await page.evaluate(async () => {
+      const OrigWorker = globalThis.Worker;
+      let spawned = 0;
+      globalThis.Worker = function (...args) { spawned++; return new OrigWorker(...args); };
+      try {
+        WaffleDRCView.setEnabled(false);
+        globalThis.folderToPick = "other-project";
+        await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id);
+        return spawned;
+      } finally { globalThis.Worker = OrigWorker; }
+    });
+    assert.equal(offCheck, 0, "changing model folders with Online DRC off must not spawn a worker");
+    await page.evaluate(async () => {
+      globalThis.folderToPick = "own-project";
+      await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id);
+      await WaffleDRCView.run();
+    });
+    assert.equal(await page.evaluate(() => WaffleChecks.meta(WaffleNavHost.doc().id, "drc-net")?.batch), true, "batch DRC current before folder change");
+    await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    const invalidated = await page.evaluate(() => ({
+      batch: WaffleChecks.meta(WaffleNavHost.doc().id, "drc-net")?.batch,
+      staleNote: !!document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision.")
+    }));
+    assert.deepEqual(invalidated, {batch: false, staleNote: true}, "folder change invalidates batch DRC with Online DRC off");
+
+    // Online DRC off from the start (WaffleDRCBodiesLive unloaded, Height-only batch DRC): folder change invalidates batch DRC.
+    const offContext = await browser.newContext({viewport: {width: 1280, height: 900}}), offPage = await offContext.newPage();
+    offPage.on("pageerror", e => errors.push(e.message));
+    offPage.setDefaultTimeout(30000);
+    try {
+      await offPage.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+      await offPage.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+      const offBatch = await offPage.evaluate(async ({board, small, tall}) => {
+        const root = await navigator.storage.getDirectory();
+        const putFile = async (folders, name, text) => {
+          let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+          const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+        };
+        await putFile(["off-small", "parts"], "lid.step", small); await putFile(["off-tall", "parts"], "lid.step", tall);
+        globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+        await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleKiCadModels"]);
+        WaffleDRCView.setEnabled(false);
+        await WaffleNavHost.openFiles([new File([board], "Own.kicad_pcb")]);
+        const H = WaffleNavHost, d = H.project().documents.find(x => x.kind === "pcb");
+        H.selectDocument(d.id);
+        H.edit(() => {
+          const rules = structuredClone(WaffleRules.stored(d, H.project()));
+          rules.list = [{id: "h", type: "componentHeight", name: "Height", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 12}];
+          WaffleProjectRules.store(H.project(), d, rules);
+        }, "height rule");
+        globalThis.folderToPick = "off-small";
+        await WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+        await WaffleDRCView.run();
+        const before = {bodiesLive: !!globalThis.WaffleDRCBodiesLive, batch: WaffleChecks.meta(d.id, "drc-net")?.batch};
+        globalThis.folderToPick = "off-tall";
+        await WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+        return {before, after: {batch: WaffleChecks.meta(d.id, "drc-net")?.batch, staleNote: !!document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision.")}};
+      }, {board: BOARD, small: box(3), tall: box(20)});
+      assert.deepEqual(offBatch, {before: {bodiesLive: false, batch: true}, after: {batch: false, staleNote: true}},
+        "folder change invalidates Height-only batch DRC when WaffleDRCBodiesLive is unloaded");
+    } finally { await offContext.close(); }
+
     assert.deepEqual(errors, []);
-    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance and the STEP file");
+    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
 };

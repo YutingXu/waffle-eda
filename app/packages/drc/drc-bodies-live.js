@@ -33,11 +33,8 @@ globalThis.WaffleDRCBodiesLive = (() => {
     if (s.wantsBodies.clears && b.others !== others) { b.others = others; b.refit = b.unfit !== unfitted(d); }
     return !b.refit;
   }
-  // Whether a batch run's part fitting and linked KiCad models still hold (only re-read fitting when another document changed).
+  // Whether a batch run's part fitting still holds (only re-read fitting when another document changed).
   function sameFit(d, entry, project = view?.project(), others = view?.others(d)) {
-    const models = globalThis.WafflePartModels?.changes?.() || 0;
-    if (entry.models == null) entry.models = models;
-    else if (entry.models !== models) return false;
     if (entry.refit) return false;
     if (entry.unfit == null || !project) return true;
     if (entry.others === others) return true;
@@ -64,31 +61,18 @@ globalThis.WaffleDRCBodiesLive = (() => {
         view.publish(d, !!again);
         return s.bodies;
       }});
-    globalThis.addEventListener?.("atrium-kicad-models-change", () => {
-      const project = view.project?.();
-      for (const d of view.boards()) {
-        const s = view.state(d);
-        if (!s?.wantsBodies) continue;
-        if (s.bodies) s.bodies.at = null;
-        view.learn(d, (_known, give) => { give([{key: "${", drop: true}]); }).then(() => {
-          if (view.project?.() !== project || view.state(d) !== s) return;
-          if (s.bodies) s.bodies.at = null;
-          view.publish(d);
-          scheduler().plan("drc-bodies");
-        }, error => { if (!error?.cancelled) view.info(error.message); });
-      }
-    });
   }
-  // The models that a check went without. Edits do not stop the reading; another project, or a new worker, does.
+  // The models that a check went without. Edits do not stop the reading; another project, a model folder change, or a new worker, does.
   function read(d, s, lacking) {
     if (s.reading) return;
     const project = view.project(), stop = new AbortController(), again = () => { if (s.bodies) s.bodies.at = null; };
+    s.stopRead = () => stop.abort();
     s.reading = view.learn(d, async (known, give) => {
       const [M, J] = await globalThis.WaffleLazy.need(["WafflePartModels", "WaffleSTEPJobs"]).then(() => [globalThis.WafflePartModels, globalThis.WaffleSTEPJobs]);
-      await M.send(project, d, view.folder(), lacking, J, (row, buffers) => { if (view.project() !== project || !give([row], buffers)) stop.abort(); }, stop.signal);
-    }).then(again, error => { if (error.name === "AbortError") again(); else { if (s.bodies) s.bodies.failed = true; view.info(error.message); } })
+      await M.send(project, d, view.folder(), lacking, J, (row, buffers) => { if (stop.signal.aborted || view.project() !== project || !give([row], buffers)) stop.abort(); }, stop.signal);
+    }).then(again, error => { if (error.name === "AbortError" || error.cancelled) again(); else { if (s.bodies) s.bodies.failed = true; view.info(error.message); } })
       .finally(() => {
-        s.reading = null;
+        s.reading = s.stopRead = null;
         if (view.project() !== project || view.state(d) !== s) return;
         view.publish(d);
         scheduler().plan("drc-bodies");
