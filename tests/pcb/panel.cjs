@@ -6,7 +6,7 @@
 const assert=require("node:assert/strict");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
-for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
+for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","impedance","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",
   "fab-outputs","fab-presets","packages/fab-outputs/presets/jlcpcb","fab-profiles","bom","step-export","kicad-export","kicad-schematic","ipc2581","panel","output-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const {check:gerberCheck}=require("../formats/gerber-check.cjs");
 const A=Waffle,P=WafflePanel,F=WaffleFabOutputs,J=WaffleOutputJobs;
@@ -537,6 +537,12 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   const G=P.layout(p,d),x0=G.instances[0].box[0],top=G.tabs.find(t=>t.side==="top");
   assert.ok(top.rect[2]<=x0+20+1e-6||top.rect[0]>=x0+20-1e-6,"the tab moves off the step: "+top.rect);
   assert.ok(top.rect[2]-top.rect[0]>2.99);
+  // A tab between two boards holds to both: the step may be on the second. Without a straight stretch there is no tab.
+  const pair=plain([[0,0],[40,0],[40,30],[0,30],[0,15],[8,15],[8,0]],[],{rows:1,cols:2,tabs:{perEdge:1,width:3}}),G2=P.layout(pair.p,pair.d);
+  const between=G2.tabs.find(t=>t.side==="right"&&t.to===2),y0=G2.instances[1].box[1];
+  assert.ok(between.rect[3]<=y0+15+1e-6||between.rect[1]>=y0+15-1e-6,"the tab clears the step of the board on its right: "+between.rect);
+  const teeth=Array.from({length:20},(_,i)=>[[2*i,3],[2*i,0],[2*i+1,0],[2*i+1,3]]).flat(),comb=plain([...teeth,[40,3],[40,30],[0,30]],[],{rows:1,cols:1,tabs:{perEdge:1,width:3}}),G3=P.layout(comb.p,comb.d);
+  assert.deepEqual(G3.tabs.map(t=>t.side).filter(s=>s==="top"),[]);assert.deepEqual(G3.skipped.map(s=>s.side),["top"]);assert.match(G3.skipped[0].reason,/no straight stretch is free/);
   d.panel.tabs={...d.panel.tabs,manual:{[top.key]:[.5]}};
   const hand=P.layout(p,d);
   assert.ok(hand.tabs.some(t=>t.key===top.key&&Math.abs(t.frac-.5)<1e-9),"a tab set by hand stays");
@@ -553,6 +559,16 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   // Tooling holes that would be off the panel stop the build.
   const {p,d}=plain(boxOf(10,10),[],{rows:1,cols:1,tooling:{enabled:true,diameter:2,inset:15}});
   assert.ok(errorsOf(P.layout(p,d)).includes("rail-features"));assert.throws(()=>P.build(p,d,{date}));
+  // Across the rail: a hole leaves material on both sides, and the mask opening of a fiducial, not its copper, lies on it.
+  const rail=(w,panel)=>{const {p,d}=plain(boxOf(w,30),[],{rows:1,cols:1,...panel});return P.layout(p,d);};
+  const holes=diameter=>rail(60,{tooling:{enabled:true,diameter,inset:6},fiducials:{enabled:false}}),marks=opening=>rail(60,{tooling:{enabled:false},fiducials:{enabled:true,diameter:1,opening}});
+  assert.equal(holes(4.4).params.rails.width,5);
+  assert.deepEqual([holes(4.4),holes(4.6),holes(5),marks(5),marks(6)].map(errorsOf),[[],["rail-features"],["rail-features"],[],["rail-features"]]);
+  // Along the rail: fiducials on the tooling holes are an error, a third one without room is left out and said.
+  const short=rail(12);
+  assert.deepEqual(errorsOf(short),["rail-features"]);assert.match(short.errors[0].message,/^The fiducials do not fit/);assert.equal(short.tooling.length,4);assert.equal(short.fiducials.length,0);
+  const one=w=>rail(w,{rails:{top:true,bottom:false,left:false,right:false,width:5}}),said=G=>G.warnings.some(w=>/third fiducial/.test(w));
+  assert.deepEqual([one(24),one(60)].map(G=>[errorsOf(G),G.fiducials.length,said(G)]),[[[],2,true],[[],3,false]]);
 }
 {
   // Arcs of the outline are arcs in the panel's profile, and an island in a cutout has a contour of its own.
@@ -586,6 +602,13 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   assert.ok(pins(single.content).length>0);assert.equal(pins(r.content).length,2*pins(single.content).length,"each pad names its pin");
   const count=ref=>pins(r.content).filter(x=>x===ref).length;
   assert.equal(count("R1_1"),count("R1_2"));assert.equal(count("R1_1_1"),count("R1_1"));
+  // A width rule for one net of the board holds for that net of each board.
+  const net=[...own].find(n=>b.items.some(i=>i.kind==="track"&&i.net===n)),top=b.items.find(i=>i.kind==="track"&&i.net===net).layer;
+  b.stackup={...WaffleStackup.preset(2),impedanceProfiles:[{id:"se50",name:"SE 50",type:"single",target:50,tolerance:10,layers:{[top]:{enabled:true}}}]};
+  const rules=WaffleRules.create();rules.list.unshift({...rules.list.find(x=>x.type==="width"),id:"one",name:"One net",priority:1,scope:WaffleDesignQueryRecord.selector("net",net),impedanceProfile:"se50"});WaffleRules.store(b,p,rules);
+  const controlled=xml=>[...xml.matchAll(/<Set net="([^"]*)"[^>]*><SpecRef id="IMPEDANCE_/g)].map(m=>m[1]).sort();
+  assert.deepEqual([...new Set(controlled(X.build(p,b.id,{date,impedance:true}).content))],[net]);
+  assert.deepEqual([...new Set(controlled(X.build(p,d.id,{date,impedance:true,model:P.analyse(p,d,{date})}).content))],["B1_"+net,"B2_"+net]);
   // V-score lines are a layer of the file, and every format's note names its own.
   assert.match(r.content,/<Layer name="V_CUT"[^>]*layerFunction="V_CUT"/);assert.match(r.content,/<LayerFeature layerRef="V_CUT">/);
   assert.ok(r.warnings.some(w=>/V_CUT in IPC-2581/.test(w)));
@@ -608,7 +631,15 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   assert.ok(placed.has("R1_2"));assert.deepEqual([...refsIn(table)].sort(),[...placed].sort(),"BOM and pick and place name the same parts");
   assert.ok(!bom.report.warnings.some(w=>/covers .* only/.test(w)));
   assert.match(table.split("\n").find(l=>l.includes("1 MΩ")),/R1_2/);assert.match(table,new RegExp("Total parts,"+placed.size+"\\r?\\n"));
-  const kinds=text(run("bom",{format:"csv"}).files[0].data);assert.doesNotMatch(kinds,/Duplicate/);
+  // R1 of two boards is not one part used twice; R1 twice on one board is.
+  p.bomViews=[{name:"Kinds",columns:["designator","status"]},{name:"By footprint",columns:["designator","comment"],groupBy:["footprint"]}];
+  const kinds=()=>text(run("bom",{format:"csv",view:"Kinds"}).files[0].data),r2=b.items.find(i=>i.ref==="R2");
+  assert.match(kinds(),/Status/);assert.doesNotMatch(kinds(),/Duplicate/);
+  r2.ref="R1";assert.match(kinds(),/Duplicate/);r2.ref="R2";
+  // The release record of parts that share a line names each part's own designators.
+  const [{rows}]=J.releaseBOMs(p,{name:"o",panel:d.id,outputs:[{kind:"bom",enabled:true,options:{view:"By footprint"}}]}),record=J.bomSnapshot(rows);
+  assert.deepEqual(record.filter(r=>r[1]==="1 MΩ").map(r=>r[0]),["R1_2"]);
+  assert.deepEqual(record.flatMap(r=>r[0].split(",")).sort(),[...placed].sort());
   const cost=text(run("bomcost",{format:"csv"}).files[0].data).split("\r\n"),head=cost[0].split(",");
   assert.ok(head.includes("Per panel"));
   assert.equal(cost.slice(1,-2).reduce((n,l)=>n+ +l.split(",").at(-3),0),placed.size,"the cost counts every instance");
@@ -662,6 +693,9 @@ const errorsOf=G=>G.errors.map(e=>e.code);
     for(const cells of [{"0,1":{skip:true}},{"0,1":{skip:true},"1,1":{skip:true},"2,1":{skip:true}}]){
       const G=P.layout(p,{...d,panel:{...d.panel,cells}}),[x0,y0,x1,y1]=G.empty.find(e=>e.row===0).box,hit=WafflePanelUI.hitAt(G,[(x0+x1)/2,(y0+y1)/2],.3);
       assert.deepEqual([hit?.kind,hit?.inst.row,hit?.inst.col],["cell",0,1]);assert.ok(x1-x0>=4);
+      const drawn=[],pick=[],dom={createElementNS:()=>{const n={attrs:{},on:{},setAttribute(k,v){this.attrs[k]=v;},append(){},addEventListener(k,f){this.on[k]=f;}};drawn.push(n);return n;}};
+      WafflePanelUI.preview(G,i=>pick.push(i.row+","+i.col),dom);
+      const cell=drawn.find(n=>n.attrs["data-cell"]==="0,1");assert.match(cell?.attrs.class??"",/is-empty/);cell.on.click();assert.deepEqual(pick,["0,1"],"the preview shows it and picks it too");
     }
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }

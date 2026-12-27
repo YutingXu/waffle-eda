@@ -440,6 +440,13 @@ function assertStrict80(text) {
   assert.equal(j1_2.padX.raw, 1800, "THT pad flash matched for panel instance 2");
   assert.equal(res.stats.components, 4, "2 instances x 2 components = 4 distinct panel components");
 
+  // A bare-board test has no use for the V-score lines, which the other formats of the same panel tell about.
+  const scored = WafflePanel.create(p, {name: "Scored", board: pcb.id, rows: 1, cols: 2, separation: "vscore"});
+  p.documents.push(scored);
+  const vm = WafflePanel.analyse(p, scored.id), vscore = list => list.filter(w => /V-score/.test(w)).length;
+  assert.equal(vscore(F.warnings(vm)), 1);
+  assert.equal(vscore(I.build(p, vm.doc, {date, model: vm}).warnings), 0);
+
   // Mirrored backdrill flips from bottom-backdrilled (A01) to top-backdrilled (A02)!
   const bd1 = recs.find(r => r.isVia && r.net === "B1_CLK_VERY_LONG_SIGNAL");
   const bd2 = recs.find(r => r.isVia && r.net === "B2_CLK_VERY_LONG_SIGNAL");
