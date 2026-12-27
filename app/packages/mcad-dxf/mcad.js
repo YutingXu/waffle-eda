@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
 if (!globalThis.WaffleSTEP && typeof require === "function") require("./step-export.js");
 // ECAD-MCAD exchange core (docs/mcad.md): the board as MCAD sees it, the IDX
 // identity map, the inbox of incoming proposals and how an accepted proposal changes the board.
@@ -220,23 +221,35 @@ globalThis.WaffleMCAD = (() => {
     for (const x of [box[0], box[3]]) for (const y of [box[1], box[4]]) for (const z of [box[2], box[5]]) { const p = T.point(matrix, [x, y, z]); corners.push(A().world([p[0], bottom ? p[1] : -p[1]], at)); }
     return {rings: [G.WaffleGeometry.convexHull(corners)], maxZ: T.bounds(matrix, box)[5]};
   }
+  // Which STEP file a catalogue's asset or a part's model has: its SHA-256, by which a saved project names it, so that it is the
+  // same before and after a save. Null without a file.
+  const fileIds = new WeakMap();
+  function fileId(holder) {
+    const content = holder.zlib || holder.stepText, held = fileIds.get(holder), S = G.WaffleSHA256;
+    if (holder.model?.sha256 || !content) return holder.model?.sha256 || null;
+    if (held?.content === content) return held.id;
+    let id;
+    try { id = holder.zlib ? S.bytes(G.WaffleImportFormats.stepBytes(holder)) : S.text(content); } catch { id = digest(content); } // silent: probe. Bytes that cannot be unpacked are told apart as they are.
+    fileIds.set(holder, {content, id});
+    return id;
+  }
   // The one body IDX and IDF have for a component, as the board shows it from its own side: {outline (its own frame, Y down), height
   // (over the board), source ("body", "model" or "generated")}. Several 3D bodies give the outline around them all. Their stored
   // outlines and heights stand for STEP bodies, so that the status of a board does not wait for every model file; one with the
   // 10 mil Altium stores for a height nobody measured is read. stored: what the board has of a component whose shape is in a file,
-  // for the record of what was sent, as the file may not be loaded; unread: it was not.
+  // with the file's identity (fileId), for the record of what was sent, as the file may not be loaded; unread: it was not.
   // own: the board item; source: its bodySource, files: the catalogues of the board (part-body.js).
   // generated(): the outline of a body made from the footprint.
   function partBody(own, source, project, files, generated) {
     const {item, mDef, records, owners, m3} = source, S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
-    const measured = id => { const a = P.bodyAsset(owners.map(files), id)?.asset; return a?.zlib || a?.stepText ? P.extent(a).box : null; };
+    const measured = a => a?.zlib || a?.stepText ? P.extent(a).box : null;
     const bodies = [], stored = [];
     let unread = false;
     for (const raw of records || []) {
       let b = M.bodyOn(own, raw);
       if ((b.side === "Bottom") !== bottom) continue;
-      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, box = guess ? measured(b.modelId) : null;
-      if (guess) { stored.push([b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
+      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, asset = guess && P.bodyAsset(owners.map(files), b.modelId)?.asset, box = measured(asset);
+      if (guess) { stored.push([asset && fileId(asset) || b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
       if (box) b = placedBox(box, bottom, [0, 0, b.dz], b.rotation, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];
       if (ring?.length > 2 && b.maxZ > Math.max(0, b.minZ || 0)) bodies.push({guess, ring: own.mirror === true ? ring.map(([x, y]) => [-x, y]) : ring, top: b.maxZ});
@@ -244,7 +257,7 @@ globalThis.WaffleMCAD = (() => {
     if (stored.length) for (const b of bodies) if (!b.guess) stored.push([round(b.ring), r4(b.top)]);
     if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body", ...(stored.length && {stored, unread})};
     const file = m3 && P.fileHolder(project, source), box = file ? P.extent(file).box : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
-    const sent = (file || m3?.model) && {stored: ["model", ...round([m3.offset || [0, 0, 0], m3.rotation || [0, 0, 0]])], unread: !file};
+    const sent = (file || m3?.model) && {stored: [fileId(file || m3), ...round([m3.offset || [0, 0, 0], m3.rotation || [0, 0, 0]])], unread: !file};
     if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model", ...sent};
     return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated", ...sent};
   }

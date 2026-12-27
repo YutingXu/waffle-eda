@@ -110,6 +110,15 @@ async function main() {
       await H.act("undo");
       return out;
     }, cube(1, [9.5, -10.5, 7.045]));
+    // What the panel says has changed since the board was sent to MCAD, and what the worker then sends.
+    const sent = (page, mode) => page.evaluate(async mode => {
+      const H = WaffleNavHost, d = H.doc(), said = WaffleMCAD.status(H.project(), d).changes_since_baseline;
+      const made = await WaffleTranslatorClient.export("idx", H.project(), {documentId: d.id, mode, date: "2026-01-01T00:00:00Z", captureBaseline: true});
+      if (mode === "baseline") H.edit(() => { WaffleMCAD.store(d).baseline = made.details.baseline; }, "Baseline", [{doc: d, items: [], fields: ["mcad"]}]);
+      return [said?.changed, made.details.stats.changed];
+    }, mode);
+    await sent(s.page, "baseline");
+    assert.deepEqual(await sent(s.page, "changes"), [0, 0]);
     const before = await look(s.page);
     assert.equal(before.rules.length, 1, "the model of R1 stands too close to J1");
     assert.match(before.run, /1 rule violation$/);
@@ -144,6 +153,13 @@ async function main() {
     const after = await look(s.page);
     assert.equal(after.held, "undefined", "the open project holds a reference, not the file");
     for (const what of ["files", "job", "panel", "rules", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
+    // Its file is the one that was sent. Another of the same name is a change.
+    assert.deepEqual(await sent(s.page, "changes"), [0, 0]);
+    await s.page.evaluate(text => {
+      const H = WaffleNavHost, res = H.project().library.find(x => x.model3d?.model);
+      H.edit(() => { res.model3d = {file: "tall.step", stepText: text, offset: [0, 0, 0], rotation: [0, 0, 0]}; }, "Model");
+    }, cube(8, [-4, -4, 0]));
+    assert.deepEqual(await sent(s.page, "changes"), [1, 1]);
     assert.deepEqual(s.errors, []);
     await s.close();
     await moved({project, open, save, host});
