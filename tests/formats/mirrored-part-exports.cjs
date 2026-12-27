@@ -13,7 +13,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
   "translator-adapters", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "panel", "variants", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
-  "export-easyeda-pro", "altium-export", "altium-library-export", "kicad-library-export", "library-store", "library-panel", "library-import-altium", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
+  "export-easyeda-pro", "altium-export", "altium-library-export", "kicad-library-export", "library-store", "library-panel", "library-diff", "library-import-altium", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
@@ -357,6 +357,14 @@ for (const angle of [0, 30, 90]) {
   }
 }
 
+// ---- An alternate drawn with its lands on the bottom for a part on the top (a contact) stays so there ------------------
+{
+  const {project, doc} = design(false), contact = {...A.clone(project.library[0]), id: "contact"}; for (const p of contact.footprint.pads) p.layer = "Bottom"; contact.footprint.shapes = [];
+  project.library.push(contact); const defs = new Map(project.library.map(d => [d.id, d]));
+  assert.equal(A.pcbMirror.inPlaceOf(contact, defs.get("d1"), defs, false), contact);
+  assert.ok(A.pcbMirror.inPlaceOf(contact, defs.get("d1"), defs, true).footprint.pads.every(p => p.layer === "Top"));
+}
+
 // ---- Libraries made from a board: every footprint as the library draws it ------------------------------
 {
   // The bottom parts of an imported board: turned over top to bottom (KiCad, Altium) and left to right (EAGLE), with a model.
@@ -385,6 +393,113 @@ for (const angle of [0, 30, 90]) {
     // An update from the library may not turn over the footprint of a part that lies on the board.
     assert.equal(!!def.libraryRef, id === "plain", id);
   }
+  // 0.8.8 stored such an entry as it lies there, and linked it. Saved again, the link goes. An entry that was drawn for the
+  // top since is turned over for the part, in the drawing its angle counts from, for all of a footprint's parts or for some.
+  for (const id of ["spun", "over"]) for (const refs of [null, [id]]) {
+    const q = A.clone(project), board = q.documents.find(d => d.kind === "pcb"), def = q.library.find(d => d.id === id), part = board.items.find(i => i.ref === id), lib = {id: "lib", name: "Lib", defs: []};
+    const on = () => { const own = q.library.find(d => d.id === part.def); return own.footprint.pads.map(p => [p.number, ...A.world([p.x, p.y], part).map(v => +v.toFixed(6)), p.layer]); }, was = on();
+    const {libraryRef, ...stored} = A.clone(def); lib.defs.push({...stored, rev: 1}); def.libraryRef = WaffleLibrary.libraryRefFor(lib, lib.defs[0]);
+    assert.equal(WaffleLibrary.libraryStatus(def, [lib], q).state, "current");
+    const link = def.libraryRef, entry = WaffleLibrary.saveToLibrary(lib, def, q); assert.ok(!def.libraryRef, id + ": the link goes"); assert.deepEqual(pads(entry), drawn);
+    def.libraryRef = link; if (refs) board.items.push({...part, id: "second", ref: "second"});
+    WaffleLibraryDiff.applyUpdate(q, def, lib, entry, refs);
+    assert.equal(part.layer, "Bottom"); assert.deepEqual(on(), was, id + ": the pads stay on their side and place");
+    if (!refs) assert.ok(!q.library.find(d => d.id === part.def).libraryRef);
+  }
+}
+
+// ---- The mechanical layers of such a library, and which of two copies of a footprint it has ------------
+{
+  const PADS = [["1", -2, -1.5], ["2", -2, 1.5], ["3", 3, .5]].map(([number, x, y]) => ({number, x, y, w: 1.6, h: .6, shape: "rect", layer: "Top"}));
+  const make = (category, sourceName, rows) => {
+    const project = A.project("Layers", []), doc = project.documents.find(d => d.kind === "pcb"); doc.sourceName = sourceName;
+    for (const [id, name, below, layers] of rows) {
+      const fp = {name, pads: PADS, shapes: layers.map((layer, k) => ({kind: "path", layer, width: .1, points: [[-3 - k, -2], [2, -2]]}))}, over = A.pcbMirror.footprint(fp);
+      const footprint = below ? {...over, pads: over.pads.map(p => ({...p, x: 0 - p.x, y: 0 - p.y})), shapes: over.shapes.map(s => ({...s, points: s.points.map(([x, y]) => [0 - x, 0 - y])}))} : fp;
+      project.library.push({id, name, prefix: "U", category, sourceName, footprint});
+      doc.items.push({id: "p-" + id, kind: "part", def: id, ref: id, value: "", x: 10, y: 10, angle: 0, layer: below ? "Bottom" : "Top", pinNets: {}});
+    }
+    return {project, doc};
+  };
+  const kicad = make("KiCad footprints", "b.kicad_pcb", [["U1", "BELOW", true, ["Mechanical 16", "Mechanical 14", "Mechanical 18", "Mechanical 12"]]]).project;
+  const text = WaffleKiCadLibraryExport.exportModLib(kicad, {}).files.find(f => /\.kicad_mod$/.test(f.name)).content;
+  for (const layer of ["F.CrtYd", "F.Fab", "F.Adhes", "Eco2.User"]) assert.ok(text.includes('"' + layer + '"'), layer);
+  assert.doesNotMatch(text, /"B\./, "nothing of the footprint stays on the back");
+  // An Altium board pairs its mechanical layers as it likes: their names say which. The rest stay.
+  const {project, doc} = make("PCB footprints", "b.PcbDoc", [["U1", "BELOW", true, ["Mechanical 5", "Mechanical 3", "Mechanical 13", "Mechanical 7"]],
+    ["U2", "BOTH", true, ["Mechanical 5", "Mechanical 10"]], ["U3", "BOTH", false, ["Mechanical 4", "Mechanical 9"]]]);
+  doc.layerNames = {"Mechanical 5": "Bottom Courtyard", "Mechanical 4": "Top Courtyard", "Mechanical 3": "Assembly Bot", "Mechanical 2": "Assembly Top", "Mechanical 7": "Assembly Notes", "Mechanical 13": "Bottom Body"};
+  const lib = new Map(WaffleTranslators.import([{name: "Parts.PcbLib", bytes: WaffleAltiumExport.exportPcbLib(project, {}).bytes}], {name: "Parts"}).model.library.map(d => [d.footprint.name, d.footprint]));
+  const layers = name => lib.get(name).shapes.map(s => s.layer).filter(l => /^Mech/.test(l)).sort();
+  assert.deepEqual([...lib.keys()].sort(), ["BELOW", "BOTH"]);
+  assert.deepEqual(layers("BELOW"), ["Mechanical 13", "Mechanical 2", "Mechanical 4", "Mechanical 7"]);
+  assert.deepEqual(layers("BOTH"), ["Mechanical 4", "Mechanical 9"], "the copy of the part on the top is the library's");
+  assert.ok([...lib.values()].every(fp => fp.pads.every(p => p.layer === "Top")));
+}
+
+// ---- An EAGLE board with a package drawn for the top with its lands on the bottom (a contact, a socket) ----------------
+{
+  const project = A.project("Contacts", []), doc = project.documents.find(d => d.kind === "pcb"), turns = {T0: 0, T1: 30, T2: 222.5, B0: 0, B1: 30};
+  doc.outline = [[0, 0], [100, 0], [100, 40], [0, 40], [0, 0]];
+  project.library.push({id: "c", name: "CONTACT", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "CONTACT", pads: [["1", -2, -1.5], ["2", 3, .5]].map(([number, x, y]) => ({number, x, y, w: 1.6, h: .6, shape: "rect", layer: "Top"})), shapes: []}});
+  Object.entries(turns).forEach(([ref, angle], k) => doc.items.push({id: ref, kind: "part", def: "c", ref, value: "", x: 10 + 15 * k, y: 20, angle: -angle, pinNets: {}}));
+  WaffleBoardEdit.flip(doc, project, ["B0", "B1"], {about: "each"});
+  const text = WaffleEagleExport.export(project, {scope: "document", documentId: doc.id}, {add() {}}).files.find(f => f.name.endsWith(".brd")).text.replace(/(<smd [^>]*layer=)"1"/g, '$1"16"');
+  const read = WaffleTranslators.import([{name: "c.brd", bytes: new TextEncoder().encode(text)}], {name: "c"}).model, board = read.documents.find(d => d.kind === "pcb"), own = new Map(read.library.map(d => [d.id, d]));
+  const file = new Map([...text.matchAll(/<element name="([^"]+)"[^>]* rot="M?R([-\d.]+)"/g)].map(m => [m[1], +m[2]]));
+  // The second time as 0.8.8 saved it, without the marks: the sides of the parts tell.
+  for (const marked of [true, false]) {
+    if (!marked) for (const d of read.library) { assert.equal(typeof d.turnedOver, "boolean"); delete d.turnedOver; }
+    const altium = new Map(records(WaffleAltiumExport.exportBoard(read, board).content, "Component").map(r => [r.SOURCEDESIGNATOR, +r.ROTATION]));
+    const placed = new Map(WafflePickAndPlace.computePlacements(WaffleFabOutputs.analyse(read, board, {}), {pnpAssembler: "none"}).placements.map(p => [p.ref, p.rotation]));
+    for (const i of board.items.filter(i => i.kind === "part")) {
+      const below = i.ref[0] === "B", want = below ? 180 - file.get(i.ref) : file.get(i.ref);
+      assert.equal(i.layer === "Bottom", below); assert.deepEqual([...new Set(own.get(i.def).footprint.pads.map(p => p.layer))], [below ? "Top" : "Bottom"]);
+      sameAngle(altium.get(i.ref), want); sameAngle(placed.get(i.ref), want);
+    }
+  }
+}
+
+// ---- A part whose model, 3D body and designator were placed by hand: another footprint, and a flipped board of a panel --------
+{
+  const stepText = WaffleSTEP.build({name: "Body", documents: [{id: "b", kind: "pcb", name: "Body", outline: [[0, 0], [1, 0], [1, 2], [0, 2]], items: []}], library: []}, "b", {}).data;
+  const model = o => ({file: "body.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0], ...o}), pads = [["1", 2, -1], ["2", -1, -1]].map(([number, x, y]) => ({number, x, y, w: .8, h: .6, shape: "rect", layer: "Top"}));
+  const fp = {name: "OWN", pads, shapes: []}, over = A.pcbMirror.footprint(fp), spun = {...over, pads: over.pads.map(p => ({...p, x: 0 - p.x, y: 0 - p.y}))}, defsOf = p => new Map(p.library.map(d => [d.id, d]));
+  const make = (def, layer) => {
+    const project = A.project("Own", []), doc = project.documents.find(d => d.kind === "pcb"); doc.outline = [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]];
+    for (const [id, footprint] of [["top", fp], ["read", spun]]) project.library.push({id, name: id, prefix: "U", category: "IC", footprint, model3d: model()});
+    doc.items.push({id: "u", kind: "part", def, ref: "U1", value: "", x: 7, y: 8, angle: 30, layer, pinNets: {}, model3d: model({offset: [1.5, .7, 0], rotation: [0, 0, 20]}), designator: {x: 1, y: 2, angle: 10}});
+    return {project, doc, item: doc.items[0]};
+  };
+  // Where the model has its origin and its X axis on the board.
+  const stands = (project, doc) => { const {matrix: P, model: {placement: {matrix: M}}} = WaffleSTEP.model(project, doc, {generated: false}).parts[0], at = (T, v) => [0, 1, 2].map(k => T[k] * v[0] + T[4 + k] * v[1] + T[8 + k] * v[2] + T[12 + k]); return [[0, 0, 0], [1, 0, 0]].map(v => at(P, at(M, v))); };
+  const same = (a, b, why) => a.flat().forEach((v, k) => assert.ok(Math.abs(v - b.flat()[k]) < 1e-6, why + ": " + a + " for " + b));
+  {
+    const {project, doc, item} = make("read", "Bottom"), was = stands(project, doc), D = () => [...A.world([item.designator.x, item.designator.y], item), (item.angle + item.designator.angle) % 360];
+    item.bodies3d = [{id: "x", type: "extruded", layer: "Mechanical 13", side: "Bottom", ownerSide: "Bottom", rings: [[[0, 0], [2, 0], [2, 1], [0, 1]]], at: [.5, .25], angle: 20, z0: 0, z1: 1}];
+    const label = D(), ring = () => item.bodies3d[0].rings[0].map(p => A.world(p, item)), body = ring();
+    doc.pcbDrawing = {annotations: {r1: [{field: "ref", text: "U1", at: [1, 2], angle: 10, layer: "Bottom silk", size: 1}]}}; item.sourceRecord = "r1";
+    const row = () => { const a = doc.pcbDrawing.annotations.r1[0]; return [...A.world(a.at, item), (item.angle + a.angle) % 360]; }, drawn = row();
+    WaffleBoardEdit.redefine(doc, project, item, project.library.find(d => d.id === "top"));
+    assert.equal(item.angle, 210); assert.equal(defsOf(project).get(item.def).mirrorOf, "top");
+    same([D()], [label], "designator"); same(ring(), body, "3D body"); same([row()], [drawn], "label row");
+    delete item.bodies3d; same(stands(project, doc), was, "model");
+  }
+  for (const flipped of [false, true]) {
+    const {project, doc} = make("top", "Top"); if (flipped) WaffleBoardEdit.flip(doc, project, ["u"]);
+    const panel = WafflePanel.create(project, {board: doc.id, rows: 1, cols: 1, cells: {"0,0": {mirror: true}}}); project.documents.push(panel);
+    const flat = WafflePanel.flatten(project, panel), part = flat.doc.items.find(i => i.kind === "part"), again = A.clone(project), board = again.documents.find(d => d.id === doc.id);
+    WaffleBoardEdit.flip(board, again, ["u"]); Object.assign(board.items[0], {x: part.x, y: part.y, angle: part.angle});
+    same(stands({...project, library: [...flat.defs.values()], documents: [...project.documents, flat.doc]}, flat.doc), stands(again, board), "model of a part " + (flipped ? "flipped here" : "on the top") + " in a flipped board");
+  }
+}
+
+// ---- KiCad: the texts of a part without places of their own stand above and below it, however its footprint is drawn ----
+{
+  const {project, doc} = design(false); doc.items[0].mirror = false; WaffleBoardEdit.flip(doc, project, ["p1"]);
+  const text = WaffleKiCad.exportBoard(project, doc).content, at = re => re.exec(text).slice(1).map(v => +(v || 0)), [, y, turned] = at(/\(footprint [\s\S]*?\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)/);
+  const place = kind => { const [lx, ly] = at(new RegExp('\\((?:fp_text ' + kind + '|property "' + kind[0].toUpperCase() + kind.slice(1) + '") "[^"]*" \\(at ([-\\d.]+) ([-\\d.]+)')), a = turned * Math.PI / 180; return y - lx * Math.sin(a) + ly * Math.cos(a); };
+  assert.equal(turned, 180); assert.ok(place("reference") < y && place("value") > y, "reference at " + place("reference") + ", value at " + place("value") + " of " + y);
 }
 
 // ---- The saved mark of a footprint turned over left to right (format-2/turned-over-footprints) --------

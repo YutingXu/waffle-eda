@@ -1478,9 +1478,12 @@ globalThis.WaffleLibrary = (() => {
   }
   function updateFromLibrary(project, def, lib, src, o = {}) {
     checkUpdate(project, def, src);
-    const next = JSON.parse(JSON.stringify(src));
+    // The bottom footprint of an imported board stays drawn as its parts lie, which no longer makes it a copy of the entry.
+    const M = A.pcbMirror, defs = new Map(project.library.map(d => [d.id, d])), below = def.footprint && M.lying(project)(def) === "Bottom";
+    const entry = {...src, id: "library:" + src.id}, placed = below ? M.inPlaceOf(entry, def, defs, true) : entry;
+    const next = JSON.parse(JSON.stringify(placed === entry ? src : M.standalone(placed, defs)));
     next.id = def.id; delete next.rev;
-    next.libraryRef = libraryRefFor(lib, src);
+    if (placed === entry) next.libraryRef = libraryRefFor(lib, src); else delete next.libraryRef;
     return replaceDef(project, next, {touched: o.touched});
   }
   // Store a project def in a library (by its library id, else a new id). Returns the library entry.
@@ -1498,8 +1501,8 @@ globalThis.WaffleLibrary = (() => {
     if (k >= 0) lib.defs[k] = entry; else lib.defs.push(entry);
     if (Array.isArray(lib.tombstones)) lib.tombstones = lib.tombstones.filter(t => t?.id !== entry.id);
     if (groups) F.store(lib, groups);
-    // A bottom footprint of an imported board is no copy of its entry: an update from there would turn it over.
-    if (drawn(def) === def) def.libraryRef = libraryRefFor(lib, entry);
+    // A bottom footprint of an imported board is no copy of its entry, which is drawn for the top.
+    if (drawn(def) === def) def.libraryRef = libraryRefFor(lib, entry); else delete def.libraryRef;
     return entry;
   }
   // Library sources (Settings → Library sources): kept per browser. Each holds the file

@@ -192,20 +192,21 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   function collectBoardFootprintExtras(project) {
     const byDef = new Map();
     if (!project?.documents) return byDef;
-    const defsById = new Map((project.library || []).filter(Boolean).map(d => [d.id, d]));
+    const defsById = new Map((project.library || []).filter(Boolean).map(d => [d.id, d])), M = A().pcbMirror, lies = M.lying(project);
     for (const d of project.documents) {
       if (d?.kind !== "pcb") continue;
       const docModels = new Map((d.bodyModels || []).map(a => [a.id, a]));
       for (const item of d.items || []) {
         if (item.kind !== "part" || !item.def) continue;
-        const rawDef = defsById.get(item.def), below = item.layer === "Bottom", drawn = own => A().pcbMirror.bodiesDrawn(own, rawDef, defsById, below);
+        const rawDef = defsById.get(item.def), below = item.layer === "Bottom", drawn = own => M.bodiesDrawn(own, rawDef, defsById, below);
         const isMirrored = !!rawDef?.mirrorOf;
         const canonId = rawDef?.mirrorOf || item.def;
         const existing = byDef.get(canonId);
         const hasPayload = Boolean(item.bodies3d?.length || item.model3d);
         if (existing && (existing._hasPayload && (!existing._fromMirror || isMirrored || !hasPayload))) continue;
         if (item.bodies3d?.length) {
-          byDef.set(canonId, {...drawn({bodies3d: item.bodies3d}), bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
+          const twin = lies(defsById.get(canonId)) === "Bottom" ? M.mechanicalTwin(rawDef, d.layerNames) : layer => layer;
+          byDef.set(canonId, {bodies3d: drawn({bodies3d: item.bodies3d}).bodies3d.map(b => ({...b, layer: twin(b.layer)})), bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {
           byDef.set(canonId, {...drawn({model3d: item.model3d}), height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (!existing && Number.isFinite(item.height)) {
@@ -311,10 +312,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       if (Array.isArray(def.footprints)) for (const alt of def.footprints) pushFp(alt, !def.footprint && !list.length);
       return list;
     };
-    const rows = defs.map(A().pcbMirror.libraryDrawings(project)).flatMap((def, idx) => allFor(def).map(({fp, primary}, fi) => {
+    const drawn = A().pcbMirror.libraryDrawings(project);
+    const rows = defs.map(own => ({own, def: drawn(own)})).flatMap(({own, def}, idx) => allFor(def).map(({fp, primary}, fi) => {
       const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
       const base = AR.plainName(name) || "Footprint_" + (idx + 1);
-      return {def, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
+      return {def, below: def !== own, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
     }));
     const bases = new Map(); // The rows of one name, in lower case.
     for (const row of rows) { const list = bases.get(row.baseKey); if (list) list.push(row); else bases.set(row.baseKey, [row]); }
@@ -350,6 +352,8 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const sig = row.copy?.key ?? (same.length < 2 ? "" : signature(row));
         let variant = variants.get(sig);
         if (!variant) variants.set(sig, variant = {rows: [], parts: 0, shown: row});
+        // A part on the top lies as the library has it, on the layers of the library.
+        else if (variant.shown.below && !row.below) variant.shown = row;
         variant.rows.push(row); variant.parts += use.parts(row);
       }
       // Of the footprints a board file has under one name, the one of most parts is the library's.
