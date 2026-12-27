@@ -162,7 +162,7 @@ globalThis.WaffleLibrarySources = (() => {
   function waffleRows(kind, bytes, path) {
     const text = decode(bytes);
     if (kind === "atrium-library") {
-      const data = JSON.parse(text);
+      const data = globalThis.Waffle.readJSON(text, "library folder description");
       if (!obj(data) || data.format !== "atrium-library-dir") throw Error("library.json is not a Waffle library folder description.");
       return [{t: "meta", id: str(data.id, 128), n: str(data.name), d: str(data.description, 1024), licence: str(data.licence || data.license, 64)}];
     }
@@ -170,8 +170,7 @@ globalThis.WaffleLibrarySources = (() => {
       const lib = Lib().readLibraryFile(text, base(path));
       return [{t: "library-file", scope: lib.id || path, families: lib.componentFamilies || []}, ...lib.defs.map(defRow)];
     }
-    const raw = JSON.parse(text);
-    const def = Lib().scrub(raw);
+    const def = Lib().scrub(globalThis.Waffle.readJSON(text, "component file"));
     if (!obj(def) || typeof def.id !== "string" || !def.id) throw Error(base(path) + " has no component id.");
     const v = Lib().validateDef(def, {footprintWarnings: false});
     if (!v.ok) throw Error(base(path) + ": " + v.errors[0]);
@@ -421,7 +420,7 @@ globalThis.WaffleLibrarySources = (() => {
     } else if (kind === "atrlib") {
       data = new Map(Lib().readLibraryFile(decode(bytes), base(path)).defs.map(d => [d.id, d]));
     } else if (kind === "component") {
-      const def = Lib().scrub(JSON.parse(decode(bytes)));
+      const def = Lib().scrub(globalThis.Waffle.readJSON(decode(bytes), "component file"));
       data = new Map([[def.id, def]]);
     } else if (kind === "kicad-sym") {
       data = KI().parseSymbols(bytes, {file: path, path}).entries;

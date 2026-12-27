@@ -242,10 +242,21 @@ globalThis.WaffleCalculationSheet = (() => {
     });
     addRow.firstChild.textContent = rows.length ? "" : "Assertions";
   }
+  // The design as it is now, for the editor of a calculation. Refuses once the calculation is not what it was opened on.
+  function follower(host, existing) {
+    const cmd = WaffleProjectSession.command(host), item = () => existing && cmd.doc.items.find(i => i.id === existing.id);
+    const unchanged = WaffleProjectSession.holdValue(item);
+    return () => {
+      if (!cmd.isCurrent() || !unchanged()) frozenTarget();
+      return {project:cmd.project,doc:cmd.doc,revision:host.revision(),existing:item()};
+    };
+  }
   // Edit or place a calculation: one caption column for the expression, its Insert buttons and references, the
   // display unit, the live result and the assertions. Resolves with the dialog once the kit has loaded.
   function compose(host = G.WaffleNavHost, existing = null, context = {}) {
-    const project = host.project(), doc = host.doc(), revision = host.revision(), selection = host.selection();
+    const now = follower(host,existing), selection = host.selection();
+    let {project,doc,revision} = now();
+    const follow = () => {({project,doc,revision,existing} = now());};
     const instanceId = context.instanceId ?? actions().activeInstance(host,doc);
     if (!actions().writable(project,doc,host) || existing?.locked) locks();
     return G.WaffleLazy.need("WaffleUIKit").then(K => {
@@ -328,7 +339,7 @@ globalThis.WaffleCalculationSheet = (() => {
       controller = new AbortController(); const signal = controller.signal;
       timer = setTimeout(async () => {
         try {
-          const source = formula.value;
+          follow(); const source = formula.value;
           const bound = await calc().bindSource(project,{source,previousSource:draftSource,bindings:draftBindings,choices,
             documentId:doc.id,instanceId});
           if (seq !== ticket || !dlg.open) return;
@@ -352,7 +363,7 @@ globalThis.WaffleCalculationSheet = (() => {
       dlg.update({status:null});
       for (const m of clauseRows) if (m.input.hasAttribute("aria-invalid")) flag(m,null);
       try {
-        check();
+        follow(); check();
         const source = formula.value;
         if (!source.trim()) error("Enter an expression.");
         const bind = async (src, prev, picks) => calc().bindSource(project,{source:src,previousSource:prev.source,bindings:prev.bindings,

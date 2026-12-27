@@ -231,7 +231,7 @@ test("shared writers declare what they change, in random sequences", () => {
     const n = require("node:fs").readFileSync(paths.appFile(path), "utf8").match(/\.wrote(\?\.)?\(/g)?.length;
     if (n) declared.set(name, n);
   }
-  for (const m of ["placement", "signals", "component-classes", "rules", "more-rules", "project-rules", "pcb-pours", "polygon-pour", "pcb-draw", "teardrops", "pcb-edit", "wire-edit", "rooms", "component-match", "channels", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(paths.appFile(m + ".js"));
+  for (const m of ["placement", "signals", "component-classes", "rules", "more-rules", "project-rules", "pcb-pours", "polygon-pour", "pcb-draw", "teardrops", "pcb-edit", "wire-edit", "edit-selection", "rooms", "component-match", "channels", "library-panel", "footprint-wizard", "dynamic-symbol"]) require(paths.appFile(m + ".js"));
   const E = WaffleBoardEdit, D = WafflePCBDraw, R = WaffleProjectRules, S = WaffleSchObjects, C = WaffleSchChannels, P = WafflePolygonPour, T = WaffleTeardrops;
   // Each call by its place in the stack (JavaScriptCore's shell names the function alone), with the runs that reached it.
   const calls = new Map(); let running = null, silenced = null;

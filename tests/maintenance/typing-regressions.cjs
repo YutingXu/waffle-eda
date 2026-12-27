@@ -101,7 +101,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   require("../../app/shell/ui/shortcut.js");
   require("../../app/shell/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
   require("../../app/shell/commands-keymap/keymap-editor.js");
-  const keymap = globalThis.WaffleKeymap;
+  const keymap = globalThis.WaffleKeymap; globalThis.WaffleNavHost = {units: () => "mm"};
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
     const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
@@ -146,8 +146,8 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
-  globalThis.WaffleNavHost = {watchFocus: () => () => false};
+  for (const f of ["i18n-core.js", "model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  globalThis.WaffleNavHost = {watchFocus: () => () => false, units: () => "mm"};
   const registered = new Map();
   globalThis.WaffleDock = {
     registerTool(spec) { registered.set(spec.id, spec); body.append(spec.element); spec.onHostChange?.({host: "float", tabbed: false, width: spec.defaultSize?.w || 560}); },

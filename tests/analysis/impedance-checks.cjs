@@ -16,7 +16,7 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   const tracks = [track("ok", .3, [[0, 0], [1, 0]]), track("low", .27, [[0, 1], [1, 1]]), track("high", .33, [[0, 2], [1, 2]]), track("flagged", .24, [[0, 3], [1, 3]])];
   const v = C.windowCheck({tracks, values: () => V});
   assert.deepEqual(v.map(x => [x.id, x.limit, x.required, x.severity]), [["low", "min", .28, "warning"], ["high", "max", .32, "warning"]]);
-  assert.match(v[0].message, /inside ±10 % but outside the ±5 % design window/);
+  assert.match(Waffle.units.sentence(v[0].message), /inside ±10 % but outside the ±5 % design window/);
   assert.deepEqual(C.windowCheck({tracks, values: () => V}, {skip: new Set(["low"])}).map(x => x.id), ["high"]);
   assert.deepEqual(C.windowCheck({tracks, values: () => null}), [], "unprofiled");
 }
@@ -125,7 +125,7 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
 {
   const tracks = [track("a", .3, [[0, 0], [1, 0]], {profile: "Z90D"}), track("b", .3, [[0, 1], [1, 1]], {layer: "Inner 2", profile: "Z90D"}), track("c", .3, [[1, 1], [2, 1]], {layer: "Inner 2", profile: "Z90D"})];
   const v = C.untargetedLayerCheck({tracks, values: t => t.layer === "Top" ? V : null});
-  assert.deepEqual(v.map(x => [x.id, x.layer]), [["b", "Inner 2"]]); assert.match(v[0].message, /Z90D has no row for Inner 2/);
+  assert.deepEqual(v.map(x => [x.id, x.layer]), [["b", "Inner 2"]]); assert.match(Waffle.units.sentence(v[0].message), /Z90D has no row for Inner 2/);
   assert.deepEqual(C.untargetedLayerCheck({tracks: [{...tracks[1], known: false}], values: () => null}), [], "a profile missing from the stack-up is reported elsewhere");
 }
 // DRC adapter: a 4-layer board, a 50 Ω profile on Top only, a GND plane under half the board.

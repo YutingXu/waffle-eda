@@ -90,21 +90,21 @@ globalThis.WaffleAI=(()=>{
     return args;
   };
   const FOREIGN_PROJECT_RE=/\.(?:prjpcb|pcbdoc|schdoc|kicad_pro|kicad_pcb|kicad_sch|brd|sch|epro2?|epcb2?|esch2?|eprj[23]?)$/i;
-  function verificationSummary(proposal){
+  function verificationSummary(proposal,unit){
     const s=proposal?.summary;
     if(!s||typeof s!=="object"||!s.verification||typeof s.verification!=="object")return null;
     const v=s.verification, lines=[];
     if(s.block_name){
-      const at=Array.isArray(s.placement?.at)?s.placement.at.join(", "):"";
+      const at=Array.isArray(s.placement?.at)&&s.placement.at.every(Number.isFinite)&&Waffle.units.sentence(Waffle.units.point(s.placement.at),unit);
       const rot=s.placement?.rotation!=null?s.placement.rotation+"°":"";
       const side=s.placement?.side||"Top";
       const maps=s.layers?.mapping?Object.entries(s.layers.mapping).filter(([a,b])=>a!==b).map(([a,b])=>a+" → "+b).join(", "):"";
       const room=s.room?.name?(s.room.locked?"Locked room: ":"Room: ")+s.room.name:"";
-      lines.push([s.block_name,at&&"at ("+at+") mm",rot,side,maps&&"layers "+maps,room].filter(Boolean).join(" · "));
+      lines.push([s.block_name,at&&"at "+at,rot,side,maps&&"layers "+maps,room].filter(Boolean).join(" · "));
     }
     for(const w of (v.stackup_warnings||[]).slice(0,4))lines.push("Stack-up: "+String(w));
     for(const imp of (v.impedance?.items||[]).filter(x=>!x.within_tolerance).slice(0,4)){
-      const rec=imp.recommended_width_mm!=null?" (recommended "+imp.recommended_width_mm+" mm)":"";
+      const rec=imp.recommended_width_mm!=null?" (recommended "+Waffle.units.format(Number(imp.recommended_width_mm),unit)+")":"";
       lines.push("Impedance "+imp.net+": "+imp.actual_z_ohm+" Ω vs "+imp.target_ohm+" Ω ±"+imp.tolerance_pct+"%"+rec);
     }
     if(v.si?.checked&&(v.si.reference_voids||v.si.return_path_issues||v.si.diff_pair_issues)){
@@ -228,7 +228,7 @@ globalThis.WaffleAI=(()=>{
     const fail=e=>{d.update({status:K.statusLine(e.message,{tone:"danger"})});};
     // Review proposal… turns the dialog into the review of the chosen proposal, in the same frame.
     const review=async()=>{try{
-      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return false;const proposal=JSON.parse(await f.text());
+      const f=await ctx.pickFile([".waffle-ai"]);if(!f)return false;const proposal=globalThis.Waffle.readJSON(await f.text(),"AI proposal file");
       if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Open the proposal again.");
       await prepareFolderProposal(ctx,proposal);
       if(!d.open)return false;
@@ -238,7 +238,7 @@ globalThis.WaffleAI=(()=>{
       // A proposal that releases a revision seals Undo when it applies: said before Apply.
       const sealing=second?P().releasesAdded(ctx.project,proposal):[];
       if(sealing.length)body.push(K.notice({tone:"warning",text:(await globalThis.WaffleLazy.need("WaffleRevisionsUI")).sealWarning(sealing)}));
-      const ver=second?verificationSummary(proposal):null;
+      const ver=second?verificationSummary(proposal,ctx.project?.units):null;
       if(ver){
         const notice=K.notice({tone:ver.tone,title:ver.headline,live:true});
         const box=notice.querySelector(".ui-notice-text")||notice;
@@ -256,7 +256,7 @@ globalThis.WaffleAI=(()=>{
         if(ctx.folderProject||proposal.format2_base)await prepareFolderProposal(ctx,proposal);
         const count=await (second?apply(ctx,proposal,selected):apply(ctx,{...proposal,changes:selected}));
         if(!count){fail(Error("The edit was blocked. Check the document's edit lock and revision, then try again."));return false;}
-        ctx.info(count+" proposed edits applied");
+        ctx.info(WaffleI18n.plural(count, "proposed edit")+" applied");
       }catch(e){fail(e);return false;}finally{if(d.open)summary();}}};
       function page(start){
         try{
@@ -271,7 +271,7 @@ globalThis.WaffleAI=(()=>{
           summary();
         }catch(e){fail(e);applyAction.button.disabled=true;}
       }
-      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+total+" changes · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
+      function summary(){status.textContent=(offset+1)+"–"+Math.min(offset+size,total)+" of "+WaffleI18n.plural(total, "change")+" · "+(total-excluded.size)+" selected";applyAction.button.disabled=excluded.size===total;}
       d.update({title:"Review proposed edits",body,status:"",actions:[{label:"Close",role:"dismiss"},applyAction]});page(0);
       (list.querySelector("input")||d.querySelector(".ui-split-foot-end button")).focus({preventScroll:true});
     }catch(e){fail(e);}return false;};

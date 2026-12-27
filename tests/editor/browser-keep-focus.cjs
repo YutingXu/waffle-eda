@@ -50,7 +50,7 @@ const show = process.argv.includes("--show");
           const p = Waffle.project("Tab", []), b = p.documents.find(d => d.kind === "pcb"); b.outline = [[0, 0], [40, 0], [40, 40], [0, 40]]; b.items.push({id: "one", kind, x: 5, y: 5, ...shape});
           await WaffleLazy.need("WaffleNumericFields"); await WaffleNavHost.openProject(p); await WaffleNavHost.selectDocument(b.id); WaffleNavHost.select(["one"]); WaffleNavHost.flushChrome();
         }, [kind, shape]);
-        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Locked"] : ["Text height (mm)", "Stroke width (mm)", "top left"];
+        const names = kind === "via" ? ["X (mm)", "Y (mm)", "Locked"] : ["Text height (mm)", "Stroke width (mm)", "Rotation (°)"];
         await page.locator('#inspector input[aria-label="' + names[0] + '"]').click();
         for (const [at, value] of [[1, "7.25"], [2, "3.125"]]) {
           await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type(value, {delay}); await page.waitForTimeout(pause); await page.keyboard.press("Tab");

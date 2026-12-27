@@ -161,6 +161,13 @@ async function main() {
   assert.deepEqual(preview.pairs.rows.map(pair => pair.map(r => r.id)),[["pair-minus","pair-plus"]]);
   const direct = R.drc(board,new Map(project.library.map(d=>[d.id,d])),R.stored(board,project),{project,types:["clearance"]});
   assert.deepEqual(preview.violations.map(v=>[v.id,v.otherId]),direct.violations.filter(v=>v.ruleId==="two-nets").map(v=>[v.id,v.otherId]));
+  // The preview reads the checker's notes: one object it could not check makes it partial, as two do.
+  for (const count of [1,2]) {
+    const unchecked = structuredClone(project), doc = unchecked.documents.find(d => d.id === board.id);
+    for (let i = 0; i < count; i++) doc.items.push({id:"bare-"+i,kind:"graphic",layer:"Top",points:[[1+i,1],[2+i,2]],width:0});
+    const partly = Q.applicability("two-nets",{project:unchecked,documentId:board.id,enabled:true});
+    assert.deepEqual([partly.status,partly.complete,partly.coverage],["partial",false,"scope-only"],count+" unchecked: "+JSON.stringify(partly));
+  }
   const erc = Q.applicability("low-ohms",{...live(),documentId:power.id});
   assert.equal(erc.complete,true,JSON.stringify(erc)); assert.equal(erc.domain,"erc");
   assert.deepEqual(rows(erc.winners),["r-small"]);
@@ -626,9 +633,11 @@ function ruleParity() {
     ...["a","b"].map((name,i) => ({id:"via-"+name,kind:"via",x:50,y:45+i*.3,diameter:.4,drill:.2,net:"Via"+name})));
   p.rules.list.push(
     {id:"z",type:"zClearance",name:"Z gap",enabled:true,priority:1,scope:rc("track"),gap:.1,adjacentOnly:true},
-    {id:"holes",type:"holeToHole",name:"Hole gap",enabled:true,priority:1,scope:rc("via"),gap:.2});
+    {id:"holes",type:"holeToHole",name:"Hole gap",enabled:true,priority:1,scope:rc("via"),gap:.2},
+    // A rule of every object: the check knows the answer for most pairs without asking.
+    {id:"gap",type:"clearance",name:"Gap",enabled:true,priority:0,scope:rc("object"),scope2:rc("object"),gap:.2});
   const defs = new Map(p.library.map(d => [d.id,d]));
-  for (const [id,type,pair] of [["z","zClearance",["z-a","z-b"]],["holes","holeToHole",["via-a","via-b"]]]) {
+  for (const [id,type,pair] of [["z","zClearance",["z-a","z-b"]],["holes","holeToHole",["via-a","via-b"]],["gap","clearance",["via-a","via-b"]]]) {
     const opts = {project:p,documentId:pcb.id,enabled:true};
     const preview = Q.applicability(id,opts);
     assert.equal(preview.complete,true,JSON.stringify(preview));

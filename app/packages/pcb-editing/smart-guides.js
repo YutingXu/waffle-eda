@@ -1,7 +1,7 @@
 "use strict";
 // Smart guides (PowerPoint-style alignment while dragging) and Edit → Align commands.
 //
-//   const s = WaffleGuides.begin(doc, defs, movingIds, {viewport, margin});   // once per drag
+//   const s = WaffleGuides.begin(doc, defs, movingIds, {viewport, margin, unit});   // once per drag
 //   const r = s.snap([dx, dy], {scale, threshold_px, grid, anchor, suspend});  // every pointer move
 //   WaffleGuides.draw(ctx, r, {scale, dpr, worldToScreen});                     // in render()
 //
@@ -222,7 +222,7 @@ globalThis.WaffleGuides = (() => {
       const scale = o.scale || 1, t = (o.threshold_px ?? 6) / scale;
       const raw = [delta[0], delta[1]], out = [raw[0], raw[1]], snapped = [false, false];
       const gridded = k => (o.grid > 0 && o.anchor) ? A.snap(o.anchor[k] + raw[k], o.grid) - o.anchor[k] : raw[k];
-      const result = {delta: out, snapped, guides: [], spacing: []};
+      const result = {delta: out, snapped, guides: [], spacing: [], unit: opts.unit};
       if (o.suspend || (!mb && !mp.x.length)) { out[0] = gridded(0); out[1] = gridded(1); finish(); return result; }
       const ax = align("x", raw[0], t), ay = align("y", raw[1], t);
       const ox = ax ? raw[0] + ax.diff : gridded(0), oy = ay ? raw[1] + ay.diff : gridded(1);
@@ -324,7 +324,7 @@ globalThis.WaffleGuides = (() => {
       }
       ctx.stroke();
       if (o.labels !== false && len > 28 && Number.isFinite(m.gap)) {
-        const text = (o.format ? o.format(m.gap) : +m.gap.toFixed(3) + "");
+        const text = String(A.units.value(m.gap, result.unit, 3));
         const cx = (a[0] + b[0]) / 2 + (horizontal ? 0 : 12), cy = (a[1] + b[1]) / 2 + (horizontal ? -9 : 0);
         const w = ctx.measureText ? ctx.measureText(text).width + 6 : 30;
         ctx.save(); ctx.fillStyle = STYLE.label; ctx.globalAlpha = .8; ctx.fillRect(cx - w / 2, cy - 7, w, 14); ctx.restore();

@@ -18,7 +18,7 @@ globalThis.WaffleHistorySource = (() => {
   function importSnapshot(snapshot) {
     const missing = snapshot.missing || [];
     const drawings = missing.filter(name => !/\.(schlib|pcblib)$/i.test(name));
-    if (drawings.length) throw Error("Incomplete historical project · " + drawings.length + " referenced drawings unavailable.");
+    if (drawings.length) throw Error("Incomplete historical project · " + drawings.length + (drawings.length === 1 ? " referenced drawing" : " referenced drawings") + " unavailable.");
     const files = snapshot.files.map(f => ({name: f.name, altiumPath: f.altiumPath,
       bytes: WaffleImportFormats.base64(f.data)}));
     const first = files[0];

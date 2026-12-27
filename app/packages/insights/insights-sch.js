@@ -33,7 +33,7 @@ globalThis.WaffleInsightsSch = (() => {
     "insights.i2c.pref_help": "Flag I²C signals without pull-up resistors.",
     "insights.i2c.learn": "Nets named SDA or SCL (I2C_SDA, SCL1 …) are checked for a resistor (R…) with its other pin on a supply net. Pull-ups inside a module or IC are not seen; dismiss the hint then.",
     "insights.near.title": "Wire end near a pin",
-    "insights.near.message": "This wire ends {gap} mm from pin {ref}-{pin} and is not connected to it.",
+    "insights.near.message": "This wire ends {gap} from pin {ref}-{pin} and is not connected to it.",
     "insights.near.why": "A wire must end exactly on a pin's connection point. One that stops a little short looks connected on the sheet but makes no connection.",
     "insights.near.pref_help": "Flag a wire that nearly joins a pin.",
     "insights.near.learn": "Wire ends that touch nothing are compared with the unconnected pins around them; an end within the threshold of a pin's hot spot is reported. The fix moves the end onto the pin.",
@@ -278,7 +278,7 @@ globalThis.WaffleInsightsSch = (() => {
         for (const p of P.pins) { const d = Math.hypot(p.at[0] - q[0], p.at[1] - q[1]); if (d > 1e-4 && d <= reach && (!best || d < best.d)) best = {d, p}; }
         if (!best || best.d >= grid * .99 && best.d > reach) continue;
         const id = w.id, to = best.p.at.slice(), idx = end;
-        out.push({objects: [id, best.p.part.id], at: q.slice(), line: [q, to], severity: "advice", message: t("insights.near.message", {gap: N(best.d), ref: best.p.part.ref, pin: best.p.pin.number}),
+        out.push({objects: [id, best.p.part.id], at: q.slice(), line: [q, to], severity: "advice", message: G.Waffle.units.phrase(t, "insights.near.message", {gap: G.Waffle.units.length(best.d, 2), ref: best.p.part.ref, pin: best.p.pin.number}),
           sig: ["near", best.p.pin.number, idx ? "end" : "start"].join("|"),
           fix: snapFix(id, idx, to, t("insights.near.fix", {ref: best.p.part.ref, pin: best.p.pin.number}))});
       }

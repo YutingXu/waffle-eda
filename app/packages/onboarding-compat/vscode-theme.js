@@ -923,12 +923,12 @@ globalThis.WaffleVSCode = (() => {
         for (const k of ["app", "chrome", "panel", "panel-head", "field", "ink", "muted", "accent", "selection", "primary", "focus", "line"]) sw(swatches, k, r.tokens[k]);
         if (r.canvas) for (const [k, v] of Object.entries({...r.canvas.pcb.colors, board:r.canvas.pcb.system.board, workspace:r.canvas.pcb.system.workspace})) sw(layers, k, v);
         const rep = r.report, lines = [];
-        lines.push([rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + Object.keys(rep.mapped).length + " colours mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.", false]);
+        lines.push([rep.name + ": " + rep.kind + " theme on Waffle's " + Th.PRESETS[rep.preset].label + " base; " + WaffleI18n.plural(Object.keys(rep.mapped).length, "colour") + " mapped, " + rep.derived.length + " derived, " + rep.adjusted.length + " adjusted for contrast.", false]);
         for (const w of rep.warnings) lines.push([w, true]);
         for (const w of r.canvas?.warnings || []) lines.push(["Canvas: " + w, true]);
         const worst = rep.contrast.reduce((m, x) => x.ratio / x.min < m.ratio / m.min ? x : m, {ratio:99, min:1});
         if (worst.token) lines.push(["Lowest text contrast: " + worst.token + " on " + worst.on + " " + worst.ratio + ":1 (needs " + worst.min + ":1).", worst.ratio < worst.min]);
-        if (rep.unused.length) lines.push([rep.unused.length + " VS Code colours have no Waffle counterpart (editor syntax, terminal, minimap…).", false]);
+        if (rep.unused.length) lines.push([WaffleI18n.plural(rep.unused.length, "VS Code colour has", "VS Code colours have") + " no Waffle counterpart (editor syntax, terminal, minimap…).", false]);
         // A warning line leads with the library's warning dot.
         list.append(...lines.map(([t, bad]) => { const li = el("li"); if (bad) li.append(K.dot("warning", {label: "Warning"}), " "); li.append(t); return li; }));
         list.hidden = false;
@@ -939,6 +939,7 @@ globalThis.WaffleVSCode = (() => {
       {label:"Undo", role:"utility", run() { try { Th.set(before); status("Restored the previous appearance."); } catch (e) { status(e.message, true); } return false; }},
       {label:"Close", role:"dismiss"},
       {label:"Apply", role:"primary", default:false, run() {
+        if (!area.value.trim()) { status("Paste or open a theme first.", true); return false; }
         if (!current) { preview(); if (!current) return false; }
         importAsTheme(area.value, {canvas:canvasBox.checked}).then(r => status("Saved and applied " + r.report.name + " as one of your themes (View › Theme › Colour theme… lists it; Customise theme… edits it)."),
           e => status(e.message, true));
@@ -981,12 +982,13 @@ globalThis.WaffleVSCode = (() => {
         table.append(thead, body);
         previewSection.hidden = false;
         const n = s => plan.rows.filter(r => r.status === s).length;
-        status(n("ok") + " to add, " + n("conflict") + " conflicting, " + n("remove") + " removals, " + n("unmapped") + " without a Waffle equivalent" + (plan.mac ? " (macOS file: Cmd is Mod)." : " (Ctrl is Mod: ⌘ on a Mac)."), n("conflict") > 0);
+        status(n("ok") + " to add, " + n("conflict") + " conflicting, " + WaffleI18n.plural(n("remove"), "removal") + ", " + n("unmapped") + " without a Waffle equivalent" + (plan.mac ? " (macOS file: Cmd is Mod)." : " (Ctrl is Mod: ⌘ on a Mac)."), n("conflict") > 0);
       } catch (e) { status(e.message, true); }
     }
     const d = WaffleShell.dialog({scope:"app", title:"Import VS Code keybindings", size:"large", frame:"banded", initialFocus:area,
       body:[intro, K.section("Keybindings", {quiet:true, actions:[K.button("Open file…", {variant:"quiet", size:"sm", run:() => file.click()}), file]}, area, skip.parentElement), previewSection],
       actions:[{label:"Close", role:"dismiss"}, {label:"Import", role:"primary", default:false, run() {
+        if (!area.value.trim()) { status("Paste your keybindings.json or open the file first.", true); return false; }
         if (!plan) { preview(); if (!plan) return false; }
         try {
           const r = applyKeybindings(plan, {skipConflicts:skip.checked});

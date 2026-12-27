@@ -5,6 +5,7 @@
 // (model.js connectivity and validation hooks).
 const assert = require("node:assert/strict");
 const {load, defsOf: defsFor} = require("./support/helpers.cjs");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 load(["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "erc", "messages", "bom", "kicad-export", "kicad-schematic", "sch-place"]);
 const A = Waffle, S = WaffleSchObjects, E = WaffleERC;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
@@ -241,11 +242,11 @@ const add = (doc, item) => {doc.items.push(item); return item;};
   assert.equal(t.symbol.entries[0].offset,17.78); assert.ok(t.onEntry(),"cancel puts the wire back");
   // The Properties width field reflows through the same path.
   t=wired("top",17.78);
-  const follow=S.entryWires(t.sch,t.defs,t.symbol); t.symbol.w=12.7; S.reflow(t.symbol); follow.apply(); follow.finish();
+  S.resizeBox(t.sch,t.defs,t.symbol,"w",12.7);
   assert.ok(t.onEntry()); assert.equal(t.net(),"EN_PARENT");
   // Fit to entries narrows the symbol and moves a right-side entry.
   t=wired("right",5.08);
-  S.fitSymbol(t.symbol,{snug:true,doc:t.sch,defs:t.defs});
+  S.withEntryWires(t.sch,t.defs,t.symbol,()=>S.fitSymbol(t.symbol,{snug:true}));
   assert.ok(t.symbol.w<40.64,"fit narrows the symbol");
   assert.ok(t.onEntry(),"the wire ends on the fitted entry"); assert.equal(t.net(),"EN_PARENT","fit keeps the parent net");
   assert.ok(A.same(t.wire.points.at(-1),t.end),"the far end stays on its label");
@@ -384,7 +385,7 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
   assert.ok(kproj.files.some(f => f.name === "Board layout.kicad_sch"), "root sheet still resolves");
   assert.ok(!kproj.files.some(f => f.name === "Schematic.kicad_sch"), "root sheet exported as project root");
 }
-// Regressions: headless math redraw guard (#1), harnessconnector inspector fitConnector args (#2), directive rule delete by identity (#3).
+// Regressions: headless math redraw guard (#1), harnessconnector inspector fits once per edit (#2), directive rule delete by identity (#3).
 {
   // #1: draw() math fallback without global dispatchEvent/Event must not throw; when present it dispatches atrium-theme.
   const prevMath = globalThis.WaffleMath, prevLazy = globalThis.WaffleLazy, prevDispatch = globalThis.dispatchEvent, prevEvent = globalThis.Event;
@@ -407,24 +408,20 @@ function inspectSheet(proj, sch, defs, sym, hostOverrides = {}) {
     if (prevEvent === undefined) delete globalThis.Event; else globalThis.Event = prevEvent;
   }
 
-  // #2: harnessconnector Pin side & Add entry call H.fitConnector(item) without {doc, defs} inside editWires.
+  // #2: harnessconnector Pin side & Add entry each fit the connector once.
   const {p, sch} = blank("Inspector regressions");
   const prevHarness = globalThis.WaffleSchHarness;
-  const fitCalls = [];
-  let wireCaptures = 0, wireApplies = 0, wireFinishes = 0;
+  let fits = 0;
   globalThis.WaffleSchHarness = {
     oppositeSide: s => s === "right" ? "left" : "right",
-    connectorWires() { wireCaptures++; return {affected:[], apply() { wireApplies++; }, finish() { wireFinishes++; }}; },
-    fitConnector(item, opt) { fitCalls.push(opt); },
-    reflow() {}
+    hotspots: () => [], netSources: () => [], fitConnector() { fits++; }, reflow() {}
   };
   try {
     const hc = {id:"hc1", kind:"harnessconnector", x:0, y:0, w:10, h:10, side:"right", harnessType:"SPI", entries:[]};
     const {fields, buttons} = inspectSheet(p, sch, defsFor(p), hc);
     fields.get("Pin side")("left");
     buttons.find(n => n.text === "Add entry").onclick();
-    assert.deepEqual(fitCalls, [undefined, undefined], "fitConnector is called without {doc, defs} inside editWires");
-    assert.deepEqual([wireCaptures, wireApplies, wireFinishes], [2, 2, 2], "wires captured/applied once per edit");
+    assert.deepEqual([fits, hc.side, hc.entries.length], [2, "left", 1]);
   } finally {
     if (prevHarness === undefined) delete globalThis.WaffleSchHarness; else globalThis.WaffleSchHarness = prevHarness;
   }

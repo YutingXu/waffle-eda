@@ -101,8 +101,8 @@ module.exports=async function componentMatch(browser){
     await dlg.locator(".eco-matches summary").click();
     await rows.nth(1).waitFor();
     for(const row of await rows.all()){
-      assert.match(await row.locator("td").nth(0).innerText(),/R5.+ mm\)/);
-      assert.match(await row.locator("td").nth(1).innerText(),/R5.+ mm\)/);
+      assert.match(await row.locator("td").nth(0).innerText(),/R5.+\(.+\) mm/);
+      assert.match(await row.locator("td").nth(1).innerText(),/R5.+\(.+\) mm/);
     }
     await page.keyboard.press("Escape");await dlg.waitFor({state:"hidden"});
     // A large ambiguous assignment uses the real worker, and a cancelled request returns no result.

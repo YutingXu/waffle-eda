@@ -42,7 +42,7 @@ exports.activate = function (api) {
     }
     for (const d of drops) if (!byId.has(d.teardropTrack) || !landIds.has(d.teardropAnchor) && o.pads && o.vias)
       rows.push({class: "Warning", text: "Teardrop left behind: its " + (byId.has(d.teardropTrack) ? "pad or via" : "track") + " no longer exists.", objectId: d.id});
-    const summary = rows.length ? rows.length + " teardrop issue" + (rows.length === 1 ? "" : "s") + " on " + doc.name : "Teardrops complete on " + doc.name + " (" + ends + " track ends checked)";
+    const summary = rows.length ? rows.length + " teardrop issue" + (rows.length === 1 ? "" : "s") + " on " + doc.name : "Teardrops complete on " + doc.name + " (" + ends + (ends === 1 ? " track end" : " track ends") + " checked)";
     // `messages` puts the rows in the Messages panel, under this extension's name.
     await api.ui.showMessage(summary, {level: rows.length ? "warn" : "info", messages: [...rows, {class: "Info", text: summary + "."}]});
     return {ends, missing: rows.filter(r => /^No teardrop/.test(r.text)).length, stale: rows.filter(r => /left behind/.test(r.text)).length};

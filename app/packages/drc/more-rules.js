@@ -182,7 +182,7 @@ globalThis.WaffleMoreRules = (() => {
       const key = (a.side === 0 ? "T:" : "B:") + pairKey(a.obj, b.obj);
       const title = a.label + " ↔ " + b.label + " (" + (a.side === 0 ? "Top" : "Bottom") + " mask)";
       if (g.d <= eps) {
-        if (r.flagBridged === true) record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask bridge", actual: 0, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at, detail: "Solder mask openings overlap (gang relief); minimum web is " + r.min + " mm."});
+          if (r.flagBridged === true) record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask bridge", actual: 0, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at, detail: ["Solder mask openings overlap (gang relief); minimum web is ", r.min, "."]});
       } else if (g.d + eps < least) {
         record(key, {r, ...Waffle.about(a, b), title, what: "Solder mask sliver", actual: g.d, required: r.min, limit: "min", at: g.at || a.at, otherAt: b.at});
       }
@@ -480,7 +480,7 @@ globalThis.WaffleMoreRules = (() => {
         if (low || high) {
           const req = low ? r.minPercent : r.maxPercent;
           ctx.flag(r, {...Waffle.about(s.track, pad), title: s.track.label + " entering " + pad.label, what: "SMD neck-down", actual: Math.round(pct * 100) / 100, required: req, limit: low ? "min" : "max", unit: "%", at: pad.at,
-            detail: "Track width " + s.width.toFixed(4) + " mm is " + pct.toFixed(1) + "% of pad width " + padW.toFixed(4) + " mm (" + (low ? "min " : "max ") + req + "%)."});
+            detail: ["Track width ", s.width, " is " + pct.toFixed(1) + "% of pad width ", padW, " (" + (low ? "min " : "max ") + req + "%)."]});
         }
       }
     }
@@ -503,8 +503,8 @@ globalThis.WaffleMoreRules = (() => {
       count++;
       const r = R.first("viaCount", {kind: "net", name: net, net, span: [0, 127]});
       if (r && vias.length > r.max) {
-        ctx.flag(r, {id: vias[0].id, net, title: "Net " + net + " (" + vias.length + " vias)", what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
-          detail: "Net " + net + " has " + vias.length + " vias, exceeding the maximum of " + r.max + "."});
+        ctx.flag(r, {id: vias[0].id, net, title: "Net " + net + " (" + vias.length + (vias.length === 1 ? " via" : " vias"), what: "Via count", actual: vias.length, required: r.max, limit: "max", at: [vias[0].x, vias[0].y],
+          detail: "Net " + net + " has " + vias.length + (vias.length === 1 ? " via" : " vias") + ", exceeding the maximum of " + r.max + "."});
       }
     }
     return count;
@@ -533,7 +533,7 @@ globalThis.WaffleMoreRules = (() => {
           if (min != null && actual + eps < R.least(min)) ctx.flag(r, {...loc, what, actual, required: min, limit: "min"});
           else if (max != null && actual - eps > R.most(max)) ctx.flag(r, {...loc, what, actual, required: max, limit: "max"});
         }
-        if (isOffGrid(c.at, r.grid)) ctx.flag(r, {...loc, what: "Testpoint grid", detail: "Assembly testpoint is off the " + r.grid + " mm probe grid"});
+        if (isOffGrid(c.at, r.grid)) ctx.flag(r, {...loc, what: "Testpoint grid", detail: ["Assembly testpoint is off the ", r.grid, " probe grid"]});
       }
     }
     for (const side of ["Top", "Bottom"]) {

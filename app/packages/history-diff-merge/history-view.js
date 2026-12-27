@@ -334,7 +334,7 @@ globalThis.WaffleHistoryView = (() => {
       else if (available && !loadError && !scoped()) {
         const branches = [...refs.values()].flat().filter(r => r.kind === "branch").length, tags = [...refs.values()].flat().filter(r => r.kind === "tag").length;
         parts.push(plural(commits.length, "commit") + (more ? "+" : ""));
-        if (branchMode === "file") parts.push(checked.toLocaleString() + " first-parent commits checked");
+        if (branchMode === "file") parts.push(plural(checked, "first-parent commit") + " checked");
         else {
           parts.push(plural(branches, "branch", "branches"), plural(tags, "tag"));
           if (headRef) parts.push("On " + headRef.replace(/^refs\/heads\//, ""));
@@ -617,7 +617,7 @@ globalThis.WaffleHistoryView = (() => {
         controller.signal.addEventListener("abort", () => reader.close(), {once: true});
         const r = await B.sourceHistory(reader, host, target, true, n => {
           if (objectScan !== scan) return;
-          scan.text = "Checked " + n.toLocaleString() + " commits for " + target.label + "…"; paintFoot();
+          scan.text = "Checked " + plural(n, "commit") + " for " + target.label + "…"; paintFoot();
         });
         if (controller.signal.aborted || objectScan !== scan) return;
         objectResult = r;
@@ -794,16 +794,16 @@ globalThis.WaffleHistoryView = (() => {
     }
     function objectRow(o, c, docs) {
       // Compare's sentence repeats the object's name: keep only what changed.
-      const said = o.label && o.text.startsWith(o.label) ? o.text.slice(o.label.length).replace(/^[\s:·,-]+/, "") : o.text;
-      const detail = o.before != null || o.after != null ? K.diff(o.before ?? "—", o.after ?? "—") : el("span", null, said ? said[0].toUpperCase() + said.slice(1) : o.text);
+      const whole = G.Waffle.units.told(o, "text", host.units?.()), said = o.label && whole.startsWith(o.label) ? whole.slice(o.label.length).replace(/^[\s:·,-]+/, "") : whole;
+      const detail = o.before != null || o.after != null ? K.diff(o.before ?? "—", o.after ?? "—") : el("span", null, said ? said[0].toUpperCase() + said.slice(1) : whole);
       const r = el("div", "ui-row hv-object");
       r.setAttribute("role", "option"); r.tabIndex = -1;
-      const text = el("span", "ui-row-text"), title = el("span", "ui-row-title", o.label || o.text), d = el("span", "ui-row-detail");
+      const text = el("span", "ui-row-text"), title = el("span", "ui-row-title", o.label || whole), d = el("span", "ui-row-detail");
       d.append(detail); text.append(title, d);
       const meta = el("span", "ui-row-meta"); if (SEVERITY[o.severity]) meta.append(K.dot(SEVERITY[o.severity], {label: o.severity}));
       if (docs > 1 && o.docName) meta.append(document.createTextNode(o.docName));
       r.append(text, meta);
-      r.title = o.text;
+      r.title = whole;
       r.addEventListener("click", () => act("compare", async () => {
         const controller = new AbortController();
         await source.compare(parentOf(c), c, controller.signal);
@@ -865,7 +865,7 @@ globalThis.WaffleHistoryView = (() => {
       for (const [k, tone] of Object.entries(SEVERITY)) if (s.counts?.[k]) counts.append(K.badge(s.counts[k] + " " + k, tone));
       actions.append(counts);
       if (!s.total) { body.append(K.empty({text: s.text || "No design changes. Only files outside the design changed."})); return; }
-      body.append(el("p", "hv-headline ui-selectable", s.text));
+      body.append(el("p", "hv-headline ui-selectable", G.Waffle.units.told(s, "text", host.units?.())));
       const regions = s.regions || [];
       if (regions.length) {
         let at = 0;

@@ -1799,7 +1799,8 @@ globalThis.WaffleAutorouter = (() => {
       }
       if (list.length) job.pairs = list;
     }
-    if (!rules.available) notes.push("Clearance " + baseClr + " mm and track width " + nets[0].w + " mm are built-in defaults.");
+    if (!rules.available) notes.push(["Clearance ", baseClr, " and track width ", nets[0].w, " are built-in defaults."]);
+    Waffle.units.record(notes, ...notes.keys());
     return {job, board:doc, netNames, nets, layers, conns, notes, inspected, rules, baseClr};
   }
 
@@ -1934,10 +1935,10 @@ globalThis.WaffleAutorouter = (() => {
 
   // ---------------------------------------------------------------- dialog
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
-  const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
+  const lengths = project => (mm, digits = 3) => Waffle.units.format(mm, project?.units, digits);
   function rulesSummary(doc, defs, project, layers) {
-    const rules = rulesFor(doc, project), rows = [], warn = [];
-    if (!rules.available) warn.push("Design rules are not loaded. The router uses 0.2 mm clearance, 0.25 mm tracks and 0.6/0.3 mm vias.");
+    const rules = rulesFor(doc, project), rows = [], warn = [], fmt = lengths(project);
+    if (!rules.available) warn.push("Design rules are not loaded. The router uses " + fmt(.2) + " clearance, " + fmt(.25) + " tracks and " + fmt(.6) + " vias with a " + fmt(.3) + " hole.");
     const q = (t, o) => rules.query(t, o || {});
     const c = q("clearance", {net: "", net2: ""}), w = q("width", {net: ""}), v = q("viaStyle", {net: ""}), rl = q("routingLayers", {net: ""}), rc = q("routingCorners", {}), fc = q("fanoutControl", {}), dp = q("diffPairsRouting", {});
     const style = netStyle(rules, layers, {}, []);
@@ -1969,7 +1970,7 @@ globalThis.WaffleAutorouter = (() => {
     "Retry (finer grid, global routing guides) if incomplete", "Push-and-shove completion", "Gloss, length tuning, teardrops", "Proposal preview"];
   let active = null;
   async function open(ctx) {
-    const doc = ctx.doc, defs = ctx.defs;
+    const doc = ctx.doc, defs = ctx.defs, fmt = lengths(ctx.project), unit = Waffle.units.normal(ctx.units ?? ctx.project?.units);
     if (doc?.kind !== "pcb") { ctx.info?.("Open a PCB layout to autoroute."); return; }
     if (active?.isConnected) { active.showModal?.(); return active; }
     const K = await WaffleLazy.need("WaffleUIKit");
@@ -2059,14 +2060,14 @@ globalThis.WaffleAutorouter = (() => {
     const compList = chooser("Components", partList.map(p => [p.id, p.ref, Waffle.placedFootprint(defs, p, doc)?.name || p.value || "", selParts.has(p.id)]));
     const area = sel.area || (doc.outline?.length ? A().bounds(doc.outline) : [0, 0, 10, 10]);
     const areaFields = ["X1", "Y1", "X2", "Y2"].map((k, i) => {
-      const box = K.field({type: "number", value: String(Math.round(area[i] * 1000) / 1000), unit: "mm"}), f = box.querySelector("input");
-      f.dataset.numericUnit = "mm"; f.step = "0.1";
+      const box = K.field({type: "number", value: String(Waffle.units.value(area[i], unit, 3)), unit}), f = box.querySelector("input");
+      f.dataset.numericUnit = unit; f.step = unit === "mil" ? "any" : "0.1";
       return [K.propRow(k, box), f];
     });
     const areaRows = el("div"); areaRows.append(...areaFields.map(([row]) => row));
     const scopeHelp = {all: "Routes every unrouted connection on the board (" + airwires.length + ").",
       net: "Routes every connection of the chosen nets.", connection: "Routes the chosen connections only.",
-      component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area (mm). The area starts from the selection."};
+      component: "Routes every connection with a pad on the chosen components.", area: "Routes connections with both ends inside the area. The area starts from the selection."};
     const choosers = {net: netList, connection: connList, component: compList, area: areaRows};
     const scopeBar = K.segmented(scopes, {value: scope, label: "Scope", onChange: v => { scope = v; showScope(); }});
     scopeBar.dataset.fill = "";
@@ -2104,7 +2105,7 @@ globalThis.WaffleAutorouter = (() => {
       if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
       if (scope === "connection") { const c = connList.picked().map(i => airwires[+i]); if (!c.length) throw Error("Choose at least one connection."); return {connections: c.map(a => ({from: a.from, to: a.to}))}; }
       if (scope === "component") { const c = compList.picked(); if (!c.length) throw Error("Choose at least one component."); return {components: c}; }
-      if (scope === "area") { const v = areaFields.map(([, f]) => +f.value); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in mm."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
+      if (scope === "area") { const v = areaFields.map(([, f]) => Waffle.units.toMm(+f.value, unit)); if (v.some(x => !Number.isFinite(x))) throw Error("Enter the area corners in " + unit + "."); return {area: [Math.min(v[0], v[2]), Math.min(v[1], v[3]), Math.max(v[0], v[2]), Math.max(v[1], v[3])]}; }
       return {};
     }
     // The footer: Stop · Close · Route <scope>. Reviewing a v2 proposal adds Compare…, Discard and Accept, which
@@ -2122,8 +2123,8 @@ globalThis.WaffleAutorouter = (() => {
       if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed since this proposal was computed. Route again.", "ar-warn"); endReview(); return false; }
       try { Waffle.editOrThrow(ctx, () => V2().applyPlan(ctx.doc, out), undefined, planHint(ctx.doc, out)); }
       catch (e) { message(e.message, "ar-warn"); return false; }
-      ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections (engine v2).");
-      message("Accepted: " + out.add.length + " objects added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
+      ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + (out.report.total === 1 ? " connection" : " connections") + " (engine v2).");
+      message("Accepted: " + out.add.length + (out.add.length === 1 ? " object" : " objects") + " added" + (out.remove.length ? ", " + out.remove.length + " removed" : "") + ". Undo reverts it in one step.");
       endReview();
       return false;
     }};
@@ -2168,7 +2169,7 @@ globalThis.WaffleAutorouter = (() => {
       const begin = () => starting("Starting " + st.name + " with engine v2.");
       begin(); working(true);
       try {
-        job = V2().start(ctx.doc, defs, options, {onProgress: e => {
+        job = V2().start(ctx.doc, ctx.defs, options, {onProgress: e => {
           if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
           if (e.landed) V2().preview.landed(ctx.doc, e.landed, e.layers, e.widths);
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
@@ -2215,7 +2216,7 @@ globalThis.WaffleAutorouter = (() => {
         startV2(sc, st, used, directions, Math.max(5, +limit.value || 120) * 1000);
         return;
       }
-      const revision = ctx.revision?.();
+      const revision = ctx.revision?.(), {doc, defs} = ctx;
       const t0 = Date.now();
       let work = doc, remove = [], fan = null;
       report.replaceChildren();
@@ -2229,18 +2230,18 @@ globalThis.WaffleAutorouter = (() => {
           message("Fanout: BGA and fine-pitch components.");
           fan = WaffleFanout.plan(work, defs, {auto: strategy === "dense" ? "fine" : "bga", project: ctx.project, components: sc.components});
           if (fan.add.length) work = {...work, items: [...work.items, ...fan.add]};
-          message("Fanout placed " + fan.report.vias + " vias.");
+          message("Fanout placed " + fan.report.vias + (fan.report.vias === 1 ? " via" : " vias") + ".");
         }
         var prep = prepare(work, defs, {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked,
           router: {...st.router, timeLimit: Math.max(5, +limit.value || 120) * 1000}});
       } catch (e) { message(e.message, "ar-warn"); return; }
-      for (const n of prep.notes) message(n, "ar-warn");
+      for (const i of prep.notes.keys()) message(Waffle.units.told(prep.notes, i, unit), "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
-      const begin = () => starting("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers.");
+      const begin = () => starting("Starting " + st.name + ": " + prep.conns.length + (prep.conns.length === 1 ? " connection" : " connections") + " on " + used.length + (used.length === 1 ? " layer" : " layers") + ".");
       begin(); working(true);
       job = run(prep.job, {onRestart: begin, onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
-        if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + " nets in conflict.");
+        if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + (e.conflicts === 1 ? " net" : " nets") + " in conflict.");
         phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
         if (Number.isFinite(e.fraction)) setProgress(e.fraction);
       }});
@@ -2248,11 +2249,11 @@ globalThis.WaffleAutorouter = (() => {
         if (!current()) return;
         const out = plan(prep, result, {remove,original:doc});
         if (fan) { out.add.unshift(...fan.add); out.report.fanout = fan.report; }
-        flexCheck(doc, ctx.defs, out, {project: ctx.project});
+        flexCheck(ctx.doc, ctx.defs, out, {project: ctx.project});
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); return; }
         if (out.add.length || out.remove.length) Waffle.editOrThrow(ctx, () => apply(ctx.doc, out), undefined, planHint(ctx.doc, out));
         showReport(out.report, Date.now() - t0);
-        ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + " connections.");
+        ctx.info?.("Routed " + out.report.routed + " of " + out.report.total + (out.report.total === 1 ? " connection" : " connections") + ".");
       }).catch(e => {
         message(e.cancelled ? "Routing stopped. Nothing was changed." : "Routing failed: " + e.message, "ar-warn");
       }).finally(() => { job = null; if (dlg.open) working(false); phase.textContent = "Ready."; });
@@ -2261,17 +2262,17 @@ globalThis.WaffleAutorouter = (() => {
       const pct = r.total ? Math.round(1000 * r.routed / r.total) / 10 : 100;
       message("Routing finished in " + (ms / 1000).toFixed(1) + " s.");
       const q = r.quality;
-      const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", (Math.round(r.length * 10) / 10) + " mm"]];
-      if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + " bends per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + " acute corners"],
-        ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + v + " mm").join(" · ") || "–"]);
+      const rows = [["Connections", r.routed + " of " + r.total + " (" + pct + "%)"], ["Vias added", String(r.vias + (r.fanout?.vias || 0)) + (r.fanout?.vias ? " (" + r.fanout.vias + " fanout)" : "")], ["Track length", fmt(r.length, 1)]];
+      if (q) rows.push(["Quality", (Math.round(q.bendsPerConnection * 100) / 100) + (Math.round(q.bendsPerConnection * 100) / 100 === 1 ? " bend" : " bends") + " per connection · " + Math.round(q.oct45 * 100) + "% at 0/45/90° · " + q.acute + (q.acute === 1 ? " acute corner" : " acute corners")],
+        ["Per layer", Object.entries(q.layers).map(([k, v]) => (WaffleLayers.name(k)) + " " + fmt(v, 1)).join(" · ") || "–"]);
       if (r.pairs?.length) rows.push(["Differential pairs", r.pairs.map(p => p.positive.replace(/_?P$/i, "") + " " + Math.round(p.coupled * 100) + "% coupled").join(" · ")]);
-      if (r.tuning) rows.push(["Length tuning", r.tuning.nets + " nets tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
-      if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + " vias removed"]);
+      if (r.tuning) rows.push(["Length tuning", r.tuning.nets + (r.tuning.nets === 1 ? " net" : " nets") + " tuned in " + r.tuning.groups + " group" + (r.tuning.groups === 1 ? "" : "s") + (r.tuning.failed ? ", " + r.tuning.failed + " not matched" : "")]);
+      if (r.viaMinimize) rows.push(["Via minimisation", r.viaMinimize.saved + (r.viaMinimize.saved === 1 ? " via" : " vias") + " removed"]);
       if (r.flexErrors) message(r.notes.at(-1), "ar-warn");
       if (r.alternate) rows.push(["Retry", "best result from " + r.alternate]);
-      if (r.changes) rows.push(["Changes", r.changes.length + " nets: " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
+      if (r.changes) rows.push(["Changes", r.changes.length + (r.changes.length === 1 ? " net" : " nets") + ": " + r.changes.slice(0, 8).map(c => c.net + " +" + c.tracks + "t/" + c.vias + "v").join(", ") + (r.changes.length > 8 ? "…" : "")]);
       rows.push(["Passes", r.passes.map(p => p.name + " " + Math.round(p.ms) + " ms").join(" · ")]);
-      if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + " layers · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);
+      if (r.grid) rows.push(["Grid", fmt(r.grid.pitch) + " · " + r.grid.layers + (r.grid.layers === 1 ? " layer" : " layers") + " · " + Math.round(r.grid.bytes / 1048576 * 10) / 10 + " MB"]);
       report.replaceChildren(K.section("Result", {}, ...rows.map(([k, v]) => K.propRow(k, v))));
       if (r.failures.length) {
         // A library list row per connection: the net and its ends, then why it failed and where.
@@ -2287,7 +2288,7 @@ globalThis.WaffleAutorouter = (() => {
   }
 
   // Editor workflow entries, one per Route » Auto route command (see the integration notes).
-  const scoped = scope => ({open: ctx => open({...ctx, scope})});
+  const scoped = scope => ({open: ctx => open(Object.assign(ctx, {scope}))});
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 

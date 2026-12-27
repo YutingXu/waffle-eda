@@ -723,7 +723,7 @@ globalThis.WaffleUIGallery = (() => {
     for (let i = 1; i <= 20; i++) setTimeout(quiet, i * 150);
     doc.body.append(root);
     root.addEventListener("keydown", event => { if (event.key === "Escape" && event.target === root) unmount(); });
-    root.focus({preventScroll: true});
+    if (!WaffleNavHost.focusMoved()) root.focus({preventScroll: true});
     return root;
   }
   function unmount() {

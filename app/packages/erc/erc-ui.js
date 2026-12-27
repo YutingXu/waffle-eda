@@ -103,12 +103,13 @@ globalThis.WaffleERCUI = (() => {
   // Project Options → Error Reporting, Connection Matrix, Net Scope Options and Calculations.
   function options(ctx) {
     if (ctx.isCurrent?.() === false) return;
-    const project = ctx.currentProject?.() || ctx.project, L = globalThis.WaffleLazy;
+    const projectNow = () => ctx.currentProject?.() || ctx.project, project = projectNow(), L = globalThis.WaffleLazy;
     if (!globalThis.WaffleProjectRules && L?.modules?.().includes("WaffleRules")) return L.need("WaffleRules").then(() => options(ctx), e => ctx.info?.(e.message));
     if (!globalThis.WaffleUIKit && L) return L.need("WaffleUIKit").then(() => options(ctx), e => ctx.info?.(e.message));
     const K = globalThis.WaffleUIKit, base = defaults(), work = settings(project), P = globalThis.WaffleProjectRules;
     const authored = project.rules?.list?.filter(r => r.type === P?.CALCULATION) || [];
     const calcRules = A.clone(authored), baseDefaults = {...project.rules?.calculationTolerances}, calcDefaults = {...baseDefaults};
+    const unchanged = WaffleProjectSession.holdValue(() => [settings(projectNow()), projectNow().rules?.calculationTolerances, projectNow().rules?.list?.filter(r => r.type === P?.CALCULATION)]);
     let d = null;
 
     const NAV_GROUPS = [
@@ -480,7 +481,9 @@ globalThis.WaffleERCUI = (() => {
     });
 
     function apply(then) {
-      if (ctx.isCurrent?.() === false || (ctx.currentProject?.() || ctx.project) !== project) return;
+      if (ctx.isCurrent?.() === false) return;
+      if (!unchanged()) { ctx.info?.("The project options changed. Reopen Project options."); return; }
+      const project = projectNow();
       const before = JSON.stringify(stored(settings(project))), after = JSON.stringify(stored(work));
       const calcChanged = JSON.stringify([calcRules, calcDefaults]) !== JSON.stringify([authored, baseDefaults]);
       const run = () => {

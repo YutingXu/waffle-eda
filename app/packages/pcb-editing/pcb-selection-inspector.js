@@ -59,7 +59,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }});
       if (unionOf(item)) {
         const u = unionOf(item);
-        ui.row(section, "Union", ctx.doc().items.filter(i => unionOf(i) === u).length + " objects");
+        ui.row(section, "Union", plural(ctx.doc().items.filter(i => unionOf(i) === u).length, "object"));
       }
       if ((item.kind === "track" && !isKeepout(item)) || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
     }
@@ -126,7 +126,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       if(!smd)plated=WaffleNavCommon.appendSwitchRow(s,"Plated",item.plated!==false,on=>set("plated",on));
       // After the pad's size and hole (the board drawing adds those when the fields land in the section).
       const rows=[];for(let n=first?first.nextSibling:s.firstChild;n;n=n.nextSibling)rows.push(n);
-      queueMicrotask(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
+      globalThis.WaffleNavHost.ui.arrange(()=>{const host=rows[0]?.parentElement;if(host)host.append(...rows);});
       // (Pads of the same rows have the same paste: the switch stands.)
       return {
         serves:next=>!(next.drill>0)===smd&&(next.layer==="Top"||next.layer==="Bottom")===outer&&(smd&&outer&&!next.noPaste)===paste,
@@ -141,7 +141,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const d=ctx.doc(),defs=ctx.defs(),project=ctx.project(),keys=VS.keysOf(d,item,defs),mode=VS.modeOf(item);
       // Its own section after the via's: the fields may be built in a fragment that lands in the via's section.
       const s=section(itemSection,"Via Stack");s.classList.add("pcb-via-stack");
-      queueMicrotask(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
+      globalThis.WaffleNavHost.ui.arrange(()=>{const host=s.parentElement?.closest(".inspect-section");if(host)host.after(s);});
       const unitLabel=name=>name+" ("+ctx.unit()+")";
       const change=fn=>ctx.edit(()=>{delete item.template;fn();if(VS.modeOf(item)!=="simple")VS.sync(item,VS.keysOf(d,item,defs));},undefined,[item]);
       const check=(label,on,set)=>WaffleNavCommon.appendSwitchRow(s,label,!!on,set);
@@ -219,7 +219,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       const say=v=>{
         for(const n of said)n.remove();said.length=0;
         const made=document.createDocumentFragment();
-        if(v.bad)for(const m of v.bad)made.append(el("p",m.text,m.level==="error"?"side-note ui-prop-error":"side-note"));
+        if(v.bad)for(const m of v.bad)made.append(el("p",Waffle.units.told(m,"text",ctx.unit()),m.level==="error"?"side-note ui-prop-error":"side-note"));
         else row(made,"Rings",v.rings);
         said.push(...made.childNodes);more.before(made);
       };
@@ -331,23 +331,25 @@ globalThis.WafflePCBSelectionInspector = (() => {
         item: () => item,
         fields: () => similarProps(d, defs, item).filter(p => p.key !== "kind").map(p => ({key: p.key, label: p.label, text: fmt(p)})),
         initial: p => p.key === "footprint" || p.key === "layer" && item.kind !== "track" ? "same" : "any",
-        match: (choice, within) => findSimilar(d, defs, item, choice, {within, selectable: i => ctx.selectable(i)}),
-        summary: ids => ids.length + " matching " + (LABELS[item.kind] || item.kind).toLowerCase() + ".",
+        match: (choice, within) => findSimilar(ctx.doc(), ctx.defs(), item, choice, {within, selectable: i => ctx.selectable(i)}),
+        summary: ids => { const noun = (LABELS[item.kind] || item.kind).toLowerCase(); return ids.length + " matching " + (ids.length === 1 ? noun.replace(/s$/, "") : noun) + "."; },
         commit(ids, zoom) {
           ctx.select(ids, item.id);
           if (zoom) ctx.zoomTo?.(ids);
-          ctx.info(ids.length + " similar objects selected. Edit them together in Properties.");
+          ctx.info(plural(ids.length, "similar object selected. Edit it", "similar objects selected. Edit them together") + " in Properties.");
         },
       });
     }
 
     // ---------- snap popover (status bar)
+    let showSnap = null; // while it is open: shows the settings as they are now
     function snapPopover(anchor) {
       const K = globalThis.WaffleUIKit;
       if (!K) { WaffleLazy.need("WaffleUIKit").then(() => snapPopover(anchor), e => ctx.info(e.message)); return; }
       const old = document.querySelector(".pcb-edit-snap-pop");
       old?.dispatchEvent(new Event("dismiss-snap"));
-      const check = (key, label, meta) => K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => { changeSnap(key, on); if (key === "grid") ctx.setGridSnap?.(on); }});
+      const boxes = {};
+      const check = (key, label, meta) => boxes[key] = K.checkbox(label, {checked: snapPrefs[key], meta, onChange: on => changeSnap(key, on)});
       const Keys = globalThis.WaffleKeymap, key = Keys?.hintKey("snap-object", "pcb");
       const hint = key ? WaffleShortcut.render(key, {variant: "inline-keycap"}) : null;
       hint?.setAttribute("aria-hidden", "true");
@@ -355,17 +357,24 @@ globalThis.WafflePCBSelectionInspector = (() => {
       globalThis.WaffleNavCommon?.shortcutTitle(objects.querySelector("input"), "Snap to objects", key);
       const distance = K.field({type: "number", unit: "px", value: snapPrefs.radius, label: "Snap distance in pixels"}), n = distance.querySelector("input");
       n.min = "2"; n.max = "40";
-      n.onchange = () => {changeSnap("radius", n.value); n.value = String(snapPrefs.radius);};
+      let shown = n.value;
+      n.onchange = () => {changeSnap("radius", n.value); n.value = shown = String(snapPrefs.radius);};
       const listeners = new AbortController(), surface = globalThis.WaffleSurfaceMotion, back = globalThis.WaffleShell.opener(anchor);
       const pop = K.popover({title: "Snap options", onClose: () => { close(); back?.focus?.(); }, body: [check("grid", "Snap to grid"), objects,
         K.section("Object hotspots", {quiet: true}, ...[["pads", "Pad centres"], ["vias", "Via centres"], ["tracks", "Track vertices"], ["outline", "Board outline vertices"]].map(([k, label]) => check(k, label))),
         K.propRow("Distance", distance)]});
+      const show = showSnap = () => {
+        for (const [key, box] of Object.entries(boxes)) box.querySelector("input").checked = snapPrefs[key];
+        const typed = n.value !== shown; shown = String(snapPrefs.radius);
+        if (!typed) n.value = shown;
+      };
       pop.classList.add("pcb-edit-snap-pop");
       pop.dataset.anchor = "bottom";
       document.body.append(pop);
       const b = anchor?.getBoundingClientRect?.(); if (b) { pop.style.left = Math.max(4, b.left) + "px"; pop.style.bottom = (innerHeight - b.top + 6) + "px"; globalThis.WaffleWorkbench?.fitMenu?.(pop); }
       function close(instant = false) {
         listeners.abort();
+        if (showSnap === show) showSnap = null;
         if (surface) surface.popover(pop, false, {instant, done:() => pop.remove()});
         else pop.remove();
       }
@@ -376,7 +385,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
       pop.querySelector("input")?.focus();
       surface?.popover(pop, true, {instant:!!old});
     }
-    return {inspectItem, inspectMulti, findSimilarDialog, snapPopover};
+    return {inspectItem, inspectMulti, findSimilarDialog, snapPopover, snapChanged: () => showSnap?.()};
   }
   return {install};
 })();

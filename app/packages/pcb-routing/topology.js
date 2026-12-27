@@ -183,10 +183,11 @@ globalThis.WaffleTopology = (() => {
   }
 
   // ------------------------------------------------------------------ checks
+  // A detail with lengths in it is given in parts, for the unit of the reader (WaffleRules.units.detail).
   function check(a, topology, r = {}, most = v => v) {
     const out = [], maxStub = Number.isFinite(r.maxStub) ? r.maxStub : null, tol = Number.isFinite(r.branchTolerance) ? r.branchTolerance : null;
     if (!a || a.shape === "unrouted" || a.shape === "point" || a.shape === "partial") return out;
-    const name = NAMES[topology] || topology, f = v => v.toFixed(3) + " mm";
+    const name = NAMES[topology] || topology;
     const chainLike = topology.startsWith("daisyChain") || topology === "flyBy";
     if (chainLike) {
       // Trunks: one per direction leaving the source for MidDriven / Balanced, else the farthest load.
@@ -208,7 +209,7 @@ globalThis.WaffleTopology = (() => {
         if (topology === "daisyChainMidDriven" && ends.length > 2) out.push({kind: "branches", detail: name + ": " + ends.length + " trunks leave the source; mid-driven allows two", at: g.nodes[srcNode].at, actual: ends.length, required: 2});
         if (topology === "daisyChainBalanced" && tol != null && ends.length > 1) {
           const L = ends.map(n => sp.d[n]), spread = Math.max(...L) - Math.min(...L);
-          if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: name + ": trunk lengths differ by " + f(spread) + " (tolerance " + f(tol) + ")", at: g.nodes[srcNode].at, actual: spread, required: tol});
+          if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: [name + ": trunk lengths differ by ", spread, " (tolerance ", tol, ")"], at: g.nodes[srcNode].at, actual: spread, required: tol});
         }
       }
       const trunk = new Set(); for (const e of ends) for (const v of path({node: e})) trunk.add(v);
@@ -217,7 +218,7 @@ globalThis.WaffleTopology = (() => {
         let v = n; while (v >= 0 && !trunk.has(v)) v = sp.prev[v];
         const attach = v < 0 ? srcNode : v, stub = sp.d[n] - sp.d[attach], pad = g.nodes[n].pad;
         visits.push({ref: pad.ref, pin: pad.pin, attach: sp.d[attach], end: ends.includes(n)});
-        if (maxStub != null && stub > most(maxStub, EPS) + EPS) out.push({kind: "stub", detail: name + ": " + pad.ref + "." + pad.pin + " hangs " + f(stub) + " off the trunk (max stub " + f(maxStub) + ")", at: g.nodes[attach].at, actual: stub, required: maxStub, load: pad.ref + "." + pad.pin});
+        if (maxStub != null && stub > most(maxStub, EPS) + EPS) out.push({kind: "stub", detail: [name + ": " + pad.ref + "." + pad.pin + " hangs ", stub, " off the trunk (max stub ", maxStub, ")"], at: g.nodes[attach].at, actual: stub, required: maxStub, load: pad.ref + "." + pad.pin});
       }
       // Load order along a single trunk (custom order, else fly-by: terminator last).
       if (ends.length === 1 && a.order?.length) {
@@ -235,15 +236,15 @@ globalThis.WaffleTopology = (() => {
     if (topology === "starburst") {
       // The hub is the source, or a junction within the max stub length (default 0.5 mm) of it.
       const hub = forks.find(j => j.atSource) || forks.find(j => j.distance <= most(maxStub ?? .5, EPS) + EPS);
-      if (!hub && forks.length) out.push({kind: "branch", detail: name + ": the arms split " + forks[0].distance.toFixed(2) + " mm from the source; a star's arms leave the source", at: forks[0].at, actual: forks[0].distance, required: maxStub ?? .5});
-      for (const j of forks) if (j !== hub && (hub || j !== forks[0])) out.push({kind: "branch", detail: name + ": a branch at " + j.distance.toFixed(2) + " mm from the source; every load needs its own arm from the hub", at: j.at});
-      if (hub && tol != null) { const L = hub.arms.map(x => x.length), spread = Math.max(...L) - Math.min(...L); if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: name + ": arm lengths differ by " + f(spread) + " (tolerance " + f(tol) + ")", at: hub.at, actual: spread, required: tol}); }
+      if (!hub && forks.length) out.push({kind: "branch", detail: [name + ": the arms split ", forks[0].distance, " from the source; a star's arms leave the source"], at: forks[0].at, actual: forks[0].distance, required: maxStub ?? .5});
+      for (const j of forks) if (j !== hub && (hub || j !== forks[0])) out.push({kind: "branch", detail: [name + ": a branch at ", j.distance, " from the source; every load needs its own arm from the hub"], at: j.at});
+      if (hub && tol != null) { const L = hub.arms.map(x => x.length), spread = Math.max(...L) - Math.min(...L); if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: [name + ": arm lengths differ by ", spread, " (tolerance ", tol, ")"], at: hub.at, actual: spread, required: tol}); }
     } else if (topology === "tBranch") {
       if (!forks.length) out.push({kind: "branch", detail: name + ": the net is a chain; a T needs one branch point", at: a.source.at});
-      for (const j of forks.slice(1)) out.push({kind: "branch", detail: name + ": an extra branch point at " + j.distance.toFixed(2) + " mm from the source", at: j.at});
+      for (const j of forks.slice(1)) out.push({kind: "branch", detail: [name + ": an extra branch point at ", j.distance, " from the source"], at: j.at});
       const j = forks.find(x => !x.atSource) || forks[0];
       if (j?.atSource && forks.length === 1) out.push({kind: "branch", detail: name + ": the branch point is at the source (a star); route a common trunk to the T", at: j.at, warn: true});
-      if (j && tol != null) { const L = j.arms.map(x => x.length), spread = Math.max(...L) - Math.min(...L); if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: name + ": arms differ by " + f(spread) + " (tolerance " + f(tol) + ")", at: j.at, actual: spread, required: tol}); }
+      if (j && tol != null) { const L = j.arms.map(x => x.length), spread = Math.max(...L) - Math.min(...L); if (spread > most(tol, EPS) + EPS) out.push({kind: "balance", detail: [name + ": arms differ by ", spread, " (tolerance ", tol, ")"], at: j.at, actual: spread, required: tol}); }
     }
     return out;
   }
@@ -303,7 +304,7 @@ globalThis.WaffleTopology = (() => {
       const r = R?.first("routingTopology", {net: n}) || null, topo = a.topology || r?.topology;
       const an = analyze(doc, defs, n, {maxStub: a.max_stub ?? r?.maxStub});
       const v = CHECKED.includes(topo) ? check(an, topo, {maxStub: a.max_stub ?? r?.maxStub, branchTolerance: a.branch_tolerance ?? r?.branchTolerance}) : [];
-      return {...plain(an), rule: r ? {name: r.ruleName, topology: r.topology} : null, checked: CHECKED.includes(topo) ? topo : null, violations: v.map(x => ({...x, at: x.at?.map(r4), actual: r4(x.actual), required: r4(x.required)}))};
+      return {...plain(an), rule: r ? {name: r.ruleName, topology: r.topology} : null, checked: CHECKED.includes(topo) ? topo : null, violations: v.map(x => ({...x, detail: Waffle.units.sentence([x.detail].flat()), at: x.at?.map(r4), actual: r4(x.actual), required: r4(x.required)}))};
     })};
   }
 

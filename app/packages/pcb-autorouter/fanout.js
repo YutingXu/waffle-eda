@@ -109,7 +109,7 @@ globalThis.WaffleFanout = (() => {
       }
       if (limits && kind === "via") {
         const on = layers.filter((_, i) => lm & (1 << i)).map(AU.copperIndex), why = limits.viaDenial(net, S.c, 2 * S.r, S.vh, [on[0], on.at(-1)]);
-        if (why) { denied = why; return false; }
+        if (why) { denied = Waffle.units.sentence(why, options.unit); return false; }
       } else if (limits?.tracks.some(t => (t.lm & lm) && G.shapeDist(S, t) + S.r < t.clr)) return false;
       return !index.query(S.bb, 2, o => {
         if (!(o.lm & lm) || o.keepout && !A().keepoutBlocks(o.item, kind)) return false;
@@ -642,10 +642,10 @@ globalThis.WaffleFanout = (() => {
       K.propRow("BGA via placement", placement), K.propRow("Engine", engine), ...checks.map(row => K.propRow("", row)));
     const rules = AR().rulesFor(doc, ctx.project);
     const fr = rules.query("fanoutControl", {});
-    const summary = el("p", null, "ar-note");
+    const summary = el("p", null, "ar-note"), len = mm => Waffle.units.format(mm, ctx.project?.units);
     summary.textContent = rules.available
       ? "Fanout control: " + (fr ? (fr.ruleName || "rule") + " · " + (STYLES.find(s => s[0] === fr.style)?.[1] || fr.style) + " · " + (DIRECTIONS.find(s => s[0] === fr.direction)?.[1] || fr.direction) : "no rule, Auto and Alternating are used") + ". Vias follow the Routing via style rule; clearances follow the Clearance rules."
-      : "Design rules are unavailable; built-in defaults are used (0.2 mm clearance, 0.6/0.3 mm vias).";
+      : "Design rules are unavailable; built-in defaults are used (" + len(.2) + " clearance, " + len(.6) + " vias with a " + len(.3) + " hole).";
     if (!rules.available || !fr) summary.classList.add("ar-warn");
     const out = el("div", null, "ar-log");
     const PV = () => globalThis.WaffleAutorouterV2?.preview;
@@ -655,8 +655,8 @@ globalThis.WaffleFanout = (() => {
       const pick = v => v === "rule" ? undefined : v;
       const components = scope.value === "all" ? undefined : scope.value === "selected" ? selectedParts.map(p => p.id) : [comp.value];
       const o = {components, style: pick(style.value), direction: pick(direction.value), viaPlacement: pick(placement.value),
-        connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project};
-      return engine.value === "v2" ? planV2(doc, defs, o) : plan(doc, defs, o);
+        connectedOnly: connected.checked, powerNets: power.checked, escapeOuter: outer.checked, minPads: small.checked ? 2 : 4, project: ctx.project, unit: ctx.project?.units};
+      return engine.value === "v2" ? planV2(ctx.doc, ctx.defs, o) : plan(ctx.doc, ctx.defs, o);
     }
     for (const c of [scope, comp, style, direction, placement, engine, connected, power, outer, small]) c.addEventListener("change", () => { last = null; PV()?.clear(); dlg?.classList.remove("ar-reviewing"); });
     // Preview and Fanout leave the dialog open (their runs return false): the log shows what they did.
@@ -664,23 +664,28 @@ globalThis.WaffleFanout = (() => {
       try {
         last = {result: compute(), revision: ctx.revision?.()};
         const r = last.result.report;
-        out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + " microvias)" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
-        if (PV()) { PV().show(doc, last.result); dlg.classList.add("ar-reviewing"); }
+        out.replaceChildren(el("p", "Preview: " + r.vias + " via" + (r.vias === 1 ? "" : "s") + (r.microvias ? " (" + r.microvias + (r.microvias === 1 ? " microvia" : " microvias") + ")" : "") + (r.viaInPad ? ", " + r.viaInPad + " in pads" : "") + ". Fanout applies it as one undo step."));
+        if (PV()) { PV().show(ctx.doc, last.result); dlg.classList.add("ar-reviewing"); }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
       return false;
     };
     const fanout = () => {
       try {
-        const result = last && last.revision === ctx.revision?.() ? last.result : compute();
+        const held = last && last.revision !== ctx.revision?.() ? last.result : null, result = held || !last ? compute() : last.result;
+        const placed = r => JSON.stringify(r.add.map(({id, ...item}) => item));
+        if (held && placed(held) !== placed(result)) {
+          preview(); out.prepend(el("p", "The board changed. Review the preview again.", "ar-warn"));
+          return false;
+        }
         last = null; PV()?.clear(); dlg.classList.remove("ar-reviewing");
         out.replaceChildren();
         const r = result.report;
         out.append(el("p", r.fanned + " pad" + (r.fanned === 1 ? "" : "s") + " fanned out with " + r.vias + " via" + (r.vias === 1 ? "" : "s") + " · " + r.skipped.length + " skipped."));
         for (const c of r.components.filter(c => c.fanned || c.escape || c.note)) {
           const line = el("div", null, "ar-line");
-          line.append(el("strong", c.ref), el("span", " " + c.kind.toUpperCase() + " · pitch " + (Number.isFinite(c.pitch) ? c.pitch.toFixed(3) + " mm" : "–") + " · " + c.fanned + " fanned" + (c.topEscape ? " · " + c.topEscape + " escape on " + "Top" : "") + (c.note ? " · " + c.note : "")));
+          line.append(el("strong", c.ref), el("span", " " + c.kind.toUpperCase() + " · pitch " + (Number.isFinite(c.pitch) ? Waffle.units.readout(c.pitch, ctx.project?.units) : "–") + " · " + c.fanned + " fanned" + (c.topEscape ? " · " + c.topEscape + " escape on " + "Top" : "") + (c.note ? " · " + c.note : "")));
           out.append(line);
-          if (c.escape) for (const ring of c.escape.rings) out.append(el("div", "Ring " + ring.ring + ": " + ring.balls + " balls → " + ring.layer + (ring.via ? " (via)" : " (no via)"), "ar-sub"));
+          if (c.escape) for (const ring of c.escape.rings) out.append(el("div", "Ring " + ring.ring + ": " + ring.balls + (ring.balls === 1 ? " ball" : " balls") + " → " + ring.layer + (ring.via ? " (via)" : " (no via)"), "ar-sub"));
         }
         const skipped = r.skipped.filter(s => !/Already connected|no other connections/.test(s.reason));
         for (const s of skipped.slice(0, 200)) {
@@ -690,8 +695,9 @@ globalThis.WaffleFanout = (() => {
           out.append(b);
         }
         if (result.add.length) {
+          const {doc} = ctx;
           Waffle.editOrThrow(ctx, () => { for (const item of result.add) doc.items.push(item); }, undefined, [{doc, items: result.add}]);
-          ctx.info?.("Fanout added " + r.vias + " vias.");
+          ctx.info?.("Fanout added " + r.vias + (r.vias === 1 ? " via" : " vias") + ".");
         }
       } catch (error) { out.replaceChildren(el("p", error.message, "ar-warn")); }
       return false;

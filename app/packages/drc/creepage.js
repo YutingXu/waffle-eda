@@ -39,14 +39,14 @@ globalThis.WaffleCreepage = (() => {
   const t = WaffleI18n.define({
     "creepage.pref_help": "Check copper spacing against voltage.",
     "creepage.title": "Creepage and clearance by voltage",
-    "creepage.message": "{a} and {b} are {actual} mm apart ({what}); {standard} asks {required} mm for {volts} V ({insulation}; {cond}). {basis}.",
+    "creepage.message": "{a} and {b} are {actual} apart ({what}); {standard} asks {required} for {volts} V ({insulation}; {cond}). {basis}.",
     "creepage.what.clearance": "clearance",
     "creepage.what.creepage": "creepage along the surface",
     "creepage.ins.reinforced": "reinforced insulation",
     "creepage.ins.basic": "basic insulation",
     "creepage.ins.functional": "functional insulation, basic values",
     "creepage.ins.barrier": "across the isolation barrier",
-    "creepage.barrier": "{a} and {b} are {actual} mm apart ({what}) across the isolation barrier of {ref}, rated {required} mm by its parameter. {basis}.",
+    "creepage.barrier": "{a} and {b} are {actual} apart ({what}) across the isolation barrier of {ref}, rated {required} by its parameter. {basis}.",
     "creepage.basis": "{net}: {volts} {by}",
     "creepage.by.name": "by its name",
     "creepage.by.port": "by its power port",
@@ -793,8 +793,9 @@ globalThis.WaffleCreepage = (() => {
   const basisOf = (net, v) => t("creepage.basis", {net, volts: voltsText(v), by: v.basis});
   function messageOf(x) {
     const what = x.kind === "clearance" ? t("creepage.what.clearance") : t("creepage.what.creepage"), basis = [basisOf(x.a.net, x.va), basisOf(x.b.net, x.vb)].join("; ");
-    if (x.bar) return t("creepage.barrier", {a: x.a.net, b: x.b.net, actual: r2(x.actual), what, ref: x.bar.ref, required: r2(x.required), basis});
-    return t("creepage.message", {a: x.a.net, b: x.b.net, actual: r2(x.actual), what, standard: STANDARDS[x.settings.standard] || STANDARDS.iec62368, required: r2(x.required),
+    const U = Waffle.units, actual = U.length(x.actual, 2), required = U.length(x.required, 2);
+    if (x.bar) return U.phrase(t, "creepage.barrier", {a: x.a.net, b: x.b.net, actual, what, ref: x.bar.ref, required, basis});
+    return U.phrase(t, "creepage.message", {a: x.a.net, b: x.b.net, actual, what, standard: STANDARDS[x.settings.standard] || STANDARDS.iec62368, required,
       volts: r2(x.pair.rms), insulation: insulationText(x.pair.insulation), cond: x.req.cond, basis});
   }
 
@@ -804,7 +805,7 @@ globalThis.WaffleCreepage = (() => {
     if (r.note) ctx.notes?.push(r.note);
     for (const x of r.findings) {
       ctx.flag(x.rule, {...Waffle.about(x.a, x.b, x.kind === "clearance" ? x.kind : ""), title: x.a.label + " ↔ " + x.b.label, what: x.kind === "clearance" ? "Clearance" : "Creepage",
-        actual: x.actual, required: x.required, limit: "min", at: x.at, otherAt: x.at, net: x.a.net, subject: R().kit.subjectNets(x.a, x.b), detail: messageOf(x) + " (" + x.req.refs + ")"});
+        actual: x.actual, required: x.required, limit: "min", at: x.at, otherAt: x.at, net: x.a.net, subject: R().kit.subjectNets(x.a, x.b), detail: [messageOf(x), " (" + x.req.refs + ")"]});
     }
     return r.stats.pairs || 0;
   }

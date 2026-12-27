@@ -89,14 +89,15 @@
       if (editor(context) && ticket !== latest) fail("stale_slide", "A newer slide action replaced this one.");
       setDeck(context, presented);
     }
-    return {...snapshot, status:plan.status, view:S.summary(plan), ...(window && {presenterWindow:window})};
+    const result = {...snapshot, status:plan.status, view:S.summary(plan), ...(window && {presenterWindow:window})};
+    return V.told(result, S.problem(result));
   }
 
   function start(args, context) {
     const old = deckOf(context), host = editor(context);
     // Capture a return point only for an actual presentation start on a live design.
     const deck = S.start(context.project, args, old, null);
-    if (!deck) return {...snapshotOf(context, null), status:"empty"};
+    if (!deck) return {...snapshotOf(context, null), status:"empty", message:"Add a slide before presenting."};
     if (!old && host && writing(context)) { follow(host); deck.prior = V.captureLive(context, {transient:true}); }
     return visit(deck, context, args.presenter === true);
   }
@@ -126,7 +127,8 @@
       if (host) await closePresenter(host.project()).catch(() => { partial = true; });
       setDeck(context, null);
     }
-    return {status:partial ? "partial" : "stopped", restoredDocumentId:restored ? documentId : null};
+    return {status:partial ? "partial" : "stopped", restoredDocumentId:restored ? documentId : null,
+      ...(partial && {message:"The previous view couldn't be fully restored."})};
   }
 
   async function exportPdf({ids, color}, context) {
@@ -143,7 +145,7 @@
       return {id, name, documentId:view?.documentId, selection:view?.selection};
     });
     const presentation = await V.resolvePages(context, entries, {purpose:"Slides PDF",
-      stale:{code:"stale_slide",message:"The project changed during slide export."}}, async ({id,name}, options) => {
+      stale:"stale_slide"}, async ({id,name}, options) => {
       const view = await S.resolve(project, id, options);
       if (!view.camera) fail(view.status.replaceAll("-", "_"), "The source of slide “" + name + "” is unavailable.");
       if (view.missingSelection.length) notes.push(name + ": some highlighted objects are missing.");

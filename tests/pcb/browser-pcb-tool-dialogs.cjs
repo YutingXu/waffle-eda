@@ -436,7 +436,7 @@ async function test(browser) {
     await press("Add stiffener");
     await dialog.getByLabel("Side of Stiffener 1", {exact: true}).selectOption("Top");
     assert.equal(await dialog.getByLabel("Stiffener X1 in mm", {exact: true}).inputValue(), "", "an added shape clears its fields");
-    await type("Stiffener thickness", 12); await dialog.locator(".ui-dialog-status").getByText(/thickness must be from 0\.001 to 10 mm/).waitFor();
+    await type("Stiffener thickness", 12); await dialog.locator(".ui-dialog-status").getByText(/thickness must be from 0\.001 mm to 10 mm/).waitFor();
     await type("Stiffener thickness", 0.3);
     await save();
     const saved = await stack();

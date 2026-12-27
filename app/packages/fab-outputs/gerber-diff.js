@@ -697,7 +697,7 @@ globalThis.WaffleGerberDiff = (() => {
         if (res.kind === "excellon" && res.drills) {
           const d = res.drills;
           const issues = (d.missing?.length || 0) + (d.extra?.length || 0) + (d.wrong?.length || 0);
-          statusBadge.textContent = issues === 0 ? "Match" : `${issues} drill diffs`;
+          statusBadge.textContent = issues === 0 ? "Match" : WaffleI18n.plural(issues, "drill diff");
           statusBadge.dataset.tone = issues === 0 ? "success" : "danger";
           rows.push(
             kit.propRow("Matched holes", `${d.matched} / ${d.ref}`),
@@ -871,10 +871,10 @@ globalThis.WaffleGerberDiff = (() => {
       if (!out.parsed.length) return [];
       if (sideKey === "before") {
         state.beforeEntries = out.parsed;
-        state.beforeLabel = label || (out.parsed.length + " files (A)");
+        state.beforeLabel = label || (WaffleI18n.plural(out.parsed.length, "file") + " (A)");
       } else {
         state.afterEntries = out.parsed;
-        state.afterLabel = label || (out.parsed.length + " files (B)");
+        state.afterLabel = label || (WaffleI18n.plural(out.parsed.length, "file") + " (B)");
       }
       rebuildPairs();
       return out.parsed;

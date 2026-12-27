@@ -94,7 +94,7 @@ async function run(browser,url,oldProfile) {
     await page.waitForFunction(n=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").length===n+1,parts);
     await page.evaluate(()=>WaffleNavHost.act("undo"));
     await page.waitForFunction(n=>WaffleNavHost.doc().items.filter(i=>i.kind==="part").length===n,parts);
-    assert.deepEqual([...scripts].filter(s=>notebookScript.test(s) && (!oldProfile || s !== "palette-personal.js")),[],
+    assert.deepEqual([...scripts].filter(s=>notebookRuntime(s) && (!oldProfile || s !== "palette-personal.js")),[],
       "ordinary mouse placement keeps Notebook modules cold");
 
     await page.evaluate(()=>WaffleNavHost.act("drc"));
