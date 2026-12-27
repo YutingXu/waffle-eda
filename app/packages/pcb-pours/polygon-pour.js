@@ -3900,10 +3900,13 @@ globalThis.WafflePolygonPour=(()=>{
     const outlined=!compiled?.byKey?.("clearance"),cell=K?.clearKey?.("poly","hole"),hasHoleCell=!!((fixed==null||!poly.powerPlane)&&K?.clearanceLimit&&cell&&list.some(r=>own(r.objects,cell)));
     const subject=hasHoleCell||fixed==null&&list.length>0?K.copperSubject(options.owner||poly,null,"polygon",undefined,outlined):null;
     let owners;
+    // A pad with its land on the pour's layer alone is there to a rule by layer, its hole too, as in drc-pours.js against. So
+    // is the wall of a plated one whose board region lacks that layer (rules.js extract).
+    const landHere=(p,parent)=>{if(!oneLand(p)||p.layer!==poly.layer)return false;const pc=padOnLayer(doc,p,parent,poly.layer);return pc?.absent?p.plated!==false:!pc?.holeOnly;};
     const otherSub=(ck,net,item,parent,at,core,radius,physicalKind)=>{
       const o=K.copperSubject(item||{kind:ck,layer:poly.layer,net},parent,physicalKind,at,outlined);
       o.ck=ck;o.net=net;
-      if(ck==="hole"&&options.asBefore!==BEFORE_HOLES)o.span=WaffleLayers.holeSpan(o.item,parent)??o.span;
+      if(ck==="hole"&&options.asBefore!==BEFORE_HOLES&&(isBefore(options.asBefore,BEFORE_LAND)||!landHere(o.item,parent)))o.span=WaffleLayers.holeSpan(o.item,parent)??o.span;
       if(outlined&&core?.length)Object.assign(o,K.feature({},core,radius));
       return o;
     };
@@ -3920,7 +3923,7 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-      const gapOf=(rule,ck,landless)=>landless&&!options.asBefore?K.landlessGap(rule,compiled,landless):K.clearanceGap(rule,"poly",ck);
+      const gapOf=(rule,ck,landless)=>landless&&!isBefore(options.asBefore,BEFORE_LANDLESS)?K.landlessGap(rule,compiled,landless):K.clearanceGap(rule,"poly",ck);
       gapFn=(net,kind,item,parent,at,core,radius=0,landless=null)=>{
         if(unscoped)return raised(gapOf(unscoped,kind,landless),kind,item);
         const ck=kind||"track";
@@ -4959,7 +4962,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       if(hole||(pc.drill>0&&p.plated===false)){
         // (A bare barrel and an unplated hole have the net of their pad: signed in bareTerms.)
-        const named=bare||p.plated===false&&!asBefore,drill=drilledShape(p,pc),c=clearance(named?itemNet||"":"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
+        const named=bare||p.plated===false&&!isBefore(asBefore,BEFORE_LANDLESS),drill=drilledShape(p,pc),c=clearance(named?itemNet||"":"","hole",p,parent,pc.center,drill.core,drill.radius,landless);
         obstacle(drill.core,drill.radius,c);
         // An unplated land is never joined (contactRegions leaves it out, as connectivity's ratsnest makes it
         // optional): the pour keeps clear of it, another net's pour by the DRC's gap to the land's net.
@@ -7994,8 +7997,9 @@ globalThis.WafflePolygonPour=(()=>{
   // Copper that this engine pours otherwise than an earlier build did signs a word of its own beside the others, which say
   // what that build read (options.asBefore): BEFORE_HOLES before the first of these changes, BEFORE_INK before the second,
   // BEFORE_BARRELS before the third, BEFORE_LANDLESS before the hole of a pad or via that has no land on its layer kept the
-  // greater of two gaps (landlessGap in rules.js). Each reads all that came after it as before too (isBefore).
-  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3,BEFORE_LANDLESS=4,isBefore=(asBefore,change)=>asBefore>0&&asBefore<=change;
+  // greater of two gaps (landlessGap in rules.js), BEFORE_LAND before the hole of a pad with its land on the pour's layer
+  // alone was on no other to a rule by layer. Each reads all that came after it as before too (isBefore).
+  const BEFORE_HOLES=1,BEFORE_INK=2,BEFORE_BARRELS=3,BEFORE_LANDLESS=4,BEFORE_LAND=5,isBefore=(asBefore,change)=>asBefore>0&&asBefore<=change;
   // The clearance gaps rows are given by the pour p (rowTerms' compute).
   const gapsOf=(doc,defs,p,options,chunk)=>function*(rows,emit){let row=null;yield* prepareSteps(doc,defs,p,{...options,items:rows,noGlobals:true,arcs:false,
     slices:chunk!==Infinity,stats:{},traceClearance:gap=>emit(row,gap),traceItem:i=>{row=i;}});};
@@ -8007,22 +8011,27 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // ---- A pour used to fill across the hole of a drilled pad whose land is on another copper layer. A pour with such a
   // hole in its area, off the land's layer, signs one more word: its fill from before reads stale. So does a pour to which
-  // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at a hole without a land,
-  // and the word holds those. Every other pour signs as it did, and so does copper that came with the board
-  // (regionSignatureSteps).
-  const holeWords=new WeakMap(); // by a pour's words, which are the same object while nothing near it changed
+  // a clearance rule whose scope is a query gives other gaps now, or a rule from Altium at a hole without a land, or a
+  // rule by layer at a hole with its land on the pour's layer alone, and the word holds those. Every other pour signs as
+  // it did, and so does copper that came with the board (regionSignatureSteps).
+  const holeWords=new WeakMap(); // by a pour's words, the same object while nothing near it changed, with the regions they were read for
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
     const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
     const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.landlessGap(r,C,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
+    const scoped=()=>(compiledFor(doc,defs,options)?.byType.clearance||[]).some(r=>!K.allScope(r.scope)||!K.allScope(r.scope2));
+    // (The last reading is of the lands the board's regions leave, as the copper is: padOnLayer.)
+    const regions=boardRegions(doc,defs)?.regions,placed={...options,byLayer:{memo:{...options.byLayer.memo,authored:false}}};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
-      if(word===undefined){
+      if(!word||word.regions!==regions){
         const reached=holes.filter(q=>!missesSignatureArea(q.box,0,b.area)),near=reached.filter(q=>q.layer!==null),S=sumOf();
         // (Text and footprint copper as before in these readings: b.words does not tell when they change.)
         if(b.regionGap&&near.length)yield* addGapChange(S,h,[...new Set(near.map(q=>q.row))],doc,defs,b.p,options,BEFORE_HOLES,BEFORE_INK,chunk);
-        if(reached.length&&padsAsk())yield* addGapChange(S,h,[...new Set(reached.map(q=>q.row))],doc,defs,b.p,options,BEFORE_LANDLESS,0,chunk);
-        holeWords.set(b.words,word={holes:S.n||near.some(q=>q.layer!==b.p.layer)?S:null,bare:yield* bareTerms(h,b.p,reached,doc,defs,options)});
+        if(reached.length&&padsAsk())yield* addGapChange(S,h,[...new Set(reached.map(q=>q.row))],doc,defs,b.p,options,BEFORE_LANDLESS,BEFORE_LAND,chunk);
+        const landed=near.filter(q=>q.layer===b.p.layer);
+        if(landed.length&&scoped())yield* addGapChange(S,h,rows(landed),doc,defs,b.p,placed,BEFORE_LAND,0,chunk);
+        holeWords.set(b.words,word={regions,holes:S.n||near.some(q=>q.layer!==b.p.layer)?S:null,bare:yield* bareTerms(h,b.p,reached,doc,defs,options)});
         if(chunk!==Infinity)yield;
       }
       b.holes=word.holes;b.bare=word.bare;

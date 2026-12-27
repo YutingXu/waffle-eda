@@ -298,6 +298,26 @@ for (const hole of [{...via(20, 20, "SIG")}, {id:id(), kind:"pad", shape:"circle
   doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
 }
+// 6i. A rule for another layer does not hold the hole of a pad whose land is on the pour's layer alone, for the pour as for
+//     the rule check: free or a part's, plated or not, of another net or (unplated) the pour's own. Copper from before that
+//     kept another gap reads stale.
+for (const [top, cell, was] of [[.4, 1.2, "5:da1ef1ff46a6a623"], [1.5, .6, "5:1da87cedd1510c95"]]) for (const [net, plated, part] of [["SIG", true], ["SIG", false], ["GND", false], ["SIG", true, true]]) {
+  const land = {kind:"pad", shape:"circle", number:"1", w:1.4, h:1.4, drill:.8, layer:"Bottom", plated}, defs = new Map([["r", {id:"r", kind:"component", name:"r", footprint:{name:"r", shapes:[], pads:[{...land, x:0, y:0}]}}]]);
+  const pad = part ? {id:"h", kind:"part", def:"r", ref:"R1", layer:"Top", x:30, y:20, angle:0, pinNets:{1:net}} : {...land, id:"h", x:30, y:20, net};
+  const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Bottom", removeDeadCopper:false}), set = rules({"poly-hole":cell}), base = set.list.find(r => r.type === "clearance");
+  set.list.unshift({...base, id:"top", name:"Top", priority:1, gap:top, objects:{}, scope:WaffleDesignQueryRecord.selector("layer", "Top"), scope2:WaffleDesignQueryRecord.selector("all")}); base.priority = 2;
+  const doc = {id:"layer", kind:"pcb", outline:rect(0, 0, 60, 40), rules:set, items:[pad, p]}, at = 30 + .4 + cell;
+  PP.apply(doc, defs);
+  assert.ok(!copperAt(at - .03, 20, doc.pcbDrawing.pours) && copperAt(at + .03, 20, doc.pcbDrawing.pours), "the hole clearance of the rule for every layer");
+  assert.deepEqual(WaffleDRCPours.verify(doc, defs).violations.map(q => q.title), []);
+  assert.deepEqual(PP.stale(doc, defs), []);
+  if (net === "SIG" && plated && !part) {
+    doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+    assert.deepEqual(PP.stale(doc, defs), ["p"], "copper from before");
+    for (const r of doc.pcbDrawing.pours) r.source = "altium";
+    assert.deepEqual(PP.stale(doc, defs), [], "copper that came with the board");
+  }
+}
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {
   const Q = WaffleDesignQueryRecord, all = Q.selector("all"), net = n => Q.selector("net", n), cls = n => Q.create('object where net.class = "' + n + '"');
