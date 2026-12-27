@@ -1118,24 +1118,25 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     }
 
     // 3. Top (+Z) and Bottom (-Z) rim caps spanning full [rInner, rOuter]
-    for (const [z, nz] of [[z1, 1], [z0, -1]]) {
-      const base = buf.count;
-      for (let i = 0; i < N; i++) {
-        const a = profile[i];
-        P.push(a.cx + a.nx * rOuter, a.cy + a.ny * rOuter, z);
-        Nor.push(0, 0, nz);
-        P.push(a.cx + a.nx * rInner, a.cy + a.ny * rInner, z);
-        Nor.push(0, 0, nz);
-      }
-      for (let i = 0; i < N; i++) {
-        const j = (i + 1) % N;
-        const o0 = base + 2 * i, i0 = base + 2 * i + 1;
-        const o1 = base + 2 * j, i1 = base + 2 * j + 1;
-        if (nz > 0) I.push(o0, o1, i1, o0, i1, i0);
-        else I.push(o0, i1, o1, o0, i0, i1);
-      }
-    }
+    emitRim(buf, profile, rInner, rOuter, z1, 1);
+    emitRim(buf, profile, rInner, rOuter, z0, -1);
     return (I.length - startI) / 3;
+  }
+
+  // The flat ring that closes a barrel at z, facing nz.
+  function emitRim(buf, profile, rInner, rOuter, z, nz) {
+    const N = profile.length, base = buf.count, I = buf.i;
+    for (const a of profile) for (const r of [rOuter, rInner]) {
+      buf.p.push(a.cx + a.nx * r, a.cy + a.ny * r, z);
+      buf.n.push(0, 0, nz);
+    }
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      const o0 = base + 2 * i, i0 = base + 2 * i + 1;
+      const o1 = base + 2 * j, i1 = base + 2 * j + 1;
+      if (nz > 0) I.push(o0, o1, i1, o0, i1, i0);
+      else I.push(o0, i1, o1, o0, i0, i1);
+    }
   }
 
   function circleProfile(cx, cy, segs) {
@@ -1172,12 +1173,19 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       : (count > 4000 ? 8 : count > 1000 ? 12 : 16);
     const halfSegs = Math.max(4, segs >> 1);
     const barrelBuf = new MeshBuf();
+    // A barrel that ends on an outer face is copper of that face: solder mask covers its rim or leaves it bare.
+    const faces = [["Top", "z1", 1], ["Bottom", "z0", -1]].map(([side, end, nz]) =>
+      ({side, end, nz, z: elevations.copper.get(side)?.[end], buf: new MeshBuf()}));
     let triangles = 0, slots = 0;
 
     for (let i = 0; i < barrels.length; i++) {
       const b = barrels[i];
       const prof = b.endpoints ? (slots++, slotProfile(b.endpoints[0], b.endpoints[1], halfSegs)) : circleProfile(b.x, b.y, segs);
       triangles += emitHollowBarrelProfile(barrelBuf, prof, b.rInner, b.rOuter, b.z0, b.z1);
+      for (const face of faces) if (Math.abs(b[face.end] - face.z) < 1e-5) {
+        emitRim(face.buf, prof, b.rInner, b.rOuter, face.z, face.nz);
+        triangles += prof.length * 2;
+      }
       if (opts.includeInnerAnnularRings && b.padW > b.drill + 1e-4) {
         const ringR = Math.min(b.padW, b.padH || b.padW) / 2;
         for (const key of b.connectedLayers) {
@@ -1208,6 +1216,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         ...barrelBuf.toTypedArrays()
       });
     }
+
+    for (const {side, buf} of faces) if (buf.i.length)
+      parts.push({name: side + " barrel rims", kind: "copper", side, layerKey: side, color: COPPER_BASE.slice(), matrix: IDENTITY.slice(), ...buf.toTypedArrays()});
 
     if (opts.includeBackdrillBores !== false && backdrills.length) {
       const bdBuf = new MeshBuf();
