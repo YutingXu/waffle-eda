@@ -2162,6 +2162,8 @@ globalThis.WaffleRules = (() => {
   function layerSpan(i,parent,kind=i.kind) {
     return kind==="via" ? WaffleLayers.copperSpan(i) || [0,127] : sideSpan(WaffleLayers.padLayer(parent,i),true);
   }
+  // Whether the land of a via is not one circle through all its layers: free or a component's, it has a feature on each.
+  const layeredVia=i=>i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round";
   const copperNet=(i,parent)=>(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
   // (outlined false: without a pour's box, for scopes that do not read it.)
@@ -2223,8 +2225,6 @@ globalThis.WaffleRules = (() => {
     const regions=stackKeys.regions===undefined?stackKeys.regions=WaffleLayers.regionsOf(doc):stackKeys.regions;
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
     const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
-    // A via whose land is not one circle through all its layers has a feature on each of them, free or a component's.
-    const layeredVia=i=>i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round";
     function copper(i,parent,slot,padCount,kind=i.kind,row=i){
       const partVia=!!parent&&row.kind==="via";
       const {drill}=i;
@@ -2258,8 +2258,9 @@ globalThis.WaffleRules = (() => {
       // The lands are on the layers the hole meets in its board region. The hole itself is drilled through all of its
       // span and can reach over the region's edge, so copper keeps clear of its wall on the other layers (beyond).
       const here=regions&&WaffleLayers.holeLayers(via??i,parent,doc,regions);
+      if(here)base.here=here;
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
-      if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,...(here&&{here}),item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
+      if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
       // The layers where a part of the wall of its drill is past its land, or all of it: that wall is copper of its net
       // there (WaffleResolvedLand.bare), a feature marked wall, or a piece of its land's (exposed). It has no void, as a land
       // has at its drill: copper of another net wholly inside the hole is on it too.
@@ -2337,7 +2338,7 @@ globalThis.WaffleRules = (() => {
         if(!f){geo.excluded++;continue;}
         if(lists)geo.pads.push(f);
         // (The rules ask about the whole pad, whichever of its lands it is.)
-        const {item}=base,solid=f.pieces?compound({...f,item},f.pieces.map(q=>({...q,item,...bored}))):feature({...face,at,...bored},shape.core,shape.radius);
+        const {item}=base,solid=f.pieces?compound(f,f.pieces.map(q=>({...q,item,...bored}))):feature({...face,at,...bored},shape.core,shape.radius);
         geo.copper.push(open(face.span)?compound({...solid,exposed:true},[...solid.pieces??[solid],wall(face,at)]):solid);
       }
       // (The other layers of the drill: those a pad's one land is not on.)
@@ -4036,7 +4037,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,wallGap,clearanceSubject,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,wallGap,clearanceSubject,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,layeredVia,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,

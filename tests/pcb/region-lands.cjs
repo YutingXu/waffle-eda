@@ -354,6 +354,20 @@ test("a pour keeps the gap of a rule for the hole's net from its wall over the s
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], name);
   }
 });
+// (The signatures are those the version before gave the pour, which took the rule for another layer there.)
+test("a rule by layer reads the wall of a pad drawn on a layer its region lacks as on that layer", () => {
+  const before = {X: "5:440e92e3227b2307", H: "5:5a2749d316260517"}, made = net => {
+    const b = board([pad("h", 30.2, 15, {layer: "Top"}, "H"), pour("p", "Top", net, undefined, {clearance: undefined})]), book = copy(rules(b)), plain = book.list.find(r => r.type === "clearance");
+    book.list = [Object.assign(plain, {id: "all", objects: {"poly-hole": 1.2}})]; book.list.unshift({...copy(plain), id: "low", name: "Bottom", priority: 1, objects: {}, gap: .4, scope: {languageVersion: 1, source: 'object on layer "Bottom"'}});
+    WaffleRules.store(b.d, b.p, book); S.touch(b.d); return b;
+  };
+  for (const net of ["X", "H"]) {
+    const b = made(net), sign = b => P.polygonSignatures(b.d, b.defs, {project: b.p}).p; assert.ok(fill(b) > 0);
+    assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], net);
+    assert.notEqual(sign(b), before[net], net + ": copper from before reads stale");
+    moveSeam(b, 30, 50); const p = copy(b.p); assert.equal(sign(b), sign({p, d: p.documents.find(x => x.kind === "pcb"), defs: b.defs}), net + ": the seam moves, as in the project opened again");
+  }
+});
 test("a pour too close to the wall of a hole its region leaves no layer is reported once", () => {
   const blind = {fromLayer: "Top", toLayer: "Inner 1"}, b = board([via("h", 40, 15, blind, "H"), pour("p", "Top", "X", rect(1, 1, 29.95, 29))], {flex: ["Inner 2"]});
   fill(b); b.d.items[0].x = 30.2; S.touch(b.d); // (moved beside the stored copper)

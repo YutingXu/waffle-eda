@@ -1350,16 +1350,14 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
 }
 
 
-// Worker entry: answers {type:"route", job} with progress and one result. It is
+// Worker entry (WaffleJobHost): answers {type:"solve", id, job} with progress and one result. It is
 // serialised into a Blob together with WaffleRouteCore, so it must not close
 // over anything.
 function WaffleRouteServe(scope, core) {
   "use strict";
   scope.onmessage = event => {
-    const msg = event.data || {};
-    if (msg.type !== "route") return;
+    const {id, job} = event.data;
     try {
-      const job = msg.job;
       job.options = {...(job.options || {}), yieldMs: 100};
       const it = core.route(job);
       let last = 0;
@@ -1367,18 +1365,18 @@ function WaffleRouteServe(scope, core) {
       const pending = new Map();
       for (;;) {
         const step = it.next();
-        if (step.done) { scope.postMessage({type: "result", id: msg.id, value: step.value}); break; }
+        if (step.done) { scope.postMessage({type: "result", id, value: step.value}); break; }
         for (const d of step.value.landed || []) pending.set(d.net, d);
         const t = Date.now();
         if (t - last > 90) {
           last = t;
           const value = pending.size ? {...step.value, landed: [...pending.values()]} : step.value;
           pending.clear();
-          scope.postMessage({type: "progress", id: msg.id, value});
+          scope.postMessage({type: "progress", id, value});
         }
       }
     } catch (error) {
-      scope.postMessage({type: "error", id: msg.id, message: String(error && error.stack || error)});
+      scope.postMessage({type: "error", id, message: error.message});
     }
   };
   scope.postMessage({type: "ready"});
@@ -1387,7 +1385,6 @@ function WaffleRouteServe(scope, core) {
 globalThis.WaffleAutorouter = (() => {
   const core = WaffleRouteCore();
   const G = core.geometry;
-  const scriptURL = globalThis.document?.currentScript?.src || globalThis.document?.baseURI || globalThis.location?.href;
   const A = () => globalThis.Waffle;
   const RULE_ALIASES = {Clearance: "clearance", Width: "width", RoutingVias: "viaStyle", FanoutControl: "fanoutControl",
     RoutingLayers: "routingLayers", RoutingCorners: "routingCorners", DiffPairsRouting: "diffPairsRouting", RoutingPriority: "routingPriority",
@@ -1881,96 +1878,9 @@ globalThis.WaffleAutorouter = (() => {
       "\nWaffleRouteServe(self, WaffleRouteCore((" + globalThis.WaffleGeometry.create.toString() + ")()));\n";
   }
 
-  let workerBroken = false;
-  function makeWorker() {
-    if (workerBroken || typeof Worker !== "function") return null;
-    try {
-      if (typeof Blob === "function" && typeof URL?.createObjectURL === "function") {
-        const url = URL.createObjectURL(new Blob([workerSource()], {type: "text/javascript"}));
-        try { return new Worker(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 30000); }
-      }
-    } catch { /* blob workers may be blocked */ }
-    try { if (scriptURL) return new Worker(new URL("./autorouter-worker.js", scriptURL).href); } catch { /* fall back */ }
-    return null;
-  }
-  // Runs a job; returns {promise, cancel}. Uses a Worker when possible, otherwise
-  // time-slices the generator on the UI thread.
-  function run(job, {onProgress, foreground = false} = {}) {
-    const perf = globalThis.WaffleDiagnostics?.performance;
-    const span = perf?.queue("routing", "request");
-    let settled = false, worker = null, timer = null, startupTimer = null, fallbackSpan, cancel;
-    const promise = new Promise((resolve, reject) => {
-      function release() {
-        clearTimeout(startupTimer);
-        const active = worker;
-        worker = null;
-        if (active) { active.onmessage = active.onerror = null; active.terminate(); }
-      }
-      function finish(error, result, cancelled = false) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        release();
-        const outcome = error ? cancelled ? "cancelled" : "failed" : "completed";
-        if (!error) span?.ready();
-        span?.end(outcome);
-        fallbackSpan?.end(outcome);
-        if (error) reject(error); else resolve(result);
-      }
-      cancel = () => finish(Object.assign(Error("Routing cancelled."), {cancelled: true}), null, true);
-      const fore = () => {
-        span?.start();
-        if (!foreground) fallbackSpan = perf?.begin("routing", "fallback");
-        let it;
-        try {
-          job.options = {...(job.options || {}), yieldMs: 12};
-          it = core.route(job);
-        } catch (error) { finish(error); return; }
-        const slice = () => {
-          if (settled) return;
-          const end = Date.now() + 14;
-          try {
-            while (!settled && Date.now() < end) {
-              const s = it.next();
-              if (s.done) { finish(null, s.value); return; }
-              onProgress?.(s.value);
-            }
-          } catch (error) { finish(error); return; }
-          if (!settled) timer = setTimeout(slice, 0);
-        };
-        slice();
-      };
-      if (!foreground) worker = makeWorker();
-      if (!worker) { fore(); return; }
-      const active = worker;
-      let ready = false;
-      const fallback = () => {
-        if (ready || worker !== active) return;
-        release();
-        workerBroken = true;
-        fore();
-      };
-      startupTimer = setTimeout(fallback, 4000);
-      active.onmessage = ({data}) => {
-        if (worker !== active) return;
-        if (data.type === "ready" && !ready) {
-          ready = true;
-          clearTimeout(startupTimer);
-          span?.start();
-          try { active.postMessage({type: "route", id: 1, job}); }
-          catch (error) { finish(error); }
-        } else if (data.type === "progress") onProgress?.(data.value);
-        else if (data.type === "result") finish(null, data.value);
-        else if (data.type === "error") finish(Error(data.message));
-      };
-      active.onerror = e => {
-        e.preventDefault?.();
-        if (worker !== active) return;
-        if (ready) finish(Error(e.message || "Autorouter worker failed.")); else fallback();
-      };
-    });
-    return {promise, cancel};
-  }
+  // Routes a job in the background for the dialog: autorouter-jobs.js gives it (use), which only the page loads.
+  let run = null;
+  function use(way) { run = way; }
 
   // The errors of the flex rules in what a plan adds, counted and told in its report: the router keeps to the layers
   // and via areas of the board regions, but does not turn a track for a bend.
@@ -2190,7 +2100,9 @@ globalThis.WaffleAutorouter = (() => {
     stage.append(...summary.warn.map(w => K.notice({tone: "warning", text: w})), K.section("Strategy", {}, list), K.section("Passes", {}, passes), rulesBox, report, log);
     body.append(side, stage);
 
-    let job = null;
+    let job = null, lastPhase = "";
+    // A run begins, or begins again because its worker was lost: until the worker's first word there is no progress to show.
+    const starting = text => { message(text); phase.textContent = text; lastPhase = ""; progress.set(null); };
     const current = () => dlg.open && ctx.isCurrent?.() !== false;
     function scopeOptions() {
       if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
@@ -2257,17 +2169,16 @@ globalThis.WaffleAutorouter = (() => {
       for (const k of ["gridDiv", "vias", "diagCost", "againstCost"]) if (st.router?.[k] !== undefined) router[k] = st.router[k];
       const options = {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked, lockPreroutes: lock.checked,
         fanout: st.fanout && used.length > 2 ? undefined : false, teardrops: tear.checked, router};
-      message("Starting " + st.name + " with engine v2.");
-      working(true); setProgress(0);
-      let lastPhase = "";
+      const begin = () => starting("Starting " + st.name + " with engine v2.");
+      begin(); working(true);
       try {
         job = V2().start(ctx.doc, ctx.defs, options, {onProgress: e => {
           if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
           if (e.landed) V2().preview.landed(ctx.doc, e.landed, e.layers, e.widths);
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
           if (Number.isFinite(e.fraction)) setProgress(e.fraction);
-        }});
-      } catch (e) { message(e.message, "ar-warn"); working(false); return; }
+        }, onRestart() { V2().preview.clear(); begin(); }});
+      } catch (e) { message(e.message, "ar-warn"); working(false); phase.textContent = "Ready."; return; }
       job.promise.then(out => {
         if (!current()) return;
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); V2().preview.clear(); return; }
@@ -2329,10 +2240,9 @@ globalThis.WaffleAutorouter = (() => {
       } catch (e) { message(e.message, "ar-warn"); return; }
       for (const i of prep.notes.keys()) message(Waffle.units.told(prep.notes, i, unit), "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
-      message("Starting " + st.name + ": " + prep.conns.length + (prep.conns.length === 1 ? " connection" : " connections") + " on " + used.length + (used.length === 1 ? " layer" : " layers") + ".");
-      working(true); setProgress(0);
-      let lastPhase = "";
-      job = run(prep.job, {onProgress: e => {
+      const begin = () => starting("Starting " + st.name + ": " + prep.conns.length + (prep.conns.length === 1 ? " connection" : " connections") + " on " + used.length + (used.length === 1 ? " layer" : " layers") + ".");
+      begin(); working(true);
+      job = run(prep.job, {onRestart: begin, onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
         if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + (e.conflicts === 1 ? " net" : " nets") + " in conflict.");
         phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
@@ -2385,7 +2295,7 @@ globalThis.WaffleAutorouter = (() => {
   const workflows = {autoroute: {open}, "autoroute-all": scoped("all"), "autoroute-net": scoped("net"), "autoroute-connection": scoped("connection"),
     "autoroute-component": scoped("component"), "autoroute-area": scoped("area"), fanout: {open: ctx => globalThis.WaffleFanout?.open(ctx)}};
 
-  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, flexCheck, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, regionLimits, prepare, plan, apply, run, routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
+  return {core, WaffleRouteCore, WaffleRouteServe, workerSource, STRATEGIES, POWER, rulesFor, netStyle, outlineOf, open, workflows, fromSelection, unlockedRoutes, flexCheck, rulesSummary, planeLayers, boardLayers, padShape, eachCopper, copperMask, regionLimits, prepare, plan, apply, use, run: (job, options) => run(job, options), routeBoard, copperIndex, defaultDirections, engineDefault, DEFAULT_ENGINE, V2_PASSES};
 })();
 
 // Engine v2 (autorouter-v2.js) is its own lazy module, registered here so app/lazy.js (eager) does not grow.

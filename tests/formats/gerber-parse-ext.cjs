@@ -368,13 +368,23 @@ assert.deepEqual(extracted.map(e => e.name).sort(), ["Copper_Top.GTL", "Plated.T
   assert.deepEqual(P.parseGerber(H + "%ADD10C*%\nD10*\nX0Y0D03*\nM02*\n").warnings, ["aperture D10 C has invalid sizes (none)"]);
 }
 
-// 6. Async worker pool parseFileAsync + compareAsync + Hausdorff clusters
+// 6. The page's reads and comparisons in the background (gerber-jobs.js) + Hausdorff clusters
 require("../support/async-suite.cjs")(async () => {
   const refG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX5000000Y5000000D03*\nM02*\n";
   const outG = "%FSLAX36Y36*%\n%MOMM*%\n%ADD10C,1.0*%\n%LPD*%\nD10*\nX8000000Y5000000D03*\nM02*\n";
-  const parsedAsync = await P.parseFileAsync("Top.GTL", refG);
-  assert.equal(parsedAsync.parsed.flashCount, 1);
-  const cmp = await P.compareAsync(refG, outG, { pixel: 0.02 });
+  const page = require("../support/inline-worker.cjs")();
+  globalThis.WaffleWorkerPool.cores = () => 8;
+  require("../../app/packages/fab-outputs/gerber-jobs.js");
+  const parsed = await WaffleGerberJobs.read({name: "Top.GTL", data: refG});
+  assert.deepEqual(parsed, P.parseFile("Top.GTL", refG));
+  assert.equal(parsed.parsed.flashCount, 1);
+  const out = await WaffleGerberJobs.read({name: "Top.GTL", data: outG});
+  const cmp = await WaffleGerberJobs.compare(parsed, out, {kind: "gerber", pixel: 0.02});
+  assert.deepEqual(await WaffleGerberJobs.compare({parsed: parsed.parsed}, {parsed: out.parsed}, {kind: "gerber", pixel: 0.02}), cmp, "a file without its text");
+  const holes = d => ({text: `M48\nMETRIC\nT1C${d}\n%\nT1\nX1.0Y1.0\nM30\n`});
+  const {kind, drills} = await WaffleGerberJobs.compare(holes(1), holes(1.5), {kind: "excellon", pixel: 0.02});
+  assert.deepEqual([kind, drills], ["excellon", P.compareDrills(P.parseExcellon(holes(1).text), P.parseExcellon(holes(1.5).text))]);
+  assert.equal(page.started.length, 1, "one worker, kept from one to the next"); page.restore();
   assert.ok(cmp.raw.xorArea > 1.0, "shifted pad produces non-zero XOR area");
   assert.ok(cmp.raw.maxDev >= 2.8, "Hausdorff maxDev ~3.0mm for 3mm shift");
   assert.ok(cmp.raw.components.largest.length >= 2, "clusters emitted for A and B discrepancies");

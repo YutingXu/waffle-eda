@@ -110,7 +110,6 @@ globalThis.WaffleGerberViewer = (() => {
       measureStart: null,
       measureEnd: null,
       measuring: false,
-      loadGen: 0,
       lastLoadedCount: 0,
       needsFit: false,
       sidebarW: 280,
@@ -364,7 +363,7 @@ globalThis.WaffleGerberViewer = (() => {
     }
 
     function clearLayers() {
-      state.loadGen++;
+      beginLoad();
       state.lastLoadedCount = 0;
       state.layers = [];
       state.selectedId = null;
@@ -777,15 +776,23 @@ globalThis.WaffleGerberViewer = (() => {
       fitAll();
     }
 
+    // A load ends the one before it, its reads too; closing the viewer ends the last one.
+    let load = new AbortController();
+    function beginLoad() {
+      load.abort();
+      load = new AbortController();
+      return load.signal;
+    }
+
     async function loadRawFiles(items, opts = {}) {
       if (!items?.length) {
-        if (opts.gen == null || opts.gen === state.loadGen) state.lastLoadedCount = 0;
+        if (!opts.signal?.aborted) state.lastLoadedCount = 0;
         return [];
       }
-      const gen = opts.gen ?? ++state.loadGen;
-      const isStale = () => state.disposed || gen !== state.loadGen || opts.current?.() === false;
+      const signal = opts.signal ?? beginLoad();
+      const isStale = () => state.disposed || signal.aborted || opts.current?.() === false;
       if (isStale()) return [];
-      const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
+      const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, signal, isStale });
       if (out.stale || isStale()) return [];
       state.lastLoadedCount = out.parsed.length;
       if (out.parsed.length) setEntries(out.parsed, { source: opts.source || (WaffleI18n.plural(out.parsed.length, "file")), append: !!opts.append });
@@ -794,30 +801,33 @@ globalThis.WaffleGerberViewer = (() => {
     }
 
     async function loadFileList(fileList, append = false, opts = {}) {
-      let gen = state.loadGen;
+      let { signal } = load;
       const res = await U().readFileList(fileList, {
         routeDesigns: !!opts.routeDesigns,
-        onStart: () => { gen = ++state.loadGen; },
-        isStale: () => state.disposed || gen !== state.loadGen,
+        onStart: () => { signal = beginLoad(); },
+        isStale: () => state.disposed || signal.aborted,
         errPrefix: "Couldn’t read dropped files"
       });
       if (res.done) return;
-      await loadRawFiles(res.loaded, { source: res.list.map(f => f.name).join(", "), append, filterNonCam: true, gen });
+      await loadRawFiles(res.loaded, { source: res.list.map(f => f.name).join(", "), append, filterNonCam: true, signal });
     }
 
     async function loadFromPCB(opts = {}) {
-      const gen = ++state.loadGen;
-      const current = U().captureTarget();
+      const signal = beginLoad();
+      let current = U().captureTarget();
       const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (state.disposed || gen !== state.loadGen || !current()) return [];
+      if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
       if (!opts.project && !opts.doc && host?.isStarter?.()) {
         host?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
         return [];
       }
-      const project = opts.project || host?.project?.() || state.project;
+      // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
+      host?.putMoveBack?.();
+      current = U().captureTarget();
+      const own = U().openBoard(host, opts), project = own.project || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
-      const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
+      const doc = own.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
@@ -828,7 +838,7 @@ globalThis.WaffleGerberViewer = (() => {
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
       const camFiles = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
-      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", gen, current });
+      return loadRawFiles(camFiles.map(f => ({ name: f.name, data: f.content })), { source: doc.name + " (PCB Outputs)", signal, current });
     }
 
     async function sendToOverlay() {
@@ -1045,6 +1055,7 @@ globalThis.WaffleGerberViewer = (() => {
 
     function dispose() {
       state.disposed = true;
+      load.abort();
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
       if (state.hoverTimer) { G.clearTimeout(state.hoverTimer); state.hoverTimer = 0; }
       ro?.disconnect();

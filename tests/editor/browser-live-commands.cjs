@@ -36,6 +36,8 @@ const ENDS = new Set([
   "compile", "eco", "eco-reverse", "output-jobs", "drc", "erc", "annotate", "board-channel-overrides", "board-cutouts", // they read the finished design
   "layer-next", "layer-prev" // (a route ends on a layer without copper)
 ]);
+// These build their files from the board, so they put a move back. What is laid or pasted is not in it yet, and stays.
+const PUT_BACK = {move:["gerber-viewer", "gerber-overlay", "gerber-diff"], object:["gerber-viewer", "gerber-overlay", "gerber-diff"]};
 // Commands that ask for a point and change nothing: a released design takes them.
 const PICKS = ["select-inside", "select-outside", "select-touching", "select-connection", "select-physical", "select-net", "route-corridor"];
 
@@ -83,15 +85,16 @@ const PAGE = async ({DEF, ITEMS, leaves}) => {
 
 module.exports = async function liveCommands(browser) {
   const errors = [], failures = [];
-  let page, checks = 0;
+  let page, checks = 0, stale = [];
   // A page of its own for each group of checks: commands also change what is shown (layers, panes, panels).
-  const fresh = async () => {
+  const fresh = async first => {
     await page?.close();
     page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
     // (The Gerber views build from the board shown, which is replaced here under them.)
-    page.on("pageerror", e => { if (!/StaleGeometryError/.test(e.stack)) errors.push(e.stack); });
+    stale = []; page.on("pageerror", e => { (/StaleGeometryError/.test(e.stack) ? stale : errors).push(e.stack); });
     page.on("dialog", d => d.dismiss().catch(() => {})); page.on("popup", p => p.close().catch(() => {}));
     page.setDefaultTimeout(8000);
+    if (first) await page.addInitScript(first);
     await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false, "general.efficiency":"always"}})));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
@@ -133,7 +136,7 @@ module.exports = async function liveCommands(browser) {
         if (now !== was || dialog || modes.length || H.doc().kind !== kind) was = null;
       }
       return {ran, bad};
-    }, {state, ends:[...ENDS]});
+    }, {state, ends:[...ENDS, ...PUT_BACK[state] || []]});
     assert.ok(ran > 60, "control: " + ran + " commands ran"); assert.deepEqual(bad, []);
   });
 
@@ -357,6 +360,30 @@ module.exports = async function liveCommands(browser) {
     await inPage(async () => { await T.setup("pcb", {ids:["r1"]}); WaffleNavHost.act("move-selection"); await T.until(() => WaffleNavHost.tool() === "pick-point", "picking"); T.click([10, 10]); await T.until(() => WaffleNavHost.drag(), "held"); });
     const arrive = await loading(command); await move([12, 12]); await move([14, 14]); assert.ok(await inPage(() => !!WaffleNavHost.drag()?.before), "control: it is lifted");
     await arrive(); await page.waitForFunction(STARTED[command], null, {timeout:4000}).catch(async () => { throw Error("it did not start: " + await status()); });
+  });
+  // [what is asked, what it shows]. (Until the code of the history is here, which is held back, putting a move back renews
+  // the project and its documents. The last is asked for the board as it was before that.)
+  const diff = () => globalThis.WaffleGerberDiff?.current()?.state().beforeEntries.length, SHOWN = {
+    "gerber-viewer":[() => WaffleNavHost.executeKey("gerber-viewer"), () => globalThis.WaffleGerberViewer?.current()?.layers().length],
+    "gerber-overlay":[() => WaffleNavHost.executeKey("gerber-overlay"), () => globalThis.WaffleGerberOverlay?.state().layers.length],
+    "gerber-diff":[() => WaffleNavHost.executeKey("gerber-diff"), diff],
+    "a comparison with a given board":[() => { const H = WaffleNavHost, board = {project:H.project(), doc:H.doc()}; void WaffleLazy.need("WaffleGerberDiff").then(d => d.open(board)); }, diff],
+    "a comparison of a given board with files":[() => { const H = WaffleNavHost, given = {project:H.project(), doc:H.doc(), vsPcb:true, afterFiles:[{name:"Job.GTL", data:"%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX1000000Y1000000D03*\nM02*\n"}]}; void WaffleLazy.need("WaffleGerberDiff").then(d => d.open(given)); },
+      () => { const s = globalThis.WaffleGerberDiff?.current()?.state(); return s?.beforeEntries.length && s.afterEntries.length; }]
+  };
+  for (const state of ["move", "object"]) for (const [what, [ask, shown]] of Object.entries(SHOWN)) await check(what + " puts a held " + state + " back and builds the board without it", async () => {
+    await fresh(() => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {configurable:true, get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); });
+    await inPage(async state => {
+      const fab = await WaffleLazy.need("WaffleFabOutputs"), H = WaffleNavHost, r1 = d => { const i = d.items.find(i => i.id === "r1"); return [i.x, i.y, i.angle]; }; T.built = [];
+      globalThis.WaffleFabOutputs = {...fab, build(p, d, ...more) { T.built.push([p === H.project(), d === H.doc(), p !== T.was, r1(d)]); return fab.build(p, d, ...more); }};
+      await T.setup("pcb"); await T.START[state](); H.act("rotate"); T.was = H.project();
+    }, state);
+    const [x,, angle] = await item("r1"); assert.ok(x !== 10 && angle, "control: it is held elsewhere and turned"); assert.deepEqual(await inPage(() => T.built), []);
+    await inPage(ask); await inPage(() => { globalThis.historyHere = true; });
+    await page.waitForFunction(shown, null, {timeout:6000}).catch(async () => { throw Error("it shows nothing: " + await status()); });
+    assert.deepEqual(await inPage(() => [T.built, !!WaffleNavHost.drag()]), [[[true, true, true, [10, 10, 0]]], false], "[the open project, its board, renewed (control), where r1 is]");
+    assert.deepEqual(await item("r1"), [10, 10, 0]); assert.deepEqual(stale, []);
+    assert.match(String(errors.splice(errors.findIndex(e => /WaffleUndoStore did not load/.test(e)), 1)), /WaffleUndoStore did not load/, "control: the history was held back");
   });
   await check("Tune Bus Group with nothing to tune leaves the tool", async () => {
     await inPage(async () => { await T.setup("pcb"); await WaffleLazy.need(["WaffleMultiRoute", "WaffleLength"]); const H = WaffleNavHost; H.edit(() => { H.doc().items.push(...[0, 1].map(n => ({id:"b" + n, kind:"track", layer:"Top", width:.15, net:"D" + n, points:[[10, 30 + n * 3], [40, 30 + n * 3]]}))); }); H.select(["b0", "b1"]); });

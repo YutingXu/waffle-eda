@@ -8,6 +8,9 @@ Both dialogs offer two engines. The choice is remembered.
   - **Compare…** opens the proposal in the diff view, with the current board against the board with the proposal applied.
   - While v2 routes, routes are drawn on the board as they land.
   - **Stop** cancels the run and changes nothing.
+  - If a retry fails, the best result so far is offered.
+
+If the router's background worker is lost, the route starts again from its beginning, once. The **Time limit** holds for each attempt, so such a run can take up to twice as long.
 
 v1 stays the default until v2 wins every benchmark (`tests/pcb/autorouter-bench.cjs`). Today v2 completes more connections and uses fewer vias, with no clearance errors. It is slower, though: about 1.3–1.5× on small boards and up to 8× on dense, incomplete ones, where it retries.
 

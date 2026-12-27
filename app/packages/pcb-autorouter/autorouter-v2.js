@@ -28,7 +28,7 @@
 //
 // API
 //   routeBoard(doc, defs, options) -> plan (synchronous; tests, MCP, the benchmark)
-//   start(doc, defs, options, {onProgress, onLanded}) -> {promise, cancel} (Worker when possible)
+//   start(doc, defs, options, {onProgress, onRestart}) -> {promise, cancel} (the core in a worker; page only)
 //   preview: {show(doc, plan|landed), clear()}   canvas overlay of a proposal or of routes landing
 //   applyPlan(doc, plan)  apply {add, remove, modify} in place (call inside one ctx.edit)
 //   strategy(layers)      the core options v2 uses
@@ -506,8 +506,9 @@ globalThis.WaffleAutorouterV2 = (() => {
   const PAIR_RETRY = {viaCost: 12, againstCost: 0.6, name: "pair-friendly via cost"};
 
   // Asynchronous run for the editor: the core in a Worker (WaffleAutorouter.run), the rest on the
-  // main thread. onProgress(e) gets the core's events (e.landed: routes that just landed).
-  function start(doc, defs, options = {}, {onProgress} = {}) {
+  // main thread. onProgress(e) gets the core's events (e.landed: routes that just landed). onRestart(): the first route's
+  // worker was lost, and that route starts again from its beginning. A retry that fails leaves the best route there is.
+  function start(doc, defs, options = {}, {onProgress, onRestart} = {}) {
     let cancelled = false, current = null;
     const promise = (async () => {
       // Post-processing modules (push-and-shove and gloss, length tuning, teardrops) load on demand.
@@ -518,18 +519,29 @@ globalThis.WaffleAutorouterV2 = (() => {
       const base = clone(S.prep.job);
       // Progress events carry the layer names and net widths so a view can draw landed routes.
       const layers = S.prep.layers, widths = S.prep.job.nets.map(n => ({w: n.w, vd: n.vd}));
-      if (S.fan?.add.length) onProgress?.({type: "progress", phase: "Fanout", fraction: 1, landed: fanLanded(S.fan.add, layers), layers, widths});
       const prog = e => onProgress?.({...e, layers, widths});
-      const runOne = job => { current = A.run(job, {onProgress: prog}); return current.promise; };
-      let best = await runOne(S.prep.job);
+      const fanned = () => { if (S.fan?.add.length) prog({type: "progress", phase: "Fanout", fraction: 1, landed: fanLanded(S.fan.add, layers)}); };
+      // The time that a lost attempt took is not the run's: the second one has all the time that the first one had.
+      const runOne = (job, again) => {
+        const from = now();
+        current = A.run(job, {onProgress: prog, onRestart() { S.t0 += now() - from; again(); }});
+        return current.promise;
+      };
+      const retry = (name, how = "") => prog({type: "progress", phase: "Retry (" + name + ")" + how, fraction: 0});
+      const runRetry = async (name, change) => {
+        const job = clone(base);
+        job.options = {...job.options, ...change, live: false};
+        try { return await runOne(job, () => retry(name)); }
+        catch (error) { if (cancelled) throw error; retry(name, " failed"); return null; }
+      };
+      fanned();
+      let best = await runOne(S.prep.job, () => { onRestart?.(); fanned(); });
       if (best.stats.routed < best.stats.total && options.alternates !== false) {
         for (const alt of ALTERNATES) {
           if (cancelled || now() - S.t0 > budget * 0.8) break;
-          prog({type: "progress", phase: "Retry (" + alt.name + ")", fraction: 0});
-          const job = clone(base);
-          job.options = {...job.options, ...alt, live: false, timeLimit: Math.max(2000, budget - (now() - S.t0))};
-          const r = await runOne(job);
-          if (better(r, best)) { r.alternate = alt.name; best = r; }
+          retry(alt.name);
+          const r = await runRetry(alt.name, {...alt, timeLimit: Math.max(2000, budget - (now() - S.t0))});
+          if (r && better(r, best)) { r.alternate = alt.name; best = r; }
           if (best.stats.routed === best.stats.total) break;
         }
       }
@@ -537,10 +549,8 @@ globalThis.WaffleAutorouterV2 = (() => {
       prog({type: "progress", phase: "Post-processing", fraction: 1});
       let out = finish(S, best, doc, defs, options);
       if (out.report.pairViolations > 0 && options.alternates !== false && !cancelled) {
-        const job = clone(base);
-        job.options = {...job.options, ...PAIR_RETRY, live: false};
-        const r = await runOne(job), o2 = finish(S, r, doc, defs, options);
-        if (o2.report.pairViolations < out.report.pairViolations && o2.report.routed >= out.report.routed) { o2.report.alternate = PAIR_RETRY.name; out = o2; }
+        const r = await runRetry(PAIR_RETRY.name, PAIR_RETRY), o2 = r && finish(S, r, doc, defs, options);
+        if (o2 && o2.report.pairViolations < out.report.pairViolations && o2.report.routed >= out.report.routed) { o2.report.alternate = PAIR_RETRY.name; out = o2; }
       }
       return out;
     })();
