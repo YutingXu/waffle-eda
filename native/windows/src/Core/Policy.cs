@@ -47,6 +47,7 @@ namespace Waffle.Windows
         public static readonly HashSet<string> ExchangeInputs = Set(
             "waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
             "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
+            "idx", "xml", "emn", "idf", "brd", "emp", "step", "stp",
             "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif");
 
         /// Exchange files plus manufacturing outputs: reports, drawings, archives, Gerber layers

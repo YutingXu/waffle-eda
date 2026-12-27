@@ -19,11 +19,11 @@ import re
 
 from board_runner import MODULES, HERE
 
-MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "mcad-idf", "teardrops"), False)
+MODULES["mcad-headless"] = (HERE / "mcad.js", ("headless", "mcad", "mcad-idx", "mcad-idf", "rules", "teardrops"), False)
 
 TOOLS = ("mcad_status", "import_mcad_changes", "export_idx")
-FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|idf|brd)$", re.I), "step": re.compile(r"\.(step|stp)$", re.I)}
-CAPS = {"idx": 64 * 2**20, "idf": 32 * 2**20, "step": 32 * 2**20}
+FILES = {"idx": re.compile(r"\.(idx|xml)$", re.I), "idf": re.compile(r"\.(emn|idf|brd)$", re.I), "emp": re.compile(r"\.(emp)$", re.I), "step": re.compile(r"\.(step|stp)$", re.I)}
+CAPS = {"idx": 64 * 2**20, "idf": 32 * 2**20, "emp": 32 * 2**20, "step": 32 * 2**20}
 # Encodings an IDX file may declare, as the app's TextDecoder reads them (WHATWG Encoding: ISO-8859-1 is windows-1252, GB2312 is GB18030).
 XML_CODECS = {"iso8859-1": "cp1252", "ascii": "cp1252", "iso8859-9": "cp1254", "iso8859-11": "cp874", "tis-620": "cp874", "gb2312": "gb18030", "gbk": "gb18030",
               "gb_2312": "gb18030", "gb_2312-80": "gb18030", "shift_jis": "cp932", "euc_kr": "cp949", "big5": "big5hkscs", "big5hkscs": "big5hkscs", "windows-949": "cp949", "x-sjis": "cp932", "x-gbk": "gb18030",
@@ -39,7 +39,8 @@ def tools(T, edit, page):
     ids = {"type": ["string", "array"], "pattern": "^all$", "maxLength": 3, "items": {"type": "string", "maxLength": 32}, "maxItems": 5000,
            "description": "Proposal IDs (p1, p2, ...) or \"all\"."}
     T.append(("mcad_status", "ECAD-MCAD status of a board (read-only): the IDX baseline and what changed since it, pending MCAD proposals with their "
-              "before/after (changed_here: the object was edited in Waffle since the import, or since the export the file answers), the received files and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
+              "before/after (changed_here: the object was edited in Waffle since the import, or since the export the file answers; outdated: MCAD started from a version older than the last one sent; other_board: the file was made for another board; one_of_several_places: MCAD has the component more than once, accept one of them on its own), the received files "
+              "with what MCAD refused in them and why (a refused object goes out again with the next changes), unanswered (the received files with decisions no recorded response has sent) and the IDX identity map. With enclosure (a STEP file inside the project folder), the 3D clearance "
               "between every component body and the enclosure (gap mm, default the board's setting or 1); derive also lists the outline and keep-out "
               "proposals a section or face of the enclosure would make." + note,
               dict(document_id=doc, enclosure=path, gap={"type": "number", "minimum": 0, "maximum": 100},
@@ -47,20 +48,22 @@ def tools(T, edit, page):
                    rz={"type": "number", "minimum": -360, "maximum": 360},
                    derive={"type": "object", "additionalProperties": False, "properties": {"mode": {"enum": ["section", "face"]}, "z": {"type": "number", "minimum": -10000, "maximum": 10000},
                                                                                          "up": {"type": "boolean"}, "inset": {"type": "number", "minimum": 0, "maximum": 50}}},
-                   list={"type": "boolean", "description": "List pending proposals (default true)."}), [], "read"))
+                   list={"type": "boolean", "description": "List pending proposals (default true)."},
+                   affected={"type": "boolean", "description": "With each pending component or hole: nets (of its pads) and near (the nets whose copper is closer to it at the proposed place than their Clearance rule allows; poured copper is not counted). Default false."}), [], "read"))
     T.append(("import_mcad_changes", "Read an MCAD file and return its changes as proposals: IDX (.idx, .xml; SendInformation, SendChanges or a response), "
-              "IDF 3.0 or 2.0 (.emn) or a STEP board (.step: outline, cutouts, holes). Components moved, rotated or flipped, the board outline, new or changed "
+              "IDF 3.0 or 2.0 (.emn; component heights are compared only with its library, the .emp file) or a STEP board (.step: outline, cutouts, holes). Components moved, rotated or flipped, the board outline, new or changed "
               "holes and keep-outs (with heights) are matched to Waffle objects by IDX identifier, then designator or position. The proposals are stored "
               "with the board (the MCAD panel lists them); accept and reject take proposal IDs or \"all\". Applying them finishes like every edit." + note,
               dict(path=path, text={"type": "string", "maxLength": 64 * 2**20, "description": "The file's text instead of path."},
+                   library=dict(path, description="IDF: the board file's .emp library inside the project folder."),
                    format={"enum": ["auto", "idx", "idf", "step"]}, document_id=doc, accept=ids, reject=ids,
                    comment={"type": "string", "maxLength": 500, "description": "Reason sent with rejected changes in the IDX response."}, date=AU.DATE, **edit),
               [AU.needs("path", "text", only=True)], "edit"))
     T.append(("export_idx", "Write an ECAD-MCAD exchange file into <project>-outputs/mcad/: kind baseline (IDX SendInformation: board outline with cutouts "
               "and thickness, components with height, designator and 3D model name, plated and non-plated holes, keep-outs and keep-ins with heights, "
-              "bend regions, mechanical constraints), changes (IDX SendChanges since the last baseline), response (accepted / rejected answers to the "
-              "last received file) or idf (IDF 3.0 .emn and .emp). baseline and changes also record what was sent in the board (record, default true), "
-              "which finishes as a proposal or write like an edit.",
+              "bend regions), changes (IDX SendChanges since the last baseline), response (accepted / rejected answers to one "
+              "received file; stats.others lists other files with decisions no recorded response has sent) or idf (IDF 3.0 .emn and .emp). baseline and changes also record what was sent in the board (record, default true), "
+              "which finishes as a proposal or write like an edit. frame says what the coordinates mean, left_out which components the file does not have and why. A response is recorded as sent only with record true.",
               dict(kind={"enum": ["baseline", "changes", "response", "idf"]}, document_id=doc, record={"type": "boolean"},
                    batch={"type": "string", "maxLength": 32, "description": "Response: the received batch (default the last decided one)."},
                    pin_holes={"type": "boolean", "description": "Also every plated footprint hole (default false: free holes and non-plated footprint holes). Later change sets keep to it."},
@@ -135,7 +138,9 @@ def import_mcad_changes(au, a):
     modules = ("mcad-headless",) + (("mcad-step",) if fmt == "step" or kind == "step" or text.lstrip()[:12] == "ISO-10303-21" else ())
     if a.get("mode") == "write":
         au.check_source(a)
-    args = dict(au.args({k: v for k, v in a.items() if k not in ("path", "text")}), file=name)
+    args = dict(au.args({k: v for k, v in a.items() if k not in ("path", "text", "library")}), file=name)
+    if "library" in a:
+        args["library"] = _read(au, a["library"], ("emp",))[0]
     result = au.js("mcad_import", args, text, modules)[0]
     return au.edited("import_mcad_changes", dict(a, mode=a.get("mode", "proposal")), result)
 

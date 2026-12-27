@@ -283,7 +283,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     const scene = G.WaffleSTEP.model(project, doc, o);
     const r = G.WaffleSTEP.buildModel(scene, o);
     if (opt.panelId) r.name = r.name.replace(/^[^.]*/, G.WaffleFabOutputs.baseName(doc.name));
-    notes(sink, r.notes);
+    notes(sink, id === "step" ? [G.WaffleGeometryMaterial.frame(G.WaffleGeometryMaterial.datum(doc, new Map(project.library.map(d => [d.id, d]))), "step"), ...r.notes] : r.notes);
     const approximate = id === "glb" || !(doc.outline?.length >= 3) || !!scene.board.folded;
     sink.add("Board body", approximate ? "approximated" : "kept", ref(doc.name, doc.id + "/outline"),
       approximate ? (id === "glb" ? "The board body is tessellated to triangles." : scene.board.folded ?
@@ -346,6 +346,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     proposalRows(design, pathOf(primary), sink, approximations);
     return reference(library ? [primary, library] : [primary], {design});
   }
+  const BODY_SOURCE = {body:"the component's 3D bodies.", model:"the component's 3D model.", unread:"the outline and height the board file stores: the component's 3D model is not loaded, and its height was never measured.", generated:"a body made from the footprint: the component has no readable 3D model on its side of the board."};
   function exchangeExport(id, model, opt, sink) {
     const {project, doc} = designFor(model, opt), o = {...opt, record:false}, MC = G.WaffleMCAD;
     const mode = opt.mode || "baseline";
@@ -367,12 +368,14 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       sink.add("Mechanical board profile", "kept", ref(doc.name, doc.id + "/outline"));
       for (const part of snap.parts) {
         sink.add("Component placement", "kept", ref(doc.name, part.key));
-        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent the component body.");
+        sink.add("Package body", "approximated", ref(doc.name, part.key), "The exchange uses a planar package outline and height to represent " + BODY_SOURCE[part.body.unread ? "unread" : part.body.source]);
       }
       for (const item of snap.keepouts) {
-        const limited = id === "idf" && (item.z0 !== 0 || item.kind === "other" || !["Top","Bottom","Keepout","All"].includes(item.layer));
-        sink.add("Mechanical keep-out", limited ? "approximated" : "kept", ref(doc.name, item.key),
-          limited ? "The IDF section uses a top, bottom or through-board keep-out with a single height." : undefined);
+        const limited = id === "idf" && (item.kind === "keepin" ? item.z0 !== 0 : item.z1 != null || item.kind === "other") || id === "idf" && !["Top","Bottom","Keepout","All"].includes(item.layer);
+        const dropped = id === "idf" && item.type;
+        sink.add("Mechanical keep-out", dropped ? "dropped" : limited ? "approximated" : "kept", ref(doc.name, item.key),
+          dropped ? "IDF has no section for an area of type " + item.type + "." :
+          limited ? "The IDF section uses a top, bottom or through-board keep-out with a single height: a keep-out bars what is taller, a keep-in what does not fit under it." : undefined);
       }
       for (const bend of snap.bends) sink.add("Bend", id === "idf" ? "dropped" : "kept", ref(doc.name, bend.key),
         id === "idf" ? "The IDF writer omits bend zones." : undefined);
@@ -383,6 +386,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       for (const key of ["added","changed","removed"]) for (const item of change[key]) sink.add("IDX " + key, "kept", ref(doc.name, item));
     } else for (const p of MC.peek(doc)?.inbox || []) if (p.batch === result.stats.batch && p.ident?.number && ["accepted","rejected"].includes(p.status))
       sink.add("Proposal response", "kept", ref(doc.name, p.id));
+    if (snap) {
+      notes(sink, [snap.frame]);
+      for (const part of snap.omitted) sink.add("Component placement", "dropped", ref(doc.name, part.key), part.reason);
+    }
     notes(sink, id === "idf" && snap.unreadable ? [snap.unreadable + " The file uses a stack derived from the board."] : (result.problems || []).map(p => p.message));
     const baseline = id === "idx" && snap && opt.captureBaseline ? MC.recordSent(doc, snap, {at:opt.date, reset:mode === "baseline"}) : null;
     return {files, details:{stats:result.stats, problems:result.problems || [], ...(baseline ? {baseline} : {})}};

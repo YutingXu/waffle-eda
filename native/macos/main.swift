@@ -879,6 +879,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // Files page code may ask the user to pick (read-only, through an open panel).
     private let exchangeInputs = Set(["waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
                                       "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
+                                      "idx", "xml", "emn", "idf", "brd", "emp", "step", "stp",
                                       "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif"])
     // Exchange files plus manufacturing outputs: reports, drawings, archives, Gerber
     // layers (Altium extensions, G1-G30 for inner layers) and Excellon drill files.
@@ -3814,7 +3815,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             guard !fileTypes.isEmpty else { reply(id, error: "The import formats could not be loaded."); return }
             let panel = NSOpenPanel()
             panel.allowedContentTypes = fileTypes
-            panel.allowsMultipleSelection = !picking
+            panel.allowsMultipleSelection = !picking || request["multiple"] as? Bool == true
             panel.canChooseDirectories = !picking && !detached
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
             let library = picking && chosen.contains("atrlib") && chosen.isSubset(of: HostFiles.libraryTypes)

@@ -8,58 +8,82 @@ Waffle exchanges the board with mechanical CAD in three ways:
 
 Everything lives in **File › Import**, **File › Export** and the **MCAD panel** (Window › Panels › MCAD).
 
+## The frame of the files
+
+Every file has millimetres, X to the right and Y up seen from the top, and angles that turn counterclockwise. Components on the bottom are mirrored. The height zero differs:
+
+- **STEP**: the bottom of the board's lowest dielectric (the laminate, without copper and solder mask). An enclosure's offset and section heights use it too.
+- **IDX**: the outside of the board's bottom, solder mask included.
+- **IDF**: a mounting height counts from the board side the component is on.
+
+Each file but IDF states this in words, with the step between the two zeros for the board's stackup: IDX in the board's `FRAME` property, STEP in its `FILE_DESCRIPTION`. The export report says it for all three.
+
 ## The IDX round trip
 
 1. **File › Export › IDX baseline…** writes the board for MCAD, and Waffle records it as the baseline. The file contains:
    - the board outline (exact arcs), cutouts and thickness;
-   - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name;
+   - every component as a placed body: designator, value, package, height, side, a locked flag and its 3D model's file name. The body is one outline and one height: those of the 3D bodies on the component's own side, else of its 3D model, else of the body Waffle makes from the footprint. Altium stores 10 mil for a STEP body whose height was never set; Waffle reads such a height from the model, if it is loaded. The export report says which, and names the components left out because the variant does not fit them;
    - plated and non-plated holes: free holes, plus the non-plated holes of footprints (mounting pegs); a slot is its outline;
    - keep-outs and keep-ins with their heights;
-   - on a flex board, its bends (angle, radius and the bend line), its rigid and flexible regions and its stiffeners, each with its own height; a part sits on the region or stiffener under it;
-   - mechanical constraints (maximum component height, top and bottom).
+   - on a flex board, its bends (angle, radius and the bend line), its rigid and flexible regions and its stiffeners, each with its own height; a part sits on the region or stiffener under it.
 2. MCAD moves, rotates or flips components, changes the outline, and adds holes and keep-outs. It sends a change file back.
 3. **File › Import › MCAD changes (IDX)…** reads it (IDF `.emn` files are accepted here too). The MCAD panel then lists one proposal per change:
    - Bends, regions and stiffeners that MCAD changed, added or removed are listed as notes. Edit them in Waffle.
-   - What Waffle does not apply is listed as a note too: another board thickness, component height or keep-out layer, and the components, pin holes and vias a complete file no longer has.
+   - What Waffle does not apply is listed as a note too: another board thickness, component height, mounting height or keep-out layer, and the components, pin holes and vias a complete file no longer has.
    - A complete file (a baseline) replaces the waiting proposals of earlier IDX files. A change file replaces only those for the objects it mentions, and a response replaces none. A new hole without an identifier counts as mentioned when the file repeats it, or has a new hole that overlaps it and is not closer to another hole of the same earlier file. A new keep-out without an identifier counts when the file has the same shape.
    - **Accept** applies it as one undo step. **Reject** leaves the board as it is.
    - A proposal says "Changed here since the import" when you edited its object after importing the file, and "Changed here since the last export" when you had edited it before the import and MCAD has not been sent that edit. Accepting it still applies the file's state over your edit.
-   - Hovering a proposal previews it on the canvas. Clicking it zooms there.
+   - "MCAD worked on an older version" means that MCAD started from a version older than the last one you sent: your later change is not in it.
+   - "Made for the board …" means that the file belongs to another board: one of the project, or one that is not in it.
+   - What the file has but Waffle can't read, such as a hole without a shape, stays as it is on the board and is named in a note. It is not taken for a removal. An area with one unreadable shape stays as it is whole. With an unreadable cutout the board keeps all its cutouts and holes.
+   - A component that MCAD has in several places gives one proposal for each. Accept the right one on its own: Accept All leaves them, also when only one is waiting.
+   - Hovering a proposal previews it on the canvas. Clicking it zooms there. For a component or a hole the status line then lists the nets of its pads and the nets whose copper is closer to it there than their Clearance rule allows. Poured copper is not counted, as it is poured again.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
    - **Accept All** and **Reject All** apply or reject everything in one undo step.
-4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed.
+4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed. Each received file with decisions you have not sent yet gets its own response file.
 5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
+   - When the board's thickness changed, what stands on its top face goes out again too, as its height in the file is another. A change file without a board is read with the thickness MCAD was last sent.
+   - Versions go on over a new baseline, and an object that was deleted and restored is a new version.
+   - What MCAD refused in a response is named with its reason, and goes out again with the next changes.
+   - Undo brings the board back, but not the record of what was sent: a change you undo after sending it goes out as a change back.
 
 If you accept an IDX proposal for an object with unsent local edits, Waffle sends that object once more on the next changes export. Waffle tracks changes per object, so even overlapping moves can trigger a resend. This keeps a placement decision from hiding a local package or height change.
 
-Waffle compares the fitted package geometry as well as its name and height. Older baselines without this information can resend unchanged components once, on the first changes export.
+Waffle compares the fitted package geometry as well as its name and height. Older baselines without this information can resend unchanged components once, on the first changes export. So can baselines from Waffle 0.8.7 and earlier for components with 3D bodies, whose heights and outlines were not those of the bodies.
 
 **Identity.** Waffle keeps IDX identifiers stable across round trips:
 
-- Waffle objects are numbered with their own ids (SystemScope `ATRIUM`).
+- Waffle objects are numbered with their own ids (SystemScope `ATRIUM`), the board too. The board item also has the document's and the project's id as properties. A baseline from Waffle 0.8.7 or earlier called every board `board`; that number stays until the next baseline.
 - Objects MCAD creates keep MCAD's SystemScope and Number, mapped to the Waffle object that was made for them.
 - The map, the baseline and the received proposals are saved with the board (`doc.mcad`, project format 1.3).
 - Components without a known identifier match by designator; holes and keep-outs match by position.
 
 Accepting a change also records it as MCAD's state and version, so it is not sent back as a Waffle change, and the next version sent is one higher.
 
+Files are named after the board. Two boards of one name get their id in the name too.
+
 **What an accepted change becomes.**
 
 - An outline or cutout keeps the lines and arcs of the file. A curve written as short lines becomes an arc when the arc stays within 0.01 mm of the lines (0.03 mm for a STEP file). Contours the file did not change stay exactly as they are on the board.
 - A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper; Waffle has no check for it yet.
+- The heights of a component area count from the board's surface outwards. "From 3 mm up" bars every component taller than 3 mm, "up to 3 mm" bars all of them (the space between the board and 3 mm).
+- An area of several shapes is several keep-outs on the board and stays one object in MCAD. Openings in an area are not kept, and a note says so.
+- Route, via, test point and thermal keep-ins, and test point and thermal keep-outs, keep their type and go back with it. Waffle does not check them and they block nothing.
 
 ## IDF 3.0
 
 - **File › Export › IDF 3.0 (.emn, .emp)…** writes:
   - the outline (arcs as included angles);
   - drilled holes (PTH/NPTH, BOARD or the owning designator); IDF 3.0 holes are round, so a slot is a cutout loop on its outline;
-  - place, route and via keep-outs and place regions, with heights;
+  - place keep-outs (their height is the tallest component allowed; 0 allows none), route and via keep-outs, and keep-ins as `.PLACE_OUTLINE` with the most height a component may have. A keep-out that is only a layer of space, such as from the board up to 3 mm, is written with height 0, and the export report says so;
   - placements (locked parts are ECAD-owned);
   - no bends, regions or stiffeners: IDF 3.0 describes a board of one thickness, and the export report lists what was left out;
-  - one `.ELECTRICAL` package per footprint and height; a mirrored part has its own, reflected package.
-- **Import.** Choose an `.emn` in File › Import › MCAD changes (IDX)…. IDF has no identifiers, so components match by designator and holes by position and diameter.
+  - one `.ELECTRICAL` package per footprint, outline and height; a mirrored part has its own, reflected package.
+- **Import.** Choose an `.emn` in File › Import › MCAD changes (IDX)…, together with its `.emp` to compare component heights as well. IDF has no identifiers, so components match by designator and holes by position and diameter.
   - IDF 3.0 and 2.0 are read; any other version is refused. IDF 2.0 does not state plating, so new holes are proposed as non-plated.
   - Components marked `UNPLACED` stay where they are.
+  - `.PLACE_REGION` is the area of a group of components. Waffle has no such area and names it in a note. (Waffle 0.8.7 and earlier wrote their keep-ins there; those are still read.)
+  - Keep-outs from an `.emn` imported with Waffle 0.8.7 or earlier were stored as the space below their height. They can't be told from real ones, so they stay as they are: import the file again to correct them.
   - Sections and incomplete records that are not read are named in a note.
 
 ## Enclosures and STEP
@@ -78,16 +102,16 @@ Accepting a change also records it as MCAD's state and version, so it is not sen
   - Round loops up to 6.5 mm become holes; other loops become cutouts.
   - The changes come in as proposals. Plating is not in a STEP file, so new holes are proposed as non-plated.
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
-  - Each component's product and placement are named by designator, and the placement's description carries `atrium:<id>`.
+  - Each component's product and placement are named by designator, and the placement's description carries `atrium:<id>`. The board's placement carries the id of the board document.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 
 ## MCP
 
 | Tool | What it does |
 |---|---|
-| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export) and the identity map. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
-| `import_mcad_changes` | Reads an IDX, IDF or STEP file (`path` inside the project folder, or `text`) and returns the proposals. `accept` / `reject` take ids or `"all"`. Finishes as a proposal file, or a write with `mode: "write"` on an `--allow-write` server. |
-| `export_idx` | `kind`: baseline, changes, response or idf. Writes into `<project>-outputs/mcad/`. `pin_holes` and `vias` add plated footprint holes and vias; later change sets keep to what the baseline had. Recording a baseline or change set is a proposal (or write). |
+| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export, `outdated` one MCAD made from an older version, `other_board` one of a file for another board), what MCAD refused, the files whose decisions were not sent (`unanswered`) and the identity map. `affected` adds the nets each pending component or hole touches at its new place. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
+| `import_mcad_changes` | Reads an IDX, IDF or STEP file (`path` inside the project folder, or `text`) and returns the proposals. `library` is an IDF board's `.emp`. `accept` / `reject` take ids or `"all"`. Finishes as a proposal file, or a write with `mode: "write"` on an `--allow-write` server. |
+| `export_idx` | `kind`: baseline, changes, response or idf. Writes into `<project>-outputs/mcad/`. `pin_holes` and `vias` add plated footprint holes and vias; later change sets keep to what the baseline had. Recording a baseline or change set is a proposal (or write). A response answers one received file (`batch`) and is recorded as sent only with `record: true`; `stats.others` lists the files still to answer. |
 
 ## Security
 
@@ -109,4 +133,4 @@ IDX support was written from public knowledge of the EDMD 3.0 schemas (PSI 5, ID
 - **Arcs** are written as `d2:EDMDArc` with start, mid and end points. `Circle3Point` and `Line` are read.
 - **Bottom-side components** are written as a mirrored 2D transformation (determinant −1), a zOffset of 0 and a `SIDE` user property. Their bodies extend downward from the board bottom.
 - **3D models** are referenced by a `foundation:Model3D` (`pdm:EDMDModel3D`) with the file name only.
-- **Keep-outs.** Copper-layer keep-outs are written as `KEEPOUT_AREA_ROUTE` and all-layer keep-outs as `KEEPOUT_AREA_COMPONENT`. Keep-ins are `KEEPIN_AREA_COMPONENT`, for keep-out graphics with `mcadKind: "keepin"`. An unbounded height is written as 1000 mm.
+- **Keep-outs.** Copper-layer keep-outs are written as `KEEPOUT_AREA_ROUTE` and all-layer keep-outs as `KEEPOUT_AREA_COMPONENT`. Keep-ins are `KEEPIN_AREA_COMPONENT`, for keep-out graphics with `mcadKind: "keepin"`. An unbounded height is written as 1000 mm. Heights count from the board's surface, those under the board as negative numbers, as a bottom component's body does. An area on one side has that side's zOffset; one for both sides has none. The reader takes an area with a zOffset in the board's frame, one without from the surface.

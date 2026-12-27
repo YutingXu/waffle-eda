@@ -9,7 +9,8 @@ if (!globalThis.WaffleImportFormats && typeof require === "function") require(".
 // The .emn has HEADER, BOARD_OUTLINE (thickness; loop 0 counter-clockwise, cutouts clockwise, each
 // loop closed by repeating its first point; an arc is the included angle on its end point, a
 // circle a centre then a point with 360), DRILLED_HOLES, PLACE_KEEPOUT / ROUTE_KEEPOUT /
-// VIA_KEEPOUT / PLACE_REGION and PLACEMENT. Slotted holes are cutout loops (IDF 3.0 holes are round). Units are MM. Y is up (Waffle's Y negated). IDF has
+// VIA_KEEPOUT / PLACE_OUTLINE and PLACEMENT. The height of a PLACE_KEEPOUT bars parts taller than it (none, or 0: every part),
+// the one of a PLACE_OUTLINE, the area parts must stay in, is the most they may have. Slotted holes are cutout loops (IDF 3.0 holes are round). Units are MM. Y is up (Waffle's Y negated). IDF has
 // no object identifiers: components match by designator, holes by position and diameter.
 // Imported text is untrusted: size, line and loop caps; nothing is evaluated or fetched.
 globalThis.WaffleIDF = (() => {
@@ -48,9 +49,9 @@ globalThis.WaffleIDF = (() => {
     return out;
   }
   function write(project, doc, o = {}) {
-    const MC = M(), snap = MC.exportSnapshot(project, doc, o), b = snap.board, defs = new Map((project.library || []).map(d => [d.id, d]));
+    const MC = M(), snap = MC.exportSnapshot(project, doc, {...o, single: true}), b = snap.board;
     o.snapshotResult?.(snap);
-    const name = String(doc.name && doc.name !== "Board layout" ? doc.name : project.name || "Board").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "Board";
+    const name = MC.fileBase(project, doc);
     const L = [".HEADER", "BOARD_FILE 3.0 \"Waffle\" " + idfDate(o.date) + " 1", q(b.name) + " MM", ".END_HEADER", ".BOARD_OUTLINE ECAD", n6(b.thickness)];
     L.push(...loopRecords(0, b.contour, b.outline, true));
     const cuts = b.cutoutContours?.length ? b.cutoutContours : b.cutouts;
@@ -65,14 +66,15 @@ globalThis.WaffleIDF = (() => {
       L.push(n6(h.d) + " " + n6(h.x) + " " + n6(-h.y) + " " + (h.plated ? "PTH" : "NPTH") + " " + (owner ? q(owner.ref) : "BOARD") + " " + (owner ? (h.plated ? "PIN" : "MTG") : h.via ? "VIA" : "MTG") + " ECAD");
     }
     L.push(".END_DRILLED_HOLES");
-    const SECTION = {component: "PLACE_KEEPOUT", route: "ROUTE_KEEPOUT", via: "VIA_KEEPOUT", keepin: "PLACE_REGION", other: "PLACE_KEEPOUT"};
+    const SECTION = {component: "PLACE_KEEPOUT", route: "ROUTE_KEEPOUT", via: "VIA_KEEPOUT", keepin: "PLACE_OUTLINE", other: "PLACE_KEEPOUT"};
     for (const k of snap.keepouts) {
+      if (k.type) continue; // an area of a type IDF has no section for
       const sec = SECTION[k.kind] || "PLACE_KEEPOUT", side = /^bottom$/i.test(k.layer || "") ? "BOTTOM" : /^top$/i.test(k.layer || "") ? "TOP" : "BOTH";
       L.push("." + sec + " ECAD");
       if (sec === "ROUTE_KEEPOUT") L.push(side === "BOTH" ? "ALL" : side);
       else if (sec === "VIA_KEEPOUT") { /* no layer record */ }
-      else if (sec === "PLACE_REGION") L.push(side + " " + q("") + " " + n6(k.z1 ?? 0));
-      else L.push(side + " " + n6(k.z1 ?? 0));
+      else if (sec === "PLACE_OUTLINE") L.push(side + (k.z1 != null ? " " + n6(k.z1) : ""));
+      else L.push(side + " " + n6(k.z0));
       L.push(...loopRecords(0, null, k.points, true));
       L.push(".END_" + sec);
     }
@@ -80,10 +82,13 @@ globalThis.WaffleIDF = (() => {
     const packages = new Map();
     for (const p of snap.parts) {
       // A mirrored or bottom-side part has its own top-viewed package outline (IDF mirrors BOTTOM about Y).
-      const raw = G.WaffleIDX?.footprintOutline ? G.WaffleIDX.footprintOutline({defs}, p) : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      const raw = p.body.outline;
       const fp = p.side === "Bottom" ? raw.map(([x, y]) => [-x, y]) : raw;
       const asym = p.side === "Bottom" && !MC.samePoly(raw, fp, 1e-4);
-      const geom = p.package, part = p.def + (p.height ? "_" + n6(p.height) : "") + (asym ? "_bottom" : "") + (p.mirror ? "_mirrored" : "");
+      const geom = p.package, same = p.def + (p.height ? "_" + n6(p.height) : "") + (asym ? "_bottom" : "") + (p.mirror ? "_mirrored" : "");
+      // Components of one footprint can have 3D bodies of their own: each outline is a package.
+      let n = 1, part = same;
+      for (; packages.has(geom + "|" + part) && !MC.samePoly(packages.get(geom + "|" + part).fp, fp, 1e-4); part = same + "_" + ++n);
       L.push(q(geom) + " " + q(part) + " " + q(p.ref), n6(p.x) + " " + n6(-p.y) + " 0 " + n6(spin(p.angle, p.side)) + " " + (p.side === "Bottom" ? "BOTTOM" : "TOP") + " " + (p.locked ? "ECAD" : "PLACED"));
       if (!packages.has(geom + "|" + part)) packages.set(geom + "|" + part, {geom, part, p, fp});
     }
@@ -126,12 +131,12 @@ globalThis.WaffleIDF = (() => {
     return out;
   }
   const num = (v, what) => { const x = +v; if (!Number.isFinite(x)) throw Error("IDF: " + what + " is not a number (" + String(v).slice(0, 20) + ")."); return x; };
-  // Point records -> loops by label, arcs flattened (Y up).
+  // Point records -> loops by label, arcs flattened (Y up). One with less than three points could not be read.
   function loops(rows, scale, budget = {points: LIMITS.points * 8}) {
-    const by = new Map();
+    const by = new Map(), short = new Set();
     let count = 0;
     for (const r of rows) {
-      if (r.length < 4) continue;
+      if (r.length < 4) { if (/^\d+$/.test(r[0])) short.add(r[0]); continue; }
       if (++count > LIMITS.points) throw Error("The IDF file has more than " + LIMITS.points + " outline points.");
       const label = r[0], p = [num(r[1], "x") * scale, num(r[2], "y") * scale], ang = num(r[3], "angle");
       let l = by.get(label);
@@ -144,6 +149,8 @@ globalThis.WaffleIDF = (() => {
       if ((budget.points -= points.length - 1) < 0) throw Error("The IDF file's arcs expand to more than " + LIMITS.points * 8 + " outline points.");
       return points.slice(1, -1);
     }
+    // Without one of its points a loop is another one: it has none then.
+    for (const label of short) { by.delete(label); out.push({label, pts: []}); }
     for (const [label, recs] of by) {
       if (recs.length === 2 && Math.abs(Math.abs(recs[1].ang) - 360) < 1e-6) {
         const c = recs[0].p, end = recs[1].p, r = Math.hypot(end[0] - c[0], end[1] - c[1]);
@@ -204,7 +211,8 @@ globalThis.WaffleIDF = (() => {
     const version = (head.rows[0]?.[1] || "3.0").replace(/^v/i, "").replace(",", "."), v2 = /^2(\.0*)?$/.test(version);
     if (!v2 && !/^3(\.|$)/.test(version)) throw Error("IDF version " + version.slice(0, 20) + " can't be read. Export IDF 3.0 or 2.0 from the mechanical tool.");
     if (v2) design.compare = {ignorePlating: true};
-    const unread = new Map();
+    const unread = new Map(), groups = [];
+    let unclosed = 0;
     const heights = new Map(), budget = {points: LIMITS.points * 8};
     if (emp) for (const s of sections(emp)) if (s.tag === "ELECTRICAL" || s.tag === "MECHANICAL") {
       const h = s.rows[0];
@@ -216,15 +224,16 @@ globalThis.WaffleIDF = (() => {
         const th = num(s.rows[0]?.[0], "board thickness") * scale, L = loops(s.rows.slice(1), scale, budget);
         const outer = L.find(l => l.label === "0") || L[0];
         if (!outer || outer.pts.length < 3) { trace?.omitted("Mechanical board profile", s.tag, "No closed outline could be read."); design.notes.push("The IDF board outline has no closed loop."); continue; }
-        const cuts = L.filter(l => l !== outer && l.pts.length >= 3);
+        const cuts = L.filter(l => l !== outer && l.pts.length >= 3), unreadCuts = L.length - 1 - cuts.length;
+        if (unreadCuts) { trace?.omitted("Mechanical board cutout", s.tag, "A cutout has no closed boundary."); design.notes.push(M().unreadCutouts(unreadCuts)); }
         const slotCutouts = [];
         cuts.forEach((l, index) => {
           if (!l.slot) return;
           const a = [l.slot.c0[0], -l.slot.c0[1]], b = [l.slot.c1[0], -l.slot.c1[1]];
           slotCutouts.push({index, hole: {ident: null, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: l.slot.d, plated: false, slot: [a, b], _fromCutout: true}});
         });
-        design.board = {ident: null, outline: down(outer.pts), cutouts: cuts.map(l => down(l.pts)), ...(slotCutouts.length && {slotCutouts}), thickness: th,
-          contour: contourOf(outer), cutoutContours: cuts.map(contourOf)};
+        design.board = {ident: null, outline: down(outer.pts), thickness: th, contour: contourOf(outer),
+          ...(unreadCuts ? {cutouts: null} : {cutouts: cuts.map(l => down(l.pts)), cutoutContours: cuts.map(contourOf), ...(slotCutouts.length && {slotCutouts})})};
       } else if (s.tag === "DRILLED_HOLES") {
         let short = 0;
         for (let i = 0; i < s.rows.length; i++) {
@@ -238,16 +247,19 @@ globalThis.WaffleIDF = (() => {
         }
         // A hole behind an unreadable record is not a hole MCAD removed.
         if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + " incomplete .DRILLED_HOLES line(s) were skipped, so holes missing from the file are not proposed for removal."); }
-      } else if (/^(PLACE_KEEPOUT|ROUTE_KEEPOUT|VIA_KEEPOUT|PLACE_REGION)$/.test(s.tag)) {
-        const kind = s.tag === "ROUTE_KEEPOUT" ? "route" : s.tag === "VIA_KEEPOUT" ? "via" : s.tag === "PLACE_REGION" ? "keepin" : "component";
+      } else if (/^(PLACE_KEEPOUT|ROUTE_KEEPOUT|VIA_KEEPOUT|PLACE_OUTLINE|PLACE_REGION)$/.test(s.tag)) {
+        const region = s.tag === "PLACE_REGION", kind = s.tag === "ROUTE_KEEPOUT" ? "route" : s.tag === "VIA_KEEPOUT" ? "via" : region || s.tag === "PLACE_OUTLINE" ? "keepin" : "component";
         const first = s.rows[0] || [], hasLayer = s.tag !== "VIA_KEEPOUT" && first.length && first.length < 4 && !/^-?\d/.test(first[0]);
         const layerRow = hasLayer ? first : null;
-        const height = s.tag === "PLACE_KEEPOUT" && layerRow?.[1] != null ? num(layerRow[1], "height") * scale : s.tag === "PLACE_REGION" && layerRow?.[2] != null ? num(layerRow[2], "height") * scale : null;
+        // The area of a named group of parts bounds no others. Waffle once wrote its keep-ins here, with an empty name and a height.
+        if (region && layerRow?.[1]) { groups.push(layerRow[1]); trace?.omitted("Placement group area", s.tag + "/" + layerRow[1], "Waffle has no area for a group of components."); continue; }
+        const field = layerRow?.[region ? 2 : 1], height = kind !== "route" && field != null ? num(field, "height") * scale : 0;
         const side = layerRow?.[0]?.toUpperCase();
         const L = loops(s.rows.slice(hasLayer ? 1 : 0), scale, budget);
         const curved = trace && new Set(s.rows.filter(r => Math.abs(Number(r[3])) > 1e-9).map(r => r[0]));
+        if (!L.length || L.some(l => l.pts.length < 3)) { unclosed++; trace?.omitted("Mechanical keep-out", s.tag, "The area has no closed boundary."); }
         for (const l of L) if (l.pts.length >= 3) {
-          const item = {ident:null, kind, points:down(l.pts), z0:0, z1:height && height > 0 ? height : null,
+          const item = {ident:null, kind, points:down(l.pts), z0:kind === "component" ? height : 0, z1:kind === "keepin" && height > 0 ? height : null,
             layer:side === "TOP" ? "Top" : side === "BOTTOM" ? "Bottom" : null};
           design.keepouts.push(item);
           if (curved?.has(l.label)) trace.approximate(item, "The keep-out's curved edges were sampled into a polygon.");
@@ -263,13 +275,18 @@ globalThis.WaffleIDF = (() => {
           i++;
           // An unplaced component's position means nothing.
           if (/^UNPLACED$/i.test(b[turn + 2] || "")) { (design.unplaced ||= []).push(a[2]); trace?.omitted("Component placement", s.tag + "/" + i, "The component is not placed in the file."); continue; }
-          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top"),
-            side: /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top", height: heights.get(a[0] + "|" + a[1]) ?? null});
+          const side = /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top";
+          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), side), side,
+            lift: v2 ? 0 : num(b[2], "mounting height") * scale, height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
         if (stray) design.notes.push(stray + " incomplete .PLACEMENT line(s) were skipped.");
       } else if (s.tag !== "HEADER") { unread.set(s.tag, (unread.get(s.tag) || 0) + 1); trace?.omitted("IDF section", s.tag, "This section has no mechanical change proposal."); }
     }
     if (design.unplaced) design.notes.push("Not placed in the file, so left where they are: " + design.unplaced.slice(0, 5).join(", ") + (design.unplaced.length > 5 ? " and " + (design.unplaced.length - 5) + " more" : "") + ".");
+    // An area that could not be read is not one MCAD removed.
+    if (unclosed) { design.scope = {...design.scope, keepouts: false}; design.notes.push(unclosed + (unclosed === 1 ? " keep-out or keep-in has" : " keep-outs or keep-ins have") + " no closed boundary and could not be read, so areas missing from the file are not proposed for removal."); }
+    if (groups.length) design.notes.push("Areas for groups of components were not read: " + groups.slice(0, 5).join(", ") + (groups.length > 5 ? " and " + (groups.length - 5) + " more" : "") + ".");
+    if (design.parts.length && !emp) design.notes.push("Component heights are in the library file (.emp), which was not read with this one, so they were not compared.");
     if (unread.size) design.notes.push("These IDF sections were not read: " + [...unread].map(([tag, n]) => "." + tag.slice(0, 40) + (n > 1 ? " (" + n + ")" : "")).slice(0, 20).join(", ") + ".");
     // Footprint holes of placed parts are part of the footprint, not proposals: only free holes compare.
     return design;

@@ -227,7 +227,8 @@ globalThis.WaffleMCADStep = (() => {
       if (o.mode === "face") {
         const h = Math.round((z - t) * 1e4) / 1e4;
         if (h < 0) continue;
-        design.keepouts.push({ident: null, kind: "component", points: down(l), z0: 0, z1: h});
+        // Under a face there is room up to it; a face that looks up is the top of what stands on the board.
+        design.keepouts.push({ident: null, kind: "component", points: down(l), ...(o.up === false ? {z0: h, z1: null} : {z0: 0, z1: h})});
       } else design.keepouts.push({ident: null, kind: "component", points: down(l), z0: 0, z1: null});
     }
     if (o.mode === "face" && wall && !o.outline) {
