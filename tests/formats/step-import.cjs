@@ -483,7 +483,7 @@ assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is n
   assert.ok(first.every(r=>r.parts.length));
   assert.ok(texts.every((t,i)=>SI.cached(t)===first[i]&&SI.ensure(t)===first[i]),"no result was dropped for another");
   // Large files are let go, the first read first, past 128 MB in all; the last 64 stay.
-  const large=Array.from({length:70},(_,i)=>Buffer.alloc(2.1e6,"unread"+i+";").toString("latin1"));
+  const large=Array.from({length:70},(_,i)=>("unread"+(i+10)+";").repeat(2.4e5));
   for(const t of large)SI.ensure(t);
   assert.ok(texts.concat(large.slice(0,6)).every(t=>!SI.cached(t)));assert.ok(large.slice(6).every(t=>SI.cached(t)));
 }
