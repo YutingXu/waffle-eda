@@ -11,8 +11,10 @@
 //
 // A definition edited by hand (customised: its geometry no longer matches generic.digest) is the
 // person's own work and stays when its last part goes, as it stays when a part is regenerated (the
-// generator never regenerates over it); so does a definition a component family names. A project as
-// it is opened keeps every definition: only an edit removes one.
+// generator never regenerates over it); so does a definition a component family names. A definition and
+// the one its parts have on the other side of a board (mirrorOf, board-edit.js) are one: both stay while
+// either has a part, and leave together. A project as it is opened keeps every definition: only an edit
+// removes one.
 //
 // Loaded with the app and follows every edit (WaffleCommit); generic-parts.js reads its helpers.
 globalThis.WaffleGenericDefinitions = (() => {
@@ -128,9 +130,15 @@ globalThis.WaffleGenericDefinitions = (() => {
   }
   function leave(project, unused) {
     if (!unused.size) return [];
-    const L = project.library, gone = [];
-    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && removable(project, L[k])) gone.push(...L.splice(k, 1));
-    return gone.reverse();
+    const L = project.library, gone = new Set();
+    for (const id of unused) {
+      const def = L.find(d => d?.id === id), own = def?.mirrorOf ? L.find(d => d?.id === def.mirrorOf) : def;
+      if (!own || !removable(project, own)) continue;
+      const both = [own, ...L.filter(d => d?.mirrorOf === own.id)];
+      if (both.every(d => unused.has(d.id) || !used(project, d.id))) for (const d of both) gone.add(d);
+    }
+    for (let k = L.length - 1; k >= 0; k--) if (gone.has(L[k])) L.splice(k, 1);
+    return [...gone];
   }
   globalThis.WaffleCommit?.follower({id: "generic-definitions", title: "Generic parts", stage: "library", needs: ["WaffleGenericDefinitions"],
     reads: (project, docs) => docs.some(d => d.items?.some(i => i.kind === "part")) && project.library.some(isGeneric),

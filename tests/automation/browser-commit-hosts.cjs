@@ -1,7 +1,7 @@
 "use strict";
 // One change of a design gives the same design wherever it is made (WaffleCommit in app/kernel/transactions/commit.js).
 // Each edit below runs in the editor (WaffleNavHost.edit), in a script in the editor, as a proposal reviewed there, as an
-// operation of the MCP server, in its run_script and as a proposal file it applies. The designs are then compared as data
+// operation of the MCP server, in its run_script, in an extension it runs and as a proposal file it applies. The designs are then compared as data
 // with what the edit must leave: what follows it is brought along, or, for an edit that is refused or throws half way,
 // nothing at all has changed. The MCP server works on a project folder of its own for every edit.
 //
@@ -27,17 +27,25 @@ let folders = 0;
 // Runs the server's tools one after another on a folder with this design; returns their answers and the design afterwards.
 // (A folder with a released design is copied: its frozen records are files of their own.)
 const saved = new Map();
-function mcp(design, calls) {
+function mcp(design, calls, flags = []) {
   const dir = path.join(temp, "p" + ++folders), file = path.join(dir, "Hosts.waffle");
   if (saved.has(design)) fs.cpSync(saved.get(design), dir, {recursive: true}); else { fs.mkdirSync(dir); write(file, design); saved.set(design, dir + "-as-made"); fs.cpSync(dir, dir + "-as-made", {recursive: true}); }
   const answers = calls.map(call => {
     const [tool, args] = typeof call === "function" ? call(dir) : call;
-    const r = spawnSync(python, ["-B", path.join(TREE, "mcp/server.py"), "--project", file, "--allow-write", "--cli", tool, "--args", JSON.stringify(args)],
+    const r = spawnSync(python, ["-B", path.join(TREE, "mcp/server.py"), "--project", file, "--allow-write", ...flags, "--cli", tool, "--args", JSON.stringify(args)],
       {encoding: "utf8", maxBuffer: 1 << 28, env: {...process.env, ...hostEnv, ATRIUM_ALLOW_NODE_SCRIPTS: "1"}});
     assert.ok(!r.stderr.includes("Traceback"), r.stderr);
     return {ok: r.status === 0, text: r.stdout + r.stderr, value: r.status === 0 ? JSON.parse(r.stdout) : null};
   });
   return {answers, dir, design: read(file)};
+}
+// An extension's command that makes one transaction, as a user's own extension folder.
+function extension(design, script, mode = "write") {
+  const dir = path.join(temp, "extension" + folders); fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "waffle-extension.json"), JSON.stringify({id: "test.edit", name: "Edit", version: "1.0.0", apiVersion: 1, main: "main.js", activationEvents: ["onCommand:test.edit"],
+    permissions: ["read:project", "write:edits", "ui:command"], contributes: {commands: [{command: "test.edit", title: "Edit", edits: "document"}]}}));
+  fs.writeFileSync(path.join(dir, "main.js"), `"use strict";\nexports.activate = api => { api.commands.register("test.edit", async () => (await api.transaction("Edit", tx => { ${script}; })).applied); };\n`);
+  return mcp(design, [["run_extension_command", {command: "test.edit", mode}]], ["--extension", dir]);
 }
 // (The transaction service, built once on a Mac: each Python process would build its own.)
 let hostEnv = {};
@@ -145,6 +153,7 @@ async function fixture() {
       }),
       "an MCP operation": (e, design) => { const r = mcp(design, [e.operation]); return {said: r.answers[0].ok ? "" : r.answers[0].text, design: r.design, answer: r.answers[0].value}; },
       "MCP run_script": (e, design) => { const r = mcp(design, [["run_script", {code: `return (await api.transaction("Edit", tx => { ${e.script}; })).applied;`, mode: "write"}]]), [a] = r.answers; return {said: !a.ok ? a.text : a.value.changes ? "" : a.text, design: r.design}; },
+      "an extension MCP runs": (e, design) => { const r = extension(design, e.script); return {said: r.answers[0].ok ? "" : r.answers[0].text, design: r.design, answer: r.answers[0].value}; },
       "a proposal file MCP applies": (e, design) => {
         const hash = f => require("node:crypto").createHash("sha256").update(fs.readFileSync(f)).digest("hex");
         const file = dir => path.join(dir, "edit.waffle-ai"), base = dir => JSON.parse(py("from pathlib import Path\nimport native_sample\nfrom server import Server\n" +
@@ -215,6 +224,37 @@ async function fixture() {
         return __out();
       }, {design: draft, track});
       assert.deepEqual(data(r.design), data(expected)); assert.equal(r.steps, 0);
+    });
+    // ---- A part on a definition of its own, flipped: the definition it has on the other side names the first one.
+    const flips = await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleGenericPartsUI");
+      const p = Waffle.project("Flip"), sheet = p.documents.find(d => d.kind === "schematic"), {part} = WaffleGenericParts.place(p, sheet, [20.32, 20.32], {family: "resistor", package: "0603", parameters: {}});
+      sheet.items = []; p.library = p.library.filter(d => d.id === part.def);
+      const at = (id, x) => ({id, kind: "part", def: part.def, ref: "R" + id, value: "1k", x, y: 20, angle: 0, layer: "Top", pinNets: {}}), of = parts => { const q = JSON.parse(JSON.stringify(p)); q.documents.find(d => d.kind === "pcb").items = parts; q.documents.find(d => d.kind === "pcb").id = "board"; return Waffle.validate(q); };
+      return {def: part.def, one: of([at("a", 20)]), two: of([at("a", 20), at("b", 40)])};
+    });
+    const flipped = (p, id) => { const lib = p.library, part = of(p, "board").items.find(i => i.id === id), def = lib.find(d => d.id === part.def); assert.ok(def, "the part has its definition"); assert.ok(!def.mirrorOf || lib.some(d => d.id === def.mirrorOf), "and that the one it mirrors"); return !!def.mirrorOf; };
+    const byDrag = async id => {
+      const place = await page.evaluate(id => { const h = WaffleNavHost; h.zoomTo([0, 0, 60, 40]); const i = h.doc().items.find(i => i.id === id), r = h.canvas().getBoundingClientRect(), [x, y] = h.view().worldToScreen([i.x, i.y]); return [x + r.left, y + r.top]; }, id);
+      await page.mouse.move(...place); await page.mouse.down(); await page.mouse.move(place[0] + 20, place[1] + 10, {steps: 3}); await page.keyboard.press("l"); await page.mouse.move(place[0] + 40, place[1] + 10, {steps: 3}); await page.mouse.up();
+    };
+    const byCommand = id => page.evaluate(id => { const h = WaffleNavHost; h.select([id]); h.act("flip-side"); }, id);
+    for (const [way, flip] of [["in a drag", byDrag], ["by the command", byCommand]]) for (const [parts, design] of [["the only part", flips.one], ["one of two parts", flips.two]]) await alone(parts + " of a generic definition flipped " + way, async () => {
+      await page.evaluate(`__open(${JSON.stringify({design, doc: "board"})})`); await page.waitForTimeout(300);
+      const start = data((await now()).design), after = async (steps, side) => { await page.waitForFunction(n => WaffleNavHost.undoSteps().history.length === n, steps); const {design: p} = await now(); assert.equal(flipped(p, "a"), side); return p; };
+      await flip("a"); const other = await after(1, true); assert.equal(other.library.length, 2);
+      await flip("a"); const back = await after(2, false); assert.equal(item(back, "board", "a").def, flips.def, "back on its own definition");
+      await act("undo"); assert.deepEqual(data(await after(1, true)), data(other)); await act("undo"); assert.deepEqual(data((await now()).design), start);
+      await act("redo"); assert.deepEqual(data(await after(1, true)), data(other));
+      await page.evaluate(() => { WaffleNavHost.select(["a"]); WaffleNavHost.act("delete"); });
+      assert.deepEqual((await now()).design.library.map(d => d.id).includes(flips.def), design === flips.two, "both leave with the last part");
+      if (design === flips.one) assert.deepEqual((await now()).design.library, []);
+    });
+    await alone("a part of a generic definition flipped by MCP", async () => {
+      const turn = ["run_command", {command: "flip_side", args: {document_id: "board", ids: ["a"]}, mode: "write"}];
+      const one = mcp(flips.one, [turn]); assert.ok(one.answers[0].ok, one.answers[0].text); assert.ok(flipped(one.design, "a"));
+      const two = mcp(flips.one, [turn, turn]); assert.ok(!flipped(two.design, "a")); assert.equal(item(two.design, "board", "a").def, flips.def);
+      assert.deepEqual(mcp(flips.one, [turn, ["delete_items", {document_id: "board", ids: ["a"], mode: "write"}]]).design.library, []);
     });
     assert.deepEqual(errors, []);
     assert.equal(faults.length, 0, faults.length + " of " + EDITS.length * Object.keys(HOSTS).length + " differ, or the editor alone: " + faults.join(", "));
