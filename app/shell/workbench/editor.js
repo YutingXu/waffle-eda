@@ -2043,9 +2043,9 @@
     const board=pcb(),opts=lineOpts();
     for(const i of view.query?.(doc(),defs,[p[0]-.001,p[1]-.001,p[0]+.001,p[1]+.001])||doc().items){
       if(i.kind==="part")for(const pin of A.pins(i,defs.get(i.def),doc().kind)){
-        if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
+        if(!pin.hidden&&(!board||WaffleCanvas.canContact(pin,i,opts,doc()))&&A.same(pin.at,p))return {hit:true,net:board?(i.pinNets?.[pin.number]??pin.net??""):""};
       }
-      if(board&&!WaffleCanvas.canContact(i,null,opts))continue;
+      if(board&&!WaffleCanvas.canContact(i,null,opts,doc()))continue;
       if(["pad","via","junction","netlabel"].includes(i.kind)&&A.same([i.x,i.y],p))return {hit:true,net:i.net||i.text||""};
       if(!board&&i.kind!=="bus"&&globalThis.WaffleSchObjects?.KINDS.has(i.kind)&&WaffleSchObjects.hotspots(i).some(q=>A.same(q,p)))return {hit:true,net:i.text||""};
       if((i.kind==="track"||i.kind==="wire"&&!A.isImplicitWire?.(i))&&i.points.some((q,n)=>n&&A.nearSegment(p,i.points[n-1],q)<.00011))return {hit:true,net:i.net||""};}
@@ -3219,6 +3219,7 @@
     return {doc:doc(),items:[...items,...(d.mirrorItems||[]),...(routed||[]),...follow],library:d.flipLibrary||false,...(d.flipFields?.length&&{fields:d.flipFields})};
   }
   function sameCopperLayer(term,trackLayer){
+    if(term.here)return term.here.includes(trackLayer);
     if(term.via){
       if(!term.via.fromLayer&&!term.via.toLayer)return true;
       const span=WaffleLayers.copperSpan(term.via),li=WaffleLayers.index(trackLayer);
@@ -3241,13 +3242,14 @@
     const [dx,dy]=delta,board=doc(),edits=[];
     d.translation?.apply(0,0);
     try{
-      const terms=[];
+      // here: the layers a hole has lands on where its board region lacks others (WaffleLayers.holeLayers).
+      const terms=[],regions=WaffleLayers.regionsOf(board),here=(hole,part)=>WaffleLayers.holeLayers(hole,part,board,regions);
       for(const id of d.ids){
         const it=board.items.find(i=>i.id===id);
         if(!it)continue;
-        if(it.kind==="via")terms.push({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it});
-        else if(it.kind==="pad")terms.push({x:it.x,y:it.y,w:it.w||0,h:it.h||0,angle:it.angle||0,shape:it.shape,net:it.net||"",layer:it.layer||(it.drill>0?"Multi":"Top")});
-        else if(it.kind==="part")for(const pad of A.pins(it,defs.get(it.def),"pcb"))terms.push({x:pad.at[0],y:pad.at[1],w:pad.w||0,h:pad.h||0,angle:(it.angle||0)+(pad.angle||0),shape:pad.shape,net:it.pinNets?.[pad.number]??pad.net??"",layer:pad.layer||(pad.drill>0?"Multi":it.layer||"Top")});
+        if(it.kind==="via")terms.push({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it,here:here(it,null)});
+        else if(it.kind==="pad")terms.push({x:it.x,y:it.y,w:it.w||0,h:it.h||0,angle:it.angle||0,shape:it.shape,net:it.net||"",layer:it.layer||(it.drill>0?"Multi":"Top"),here:here(it,null)});
+        else if(it.kind==="part")for(const pad of A.pins(it,defs.get(it.def),"pcb"))terms.push({x:pad.at[0],y:pad.at[1],w:pad.w||0,h:pad.h||0,angle:(it.angle||0)+(pad.angle||0),shape:pad.shape,net:it.pinNets?.[pad.number]??pad.net??"",layer:pad.layer||(pad.drill>0?"Multi":it.layer||"Top"),here:here(pad,it)});
       }
       if(terms.length){
         for(const tr of board.items){

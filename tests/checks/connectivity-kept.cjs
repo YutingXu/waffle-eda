@@ -535,8 +535,11 @@ function joinedNet(count) {
 }
 compact();
 joinedNet(3000);
+const verify = globalThis.ATRIUM_UNDO_VERIFY;
+globalThis.ATRIUM_UNDO_VERIFY = false; // These two leave changes unrecorded on purpose, which a strict run (scripts/test-undo-verified.py) throws.
 drags(12, quick ? 150 : 400, 21);
 changedDefinition();
+globalThis.ATRIUM_UNDO_VERIFY = verify;
 lateRun();
 errorsSurface();
 tieCases();

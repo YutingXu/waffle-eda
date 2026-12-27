@@ -224,7 +224,8 @@ globalThis.WafflePCBDrawUI = (() => {
     if (!isCopper(layer)) return "";
     const parent = it.kind === "part" ? it : null;
     const pads = parent ? Waffle.placedFootprint(defs, it, H.doc())?.pads || [] : [it];
-    for (const p of pads) for (const f of padFeatures(p, parent, H.doc(), defs)) {
+    const copper = WaffleLandContours.copperLookup(H.doc(), defs);
+    for (const p of pads) for (const f of padFeatures(p, parent, copper)) {
       if (!f.drillOnly && layersMeet(f.layers, [layer]) && featureGap(f, {pts:[q], r:0}).d <= 0) return parent?.pinNets?.[p.number] ?? p.net ?? "";
     }
     return "";

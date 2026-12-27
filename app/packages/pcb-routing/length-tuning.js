@@ -41,20 +41,15 @@ globalThis.WaffleLength = (() => {
     if (layer === "Multi") return [0, 127];
     const n = layerIndex(layer); return n < 0 ? null : [n, n];
   }
-  function copperLookup(board, defs) {
-    let layers;
-    const copper = () => layers ??= globalThis.WaffleStackup?.copperLayers(board, defs) || ["Top", "Bottom"];
-    copper.bare = (p, part) => WaffleResolvedLand.bareLayers(p, part, copper, board);
-    return copper;
-  }
-  function padRecord(p, part, net, index, copper) {
+  // copper: WaffleLandContours.copperLookup of the board.
+  function padRecord(board, p, part, net, index, copper) {
     const PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p), span = spanOf(layer);
     if (!span) return null;
     const L = WaffleResolvedLand, nominal = L.geometry(p), {at} = L.place(p, part);
     const unplated = p.drill > 0 && p.plated === false;
     const stacked = PCB.hasPadRows(p);
     if (!nominal && !stacked && !(p.drill > 0)) return null;
-    const layers = PCB.padPlanes(p, layer, copper), lands = [];
+    const layers = PCB.padPlanes(p, layer, copper, part), lands = [];
     const physical = stacked ? (layer === "Multi" ? layers : copper()) : null;
     for (const key of layers) {
       const land = key == null ? nominal : L.geometry(p, key, physical);
@@ -63,7 +58,7 @@ globalThis.WaffleLength = (() => {
       lands.push({land, at, angle, mirror, radius: L.radius(land), lo: key == null ? span[0] : l, hi: key == null ? span[1] : l});
     }
     // A track is joined to the wall of its drill where no land covers it: the hole stands in for the land.
-    const bare = copper.bare(p, part);
+    const bare = L.bareLayers(p, part, copper, board);
     if (bare.length) {
       const [a, b = a] = PCB.padDrillCore(p, part), slot = Math.hypot(b[0] - a[0], b[1] - a[1]), w = slot + p.drill;
       const wall = {land: L.profile(slot ? "obround" : "circle", w, p.drill), at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
@@ -144,18 +139,22 @@ globalThis.WaffleLength = (() => {
   function stackInfo(board, defs, usedLayers, index, project) {
     const S = globalThis.WaffleStackup, z = new Map();
     let thickness = null, source = "default";
+    // The middle of each copper layer of a stack's rows by index, into `to`; returns the stack's thickness.
+    const heights = (layers, to) => {
+      const copper = layers.map((l, i) => (S.isCopper ? S.isCopper(l) : l.type === "Signal" || l.type === "Plane" || l.material === "Copper") ? i : -1).filter(i => i >= 0);
+      let acc = 0; const at = [];
+      for (const l of layers) { at.push(acc); acc += +l.thickness || 0; }
+      copper.forEach((li, n) => {
+        const key = layers[li].key ?? (n === 0 ? "Top" : n === copper.length - 1 ? "Bottom" : "Inner " + n);
+        const idx = layerIndex(key); if (idx < 0) return;
+        to.set(idx, at[li] + (+layers[li].thickness || 0) / 2);
+      });
+      return acc;
+    };
     try {
       const stack = S?.get?.(board, defs, index), layers = stack?.layers;
       if (Array.isArray(layers) && layers.length) {
-        const copper = layers.map((l, i) => (S.isCopper ? S.isCopper(l) : l.type === "Signal" || l.type === "Plane" || l.material === "Copper") ? i : -1).filter(i => i >= 0);
-        let acc = 0; const at = [];
-        for (const l of layers) { at.push(acc); acc += +l.thickness || 0; }
-        thickness = acc;
-        copper.forEach((li, n) => {
-          const key = layers[li].key ?? (n === 0 ? "Top" : n === copper.length - 1 ? "Bottom" : "Inner " + n);
-          const idx = layerIndex(key); if (idx < 0) return;
-          z.set(idx, at[li] + (+layers[li].thickness || 0) / 2);
-        });
+        thickness = heights(layers, z);
         if (z.size) source = "stackup";
       }
     } catch { /* fall back to a uniform stack */ }
@@ -180,13 +179,24 @@ globalThis.WaffleLength = (() => {
       factors.set(key, f); return f;
     }
     const zOf = l => z.has(l) ? z.get(l) : (l / 127) * (thickness || DEFAULT_THICKNESS);
+    // What a via meets where it stands: whether its barrel is on a layer, and the heights of the layers there. A region
+    // of the board can have a stack of its own (WaffleLayers.holeLayers).
+    const regions = WaffleLayers.regionsOf(board), whole = {meets: () => true, zOf}, stacks = new Map();
+    function at(via) {
+      const rows = regions && WaffleLayers.stackHere(via, null, board, regions);
+      if (!rows) return whole;
+      const here = WaffleLayers.holeLayers(via, null, board, regions)?.map(layerIndex);
+      let own = stacks.get(rows);
+      if (!own) { stacks.set(rows, own = new Map()); heights(rows, own); }
+      return {meets: l => !here || here.includes(l), zOf: l => own.get(l) ?? zOf(l)};
+    }
     let sig = source + ":" + thickness + "|" + (S?.signature?.(board) || "");
     for (const [k, v] of z) sig += "," + k + ":" + v.toFixed(5);
     // Differential pair members are timed in odd mode: the pair's gap and impedance profile (Differential Pairs
     // Routing rule) by net; they enter the signature, so a gap edit re-times the pair.
     const odd = pairCoupling(board);
     for (const [n, o] of odd) sig += "|" + n + ":" + o.gap + ":" + (o.profile || "");
-    const out = {zOf, factor, odd, viaFactor: Math.sqrt(DEFAULT_DK) / C0, thickness, source, sig};
+    const out = {zOf, at, regions, factor, odd, viaFactor: Math.sqrt(DEFAULT_DK) / C0, thickness, source, sig};
     return globalThis.WaffleTiming?.wrapStack?.(board, defs, out, index, project) || out; // via delay model (timing-vision.js)
   }
 
@@ -230,7 +240,7 @@ globalThis.WaffleLength = (() => {
     for (let k = 0; k < points.length; k++) { PATH[2 * k] = points[k][0]; PATH[2 * k + 1] = points[k][1]; }
     return points.length;
   }
-  function addGeometry(nets, defs, used, i, copper, only) {
+  function addGeometry(nets, board, defs, used, i, copper, only) {
     if (i.kind === "track") {
       if (!i.net || (only && i.net !== only)) return;
       const n = flatPath(i); if (n < 2) return;
@@ -254,22 +264,22 @@ globalThis.WaffleLength = (() => {
       for (const k of [i.fromLayer, i.toLayer]) if (layerIndex(k) >= 0) used.add(layerIndex(k));
     } else if (i.kind === "pad") {
       if (!i.net || (only && i.net !== only)) return;
-      const rec = padRecord(i, null, i.net, -1, copper); if (!rec) return;
+      const rec = padRecord(board, i, null, i.net, -1, copper); if (!rec) return;
       bucketOf(nets, i.net).pads.push(rec);
     } else if (i.kind === "part" && i.pinNets) {
       const fp = Waffle.placedFootprint(defs, i); if (!fp?.pads) return;
       for (let j = 0; j < fp.pads.length; j++) {
         const p = fp.pads[j], net = i.pinNets[p.number]; if (!net || (only && net !== only)) continue;
-        const rec = padRecord(p, i, net, j, copper); if (!rec) continue;
+        const rec = padRecord(board, p, i, net, j, copper); if (!rec) continue;
         bucketOf(nets, net).pads.push(rec);
       }
     }
   }
   function rebucket(s, board, defs, project) {
-    const nets = new Map(), used = new Set(), copper = copperLookup(board, defs);
-    for (const item of board.items || []) addGeometry(nets, defs, used, item, copper);
+    const nets = new Map(), used = new Set(), copper = WaffleLandContours.copperLookup(board, defs);
+    for (const item of board.items || []) addGeometry(nets, board, defs, used, item, copper);
     const stack = stackInfo(board, defs, used, null, project);
-    if (!s.stack || s.stack.sig !== stack.sig) { s.results.clear(); s.graphs.clear(); }
+    if (!s.stack || s.stack.sig !== stack.sig || s.stack.regions !== stack.regions) { s.results.clear(); s.graphs.clear(); }
     else {
       // Reuse the pad array as part of the cache key. Ordered, exact comparisons cover
       // pad contacts, endpoint selection and labels, and package length and delay.
@@ -380,7 +390,7 @@ globalThis.WaffleLength = (() => {
   function measuredBucket(s, net) {
     if (!s.routing || s.nets.has(net)) return s.nets.get(net);
     const used = new Set();
-    for (const item of s.routing.itemsFor(net)) addGeometry(s.nets, s.defs, used, item, s.copper, net);
+    for (const item of s.routing.itemsFor(net)) addGeometry(s.nets, s.routing.board, s.defs, used, item, s.copper, net);
     return s.nets.get(net);
   }
   function ensure(board, defs, opts = {}) {
@@ -388,7 +398,7 @@ globalThis.WaffleLength = (() => {
     if (index && index.board === board && index.defs === defs) {
       if (opts.project !== undefined && index.timing && index.timing.project !== opts.project) index.timing = null;
       const proj = opts.project ?? index.project ?? null;
-      return index.timing ||= {nets: new Map(), results: new Map(), graphs: new Map(), routing: index, defs, project: proj, copper: copperLookup(board, defs), stack: stackInfo(board, defs, index.layers.keys(), index, proj)};
+      return index.timing ||= {nets: new Map(), results: new Map(), graphs: new Map(), routing: index, defs, project: proj, copper: WaffleLandContours.copperLookup(board, defs), stack: stackInfo(board, defs, index.layers.keys(), index, proj)};
     }
     const s = stateOf(board), rev = opts.revision;
     if (s.nets && rev !== undefined && rev === s.revision && s.defs === defs && (opts.project === undefined || s.project === opts.project)) return s;
@@ -485,9 +495,9 @@ globalThis.WaffleLength = (() => {
       const {x, y, fromLayer, toLayer} = via;
       const lo = fromLayer && toLayer ? Math.min(layerIndex(fromLayer), layerIndex(toLayer)) : 0;
       const hi = fromLayer && toLayer ? Math.max(layerIndex(fromLayer), layerIndex(toLayer)) : 127;
-      const r = (via.diameter || 0) / 2, byLayer = new Map(), inside = new Set();
+      const r = (via.diameter || 0) / 2, byLayer = new Map(), inside = new Set(), {meets, zOf} = stack.at(via);
       nearVertices(x, y, r + 1, v => {
-        const l = nl[v]; if (l < lo || l > hi) return;
+        const l = nl[v]; if (l < lo || l > hi || !meets(l)) return;
         const d2 = (nx[v] - x) ** 2 + (ny[v] - y) ** 2;
         if (d2 <= (r + nhw[v] * 0.5 + 1e-6) ** 2) inside.add(v);
       });
@@ -502,19 +512,19 @@ globalThis.WaffleLength = (() => {
         const lands = pads[p].lands.filter(placed => touches(placed, x, y, 1e-6));
         // Via in pad: with no track on any of the pad's own layers, the barrel still runs from the pad's copper (its
         // layer nearest the via's tracks) to those tracks. A via whose span misses the pad's layers does not reach it.
-        const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi && l >= lo && l <= hi));
+        const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi && l >= lo && l <= hi && meets(l)));
         if (keys.length && own.length && !keys.some(l => lands.some(d => l >= d.lo && l <= d.hi))) {
-          const gap = l => Math.min(...keys.map(k => Math.abs(stack.zOf(k) - stack.zOf(l)))), l = own.reduce((a, b) => gap(b) < gap(a) ? b : a);
+          const gap = l => Math.min(...keys.map(k => Math.abs(zOf(k) - zOf(l)))), l = own.reduce((a, b) => gap(b) < gap(a) ? b : a);
           byLayer.set(l, nx.length); nx.push(x); ny.push(y); nl.push(l); nk.push(2); nhw.push(0);
         }
         for (const placed of lands) for (const [l, n] of byLayer) if (l >= placed.lo && l <= placed.hi) link(n, padNode[p], 0, 2, -1);
       }
       if (byLayer.size) viaCount++;
-      const chain = [...byLayer].sort((a, b) => stack.zOf(a[0]) - stack.zOf(b[0]));
+      const chain = [...byLayer].sort((a, b) => zOf(a[0]) - zOf(b[0]));
       for (let i = 1; i < chain.length; i++) {
         const vi = evias.length;
         evias.push({via, c0: i - 1, c1: i, from: layerName(chain[i - 1][0]), to: layerName(chain[i][0])});
-        link(chain[i - 1][1], chain[i][1], Math.abs(stack.zOf(chain[i][0]) - stack.zOf(chain[i - 1][0])), 1, vi);
+        link(chain[i - 1][1], chain[i][1], Math.abs(zOf(chain[i][0]) - zOf(chain[i - 1][0])), 1, vi);
       }
     }
     // T junctions: a free track end lying on another segment of the same layer splits it.
@@ -975,7 +985,7 @@ globalThis.WaffleLength = (() => {
   // on a uniform grid. check(ax,ay,bx,by,halfWidth) is the clearance callback for tune().
   function obstacles(board, defs, opts = {}) {
     const rules = globalThis.WaffleRules?.resolver?.(board,{project:opts.project,defs}), kit = globalThis.WaffleRules?.kit;
-    const cell = opts.cell || 1, list = [], holes = [], cells = new Map(), byId = new Map(), copper = copperLookup(board, defs);
+    const cell = opts.cell || 1, list = [], holes = [], cells = new Map(), byId = new Map(), copper = WaffleLandContours.copperLookup(board, defs);
     const margin = rules?.clearanceMax || 0, box = opts.box?.map((v,k)=>v+(k<2?-margin:margin));
     const inBox = (x0,y0,x1,y1) => !box || !(x1 < box[0] || x0 > box[2] || y1 < box[1] || y0 > box[3]);
     function buckets(o, fn) {
@@ -1011,6 +1021,7 @@ globalThis.WaffleLength = (() => {
       const bore=more=>capsule(rec.net,rec.id,-1,...hole.span,...hole.from,...hole.to,hole.r,subject&&{...subject,span:hole.span,...more});
       if(hole&&(holeOnly||rules?.holeClearance))bore({ck:"hole",mechanical:holeOnly});
       if(hole?.bare&&!holeOnly)bore();
+      else if(hole&&!holeOnly)for(const l of WaffleLayers.holeBeyond(pad,parent,copper(),copper.here(pad,parent)).map(layerIndex))capsule(rec.net,rec.id,-1,l,l,...hole.from,...hole.to,hole.r,subject);
       for(const {land,at,angle,mirror,lo,hi} of rec.lands){
         const {core,r}=WaffleResolvedLand.core(land,at,angle,mirror);
         if(core.length>2)polygon(rec.net,rec.id,lo,hi,core,r,subject);
@@ -1035,14 +1046,18 @@ globalThis.WaffleLength = (() => {
       } else if (i.kind === "via") {
         const lo = i.fromLayer && i.toLayer ? Math.min(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 0;
         const hi = i.fromLayer && i.toLayer ? Math.max(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 127;
-        capsule(i.net || "", i.id, -1, lo, hi, i.x, i.y, i.x, i.y, Math.max(i.diameter || 0, i.drill || 0) / 2,subjectOf(i)); // (its hole can be the wider)
+        const copperOn = (r, a, b) => capsule(i.net || "", i.id, -1, a, b, i.x, i.y, i.x, i.y, r, subjectOf(i)), here = copper.here(i);
+        const land = Math.max(i.diameter || 0, i.drill || 0) / 2; // (its hole can be the wider)
+        if (here) for (const l of here.map(layerIndex)) copperOn(land, l, l);
+        else copperOn(land, lo, hi);
+        for (const l of WaffleLayers.holeBeyond(i, null, copper(), here).map(layerIndex)) copperOn(i.drill / 2, l, l);
         if(rules?.holeClearance && i.drill>0)capsule(i.net||"",i.id,-1,lo,hi,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"});
       } else if (i.kind === "pad") {
-        const rec = padRecord(i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
+        const rec = padRecord(board, i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
       } else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, board);
         for (const sh of fp?.shapes||[])keepout(sh,i);
-        for (const p of fp?.pads || []) { const rec = padRecord(p, i, i.pinNets?.[p.number] ?? p.net ?? "", 0, copper); if (rec) addPad(rec,p,i); }
+        for (const p of fp?.pads || []) { const rec = padRecord(board, p, i, i.pinNets?.[p.number] ?? p.net ?? "", 0, copper); if (rec) addPad(rec,p,i); }
       }
     }
     if (opts.override) for (const [, t] of opts.override) addTrack(t, t.points);

@@ -228,6 +228,18 @@ const SCENES = {
     c.say("blind via"); c.add({kind: "via", net: c.net("A"), layer: "Multi", fromLayer: "Top", toLayer: "Inner 1", x: c.x + 6, y: c.y + 6, diameter: .8, drill: .4});
     track(c, c.net("B"), [[2, 6], [10, 6]], "Bottom"); track(c, c.net("A"), [[6, 6], [6, 10]], "Inner 1");
   },
+  // A flex part of the board with the inner layers alone, and a hole in it whose land reaches over the seam: beside a track
+  // of another net in the rigid part, or at the end of one of its own. A pour lies over the seam, with vias on both sides.
+  "two stacks"(c) {
+    const what = c.turn(["via", "through pad", "part"]), side = c.turn(["Top", "Inner"]), beside = c.turn([true, false]), layer = c.on(side), low = c.y === 0 ? 0 : 1, land = what === "via" ? 5.9 : 5.7, net = c.net("A");
+    c.say(what + " in a flex part"); c.say((beside ? "next to" : "under") + " the land over a seam on " + side); c.flex(rect(6, low, 11, low + 11));
+    if (what === "via") c.add({kind: "via", net, layer: "Multi", x: c.x + 6.3, y: c.y + 4, diameter: .8, drill: .4});
+    else if (what === "through pad") pad(c, net, 6.5, 4, {layer: "Multi", drill: .8, w: 1.6, h: 1.6, shape: "round"});
+    else c.add({kind: "part", def: "tht", ref: "J" + c.next(), value: "", x: c.x + 8, y: c.y + 4, angle: 0, layer: "Top", pinNets: {1: net, 2: net}});
+    track(c, net, [[6.5, 4], [9.5, 4]], "Inner 2"); pad(c, net, 2, 4);
+    if (beside) track(c, c.net("B"), [[land - .2, 2], [land - .2, 5.5]], layer, .2); else track(c, net, [[2, 4], [land + .05, 4]], layer, .2);
+    c.pour(rect(1, 6, 11, 11), {net, layer, clearance: .3}); for (const x of [3, 9]) OBSTACLES.via(c, net, x, 8.5);
+  },
 };
 // Every state a scene can say. The suite fails when one was never reached, or when a scene says one that is not here.
 const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap bridge", "track gap drawing", "pour on Top", "pour on Bottom", "pour on Inner", "pour with a net", "pour of no net", ...Object.keys(OBSTACLES).map(o => "beside " + o), "own clearance below the rule", "own clearance above the rule",
@@ -235,7 +247,8 @@ const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap 
   "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
   ...["via", "narrow via", "pad", "hole-size pad", "part's via"].map(o => "bare barrel of a " + o), ...["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"].map(o => o + " on a bare barrel"),
-  "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
+  "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", ...["via", "through pad", "part"].map(o => o + " in a flex part"), ...["next to", "under"].flatMap(o => ["Top", "Inner"].map(s => o + " the land over a seam on " + s)),
+  "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 
 // Edits that leave every scene's copper as it is, by each way in: they end up between the steps of the scenes.
 const NOISE = [{do: "reopen"}, {do: "undone"}, {do: "script"}];
@@ -257,7 +270,7 @@ function deal(r, met, count = r.pick([2, 5, 5, 6])) {
 // given: {scene: its choices, in the order it asks} in place of the least used ones; such a board gets no steps but its scenes'.
 function recipe(seed, hand, turns = new Map(), given = null) {
   const r = random(seed), states = new Set(), items = [], regions = [], steps = [];
-  let n = 0;
+  let n = 0, split = null;
   // The least used of some choices, over all the boards that share `turns`.
   const least = (list, at) => {
     const used = turns.get(at) || list.map(() => 0), few = Math.min(...used), k = r.pick([...list.keys()].filter(j => used[j] === few));
@@ -270,6 +283,9 @@ function recipe(seed, hand, turns = new Map(), given = null) {
       return least(list, what || `${name} ${choices++}/${list.length}`);
     };
     const c = {r, turn, x: CELL * (i % 3), y: CELL * Math.floor(i / 3), on: layer => layer === "Inner" ? "Inner 2" : layer, next: () => ++n, id: what => what + (++n), net: s => s + (i + 1), say: s => states.add(s), later: s => steps.push(s),
+      // The board is in two parts: `points`, at its upper or lower edge, and what is left of it.
+      flex: points => { const [[x, y], , [X, Y]] = points.map(([a, b]) => [a + CELL * (i % 3), b + CELL * Math.floor(i / 3)]), [w, h] = SIZE;
+        split = {flex: rect(x, y, X, Y), rigid: y === 0 ? [[0, 0], [x, 0], [x, Y], [X, Y], [X, 0], [w, 0], [w, h], [0, h]] : [[0, 0], [w, 0], [w, h], [X, h], [X, y], [x, y], [x, h], [0, h]]}; },
       add(item) { const o = {id: item.kind + (++n), ...item}; items.push(o); return o.id; },
       shape: (points, fields) => PP.make(points.map(([x, y]) => [c.x + x, c.y + y]), {id: "pour" + (++n), layer: "Top", removeDeadCopper: false, ...fields}),
       pour: (points, fields) => c.add(c.shape(points, fields)),
@@ -283,7 +299,7 @@ function recipe(seed, hand, turns = new Map(), given = null) {
   for (const s of after) if (s.do === "set") { s.how = least(["script", "editor"], "set"); states.add("set by " + s.how); }
     else if (s.do === "add") { s.how = s.item.kind === "polygon" ? least(["mcp", "editor"], "add a pour") : least(["mcp", "script", "editor"], "add"); states.add("added by " + s.how); } else if (["reopen", "undone", "script"].includes(s.do)) states.add("step " + s.do);
   for (const s of states) if (!STATES.includes(s)) throw Error("A scene says a state that is not listed: " + s);
-  return {seed, hand, states, inner, plane: hand.includes("plane"), outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, steps: after};
+  return {seed, hand, states, inner, plane: hand.includes("plane"), outline: rect(0, 0, ...SIZE), library: LIBRARY, items, regions, split, steps: after};
 }
 
 // ---------------------------------------------------------------- running one
@@ -302,6 +318,11 @@ async function run(b, {rewrite = null} = {}) {
   Object.assign(start, {name: "Board", outline: b.outline.map(q => q.slice()), items: JSON.parse(JSON.stringify(b.items))});
   p.rules = rules();
   if (b.inner) start.stackup = G.WaffleStackup.build(["Signal", b.plane ? "Plane" : "Signal", ...Array(b.inner - 1).fill("Signal"), "Signal"]);
+  if (b.split) {
+    const S = G.WaffleStackup, at = (id, stack, points) => ({id, name: id, stack, points: points.map(q => q.slice())});
+    start.stackup.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], start.stackup.layers.filter(S.isCopper))}];
+    start.stackup.regions = [at("rigid", "main", b.split.rigid), at("bent", "flex", b.split.flex)];
+  }
   if (b.regions.length) start.pcbDrawing = {annotations: {}, pours: b.regions.map(r => G.WafflePCBPours.region(r.rings, r.layer, r.net, {}))};
   p = H.reopen(p, rewrite);
   if (b.regions.length) {

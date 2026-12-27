@@ -7,7 +7,7 @@ import WebKit
     unowned let probes: UIProbes
     private var latestInput: UInt64?
     private var positioned = false
-    private let bindWheelEvent = NSSelectorFromString("_eventRelativeToWindow:")
+    private let bindWheelEvent = UIProbes.bindWheelEvent
 
     init(_ probes: UIProbes) { self.probes = probes }
 
