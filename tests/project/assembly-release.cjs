@@ -171,7 +171,11 @@ const shape = (p, children = demo.children, build = 5) => {
 {
   const p = A.project("Two copies"), path = k => ({...D.about(demo.card), path: k + "/Card.waffle"});
   for (const k of ["a", "b"]) S.edit(p, {op: "add_board", name: k, project: path(k), pcb: boardOf(demo.card).id, revision: "working", variant: null});
-  assert.deepEqual(X.plan(p, load(p, [demo.card]), 2).jobs.map(j => [j.folder, j.quantity]), [["Card-working", 2], ["Card-working-2", 2]]);
+  assert.deepEqual(X.plan(p, load(p, [demo.card]), 2).jobs.map(j => [j.folder, j.quantity]), [["Card-A", 4]], "both are what Rev A is");
+  const card = structuredClone(demo.card);
+  delete card.revision;
+  boardOf(card).notes.push({id: "n", x: 1, y: 1, text: "Changed"});
+  assert.deepEqual(X.plan(p, load(p, [card]), 2).jobs.map(j => [j.folder, j.quantity]), [["Card-working", 2], ["Card-working-2", 2]]);
 }
 
 // ---- schematic parts on no board are told, not counted

@@ -686,6 +686,74 @@ class Assembly(Client, unittest.TestCase):
         self.assertEqual((entry["letter"], entry["notes"], design["revision"]["status"], len(design["releases"])), ("A", "First", "released", 2))
         self.assertEqual({r["revision"] for r in design["releases"]}, {"A"})
 
+    def test_a_product_in_a_product(self):
+        # A bay module is a host and a card on it. A rack holds it twice, and one variant leaves the second out.
+        module, rack = self.root / "Module/Module.waffle", self.root / "Rack/Rack.waffle"
+        write = ("--allow-write", "--workspace-root", str(self.root))
+        for path in (module, rack):
+            write_design(path, model(path.stem, []))
+        with self.server(module, *write):
+            self.edit([{"op": "add_board", "name": "Host", "project": HOST, "revision": "A", "variant": None}, {"op": "add_board", "name": "Card", "project": CARD, "revision": "A"},
+                       {"op": "connect", "name": "Inside", "from": ["Host", "Bay 1"], "to": ["Card"]}, {"op": "publish", "name": "Port", "on": ["Host", "Bay 2"]}], "write")
+        with self.server(rack, *write):
+            self.command("variant_edit", {"op": "create", "name": "Small"})
+            add = [{"op": "add_board", "name": n, "project": "../Module/Module.waffle", "revision": "working"} for n in ("One", "Two")]
+            self.edit([*add, {"op": "add_board", "name": "Spare", "project": CARD, "revision": "A"},
+                       {"op": "connect", "name": "Lead", "from": ["One", "Port"], "to": ["Spare"], "harness": {"name": "Lead", "parts": []}},
+                       {"op": "choose", "id": "Two", "in": "Small", "installed": False}], "write")
+            out = self.report(section="tree")
+            self.assertEqual([(r["depth"], r["name"]) for r in out["items"]], [(0, "One"), (1, "Host"), (1, "Card"), (0, "Two"), (1, "Host"), (1, "Card"), (0, "Spare")])
+            self.assertEqual((out["complete"], out["examined"]["instances"], out["examined"]["products"]), (True, 5, 2))
+            path = self.call("assembly_report", {"trace": ["One › Host", "Bay 2", "P1"]})["untrusted_design_text"]
+            self.assertEqual([m["net"] for m in path["net"]], ["SIG2", "SIG"])
+            self.assertEqual((path["rows"][0]["from"]["as"]["connector"], path["rows"][0]["state"]), ("Port", "joined"))
+            why = self.call("assembly_report", {"variant": "Small", "why": ["Two › Card"]})["untrusted_design_text"]["why"]
+            self.assertIn("Small", json.dumps(why, ensure_ascii=False))
+            row, = self.report(section="variants")["items"]
+            self.assertEqual((row["name"], row["in"]), ("Two", {"Small": "Not installed"}))
+            boards = lambda build: {b["name"]: b["quantity"] for b in self.report(section="quantities", build=build)["boards"]}  # noqa: E731
+            self.assertEqual(boards([{"variant": None, "quantity": 2}, {"variant": "Small", "quantity": 1}]), {"Host": 5, "Card": 8})
+            # What is inside a product is decided in its own project.
+            self.assertIn("Open that project to change it", self.edit([{"op": "set", "id": "One › Card", "name": "X"}], "write", error=True))
+            plan = self.report(section="before_release")
+            self.assertEqual((plan["ready"], [(s["name"], s["state"]) for s in plan["items"]]), (False, [("Module", "never")]))
+            self.assertIn("Say how many of each variant", self.call("release_assembly", {"build": 1}, error=True))
+            self.assertIn("Not released", self.call("release_assembly", {"build": [{"variant": "Small", "quantity": 1}]}, error=True))
+        with self.server(module, *write):
+            blocked = self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]
+            self.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}, "overrides": [{"check": c, "reason": "Its other bay is met from outside"} for c in blocked]})
+        before = {name: authored_files(self.root / name) for name in ("Host", "Card", "Module")}
+        with self.server(rack, *write):
+            self.assertTrue(self.report(section="before_release")["ready"])
+            build = [{"variant": None, "quantity": 2}, {"variant": "Small", "quantity": 1}]
+            blocked = self.call("release_assembly", {"build": build, "dry_run": True})["untrusted_design_text"]["blocking"]
+            accept = [{"check": c, "reason": "Only a test"} for c in blocked]
+            made = self.call("release_assembly", {"build": build, "freeze": {"letter": "A"}, "overrides": accept})
+            self.assertEqual((made["ok"], made["complete"]), (True, True))
+            self.assertEqual({j: q for j, q in self.orders(made)}, {"Host-A": 5, "Card-A": 8})
+            rows = [r for r in read_design(rack).values() if isinstance(r, dict) and r.get("type") == "source" and r["name"] == "Module"]
+            self.assertEqual([r["revision"]["letter"] for r in rows], ["A"], "the release pinned the module it was made with")
+            second = self.call("release_assembly", {"build": build, "overrides": accept})
+            same = self.call("assembly_report", {"compare": [made["name"], second["name"]]})
+            self.assertEqual(same["untrusted_design_text"]["items"], [])
+        self.assertEqual({name: authored_files(self.root / name) for name in before}, before, "no child is written")
+
+    def orders(self, made):
+        """The PCB orders of a release that was made: [(board and revision, quantity)]."""
+        told = json.loads((Path(made["output_dir"]) / made["name"] / "assembly.json").read_text(encoding="utf-8"))
+        return [("%s-%s" % (told["build"]["things"][o["thing"]]["name"], told["build"]["things"][o["thing"]]["letter"]), o["quantity"]) for o in told["build"]["orders"]]
+
+    def test_every_edit_is_in_the_tool_list(self):
+        sys.path.insert(0, str(SERVER.parent))
+        import assembly
+        said = {m[1]: m[2] for m in re.finditer(r"(?:^|[;\n] ?)([a-z_]+) (\{.*?)(?=;[ \n]|$)", assembly.FIELDS, re.S)}
+        self.assertEqual(said.keys(), assembly.EDITS.keys())
+        for op, (required, optional) in assembly.EDITS.items():
+            for field in required:
+                self.assertRegex(said[op], r"\b%s\b(?!\?)" % field, op)
+            for field in optional:
+                self.assertRegex(said[op], r"\b%s\b" % field, op)
+
     def test_nothing_is_written_when_a_board_changes_during_the_release(self):
         from server import Server
         server = Server(self.path, allow_write=True, workspace_roots=[str(self.root)])

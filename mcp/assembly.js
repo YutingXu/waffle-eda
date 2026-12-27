@@ -39,6 +39,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     if (hit) return hit;
     const exact = list.filter(r => r.name === ref), found = exact.length ? exact : list.filter(r => r.name.toLowerCase() === key);
     if (found.length > 1) fail(arg + ": Several rows are called " + quote(ref) + ". Give the ID of one: " + found.map(r => r.id + (r.type ? " (" + r.type + ")" : "")).join(", ") + ".");
+    if (!found.length && hint === LISTED && / › |\//.test(ref)) fail(arg + ": " + quote(ref) + " is inside a product that is installed here. Open that project to change it, release it there, and take the new revision here.");
     return found[0] || fail(arg + ": There is no " + what + " " + quote(ref) + ". " + hint);
   }
   const LISTED = "assembly_report lists the rows of this product with their IDs and names.";
@@ -155,6 +156,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies. Those checks
   // also tell which models the files would lack, so a dry run reads the same as the release.
   function models({release, variant, ...a}, ctx) {
+    if (release) a.build = buildOf(ctx.project(), a.build);
     const PM = G.WafflePartModels, files = new Map(), enclosures = new Map(), D = G.WaffleAssemblyRelease;
     // A child at its saved design is released at the revision that is the same, and read from its folder under the key it was given.
     const {product: p, children: kids} = release ? D.taken(ctx.project(), children) : {product: ctx.project(), children}, own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
@@ -263,8 +265,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const head = {complete: r.complete, blocking: countOf(r.findings).errors, findings: countOf(r.findings),
       examined: {...G.Waffle.examined([], CHECKS, r.rows.length + r.wires.length), sources: model.sources.size, instances: r.tree.filter(t => t.installed && !t.product).length, products: model.modules.size, connections: model.mates.size + model.runs.size, not_checked: ["placement and clearance"]}};
     if (a.why) {
-      const [board, object] = a.why, places = [...model.places.values()].map(x => ({...x, id: x.path})), left = model.left.map(l => ({...l, id: l.path}));
-      return {...head, untrusted_design_text: {variant: name, why: T.why(p, children, {variant, path: one([...places, ...left], board, "why", "row", "Section tree lists them.").id, ...(object !== undefined && {object})})}};
+      // Also what is inside a product that this variant leaves out.
+      const [board, object] = a.why, rows = [...new Map([...S.select(p, children, {variant, all: true}).flat.model.places.values(), ...model.left, ...model.places.values()].map(x => [x.path, {...x, id: x.path}])).values()];
+      return {...head, untrusted_design_text: {variant: name, why: T.why(p, children, {variant, path: one(rows, board, "why", "row", "Section tree lists them.").id, ...(object !== undefined && {object})})}};
     }
     if (a.attempt) {
       const {complete, counts, changes, findings, variants} = tried(p, a.attempt), {items, total, next_offset} = ctx.page(changes, a);
@@ -302,8 +305,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const EDITS = {
     add_board(p, {name, project, board, revision, variant}, at) {
       const child = loaded(added(project), at + ".project"), {owner} = child, pin = revisionOf(child, revision, at + ".revision");
-      const design = S.designAt(children, child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".", {instances} = S.read(design), product = board === null || board === undefined && !boards.length && instances.size;
+      const design = S.designAt(children, child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".", {instances} = S.read(design), drawn = boards.filter(d => d.items.length), product = board === null || board === undefined && !drawn.length && instances.size;
       if (product && !instances.size) fail(at + ".board: " + owner.name + " installs nothing, so it is no product.");
+      if (board === undefined && instances.size && drawn.length) fail(at + ".board: " + owner.name + " is a product and has a board of its own. Give null for the product, or the name of the board. " + have);
       if (!product && board === undefined && boards.length !== 1) fail(at + ".board: " + (boards.length ? "Choose one board of " + owner.name + ". " + have : owner.name + " has no board."));
       const {id: pcb} = product ? {id: null} : board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
       return S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant")}, children);

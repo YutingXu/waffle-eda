@@ -91,8 +91,9 @@ globalThis.WaffleAssemblyRelease = (() => {
     return {complete: reads.every(({missing, flat: {model}}) => !missing.length && !model.problems.length && !model.wrong.length), builds, jobs: list, reads};
   }
   const shown = ({design, owner, entry, loaded, set, unread, one, ...job}) => job;
+  // As release makes them: with the revisions that it takes up.
   function plan(product, children, build, options) {
-    const {complete, builds, jobs} = jobsOf(product, children, build, options);
+    const {complete, builds, jobs} = jobsOf(...takenPair(product, children), build, options);
     return {complete, builds, jobs: jobs.map(shown)};
   }
 
