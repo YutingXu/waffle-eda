@@ -252,17 +252,19 @@ globalThis.WaffleAssembly = (() => {
       const deep = [...at].sort((a, b) => b.split("/").length - a.split("/").length || order(a, b)), mine = new Map();
       for (const path of deep) {
         const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m).get(rel) : all.every(s => !s.includes("/") && !f.model.instances.has(s) || s.startsWith(path + "/")) && finding;
-        if (!theirs || theirs.reason !== finding.reason || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel)) continue;
+        if (!theirs || theirs.reason !== finding.reason || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel && (!own || mine.get("theirs").text === theirs.text))) continue;
         if (!mine.size) mine.set("key", m.key).set("rel", rel).set("paths", []).set("theirs", theirs).set("m", m);
         mine.get("paths").push(path);
       }
       if (!mine.size) { out.push(finding); continue; }
-      const m = mine.get("m"), {project, name: at0} = f.model.places.get(mine.get("paths")[0]), id = JSON.stringify(["in", project, ...JSON.parse(mine.get("rel"))]), known = told.get(id);
+      const m = mine.get("m"), {project, name: at0} = f.model.places.get(mine.get("paths")[0]), rel = JSON.parse(mine.get("rel"));
+      const text = own ? mine.get("theirs").text : finding.text.replaceAll(at0 + " › ", "");
+      const id = JSON.stringify(["in", project, {r: finding.reason ?? null, t: text}, ...rel]), known = told.get(id);
       if (known) { for (const p of mine.get("paths")) if (!known.places.includes(p)) known.places.push(p); continue; }
-      const text = own ? mine.get("theirs").text : finding.text.replaceAll(at0 + " › ", ""), next = {...finding, key: id, text, owner: {project, name: m.title, path: mine.get("paths")[0]}, places: mine.get("paths")};
+      const next = {...finding, key: id, text, owner: {project, name: m.title, path: mine.get("paths")[0]}, places: mine.get("paths")};
       told.set(id, next); out.push(next);
     }
-    for (const x of told.values()) x.text = x.owner.name + ": " + x.text + (x.places.length > 1 ? " At " + x.places.length + " places." : "");
+    for (const x of told.values()) { x.places.sort(order); x.owner.path = x.places[0]; x.text = x.owner.name + ": " + x.text + (x.places.length > 1 ? " At " + x.places.length + " places." : ""); }
     return out;
   }
   // What the tree itself says: rows and children that cannot be read, revisions, and what a variant leaves out.

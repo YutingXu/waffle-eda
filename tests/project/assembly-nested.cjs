@@ -181,4 +181,37 @@ const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p
   assert.ok(without.length && without.every(f => f.owner?.project === d.module.id), "the module has it, not the top: " + JSON.stringify(without.map(f => f.text)));
   assert.deepEqual(report(null, d.product, T.beside(gone, [...set])), before);
 }
+// ---- folded() keeps distinct reasons/texts from different variants of one sub-product apart, independent of instance UUID order
+{
+  const partDef = D.component("Spring", ["1"]);
+  const bUnfit = D.project("BUnfit", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]);
+  const bOther = D.project("BOther", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]);
+  const vUnfit = V.create(bUnfit, {name: "Unfit"}).id;
+  V.setParts(bUnfit, vUnfit, [V.keyOf(boardOf(bUnfit).items[0])], {fitted: false});
+  for (const b of [bUnfit, bOther]) S.edit(b, {op: "publish", name: "Edge", pcb: boardOf(b).id, contacts: [{name: "P1", ownerId: boardOf(b).items[0].id, terminal: "1", required: true}]});
+  const rUnfit = D.release(bUnfit, "A"), rOther = D.release(bOther, "A");
+  const f1 = faceOf(bUnfit, "Edge"), f3 = faceOf(bOther, "Edge");
+  R.newFrom(bUnfit, rUnfit.id, {letter: "B"});
+  boardOf(bUnfit).items[0].pinNets = {};
+  const rUnfitB = D.release(bUnfit, "B");
+  const mod2 = A.project("SubModO2");
+  const b1 = N.install(mod2, [bUnfit, bOther], "B1", bUnfit, rUnfit, {variant: null});
+  const b3 = N.install(mod2, [bUnfit, bOther], "B3", bOther, rOther);
+  S.edit(mod2, {op: "connect", name: "Link", from: [b1, f1.id], to: [b3, f3.id], pins: [{from: f1.contacts[0].id, to: f3.contacts[0].id}]}, load(mod2, [bUnfit, bOther]));
+  const mv1 = V.create(mod2, {name: "MV1"}).id, mv2 = V.create(mod2, {name: "MV2"}).id;
+  N.choose(mod2, [bUnfit, bOther], b1, mv1, {variant: vUnfit});
+  N.choose(mod2, [bUnfit, bOther], b1, mv2, {revision: rUnfitB});
+  const rMod = D.release(mod2, "A"), allOwners = [bUnfit, bOther, mod2];
+  const runOrder = first => {
+    const top = A.project("TopO");
+    const [a, b] = first === "mv1" ? [mv1, mv2] : [mv2, mv1];
+    N.install(top, allOwners, "Copy1", mod2, rMod, {product: true, variant: a});
+    N.install(top, allOwners, "Copy2", mod2, rMod, {product: true, variant: b});
+    return S.report(top, load(top, allOwners), {variant: null}).findings.filter(f => f.kind === "contact-open").map(f => [f.reason, f.text, f.places.length]);
+  };
+  const o1 = runOrder("mv1"), o2 = runOrder("mv2");
+  assert.deepEqual(o1, o2, "folded findings are independent of instance creation order");
+  assert.deepEqual(o1.map(x => x[0]).sort(), ["no-net", "unfitted"], "both causes are preserved instead of collapsed");
+  assert.ok(o1.every(x => x[2] === 1), "each distinct cause stays at its own 1 place");
+}
 console.log("assembly-nested: ok");

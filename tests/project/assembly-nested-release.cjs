@@ -198,4 +198,87 @@ let first;
   const mixedOpts = {build: [{variant: vBare, quantity: 2}, {variant: vFull, quantity: 1}], jobs: {[fullKey]: "Mechanical"}};
   assert.deepEqual(X.models(top, kids, mixedOpts), [{child: twoChild, ...ref, text: true, shape: true}]);
 }
+// ---- carried overrides check every contributing module revision in the actual built variants, never Base alone
+{
+  const V = globalThis.WaffleVariants, A = globalThis.Waffle;
+  const partDef = D.component("Spring", ["1"]);
+  const bA = D.project("BA", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]);
+  const bB = D.project("BB", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]);
+  S.edit(bA, {op: "publish", name: "Edge", pcb: boardOf(bA).id, contacts: [{name: "P1", ownerId: boardOf(bA).items[0].id, terminal: "1", role: "power", required: true}]});
+  S.edit(bB, {op: "publish", name: "Edge", pcb: boardOf(bB).id, contacts: [{name: "P1", ownerId: boardOf(bB).items[0].id, terminal: "1", role: "signal", required: true}]});
+  const rBA = D.release(bA, "A"), rBB = D.release(bB, "A");
+  const fA = D.faceOf(bA, "Edge"), fB = D.faceOf(bB, "Edge");
+
+  // ModK: Rev A has role-mismatch WITH recorded override; Rev B has role-mismatch WITHOUT override; Rev C has role-mismatch WITH its own override.
+  const modK = A.project("ModK"), mkOwners = [bA, bB];
+  const k1 = N.install(modK, mkOwners, "Left", bA, rBA), k2 = N.install(modK, mkOwners, "Right", bB, rBB);
+  S.edit(modK, {op: "connect", name: "Join", from: [k1, fA.id], to: [k2, fB.id], pins: [{from: fA.contacts[0].id, to: fB.contacts[0].id}]}, load(modK, mkOwners));
+  const mkKids = load(modK, mkOwners), mkFail = X.gate(modK, mkKids, {build: 1}).find(r => r.kind === "role-mismatch");
+  assert.ok(mkFail);
+  const mkOutA = X.release(modK, mkKids, {build: 1, date: DATE, freeze: {letter: "A"}, overrides: [{check: mkFail.id, reason: "Rev A override reason"}]});
+  X.apply(modK, mkOutA.edit);
+  const revKA = {id: modK.revisions[0].id, root: modK.revisions[0].root, letter: "A"};
+  // Rev B: frozen directly without recording an override for role-mismatch.
+  R.newFrom(modK, revKA.id, {letter: "B"});
+  const revKB = D.release(modK, "B");
+  // Rev C: released with its own recorded override reason.
+  R.newFrom(modK, revKB.id, {letter: "C"});
+  const mkOutC = X.release(modK, mkKids, {build: 1, date: DATE, freeze: {letter: "C"}, overrides: [{check: mkFail.id, reason: "Rev C override reason"}]});
+  X.apply(modK, mkOutC.edit);
+  const revKC = {id: modK.revisions[2].id, root: modK.revisions[2].root, letter: "C"};
+
+  // Case 1 (bypass blocked): Base uses Rev A (override), variant Prod uses Rev B (no override) -> gate must NOT carry Rev A's override onto Rev B.
+  const top1 = A.project("TopK1"), allK = [bA, bB, modK];
+  const m1 = N.install(top1, allK, "M1", modK, revKA, {product: true});
+  const vProd = V.create(top1, {name: "Prod"}).id;
+  N.choose(top1, allK, m1, vProd, {revision: revKB});
+  const g1 = X.gate(top1, load(top1, allK), {build: [{variant: vProd, quantity: 1}]}).find(r => r.kind === "role-mismatch");
+  assert.equal(g1.carried, undefined, "Rev A override must not leak onto unapproved Rev B");
+  assert.throws(() => X.release(top1, load(top1, allK), {build: [{variant: vProd, quantity: 1}], date: DATE}), /Not released/);
+
+  // Case 2 (valid override preserved & attributed to built revision): Base leaves out M1 (or uses clean Rev), variant UseC uses Rev C (override).
+  const top2 = A.project("TopK2");
+  const m2 = N.install(top2, allK, "M1", modK, revKA, {product: true});
+  N.install(top2, allK, "BaseCard", bA, rBA);
+  const vUseC = V.create(top2, {name: "UseC"}).id;
+  N.choose(top2, allK, m2, null, {installed: false});
+  N.choose(top2, allK, m2, vUseC, {installed: true, revision: revKC});
+  const g2 = X.gate(top2, load(top2, allK), {build: [{variant: vUseC, quantity: 1}]}).find(r => r.kind === "role-mismatch");
+  assert.deepEqual(g2.carried, {reason: "Rev C override reason", from: "ModK"});
+  // And when Base has Rev A (override A) and variant UseC has Rev C (override C), building UseC attributes Rev C's reason.
+  N.choose(top2, allK, m2, null, {installed: true});
+  const g2b = X.gate(top2, load(top2, allK), {build: [{variant: vUseC, quantity: 1}]}).find(r => r.kind === "role-mismatch");
+  assert.deepEqual(g2b.carried, {reason: "Rev C override reason", from: "ModK"});
+
+  // Case 3 (mixed revisions in one variant): Mod 1 (Rev A, override) + Mod 2 (Rev B, no override) -> must NOT carry override.
+  const top3 = A.project("TopK3");
+  N.install(top3, allK, "M1", modK, revKA, {product: true});
+  N.install(top3, allK, "M2", modK, revKB, {product: true});
+  const g3 = X.gate(top3, load(top3, allK), {build: 1}).find(r => r.kind === "role-mismatch");
+  assert.equal(g3.carried, undefined, "mixed Rev A (override) and Rev B (no override) in one variant must stay blocked");
+
+  // Case 4 (unbuilt variant with unpinned working child blocks release/freeze per nested.md §6 rule 1).
+  const extra = D.project("Extra", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]); // never released
+  const subUnpin = A.project("SubUnpin"), uOwners = [bA, extra];
+  N.install(subUnpin, uOwners, "Card", bA, rBA);
+  const ex = N.install(subUnpin, uOwners, "Extra", extra, "working");
+  const vWith = V.create(subUnpin, {name: "WithExtra"}).id;
+  N.choose(subUnpin, uOwners, ex, null, {installed: false});
+  N.choose(subUnpin, uOwners, ex, vWith, {installed: true});
+  const uGate = X.gate(subUnpin, load(subUnpin, uOwners), {build: [{variant: null, quantity: 1}]});
+  const uRow = uGate.find(r => r.kind === "child-unreleased");
+  assert.ok(uRow && uRow.status === "fail" && uRow.overridable === false, "unbuilt variant's working child must block release");
+  assert.deepEqual(uRow.variants, ["WithExtra"]);
+  assert.throws(() => X.release(subUnpin, load(subUnpin, uOwners), {build: [{variant: null, quantity: 1}], date: DATE, freeze: {letter: "A"}}), /Not released/);
+
+  // Case 5 (designHash after takes): releasing a product with a working child taken up to Rev A hashes now.product, not pre-take product.
+  const takeProd = A.project("TakeProd");
+  N.install(takeProd, [bA], "Card", bA, "working");
+  const tKids = load(takeProd, [bA]), beforeHash = L.designHash(takeProd), pinnedHash = L.designHash(X.taken(takeProd, tKids).product);
+  const tOut = X.release(takeProd, tKids, {build: 1, date: DATE, overrides: accept(takeProd, tKids, {build: 1})});
+  assert.notEqual(tOut.record.designHash, beforeHash, "record.designHash must reflect pinned now.product, not pre-take working product");
+  assert.equal(tOut.record.designHash, pinnedHash);
+  X.apply(takeProd, tOut.edit);
+  assert.equal(tOut.record.designHash, L.designHash(takeProd), "record.designHash matches the applied pinned design");
+}
 console.log("assembly-nested-release: ok");
