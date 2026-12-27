@@ -103,7 +103,7 @@ globalThis.WaffleERCLive = (() => {
         loading=L.need(needed).then(()=>{loading=null;WaffleFollow.plan("erc",{now:true});},e=>{loading=null;h.info?.(e.message);});
       return false;
     };
-    WaffleFollow.client({id: "erc", owner: "erc", key: () => "erc:live", efficiency: true,
+    WaffleFollow.client({id: "erc", owner: "erc", key: () => "erc:live", efficiency: true, ...K.live("erc", () => "ERC"),
       rank: () => foreground() ? "check" : "idle",
       dispatch: rank => editor() && rank === "check" && !U()?.unrecorded?.(),
       delay: () => G.WafflePower.efficient() ? 1500 : 0,

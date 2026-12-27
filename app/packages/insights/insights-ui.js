@@ -135,6 +135,7 @@ globalThis.WaffleInsightsUI = (() => {
   function client(h) {
     G.WaffleChecks?.attach?.(h);
     WaffleFollow.client({id: "insights", owner: "insights", key: d => "insights:" + d.id, moved: () => G.WaffleChecks.changed(),
+      ...G.WaffleChecks.live("insights", () => t("insights.pref.title")),
       unrecorded: d => workerSchematic(d) ? "idle" : "sync", heavy: true, efficiency: true,
       // A large board's pass waits for a pause in editing, which a refill that lands does not lengthen: each edit
       // and each refill would drop the pass and start it again.

@@ -27,6 +27,9 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
+    "checks.status.failed": "{check} unavailable",
+    "checks.status.old": "{check}: results out of date",
+    "checks.cross": "Cross checks",
     "checks.pref.title": "Design checks"
   });
 
@@ -556,7 +559,26 @@ globalThis.WaffleChecks = (() => {
     engines.set(spec.id, spec);
     if (attachedTo) spec.attach?.(attachedTo);
   }
-  const status = () => { for (const e of engines.values()) { const s = e.status?.(); if (s) return s; } return null; };
+  // of: an engine's id or a domain, else all of them. A failed live check of no domain counts for both.
+  function status(of) {
+    const both = of === "schematic" || of === "layout", h = attachedTo;
+    for (const e of engines.values()) { const s = !of || e.id === of || e.domain === of ? e.status?.() : null; if (s) return s; }
+    for (const [id, {name, doc}] of broken) {
+      const domain = engines.get(id)?.domain;
+      if (of && id !== of && !(both && (domain || of) === of) || ![h?.project?.(), h?.doc?.()].includes(doc) || !WaffleFollow.fault(id, doc)) continue;
+      return t(sources().some(l => l.source === id && l.count) ? "checks.status.old" : "checks.status.failed", {check: name()});
+    }
+    return null;
+  }
+  // The hooks of a live check's client of WaffleFollow by which a failed pass shows. What it found before stays listed,
+  // and status() says that it is out of date until a pass ends well.
+  const broken = new Map(), live = (id, name) => ({
+    failed(doc, {message}) {
+      if (broken.get(id)?.message !== message) attachedTo?.info?.(message);
+      broken.set(id, {name, doc, message}); notify();
+    },
+    done() { if (broken.delete(id)) notify(); }
+  });
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   // The store holds the findings of the project shown: another's go with it, and an edit's frame drops those of
@@ -567,7 +589,7 @@ globalThis.WaffleChecks = (() => {
       const was = project;
       project = h.project?.();
       if (project === was) return false;
-      clear();
+      clear(); broken.clear();
       lastProblems = null; projected = {revision:-1, docs:new Map()};
       return true;
     };
@@ -631,6 +653,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    attach, engine, changed: notify, status, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
+    attach, engine, live, changed: notify, status, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

@@ -166,6 +166,25 @@ test("a pass that ends before the frame that plans the refills shows and keeps n
   }
 });
 
+test("a pass that failed is told: what it found before stays, out of date, until a pass ends well", () => {
+  const h = editor(), told = [], quiet = console.warn, {steps} = WaffleERC;
+  h.host.info = text => told.push(text); attachERC(h);
+  h.edit(() => h.sheet.items.push(part(3))); h.finish("erc:live");
+  const before = shown();
+  assert.ok(before.length); assert.equal(K.status(), null);
+  WaffleERC.steps = function* () { yield; throw Error("the check broke"); }; console.warn = () => {};
+  try {
+    for (const n of [4, 5]) { h.edit(() => h.sheet.items.push(part(n))); h.finish("erc:live"); }
+    assert.deepEqual([S.state("erc", h.project), S.fault("erc", h.project).message, shown(), told], ["failed", "the check broke", before, ["the check broke"]], "told once");
+    assert.deepEqual([undefined, "schematic", "erc", "layout", "drc"].map(K.status), [...Array(3).fill("ERC: results out of date"), null, null]);
+    K.clear("project", "erc");
+    assert.equal(K.status(), "ERC unavailable");
+  } finally { WaffleERC.steps = steps; console.warn = quiet; }
+  h.edit(() => h.sheet.items.push(part(6)));
+  assert.equal(K.status(), null, "a pass is on its way"); h.finish("erc:live");
+  assert.equal(K.status(), null); upToDate(h, "after the failure");
+});
+
 test("a pass that began after its edit was recorded goes on, though the edit was planned before that", () => {
   const h = editor(); attachERC(h);
   h.edit(() => h.sheet.items.push(part(3)), {record: false}); U.sync(h.project); h.slice("erc:live");
@@ -250,6 +269,15 @@ require("../support/async-suite.cjs")(async () => {
     assert.doesNotMatch(missing(), /R9/);
     S.plan("cross", {now: true}); await settle(h);
     assert.match(missing(), /R9.*R10/);
+    // A comparison that fails is told, and the findings of the last one stay.
+    const planSteps = WaffleECO.planAsync, found = missing(), quiet = console.warn;
+    globalThis.WaffleECO = {...WaffleECO, planAsync: async () => { throw Error("the comparison broke"); }}; console.warn = () => {};
+    h.edit(() => h.sheet.items.push(part(11))); S.plan("cross", {now: true}); await settle(h);
+    console.warn = quiet;
+    assert.deepEqual([K.status(), missing()], ["Cross checks: results out of date", found]);
+    globalThis.WaffleECO = {...WaffleECO, planAsync: planSteps};
+    h.edit(() => {}); S.plan("cross", {now: true}); await settle(h);
+    assert.equal(K.status(), null); assert.notEqual(missing(), found);
   } finally { globalThis.WaffleECO = engine; S.reset(); U.reset(); }
   console.log(passed + 1 + " refill tests passed");
 }, {exit: true});

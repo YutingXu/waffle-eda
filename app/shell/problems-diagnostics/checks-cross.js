@@ -209,7 +209,7 @@ globalThis.WaffleChecksCross = (() => {
   function client(h) {
     const diskVersion = () => G.WaffleUndoStore?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
-    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", () => K().t("checks.cross")),
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -221,7 +221,7 @@ globalThis.WaffleChecksCross = (() => {
         // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
         const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
         const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk;
-        const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
+        const F = G.WaffleECOFindings, findings = [], fresh = [], controller = new AbortController();
         try {
           for (const b of F?.boards ? F.boards(p) : []) {
             const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
@@ -240,8 +240,9 @@ globalThis.WaffleChecksCross = (() => {
               if (E?.planAsync && !plan) return WaffleFollow.again(); // (a drag or an edit stopped it)
               if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
             } catch (e) { result = {error:e.message}; }
-            if (result?.error) notes.push(b.name + ": " + result.error);
-            else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
+            // (Without one board's comparison the pass has nothing whole to show: the findings of the last one stay.)
+            if (result?.error) throw Error(b.name + ": " + result.error);
+            if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
             for (const row of result?.findings || []) findings.push(row);
           }
           if (!current()) return WaffleFollow.again();
@@ -252,7 +253,7 @@ globalThis.WaffleChecksCross = (() => {
           catch (e) { if (e?.name !== "AbortError") throw e; return WaffleFollow.again(); }
           if (!current() || versions != null && versions !== versionsOf(p)) return WaffleFollow.again();
           for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
-          const r = run(p, {}, {findings, notes, conflicts, hierarchy});
+          const r = run(p, {}, {findings, conflicts, hierarchy});
           state = {project:p, versions:versionsOf(p), disk};
           K().publish("project", "cross", r.list, x => x);
           return r;
