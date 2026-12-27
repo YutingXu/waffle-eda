@@ -281,6 +281,20 @@ async function test(browser) {
     await stack.waitFor({state: "detached"});
     assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).drill, via.id), 0.35, "Apply sets the drill");
 
+    // A layer whose land is removed keeps none when another layer's land is resized.
+    await page.evaluate(id => {
+      const h = WaffleNavHost, v = h.doc().items.find(i => i.id === id);
+      h.edit(() => Object.assign(v, {stackMode: "full", padStack: {Top: {diameter: v.diameter}, Bottom: {diameter: 0}}}));
+      h.select([id]); h.act("viaStack");
+    }, via.id);
+    await stack.waitFor();
+    assert.equal(await stack.getByRole("row", {name: /^Bottom/}).getByRole("cell").last().textContent(), "—", "a removed land has no ring");
+    const top = stack.getByRole("textbox", {name: "Diameter on Top", exact: true});
+    await top.fill("0.9"); await top.press("Tab");
+    await stack.getByRole("button", {name: "Apply", exact: true}).click();
+    await stack.waitFor({state: "detached"});
+    assert.deepEqual(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).padStack, via.id), {Top: {diameter: 0.9}, Bottom: {diameter: 0}});
+
     const library = page.getByRole("dialog", {name: "Via templates · Sensor board", exact: true});
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();

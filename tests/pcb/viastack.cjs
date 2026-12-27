@@ -36,6 +36,21 @@ assert.deepEqual(Object.keys(m.padStack),keys);m.padStack["Inner 1"].diameter=.4
 V.setMode(m,"tmb",keys);assert.deepEqual([m.padStack.Top.diameter,m.padStack.Mid.diameter,m.padStack.Bottom.diameter],[.6,.4,.6]);
 V.setMode(m,"simple",keys);assert.equal(m.padStack,undefined);assert.equal(m.diameter,.6);
 close(V.minDiameter(tmb,keys),.5);
+// A land of size 0 is removed: only a size given to its own row brings it back.
+const lands=v=>keys.map(k=>V.diameterOn(v,k)),bare={...plainVia,stackMode:"full",padStack:Object.fromEntries(keys.map(k=>[k,{diameter:/Inner [23]/.test(k)?0:.6}]))};
+bare.padStack.Top.diameter=.8;V.sync(bare,keys);
+assert.deepEqual([bare.diameter,...lands(bare)],[.8,.8,.6,0,0,.6,.6],"a size edit leaves the removed lands out");
+const bareTemplate=V.fromVia(bare,{name:"Bare"}),fromBare=V.sync(V.applyTemplate({...plainVia},bareTemplate),keys);
+assert.deepEqual(lands(fromBare),lands(bare),"a template keeps them out");
+V.setMode(bare,"tmb",keys);assert.deepEqual(lands(bare),[.8,.6,.6,.6,.6,.6],"Mid keeps the land some middle layers have");
+bare.padStack.Mid.diameter=0;V.setMode(bare,"full",keys);assert.deepEqual(lands(bare),[.8,0,0,0,0,.6]);
+V.setMode(bare,"tmb",keys);assert.deepEqual(lands(bare),[.8,0,0,0,0,.6]);
+Object.assign(bare,{fromLayer:"Inner 1",toLayer:"Bottom"});V.setMode(bare,"tmb",keys);assert.deepEqual(lands(bare),[0,.8,0,0,0,.6],"a new span too");
+bare.padStack.Mid.diameter=.5;V.sync(bare,keys);assert.deepEqual(lands(bare),[0,.8,.5,.5,.5,.6]);
+// A back-drill hides a land and does not remove it.
+const cut={...plainVia,diameter:.7,stackMode:"tmb",padStack:{Top:{diameter:.7},Mid:{diameter:0},Bottom:{diameter:.65,shape:"rect"}},backdrill:{from:"bottom",toLayer:"Inner 3"}};
+V.setMode(cut,"full",keys);delete cut.backdrill;
+assert.deepEqual([...lands(cut),V.padOn(cut,"Bottom").shape],[.7,0,0,0,0,.65,"rect"]);
 
 // ---- solder mask by IPC-4761 type ----------------------------------------------
 const ipc=(t,extra={})=>({...plainVia,ipc4761:t,...extra});

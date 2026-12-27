@@ -88,6 +88,37 @@ const makeMockCtx = (onFill, onStroke) => ({
   console.log("PASS full padstack per layer: simple/tmb/full, shapes, corner ratio, offsets, move sync, validation");
 }
 
+// 2b. A land of size 0 is removed: only a size given to its own row brings it back.
+{
+  const copper = ["Top", "Inner 1", "Inner 2", "Inner 3", "Inner 4", "Bottom"], land = size => ({w: size, h: size, shape: "round"});
+  const lands = p => copper.map(layer => RL.geometry(p, layer, copper)?.w ?? 0);
+  const pad = (stackMode, rows) => ({number: "1", x: 0, y: 0, ...land(1.8), drill: .8, layer: "Multi", plated: true, stackMode, padStack: rows});
+  const p = pad("tmb", {Top: land(1.8), Mid: land(0), Bottom: land(1.8)});
+  F.normalizePadStack(p, "tmb");
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8]);
+  F.normalizePadStack(p, "full");
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "on a board with more inner layers than the stack has rows for too");
+  assert.deepEqual(F.padStackLayers(p), ["Top", "Inner 1", "Inner 2", "Mid", "Bottom"]);
+  F.setPadStackLayer(p, "Inner 2", {shape: "rect", offsetX: .1});
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "a shape or an offset is no size");
+  F.setPadStackLayer(p, "Inner 2", {w: 1.4});
+  assert.deepEqual([p.padStack["Inner 2"].w, p.padStack["Inner 2"].h], [1.4, 1.4]);
+  assert.deepEqual(lands(p), [1.8, 0, 1.4, 0, 0, 1.8]);
+  F.normalizePadStack(p, "tmb");
+  assert.deepEqual(lands(p), [1.8, 1.4, 1.4, 1.4, 1.4, 1.8], "Mid keeps the land some middle layers have");
+
+  const inner = pad("full", {Top: land(1.8), "Inner 1": land(1.8), "Inner 2": land(1.8), "Inner 3": land(0), "Inner 4": land(1.8), Bottom: land(1.8)});
+  F.normalizePadStack(inner, "full");
+  assert.deepEqual(lands(inner), [1.8, 1.8, 1.8, 0, 1.8, 1.8], "Full keeps the rows it has");
+
+  const top = pad("tmb", {Top: land(0), Mid: land(1.8), Bottom: land(1.8)});
+  F.updateCustomPadPolygon(top, [[-1, -1], [1, -1], [1, 1], [-1, 1]]);
+  F.recenterCustomPad(top);
+  F.setPadStackLayer(top, "Top", {offsetY: .1});
+  assert.deepEqual([top.w, lands(top)[0]], [2, 0], "the pad's own outline is not the size of its Top row");
+  console.log("PASS removed lands stay removed through mode changes and edits of the pad");
+}
+
 // 3. Slots (plated and non-plated)
 {
   const platedSlot = {number: "1", x: 0, y: 0, w: 1.6, h: 3.0, shape: "oval", drill: 0.8};
@@ -517,6 +548,11 @@ async function domTest() {
   });
   ed.select([1], []);
   assert.ok(dlg.querySelector(".fe-stack-list"), "full padstack UI rendered for selected pad");
+  const stacked = () => ed.draft.footprint.pads[1];
+  ed.change(() => Object.assign(stacked().padStack.Top, {w: 0, h: 0}));
+  const width = dlg.querySelector('.fe-field [aria-label="Width"]');
+  width.value = "2.4"; width.onchange();
+  assert.deepEqual([stacked().w, stacked().padStack.Top.w], [2.4, 0], "Width leaves the removed Top land out");
   ed.select([], []);
   assert.ok(dlg.querySelector(".fe-body-list"), "multi-body 3D list rendered in footprint props");
   ed.save(false);
