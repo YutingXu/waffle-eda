@@ -5,7 +5,8 @@
 globalThis.WaffleAutorouterJobs = (() => {
   const J = globalThis.WaffleJobs;
   J.work({id: "route", owner: "autorouter"});
-  // As many as are asked for, and for as long as they take: a run has its own time limit.
+  // As many as are asked for, and for as long as they take. A job has its own time limit (options.timeLimit), which holds
+  // for each attempt: after a loss the second one has all of it.
   J.kind({id: "route", owner: "autorouter", name: "autorouter", record: "routing", run: function* (input) { return yield {work: "route", input}; },
     worker: Object.freeze({source: WaffleAutorouter.workerSource, file: "packages/pcb-autorouter/autorouter-worker.js"})});
   function run(job, {onProgress, onRestart} = {}) {

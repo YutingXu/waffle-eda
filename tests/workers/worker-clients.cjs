@@ -268,7 +268,7 @@ require("../support/async-suite.cjs")(async () => {
     // An error of the router itself is told, and is no loss: it is not asked again.
     from = page.started.length; let bad = null; ending(R.run({}).promise).then(e => { bad = e; }); await asked(() => bad);
     assert.ok(bad.error && !/background worker/.test(bad.error), bad.error); assert.equal(starts(from), 1); await quiet("a route that fails");
-    // Engine v2: what it had drawn goes, and its fanout is told again.
+    // Engine v2 tells it too (its fanout and its retries: autorouter-v2.cjs).
     const V = WaffleAutorouterV2, go = more => { const seen = []; return V.start(route.b, route.defs, {project: route.p, alternates: false}, {onProgress: e => seen.push(e.phase), onRestart: () => seen.push("again")}).promise.then(plan => ({seen, report: plan.report.routed})); };
     const once = await go(); await quiet("engine v2"); assert.ok(!once.seen.includes("again"));
     faults = [loss(2)]; const twice = await go(); assert.equal(twice.report, once.report);

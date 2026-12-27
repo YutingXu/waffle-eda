@@ -317,10 +317,76 @@ test("the preview draws routes in the layers' colours", () => {
   }
 });
 
-let failed = 0;
-for (const t of tests) {
-  try { const s = now(); t.fn(); console.log("ok   " + t.name + " (" + (now() - s).toFixed(0) + " ms)"); }
-  catch (error) { failed++; console.log("FAIL " + t.name + "\n" + (error && error.stack || error)); }
+// ------------------------------------------------------------------ the page's run (start), route by route
+// go(b, {route(n, job, on) -> result, options, cancelAt}): start() with routes that this suite gives; the clock stands still
+// unless route() moves it. -> {seen: [phase or "again"], jobs, error, plan, stopped}
+async function go({d, defs, project}, {route, options = {}}) {
+  const seen = [], jobs = [], out = {seen, jobs, stopped: 0, clock: 0}, real = performance.now;
+  performance.now = () => out.clock;
+  AR.use((job, on) => {
+    jobs.push(job.options);
+    return {promise: Promise.resolve().then(() => route(jobs.length, job, on, out)), cancel() { out.stopped++; }};
+  });
+  try {
+    out.run = V2.start(d, defs, {project, ...options}, {onProgress: e => { if (seen.at(-1) !== e.phase) seen.push(e.phase); }, onRestart: () => seen.push("again")});
+    out.plan = await out.run.promise;
+  } catch (error) { out.error = error; }
+  finally { performance.now = real; AR.use(null); }
+  return out;
 }
-console.log(tests.length - failed + "/" + tests.length + " autorouter v2 tests passed");
-if (failed) { if (typeof process !== "undefined") process.exitCode = 1; throw Error(failed + " autorouter v2 test" + (failed === 1 ? "" : "s") + " failed"); }
+const bare = () => { const {p, b, defs} = sample(); b.items = b.items.filter(i => i.kind !== "track" && i.kind !== "via"); return {d: b, defs, project: p}; };
+// A route that leaves one connection open, so that the retries are due.
+const open = job => { const r = AR.core.runSync(job); r.stats.routed = r.stats.total - 1; return r; };
+const NAMES = ["finer grid", "global routing guides", "finer grid, cheap vias"], RETRIES = NAMES.map(n => "Retry (" + n + ")");
+test("a first route that is lost late starts afresh: the same retries with the same time, and its fanout is told again", async () => {
+  const once = await go(bare(), {route: (n, job) => open(job), options: {router: {timeLimit: 5000}}});
+  assert.equal(once.error, undefined); assert.deepEqual(once.seen, [...RETRIES, "Post-processing"]); assert.deepEqual(once.jobs.map(o => o.timeLimit), [5000, 5000, 5000, 5000]);
+  const lost = await go(bare(), {options: {router: {timeLimit: 5000}}, route: (n, job, on, out) => { if (n === 1) { out.clock += 4200; on.onRestart(); } return open(job); }});
+  assert.equal(lost.error, undefined); assert.deepEqual(lost.seen, ["again", ...once.seen]); assert.deepEqual(lost.jobs, once.jobs);
+  // Time that a route took itself counts, as ever.
+  const slow = await go(bare(), {options: {router: {timeLimit: 5000}}, route: (n, job, on, out) => { out.clock += 1500; return open(job); }});
+  assert.deepEqual(slow.jobs.map(o => o.timeLimit), [5000, 3500, 2000]);
+  const g = B.synthetic["bga256-6L"](), fan = await go({d: g.d, defs: g.defs}, {options: {layers: g.layers}, route(n, job, on) { on.onRestart(); throw Error("enough"); }});
+  assert.equal(fan.error.message, "enough"); assert.deepEqual(fan.seen, ["Fanout", "again", "Fanout"]);
+});
+test("a retry that is lost once is told again and takes no time from the others; one that fails leaves the best route", async () => {
+  const main = {phase: "Main routing"};
+  const lost = await go(bare(), {options: {router: {timeLimit: 5000}}, route(n, job, on, out) { if (n === 2) { on.onProgress(main); out.clock += 4200; on.onRestart(); } return open(job); }});
+  assert.equal(lost.error, undefined); assert.deepEqual(lost.seen, [RETRIES[0], "Main routing", ...RETRIES, "Post-processing"]); assert.deepEqual(lost.jobs.map(o => o.timeLimit), [5000, 5000, 5000, 5000]);
+  const first = await go(bare(), {options: {alternates: false}, route: (n, job) => open(job)}), items = plan => plan.add.map(({id, ...i}) => i);
+  const failing = await go(bare(), {route(n, job) { if (n > 1) throw Error("lost twice"); return open(job); }});
+  assert.equal(failing.error, undefined); assert.deepEqual(items(failing.plan), items(first.plan)); assert.equal(failing.plan.report.alternate, undefined);
+  assert.deepEqual(failing.seen, [...RETRIES.flatMap(r => [r, r + " failed"]), "Post-processing"]);
+  // The next retry can still be better.
+  const better = await go(bare(), {route(n, job) { if (n === 2) throw Error("lost twice"); return n === 1 ? open(job) : AR.core.runSync(job); }});
+  assert.equal(better.plan.report.alternate, NAMES[1]); assert.equal(better.plan.report.routed, better.plan.report.total);
+  // The first route has nothing to fall back on.
+  assert.equal((await go(bare(), {route() { throw Error("lost twice"); }})).error.message, "lost twice");
+});
+test("the retry for pairs: told again after a loss, and its failure leaves the plan", async () => {
+  const R = globalThis.WaffleRules, name = "Retry (pair-friendly via cost)";
+  globalThis.WaffleRules = {...R, drc: (...args) => args[4]?.types?.[0] === "diffPairsRouting" ? {violations: [{}]} : R.drc(...args)};
+  try {
+    const lost = await go(H.pairBoard(), {route(n, job, on) { if (n === 2) on.onRestart(); return AR.core.runSync(job); }});
+    assert.equal(lost.error, undefined); assert.equal(lost.jobs.length, 2); assert.deepEqual(lost.seen, ["Post-processing", name]);
+    const failing = await go(H.pairBoard(), {route(n, job) { if (n === 2) throw Error("lost twice"); return AR.core.runSync(job); }});
+    assert.equal(failing.error, undefined); assert.equal(failing.plan.report.routed, failing.plan.report.total); assert.equal(failing.plan.report.pairViolations, 1); assert.deepEqual(failing.seen, ["Post-processing", name + " failed"]);
+  } finally { globalThis.WaffleRules = R; }
+});
+test("a cancel ends the route that runs, and discards the one that is finished", async () => {
+  for (const at of [1, 2]) {
+    const out = await go(bare(), {route(n, job, on, out) { if (n < at) return open(job); out.run.cancel(); throw Object.assign(Error("Cancelled."), {cancelled: true}); }});
+    assert.ok(out.error?.cancelled, "route " + at); assert.equal(out.plan, undefined); assert.deepEqual([out.stopped, out.jobs.length], [1, at]);
+    assert.ok(!out.seen.some(phase => phase.endsWith("failed")));
+  }
+});
+
+require("../support/async-suite.cjs")(async () => {
+  let failed = 0;
+  for (const t of tests) {
+    try { const s = now(); await t.fn(); console.log("ok   " + t.name + " (" + (now() - s).toFixed(0) + " ms)"); }
+    catch (error) { failed++; console.log("FAIL " + t.name + "\n" + (error && error.stack || error)); }
+  }
+  console.log(tests.length - failed + "/" + tests.length + " autorouter v2 tests passed");
+  if (failed) throw Error(failed + " autorouter v2 test" + (failed === 1 ? "" : "s") + " failed");
+});

@@ -2096,7 +2096,9 @@ globalThis.WaffleAutorouter = (() => {
     stage.append(...summary.warn.map(w => K.notice({tone: "warning", text: w})), K.section("Strategy", {}, list), K.section("Passes", {}, passes), rulesBox, report, log);
     body.append(side, stage);
 
-    let job = null;
+    let job = null, lastPhase = "";
+    // A run begins, or begins again because its worker was lost: until the worker's first word there is no progress to show.
+    const starting = text => { message(text); phase.textContent = text; lastPhase = ""; progress.set(null); };
     const current = () => dlg.open && ctx.isCurrent?.() !== false;
     function scopeOptions() {
       if (scope === "net") { const nets = netList.picked(); if (!nets.length) throw Error("Choose at least one net."); return {nets}; }
@@ -2163,18 +2165,16 @@ globalThis.WaffleAutorouter = (() => {
       for (const k of ["gridDiv", "vias", "diagCost", "againstCost"]) if (st.router?.[k] !== undefined) router[k] = st.router[k];
       const options = {project: ctx.project, layers: used, directions, scope: sc, diffPairs: pairs.checked, lockPreroutes: lock.checked,
         fanout: st.fanout && used.length > 2 ? undefined : false, teardrops: tear.checked, router};
-      let lastPhase = "";
-      // Also when a lost worker's route starts again from its beginning.
-      const starting = () => { message("Starting " + st.name + " with engine v2."); lastPhase = ""; setProgress(0); };
-      starting(); working(true);
+      const begin = () => starting("Starting " + st.name + " with engine v2.");
+      begin(); working(true);
       try {
         job = V2().start(ctx.doc, defs, options, {onProgress: e => {
           if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
           if (e.landed) V2().preview.landed(ctx.doc, e.landed, e.layers, e.widths);
           phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
           if (Number.isFinite(e.fraction)) setProgress(e.fraction);
-        }, onRestart() { V2().preview.clear(); starting(); }});
-      } catch (e) { message(e.message, "ar-warn"); working(false); return; }
+        }, onRestart() { V2().preview.clear(); begin(); }});
+      } catch (e) { message(e.message, "ar-warn"); working(false); phase.textContent = "Ready."; return; }
       job.promise.then(out => {
         if (!current()) return;
         if (revision !== undefined && ctx.revision?.() !== revision) { message("The board changed while routing. The result was discarded; route again.", "ar-warn"); V2().preview.clear(); return; }
@@ -2236,11 +2236,9 @@ globalThis.WaffleAutorouter = (() => {
       } catch (e) { message(e.message, "ar-warn"); return; }
       for (const n of prep.notes) message(n, "ar-warn");
       if (!prep.conns.length && !fan?.add.length) { message("Nothing to route in this scope."); return; }
-      let lastPhase = "";
-      // Also when a lost worker's route starts again from its beginning.
-      const starting = () => { message("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers."); lastPhase = ""; setProgress(0); };
-      starting(); working(true);
-      job = run(prep.job, {onRestart: starting, onProgress: e => {
+      const begin = () => starting("Starting " + st.name + ": " + prep.conns.length + " connections on " + used.length + " layers.");
+      begin(); working(true);
+      job = run(prep.job, {onRestart: begin, onProgress: e => {
         if (e.phase !== lastPhase) { lastPhase = e.phase; message(e.phase + "…"); }
         if (e.iteration && e.fraction === 1) message("Main routing pass " + e.iteration + ": " + e.routed + "/" + e.total + " routed, " + (e.conflicts || 0) + " nets in conflict.");
         phase.textContent = e.phase + (e.iteration ? " · pass " + e.iteration : "") + (e.total ? " · " + e.routed + "/" + e.total : "");
