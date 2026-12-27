@@ -142,7 +142,10 @@ globalThis.WaffleFollow = (() => {
   }
   const readsOf = (c, d) => { try { return c.reads(d) ?? null; } catch (error) { driver.report(c.id, error); return null; } };
   // What work read is not as it was. Where that is not known any edit counts, but for a manual client's.
-  const moved = ({c, d, reads, edit}) => { const now = c.manual && reads === null ? null : readsOf(c, d); return now === null ? !c.manual && edit !== edits : now !== reads; };
+  function moved({c, d, reads, edit}) {
+    const now = reads === null ? null : readsOf(c, d);
+    return now === null ? !c.manual && edit !== edits : now !== reads;
+  }
   const rankFor = (c, d) => c.rank?.(d) || "idle";
   function drop(c, key) {
     const task = c.tasks.get(key);
@@ -155,15 +158,17 @@ globalThis.WaffleFollow = (() => {
   }
   function untime(c, d) { const t = c.timers.get(d); if (t) { untimer(t.id); c.timers.delete(d); c.moved?.(); } }
   // A hook of a client that throws is that client's failure for the document, and stops nobody else.
-  function refuse(c, d, error) {
-    untime(c, d);
-    for (const task of [...c.tasks.values()]) if (task.d === d) drop(c, task.key);
-    c.last.set(d, {state: "failed", error});
-    c.moved?.();
-    driver.report(c.id, error);
-    c.failed?.(d, error);
+  function attempt(c, d, fn) {
+    try { return fn(); } catch (error) {
+      untime(c, d);
+      for (const task of [...c.tasks.values()]) if (task.d === d) drop(c, task.key);
+      c.last.set(d, {state: "failed", error});
+      driver.report(c.id, error);
+      c.moved?.();
+      c.failed?.(d, error);
+      return undefined;
+    }
   }
-  function attempt(c, d, fn) { try { return fn(); } catch (error) { refuse(c, d, error); return undefined; } }
   // only: one document's work; without it, all of the client's.
   function stop(c, only) {
     for (const d of [...c.timers.keys()]) if (!only || d === only) untime(c, d);
