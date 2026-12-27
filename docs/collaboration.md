@@ -16,7 +16,7 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 - **Read-only.** Edits to that document are refused with a short notice. Other documents stay editable: one person can work on the board while another edits a schematic sheet.
 - **Live reload.** When the owner saves, your read-only copy reloads. Documents you changed are kept.
 - **Ask to Edit.** The owner sees "Bob asks to edit Sensor board" with **Hand Over** (saves first if needed, then releases the lock) and **Keep Editing**. When it is handed over, your window takes the lock and reloads.
-- **Take Over.** A lock whose owner's Waffle stopped updating it for 45 seconds (a crash, a sleeping laptop, a lost network share) is shown as stale. Take Over, after a warning, takes it. If the owner was still editing, their next save stops with a conflict instead of overwriting you. On Windows and Linux, a lock left by a Waffle that ended on the same computer goes at once.
+- **Take Over.** A lock whose owner's Waffle stopped updating it for 45 seconds (a crash, a sleeping laptop, a lost network share) is shown as stale. Take Over, after a warning, takes it. If the owner was still editing, their next save stops with a conflict instead of overwriting you. On Windows and Linux, a lock left by a Waffle that ended on the same computer goes at once (after a restart of the computer, or signing out of Windows, the 45 seconds apply).
 - **Presence.** The document tabs and the Projects tree show a small initial for who edits (ringed) or views each document.
 - **Release.** A document you have not looked at for two minutes and have not changed is released automatically. Project › Release document lock releases the current one; closing the project or window releases everything.
 
@@ -28,7 +28,7 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 
 **Changes from other programs.** Git (checkout, pull, merge, restore) and sync clients rewrite the project file too. With no unsaved changes the window reloads. With unsaved changes in other regions it merges. With overlapping changes it shows "The project file changed on disk…" with Compare with Theirs, Keep Mine and Discard Mine and Reload. Waffle never writes over a file that changed since it was read; the desktop host refuses such a write as well.
 
-**Your name.** Preferences › Collaboration › Display name. Waffle never uses your account name, computer name or email. The lock file also holds a random machine id (made once, stored in Waffle's settings folder), a per-window session id, the process id and the time.
+**Your name.** Preferences › Collaboration › Display name. Waffle never uses your account name, computer name or email. The lock file also holds a random machine id (made once, stored in Waffle's settings folder), a per-window session id, the process id and its start time, a random id of the computer's current start (Linux) or Windows sign-in, and the time.
 
 **Git.** Add `*.waffle-lock` to `.gitignore` so local editing locks stay in the shared folder. An atomic lock update uses a temporary `.waffle.pending-<unique>.waffle-lock` file beside the lock and removes it on publication. Other editors only list the published lock. For teams that use **Git LFS locking**, Project › Collaboration… shows whether the repository marks `.waffle` files lockable (`*.waffle filter=lfs diff=lfs merge=lfs -text lockable` in `.gitattributes`) and whether git-lfs is installed. That check is local. **Check locks…**, **Lock on server…** and **Unlock on server…** contact your LFS server with your own Git credentials, only when you press them and after a confirmation.
 
@@ -168,11 +168,11 @@ Open **Sharing** or **Live**, then **Version history**. The timeline on your com
 | Threat | Mitigation |
 |---|---|
 | Page script writes elsewhere through the lock API | The host writes `<project>.waffle.<key>.waffle-lock` in the open project's own folder. The key is 1–64 of `[A-Za-z0-9_-]`, starting with a letter or digit, so there are no separators or dots. The data is a JSON object of at most 8 KB. The host creates with `O_EXCL\|O_NOFOLLOW` and replaces by renaming into place. Coverage includes `native/tests/collab_locks.py` on macOS and Linux, the Windows `CollabLockTests` and the macOS harness's stray-file check. |
-| Someone else's lock file is overwritten or deleted | Replace and remove refuse unless the file names this window's session. Take-over is a separate, explicit mode the user confirms. |
+| Someone else's lock file is overwritten or deleted | Replace and remove refuse unless the file names this window's session. Listing removes a file only when its Waffle ran on this computer since it started (Linux) or since this Windows sign-in, and has ended. Take-over is a separate, explicit mode the user confirms. |
 | Hostile lock content from another machine | Lock files are untrusted input: size-capped (16 KB), strictly parsed, names cleaned of control and bidi characters, and an edit lock must match its own file name. Display text is never HTML. |
 | Clock skew between machines makes locks look stale | Staleness is observed on this machine: a heartbeat that has not changed for 45 s here. Only a lock more than 10 minutes old by the host clock is stale at first sight. |
 | Lost work from concurrent saves | A three-way region merge before saving. Overlaps stop the save and offer Compare, Keep Mine or Discard. The native host also refuses to write over bytes that changed since it read them. |
-| Privacy | Only the display name you type, a random machine id and the process id are written. No account, hostname or email. |
+| Privacy | Only the display name you type, random ids (machine, session, and the computer's start or the Windows sign-in), the process id and times are written. No account, hostname or email. |
 | Locks are advisory | Anyone with write access to the folder can delete a lock file, or edit the project with another tool. Locking prevents accidents, not malice; the merge-on-save catches the result. |
 
 **Git LFS.** Waffle disables repository-supplied code when fetching LFS files.

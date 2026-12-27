@@ -184,6 +184,15 @@ namespace Waffle.Windows.Tests
         public DateTime? ModifiedUtc(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path) : (DateTime?)null;
         public bool IsFile(string path) => File.Exists(path);
         public void Unlink(string path) => File.Delete(path);
+        public bool RemoveIfUnchanged(string path, byte[] bytes)
+        {
+            BeforeRemove?.Invoke(path);
+            if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return false;
+            File.Delete(path);
+            return true;
+        }
+        public Action<string> BeforeRemove;
+        public string SignInMark { get; set; } = "this-sign-in";
         public void EnsurePrivateFolder(string folder) => Directory.CreateDirectory(folder);
         public IHeldFile OpenHeld(string path) => new Held(path, Canonical(path));
 

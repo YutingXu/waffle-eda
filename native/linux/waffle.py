@@ -700,20 +700,30 @@ def lock_key(value):
     return value
 
 
-def process_started(pid):
-    """This boot and the process's start time: with its id they name one process, also after the id is used again
-    and where computers share a home folder. None when no such process runs, "" when it can't be told."""
+def boot_mark():
+    """This boot of this computer and its process namespace: process ids mean the same only within both.
+    A home folder on the network, or a container, shares the machine id. "" when it can't be told."""
     try:
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip()
+        return "%s.%d" % (Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip(), os.stat("/proc/self/ns/pid").st_ino)
     except (OSError, UnicodeError):
         return ""
+
+
+def process_started(pid):
+    """A process's start time: with its id it names one process, also after the id is used again.
+    None when no such process runs, "" when it can't be told."""
     try:
         state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
-        return None if state[0] in (b"Z", b"X") else boot + ":" + state[19].decode("ascii")
-    except (FileNotFoundError, ProcessLookupError):
-        return None if os.path.exists("/proc/self/stat") else ""
+        return None if state[0] in (b"Z", b"X") else state[19].decode("ascii")
     except (OSError, IndexError, UnicodeError):
-        return ""
+        pass
+    try:
+        os.kill(pid, 0)   # /proc can hide another account's process
+    except ProcessLookupError:
+        return None
+    except OSError:
+        pass
+    return ""
 
 
 class CollabLocks:
@@ -721,6 +731,7 @@ class CollabLocks:
         self.session = str(uuid.uuid4())
         self.folder = folder
         self._machine = None
+        self.boot = boot_mark()
 
     @property
     def machine(self):
@@ -748,23 +759,44 @@ class CollabLocks:
         return project.parent / (project.name + "." + key + lock_suffix(project))
 
     def _abandoned(self, text):
-        """The session of a record written on this computer by a Waffle that has ended (a crash, or killed):
-        nobody holds it. None for every other record, also one from another boot: a home folder on the network
-        gives two computers one machine id."""
+        """Written on this computer, since it started, by a Waffle that has ended (a crash, or killed): nobody holds it."""
         try:
             value = json.loads(text)
-        except ValueError:
-            return None
-        if not isinstance(value, dict) or value.get("machine") != self.machine:
-            return None
-        session, pid, was = value.get("session"), value.get("pid"), value.get("started")
-        if not isinstance(session, str) or session == self.session or type(pid) is not int or not 0 < pid < 1 << 31:
-            return None
-        here = (process_started(os.getpid()) or "").partition(":")[0]
-        if not here or not isinstance(was, str) or not was.startswith(here + ":"):
-            return None
+        except (ValueError, RecursionError):
+            return False
+        if not isinstance(value, dict) or value.get("machine") != self.machine or value.get("session") == self.session:
+            return False
+        pid, (mark, _, was) = value.get("pid"), str(value.get("started")).partition(":")
+        if not mark or mark != self.boot or not was or type(pid) is not int or not 0 < pid < 1 << 31:
+            return False
         started = process_started(pid)
-        return session if started is None or started and was != started else None
+        return started is None or started != "" and started != was
+
+    @staticmethod
+    def _drop(path, payload):
+        """Removes the lock file if it still holds payload; False when it doesn't, or can't be removed."""
+        aside = path.with_name(".waffle.pending-" + uuid.uuid4().hex + ".waffle-lock")
+        try:
+            os.rename(str(path), str(aside))
+        except OSError:
+            return False
+        try:
+            same = read_regular(aside, LOCK_TEXT_CAP)[0] == payload
+        except (HostError, OSError):
+            same = False
+        try:
+            if not same:   # someone took it over in between: it goes back, unless a newer one is there
+                try:
+                    os.link(str(aside), str(path), follow_symlinks=False)
+                except FileExistsError:
+                    pass
+                except OSError:   # no hard links on this drive
+                    os.rename(str(aside), str(path))
+                    return False
+            os.unlink(str(aside))
+        except OSError:
+            pass
+        return same
 
     def listing(self, project):
         project = Path(project)
@@ -786,10 +818,7 @@ class CollabLocks:
             try:
                 payload, modified = read_regular(project.parent / name, LOCK_TEXT_CAP)
                 text = payload.decode("utf-8")
-                gone = self._abandoned(text)
-                if gone is not None:
-                    if self._current(project.parent / name) == (True, gone):
-                        os.unlink(str(project.parent / name))
+                if self._abandoned(text) and self._drop(project.parent / name, payload):
                     continue
                 locks.append({"key": key, "text": text, "modified": round(modified * 1000)})
             except (HostError, UnicodeError, OSError):
@@ -813,7 +842,7 @@ class CollabLocks:
         try:
             value = json.loads(read_regular(path, LOCK_TEXT_CAP)[0])
             return True, value.get("session") if isinstance(value, dict) else None
-        except (HostError, ValueError, OSError):
+        except (HostError, ValueError, RecursionError, OSError):
             return True, None
 
     def record(self, data):
@@ -826,7 +855,7 @@ class CollabLocks:
         if not isinstance(value, dict):
             raise HostError("Lock data must be a small JSON object.")
         record = {"atrium-lock": 1, "machine": self.machine, "session": self.session, "pid": os.getpid(),
-                  "started": process_started(os.getpid()) or "", "written": round(time.time() * 1000), "data": value}
+                  "started": self.boot + ":" + (process_started(os.getpid()) or ""), "written": round(time.time() * 1000), "data": value}
         return json.dumps(record, sort_keys=True, ensure_ascii=True).encode("ascii")
 
     def write(self, project, key, data, mode):
@@ -897,7 +926,7 @@ class CollabLocks:
             try:
                 if json.loads(lock["text"]).get("session") == self.session:
                     self.remove(project, lock["key"])
-            except (ValueError, AttributeError, HostError):
+            except (ValueError, RecursionError, AttributeError, HostError):
                 continue
 
 

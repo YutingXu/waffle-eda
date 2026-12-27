@@ -77,20 +77,21 @@ namespace Waffle.Windows
         static readonly int OwnProcess = Process.GetCurrentProcess().Id;
         static readonly string OwnStart = Started(OwnProcess) ?? "";
 
-        /// Written on this computer by a Waffle that has ended (a crash, or killed): nobody holds it.
-        bool Abandoned(string text, out string session)
+        /// Written on this computer, since the user signed in, by a Waffle that has ended (a crash, or killed):
+        /// nobody holds it. A copied disk or profile has the same machine id but another SignInMark.
+        bool Abandoned(string text)
         {
-            session = null;
             Dictionary<string, object> value;
             try { value = Json.Parse(text) as Dictionary<string, object>; } catch (JsonException) { return false; }
             object m, s, p, t;
-            if (value == null || !value.TryGetValue("machine", out m) || m as string != Machine || !value.TryGetValue("session", out s) ||
-                !value.TryGetValue("pid", out p) || !(p is double id) || id < 1 || id > int.MaxValue || id != Math.Floor(id)) return false;
-            session = s as string;
-            if (session == null || session == Session) return false;
+            if (value == null || !value.TryGetValue("machine", out m) || m as string != Machine ||
+                !value.TryGetValue("session", out s) || s as string == Session ||
+                !value.TryGetValue("pid", out p) || !(p is double id) || id < 1 || id > int.MaxValue || id != Math.Floor(id) ||
+                !value.TryGetValue("started", out t) || !(t is string was) || string.IsNullOrEmpty(fs.SignInMark) ||
+                !was.StartsWith(fs.SignInMark + ":", StringComparison.Ordinal)) return false;
+            was = was.Substring(fs.SignInMark.Length + 1);
             var started = Started((int)id);
-            if (started == null) return true;
-            return started != "" && value.TryGetValue("started", out t) && t is string was && was != "" && was != started;
+            return started == null || started != "" && was != "" && was != started;
         }
 
         static void CheckProject(string project)
@@ -120,12 +121,7 @@ namespace Waffle.Windows
                     var path = fs.Join(folder, name);
                     var read = fs.ReadRegular(path, TextCap);
                     var text = new UTF8Encoding(false, true).GetString(read.Bytes);
-                    string session, now;
-                    if (Abandoned(text, out session))
-                    {
-                        if (Current(path, out now) && now == session) fs.Unlink(path);
-                        continue;
-                    }
+                    if (Abandoned(text) && fs.RemoveIfUnchanged(path, read.Bytes)) continue;
                     locks.Add(new Dictionary<string, object> { { "key", key }, { "text", text }, { "modified", Millis(read.ModifiedUtc) } });
                 }
                 catch (Exception) { }
@@ -168,7 +164,7 @@ namespace Waffle.Windows
             if (value == null) throw new HostError("Lock data must be a small JSON object.");
             var record = new SortedDictionary<string, object>(StringComparer.Ordinal) {
                 { "atrium-lock", 1 }, { "data", value }, { "machine", Machine }, { "pid", (long)OwnProcess },
-                { "session", Session }, { "started", OwnStart }, { "written", Millis(DateTime.UtcNow) } };
+                { "session", Session }, { "started", fs.SignInMark + ":" + OwnStart }, { "written", Millis(DateTime.UtcNow) } };
             return Encoding.UTF8.GetBytes(Json.Write(new Dictionary<string, object>(record)));
         }
 

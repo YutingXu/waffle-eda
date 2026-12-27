@@ -75,6 +75,11 @@ namespace Waffle.Windows
         bool IsFile(string path);
         /// Removes a file or a link to a file at exactly that name.
         void Unlink(string path);
+        /// Removes the file if it still holds exactly these bytes; false when it doesn't, or can't be removed.
+        bool RemoveIfUnchanged(string path, byte[] bytes);
+        /// A random value for this sign-in on this computer, the same in every Waffle of the user and never
+        /// part of a copied disk or profile; null when there is none.
+        string SignInMark { get; }
         void EnsurePrivateFolder(string folder);
         IHeldFile OpenHeld(string path);
         /// Volume and file id of what the path points to; null when missing.

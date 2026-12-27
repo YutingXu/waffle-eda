@@ -912,11 +912,21 @@ namespace Waffle.Windows.Tests
             double running = System.Diagnostics.Process.GetCurrentProcess().Id, ended = Enumerable.Range(1, 4000).Select(i => 4000000 + i * 4)
                 .First(id => { try { using (System.Diagnostics.Process.GetProcessById(id)) return false; } catch (ArgumentException) { return true; } });
             var own = (Dictionary<string, object>)Json.Parse(Encoding.UTF8.GetString(a.Record("{}")));
-            Check(!Listed(Left(a.Machine, ended, "1")), "a lock whose Waffle has ended is dropped");
+            string here = fs.SignInMark + ":";
+            Check(!Listed(Left(a.Machine, ended, here + "1")), "a lock whose Waffle has ended is dropped");
             Check((bool)a.Write(project, "d-left", "{}", "create")["written"], "and its document can be locked at once");
-            Check(!Listed(Left(a.Machine, running, "1")), "also when another process has its id now");
+            Check(!Listed(Left(a.Machine, running, here + "1")), "also when another process has its id now");
             Check(Listed(Left(a.Machine, running, (string)own["started"])), "another window of a running Waffle keeps its lock");
-            Check(Listed(Left(b.Machine, ended, "1")), "another computer's process can't be judged here");
+            Check(Listed(Left(b.Machine, ended, here + "1")), "another computer's process can't be judged here");
+            Check(Listed(Left(a.Machine, ended, "other:1")), "nor one on a copy of this computer, with its machine id");
+            Check(Listed(Left(a.Machine, ended, "1")) && Listed(Left(a.Machine, ended, null)), "nor one without the mark, as older versions write");
+            fs.SignInMark = null;
+            Check(Listed(Left(a.Machine, ended, ":1")), "nothing is judged without a mark");
+            fs.SignInMark = "this-sign-in";
+            var taken = Left(b.Machine, ended, "other:1");
+            fs.BeforeRemove = path => File.WriteAllText(path, taken);
+            Check(Listed(Left(a.Machine, ended, here + "1")) && File.ReadAllText(left) == taken, "a lock taken over meanwhile stays");
+            fs.BeforeRemove = null;
             File.Delete(left);
             a.Write(project, "s-a", "{\"kind\":\"presence\"}", "create");
             b.RemoveOwn(project);

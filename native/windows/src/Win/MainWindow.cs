@@ -719,9 +719,11 @@ namespace Waffle.Windows
         }
 
         // Wait: ask again later if the page still has not answered. WebView2 reports a hang only once.
+        int waits;
         async void AskAgainLater()
         {
             var waiting = core;
+            var wait = ++waits;
             if (waiting == null) return;
             try
             {
@@ -729,7 +731,7 @@ namespace Waffle.Windows
                 if (await Task.WhenAny(answer, Task.Delay(30000)) == answer) return;
             }
             catch (Exception) { return; }
-            if (!IsDisposed && core == waiting && !showingProcessFailure) AskAboutFailure(true);
+            if (!IsDisposed && core == waiting && wait == waits && !showingProcessFailure) AskAboutFailure(true);
         }
 
         // The same questions as macOS and Linux (EditorRestart).

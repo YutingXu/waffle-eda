@@ -281,6 +281,38 @@ namespace Waffle.Windows
 
         public void Unlink(string path) { Native.DeleteFileW(path); }
 
+        // One handle reads and deletes, and lets nobody write, replace or delete the file meanwhile.
+        public bool RemoveIfUnchanged(string path, byte[] bytes)
+        {
+            using (var h = Native.CreateFileW(path, Native.GENERIC_READ | Native.DELETE, Native.FILE_SHARE_READ, IntPtr.Zero,
+                Native.OPEN_EXISTING, Native.FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
+            {
+                if (h.IsInvalid || IsLinkTag(h)) return false;
+                using (var stream = new FileStream(h, FileAccess.Read))
+                {
+                    if (stream.Length != bytes.Length) return false;
+                    foreach (var b in bytes) if (stream.ReadByte() != b) return false;
+                    int remove = 1;
+                    return Native.SetFileInformationByHandle(h, Native.FileDispositionInfo, ref remove, sizeof(int));
+                }
+            }
+        }
+
+        // A volatile registry value: Windows keeps it in memory until the user signs out, never on disk.
+        static readonly Lazy<string> signInMark = new Lazy<string>(() =>
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\WaffleSignIn", true, Microsoft.Win32.RegistryOptions.Volatile))
+                {
+                    if (!(key.GetValue("mark") is string)) key.SetValue("mark", Guid.NewGuid().ToString("N"));
+                    return key.GetValue("mark") as string;
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException) { return null; }
+        });
+        public string SignInMark => signInMark.Value;
+
         public void EnsurePrivateFolder(string folder) { Directory.CreateDirectory(folder); }
 
         public IHeldFile OpenHeld(string path) => new HeldFile(path);
