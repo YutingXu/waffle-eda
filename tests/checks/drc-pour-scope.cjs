@@ -42,7 +42,7 @@ try {
   // were replaced (once the copper is verified: until then the pass reads only its state). The layers that have copper
   // are the same, so the types that read only those have nothing new to read, and the board has no regions for the one that
   // reads each pour's copper alone.
-  const copper = [...R.rulesReadingPours(rules.list, types)].filter(([t, reads]) => t !== "polygonConnect" && reads !== "layers" && reads !== "pours").map(([t]) => t).sort(), ran = calls.flatMap(c => c.split(","));
+  const copper = [...R.rulesReadingPours(rules.list, types)].filter(([t, reads]) => t !== "polygonConnect" && ["board", "features"].includes(reads)).map(([t]) => t).sort(), ran = calls.flatMap(c => c.split(","));
   assert.deepEqual(ran.filter(t => t !== "polygonConnect").sort(), copper, "no Clearance, Width or other check runs");
   assert.ok(ran.length <= copper.length + 1, "each once: " + ran);
   const full = drc0(doc, defs, rules, {types, limit: 5000}).violations, key = v => JSON.stringify([v.type, v.ruleId, v.id, v.otherId, v.title]);
@@ -63,7 +63,6 @@ try {
   Object.defineProperty(board, "pcbDrawing", {enumerable: true, value: Object.defineProperty({}, "pours", {enumerable: true, get() { read = true; return pours; }})});
   const scope = {languageVersion: 1, source: "object"}, readers = [];
   for (const [type, t] of Object.entries(R.types)) {
-    if (R.NET_WIDE.has(type) || t.pourCheck) continue;
     const rule = {id: type, type, name: type, enabled: true, priority: 1, scope, ...(t.two && {scope2: scope}),
       ...Object.fromEntries((t.fields || []).filter(f => (f.default ?? f.def) !== undefined).map(f => [f.key, f.default ?? f.def])), ...(type === "zClearance" && {pours: true})};
     read = false;
@@ -71,9 +70,25 @@ try {
     if (read) readers.push(type);
     assert.ok(!read || R.rulesReadingPours([rule]).has(type), type + " reads poured copper: rules.js has to say so (poured)");
   }
-  assert.ok(readers.length >= 5, "read by " + readers);
+  assert.ok(readers.length >= 8, "read by " + readers);
+  // A new type cannot be forgotten: each says it, and one that does not counts as reading the copper.
+  assert.deepEqual(Object.keys(R.types).filter(type => R.types[type].poured !== false && typeof R.types[type].poured !== "function"), []);
+  const {poured} = R.types.holeSize;
+  delete R.types.holeSize.poured;
+  try { assert.deepEqual([...R.rulesReadingPours([{type: "holeSize"}])], [["holeSize", "features"]]); } finally { R.types.holeSize.poured = poured; }
+  assert.equal(R.rulesReadingPours([{type: "holeSize"}]).size, 0);
   assert.deepEqual([...R.rulesReadingPours([{type: "zClearance"}, {type: "width"}, {type: "width", impedanceProfile: "p"}, {type: "creepage", enabled: false}])], [["width", "features"]]);
   console.log("ok - the checks that read poured copper are those rules.js names: " + readers.join(", "));
+}
+
+// A caller that shows how far the check is hears the name of each rule type once, in order (rules.js begin).
+{
+  const told = [];
+  R.checkBoard(doc, defs, rules, {tell: step => told.push(step)});
+  assert.ok(told.every((step, k) => !k || step.index > told[k - 1].index));
+  const names = new Set([...Object.values(R.types).map(t => t.title), "Poured copper"]);
+  assert.ok(told.length > 5 && told.every(step => names.has(step.label)), "each step has its name: " + told.map(step => step.label));
+  console.log("ok - the check tells which rule type it is at");
 }
 
 // The check after an edit runs on the objects near it. What it reads of the copper (the layers that are planes, the
