@@ -231,20 +231,32 @@ globalThis.WaffleAssemblyFit = (() => {
     const flat = G.WaffleSTEP.flattenLoop(loop, C.CHORD), pts = Array.from({length: flat.length / 2}, (_, i) => [flat[2 * i], flat[2 * i + 1]]), [xs, ys] = [0, 1].map(i => pts.map(p => p[i]));
     return standing({...more, box: bounds(M, [Math.min(...xs), Math.min(...ys), z0, Math.max(...xs), Math.max(...ys), z1]), body: {pts, holes: null, z0, z1, M, hasStepMesh: false}}, null, IDENTITY);
   });
-  // The shortest way found between two ends that keeps out of their own boards, by going straight on towards an edge first. When none
-  // does, the shortest one: that it goes through a board is told then.
+  // The boards of two ends, and whether a way keeps out of them.
+  const slabsOf = ({list}, ...ends) => list.filter(v => v.id === "board" && ends.some(end => v.instance === end.instance));
+  const freeOf = (slabs, stock) => way => { let hit = false; if (slabs.length) C.pairs([...piecesOf(way, {...stock, mark: 0}), ...slabs], EPS, true, (p, q) => { hit ||= (p.instance === null) !== (q.instance === null) && meet(p, q, 0)?.depth !== undefined; }); return !hit; };
+  // The shortest way found between two ends that keeps out of their own boards, by going round what is in the way. A way with folds is also
+  // tried with the folds further on, past an edge. When none does, the shortest one: that it goes through a board is told then.
   function between(stage, a, b, stock) {
-    const {matrices, list} = stage, slabs = list.filter(v => v.id === "board" && (v.instance === a.instance || v.instance === b.instance));
-    const free = way => { let hit = false; if (slabs.length) C.pairs([...piecesOf(way, {...stock, mark: 0}), ...slabs], EPS, true, (p, q) => { hit ||= (p.instance === null) !== (q.instance === null) && meet(p, q, 0)?.depth !== undefined; }); return !hit; };
+    const {matrices} = stage, slabs = slabsOf(stage, a, b), free = freeOf(slabs, stock);
     const leads = [[a, 1], [b, -1]].map(([end, k]) => { const board = slabs.find(v => v.instance === end.instance), past = board ? pastEdge(matrices.get(end.instance), board.own, end.p, end.t.map(v => k * v)) : 0, most = Math.max(end.lead, past + stock.thickness + .5); return past > 0 ? PARTS.map(k => end.lead + k * (most - end.lead)) : [end.lead]; });
     const ways = Way.routes(a, b, stock, [a.lead, b.lead]), [first] = ways, told = (way, free) => ({...way, free});
     if (!first || free(first)) return first ? told(first, true) : null;
+    const solids = slabs.map(v => v.tree().tris);
     let clear = null;
-    for (const lead of leads[0].flatMap(m => leads[1].map(n => [m, n]))) {
+    const shorter = way => !clear || costOf(way, stock) < costOf(clear, stock);
+    if (ways.some(way => way.creases)) for (const lead of leads[0].flatMap(m => leads[1].map(n => [m, n]))) {
       const list = lead[0] === a.lead && lead[1] === b.lead ? ways.slice(1) : Way.routes(a, b, stock, lead);
-      clear = list.filter(way => !clear || costOf(way, stock) < costOf(clear, stock)).find(free) ?? clear;
+      clear = list.filter(shorter).find(free) ?? clear;
     }
+    for (const way of ways) if (shorter(way)) { const round = Way.past(way, stock, solids, clear ? costOf(clear, stock) - costOf(way, stock) + way.length : Infinity); if (round && free(round)) clear = round; }
     return clear ? told(clear, true) : told(first, false);
+  }
+  // The way at the length the cable has, clear of the two boards when such a shape is found. Round an edge it may also go at a greater distance.
+  function shapeOf(stage, a, b, stock, way, has) {
+    const slabs = slabsOf(stage, a, b), up = a.up.map((v, k) => v + b.up[k]), clear = way => way && Way.shaped(way, has, up, freeOf(slabs, stock));
+    let shape = way.free ? clear(way) : null;
+    for (const away of way.free ? [8, 4, 2, 1] : []) shape ??= clear(Way.past(way.direct ?? way, stock, slabs.map(v => v.tree().tris), has, away));
+    return shape ?? Way.shaped(way, has, up);
   }
   // How far of the way to the edge a cable goes straight on, to find a way past it that is not much too long.
   const PARTS = [0, .3, .6, 1];
@@ -279,7 +291,7 @@ globalThis.WaffleAssemblyFit = (() => {
         else if (has < needs - EPS) say("cable-length", "Error", p, q, "short", run.name + " is too short" + ends + ". It is " + mm(has) + " long and needs " + told + ".", [has, needs]);
         else if (has - less - NEAR < needs) say("cable-length", "Warning", p, q, "tight", run.name + " is " + mm(has) + (less ? " (or " + mm(less) + " less)" : "") + " long" + ends + " and needs " + told + ", which is good to about " + NEAR + " mm.", [has, needs]);
         if (way.creases) say("cable-route", "Hint", p, q, "folds", run.name + " needs " + count(way.creases, "fold", "folds") + ends + ". Ask the cable maker whether this cable may be creased.", [way.creases]);
-        const drawn = has > needs && Way.shaped(way, has, a.up.map((v, k) => v + b.up[k])) || way;
+        const drawn = has > needs && shapeOf(stage, a, b, stock, way, has) || way;
         return {...out, has, needs, spare: has === null ? null : round(has - needs, 1), creases: way.creases, way, drawn, up: a.up};
       });
       return {run, cable, stock, plugs, spans, ...(propose && {proposals: proposalsOf(stage, cable, on, at, stock)})};
