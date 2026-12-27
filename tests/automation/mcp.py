@@ -4258,6 +4258,15 @@ class UsabilityAndInspectionTests(Client, unittest.TestCase):
             "document_id": "sch", "changes": [{"designator": "R2", "designator_height": 1.2}]}}, error=True, timeout=60)
         self.assertIn("changes[0].designator_height", refused)
         self.assertIn("PCB", refused)
+        # Issue #918: refAt warns when shadowed by an explicit designator; designator_placement moves it through Format 2.0.
+        shadowed = self.tool("run_command", {"command": "edit_components", "mode": "plan", "args": {
+            "document_id": "pcb", "changes": [{"designator": "C1", "refAt": [0, 10.5]}]}}, timeout=60)
+        self.assertTrue(any("shadowed" in w and "designator_placement" in w for w in shadowed["untrusted_design_text"]["warnings"]))
+        moved = self.tool("run_command", {"command": "edit_components", "mode": "write", "args": {
+            "document_id": "pcb", "changes": [{"designator": "C1", "designator_placement": {"x": 0, "y": 10.5}}]}}, timeout=60)
+        self.assertNotIn("warnings", moved.get("untrusted_design_text", {}))
+        parts = {i["ref"]: i for d in read_design(self.path)["documents"] if d["kind"] == "pcb" for i in d["items"] if i.get("kind") == "part"}
+        self.assertEqual(parts["C1"]["designator"], {"x": 0, "y": 10.5, "angle": 90, "height": 1})
 
     def test_listed_item_of_every_kind_adds_back_unchanged(self):
         # A read gives model fields only and add_items takes every persisted one: one listed object of each kind,

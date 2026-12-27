@@ -119,14 +119,32 @@ globalThis.WaffleSwap = (() => {
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
+    const cloneLabels=rows=>Array.isArray(rows)?rows.map(a=>({...a,at:Array.isArray(a.at)?a.at.slice():a.at})):null;
     const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),refAt:p.refAt,valueAt:p.valueAt,
+      designator:p.designator,boardLabels:p.boardLabels,hiddenBoardLabels:p.hiddenBoardLabels,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
       const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle},flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
       else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
-      if(opts.text){set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;}
+      if(opts.text){
+        set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;
+        if(kind==="pcb"){
+          if(p.designator!=null||q.designator!=null)set.designator=q.designator?{...q.designator}:null;
+          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=cloneLabels(q.boardLabels);
+          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=cloneLabels(q.hiddenBoardLabels);
+          // When keeping each part on its own side across a Top/Bottom swap, reflect copied PCB
+          // designator/boardLabels to match the destination side (leaving refAt/valueAt untouched).
+          if(!flips&&q.side!==sideOf(p)&&A().pcbMirror?.partText){
+            const m={designator:set.designator,boardLabels:set.boardLabels,hiddenBoardLabels:set.hiddenBoardLabels};
+            A().pcbMirror.partText(m);
+            if("designator" in set)set.designator=m.designator;
+            if("boardLabels" in set)set.boardLabels=m.boardLabels;
+            if("hiddenBoardLabels" in set)set.hiddenBoardLabels=m.hiddenBoardLabels;
+          }
+        }
+      }
       ops.push({doc:doc.id,id:p.id,...(flips&&{side:q.side}),set});
       if(kind==="schematic")moves.push(...pinMoves(p,def,kind,set));
     });

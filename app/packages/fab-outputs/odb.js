@@ -801,7 +801,8 @@ globalThis.WaffleODB = (() => {
     files.set(root+"profile",shape.output());
     const featureIds=new Map(schema.layers.filter(l=>l.type!=="DIELECTRIC" && l.type!=="COMPONENT")
       .map(l=>[l,schema.layers.length*(index+1)+l.uid]));
-    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds);
+    const films=schema.films.get(model);
+    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds,settings,films);
     const repeats=(model.panel?.instances||[]).filter(inst=>!inst.mirror).map(inst=>{
       const child=children.get(inst.board.id);
       const datum=F.originFor(child.model,settings), at=xy.raw(inst.T(datum));
@@ -815,7 +816,6 @@ globalThis.WaffleODB = (() => {
       ...(rfStep?[".rigid_flex=yes",".stackup_zones="+rfStep.regions.length,".bend_count="+rfStep.bends.length]:[])];
     if (stepAttrs.length) files.set(root+"attrlist",text([xy.units,...stepAttrs]));
     const groups=new Map(schema.drills.get(model).map(({row,group})=>[row,group]));
-    const films=schema.films.get(model);
     for (const layer of schema.layers) {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
@@ -846,9 +846,7 @@ globalThis.WaffleODB = (() => {
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film?.openings||[]) {
-          const before=t.rows.length;
           surface(t,pointRing(cwPoints(opening.poly),xy.raw));
-          fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
         }
       } else if (layer.subtype==="STIFFENER") {
         const side=layer.side==="BOTTOM"?"Bottom":"Top";
