@@ -157,6 +157,13 @@ const pinAt = (doc, defs, ref, n, kind) => {
   const bare = I.readSet([{name: "bare.epcb", bytes: enc.encode(v2.split("\n").filter(l => !l.includes("PHYS")).join("\n"))}])[0].documents[0];
   assert.equal(bare.stackup, undefined);
   assert.ok(bare.notes.some(n => /gives no thickness/.test(n)));
+  // A panel lists the same table once for each of its boards. A table without the dielectric is not used, and the note says why.
+  const read = lines => I.readSet([{name: "more.epcb", bytes: enc.encode(lines.join("\n"))}])[0].documents[0], lines = v2.split("\n"), table = lines.filter(l => l.includes("PHYS"));
+  const panel = read([...lines, ...table, ...table]), partial = read(lines.filter(l => !l.includes("FR4")));
+  assert.deepEqual(panel.stackup?.layers.map(l => l.thickness), read(lines).stackup.layers.map(l => l.thickness));
+  assert.ok(!panel.notes.some(n => /standard layer stack/.test(n)));
+  assert.equal(partial.stackup, undefined);
+  assert.deepEqual(partial.notes.filter(n => /standard layer stack/.test(n)).map(n => n.split(",")[0]), ["The thicknesses in the file do not cover every copper layer and what is between them"]);
 }
 
 // ------------------------------------------------------------------ Pro V3 and V4: .eprj3 folders and .epro2 archives

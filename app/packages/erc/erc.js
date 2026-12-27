@@ -484,7 +484,9 @@ globalThis.WaffleERC = (() => {
     const sheets = (project.documents || []).filter(d => d.kind === "schematic");
     const boards = (project.documents || []).filter(d => d.kind === "pcb");
     let messages = [];
-    const reuse = list => { for (const m of list) messages.push(m.time === now ? m : {...m, time:now}); };
+    // redate: false (live checking) leaves a kept finding the same object, with the time it was found, so that what did
+    // not change is seen by identity.
+    const reuse = list => { for (const m of list) messages.push(options.redate === false || m.time === now ? m : {...m, time:now}); };
     // Scoped ERC rules of the project rule book (project-rules.js): the first matching rule of a check sets
     // its level for that finding (off drops it); unscoped rules are cfg (the project.erc mirror) as before.
     const scoped = options.scoped !== undefined ? options.scoped : scopedRules(project);
@@ -777,7 +779,7 @@ globalThis.WaffleERC = (() => {
       }
     }
     for (const g of graphs) {
-      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid;
+      const doc = g.doc, e = options.entries.get(doc), grid = doc.grid ?? 1.27, physSig = cfgSig + "|" + grid + "|" + project.units;
       if (reusableScopes && e?.phys && e.physSig === physSig) reuse(e.phys);
       else {
       const start = messages.length;
@@ -820,7 +822,7 @@ globalThis.WaffleERC = (() => {
       // Off-grid electrical objects.
       if (grid > 0) {
         const skip = pt => g.suppresses(A.pointKey(pt), "offGrid");
-        const gridLabel = Math.round(grid * 1e4) / 1e4 + " mm";
+        const gridLabel = A.units.format(grid, project.units);
         const flagOff = (msg, i, pt, sig = i.id) => report("offGrid", doc, msg + " (grid " + gridLabel + ")", i, pt, {sig:"offGrid:" + sig});
         const visiblePinsByPart = new Map();
         for (const c of g.contacts) if (!c.pin.hidden) pushMap(visiblePinsByPart, c.i.id, c.pin);
@@ -1019,7 +1021,7 @@ globalThis.WaffleERC = (() => {
     // Say when imported sheets lack objects that ERC relies on.
     const omitted = /(\d+) × (No ERC markers|bus connectivity|bus entries|buses|harness [a-z]+|signal harnesses|sheet entries|hierarchical sheet symbols)/g;
     for (const sheet of sheets) {
-      const found = [...(sheet.notes || []).join(" ").matchAll(omitted)].map(m => m[1] + " " + m[2]);
+      const found = [...(sheet.notes || []).join(" ").matchAll(omitted)].map(m => m[1] + " " + (m[1] === "1" ? m[2].replace(/(bus|harness)es$|ies$|s$/, (s, stem) => stem || (s === "ies" ? "y" : "")) : m[2]));
       if (found.length) messages.push({class:"Info", source:"Compiler", check:"importNotice", document:sheet.name, documentId:sheet.id, time:now,
         text:"Imported without " + list(found, 6) + ". Related pins and nets may be reported."});
     }

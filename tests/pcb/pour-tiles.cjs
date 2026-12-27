@@ -13,7 +13,7 @@
 //   - the same islands kept (count).
 // Run: scripts/test-jsc.sh pour-tiles   (ATRIUM_ENGINE=wasm|js picks the core).
 const assert=require("node:assert/strict");
-for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","stackup","rigid-flex","polygon-pour"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const PP=WafflePolygonPour,A=Waffle,I=PP._internal,CORE=I.core,EPS=1;
@@ -41,6 +41,14 @@ function board(variant){
   const p3=PP.make(rect(3,3,9,8),{net:"S1",layer:"Top",pourIndex:3,removeDeadCopper:false});
   d.items.push(p0,p1,p2,p3);
   if(variant===2)d.items.push(PP.make(rect(20,5,23,9),{layer:"Top",cutout:true}));
+  // A part of the board without Top, over a pour's border and across one of its sides.
+  if(variant===3){
+    const s=WaffleStackup.preset(2);delete s.derived;
+    s.substacks=[{id:"flex",name:"Flex",flex:true,layers:WaffleStackup.flexLayers(["Bottom"],s.layers.filter(WaffleStackup.isCopper))}];
+    d.stackup=JSON.parse(JSON.stringify(s));
+    assert.ok(WaffleRigidFlex.splitRegion(d,{a:[14,0],b:[22,20]}).ok);
+    WaffleRigidFlex.assignStack(d,WaffleRigidFlex.regionsResolved(d).regionAt([28,10]).id,"flex");
+  }
   return d;
 }
 function edit(d){
@@ -122,7 +130,7 @@ function compare(doc,state,E,box,label){
 }
 
 let worst=0,edits=0,tilesSolved=0,fullMs=0,tileMs=0;
-for(const variant of [0,1,2]){
+for(const variant of [0,1,2,3]){
   const doc=board(variant);
   const st=PP.tiles.build(doc,defs,{});
   const E=PP.tiles.engine();
@@ -140,6 +148,8 @@ for(const variant of [0,1,2]){
     worst=Math.max(worst,compare(doc,st,E,box,"v"+variant+" edit "+k).worst);fullMs+=performance.now()-t1;
     edits++;
   }
+  if(variant===3)for(const s of st.specs)if(doc.items.find(i=>i.id===s.id).layer==="Top")for(const {ring} of E.kept(s.id))for(let i=0;i<ring.length;i+=2)
+    assert.ok(ring[i]/s.S+s.ox<=14+8*(ring[i+1]/s.S+s.oy)/20+1e-4,"no tile has copper where the board has no Top");
   // A full rebuild of the same board gives the same pieces as the incremental sessions.
   const again=PP.tiles.build(doc,defs,{}),E2=PP.tiles.engine();E2.init(again.specs,again.ord);E2.run();
   for(const s of again.specs){
@@ -147,6 +157,24 @@ for(const variant of [0,1,2]){
     const canon=r=>{const n=r.length>>1;let m=0;for(let i=1;i<n;i++)if(r[2*i]<r[2*m]||(r[2*i]===r[2*m]&&r[2*i+1]<r[2*m+1]))m=i;const o=[];for(let i=0;i<n;i++)o.push(r[2*((m+i)%n)],r[2*((m+i)%n)+1]);return o.join(",");};
     const key=E=>E.kept(s.id).map(p=>canon(p.ring)+"|"+p.holes.map(canon).sort().join("|")).sort().join("\n");
     assert.equal(key(E2),key(E),"v"+variant+" "+s.id+": incremental pieces equal a fresh tiling");
+  }
+}
+// A cutout beside a pour's own box keeps the pour's board clearance in the tiles too, before and after an edit there.
+{
+  const doc=A.sheet("pcb","Cutout"),sides=ring=>ring.map((a,i)=>({kind:"line",a,b:ring[(i+1)%ring.length]}));doc.outline=rect(0,0,30,20);
+  doc.boardShape={version:1,contour:sides(doc.outline),cutouts:[sides(rect(15.5,6,20,12))],sig:WaffleBoardShape.signature(doc.outline)};
+  const via={id:"v",kind:"via",x:13.2,y:9,net:"S1",drill:.3,diameter:.6,layer:"Multi"};
+  doc.items.push(PP.make(rect(2,2,15,18),{id:"beside",net:"GND",layer:"Top",boardClearance:1.1,removeDeadCopper:false}),via);
+  const st=PP.tiles.build(doc,defs,{}),E=PP.tiles.engine();E.init(st.specs,st.ord);E.run();E.takeChanged();
+  for(let k=0;k<2;k++){
+    if(k){via.y+=.5;E.update(PP.tiles.diff(doc,defs,st,{}).diffs,st.ord);E.run();E.takeChanged();}
+    compare(doc,st,E,[13,5,15,13],"a cutout beside the pour "+k);
+    const s=st.specs[0];let right=0;
+    for(const {ring} of E.kept("beside"))for(let i=0;i<ring.length;i+=2){
+      const x=ring[i]/s.S+s.ox,y=ring[i+1]/s.S+s.oy;right=Math.max(right,x);
+      assert.ok(Math.hypot(Math.max(0,15.5-x),Math.max(0,6-y,y-12))>=1.1,"copper at "+x+", "+y);
+    }
+    assert.equal(right,15,"the pour keeps its edge away from the cutout");
   }
 }
 // The diff only touches what changed: a move far from a small pour leaves its tiles alone.
@@ -186,6 +214,20 @@ for(const variant of [0,1,2]){
   const d=PP.tiles.diff(doc,defs,st,{}),r=PP.tiles.message(E,{op:"update",diffs:d.diffs,order:st.ord,run:true}).msg;
   const ids=Object.keys(r.out);assert.ok(ids.length>=1,"changed pours reported");
   for(const id of ids){const o=r.out[id];assert.ok(o.changed.length&&o.tiles.length>=o.changed.length);assert.ok(o.tiles.every(t=>t.rings.every(f=>f instanceof Float64Array)));}
+}
+// An edit looks through the whole board a fixed number of times, however many pours the board has.
+{
+  const passes=pours=>{
+    const doc=A.sheet("pcb","Many");doc.outline=rect(0,0,10*pours,10);
+    for(let k=0;k<pours;k++)doc.items.push(PP.make(rect(10*k+.5,.5,10*k+9.5,9.5),{id:"p"+k,layer:"Top",net:"GND",pourIndex:k}));
+    const via={id:"via",kind:"via",x:5,y:5,net:"S1",diameter:.6,drill:.3,layer:"Multi"};doc.items.push(via);
+    const st=PP.tiles.build(doc,defs,{});let n=0;
+    for(const [name,of] of [[Symbol.iterator,Array.prototype.values],["filter",Array.prototype.filter]])
+      Object.defineProperty(doc.items,name,{configurable:true,value(...x){n++;return of.apply(this,x);}});
+    via.x+=.4;assert.equal(PP.tiles.diff(doc,defs,st,{},["via"]).diffs.length,pours);
+    return n;
+  };
+  assert.equal(passes(24),passes(3),"passes over the board for one edit");
 }
 // One edit touches both ends of a single plane and an independent offscreen
 // plane. Every published tile and its display halo must match a completed solve.
@@ -227,7 +269,7 @@ for(const removeDead of [false,true]){
     assert.equal(received.size,tiles.size);
   }
 }
-console.log("pour-tiles: "+edits+" edits on 3 boards, worst XOR sliver "+worst.toFixed(3)+" unit(s), "+tilesSolved+" tiles re-solved in "+tileMs.toFixed(0)+" ms (full repour + compare "+fullMs.toFixed(0)+" ms)");
+console.log("pour-tiles: "+edits+" edits on 4 boards, worst XOR sliver "+worst.toFixed(3)+" unit(s), "+tilesSolved+" tiles re-solved in "+tileMs.toFixed(0)+" ms (full repour + compare "+fullMs.toFixed(0)+" ms)");
 // Per-item signature cache: after in-place changes (a point of a track, a pin net), the signatures
 // equal those of a deep copy (new objects: no cache), so the cache never hides an edit.
 {

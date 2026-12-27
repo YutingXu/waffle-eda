@@ -61,7 +61,7 @@ module.exports = async function run(browser) {
     const dialog = page.locator("dialog[open]").filter({hasText: "Logo creator"});
     await dialog.locator('input[type="file"]').setInputFiles(path.join(__dirname, "../../app/brand/waffle-mark-butter.svg"));
     await dialog.getByRole("button", {name: "Place", exact: true}).click();
-    await page.waitForFunction(() => /Click to place the logo \(\d+ regions/.test(document.body.textContent));
+    await page.waitForFunction(() => /Click to place the logo \(\d+ regions?/.test(document.body.textContent));
     await page.keyboard.press("Escape");
 
     await place("Icon", [10, 10]);
@@ -82,7 +82,7 @@ module.exports = async function run(browser) {
         PP.apply(d, H.defs(), {project: H.project()});
       });
       await WaffleLazy.need(WaffleLazy.forAction("drc", "pcb"));
-      const result = await WaffleDRC.run(d, H.defs(), WaffleRules.stored(d, H.project()), {project: H.project()});
+      const result = await WaffleDRC.batch(d, H.defs(), WaffleRules.stored(d, H.project()), {project: H.project()});
       const files = WaffleFabOutputs.build(H.project(), d, {origin: "absolute"}).files;
       const regions = ext => files.find(f => f.name.endsWith(ext)).content.match(/G36\*/g)?.length || 0;
       return {pours: d.pcbDrawing.pours.filter(r => r.polygon === "gnd").length, complete: result.complete, copper: result.stats.copper,

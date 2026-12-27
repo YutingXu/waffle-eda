@@ -13,10 +13,11 @@
   // checker) keeps its own position in it.
   const history = [], KEEP = 2048;
   let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
-  // The refill worker (load) holds the board's rows packed (WafflePackedBoard): packs, and tables, what
-  // holds them. The design rule worker, which shares this file, holds them as they came: its checks read
-  // whole rows. open: the plain row that sliced data is being added to, not packed yet.
-  let packs = false, tables = null, open = null;
+  // The board's rows are packed (WafflePackedBoard), in this worker and in the design rule worker, which
+  // shares this file. tables: what holds them. open: the plain row that sliced data is being added to, not
+  // packed yet. A row as it was may be held long after its journal step is dropped, by a check that has not
+  // read that edit yet: its slot is given back once nothing holds it (releaseLater).
+  let tables = null, open = null;
   const mirrored = doc => !!doc && doc === project?.documents[board];
   // The first step after a position (steps are in order).
   function stepAfter(since) {
@@ -109,9 +110,9 @@
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
     importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
-    ready = packs = true;
+    ready = true;
   }
-  const held = row => packs ? tables.add(row) : row;
+  const held = row => tables.add(row);
   // Sliced data is on its way for the last row: it is plain until the next message of another type.
   function unseal() {
     const {items} = project.documents[board], at = items.lastIndexOf(lastRow);
@@ -124,7 +125,7 @@
   }
   function reset(message) {
     project = {...message.fields, documents:[], library:[]};
-    if (packs) tables = G.WafflePackedBoard.make();
+    tables = G.WafflePackedBoard.make();
     board = message.board; defs = new Map(); positions = null; order++; pending = specPending = previousCopper = incoming = null; mirrorSignatures = boardText = null;
     // A board sent whole again keeps its pours' sessions for the refill that follows (refill).
     carried = area?.sessions;
@@ -152,7 +153,7 @@
     if (history.length > 2 * KEEP) {
       const dropped = history.splice(0, KEEP);
       floor = dropped.at(-1).at;
-      if (packs) for (const {was} of dropped) if (was) tables.releaseLater(was);
+      for (const {was} of dropped) if (was) tables.releaseLater(was);
     }
     const meta = docMeta.get(project.documents[board]);
     if (meta) meta.items++;
@@ -360,7 +361,10 @@
     }
     if (rows.length || runs.length) post({type:"regions", id, rows, runs});
   }
-  function ensureServices(variant, length) {
+  // Text on copper is lettered as the editor letters it: a refill clears that ink, and a check asks whether the copper
+  // was poured round it.
+  const letterText = ({negation}) => G.WafflePolygonPour?.letterText(negation);
+  function ensureServices({variant, length}) {
     // Mirror the optional measurement services available to Repour All in the
     // editor. Opened rule libraries already load the shared query compiler.
     if (length && !G.WaffleLength) importScripts("../pcb-routing/length-tuning.js");
@@ -411,31 +415,33 @@
     else delete d.sourcePourSignature;
   }
   async function speculateRefill(message) {
-    const {id, overlay, removed = [], known, failed, variant, length} = message;
+    const {id, overlay, removed = [], known, failed} = message;
     specPending = null;
     if (!project || !project.documents?.[board]) {
       G.postMessage({type:"result", id, speculative:true, skipped:true});
       return;
     }
-    ensureServices(variant, length);
-    const doc = project.documents[board], P = G.WafflePolygonPour;
-    const savedItems = doc.items, byId = index(savedItems), rows = [];
-    doc.items = savedItems.slice();
+    letterText(message);ensureServices(message);
+    // The drop is another board: its own document in its own project. The journal has no versions for it, so no reader takes
+    // what it keeps of the board at rest for this one, and what is made here is kept for no other. Its list is frozen: no
+    // row changes, so a reader may keep what it made of the list (WaffleNoteFields).
+    const rest = project.documents[board], P = G.WafflePolygonPour;
+    const byId = index(rest.items), rows = [], items = rest.items.slice();
+    for (const entry of overlay || []) {
+      if (!entry || !entry.item) continue;
+      const pos = byId.get(entry.id);
+      if (pos == null) continue;
+      const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
+      items[pos] = row;
+      rows.push(row);
+    }
+    if (!rows.length) {
+      G.postMessage({type:"result", id, speculative:true, skipped:true});
+      return;
+    }
+    const doc = {...rest, items:Object.freeze(removed.length ? items.filter(i => !removed.includes(i.id)) : items)};
+    const scratchProject = {...project, documents:project.documents.map(d => d === rest ? doc : d)};
     try {
-      for (const entry of overlay || []) {
-        if (!entry || !entry.item) continue;
-        const pos = byId.get(entry.id);
-        if (pos == null) continue;
-        const row = entry.item.id === entry.id ? entry.item : {...entry.item, id:entry.id};
-        doc.items[pos] = row;
-        rows.push(row);
-      }
-      if (!rows.length) {
-        G.postMessage({type:"result", id, speculative:true, skipped:true});
-        return;
-      }
-      if (removed.length) doc.items = doc.items.filter(i => !removed.includes(i.id));
-      const scratchProject = {...project, documents:project.documents.slice()};
       G.WaffleSignals?.attach?.(scratchProject);
       const {ruleSet} = P._internal.heldRules(doc, {project:scratchProject});
       const scratchArea = {sessions:new Map(), basis:new Map()};
@@ -452,13 +458,12 @@
       if (drawing) streamDrawing(id, doc, drawing, result, {speculative:true});
       G.postMessage({type:"result", id, speculative:true, result});
     } finally {
-      doc.items = savedItems;
       G.WaffleSignals?.attach?.(project);
     }
   }
   async function refill(message) {
-    const {id, known, failed, incremental, variant, length} = message;
-    ensureServices(variant, length);
+    const {id, known, failed, incremental} = message;
+    letterText(message);ensureServices(message);
     versions = null;
     if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
@@ -629,6 +634,7 @@
           if (m.enclosure && !m.enclosure.cached) G.WaffleDRCWorker.rememberEnclosure?.(doc, m.enclosure);
           // A cancelled check is skipped. Its edits stay in the mirror for the next check.
           if (cancelled.delete(m.id)) continue;
+          letterText(m);
           versions = m.version ?? null;
           // Without an edit summary journal on this thread, give a delta its own item array.
           if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();

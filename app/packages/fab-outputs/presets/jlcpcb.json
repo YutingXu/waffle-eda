@@ -158,8 +158,8 @@
       "build": {"material": "FR-4 (Nan Ya NP-155F)", "thickness": {"v": 1.6, "src": "imp", "q": "0.8mm 1.0mm 1.2mm 1.6mm 2.0mm"}, "outerCopper": {"v": 1, "src": "imp"}, "innerCopper": {"v": 0.5, "src": "cap", "q": "Inner: 0.5 oz / 1 oz / 2 oz (default 0.5 oz)."},
         "finish": {"v": "HASL", "src": "cap"}, "mask": "Green", "silk": "White"},
       "limits": {
-        "track": {"v": 0.09, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
-        "space": {"v": 0.09, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
+        "track": {"v": 0.0889, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
+        "space": {"v": 0.0889, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
         "pthRing": {"v": 0.15, "src": "cap", "q": "PTH, multilayer, 1 oz: Recommended 0.20 mm or above; absolute minimum 0.15 mm."},
         "pthSlotMin": {"v": 0.35, "src": "cap", "q": "Plated slot min width: Multi-layer: 0.35mm."}
       },
@@ -216,8 +216,8 @@
       "build": {"material": "FR-4 (Nan Ya NP-155F)", "thickness": {"v": 1.6, "src": "imp"}, "outerCopper": {"v": 1, "src": "imp"}, "innerCopper": {"v": 0.5, "src": "cap"},
         "finish": {"v": "ENIG", "src": "cap", "q": "HASL is excluded for FR-4/HDI boards with 6 or more layers."}, "mask": "Green", "silk": "White"},
       "limits": {
-        "track": {"v": 0.09, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
-        "space": {"v": 0.09, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
+        "track": {"v": 0.0889, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
+        "space": {"v": 0.0889, "src": "cap", "q": "1 oz, multilayer: 0.09 / 0.09 mm (3.5 / 3.5 mil)"},
         "pthRing": {"v": 0.15, "src": "cap", "q": "PTH, multilayer, 1 oz: Recommended 0.20 mm or above; absolute minimum 0.15 mm."},
         "pthSlotMin": {"v": 0.35, "src": "cap", "q": "Plated slot min width: Multi-layer: 0.35mm."}
       },
@@ -361,7 +361,7 @@
     {"id": "jlcpcb-2l-fpc-0.12", "extends": "jlcpcb-2l-fpc", "variant": "FPC, 0.12 mm, 0.5 oz", "name": "JLCPCB 2-layer FPC, 0.12 mm", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},
       "summary": "JLCPCB's 2-layer flexible circuit with 25 µm polyimide and 0.5 oz copper, yellow coverlay, ENIG.",
       "build": {"thickness": {"v": 0.12, "src": "flex", "q": "2-Layer: 0.11 / 0.12 / 0.2 mm"}, "outerCopper": {"v": 0.5, "src": "flex"}},
-      "limits": {"track": {"v": 0.09, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}, "space": {"v": 0.09, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}},
+      "limits": {"track": {"v": 0.0889, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}, "space": {"v": 0.0889, "src": "flex", "q": "18 μm (0.5 oz) copper: 3.5/3.5 mil"}},
       "stackup": {"name": "JLCPCB 2-layer FPC 0.12 mm", "replace": {"Top Layer": {"thickness": 0.018}, "Bottom Layer": {"thickness": 0.018}},
         "sourceNotes": [{"key": "layers", "src": "fpcThick", "q": "27.5 + 18 + 25 + 18 + 27.5 = 116 µm"}]}},
     {"id": "jlcpcb-2l-fpc-0.19", "extends": "jlcpcb-2l-fpc-0.12", "variant": "FPC, 0.19 mm, 50 µm polyimide", "name": "JLCPCB 2-layer FPC, 0.19 mm", "costTier": {"v": "standard", "unverified": true, "note": "No price data is stored."},

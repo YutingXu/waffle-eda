@@ -396,12 +396,23 @@ const FIELD_TEXT = {
 for (const name of ["at", "layer", "unlocked", "effects.font.size", "effects.font.thickness", "effects.font.bold", "effects.font.italic", "effects.font.face", "effects.justify"])
   FIELD_TEXT.fields[name] = {...FIELD_TEXT.fields[name], reason:/hidden field's placement and font are not kept/i};
 
-// Pads: the footprint definition's pad at the same local position and number.
+const PIN_COPY = "KiCad copies the symbol pin's name and type to the pad.";
+// Pads: the footprint definition's pad at the same local position and number. The hole stays at the pad's
+// place and drill.offset moves the land, which is where a pad without a hole is.
+const padsOf = (e, ctx) => ctx.defs.get(ctx.target.get(footprintOf(e))?.def)?.footprint?.pads || [];
+const padAngle = e => (+footprintOf(e).fields.at?.[2] || 0) - (+e.fields.at?.[2] || 0);
+const turned = ([x, y], deg) => { const a = deg * Math.PI / 180; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; };
+const landAt = e => { const p = xy(e.fields.at), d = turned(xy(e.fields["drill.offset"]) || [0, 0], padAngle(e)); return [p[0] + d[0], p[1] + d[1]]; };
+const drilledPad = e => /thru_hole$/.test(e.fields.type);
+const padCopper = e => e.fields.type === "thru_hole" || [].concat(e.fields.layers).some(l => /\.Cu$/.test(l));
+const PAD_FILM = {"F.Paste":"Top paste", "B.Paste":"Bottom paste", "F.Mask":"Top mask", "B.Mask":"Bottom mask"};
+const filmsOf = (e, kind) => Object.keys(PAD_FILM).filter(l => l.endsWith(kind) && [l, "*" + l.slice(1)].some(x => [].concat(e.fields.layers).includes(x)));
 function padTarget(e, ctx) {
-  const fp = footprintOf(e), part = fp && ctx.target.get(fp);
-  const def = part && ctx.defs.get(part.def), p = xy(e.fields.at);
-  return def && p ? claim(ctx, def.footprint?.pads || [], q => same([q.x, q.y], p) && (q.number ?? "") === (e.fields.type === "np_thru_hole" ? "" : e.fields.number ?? "")) : null;
+  const number = e.fields.type === "np_thru_hole" || !padCopper(e) ? "" : e.fields.number ?? "", p = drilledPad(e) ? xy(e.fields.at) : landAt(e);
+  return claim(ctx, padsOf(e, ctx), q => same([q.x, q.y], p) && (q.number ?? "") === number && (padCopper(e) || drilledPad(e)) === !/ (mask|paste)$/.test(q.layer));
 }
+// The opening of a pad's own on a film.
+const openingOf = (e, ctx, film) => padsOf(e, ctx).find(q => q.layer === PAD_FILM[film] && same([q.x, q.y], landAt(e)));
 const sizeOf = e => (e.fields.size || []).map(Number);
 const margin = (e, own, fpKey, boardKey, ctx) => {
   const fp = footprintOf(e), pick = (o, k) => o && o[k] !== undefined && (+N(o[k]) !== 0 || versionOf(e, ctx) >= 20241229) ? +N(o[k]) : undefined;
@@ -412,20 +423,25 @@ const margin = (e, own, fpKey, boardKey, ctx) => {
   return b === undefined ? undefined : +N(b);
 };
 const versionOf = (e, ctx) => +(ctx.entries.find(x => x.kind === "kicad_pcb" && x.file === e.file)?.fields.version || 0);
+// Paste grows each side by the margin and by its share of that side; a custom pad's grows all round, by a share of its
+// anchor's short side, and a trapezoid's by one of its width. Growth that is not the same all round, and paste on a drilled pad, is an opening of its own.
 function pasteHeld(t, e, ctx) {
-  if (t.noPaste) return false;
+  const films = filmsOf(e, "Paste"), [w, h] = sizeOf(e);
+  if (!films.length || !padCopper(e)) return true;
   const paste = margin(e, "solder_paste_margin", "solder_paste_margin", "pad_to_paste_clearance", ctx);
   const ratio = margin(e, ["solder_paste_margin_ratio", "solder_paste_ratio"], ["solder_paste_margin_ratio", "solder_paste_ratio"], "pad_to_paste_clearance_ratio", ctx);
-  const [w, h] = sizeOf(e);
-  return near(t.pasteExpansion, (paste ?? 0) + (ratio ?? 0) * Math.min(w, h), 1e-5);
+  const grown = side => (paste ?? 0) + (ratio ?? 0) * side, whole = {custom:Math.min(w, h), trapezoid:w}[e.fields.shape];
+  if (!drilledPad(e) && !t.noPaste) return near(t.pasteExpansion ?? 0, grown(whole ?? w), 1e-5) && (whole !== undefined || near(grown(w), grown(h), 1e-5));
+  return films.every(film => { const own = openingOf(e, ctx, film); return !!own && near(own.w, w + 2 * grown(w)) && near(own.h, h + 2 * grown(h)); });
 }
 const corners = (w, h) => ({top_left:[-w / 2, -h / 2], top_right:[w / 2, -h / 2], bottom_right:[w / 2, h / 2], bottom_left:[-w / 2, h / 2]});
+const chamfered = e => +N(e.fields.chamfer_ratio ?? 0) > 0 && [].concat(e.fields.chamfer || []).length > 0;
 function chamferHeld(t, e) {
-  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0.2) * Math.min(w, h), cut = [].concat(e.fields.chamfer || []);
+  const [w, h] = sizeOf(e), c = N(e.fields.chamfer_ratio ?? 0) * Math.min(w, h), rounded = +N(e.fields.roundrect_rratio ?? 0.25) > 0, cut = [].concat(e.fields.chamfer || []);
   if (t.shape !== "custom" || !t.poly) return false;
   for (const [name, [x, y]] of Object.entries(corners(w, h))) {
     const sx = -Math.sign(x), sy = -Math.sign(y), hit = q => t.poly.some(p => same(p, q, 1e-4));
-    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !hit([x, y])) return false;
+    if (cut.includes(name) ? !(hit([x + sx * c, y]) && hit([x, y + sy * c])) : !rounded && !hit([x, y])) return false;
   }
   return true;
 }
@@ -435,43 +451,72 @@ function trapezoidHeld(t, e) {
   const want = [[-w / 2 - dy, h / 2 + dx], [w / 2 + dy, h / 2 - dx], [w / 2 - dy, -h / 2 + dx], [-w / 2 + dy, -h / 2 - dx]];
   return t.shape === "custom" && t.poly?.length === 4 && want.every(q => t.poly.some(p => same(p, q, 1e-4)));
 }
-function padLayersHeld(v, t, e) {
-  const layers = [].concat(v), type = e.fields.type, cu = layers.filter(l => /\.Cu$/.test(l));
-  const has = film => side => layers.includes("*." + film) || layers.includes(side + "." + film);
-  if (type === "thru_hole" || type === "np_thru_hole") {
-    if (t.layer !== "Multi") return false;
-    return !!t.tent?.top === !has("Mask")("F") && !!t.tent?.bottom === !has("Mask")("B");
-  }
-  if (!cu.length) {
-    const films = {"F.Paste":"Top paste", "B.Paste":"Bottom paste", "F.Mask":"Top mask", "B.Mask":"Bottom mask"};
-    return layers.length === 1 && t.layer === films[layers[0]];
-  }
-  if (cu.length !== 1 || t.layer !== copperName(cu[0])) return false;
-  const side = cu[0] === "B.Cu" ? "B" : "F";
-  return !!t.tent?.[side === "F" ? "top" : "bottom"] === !has("Mask")(side) && !!t.noPaste === !has("Paste")(side);
+function padLayersHeld(v, t, e, ctx) {
+  const cu = [].concat(v).filter(l => /\.Cu$/.test(l)), mask = filmsOf(e, "Mask"), paste = filmsOf(e, "Paste");
+  const opened = side => mask.includes(side + ".Mask"), open = side => !t.tent?.[side === "F" ? "top" : "bottom"];
+  // Without copper every film the pad names has an opening; a hole can open the mask with its own margin.
+  if (!padCopper(e)) return mask.every(l => openingOf(e, ctx, l) || t.layer === "Multi" && open(l[0]) && near(t.w + 2 * t.maskExpansion, sizeOf(e)[0])) && paste.every(l => openingOf(e, ctx, l));
+  if (drilledPad(e)) return t.layer === "Multi" && open("F") === opened("F") && open("B") === opened("B") && paste.every(l => openingOf(e, ctx, l));
+  // A surface pad on several copper layers is a pad on each.
+  return cu.every(l => {
+    const pad = padsOf(e, ctx).find(q => q.layer === copperName(l) && q.number === t.number && same([q.x, q.y], [t.x, t.y])), side = l[0];
+    if (!pad || !"FB".includes(side)) return !!pad;
+    return !pad.tent?.[side === "F" ? "top" : "bottom"] === opened(side) && (!pad.noPaste || !!openingOf(e, ctx, side + ".Paste")) === paste.includes(side + ".Paste");
+  });
+}
+// A custom pad's copper: every corner of its primitives is in the outline, or in another piece of the same pad number.
+function primitivesHeld(v, t, e, ctx) {
+  const pieces = padsOf(e, ctx).filter(q => q.shape === "custom" && q.number === t.number && q.layer === t.layer), a = padAngle(e);
+  const inside = (p, poly) => poly.some((q, i) => {
+    const r = poly[(i + 1) % poly.length], d = [r[0] - q[0], r[1] - q[1]], n = d[0] * d[0] + d[1] * d[1], u = n ? Math.max(0, Math.min(1, ((p[0] - q[0]) * d[0] + (p[1] - q[1]) * d[1]) / n)) : 0;
+    return Math.hypot(p[0] - q[0] - u * d[0], p[1] - q[1] - u * d[1]) < 2e-3;
+  }) || poly.reduce((odd, q, i) => { const r = poly[(i + 1) % poly.length]; return (q[1] > p[1]) !== (r[1] > p[1]) && p[0] < (r[0] - q[0]) * (p[1] - q[1]) / (r[1] - q[1]) + q[0] ? !odd : odd; }, false);
+  return pieces.length > 0 && v.filter(isL).every(p => {
+    const get = n => p.find(c => isL(c) && c[0] === n)?.slice(1), at = n => get(n)?.map(Number), c = at("center"), end = at("end"), start = at("start");
+    const points = c && end ? [end, [2 * c[0] - end[0], 2 * c[1] - end[1]]] : [...pointsOf(get("pts")), ...(start ? [start, end] : [])];
+    return points.length > 0 && points.every(q => pieces.some(piece => { const [x, y] = turned(q, a); return inside(turned([x + t.x - piece.x, y + t.y - piece.y], -a), piece.poly); }));
+  });
+}
+// How a pad joins the pours of its net on its layers: zone_connect 0, 1 and 2, or 3 for reliefs on through-hole pads alone.
+const joinStyle = (e, code) => +code === 3 ? e.fields.type === "thru_hole" ? "relief" : "direct" : ["none", "relief", "direct"][code];
+function joinsOf(e, ctx) {
+  const pad = ctx.target.get(e), id = ctx.target.get(footprintOf(e))?.id + ":", net = boardNet(netName(ctx, e, e.fields.net));
+  if (!pad || !net) return [];
+  return ctx.doc(e.file).items.filter(i => i.kind === "polygon" && i.net === net && (pad.layer === "Multi" || pad.layer === i.layer))
+    .map(pour => ({pour, style:pour.connectOverrides?.[id + "#" + padsOf(e, ctx).indexOf(pad)] ?? pour.connectOverrides?.[id + pad.number] ?? pour.connectStyle}));
+}
+const joinedBy = (code, pads, ctx) => { const all = pads.flatMap(e => joinsOf(e, ctx).map(j => j.style === joinStyle(e, code))); return all.length > 0 && all.every(Boolean); };
+// A clearance of its own is a rule for the pad, or for its whole footprint, no smaller than the board's minimum.
+function clearanceHeld(v, pads, ctx) {
+  const least = +(ctx.entries.find(x => x.kind === "kicad_pro/board/design_settings/rules")?.fields.min_clearance ?? 0);
+  return +N(v) === 0 || pads.length > 0 && pads.every(e => {
+    const is = {"component.designator":ctx.target.get(footprintOf(e))?.ref, "pin.number":e.fields.type === "np_thru_hole" ? "" : e.fields.number};
+    const names = node => node.args ? node.args[node.type === "or" ? "some" : "every"](names) : node.op === "=" && node.value === is[node.field];
+    return rule(ctx, "clearance", r => near(r.gap, Math.max(+N(v), least)) && /^pad where /.test(r.scope.source) && names(WaffleDesignQueryParser.parse(r.scope.source).ast));
+  });
 }
 const PAD = {
   locate:padTarget,
   fields:{
     number:{held:(v, t, e) => (t.number ?? "") === (e.fields.type === "np_thru_hole" ? "" : v), outside:e => e.fields.type === "np_thru_hole" && e.fields.number === "" && NP_NUMBER},
-    type:{held:(v, t) => v === "smd" ? t.layer !== "Multi" : v === "thru_hole" ? t.layer === "Multi" && t.plated !== false : v === "np_thru_hole" ? t.plated === false : false},
+    type:{held:(v, t, e) => !padCopper(e) && v === "smd" ? !t.number : v === "smd" ? t.layer !== "Multi" : v === "thru_hole" ? t.layer === "Multi" && t.plated !== false : v === "np_thru_hole" ? t.plated === false : false},
     shape:{held:(v, t, e) => {
       const [w, h] = sizeOf(e);
       if (v === "circle") return t.shape === "round";
       if (v === "rect") return t.shape === "rect";
       if (v === "oval") return t.shape === "oval";  // both are a capsule: a rectangle with its short sides rounded
+      if (chamfered(e)) return chamferHeld(t, e);
       if (v === "roundrect") return t.shape === "roundrect" || +N(e.fields.roundrect_rratio ?? 0.25) === 0 && t.shape === "rect";
-      if (v === "chamfered_rect") return chamferHeld(t, e);
       if (v === "trapezoid") return trapezoidHeld(t, e);
       if (v === "custom") return t.shape === "custom";
       return false;
-    }, reason:/capsule|convex hull/i},
-    at:{held:(v, t, e) => same([t.x, t.y], xy(v)) && angle(t.angle ?? 0, (+footprintOf(e).fields.at?.[2] || 0) - (+v[2] || 0))},
+    }, reason:/capsule/i},
+    at:{held:(v, t, e) => same([t.x, t.y], drilledPad(e) ? xy(v) : landAt(e)) && angle(t.angle ?? 0, padAngle(e))},
     size:{held:(v, t, e) => {
       const [w, h] = v.map(Number), s = e.fields.shape;
       if (s === "trapezoid") return trapezoidHeld(t, e);
       if (s === "custom") return t.shape === "custom";
-      if (s === "chamfered_rect") return chamferHeld(t, e);
+      if (chamfered(e)) return chamferHeld(t, e);
       const drill = t.drill || 0;
       return near(t.w, Math.max(w, drill > Math.min(w, h) ? drill : 0)) && near(t.h, Math.max(h, drill > Math.min(w, h) ? drill : 0));
     }},
@@ -479,25 +524,27 @@ const PAD = {
       const a = [].concat(v), oval = a[0] === "oval", dx = +(oval ? a[1] : a[0]), dy = oval && a[2] !== undefined ? +a[2] : dx;
       return near(t.drill, Math.min(dx, dy)) && (Math.max(dx, dy) > Math.min(dx, dy) ? near(t.slotLength, Math.max(dx, dy)) && !!t.slotAngle === dy > dx : !t.slotLength);
     }},
-    "drill.offset":{held:(v, t) => v.every(x => +x === 0) || same(t.offset, xy(v)), note:/copper offsets were ignored/i, reason:/copper offsets/i},
+    "drill.offset":{held:(v, t, e) => {
+      const lands = t.padStack ? Object.values(t.padStack) : [t];
+      return lands.every(land => same([land.x ?? t.x, land.y ?? t.y], landAt(e)));
+    }},
     layers:{held:padLayersHeld},
+    remove_unused_layers:{held:v => !yes(v)}, keep_end_layers:{held:(v, t, e) => !yes(e.fields.remove_unused_layers)},
+    pinfunction:{outside:PIN_COPY}, pintype:{outside:PIN_COPY},
     net:{held:(v, t, e, ctx) => {
       const part = ctx.target.get(footprintOf(e)), n = boardNet(netName(ctx, e, v));
       return (part?.pinNets?.[e.fields.number] ?? "") === n || !e.fields.number && !n;
     }},
     roundrect_rratio:{held:(v, t, e) => +v === 0 ? !t.roundrectRadiusRatio : near(t.roundrectRadiusRatio, Math.min(0.5, +v), 1e-6)},
-    chamfer_ratio:{held:(v, t, e) => chamferHeld(t, e)}, chamfer:{held:(v, t, e) => chamferHeld(t, e)},
+    chamfer_ratio:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)}, chamfer:{held:(v, t, e) => !chamfered(e) || chamferHeld(t, e)},
     rect_delta:{held:(v, t, e) => trapezoidHeld(t, e)},
     "options.anchor":{held:(v, t) => t.shape === "custom"},
     // A custom pad's clearance follows its stored outline: KiCad's "outline", and its "convexhull" when that outline is convex.
-    "options.clearance":{held:(v, t) => t.shape === "custom" && (v === "outline" || v === "convexhull" && convex(t.poly))},
-    primitives:{held:(v, t, e) => {
-      if (t.shape !== "custom") return false;
-      const polys = v.filter(p => isL(p) && p[0] === "gr_poly");
-      if (v.length !== 1 || polys.length !== 1) return false;
-      const pts = pointsOf(polys[0].find(c => isL(c) && c[0] === "pts")?.slice(1));
-      return pts.length === t.poly.length && pts.every(p => t.poly.some(q => same(p, q, 1e-4)));
-    }, reason:/convex hull/i, note:/convex hull/i},
+    "options.clearance":{held:(v, t) => t.shape === "custom" && (v === "outline" || v === "convexhull" && convex(t.poly)), reason:/not of its convex hull/i},
+    primitives:{held:primitivesHeld},
+    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, [e], ctx), outside:e => !boardNet([].concat(e.fields.net ?? "").at(-1)) && "A pad without a net joins no zone.",
+      note:e => new RegExp("zone connections without a zone of the pad's net are not kept.* pad " + e.fields.number + "[,) ]", "i")},
+    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, [e], ctx), note:/Clearances of single pads were not imported/i},
     solder_mask_margin:{held:(v, t) => near(t.maskExpansion, N(v), 1e-6)},
     solder_paste_margin:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
     solder_paste_margin_ratio:{held:(v, t, e, ctx) => pasteHeld(t, e, ctx)},
@@ -525,7 +572,7 @@ function zoneTargets(e, ctx) {
   const outline = ctx.entries.find(x => x.parent === e && /\/polygon$/.test(x.kind));
   const pts = pointsOf(outline?.fields.pts);
   if (!pts.length) return null;
-  const d = ctx.doc(e.file), match = t => (t.points || []).length >= pts.length && pts.every((p, k) => same(t.points[k], p));
+  const d = ctx.doc(e.file), match = t => (t.points || []).length >= pts.length && pts.every(p => t.points.some(q => same(q, p)));
   const keep = e.fields["keepout.tracks"] !== undefined || Object.keys(e.fields).some(k => k.startsWith("keepout"));
   const list = d.items.filter(i => keep ? i.kind === "graphic" && (i.keepout || i.layer === "Keepout") : i.kind === "polygon").filter(i => !ctx.used.has(i) && match(i));
   for (const t of list) ctx.used.add(t);
@@ -550,8 +597,11 @@ const ZONE = {
     locked:{held:every((v, t) => !!t.locked === yes(v))},
     hatch:{outside:HATCH},
     priority:{held:every((v, t) => t.pourIndex === -+v)},
-    connect_pads:{held:every((v, t) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : false), reason:/through-hole pads only are not kept/i},
-    "connect_pads.clearance":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)))},
+    connect_pads:{held:every((v, t, e, ctx) => v === "yes" ? t.connectStyle === "direct" : v === "no" ? t.connectStyle === "none" : v === "thru_hole_only" && t.connectStyle === "relief" &&
+      ctx.entries.filter(x => /\/pad$/.test(x.kind) && x.file === e.file && x.fields.zone_connect === undefined && footprintOf(x).fields.zone_connect === undefined)
+        .every(x => joinsOf(x, ctx).every(j => j.pour !== t || j.style === joinStyle(x, 3))))},
+    // KiCad fills at the larger of the zone's clearance and the rules'.
+    "connect_pads.clearance":{outside:ruleArea, held:every((v, t) => t.kind === "graphic" ? +N(v) === 0 : near(t.clearance, N(v)) && t.clearanceMode === "minimum")},
     min_thickness:{outside:ruleArea, held:every((v, t) => t.kind === "graphic" || near(t.neckWidth, N(v)))},
     filled_areas_thickness:{outside:ruleArea, held:(v, ts) => v === "no"},
     fill:{held:(v, ts, e, ctx) => yes(v) === fillOf(ts, ctx, e).length > 0},
@@ -584,9 +634,10 @@ function sameSet(ts, e, ctx) {
   const want = zoneCopper(e, ctx).sort(), got = [...new Set(ts.flatMap(t => t.layer === "Keepout" ? all : [t.layer]))].sort();
   return JSON.stringify(want) === JSON.stringify(got);
 }
+// The zone's outline and its cutouts, joined into one outline.
 const ZONE_POLYGON = {
-  locate:(e, ctx) => ctx.target.get(e.parent) && e.parent.node.filter(c => isL(c) && c[0] === "polygon")[0] === e.node ? ctx.target.get(e.parent) : null,
-  fields:{pts:{held:(v, ts) => !!ts}}, reason:/only the first source contour/i  // on the zone's own record
+  locate:(e, ctx) => ctx.target.get(e.parent),
+  fields:{pts:{held:every((v, t) => pointsOf(v).every(p => t.points.some(q => same(q, p))))}}
 };
 const ZONE_FILL = {
   locate(e, ctx) {
@@ -612,6 +663,10 @@ const FOOTPRINT = {
     locked:{held:(v, t) => !!t.locked === yes(v)},
     placed:{held:(v, t) => !!t.placed === yes(v), reason:/placed mark is not kept/i},
     descr:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.description === v || t.description === v; }},
+    net_tie_pad_groups:{held:(v, t, e, ctx) => {
+      const d = ctx.defs.get(t.def), groups = [].concat(v).map(g => g.split(",").map(n => n.trim()));
+      return d?.footprint?.netTie === true && JSON.stringify(d.footprint.netTieGroups) === JSON.stringify(groups);
+    }},
     tags:{held:(v, t, e, ctx) => { const d = ctx.defs.get(t.def); return d?.parameters?.Keywords === String(v).trim(); }},
     // The sheet path (provenance kicadPath); its last step is the symbol the part links to.
     path:{held:(v, t, e, ctx) => { const s = String(v).split("/").filter(Boolean);
@@ -628,6 +683,8 @@ const FOOTPRINT = {
     "attr.board_only":{held:(v, t) => t.parameters?.["Board only"] === "yes"},
     "attr.allow_missing_courtyard":{reason:/DRC exemptions are not kept \([^)]*allow_missing_courtyard/i},
     "attr.allow_soldermask_bridges":{reason:/DRC exemptions are not kept \([^)]*allow_soldermask_bridges/i},
+    zone_connect:{held:(v, t, e, ctx) => joinedBy(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.zone_connect === undefined), ctx)},
+    clearance:{held:(v, t, e, ctx) => clearanceHeld(v, ctx.entries.filter(x => /\/pad$/.test(x.kind) && footprintOf(x) === e && x.fields.clearance === undefined), ctx), note:/Clearances of single pads were not imported/i},
     solder_mask_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_mask_margin", p => near(p.t.maskExpansion, N(v), 1e-6))},
     solder_paste_margin:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_margin", p => pasteHeld(p.t, p.e, ctx))},
     solder_paste_ratio:{held:(v, t, e, ctx) => inherited(e, ctx, "solder_paste_ratio", p => pasteHeld(p.t, p.e, ctx))},
@@ -717,7 +774,7 @@ const KINDS = {
         const [a, b] = v.map(copperName), through = (a === "Top" && b === "Bottom") || (a === "Bottom" && b === "Top");
         return through ? !t.fromLayer : t.fromLayer === a && t.toLayer === b;
       }},
-      type:{held:(v, t) => v === "blind" ? !!t.fromLayer : v === "through", reason:/microvia/i, note:/micro vias import as blind/i},
+      type:{held:(v, t) => v === "micro" ? t.microvia === true : v === "through" || !!t.fromLayer},
       net:{held:(v, t, e, ctx) => (t.net || "") === boardNet(netName(ctx, e, v))}, locked, uuid, tstamp:uuid,
       free:{held:(v, t) => !!t.free === yes(v), reason:/free-via mark is not kept/i},
       remove_unused_layers:{held:v => !yes(v), reason:/unused-layer pad removal is not kept/i},
@@ -753,6 +810,7 @@ const PROJECT = {
   "kicad_pro/pcbnew/last_paths":{outside:UI}, "kicad_pro/libraries":{outside:UI},
   "kicad_pro/board":{locate:() => ({}), fields:{layer_presets:{outside:UI}, viewports:{outside:UI}}},
   "kicad_pro/board/design_settings":{locate:() => ({})},
+  "kicad_pro/text_variables":{locate:() => ({}), fields:{"*":{held:(v, t, e, ctx) => ctx.pcb.some(d => d.items.some(i => i.text?.includes(v)))}}},
   "kicad_pro/net_settings":{locate:() => ({}), fields:{
     netclass_assignments:{held:v => v == null || typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length},
     netclass_patterns:{held:v => Array.isArray(v) && !v.length}
@@ -771,10 +829,20 @@ const PROJECT = {
   "kicad_pro/net_settings/netclass_assignments":{locate:() => ({}), fields:{"*":{held:(v, t, e, ctx, name) => (ctx.model.signals?.nets?.[name]?.tags || []).includes(v)}}},
   "kicad_pro/net_settings/netclass_patterns":{locate:() => null, fields:{"*":{reason:/expression is applied/i}}},
   "kicad_pro/board/design_settings/rules":{locate:() => ({}), fields:{
+    min_track_width:{held:(v, t, e, ctx) => rule(ctx, "width", r => scopeAll(r) && near(r.min, v))},
+    min_hole_clearance:{held:(v, t, e, ctx) => rule(ctx, "clearance", r => scopeAll(r) && near(r.objects?.["poly-hole"], v))},
     min_via_diameter:{held:(v, t, e, ctx) => rule(ctx, "viaStyle", r => scopeAll(r) && near(r.diameterMin, v))},
-    min_copper_edge_clearance:{held:(v, t, e, ctx) => ctx.pcb.every(d => d.items.filter(i => i.kind === "polygon").every(i => near(i.boardClearance, v)))}
+    min_clearance:{held:(v, t, e, ctx) => rule(ctx, "clearance", r => scopeAll(r) && r.gap >= v)},
+    min_copper_edge_clearance:{held:(v, t, e, ctx) => boardLimit(ctx, "boardOutlineClearance", "gap", v) && ctx.pcb.every(d => d.items.filter(i => i.kind === "polygon").every(i => near(i.boardClearance, v)))},
+    min_through_hole_diameter:{held:(v, t, e, ctx) => boardLimit(ctx, "holeSize", "min", v)},
+    min_hole_to_hole:{held:(v, t, e, ctx) => boardLimit(ctx, "holeToHole", "gap", v)},
+    min_via_annular_width:{held:(v, t, e, ctx) => boardLimit(ctx, "annularRing", "min", v)},
+    // KiCad reports silkscreen that crosses silkscreen at a clearance of 0 too.
+    min_silk_clearance:{held:(v, t, e, ctx) => rule(ctx, "silkToSilk", r => scopeAll(r) && near(r.gap, Math.max(v, .001)))}
   }}
 };
+// A limit of 0 is no limit: no rule.
+const boardLimit = (ctx, type, field, v) => v ? rule(ctx, type, r => scopeAll(r) && near(r[field], v)) : !rule(ctx, type, r => scopeAll(r));
 function classMembers(name, ctx) {
   const nets = ctx.model.signals?.nets || {};
   return Object.keys(nets).filter(n => (nets[n].tags || []).includes(name));

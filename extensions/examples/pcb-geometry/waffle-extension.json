@@ -11,10 +11,10 @@
   "timeoutMs": 30000,
   "contributes": {
     "commands": [
-      {"command": "teardrops.add", "title": "Add Teardrops", "when": "pcb"},
-      {"command": "teardrops.remove", "title": "Remove Teardrops", "when": "pcb"},
+      {"command": "teardrops.add", "title": "Add Teardrops", "when": "pcb", "edits": "document"},
+      {"command": "teardrops.remove", "title": "Remove Teardrops", "when": "pcb", "edits": "document"},
       {"command": "stitching.add", "title": "Add Stitching Vias…", "when": "pcb"},
-      {"command": "stitching.remove", "title": "Remove Stitching Vias", "when": "pcb"}
+      {"command": "stitching.remove", "title": "Remove Stitching Vias", "when": "pcb", "edits": "document"}
     ],
     "menus": {
       "tools": [{"command": "teardrops.add"}, {"command": "teardrops.remove"}, {"command": "stitching.add"}, {"command": "stitching.remove"}],

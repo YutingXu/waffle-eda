@@ -23,7 +23,7 @@ const connectivity = p => G.WaffleConnectivity.inspect(H.boardOf(p), H.defsOf(p)
 function survey(p, b) {
   const d = H.boardOf(p), out = outputs(p), stale = staleOf(b), wanted = [...expected(b).values()], live = new Map(wanted.filter(i => i.kind === "polygon").map(i => [i.id, i]));
   const areas = q => Ref.storedAreas(H.boardOf(q), r => G.WafflePCBPours.contours(r)), stored = areas(p), film = Ref.films(out.files, b.outline, b.inner, PIXEL);
-  const items = [...Ref.things(wanted, b.library, b.inner), ...wanted.filter(i => i.kind === "label" && film.copper.includes(i.layer)).map(i => text(i, film))];
+  const items = [...Ref.things(wanted, b.library, b.inner, b.split), ...wanted.filter(i => i.kind === "label" && film.copper.includes(i.layer)).map(i => text(i, film))];
   const regions = b.regions.map((r, i) => ({id: null, n: "region" + i, what: "region without a pour" + (r.net ? "" : " of no net"), net: r.net, layers: {[Ref.keyOf(r.layer)]: [{k: "poly", rings: r.rings}]}, at: Ref.insideOf({rings: r.rings})}));
   const named = r => { const o = live.get(r.id); return !o ? "deleted pour" : o.shelved ? "shelved pour" : (stale.has(r.id) ? "stale pour" : "pour") + (r.net ? "" : " of no net"); };
   const owned = list => list.filter(r => r.id != null).map(r => ({...r, what: named(r), owner: live.get(r.id)})), pours = owned(stored);
@@ -89,7 +89,7 @@ function kept(v) {
 function plotted(v) {
   const fails = [], {film, out} = v, all = [...v.copper.filter(settled), ...v.filled];
   for (const layer of film.copper) {
-    const {lost, extra} = differences(film, layer, film.images[layer], all, all);
+    const {lost, extra} = differences(film, layer, film.images[layer], all, [...all, ...v.items.map(t => ({layers: t.drawn || {}}))]);
     for (const m of lost) {
       const owners = covering(all, layer, m.points); for (const t of owners) v.lost.add(t.net);
       fails.push({relation: 1, consumer: "films", says: "lack a " + names(owners.map(t => lostHow(v, t, layer))), at: m.at, detail: `${layer}: ${m.size.toFixed(2)} mm2 of ${owners.map(t => t.id ?? t.n)} not plotted; warnings: ${out.warnings.join(" | ") || "none"}`});
@@ -140,22 +140,29 @@ function filling(v) {
     const own = i.clearance ?? RULE.clearance, what = "pour" + (i.net ? "" : " of no net"), areas = [...v.pours.filter(settled), ...v.filled].filter(t => t.id === i.id).flatMap(t => t.layers[i.layer] || []);
     const has = film.paint(film.blank(), areas), room = film.paint(film.blank(), [solid(i)], -EDGE), never = film.blank(), off = (shapes, by) => film.paint(room, shapes, by, 0);
     const before = pours.filter((o, k) => o !== i && o.layer === i.layer && (o.pourIndex < i.pourIndex || o.pourIndex === i.pourIndex && k < n)), openings = v.wanted.filter(o => o.cutout ? [i.layer, "Multi"].includes(o.layer) : o.layer === "Keepout");
-    const joins = t => i.net && t.net === i.net && t.hole !== undefined;
+    const joins = t => i.net && t.net === i.net && t.hole !== undefined, styleAt = t => t.what.endsWith("via") ? i.viaConnectStyle : i.connectStyle;
     for (const t of [...v.items, ...v.regions]) {
       const on = t.layers[i.layer] || t.barrel?.[i.layer] || (t.hole?.layers.includes(i.layer) ? [t.hole.shape] : []);
-      off(on, t.what === "copper text" ? own + 2 * ROOM : joins(t) && (t.what.endsWith("via") || i.connectStyle === "direct") ? EDGE : own + ROOM);
+      off(on, t.what === "copper text" ? own + 2 * ROOM : joins(t) && styleAt(t) === "direct" ? EDGE : own + ROOM);
     }
     off(before.map(solid), Math.max(own, ...before.map(o => o.clearance ?? 0)) + ROOM); off(openings.map(solid), own + ROOM); off(rim, RULE.edge + ROOM);
+    if (v.b.split && !/^Inner/.test(i.layer)) off([{k: "poly", rings: [v.b.split.flex]}], RULE.edge + ROOM);
     film.paint(never, openings.map(solid), -EDGE);
     const lost = film.blank(), wrong = film.blank(); let all = 0, got = 0;
     for (let k = 0; k < has.length; k++) { if (room[k]) { all++; if (has[k]) got++; else lost[k] = 1; } if (has[k] && never[k]) wrong[k] = 1; }
     if (i.fillMode === "hatched") { if (all && (got < .15 * all || got > .8 * all)) say(i, `fills a hatched ${what} ${got > .8 * all ? "solid" : "with next to nothing"}`, i.points[0], `${Math.round(100 * got / all)} % covered`); }
     else for (const m of blobs(lost, film)) say(i, `leaves out copper a ${what} has room for${v.items.some(t => t.what === "copper text" && t.layers[i.layer] && Math.hypot(t.at[0] - m.at[0], t.at[1] - m.at[1]) < 3) ? " beside a copper text" : ""}`, m.at, `${m.size.toFixed(2)} mm2`);
     for (const m of blobs(wrong, film)) say(i, `fills an opening of a ${what}`, m.at, `${m.size.toFixed(2)} mm2`);
-    // A pad or a via well inside the outline, clear of everything that keeps the fill away.
-    for (const t of v.items) if (joins(t) && t.layers[i.layer] && Ref.depth(...t.at, solid(i)) > 1.5 && ![...before, ...openings].some(o => Ref.pointGap(...t.at, solid(o)) < 1.5)) {
-      const g = Ref.gapOf(t.layers[i.layer], areas, 1), none = i.connectStyle === "none" && !t.what.endsWith("via");
+    // A pad or a via well inside the outline, clear of everything that keeps the fill away: its land there, or its barrel.
+    for (const t of v.items) if (joins(t) && surfaces(t)[i.layer] && Ref.depth(...t.at, solid(i)) > 1.5 && ![...before, ...openings].some(o => Ref.pointGap(...t.at, solid(o)) < 1.5)) {
+      const g = Ref.gapOf(surfaces(t)[i.layer], areas, 1), none = styleAt(t) === "none";
       if (none ? g < own - BAND : g > .005) say(i, `${none ? "joins" : "does not join"} a ${t.what} of its net`, t.at, `${t.id}: ${g.toFixed(3)} mm away`);
+      // Relief spokes cross the air gap round a barrel, and leave most of it open.
+      const wall = t.layers[i.layer] ? null : t.barrel?.[i.layer]?.[0];
+      if (wall?.k === "circle" && styleAt(t) === "relief") {
+        const r = wall.r + i.reliefAirGap / 2, crossed = Array.from({length: 72}, (_, k) => [wall.x + r * Math.cos(k * Math.PI / 36), wall.y + r * Math.sin(k * Math.PI / 36)]).filter(q => areas.some(s => Ref.pointGap(...q, s) === 0)).length;
+        if (!crossed || crossed > 36) say(i, `joins the barrel of a ${t.what} of its net without spokes`, t.at, `${t.id}: copper on ${crossed} of 72 points of the air gap`);
+      }
     }
   });
   return fails;
@@ -221,7 +228,7 @@ function clearances(v) {
   }
   const CLEAR = new Set(["clearance", "pourClearance", "short"]);
   for (const f of report.violations) if (f.subject?.bridge && ![f.id, f.otherId].some(id => bridges.some(t => t.id === id))) fails.push({relation: 2, consumer: "DRC", says: "reports a short through copper of no net that joins no two nets", at: f.at, detail: `${f.id} and ${f.otherId}: ${f.detail}`});
-  for (const [k, list] of found) if (!expected.has(k) && !unsure.has(k)) for (const f of list) if (CLEAR.has(f.type) && !f.subject?.bridge && f.otherId != null && [f.id, f.otherId].every(id => !v.stale.has(id))) {
+  for (const [k, list] of found) if (!expected.has(k) && !unsure.has(k)) for (const f of list) if (CLEAR.has(f.type) && f.what !== "Keep-out" && !f.subject?.bridge && f.otherId != null && [f.id, f.otherId].every(id => !v.stale.has(id))) {
     const [a, b] = kinds.get(k) || [f.id, f.otherId].map(id => all.find(t => t.id === id) || {what: "?"});
     fails.push({relation: 2, consumer: "DRC", says: `reports a ${f.type} of ${names([a.what, b.what])} that are apart`, at: f.at, detail: `${f.id} and ${f.otherId}: ${f.title} ${f.actual} of ${f.required}`}); break;
   }
@@ -232,9 +239,13 @@ function clearances(v) {
 // wrong in the films is not judged: that is reported already.
 function joins(v) {
   const fails = [], c = connectivity(v.p), groups = Ref.islands(v.film), nets = new Map(), touching = new Set();
-  const spot = t => { for (const l of Object.keys(t.layers)) { const g = groups.islandAt(l, ...t.at); if (g) return g; } return 0; };
+  // (A hole with no land at all stands on the copper that meets its wall, on a piece of its own where none does.)
+  const spot = t => {
+    for (const l of Object.keys(t.layers)) { const g = groups.islandAt(l, ...t.at); if (g) return g; }
+    return Object.keys(t.layers).length ? 0 : groups.islandOf(t.hole) || t;
+  };
   // Objects by the piece of copper they stand on. A net's pieces are counted by its objects: poured copper alone is none.
-  const on = v.copper.filter(t => settled(t) && Object.keys(t.layers).length).map(t => ({t, g: spot(t)})).filter(x => x.g);
+  const on = v.copper.filter(t => settled(t) && Object.keys(surfaces(t)).length).map(t => ({t, g: spot(t)})).filter(x => x.g);
   for (const {t, g} of on) if (t.net && (t.hole !== undefined || ["track", "copper drawing"].includes(t.what))) { if (!nets.has(t.net)) nets.set(t.net, new Map()); const m = nets.get(t.net); if (!m.has(g)) m.set(g, []); m.get(g).push(t); }
   // Copper that almost touches may or may not join in the image.
   const list = v.copper;

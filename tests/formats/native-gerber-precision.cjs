@@ -58,7 +58,7 @@ async function main() {
   assert.ok(gp07(oracle.GTL).every(line => line.startsWith("X27178699")));
   assert.ok(gp07(without.GTL).every(line => line.startsWith("X27178698")));
   const session = {}, folder = {ensureImportReports:async () => R.installRetained(session,[restored])};
-  globalThis.WaffleNavHost = {folderProject:() => folder,project:() => project,fileSession:() => session,
+  globalThis.WaffleNavHost = {afterWorkspaceGesture:copy => copy(),folderProject:() => folder,project:() => project,fileSession:() => session,
     edit:apply => apply(),on(){},registerAction(){}};
   R.attach(WaffleNavHost);
   const film = await plot(project);
@@ -125,5 +125,5 @@ async function main() {
   console.log("PASS public PiDP legend bytes and half-nanometre track endpoints after native reopen, edit, Undo and Discard");
 }
 require("../support/async-suite.cjs")(async () => {
-  try { await main(); } finally { C.cancel(); cleanup(); }
+  try { await main(); } finally { cleanup(); }
 });

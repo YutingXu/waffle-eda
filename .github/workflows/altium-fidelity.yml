@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
+concurrency:   # as in ci.yml: a push to main waits for the run in progress
   group: altium-fidelity-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   fidelity:

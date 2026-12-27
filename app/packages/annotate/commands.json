@@ -1,0 +1,14 @@
+{
+  "commands": [
+    {"command": "annotate", "title": "Annotate schematics…", "category": "Tools", "order": 3440},
+    {"command": "annotate-quiet", "title": "Annotate schematics quietly", "category": "Tools", "when": "schematic", "short": "Annotate quietly", "edits": "document"},
+    {"command": "annotate-force", "title": "Force annotate all schematics", "category": "Tools", "when": "schematic", "short": "Force annotate", "edits": "document"},
+    {"command": "annotate-reset", "title": "Reset schematic designators", "category": "Tools", "when": "schematic", "short": "Reset designators", "edits": "document"}
+  ],
+  "keybindings": [
+    {"command": "annotate", "key": "T A A", "when": "schematic", "label": "Annotate schematics", "shared": "tools", "order": 660},
+    {"command": "annotate-quiet", "key": "T A Q", "when": "schematic", "order": 3760},
+    {"command": "annotate-force", "key": "T A F", "when": "schematic", "label": "Force annotate all"},
+    {"command": "annotate-reset", "key": "T A R", "when": "schematic"}
+  ]
+}

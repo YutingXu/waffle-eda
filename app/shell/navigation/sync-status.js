@@ -205,9 +205,11 @@ globalThis.WaffleSyncStatus = (() => {
     const project = H.project(), board = boardOf(project), sheets = project.documents.filter(d => d.kind === "schematic");
     if (!board || !sheets.length) return clear(board);
     const request = generation;
-    const revision = H.revision?.(), version = versions(board, project);
+    const version = versions(board, project);
+    // The comparison reads no poured copper.
+    const sameRevision = globalThis.WaffleProjectSession.holdRevision(H, !!version);
     const current = () => {
-      if (request !== generation || !visible() || H.project() !== project || H.revision?.() !== revision || boardOf(project) !== board) return false;
+      if (request !== generation || !visible() || H.project() !== project || !sameRevision() || boardOf(project) !== board) return false;
       if (!version) return true;
       const now = versions(board, project);
       return now && now.seq === version.seq && now.outer === version.outer && now.library === version.library && now.project === version.project;
@@ -288,7 +290,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (s.forward) parts.push(s.forward + " from the schematic");
     if (s.reverse) parts.push(s.reverse + " made on the board");
     if (s.conflicts) parts.push(s.conflicts + " changed on both sides");
-    if (s.reviews) parts.push(s.reviews + " component matches to review");
+    if (s.reviews) parts.push(WaffleI18n.plural(s.reviews, "component match", "component matches") + " to review");
     if (s.ignored) parts.push(s.ignored + " set to never sync");
     btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update schematics from PCB" : "Update PCB from schematics") + ").";
     btn.setAttribute("aria-label", btn.querySelector(".sync-text").textContent + ". Review changes");
@@ -305,7 +307,9 @@ globalThis.WaffleSyncStatus = (() => {
       bar.insertBefore(btn, bar.querySelector(".status-right"));
     }
     const changed = delay => { if (!visible() || pending || busy || !stillChecked()) schedule(delay); };
-    host.onEdit(() => changed(900), {frame: true}); // (a project shown is checked after its "replace")
+    // A check that waits or runs goes on when only copper landed: it reads what is there when it starts, and current()
+    // asks for another if more than copper moved.
+    host.onEdit(detail => { if (detail?.source !== "pours" || !pending && !busy) changed(900); }, {frame: true}); // (a project shown is checked after its "replace")
     host.on("document", () => changed(300));
     host.on("folder-owner", () => { last = checked = null; schedule(300); });
     host.on("replace", () => { last = checked = groupCache = labelDoc = drag = null; labels = []; schedule(300); });
@@ -328,13 +332,7 @@ globalThis.WaffleSyncStatus = (() => {
       if (labelDoc) { labels.length = 0; labelDoc = null; }
       return null;
     });
-    if (typeof window !== "undefined") {
-      window.addEventListener("pointerdown", onDown, true);
-      window.addEventListener("pointermove", onMove, true);
-      window.addEventListener("pointerup", onUp, true);
-      window.addEventListener("pointercancel", e => { if (drag?.pointerId === e.pointerId) held.cancel(); }, true);
-      host.addLiveTool?.(held);
-    }
+    if (typeof window !== "undefined") host.addLiveTool?.(held);
     schedule(1500);
   }
 
@@ -424,37 +422,23 @@ globalThis.WaffleSyncStatus = (() => {
     }
     ctx.restore();
   }
-  const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }}; // editor.js liveTools
-  function screenPoint(e) {
-    const c = H.canvas?.(); if (!c) return null;
-    const b = c.getBoundingClientRect(); if (e.clientX < b.left || e.clientY < b.top || e.clientX > b.right || e.clientY > b.bottom) return null;
-    return {s: [e.clientX - b.left, e.clientY - b.top], c};
-  }
-  function onDown(e) {
-    if (e.button !== 0 || !labels.length || H.doc() !== labelDoc || document.querySelector("dialog[open]")) return;
-    const p = screenPoint(e); if (!p) return;
-    const hit = labels.find(l => p.s[0] >= l.rect[0] && p.s[0] <= l.rect[0] + l.rect[2] && p.s[1] >= l.rect[1] && p.s[1] <= l.rect[1] + l.rect[3]);
-    if (!hit) return;
-    e.preventDefault(); e.stopPropagation();
-    const w = H.view().screenToWorld(p.s);
-    drag = {doc: labelDoc, pointerId: e.pointerId, group: hit.name, ids: hit.ids, start: w, delta: [0, 0], moved: false};
-    H.select(hit.ids, hit.ids[0]);
-    H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");
-  }
-  function onMove(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    if (H.doc() !== drag.doc) { drag = null; return; }
-    const p = screenPoint(e) || {s: (() => { const c = H.canvas(), b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; })()};
-    const w = H.view().screenToWorld(p.s), g = 0.5;
-    drag.delta = [Math.round((w[0] - drag.start[0]) / g) * g, Math.round((w[1] - drag.start[1]) / g) * g];
-    drag.moved = drag.moved || Math.hypot(drag.delta[0], drag.delta[1]) > 0.2;
-    e.stopPropagation(); H.redraw();
-  }
-  function onUp(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    if (H.doc() !== drag.doc) { drag = null; return; }
-    const d = drag; drag = null; e.stopPropagation();
-    if (!d.moved) { H.redraw(); return; }
+  const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }, // editor.js liveTools
+    press(p, e) {
+      const [x, y] = H.view().worldToScreen(p), hit = H.doc() === labelDoc && labels.find(({rect: [l, t, w, h]}) => x >= l && x <= l + w && y >= t && y <= t + h);
+      if (!hit) return false;
+      // Over an object the label only answers a click: it selects its group.
+      if (WaffleNavCommon.objectUnder(H, e)) return WaffleNavCommon.press(H, e, () => H.select(hit.ids, hit.ids[0])) === true;
+      drag = {group: hit.name, ids: hit.ids, start: p, delta: [0, 0]};
+      H.select(hit.ids, hit.ids[0]);
+      H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");
+      return true;
+    },
+    move(p) {
+      const g = 0.5;
+      drag.delta = [Math.round((p[0] - drag.start[0]) / g) * g, Math.round((p[1] - drag.start[1]) / g) * g];
+    },
+    drop() { const d = drag; drag = null; if (d.delta.some(Boolean)) place(d); else H.redraw(); }};
+  function place(d) {
     const doc = H.doc(), set = new Set(d.ids), all = doc.items.filter(i => set.has(i.id)), free = all.filter(i => !A().locks.is(i)), n = free.length, locked = all.length - n;
     let touched;
     H.edit(() => { touched = WaffleBoardEdit.place(doc, H.project(), free.map(i => ({id: i.id, to: {x: i.x + d.delta[0], y: i.y + d.delta[1]}})), H.defs()); }, undefined, () => [touched]);

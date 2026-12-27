@@ -809,7 +809,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const skipped = {};
     for (const s of sheets) for (const [k, n] of Object.entries(s.skipped || {})) skipped[k] = (skipped[k] || 0) + n;
     const warnings = [];
-    if (missing.length) warnings.push(missing.length + " of " + refs.length + " selected parts have no schematic symbol (untrusted_design_text.schematic.missing).");
+    if (missing.length) warnings.push(missing.length + " of " + refs.length + (refs.length === 1 ? " selected part" : " selected parts") + (missing.length === 1 ? " has" : " have") + " no schematic symbol (untrusted_design_text.schematic.missing).");
     if (Object.keys(skipped).length) warnings.push("The captured nets also reach objects a block cannot carry: " + Object.entries(skipped).map(([k, n]) => n + " " + k).join(", ") + ".");
     return {
       counts: {parts_expected: refs.length, parts_found: refs.length - missing.length, parts_missing: missing.length,
@@ -872,8 +872,9 @@ globalThis.WaffleLayoutTransplant = (() => {
       for (const [k, v] of Object.entries(item.padStack)) next[mapLayer(k)] = v;
       item.padStack = next;
     }
-    if (item.kind === "via" && item.backdrill && A().backdrillsOf && A().packBackdrill) {
-      const mapped = A().backdrillsOf(item).map(b => ({...b, toLayer: mapLayer(b.toLayer)}));
+    if (item.kind === "via" && item.backdrill) {
+      // A drill whose layer lands on the side it starts from has nothing left to remove.
+      const mapped = A().backdrillsOf(item).map(b => ({...b, toLayer: mapLayer(b.toLayer)})).filter(b => b.toLayer.toLowerCase() !== b.side);
       const packed = A().packBackdrill(mapped);
       if (packed) item.backdrill = packed;
       else delete item.backdrill;
@@ -1485,7 +1486,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const srcDefs = new Map((block.library || []).map(d => [d.id, d]));
     const nextRefRaw = P().refAllocator(targetProject);
-    const usedRefs = new Set(targetProject.documents.flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.ref.toUpperCase())));
+    const usedRefs = new Set(A().everyDocument(targetProject).flatMap(d => d.items.filter(i => i.kind === "part").map(i => i.ref.toUpperCase())));
     const allocRef = refHint => {
       const prefix = A().designatorPrefix ? A().designatorPrefix(refHint) : (String(refHint || "").match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1] || "U");
       let cand = nextRefRaw(prefix);
@@ -1863,7 +1864,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         const usedNames = new Set(targetProject.documents.map(d => d.name));
         let base = block.name || "Transplanted block", name = base, k = 2;
         while (usedNames.has(name)) name = base + " (" + (k++) + ")";
-        sheet = A().sheet("schematic", name);
+        sheet = A().projectSheet(targetProject, name);
         sheet.grid = block.schematic.grid || 2.54;
         targetProject.documents.push(sheet);
       }
@@ -1902,7 +1903,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     const symbolRefs = new Set(schematicResult ? block.schematic.items.map(i => i._blockRef) : []);
     const unlinkedParts = toCreate.filter(c => !symbolRefs.has(c.src.ref)).map(c => c.targetRef);
     const warnings = unlinkedParts.length
-      ? [unlinkedParts.length + " created PCB parts have no schematic symbol and stay unlinked (untrusted_design_text.unlinked_parts)."] : [];
+      ? [unlinkedParts.length + (unlinkedParts.length === 1 ? " created PCB part has no schematic symbol and stays" : " created PCB parts have no schematic symbol and stay") + " unlinked (untrusted_design_text.unlinked_parts)."] : [];
 
     // 10b. Opt-in impedance trace-width adaptation on target stack-up (before repour & DRC verification).
     const adaptedTraces = [];

@@ -19,22 +19,18 @@ const entries = [member("a-q", "A"), member("b-q", "B"), member("b-g", "B")];
 // BOM and assembly CSV identify the fitted component. The PCB always retains
 // its placed package, even when only that side of the project is available.
 for (const boardOnly of [false, true]) {
-  const p = A.clone(fixture), V = WaffleVariants, K = WaffleKiCad;
+  const p = A.clone(fixture), V = WaffleVariants;
   if (boardOnly) p.documents = p.documents.filter(d => d.kind === "pcb");
   const base = get(p, "b-g"), alt = get(p, "b-q");
   base.parameters = {MPN: "旧旧", Manufacturer: "Base", "Supplier Part Number": "BASE-SKU"};
   alt.parameters = {"Manufacturer Part Number": 'AFE "精密" Ω', Mfr: "製造商"};
   for (const d of p.documents) d.items.find(i => i.kind === "part").parameters = {"Mfr Part Number": "Instance Ω", MFG: "Instance lab"};
   function check(view, maker, mpn, sku, fitting) {
-    const original = save(view), cell = s => '"' + s.replace(/"/g, '""') + '"';
+    const original = save(view);
     for (const doc of view.documents) {
       const row = WaffleBOM.collect(view, {source: doc.kind}).parts[0];
       const fp = fitting && doc.kind === "schematic" ? "QFN" : "BGA";
       assert.deepEqual([row.manufacturer, row.mpn, row.supplierPn, row.footprint], [maker, mpn, sku, fp], doc.kind);
-      const csv = K.exportBOM(view, doc);
-      assert.equal(csv.counts.components, 1);
-      assert.equal(csv.content, '"Designator","Value","Footprint","Manufacturer","Manufacturer part number"\r\n' +
-        ["U1", "Demo B", fp, maker, mpn].map(cell).join(",") + "\r\n");
     }
     assert.equal(save(view), original);
   }
@@ -53,11 +49,6 @@ for (const boardOnly of [false, true]) {
   assert.equal(V.resolve(p, variant.id)[key].params.MPN, "訂單 override");
   alt.parameters = {}; V.setParts(p, variant.id, [key], {params: null});
   check(p, "", "", "", true);
-  // Older KiCad CSV exports accepted the generic part-number spelling too.
-  base.parameters = {"PART NUMBER": "legacy-17"};
-  delete p.activeVariant;
-  for (const doc of p.documents) delete doc.items.find(i => i.kind === "part").parameters;
-  assert.ok(K.exportBOM(p, p.documents[0].id).content.includes('"legacy-17"'));
 }
 {
   // An imported symbol and a separately defined physical footprint may share
@@ -69,10 +60,8 @@ for (const boardOnly of [false, true]) {
   WaffleVariants.setActive(p, v.id);
   WaffleVariants.setParts(p, v.id, ["u1-link"], {params: {Marking: "Ω"}});
   assert.equal(WaffleBOM.collect(p, {source: "pcb"}).parts[0].mpn, "b-g-order");
-  assert.ok(WaffleKiCad.exportBOM(p, pcb).content.includes('"Example","b-g-order"'));
   WaffleVariants.setParts(p, v.id, ["u1-link"], {params: {"Manufacturer Part Number": null}});
   assert.equal(WaffleBOM.collect(p, {source: "pcb"}).parts[0].mpn, "");
-  assert.ok(WaffleKiCad.exportBOM(p, pcb).content.includes('"Example",""'));
 }
 
 {

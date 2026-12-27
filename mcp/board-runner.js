@@ -89,7 +89,7 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
   const definitions = new Map(library.map(d=>[d.id,d]));
   if(tool === "board_connectivity")return JSON.stringify(WaffleConnectivity.inspect(document,definitions,undefined,{project}));
   if(tool === "check_board_rules")
-    return JSON.stringify({...WaffleRules.check(document,definitions,projectRules ? WaffleRules.stored(document,project) : WaffleRules.defaults()),
+    return Waffle.units.plain({...WaffleRules.check(document,definitions,projectRules ? WaffleRules.stored(document,project) : WaffleRules.defaults()),
       rules_source:projectRules?"project":"defaults"});
   throw Error("Unknown board inspection.");
 };
@@ -97,7 +97,7 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
 if(typeof module!=="undefined" && typeof require==="function" && require.main===module){
   try{
     if(Number(process.versions.node.split(".")[0])<18)throw Error("Node.js 18 or later is required.");
-    require("../app/kernel/model/model.js");require("../app/packages/pcb-editing/pcb-draw.js");require("../app/packages/drc/altium-rules.js");require("../app/packages/insights/net-intent.js");require("../app/packages/drc/rules.js");require("../app/kernel/records/project-rules.js");require("../app/kernel/model/signals.js");require("../app/packages/schematic-authoring/blocks.js");
+    require("../app/kernel/model/model.js");require("../app/packages/pcb-editing/pcb-draw.js");require("../app/packages/drc/altium-rules.js");require("../app/packages/insights/net-intent.js");require("../app/packages/drc/rules.js");require("../app/packages/pcb-pours/pcb-pours.js");require("../app/packages/drc/drc-pours.js");require("../app/kernel/records/project-rules.js");require("../app/kernel/model/signals.js");require("../app/packages/schematic-authoring/blocks.js");
     require("../app/packages/connectivity/connectivity.js");require("../app/packages/review/revision-review.js");
     const fs = require("node:fs");
     const {readFrame, writeExact} = require("./pipe-frames.js");

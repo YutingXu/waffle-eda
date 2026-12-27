@@ -4,7 +4,7 @@
 // The library core is library-panel.js (WaffleLibrary), which loads first; the MCP server and workers load only the core.
 globalThis.WaffleLibraryPanelUI = (() => {
   const A = globalThis.Waffle;
-  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addFromLibrary, libraryStatus,
+  const {r6, SOURCES, sourceStore, writeSources, sameSource, changedSource, storeSources, sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus,
     diffDefs, cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search, replaceDef, saveToLibrary} = globalThis.WaffleLibrary;
   // ------------------------------------------------------------------ UI kit
   const mono = 'ui-monospace, "SFMono-Regular", Menlo, monospace';
@@ -290,7 +290,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function panelApi() {
     return {
       SOURCES, STATE_MARK, STATE_TONE, ui, sourceStore,
-      sameLibrary, sourceEntry, linksEntry, addFromLibrary, libraryStatus, stateText, stateLabel, diffDefs,
+      sameLibrary, sourceEntry, linksEntry, addComponent, libraryStatus, stateText, stateLabel, diffDefs,
       cachedValidate, facts, usage, duplicate, remove, updateParts, similar, search,
       togglePanel, openLibraryFile, manageLibraries, checkLibrary, saveToLibraryDialog, addAlternateFootprintDialog, replaceDef,
       openSymbolEditor, openFootprintEditor, openWizard, chooseCopies, groupUI, folderUI, restoreGroups
@@ -353,19 +353,28 @@ globalThis.WaffleLibraryPanelUI = (() => {
   const stateLabel = s => STATE_LABEL[s?.missing ? "missing" : s?.state] || "";
   // Library › Check: health checks of the project library or a library source (WaffleLibraryStore.health), in one
   // banded dialog: a folder library's unloaded entries load first under a progress row, which the result replaces.
+  const projectOf = ctx => ctx.currentProject?.() || ctx.project;
+  // Whether a dialog of ctx still works on its project: the one in front by its id and draft (a second window replaces
+  // its objects), another by its object. read(project): what the dialog writes back, which must be as it was opened on.
+  function holdProject(ctx, read = () => null, options = {}) {
+    const host = globalThis.WaffleNavHost, owner = projectOf(ctx);
+    const held = host?.project?.() === owner ? WaffleProjectSession.capture(host, {object: false, ...options}) : () => projectOf(ctx) === owner;
+    const same = WaffleProjectSession.holdValue(() => read(projectOf(ctx)));
+    return () => held() && same();
+  }
   // o.current: whether the host that asked still shows `lib` (default: the dock); o.reveal(id): show a project def.
   const LEVEL = {error: ["Error", "danger"], warning: ["Warning", "warning"], info: ["Note", "info"]};
   function checkLibrary(ctx, lib, checked, o = {}) {
     const S = globalThis.WaffleLibraryStore;
     if (!S) { ctx.info?.("Library checks are unavailable in this build."); return null; }
-    const K = WaffleUIKit, project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const K = WaffleUIKit, project = projectOf(ctx), held = holdProject(ctx);
     const title = "Check " + (lib ? lib.name : "project library");
     if (lib?.kind === "folder" && !checked && lib.defs.some(d => d.stub)) {
       const rows = lib.defs, bar = K.progress({value: 0, max: rows.length, label: "Checking components", detail: "0 of " + rows.length});
       const d = WaffleShell.dialog({title, frame: "banded", body: [bar], actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}]});
       const source = globalThis.WaffleLibrarySources;
       const shown = o.current || (() => !panel || panel.lib === lib && !panel.node.hidden);
-      const current = () => d.open && (!ctx.currentProject || ctx.currentProject() === project) && shown() && source.library(lib.folder) === lib;
+      const current = () => d.open && held() && shown() && source.library(lib.folder) === lib;
       const found = new Map();
       // A duplicate-name check needs a content hash only for a repeated name/package.
       const seen = new Set(), repeated = new Set(), key = row => JSON.stringify([row.name?.trim().toLowerCase(), row.footprint?.name || row.package || ""]);
@@ -415,11 +424,12 @@ globalThis.WaffleLibraryPanelUI = (() => {
       let out;
       try {
         if (ctx.edit(() => {
+          const project = projectOf(ctx);
           out = S.hoistAll(project);
           out.pruned = S.pruneBlobs(project);
         }, "Store 3D models once", () => [{library: out.defs}, {fields: ["blobs"]}]) === false) return false;
       } catch (e) { ctx.info?.(e.message); return false; }
-      ctx.info?.(out.models + " 3D model(s) now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
+      ctx.info?.(count(out.models, "3D model") + " now stored once" + (out.saved ? " · " + Math.round(out.saved / 1024) + " KB of duplicates removed" : "") + (out.pruned ? " · " + out.pruned + " unused removed" : ""));
     }}] : [];
     return {body: [rows.length ? K.list(rows, {label: "Issues"}) : K.empty({text: "No issues found."})],
       status: (counts.length ? counts.join(" · ") + " in " : "") + count(total, "component"),
@@ -427,9 +437,9 @@ globalThis.WaffleLibraryPanelUI = (() => {
   }
   // ------------------------------------------------------------------ library file dialogs
   async function readPortable(f,{signal}={}) {
-    const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
     const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
-    const r = await client.import([{name:f.name,bytes}],{translator:"waffle-library",signal});
+    const {name,bytes,again} = await client.open(f);
+    const r = await client.import([{name,bytes,again}],{translator:"waffle-library",signal});
     const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
     // Registered portable files retain their draft metadata and per-asset licence notices.
     const model = projection.toLegacy(r.model,r.provenance);
@@ -444,30 +454,32 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function reportCurrentSession(session, result, fileName) {
     if (session === globalThis.WaffleNavHost?.fileSession?.()) return globalThis.WaffleNavHost?.showImportReport?.(result,[],[fileName],{adopt:false});
   }
-  async function openPortableFiles(files) {
+  async function openPortableFiles(files, options) {
     if (files.length !== 1) throw Error("Open one portable library at a time.");
-    return await openLibraryFile(globalThis.WaffleNavHost || {},files[0]);
+    return await openLibraryFile(globalThis.WaffleNavHost || {},files[0],options);
   }
-  async function openLibraryFile(ctx, selected) {
+  // signal: a cancel, until the library is stored. It is thrown, for the caller to say.
+  async function openLibraryFile(ctx, selected, {signal} = {}) {
     try {
       const session = globalThis.WaffleNavHost?.fileSession?.(), before = sourceStore.sources();
       const f = selected || await (ctx.pickFile || (() => Promise.resolve(null)))([".atrlib", ".json"]);
       if (!f) return null;
-      const {result,read} = await readPortable(f);
+      const {result,read} = await readPortable(f, {signal});
       const match = l => read.id ? l.id === read.id : l.path === (f.path || f.name);
       const opened = await writeSources(list => {
+        signal?.throwIfAborted();
         const existing = list.find(match);
         if (!sameSource(existing, before.find(match))) throw changedSource();
         const lib = existing || {id: read.id || A.id(), added: new Date().toISOString()};
         projectOpenedRegistry(lib, read, f.path || f.name);
         if (!existing) list.push(lib);
         storeSources(list);
-        ctx.info?.("Opened " + lib.name + ": " + read.defs.length + " component(s)" + (read.warnings.length ? " · " + read.warnings[0] : ""));
+        ctx.info?.("Opened " + lib.name + ": " + count(read.defs.length, "component") + (read.warnings.length ? " · " + read.warnings[0] : ""));
         return lib;
       });
       await reportCurrentSession(session, result, f.name);
       return opened;
-    } catch (e) { ctx.info?.(e.message); return null; }
+    } catch (e) { if (signal && e.name === "AbortError") throw e; ctx.info?.(e.message); return null; }
   }
   // native-library-reload: desktop builds re-read a library file the user opened before (WaffleHost.readFile).
   // Absolute paths only: /… on macOS and Linux; C:\… or \\server\share\… on Windows.
@@ -485,7 +497,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         if (read.id && read.id !== l.id) throw Error("This path now contains a different library. Open it as a separate source.");
         projectOpenedRegistry(l, read, f.path || l.path);
         storeSources(list);
-        ctx.info?.("Reloaded " + l.name + ": " + read.defs.length + " component(s)" + (read.warnings.length ? " · " + read.warnings[0] : ""));
+        ctx.info?.("Reloaded " + l.name + ": " + count(read.defs.length, "component") + (read.warnings.length ? " · " + read.warnings[0] : ""));
         return l;
       });
       await reportCurrentSession(session, result, f.name);
@@ -512,13 +524,13 @@ globalThis.WaffleLibraryPanelUI = (() => {
     } catch (e) { ctx.info?.(e.message); return false; }
   }
   async function saveToLibraryDialog(ctx, def, done) {
-    const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const inLibrary = project => project.library.find(d => d.id === def.id), current = holdProject(ctx, inLibrary);
     const provenance = globalThis.WaffleImportReports?.provenance();
     let portable = def;
     if (provenance?.length) {
       try {
         const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
-        if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) return;
+        if (!current()) return;
         portable = projection.toLegacy({documents:[],library:[def]},provenance).library[0];
       } catch (e) { ctx.info?.(e.message); return; }
     }
@@ -542,17 +554,17 @@ globalThis.WaffleLibraryPanelUI = (() => {
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save and export…", role: "primary", run: async () => {
         try {
           const lib = await writeSources(all => {
-            if (!d.open || ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.() ||
-                owner.library.find(x => x.id === def.id) !== def) throw Error("The project changed. Reopen Save to library for the current component.");
+            if (!d.open || !current()) throw Error("The project changed. Reopen Save to library for the current component.");
             const create = sel.value === "@new";
             let lib = create ? null : all.find(l => l.id === sel.value);
             if (!create && (!lib || !sameSource(lib, reviewed))) { show(); throw changedSource(); }
             if (create) { lib = {id: A.id(), name: name.value.trim() || "Library", description: "", defs: [], path: "", added: new Date().toISOString()}; all.push(lib); }
+            const project = projectOf(ctx), live = inLibrary(project);
             let saved = false;
             ctx.edit(() => {
-              saveToLibrary(lib, def, owner, portable);
+              saveToLibrary(lib, live, project, portable);
               lib.modified = true; storeSources(all); saved = true;
-            }, undefined, [{library: [def]}]);   // the project's copy records the library entry it now follows
+            }, undefined, [{library: [live]}]);   // the project's copy records the library entry it now follows
             return saved ? lib : null;
           });
           if (!lib) return false;
@@ -626,18 +638,18 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function updateMessage(def, r) {
     if (r.added) return def.name + " added to the library";
     let m = def.name + " saved";
-    if (r.parts) m += " · " + r.parts + " placed part(s) updated" + (r.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r.stubs ? ", " + r.stubs + " wire stub(s) added to keep connections" : "");
+    if (r.parts) m += " · " + count(r.parts, "placed part") + " updated" + (r.rewired ? ", " + count(r.rewired, "wire end") + " followed" : "") + (r.stubs ? ", " + count(r.stubs, "wire stub") + " added to keep connections" : "");
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
     return m;
   }
   function addAlternateFootprintDialog(ctx, def, done) {
-    const project = ctx.currentProject ? ctx.currentProject() : ctx.project;
+    const library = () => projectOf(ctx).library || [];
     const S = globalThis.WaffleLibraryStore;
     if (!S || !def) return;
     const existingNames = new Set(S.footprintsOf(def).map(f => String(f.name || "").trim().toUpperCase()));
     const choices = [];
     const seen = new Set();
-    for (const d of project.library || []) {
+    for (const d of library()) {
       if (!d || d.mirrorOf) continue;
       for (const fp of S.footprintsOf(d)) {
         const name = String(fp?.name || d.name || "").trim();
@@ -659,7 +671,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Add footprint", role: "primary", run: () => {
         const pick = choices.find(c => c.id === sel.value);
         try {
-          const live = project.library.find(x => x.id === def.id);
+          const live = library().find(x => x.id === def.id);
           if (!live) throw Error("This component is no longer in the project library.");
           const next = JSON.parse(JSON.stringify(live));
           S.addFootprint(next, pick.fp, {activate: makeActive.querySelector("input").checked});
@@ -675,11 +687,9 @@ globalThis.WaffleLibraryPanelUI = (() => {
     return true;
   };
   function openWizard(ctx, def) {
-    const commit = finishEditorCommit(ctx, "pcb"), host = globalThis.WaffleNavHost;
-    const owner = ctx.currentProject?.() || ctx.project;
-    const capture = () => host?.project && host.project() === owner ?
-      WaffleProjectSession.capture(host, {document: true, revision: !!def}) : () => !ctx.currentProject || ctx.currentProject() === owner;
-    let current = capture();
+    const commit = finishEditorCommit(ctx, "pcb");
+    // The wizard writes back the whole component it was opened on.
+    const current = holdProject(ctx, project => def && project.library.find(d => d.id === def.id), {document: true});
     function commitBatch(defs) {
       if (!current()) return false;
       // Batch rows always create new components, even when started from an existing footprint.
@@ -687,9 +697,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
         if (row.footprint.wizard.id != null) { delete row.footprint.wizard.id; row.id = A.id(); }
         row.state = "draft";
       }
-      if (!commitDefs(ctx, defs)) return false;
-      current = capture();
-      return true;
+      return !!commitDefs(ctx, defs);
     }
     return WaffleFootprintWizardUI.open({commitBatch, spec: def?.footprint?.wizard ? {...def.footprint.wizard, id: def.id} : undefined, info: ctx.info, commit: (made, place, edit) => {
       if (!current()) { ctx.info?.("Return to the original project and document to save the footprint."); return false; }
@@ -772,5 +780,5 @@ globalThis.WaffleLibraryPanelUI = (() => {
     host.registerAction("library-workspace", () => WaffleLibraryDockUI.openWorkspace());
   });
 
-  return Object.freeze({ui, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor});
+  return Object.freeze({ui, holdProject, workflows, panelApi, mountPanel, togglePanel, focusPanel, reveal: (def, source) => panel?.reveal(def, source), commitDef, checkLibrary, stateText, openLibraryFile, openPortableFiles, readPortable, exportLibrary, manageLibraries, addAlternateFootprintDialog, openWizard, openFootprintEditor, openSymbolEditor});
 })();

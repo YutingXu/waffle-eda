@@ -13,7 +13,8 @@ if (!globalThis.WaffleEditSummary && typeof require === "function") require("../
 // Checks: register({id, kind:"pcb"|"schematic", severity:"tip"|"advice", title, why, learnMore,
 //   scope, heavy?, needs?, dirtyKinds?, reach?, follow?, defaults, settings?, run(ctx, scope)}) where run
 //   returns (or, as a generator, yields its way to) [{objects, at, line?, box?, message, why?,
-//   sig, net?, fix?: {label, apply(doc, project, defs, touched)}}]. A fix that pushes onto touched what it
+//   sig, net?, fix?: {label, apply(doc, project, defs, touched)}}]. A message or label with
+//   lengths in it is given as parts (Waffle.units.phrase). A fix that pushes onto touched what it
 //   changed ({doc, items}, as the undo journal's hints) has said all of it; one that pushes nothing has
 //   the whole project compared. Scopes, for incremental runs:
 //     net    run(ctx, {nets, kept}) re-checks the nets the edit touched (old and new nets of each
@@ -75,7 +76,7 @@ globalThis.WaffleInsights = (() => {
   const t = I18N.define({
     "insights.group": "Design Insights",
     "insights.source": "Insight · {title}",
-    "insights.summary": "{count} design insights · advice only: insights never fail DRC, ERC or Release",
+    "insights.summary_one": "{count} design insight · advice only: insights never fail DRC, ERC or Release", "insights.summary": "{count} design insights · advice only: insights never fail DRC, ERC or Release",
     "insights.summary_none": "No design insights on this document",
     "insights.dismissed_summary": "{count} dismissed (Preferences › Design Insights shows them again)"
   });
@@ -407,9 +408,9 @@ globalThis.WaffleInsights = (() => {
     return (list || []).filter(x => x && Array.isArray(x.at) && x.at.every(Number.isFinite));
   }
   function finish(check, ctx, raw) {
-    const ins = {check: check.id, kind: check.kind, severity: raw.severity || check.severity, title: check.title, message: String(raw.message || check.title),
+    const ins = A().units.record({check: check.id, kind: check.kind, severity: raw.severity || check.severity, title: check.title, message: raw.message || check.title,
       why: raw.why || check.why || "", learnMore: check.learnMore || "", objects: (raw.objects || []).filter(Boolean).map(String), at: [r3(raw.at[0]), r3(raw.at[1])],
-      doc: ctx.doc.id, sig: String(raw.sig ?? ""), net: raw.net ?? null};
+      doc: ctx.doc.id, sig: String(raw.sig ?? ""), net: raw.net ?? null}, "message");
     if (Array.isArray(raw.netPair) && raw.netPair.length === 2 && raw.netPair.every(n => typeof n === "string" && n) && raw.netPair[0] !== raw.netPair[1]) {
       ins.netPair = raw.netPair.slice().sort();
     }
@@ -1080,7 +1081,7 @@ globalThis.WaffleInsights = (() => {
     if (x.layer) o.layer = x.layer;
     if (x.value != null) o.value = x.value;
     if (x.line) o.line = x.line;
-    if (x.fix) o.fix = x.fix.label;
+    if (x.fix) o.fix = A().units.sentence(x.fix.label);
     if (x.dismissed) o.dismissed = true;
     return o;
   };
@@ -1114,9 +1115,9 @@ globalThis.WaffleInsights = (() => {
   }
   // Messages panel rows (insights-ui.js shows them in their own group).
   function messages(list, doc, o = {}) {
-    const time = new Date(), rows = list.map(x => ({class: "Info", source: t("insights.source", {title: x.title}), text: x.message, document: doc?.name || "", documentId: doc?.id,
+    const time = new Date(), rows = list.map(x => ({class: "Info", source: t("insights.source", {title: x.title}), text: A().units.told(x, "message", o.unit), document: doc?.name || "", documentId: doc?.id,
       objectId: x.objects[0] || null, point: x.at, time, insight: x}));
-    rows.push({class: "Info", source: t("insights.group"), text: list.length ? t("insights.summary", {count: list.length}) : t("insights.summary_none"), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
+    rows.push({class: "Info", source: t("insights.group"), text: list.length ? t(list.length === 1 ? "insights.summary_one" : "insights.summary", {count: list.length}) : t("insights.summary_none"), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
     if (o.dismissed) rows.push({class: "Info", source: t("insights.group"), text: t("insights.dismissed_summary", {count: o.dismissed}), document: doc?.name || "", documentId: doc?.id, time, insightSummary: true});
     return rows;
   }

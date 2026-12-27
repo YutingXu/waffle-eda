@@ -1,0 +1,5 @@
+{
+  "commands": [
+    {"command": "calculators", "title": "Calculators (track width, via, impedance, E-series …)", "category": "Tools", "short": "Calculators", "order": 780}
+  ]
+}

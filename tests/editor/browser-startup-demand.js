@@ -305,6 +305,17 @@ async function diffConnectivityRetry(browser) {
     assert.equal(await page.evaluate(() => diffConnectivityRuns),1);
     assert.equal(requests.length,1,"the retry loads the physical solver and runs the requested comparison");
     console.log("PASS comparison DRC waits for physical connectivity and retries a failed load");
+    // A check that fails is not an answer of no violations.
+    await chip.click();
+    await dialog.waitFor({state:"hidden"});
+    await page.evaluate(() => {
+      globalThis.WaffleRules = {...WaffleRules, checkBoard() { throw Error("No answer."); }};
+      WaffleDiffView.session().model.drc = null;
+    });
+    await chip.click();
+    await dialog.getByText(/The design rule check failed on /).waitFor();
+    assert.deepEqual([await chip.isVisible(),await chip.textContent()],[true,"⚠ DRC Δ"],"the DRC chip stays and says that the check failed");
+    console.log("PASS comparison DRC names the boards whose check failed");
   });
 }
 

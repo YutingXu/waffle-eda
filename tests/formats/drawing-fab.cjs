@@ -180,6 +180,39 @@ function makeFabProject() {
   assert(tab.foot[4].includes("+2 BD"), "footer counts primary holes and backdrills");
 }
 
+// The drawing of a rigid-flex board: regions with their own stacks, bends, stiffeners, thicknesses and the standard for flex.
+{
+  const S = WaffleStackup, st = S.preset(4), cu = st.layers.filter(S.isCopper), box = (x0, x1) => [[x0, 0], [x1, 0], [x1, 20], [x0, 20]], make = change => {
+    const p = A.project("Fold"), b = p.documents.find(d => d.kind === "pcb"); b.outline = box(0, 60);
+    b.stackup = S.normalize({version: 1, main: {name: "Rigid 4L"}, layers: st.layers, substacks: [{id: "f", name: "Flex 2L", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], cu)}],
+      regions: [{id: "a", name: "Main", stack: "main", points: box(0, 30)}, {id: "b", name: "Tail", stack: "f", points: box(30, 60)}],
+      bends: [{id: "n", name: "Fold A", a: [40, 0], b: [40, 20], angle: 90, radius: 2}], stiffeners: [{id: "s", name: "Fingers", side: "Bottom", material: "Polyimide", thickness: .2, points: box(52, 60)}]});
+    b.items = [{id: "v", kind: "via", x: 15, y: 10, diameter: .6, drill: .3, layer: "Multi", net: "A"}]; change?.(b);
+    return {p, b};
+  };
+  const draw = ({p, b}, template) => {
+    const doc = DR.create(p, {board: b.id, name: "Fold", template, date}); p.documents.push(doc);
+    const svg = DR.exportSVG(p, doc.id, {date}), text = typeof svg === "string" ? svg : svg.files.map(f => f.content).join(""), views = doc.drawing.views;
+    return {views, texts: [...text.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map(m => m[1]), ctx: DR.contextFor(p, doc, {date})};
+  };
+  const has = (D, test) => D.texts.some(t => test.test(t));
+  const full = draw(make(), "fabrication");
+  for (const test of [/^Main · Rigid 4L$/, /^Tail · Flex 2L$/, /^Fold A/, /^S1/, /IPC-6013/, /^Bend Fold A: 90 deg toward the top side/, /^Stiffeners: S1 Fingers/]) assert(has(full, test), "drawn: " + test);
+  assert(!has(full, /IPC-6012/)); assert(has(full, /^1\.\d+ \/ 0\.\d+ mm$/), "the title block gives both thicknesses");
+  const G = full.ctx.geometry({}), legends = full.views.filter(v => v.type === "stackup-legend").map(v => FAB.stackupLegendLayout(G, v, {textWidth: DV.textWidth}));
+  assert.deepEqual(legends.map(L => L.rows.filter(r => r.isCu).map(r => r.num)), [["L1", "L2", "L3", "L4"], ["L2", "L3"]], "a legend for each stack, with the layer numbers of the board");
+  assert.equal(legends[1].totalThickness, G.stacks[1].thickness);
+  const foot = v => DV.box(v, full.ctx)[3], bottom = Math.max(...full.views.filter(v => /legend|impedance/.test(v.type)).map(foot));
+  assert(bottom <= full.views.find(v => v.type === "revisions").y, "the tables end above the revisions");
+  const table = draw(make(), "fabrication") && DV.tableOf({type: "layer-stack", scale: 1, options: {}}, full.ctx);
+  assert.deepEqual(table.heads.map(i => table.rows[i].slice(1, 4)), [["Rigid 4L", "Rigid, 4 layers", "Main"], ["Flex 2L", "Flex, 2 layers", "Tail"]]); assert.equal(table.foot, null);
+  // One copper layer on all of the board: one legend, and the thickness of that stack.
+  const one = make(b => { b.stackup.substacks[0].layers = S.flexLayers(["Top"], cu); b.stackup.regions = [{id: "b", name: "Tail", stack: "f", points: box(0, 60)}]; S.touch(b); }), single = draw(one, "fabrication");
+  assert.equal(single.views.filter(v => v.type === "stackup-legend").length, 1); assert(has(single, /^0\.\d+ mm$/)); assert(has(single, /^1L · 0\./));
+  // A rigid board hears nothing of it.
+  const rigid = draw(make(b => { b.stackup = S.normalize(S.preset(4)); }), "fabrication"); assert(has(rigid, /IPC-6012/) && !has(rigid, /IPC-6013|Bend|Flex/)); assert.equal(rigid.views.find(v => v.type === "notes").options.flex, undefined);
+}
+
 // ================================================================== 2. Graphical stackup legend
 {
   const {project} = makeFabProject();

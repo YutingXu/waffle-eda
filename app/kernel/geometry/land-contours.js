@@ -1,9 +1,12 @@
 "use strict";
 
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
+if (!globalThis.WaffleNetTies && typeof require === "function") require("../model/net-ties.js");
 
 // Exact physical aperture and process offsets, loaded for measurement and output.
 globalThis.WaffleLandContours=(()=>{
+  const PCB=WafflePCBAppearance;
   const line=(a,b)=>({kind:"line",a,b});
   const arc=(center,radius,start,sweep)=>({kind:"arc",center,radius,start,sweep});
   function aperture(g){
@@ -37,24 +40,12 @@ globalThis.WaffleLandContours=(()=>{
     const curves=globalThis.WaffleGeometryCurves;
     return curves.flatten(edges,tolerance).slice(0,-1);
   }
-  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
-  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, and by region-limits.js.
-  function offsetPoly(pts, e) {
-    const n = pts.length;
-    if (n < 3) return null;
-    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
-    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
-    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
-    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
-    const a1 = area(out);
-    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
-  }
   function expandPad(g, e) {
     if (!e) return g.w > 0 && g.h > 0 ? g : null;
     const w = g.w + 2 * e, h = g.h + 2 * e, min = Math.min(w, h);
     if (!(min > 1e-6)) return null;
     if (g.shape === "custom") {
-      const poly = offsetPoly(g.poly, e);
+      const poly = Waffle.offsetPoly(g.poly, e);
       return poly ? {...g, poly, w, h, min} : null;
     }
     const clamp = v => Math.max(0, Math.min(min / 2, v));
@@ -64,20 +55,40 @@ globalThis.WaffleLandContours=(()=>{
   }
   // Contact records keep the copper layer, placed contour, and a conservative search radius.
   function placedCopper(p, part, copper) {
-    const L = WaffleResolvedLand, PCB = WafflePCBAppearance, layer = WaffleLayers.padLayer(part, p);
+    const L = WaffleResolvedLand, layer = WaffleLayers.padLayer(part, p);
     const via = p.kind === "via", all = layer === "Multi";
     if (!all && WaffleLayers.index(layer) < 0) return [];
     if (via && !WaffleLayers.copperSpan(p)) return [];
     // An unplated hole's land is copper of its pad's net too (connectivity.js, the DRC), so tracks reach
     // it and silk meets it like any land; none where the drill takes the whole land.
-    const unplated = !via && p.drill > 0 && p.plated === false;
-    const keys = via ? (all && (p.fromLayer != null || p.toLayer != null || p.backdrill || p.stackMode && p.stackMode !== "simple")
-      ? copper() : [layer]) : PCB.padPlanes(p, layer, copper), out = [];
+    const keys = via && !copper.here(p, part) ? (all && (p.fromLayer != null || p.toLayer != null || p.backdrill || p.stackMode && p.stackMode !== "simple")
+      ? copper() : [layer]) : PCB.padPlanes(p, layer, copper, part), out = [];
     for (const key of keys) {
       const land = L.geometry(p, key === "Multi" ? undefined : key, all ? keys : undefined);
-      if (land && !land.holeOnly && !(unplated && p.drill >= Math.min(land.w, land.h) - 1e-9)) out.push({...L.place(land, part), land, layer: key ?? layer, radius: L.radius(land)});
+      if (land && !land.holeOnly) out.push({...L.place(land, part), land, layer: key ?? layer, radius: L.radius(land)});
     }
     return out;
+  }
+  // The circle a teardrop is drawn from, where the path of a track that starts on a land leaves it (teardrops.js draws
+  // it, the flex rules ask whether one fits): the largest inside the land with its centre c on the straight piece the
+  // track leaves by, no farther than 2 r from the land's edge. {c, u: the direction, r, room: the length of that piece
+  // from c, edge: how far from c it leaves the land}, or null when the path does not start on the land or never leaves it.
+  function taper({axis: [a, b], r}, points) {
+    const G = WaffleGeometry, off = p => G.pointSegmentDistance(p, a, b);
+    if (!(off(points[0]) < r)) return null;
+    const n = points.findIndex(p => off(p) >= r);
+    if (n < 1) return null;
+    const p = points[n - 1], q = points[n], len = Math.hypot(q[0] - p[0], q[1] - p[1]), u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+    const at = s => [p[0] + u[0] * s, p[1] + u[1] * s], along = e => (e[0] - p[0]) * u[0] + (e[1] - p[1]) * u[1], beside = e => (e[0] - p[0]) * u[1] - (e[1] - p[1]) * u[0];
+    if (a[0] === b[0] && a[1] === b[1]) return {c: at(along(a)), u, r: r - Math.abs(beside(a)), room: len - along(a), edge: r - Math.abs(beside(a))};
+    // Nearest to the spine is where the line crosses it, or beside one of its ends; of equals, the one nearer the edge.
+    const da = beside(a), db = beside(b), spots = [along(a), along(b)];
+    if (da * db < 0) spots.push(along(a) + (along(b) - along(a)) * da / (da - db));
+    let near = 0, far = len, s = -Infinity, best = Infinity;
+    for (const k of spots) { const d = off(at(k)); if (d < best - 1e-9 || d < best + 1e-9 && k > s) { s = k; best = Math.min(best, d); } }
+    while (far - near > 1e-6) { const m = (near + far) / 2; if (off(at(m)) < r) near = m; else far = m; }
+    s = Math.max(s, far - 2 * r);
+    return {c: at(s), u, r: r - off(at(s)), room: len - s, edge: far - s};
   }
   function ellipseSegment({land,at,angle,mirror}, a, b) {
     const A = Waffle, L = WaffleResolvedLand, G = WaffleGeometry;
@@ -107,11 +118,12 @@ globalThis.WaffleLandContours=(()=>{
     const da = L.distance(land,a,at,angle,mirror), db = L.distance(land,b,at,angle,mirror);
     return da <= db ? {d:da,at:a} : {d:db,at:b};
   }
+  const landCore = ({land,at,angle,mirror}) => WaffleResolvedLand.core(land,at,angle,mirror);
   // Distance to filled copper and a witness on the queried segment.
   function segmentDistance(placed, a, b) {
-    const {land,at,angle,mirror} = placed, G = WaffleGeometry;
-    if (land.shape === "ellipse") return ellipseSegment(placed,a,b);
-    const {core,r} = WaffleResolvedLand.core(land,at,angle,mirror);
+    const G = WaffleGeometry;
+    if (placed.land.shape === "ellipse") return ellipseSegment(placed,a,b);
+    const {core,r} = landCore(placed);
     if (core.length <= 2) {
       const c = G.closestSegments(a,b,core[0],core.at(-1));
       return {d:Math.max(0,c.d-r),at:c.pa};
@@ -134,10 +146,129 @@ globalThis.WaffleLandContours=(()=>{
     for (const [x,y] of [placed.at,a,b]) scale = Math.max(scale,Math.abs(x),Math.abs(y));
     return d-radius <= 8*Number.EPSILON*scale ? at : null;
   }
+  // The copper layers of a board, read once for all of a reader's pads and vias: call it for the list. `here` is
+  // WaffleLayers.holeLayers of a pad or via on that board: padPlanes and placedCopper need it to leave out the lands on
+  // layers the hole's region has not.
   function copperLookup(doc, defs) {
-    let keys;
-    return () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
+    let keys, regions;
+    const copper = () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
       doc.stackup?.layers?.map(l => l.key).filter(k => WaffleLayers.index(k) >= 0) || ["Top", "Bottom"];
+    copper.here = (p, part) => WaffleLayers.holeLayers(p, part, doc, regions === undefined ? regions = WaffleLayers.regionsOf(doc) : regions);
+    return copper;
+  }
+  // ---- The net of a placed part's copper shapes
+  // Footprint copper that names no net is the copper of the part's pad it reaches, directly or through the part's other
+  // shapes (an antenna drawn as segments leaving its feed pad, a tab over a pad); reaching none, it has no net. Where it
+  // reaches several, the first pad with a net, in pad order, gives it. A net tie's copper takes the tie's first net
+  // (net-ties.js). The rule check and the pour both read a part's shapes here.
+  const CONTACT = 1e-5; // As the Clearance check: 10 nm.
+  const isCopper = s => !s.keepout && !s.cutout && s.kind !== "text" && (s.layer === "Multi" || WaffleLayers.index(s.layer) >= 0);
+  const takesNet = s => !s.net && isCopper(s);
+  // Copper as edges grown by a radius, and its rings where it is filled. bore: the drill in a land, which is no copper.
+  function inked(layer, rings, filled, radius, bore = null) {
+    const at = WaffleLayers.index(layer), box = [Infinity,Infinity,-Infinity,-Infinity], edges = [];
+    for (const ring of rings) {
+      for (const [x,y] of ring) {box[0] = Math.min(box[0],x-radius);box[1] = Math.min(box[1],y-radius);box[2] = Math.max(box[2],x+radius);box[3] = Math.max(box[3],y+radius);}
+      if (ring.length === 1) edges.push([ring[0],ring[0]]);
+      for (let i = filled ? 0 : 1; ring.length > 1 && i < ring.length; i++) edges.push([ring[(i || ring.length)-1],ring[i]]);
+    }
+    return {span:at < 0 ? [0,127] : [at,at], rings:filled ? rings : null, edges, radius, box, bore};
+  }
+  const within = (p, ink) => !!ink.rings && WaffleGeometry.inRing(p,ink.rings[0]) && !ink.rings.some((h,k) => k && WaffleGeometry.inRing(p,h));
+  const inBore = ({bore}, ink) => !!bore && ink.edges.every(e => e.every(p => Waffle.nearSegment(p,bore.core[0],bore.core.at(-1))+ink.radius < bore.radius));
+  function touches(a, b) {
+    const clear = (p, q) => p[0] > q[2]+CONTACT || q[0] > p[2]+CONTACT || p[1] > q[3]+CONTACT || q[1] > p[3]+CONTACT;
+    if (a.span[0] > b.span[1] || b.span[0] > a.span[1] || clear(a.box,b.box) || inBore(a,b) || inBore(b,a)) return false;
+    if (within(a.edges[0][0],b) || within(b.edges[0][0],a)) return true;
+    const reach = a.radius+b.radius+CONTACT;
+    return a.edges.some(([p,q]) => !clear([Math.min(p[0],q[0])-a.radius,Math.min(p[1],q[1])-a.radius,Math.max(p[0],q[0])+a.radius,Math.max(p[1],q[1])+a.radius],b.box) &&
+      b.edges.some(([u,v]) => WaffleGeometry.closestSegments(p,q,u,v).d <= reach));
+  }
+  function shapeInk(s) {
+    const C = WaffleGeometryCurves, out = [];
+    C.artworkInk(s, s.width || 0, (ink, kind) => {
+      if (ink.kind === "stroke") {
+        if (!s.fill && ink.width > 0) out.push(inked(s.layer,[C.project(ink.centerline,.001,{closed:!!s.closed || kind === "ring"})],false,ink.width/2));
+        return;
+      }
+      const {outer,holes} = ink.islands[0];
+      out.push(inked(s.layer,[outer,...holes].map(loop => C.project(loop,.001,{closed:true}).slice(0,-1)),true,kind === "disk" ? 0 : (s.width || 0)/2));
+    });
+    return out;
+  }
+  // The joined shapes of a footprint that reach a pad: [{shapes, pads}], places in its lists, pads in order. Of its shapes
+  // of no net on every layer, or (on: a copper layer) of all its copper on that layer alone.
+  function joinedShapes(fp, frame, copper, on) {
+    const at = on && WaffleLayers.index(on), there = ink => !on || ink.span[0] <= at && at <= ink.span[1], takes = on ? isCopper : takesNet;
+    const inks = [], {find:root,union} = WaffleGeometry.unionFind(fp.shapes.length), pads = new Map();
+    fp.shapes.forEach((s,j) => {if (takes(s)) for (const ink of shapeInk(s)) if (there(ink)) inks.push({ink,shape:j});});
+    (fp.pads || []).forEach((p,pad) => {
+      const q = {...p,kind:p.kind === "via" ? "via" : "pad",w:p.w || p.diameter,h:p.h || p.diameter};
+      const bore = q.drill > 0 ? {core:PCB.padDrillCore(q,frame),radius:q.drill/2} : null;
+      for (const placed of placedCopper(q,frame,copper)) {
+        const {core,r} = landCore(placed), ink = inked(placed.layer,[core],core.length > 2,r,bore);
+        if (there(ink)) inks.push({ink,shape:-1,pad});
+      }
+    });
+    inks.sort((a,b) => a.ink.box[0]-b.ink.box[0]);
+    const met = inks.map(() => new Set());
+    for (let i = 0; i < inks.length; i++) for (let k = i+1; k < inks.length && inks[k].ink.box[0] <= inks[i].ink.box[2]+CONTACT; k++) {
+      const a = inks[i], b = inks[k];
+      if (a.shape < 0 && b.shape < 0 || a.shape >= 0 && b.shape >= 0 && root(a.shape) === root(b.shape) || !touches(a.ink,b.ink)) continue;
+      if (a.shape >= 0 && b.shape >= 0) union(a.shape,b.shape);
+      else (a.shape < 0 ? met[k] : met[i]).add(a.shape < 0 ? a.pad : b.pad);
+    }
+    inks.forEach(({shape},i) => {
+      if (shape < 0) return;
+      const g = pads.get(root(shape)) || pads.set(root(shape),{shapes:new Set(),pads:new Set()}).get(root(shape));
+      g.shapes.add(shape);for (const p of met[i]) g.pads.add(p);
+    });
+    return [...pads.values()].filter(g => g.pads.size).map(g => ({shapes:[...g.shapes],pads:[...g.pads].sort((a,b) => a-b)}));
+  }
+  // Which shapes join which pads follows from the footprint alone: worked out once for each, on each side.
+  let footprintJoins = new WeakMap(), joinsVersion;
+  function joinsOf(fp, part, doc, defs, on = "") {
+    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.(), layer = part.layer || "Top", copper = copperLookup(doc,defs);
+    if (version !== joinsVersion) {joinsVersion = version;footprintJoins = new WeakMap();}
+    const unrecorded = store?.unrecorded?.();let sides = unrecorded ? null : footprintJoins.get(fp);
+    if (sides && (sides.pads !== fp.pads || sides.shapes !== fp.shapes)) sides = null;
+    if (!sides) {
+      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(takesNet),on:new Map()};
+      if (!unrecorded) footprintJoins.set(fp,sides); // (an edit not yet recorded can be put back, and no version tells)
+    }
+    if (!on && !sides.takes) return null;
+    const side = layer+"/"+on;let hit = sides.on.get(side);
+    if (!hit || hit.layers && hit.layers !== copper().join()) {
+      let asked = false;
+      // (Of the footprint alone, wherever its parts lie: no region narrows a hole.)
+      const joins = joinedShapes(fp,{x:0,y:0,angle:0,layer},Object.assign(() => {asked = true;return copper();},{here:() => null}),on);
+      sides.on.set(side,hit = {joins,layers:asked ? copper().join() : null}); // (layers: those of the board, where a pad has its own land on each)
+    }
+    return hit.joins;
+  }
+  const padNet = (part, pad) => Object.hasOwn(part.pinNets || {},pad.number) ? part.pinNets[pad.number] : pad.net;
+  // A placed part's footprint shapes, each with the net its copper has.
+  function partShapes(part, defs, doc) {
+    const fp = Waffle.placedFootprint(defs,part,doc), shapes = fp?.shapes || [], joins = shapes.length ? joinsOf(fp,part,doc,defs) : null;
+    if (!joins) return shapes;
+    const tie = WaffleNetTies.bridgeNet(part,defs), nets = new Map();
+    if (!tie) for (const g of joins) for (const k of g.pads) {
+      const net = padNet(part,fp.pads[k]);
+      if (net) {for (const j of g.shapes) nets.set(j,net);break;}
+    }
+    return tie || nets.size ? shapes.map((s,j) => tie && takesNet(s) ? {...s,net:tie} : nets.has(j) ? {...s,net:nets.get(j)} : s) : shapes;
+  }
+  // Whether the copper of a part's shape is joined to its net on a layer: asks(s, j, layer), s the shape j of partShapes.
+  // Copper on one layer that names its net is, as a track is. Nothing joins the layers of a shape on Multi, and a net can
+  // be read from a pad through such a shape or a net tie: that copper has to reach a pad of its net on the layer itself.
+  function joinedToNet(part, defs, doc) {
+    let fp = null;const layers = new Map(); // (read at the first question: few parts have such copper)
+    return (s, j, layer) => {
+      fp ||= Waffle.placedFootprint(defs,part,doc);
+      if (s.layer !== "Multi" && fp.shapes[j].net) return true;
+      if (!layers.has(layer)) layers.set(layer,joinsOf(fp,part,doc,defs,layer));
+      return layers.get(layer).some(g => g.shapes.includes(j) && g.pads.some(k => padNet(part,fp.pads[k]) === s.net));
+    };
   }
   const contactBox = ({at:[x,y],radius:r}) => [x-r,y-r,x+r,y+r];
   const FILLED_VIA_TYPES = Object.freeze(new Set(["V", "VI", "VII"]));
@@ -525,5 +656,5 @@ globalThis.WaffleLandContours=(()=>{
     }
     return hits;
   }
-  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly,placedCopper,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
+  return Object.freeze({aperture,outline,film:WaffleResolvedLand.film,expand:expandPad,offsetPoly:(points,by)=>Waffle.offsetPoly(points,by),placedCopper,taper,partShapes,joinedToNet,contactBox,copperLookup,segmentDistance,strokeContact,isFilledVia,padContains,angleAt,acuteAnglesGen,acuteAngles,viasUnderSmd});
 })();

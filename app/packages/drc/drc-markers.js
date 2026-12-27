@@ -40,9 +40,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // and draw on the board only while one is chosen there (focused).
   const LISTED = new Set(["courtyard"]);
   const listedOut = (v, focused) => LISTED.has(v.type) && v !== focused;
-  let visible = true;
-  try { const s = JSON.parse(globalThis.localStorage?.getItem("atrium-drc-markers") || "null"); if (s) visible = s.visible !== false; } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-drc-markers", JSON.stringify({visible})); } catch { /* storage unavailable */ } };
+  // One copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
+  let visible = true, shared = null;
 
   // ------------------------------------------------------------------ geometry
   const glyph = v => v.otherId && v.otherId !== v.id || PAIRED.has(v.type) ? "x" : "o";
@@ -984,14 +983,15 @@ globalThis.WaffleDRCMarkers = (() => {
     // A length reads "0.15 mm", its unit after a non-breaking space; a rule's own unit (°, Ω) keeps its form.
     const spaced = (x, u) => u != null ? fmtVal(x, unit, u) : fmtVal(x, unit, u).replace(/(\d)(mm|mil)$/, "$1\u00a0$2");
     const f = x => spaced(x), fv = x => spaced(x, v.unit);
+    const detail = Waffle.units.told(v, "detail", unit);
     let measured = "";
     if (v.delay) measured = "Measured " + v.delay.actual.toFixed(2) + " ps · required " + (v.delay.limit === "max" ? "≤ " : "≥ ") + v.delay.required.toFixed(2) + " ps" + (v.delay.target != null ? " (target " + v.delay.target.toFixed(1) + " ps)" : "");
     else if (v.actual != null && v.required != null) measured = "Measured " + (v.what ? v.what.toLowerCase() + " " : "") + fv(v.actual) + " · required " + (v.limit === "max" ? "≤ " : "≥ ") + fv(v.required) + (v.target != null ? " (target " + fv(v.target) + ")" : "");
-    else if (v.detail) measured = v.detail + (v.actual != null ? " " + fv(v.actual) : "");
+    else if (detail) measured = detail + (v.actual != null ? " " + fv(v.actual) : "");
     else if (v.actual != null) measured = "Measured " + fv(v.actual);
-    const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean);
+    const objects = Waffle.units.told(v, "title", unit).split(/\s+↔\s+/).filter(Boolean);
     const at = v.at || v.otherAt;
-    return {title: (v.ruleName || rule) + " · " + rule, measured, detail: v.detail && v.detail !== measured ? v.detail : "", objects,
+    return {title: (v.ruleName || rule) + " · " + rule, measured, detail: detail !== measured ? detail : "", objects,
       where: at ? "at " + f(at[0]) + ", " + f(at[1]) : ""};
   }
   // ------------------------------------------------------------------ status line and clicks
@@ -1012,8 +1012,8 @@ globalThis.WaffleDRCMarkers = (() => {
     else if (v.actual != null && v.required != null) value = v.unit
       ? fmtVal(v.actual, unit, "") + (v.limit === "max" ? " > " : " < ") + fmtVal(v.required, unit, v.unit)
       : n(v.actual) + (v.limit === "max" ? " > " : " < ") + n(v.required) + " " + (unit === "mil" ? "mil" : "mm");
-    else if (v.detail) value = String(v.detail);
-    const objects = String(v.title || "").split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
+    else if (v.detail) value = Waffle.units.told(v, "detail", unit);
+    const objects = Waffle.units.told(v, "title", unit).split(/\s+↔\s+/).filter(Boolean).map(shortObject).join(" ↔ ");
     return [(v.waived ? "Waived · " : "") + rule + (value ? " " + value : ""), objects, hint ? "click for details" : ""].filter(Boolean).join(" · ");
   }
   const setLine = text => P.hoverStatus("drc", text);
@@ -1089,7 +1089,8 @@ globalThis.WaffleDRCMarkers = (() => {
       if (lit.applied && Q?.owner?.() === lit) Q.clear(true);
       lit = null;
     }
-    if (!v || v.type !== "short" || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
+    // (a short of poured copper is none of connectivity's: it has no island to light)
+    if (!v || v.type !== "short" || v.poured || !v.subject?.nets || doc?.kind !== "pcb" || lit) return;
     if (typeof host.on === "function" && !following.has(host)) {
       following.add(host);
       host.on("change", () => {if (lit?.host === host && lit.copper !== false) {clearTimeout(lit.timer); lit.tries = 0; lit.go();}});
@@ -1134,12 +1135,20 @@ globalThis.WaffleDRCMarkers = (() => {
   }
 
   // ------------------------------------------------------------------ host
-  function setVisible(on, host) {
-    visible = !!on; save(); C()?.setChecked("drc-markers", visible); host?.invalidate?.();
+  function showVisible(host) {
+    C()?.setChecked("drc-markers", visible); host?.invalidate?.();
     if (!visible) { setLine(null); releaseLayers(); }
+  }
+  function setVisible(on, host) {
+    const set = () => { visible = !!on; };
+    if (shared) shared.change(set); else set();
+    showVisible(host);
     host?.info?.(visible ? "DRC markers shown." : "DRC markers hidden. Messages still lists the violations.");
   }
   function attach(host) {
+    shared = host.shared?.("atrium-drc-markers", {changed: () => showVisible(host), text: () => JSON.stringify({visible}),
+      read(text) { visible = JSON.parse(text || "{}").visible !== false; }});
+    shared?.sync();
     host.registerAction("drc-markers", () => setVisible(!visible, host));
     C()?.setChecked("drc-markers", visible);
   }

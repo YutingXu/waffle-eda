@@ -134,7 +134,7 @@ globalThis.WaffleTranslatorExports = (() => {
       precision,
       notebook:(doc,item)=>art.get(doc.id)?.get(item.id),
       diagnostics(note) {
-        return message => { if (messages) messages.add(message); return note(message); };
+        return (message, name) => { if (messages) messages.add(message); return note(message, name); };
       },
       observed(doc,item,kind,status,reason) {
         item = precision?.original(item) || item;
@@ -192,8 +192,8 @@ globalThis.WaffleTranslatorExports = (() => {
     countWritten(fidelity,doc,emitted.counts,format);
     observer.flush(doc,defs);
   }
-  function kicadDocument(p, doc, fidelity, defs, observer) {
-    const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer);
+  function kicadDocument(p, doc, fidelity, defs, observer, plan) {
+    const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer,undefined,undefined,plan);
     pageSource(fidelity,doc,r.page);
     completedDocument(observer,r,doc,fidelity,"KiCad",defs);
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
@@ -253,7 +253,7 @@ globalThis.WaffleTranslatorExports = (() => {
       }
       if (modResult) {
         for (const f of modResult.files) {
-          files.push({name: f.name, text: f.content});
+          files.push(f.bytes ? {name: f.name, bytes: f.bytes} : {name: f.name, text: f.content});
           outputs.push({name: f.name, counts: f.counts});
         }
         for (const [k, v] of Object.entries(modResult.counts || {})) mergedCounts[k] = (mergedCounts[k] || 0) + v;
@@ -274,10 +274,10 @@ globalThis.WaffleTranslatorExports = (() => {
       observer.primaryOnly = options.primaryOnly === true;
       if (scope === "documents") observer.fileStem = documentStems(docs);
       if (!docs.length) throw Error("This project has no schematic or PCB documents.");
-      const files = [], outputs = [], diagnostics = new Set();
+      const files = [], outputs = [], diagnostics = new Set(), plan = docs.some(d => d.kind === "schematic") ? WaffleKiCadSchematic.exportPlan(p) : null;
       let details;
       for (const d of docs) {
-        const r = kicadDocument(p,d,fidelity,defs,observer);
+        const r = kicadDocument(p,d,fidelity,defs,observer,plan);
         files.push(...r.files); outputs.push(...r.outputs);
         for (const m of r.details.diagnostics) diagnostics.add(m);
         if (scope === "document" || singlePrimary) details = r.details;

@@ -150,6 +150,53 @@ function converge(seed, rounds, withUndo = false) {
   assert.equal(C.canon(a.project()), C.canon(b.project()));
 }
 
+// ---- a document's property is one value: whose edit is lost is told once ---------------------------
+// Against a model that keeps every value's whole history: an edit is lost when a value that wins over it was not made from it.
+{
+  const same = (a, b) => assert.equal(C.canon(a), C.canon(b));
+  for (let run = 0; run < 60; run++) {
+    const names = ["a", "b", "c"], base = fixture(), r = names.map(replica => C.create({replica, project: base})), said = [[], [], []], writes = [], mail = [];
+    for (let step = 0; step < 40; step++) {
+      const k = int(0, 2), box = mail.filter(m => m.to === k);
+      if (rand() < .4 || !box.length) {
+        const p = clone(r[k].project()), v = {n: writes.length, by: names[k]}, from = writes[p.documents[1].stackup?.n];
+        p.documents[1].stackup = {layers: [], ...v};
+        const {ops: [op]} = r[k].commit(p), w = {...v, ts: op.ts, seen: new Set(from && [...from.seen, from.n])};
+        writes.push(w);
+        for (const to of [0, 1, 2]) if (to !== k) mail.push({to, w, batch: clone({ops: [op]})});
+      } else {
+        const m = box[0]; mail.splice(mail.indexOf(m), 1);
+        for (const l of r[k].receive(m.batch, {author: m.w.by}).lost) { assert.deepEqual([l.o, l.k], ["doc-pcb", "stackup"]); said[k].push(l); }
+      }
+    }
+    while (mail.length) { const m = mail.shift(), got = r[m.to].receive(m.batch, {author: m.w.by}); said[m.to].push(...got.lost); }
+    same(r[0].project(), r[1].project()); same(r[1].project(), r[2].project());
+    const over = (x, y) => x.ts.c > y.ts.c || x.ts.c === y.ts.c && x.ts.r > y.ts.r;
+    for (const k of [0, 1, 2]) {
+      const mine = writes.filter(w => w.by === names[k]);
+      const want = mine.filter(w => writes.some(x => x.by !== w.by && over(x, w) && !x.seen.has(w.n))).map(w => w.n);
+      // One entry can cover edits made in a row: from before the first to the last.
+      const got = mine.filter(w => said[k].some(l => w.n <= l.after.n && (l.before === undefined || w.n > l.before.n))).map(w => w.n);
+      for (const n of want) assert.ok(got.includes(n), "run " + run + ": " + names[k] + " is told of edit " + n);
+      assert.equal(new Set(said[k].map(l => l.after.n)).size, said[k].length, "once each");
+      assert.ok(said[k].every(l => want.includes(l.after.n) && l.after.by === names[k]), "and of no other");
+    }
+  }
+  // An item's properties are values of their own, and an older editor's operation does not say what it had seen.
+  const base = fixture(), a = C.create({replica: "a", project: base}), b = C.create({replica: "b", project: base});
+  const change = (r, fn) => { const p = clone(r.project()); fn(p.documents[1]); return clone(r.commit(p)); };
+  change(a, d => { d.grid = 2; d.items.find(i => i.id === "v1").x = 7; });
+  const old = change(b, d => { d.grid = 3; d.items.find(i => i.id === "v1").x = 8; });
+  for (const op of old.ops) delete op.base;
+  assert.deepEqual(a.receive(old).lost, []);
+  // A copy too far behind takes a whole snapshot: what the sender never had is lost.
+  const host = C.create({replica: "h", project: base}), guest = C.create({replica: "g", project: base});
+  const sent = change(guest, d => { d.grid = 5; }); host.receive(sent);
+  change(guest, d => { d.name = "Mine"; }); for (let i = 0; i < 3; i++) change(host, d => { d.name = "Theirs " + i; d.grid = 6; });
+  assert.deepEqual(guest.merge(clone(host.snapshot())).lost.map(l => [l.k, l.after, l.by]), [["name", "Mine", "h"]]);
+  assert.throws(() => a.receive({ops: [{...old.ops[0], n: 9, base: {c: "x"}}]}), /op clock/);
+}
+
 // ---- undo restores only deletions owned by its author ----------------------------------------------
 {
   const base = fixture();

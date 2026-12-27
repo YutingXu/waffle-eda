@@ -39,9 +39,11 @@ permissions:
   contents: read
 
 # One run per ref; each self-hosted runner takes one job at a time, so jobs from other refs queue.
+# A push to main lets the run in progress finish and replaces only the one waiting behind it.
+# A newer pull request commit, or a manual run, cancels the run in progress on its ref.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   macos:
@@ -51,9 +53,6 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64, atrium]
     timeout-minutes: 75
-    concurrency:
-      group: ci-macos-${{ github.ref }}   # a newer push to the same ref cancels this job
-      cancel-in-progress: true
     defaults:
       run:
         shell: zsh {0}
@@ -121,9 +120,6 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Linux, ARM64, atrium]
     timeout-minutes: 75
-    concurrency:
-      group: ci-linux-${{ github.ref }}   # a newer push to the same ref cancels this job
-      cancel-in-progress: true
     steps:
       - name: Clean workspace
         run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
@@ -177,9 +173,6 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, Windows, X64, atrium]
     timeout-minutes: 60
-    concurrency:
-      group: ci-windows-${{ github.ref }}   # a newer push to the same ref cancels this job
-      cancel-in-progress: true
     defaults:
       run:
         shell: pwsh

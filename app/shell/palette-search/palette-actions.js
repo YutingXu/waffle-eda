@@ -6,7 +6,8 @@ globalThis.WafflePaletteActions = (() => {
   const need = name => G[name] ? Promise.resolve(G[name]) : G.WaffleLazy.need(name);
   const named = (id, label, value) => ({id, label, type:"text", value});
   const choices = (id, label, value, choices) => ({id, label, type:"select", value, choices});
-  const widths = (w, h) => [{id:"w", label:"Width (mm)", type:"number", value:w}, {id:"h", label:"Height (mm)", type:"number", value:h}];
+  // A size asked for in the editor's unit, and read back in mm.
+  const sizes = (w, h, unit) => [["w", "Width", w], ["h", "Height", h]].map(([id, label, mm]) => ({id, label:label + " (" + unit + ")", type:"number", value:model().units.value(mm, unit)}));
   const realPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   function surface(target) { return target?.closest?.("dialog[open]")?.paletteSurface || null; }
 
@@ -92,9 +93,10 @@ globalThis.WafflePaletteActions = (() => {
     const saved = source ? project.library.find(d => library.sameLibrary(source, d.libraryRef) && d.libraryRef.id === def.id) : defs?.get(def.id);
     if (saved && !isPlaceableDef(saved, defs)) throw Error(obsoleteMessage(saved, defs));
     const at = anchor(ctx);
-    return add(ctx, "Place " + (def.name || "component"), () => {
+    let said = "";
+    const placed = add(ctx, "Place " + (def.name || "component"), () => {
       if (saved) def = saved;
-      else if (source) def = library.addFromLibrary(source, def, project);
+      else if (source) ({def, said} = library.addComponent(source, def, project));
       else {def = model().clone(def); project.library.push(def);}
       const part = model().instantiate(project, def, at);
       if (value != null) part.value = value;
@@ -104,6 +106,8 @@ globalThis.WafflePaletteActions = (() => {
       if (request.part?.parameters) part.parameters = model().clone(request.part.parameters);
       return part;
     }, saved ? null : () => [def]);
+    if (placed && said) host.info(def.name + " placed. " + said);
+    return placed;
   }
   const icons = {
     "sch-port":"junction", "sch-netlabel":"label", "sch-power":"junction", "sch-offsheet":"schematic", "sch-sheetsymbol":"schematic",
@@ -255,18 +259,19 @@ globalThis.WafflePaletteActions = (() => {
       const existing = c.host.project().documents.find(d => d.id === childId && d.kind === "schematic" && d !== c.host.doc());
       if (!existing && childId !== "*new") throw Error("The selected child sheet is unavailable.");
       return add(c, "Place sheet symbol", (_, p) => {
-        const child = existing || model().sheet("schematic", nonempty(v?.newName, "Sheet " + (sheets.length + 2)));
+        const child = existing || model().projectSheet(p, nonempty(v?.newName, "Sheet " + (sheets.length + 2)), c.host.doc());
         if (!existing) p.documents.push(child);
         const item = S.make("sheetsymbol", at, {name:nonempty(v?.name, "U_" + child.name.replace(/\s+/g, "_")), sheet:child.id});
         item.entries = S.layoutEntries(S.portsOf(child)); S.fitSymbol(item, {snug:true}); return item;
       });
     }, {options:[choices("sheet", "Child sheet", initial, [...sheets.map(d => ({value:d.id, label:d.name})), {value:"*new", label:"New sheet"}]), named("name", "Designator", ""), named("newName", "New sheet name", "")]}));
+    const unit = model().units.normal(ctx.host.units?.()), size = v => v == null || v === "" ? v : model().units.toMm(+v, unit);
     for (const [kind, title, text, w, h] of [["text", "Text", "Text", 0, 0], ["note", "Note", "Note", 30.48, 15.24], ...(S.isFrame ? [["frame", "Frame", "Frame", 60.96, 40.64]] : [])]) {
       out.push(row("sch-" + kind, title, kind === "frame" ? "Group and move items · slides and export" : "Schematic notes", "annotation notebook " + kind, ({context:c, values:v}) => {
         const p = anchor(c), body = nonempty(v?.text, text);
         return add(c, "Place " + title, () => kind === "text" ? {kind:"label", id:model().id(), x:p[0], y:p[1], text:body} :
-          S.make(kind === "frame" ? "frame" : "textframe", p, {w:characteristic(v?.w, w), h:characteristic(v?.h, h), text:kind === "frame" ? body.slice(0,300) : body, note:true}));
-      }, {group:"Notes", boost:note, options:[named("text", kind === "frame" ? "Title" : "Text", text), ...(w ? widths(w,h) : [])]}));
+          S.make(kind === "frame" ? "frame" : "textframe", p, {w:characteristic(size(v?.w), w), h:characteristic(size(v?.h), h), text:kind === "frame" ? body.slice(0,300) : body, note:true}));
+      }, {group:"Notes", boost:note, options:[named("text", kind === "frame" ? "Title" : "Text", text), ...(w ? sizes(w,h,unit) : [])]}));
     }
     for (const [kind,title,detail,words] of [
       ["sticky","Sticky note","Coloured note card","annotation rich text"],
@@ -360,7 +365,7 @@ globalThis.WafflePaletteActions = (() => {
         const selected = context.host.selection();
         if (selected.length !== context.selection.length || selected.some((id, i) => id !== context.selection[i]))
           throw Error("The selection changed. Open the palette again.");
-        return macro.run();
+        return context.host.executeKey(G.WaffleKeymap.command(macro.command));
       }, {kind:"command", group:"Macros"}));
     }
     return out;

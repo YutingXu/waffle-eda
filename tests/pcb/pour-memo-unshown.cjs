@@ -72,6 +72,21 @@ try {
   edit(() => { b.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .6, trackWidth: .15, viaDrill: .3}, nets: {}}; });
   same("the unshown board's rules changed", b);
   same("the shown board", a);
+  // The copper a board came with: what an output takes from a remembered report does not cover an object that changed
+  // with nobody told.
+  edit(() => {
+    const d = a.pcbDrawing;
+    P.apply(a, defs, {project});
+    for (const k of ["pourSignatures", "pourSignatureVersion"]) delete d[k];
+    for (const i of a.items) delete i.copperBasis;
+    d.sourceFill = true; a.sourcePourSignature = WafflePCBPours.signature(a, defs, project);
+  });
+  const told = P.inspectCopper(a, defs, {project}), filled = () => P.outputCopper(a, defs, {project}).filled;
+  assert.equal(told.reason, "source-adoption");
+  assert.deepEqual(filled(), []);
+  a.items.find(i => i.id === "s0").x += 2;
+  assert.equal(P.inspectCopper(a, defs, {project}), told, "remembered");
+  assert.deepEqual(filled(), ["fill0"]);
   console.log("pour-memo-unshown: an unshown board's copper verdict is remembered, and never stale after a change");
 } finally {
   globalThis.WaffleNavHost = previous;

@@ -42,6 +42,22 @@ async function run() {
     const e = new window.Event("contextmenu", {bubbles: true, cancelable: true});
     Object.assign(e, {clientX: 40, clientY: 20, button: 2}); node.dispatchEvent(e); return e;
   }
+  await test("a finding of poured copper without a polygon can be waived from its marker's menu and in the inspector", async () => {
+    const M = WaffleContextMenu, I = await L.need("WaffleDRCInspector"), board = byName("Sensor board"), saved = globalThis.WaffleDRCView, was = H.currentId();
+    await H.selectDocument(board.id);
+    const host = {...H, doc:() => board, currentId:() => board.id, selection:() => [], selectDocument:() => {}}, bare = {type:"boardOutlineClearance", id:null, otherId:null, title:"Poured copper A (Top) ↔ Board edge"};
+    const offered = marker => {
+      globalThis.WaffleDRCView = {...saved, markerAt:() => marker, violations:() => [marker], focus:() => {}};
+      M.open(host, 50, 50, {target:{}, hit:{doc:board, pane:{}}, clientX:50, clientY:50});
+      const entry = $('.nav-menu [data-menu-action="drc-waive"]');
+      I.open(host, marker);
+      const inspector = $$(".drc-insp-action").some(b => b.textContent === "Waive…");
+      M.close(); I.close();
+      return [!!entry && !entry.disabled, inspector];
+    };
+    try { assert.deepEqual([offered({...bare, copper:"copper:Top|A|1|a.b"}), offered(bare)], [[true, true], [false, false]]); }
+    finally { globalThis.WaffleDRCView = saved; await H.selectDocument(was); }
+  });
   await test("delayed menu actions retain the requesting board and project session", async () => {
     const M = WaffleContextMenu, project = H.project(), board = byName("Sensor board");
     const part = board.items.find(i => i.kind === "part"), marker = {type:"clearance", id:part.id};
@@ -49,7 +65,7 @@ async function run() {
     await L.need("WaffleSignals");
     const kit = await L.need("WaffleUIKit");
     const move = "butter.windows.move-tab-to-new-window";
-    const explorer = ["close-document", "rename-document", "diff-compare", move, "project-connection-scope"];
+    const explorer = ["close-document", "rename-document", "diff-compare-with", move, "project-connection-scope"];
     const markers = ["messages","drc-fix","drc-waive","drc-explain"];
     const copy = A.clone(board);
     assert.equal(M.open({...H, doc:() => copy}, 50, 50, {hit:{item:part, doc:board}}), null, "ignore a late pointer hit from a same-ID board");
@@ -71,20 +87,20 @@ async function run() {
           refusal:() => "", selection:() => [item.id], select:() => {}, selectDocument:() => pending, edit:fn => fn(), act:a => calls.push(a), info:() => calls.push("info")};
         try {
           const hit = {item, doc:board};
-          if (markers.includes(action)) {
+          if ([...markers, "project-connection-scope"].includes(action)) {
             hit.pane = {};
             globalThis.WaffleDRCView = {markerAt:() => marker, violations:() => [marker]};
             globalThis.WaffleDRCFixes = globalThis.WaffleDRCFixesUI = globalThis.WaffleDRCWaivers = null;
             globalThis.WaffleShell = {...saved.WaffleShell, dialog:record};
             const handlers = new Map();
-            M.attach({...host, on:null, registerAction:(id,fn) => handlers.set(id,fn)});
+            M.attach(Object.assign(host, {on:null, registerAction:(id,fn) => handlers.set(id,fn)}));
             host.act = id => handlers.get(id)();
           }
           if (action === "drc-check-net") globalThis.WaffleDRCView = null;
           if (action === move) {
             globalThis.WaffleHost = {...saved.WaffleHost, workspaceWindow:true};
             globalThis.WafflePrefs = {...saved.WafflePrefs, get:key => key === "butter.windows" || saved.WafflePrefs.get(key)};
-            globalThis.WaffleProjectWindowClient = {};
+            globalThis.WaffleProjectWindowClient = {isMirror:() => false};
           }
           const target = ["signals-panel","drc-check-net"].includes(action) ? {net:"TestNet"} : {};
           if (action === "project-connection-scope") M.projectActions(host, $('[data-project-menu="more"]'), project);
@@ -109,7 +125,7 @@ async function run() {
             liveSource:() => ({run:(cmd,o) => calls.push(cmd,o.tab)}),
             open:({target,doc}) => calls.push(doc || (target?.item === item ? action : "wrong target"))});
           await new Promise(setImmediate);
-          const expected = {"diff-compare":[board.id], [move]:["move-tab-to-new-window",board.id],
+          const expected = {"diff-compare-with":[board.id], [move]:["move-tab-to-new-window",board.id],
             "drc-fix":[marker], "drc-waive":[marker], "drc-check-net":["TestNet"],
             "query-panel":[action,"info"], rules:[part.ref,action], messages:[marker], "polygon-slice":[item.id,action]};
           const stale = change === "during-query" ? [action] : [];

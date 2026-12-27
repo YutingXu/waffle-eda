@@ -79,7 +79,7 @@ cases.push([square(0, 0, 1)], [], [[[0, 0], [1, 1]]]);
   }
   assert.ok(holes > 100, "the benchmark pours have holes (" + holes + ")");
 }
-for (const [n, c] of cases.entries()) assert.equal(text(K.fracture(c)), text(fractureReference(c)), "fracture case " + n);
+for (const [n, c] of cases.entries()) assert.equal(text(WaffleKiCadFootprint.fracture(c)), text(fractureReference(c)), "fracture case " + n);
 // The UUID v5 names (flattened SHA-1) against the textbook version it replaced.
 {
   const enc = new TextEncoder(), ns = Uint8Array.from([0x27, 0x77, 0xf2, 0x22, 0x74, 0x9b, 0x46, 0x85, 0xa1, 0xd8, 0x49, 0x96, 0xd0, 0xfa, 0x58, 0x21]);
@@ -108,7 +108,7 @@ for (const [n, c] of cases.entries()) assert.equal(text(K.fracture(c)), text(fra
   };
   const names = ["", "a", "x".repeat(47), "x".repeat(48), "y".repeat(55), "z".repeat(56), "w".repeat(119), "v".repeat(300), "Ω board \u001f id/segment/3", "\u{1F600}" + "q".repeat(70)];
   for (let i = 0; i < 400; i++) names.push("doc-" + i + "\u001f" + "item".repeat(i % 37) + "/pad/" + i);
-  for (const s of names) assert.equal(K.uid(s), ref(s), "uid " + JSON.stringify(s));
+  for (const s of names) assert.equal(WaffleKiCadRecords.uid(s), ref(s), "uid " + JSON.stringify(s));
   console.log("PASS KiCad UUIDs: " + names.length + " names identical to the reference SHA-1");
 }
 console.log("PASS fracture: " + cases.length + " ring sets identical to the reference scan");

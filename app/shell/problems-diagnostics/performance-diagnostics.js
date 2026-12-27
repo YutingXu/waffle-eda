@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleTrace && typeof require === "function") require("../../kernel/trace/trace.js");
 globalThis.WafflePerformanceDiagnostics = (() => {
   const G = globalThis;
   // Performance recording is opt-in. Durations are elapsed wall times on the monotonic
@@ -9,33 +10,16 @@ globalThis.WafflePerformanceDiagnostics = (() => {
   const RENDER_STAGES = "retained-pan-overlay retained-pan-draw retained-zoom-draw retained-zoom-overlay " +
     "retained-copy-draw retained-copy-overlay full-scope full-overlay full-airwires full-draw " +
     "stationary-dispatch";
-  const PERFORMANCE_VERSION = 1, SAMPLE_LIMIT = 128, MAX_DURATION = 2 ** 40;
+  const PERFORMANCE_VERSION = 1, MAX_DURATION = 2 ** 40;
   const catalog = text => new Map(text.split(" ").map((name, index) => [name, index]));
-  const range = () => ({samples: [], next: 0, percentile: null});
-  const emptyCounts = () => ({queued: 0, started: 0, ready: 0, visible: 0, durable: 0, completed: 0, cancelled: 0, failed: 0});
+  const T = G.WaffleTrace, ENDS = new Set(["visible", "durable", "completed", "cancelled", "failed"]);
+  const COUNTS = {queued: 0, started: 0, ready: 0, visible: 0, durable: 0, completed: 0, cancelled: 0, failed: 0};
+  const emptyCounts = () => ({...COUNTS});
   let session = null, generation = 0, components, operations, renderStages, durationBands, countBands;
 
-  function performanceTime() {
-    try {
-      const clock = G.performance;
-      const value = clock && Object.hasOwn(clock, "__waffleDiagnosticsNow")
-        ? Reflect.get(clock, "__waffleDiagnosticsNow")?.() : clock?.now?.();
-      if (Number.isFinite(value) && value >= 0) return value;
-    } catch { /* the monotonic clock is unavailable */ }
-    return null;
-  }
-  function sample(series, from, until) {
-    if (from === null || until === null || until < from || until - from > MAX_DURATION) return;
-    series.samples[series.next] = until - from;
-    series.next = (series.next + 1) % SAMPLE_LIMIT;
-    series.percentile = null;
-  }
-  function p95(series) {
-    const {samples} = series;
-    if (!samples.length || series.percentile !== null) return series.percentile;
-    const sorted = samples.slice().sort((a, b) => a - b);
-    series.percentile = sorted[Math.ceil(sorted.length * .95) - 1];
-    return series.percentile;
+  function p95({samples}) {
+    if (!samples.length) return null;
+    return samples.slice().sort((a, b) => a - b)[Math.ceil(samples.length * .95) - 1];
   }
   const bounded = value => Number.isFinite(value) && value >= 0 && value <= MAX_DURATION;
   function bucket(value, {bounds, labels}) {
@@ -111,81 +95,47 @@ globalThis.WafflePerformanceDiagnostics = (() => {
     } finally { state.notifying = false; }
   }
 
-  // Spans keep only a generation and a catalog key, with no references to an old session or app data.
-  function createSpan(id, key, queued, enteredAt) {
-    let phase = queued ? "queued" : "running", startedAt = queued ? null : enteredAt;
-    function start() {
+  // A span of the trace, for the session that opened it: a handle that outlives its session does nothing.
+  function createSpan(id, span) {
+    const step = (move, outcome) => {
       const state = activeSession(id);
-      if (!state || phase !== "queued") return false;
-      startedAt = performanceTime();
-      phase = "running";
-      const row = state.rows.get(key);
-      row.counts.started++;
-      sample(row.queue, enteredAt, startedAt);
+      if (!state || !move(span, outcome)) return false;
       changed(state);
       return true;
-    }
-    function end(outcome = "completed") {
-      const state = activeSession(id);
-      if (!state || phase === "ended") return false;
-      if (outcome !== "visible" && outcome !== "durable" && outcome !== "completed" &&
-        outcome !== "cancelled" && outcome !== "failed") return false;
-      const at = performanceTime(), row = state.rows.get(key);
-      if (phase === "queued") sample(row.queue, enteredAt, at);
-      if (phase === "running") sample(row.run, startedAt, at);
-      phase = "ended";
-      row.counts[outcome]++;
-      sample(row.endToEnd, enteredAt, at);
-      changed(state);
-      return true;
-    }
-    return {
-      start,
-      end,
-      ready() {
-        const state = activeSession(id);
-        if (!state || phase !== "running") return false;
-        phase = "ready";
-        const row = state.rows.get(key);
-        row.counts.ready++;
-        sample(row.run, startedAt, performanceTime());
-        changed(state);
-        return true;
-      },
+    };
+    const handle = {
+      start: () => step(T.start),
+      ready: () => step(T.ready),
+      end: (outcome = "completed") => ENDS.has(outcome) && step(T.close, outcome),
+      // fn is this span's work: what it asks for is noted as asked by it.
+      turn: (fn, ...args) => activeSession(id) ? T.run(span, fn, ...args) : fn(...args),
       run(fn, ...args) {
-        start();
+        handle.start();
         let result;
-        try { result = fn(...args); }
-        catch (error) { end("failed"); throw error; }
-        end();
+        try { result = handle.turn(fn, ...args); }
+        catch (error) { handle.end("failed"); throw error; }
+        handle.end();
         return result;
       }
     };
+    return handle;
   }
-  function openSpan(id, component, operation, queued) {
+  function openSpan(id, component, operation, name, queued) {
     const state = activeSession(id);
     if (!state) return null;
-    const group = state.components.get(component), kind = state.operations.get(operation);
-    if (group === undefined || kind === undefined) return null;
-    const key = group * state.operations.size + kind;
-    const row = rowFor(state, key, component, operation);
-    const span = createSpan(id, key, queued, performanceTime());
-    row.counts[queued ? "queued" : "started"]++;
+    if (!state.components.has(component) || !state.operations.has(operation)) {
+      if (G.ATRIUM_DEV && typeof component === "string" && typeof operation === "string") G.console?.warn?.("Not a performance name: " + component + " " + operation);
+      return null;
+    }
+    const span = createSpan(id, T.open(operation, typeof name === "string" ? name : "", {owner: component, queued, recorded: true}));
     changed(state);
     return span;
   }
-  function rowFor(state, key, component, operation, diagnosticOnly = false) {
-    let row = state.rows.get(key);
-    if (!row) {
-      row = {component, operation, diagnosticOnly, counts: emptyCounts(), queue: range(), run: range(), endToEnd: range()};
-      state.rows.set(key, row);
-    }
-    return row;
-  }
   function createRecorder(id) {
     return Object.freeze({
-      begin(component, operation = "compute") { return openSpan(id, component, operation, false); },
-      queue(component, operation = "compute") { return openSpan(id, component, operation, true); },
+      begin(component, operation = "compute", name) { return openSpan(id, component, operation, name, false); },
+      queue(component, operation = "compute", name) { return openSpan(id, component, operation, name, true); },
+      carry: T.carry,
       get rendererStages() { return !!activeSession(id)?.stageLeases; },
       get rendererStageEpoch() {
         const state = activeSession(id);
@@ -196,11 +146,9 @@ globalThis.WafflePerformanceDiagnostics = (() => {
         if (!state?.stageLeases || !bounded(elapsed)) return false;
         const stage = (renderStages ??= catalog(RENDER_STAGES)).get(operation);
         if (stage === undefined) return false;
-        const key = state.components.size * state.operations.size + stage;
-        const row = rowFor(state, key, "pcb", operation, true);
-        row.counts.started++;
-        row.counts.completed++;
-        sample(row.run, 0, elapsed);
+        const row = state.stages[stage] ??= {counts: emptyCounts(), held: []};
+        row.counts.started++; row.counts.completed++;
+        row.held[(row.counts.started - 1) % 128] = elapsed;
         return true;
       },
       frame(summary) { return publishFrame(id, summary); },
@@ -223,7 +171,8 @@ globalThis.WafflePerformanceDiagnostics = (() => {
     const detailed = options?.rendererStages === true;
     if (!session?.leases) {
       const id = ++generation;
-      session = {id, leases: 0, stageLeases: 0, stageEpoch: 0, rows: new Map(), frame: null, wheelTail: null,
+      T.reset();
+      session = {id, leases: 0, stageLeases: 0, stageEpoch: 0, stages: [], rows: null, frame: null, wheelTail: null,
         components: components ??= catalog(COMPONENTS), operations: operations ??= catalog(OPERATIONS),
         recorder: createRecorder(id), listeners: null, notifying: false};
     }
@@ -239,24 +188,24 @@ globalThis.WafflePerformanceDiagnostics = (() => {
       if (!state || stopped) return false;
       stopped = true;
       if (detailed) state.stageLeases--;
-      if (--state.leases === 0) state.listeners?.clear();
+      if (--state.leases === 0) { state.listeners?.clear(); state.rows = rowsOf(state); }
       return true;
     }});
   }
+  // The trace's rows under the recorder's fixed names, in the order of the catalog; a row of any other name is left out.
+  function rowsOf(state) {
+    const {components, operations} = state, order = row => components.get(row.component) * operations.size + operations.get(row.operation);
+    const rows = T.rows().map(({type, owner, counts, wait, held, whole}) => ({component: owner, operation: type, counts: Object.fromEntries(Object.keys(COUNTS).map(name => [name, counts[name] || 0])),
+      queueP95: p95(wait), runP95: p95(held), endToEndP95: p95(whole)}));
+    return [...rows.filter(row => components.has(row.component) && operations.has(row.operation)).sort((a, b) => order(a) - order(b)),
+      ...state.stages.map((row, stage) => ({component: "pcb", operation: RENDER_STAGES.split(" ")[stage], stage: true,
+        counts: {...row.counts}, queueP95: null, runP95: p95({samples: row.held}), endToEndP95: null})).filter(Boolean)];
+  }
   function performanceSnapshot({shareable = false} = {}) {
-    const state = session, rows = [];
-    if (state) {
-      for (const [, row] of [...state.rows].sort(([a], [b]) => a - b)) {
-        if (shareable === true && row.diagnosticOnly) continue;
-        const {component, operation, counts} = row;
-        const queueP95 = p95(row.queue), runP95 = p95(row.run), endToEndP95 = p95(row.endToEnd);
-        rows.push({component, operation,
-          counts: shareable === true ? Object.fromEntries(Object.entries(counts).map(([k, n]) => [k, countBucket(n)])) : {...counts},
-          queueP95: shareable === true ? durationBucket(queueP95) : queueP95,
-          runP95: shareable === true ? durationBucket(runP95) : runP95,
-          endToEndP95: shareable === true ? durationBucket(endToEndP95) : endToEndP95});
-      }
-    }
+    const state = session, shared = shareable === true;
+    const rows = !state ? [] : (state.leases ? rowsOf(state) : state.rows).filter(row => !shared || !row.stage).map(({stage, ...row}) => ({...row,
+      counts: Object.fromEntries(Object.entries(row.counts).map(([name, n]) => [name, shared ? countBucket(n) : n])),
+      ...(shared && {queueP95: durationBucket(row.queueP95), runP95: durationBucket(row.runP95), endToEndP95: durationBucket(row.endToEndP95)})}));
     const frame = state?.frame, wheelTail = state?.wheelTail;
     return {version: PERFORMANCE_VERSION, recording: !!state?.leases, rows, ...(frame && {
       frame: shareable === true ? Object.fromEntries(Object.entries(frame).map(([key, value]) => [key, durationBucket(value)])) :

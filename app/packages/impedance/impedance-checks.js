@@ -50,19 +50,19 @@ globalThis.WaffleImpedanceChecks = (() => {
   }
 
   // ---- window: flagged outside the tolerance by the DRC, warned outside the window here ----
-  function windowCheck({tracks, values}, {skip} = {}) {
+  function windowCheck({tracks, values, least = v => v, most = v => v}, {skip} = {}) {
     const out = [];
     for (const t of tracks) {
       if (skip?.has(t.id)) continue;
       const v = values(t);
       if (!ok(v) || !(v.warnMinWidth > 0) || !(t.width > 0)) continue;
-      const flagged = t.width + EPS < v.minWidth || t.width - EPS > v.maxWidth;
+      const flagged = t.width + EPS < least(v.minWidth, EPS) || t.width - EPS > most(v.maxWidth, EPS);
       if (flagged) continue; // the Width / pair width check reports it
-      const low = t.width + EPS < v.warnMinWidth, high = t.width - EPS > v.warnMaxWidth;
+      const low = t.width + EPS < least(v.warnMinWidth, EPS), high = t.width - EPS > most(v.warnMaxWidth, EPS);
       if (!low && !high) continue;
       out.push({check: "impedanceWindow", severity: "warning", id: t.id, net: t.net, layer: t.layer, at: t.points?.length > 1 ? mid(t.points[0], t.points[1]) : t.points?.[0],
         actual: t.width, required: low ? v.warnMinWidth : v.warnMaxWidth, limit: low ? "min" : "max", window: v.window, tolerance: v.tolerance,
-        message: "Width " + r3(t.width) + " mm is inside ±" + v.tolerance + " % but outside the ±" + v.window + " % design window (" + r3(v.warnMinWidth) + "–" + r3(v.warnMaxWidth) + " mm)."});
+        message: ["Width ", Waffle.units.length(t.width, 3), " is inside ±" + v.tolerance + " % but outside the ±" + v.window + " % design window (", Waffle.units.length(v.warnMinWidth, 3, "#"), "–", Waffle.units.length(v.warnMaxWidth, 3), ")."]});
     }
     return out;
   }
@@ -72,12 +72,12 @@ globalThis.WaffleImpedanceChecks = (() => {
   // budget(end) -> mm (default 2.5). A neck is a run of segments narrower than the window minimum
   // that starts at the pad; its total length per end must stay within the budget.
   // Returns violations; neckCheck.necks(...) also gives the ids of tracks counted as necks.
-  function walkNecks({tracks, ends, values}) {
+  function walkNecks({tracks, ends, values, least = v => v}) {
     const byNet = new Map();
     for (const t of tracks) {
       const v = values(t), floor = ok(v) ? (v.warnMinWidth > 0 ? v.warnMinWidth : v.minWidth) : null;
       if (!(floor > 0) || !(t.width > 0)) continue;
-      const narrow = t.width + EPS < floor;
+      const narrow = t.width + EPS < least(floor, EPS);
       for (const [a, b] of segsOf(t)) {
         let list = byNet.get(t.net);
         if (!list) byNet.set(t.net, list = []);
@@ -105,17 +105,17 @@ globalThis.WaffleImpedanceChecks = (() => {
     return runs;
   }
   function neckCheck(inputs) {
-    const out = [];
+    const out = [], {most = v => v} = inputs;
     for (const run of walkNecks(inputs)) {
       const budget = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT;
-      if (!(run.length > budget + EPS)) continue;
+      if (!(run.length > most(budget, EPS) + EPS)) continue;
       out.push({check: "neckBudget", severity: "error", id: [...run.ids][0], ids: [...run.ids], end: run.end.id, net: run.end.net, at: run.end.at,
         actual: r3(run.length), required: budget, limit: "max",
-        message: "Neck-down at " + (run.end.label || run.end.id) + ": " + r3(run.length) + " mm narrower than the window, budget " + budget + " mm per end."});
+        message: ["Neck-down at " + (run.end.label || run.end.id) + ": ", Waffle.units.length(run.length, 3), " narrower than the window, budget ", budget, " per end."]});
     }
     return out;
   }
-  neckCheck.necks = inputs => { const ids = new Set(); for (const run of walkNecks(inputs)) { const b = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT; if (run.length <= b + EPS) for (const id of run.ids) ids.add(id); } return ids; };
+  neckCheck.necks = inputs => { const {most = v => v} = inputs, ids = new Set(); for (const run of walkNecks(inputs)) { const b = inputs.budget ? inputs.budget(run.end) : NECK_DEFAULT; if (run.length <= most(b, EPS) + EPS) for (const id of run.ids) ids.add(id); } return ids; };
 
   // ---- missing reference under a track ----
   // Parameter boundaries along a segment inside the signal's expected antipad.
@@ -180,7 +180,7 @@ globalThis.WaffleImpedanceChecks = (() => {
         close();
         if (total > 0) out.push({check: "missingReference", severity: "error", id: t.id, net: t.net, layer: t.layer, reference: ref, at: first,
           actual: r3(total), longest: r3(worst), width: r3(2 * off),
-          message: r3(total) + " mm of " + t.net + " on " + t.layer + " has no reference copper on " + ref + " across " + r3(2 * off) + " mm (w + 2·3h)."});
+          message: [Waffle.units.length(total, 3), " of " + t.net + " on " + t.layer + " has no reference copper on " + ref + " across ", Waffle.units.length(2 * off, 3), " (w + 2·3h)."]});
       }
     }
     return out;
@@ -192,7 +192,7 @@ globalThis.WaffleImpedanceChecks = (() => {
   // covers(layer) -> bool}] vias of other nets; caps: [{id, at, nets:Set}]. distance: mm (default 3h
   // of the farther reference); capDistance: mm (default 5).
   const isRef = n => globalThis.WaffleStackup ? globalThis.WaffleStackup.isReferenceNet(n) : (typeof n === "string" && n.length > 0 && n !== "(plane)");
-  function referenceChangeCheck({vias, tracks, values, refNet, stitches = [], caps = []}, {distance = null, capDistance = 5} = {}) {
+  function referenceChangeCheck({vias, tracks, values, refNet, stitches = [], caps = []}, {distance = null, capDistance = 5, most = v => v} = {}) {
     const out = [], byNet = new Map();
     for (const t of tracks) { if (!byNet.has(t.net)) byNet.set(t.net, []); byNet.get(t.net).push(t); }
     for (const via of vias) {
@@ -214,16 +214,16 @@ globalThis.WaffleImpedanceChecks = (() => {
             message: via.net + " changes " + from + " → " + to + "; reference plane " + missing.join(" and ") + " has no assigned net. Assign a board net to the plane layer or pour a plane polygon to verify return-path stitching."});
         } else if (na === nb) {
           const near = stitches.filter(s => s.net === na && s.covers(A.layer) && s.covers(B.layer)).map(s => dist(s.at, via.at)).sort((x, y) => x - y)[0];
-          if (near != null && near <= d + EPS) continue;
+          if (near != null && near <= most(d, EPS) + EPS) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "via", referenceNet: na, references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: r3(d), limit: "max",
-            message: via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within " + r3(d) + " mm."});
+            message: [via.net + " changes " + from + " → " + to + " and its reference " + A.layer + " → " + B.layer + " with no " + na + " stitching via within ", Waffle.units.length(d, 3), "."]});
         } else {
           const near = caps.filter(c => c.nets.has(na) && c.nets.has(nb)).map(c => dist(c.at, via.at)).sort((x, y) => x - y)[0];
-          if (near != null && near <= capDistance + EPS) continue;
+          if (near != null && near <= most(capDistance, EPS) + EPS) continue;
           out.push({check: "referenceChange", severity: "error", id: via.id, net: via.net, layer: from, toLayer: to, at: via.at, need: "cap", referenceNets: [na, nb], references: [A.layer, B.layer],
             actual: near != null ? r3(near) : null, required: capDistance, limit: "max",
-            message: via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within " + capDistance + " mm."});
+            message: [via.net + " changes " + from + " → " + to + "; its reference changes net (" + na + " → " + nb + ") with no stitching capacitor within ", capDistance, "."]});
         }
       }
     }
@@ -282,8 +282,8 @@ globalThis.WaffleImpedanceChecks = (() => {
     const NL = globalThis.WaffleRules?.neckLength;
     const budget = e => { const t = tracks.find(x => x.net === e.net && x.rule) || tracks.find(x => x.net === e.net);
       return NL && t?.rule ? NL(doc, t.rule) : t?.rule?.neckLength ?? t?.neck ?? NECK_DEFAULT; };
-    const necks = neckCheck.necks({tracks, ends, values, budget});
-    const found = [...untargetedLayerCheck({tracks, values}), ...neckCheck({tracks, ends, values, budget}), ...windowCheck({tracks, values}, {skip: necks})];
+    const {least, most} = R, necks = neckCheck.necks({tracks, ends, values, budget, least, most});
+    const found = [...untargetedLayerCheck({tracks, values}), ...neckCheck({tracks, ends, values, budget, least, most}), ...windowCheck({tracks, values, least, most}, {skip: necks})];
     // Reference copper: si.js's copper index of each layer (pours, polygons, Plane layers).
     const SI = globalThis.WaffleSI;
     if (SI?.copperIndex) {
@@ -295,14 +295,15 @@ globalThis.WaffleImpedanceChecks = (() => {
       const layerIdx = k => { if (!idx.has(k)) idx.set(k, SI.copperIndex(doc, defs, k, typeOf.get(k), local, {layer: layerOf.get(k), getBoardNets, planeDoc})); return idx.get(k); };
       const copperAt = (k, x, y) => layerIdx(k).at(x, y) >= 0, refNet = (k, p) => { const L = layerIdx(k), r = L.at(p[0], p[1]); return r >= 0 ? L.net(r) : null; };
       const keys = stack.layers.filter(S.isCopper).map(l => l.key), order = new Map(keys.map((k, i) => [k, i]));
-      const spanOf = v => { const a = v.item.fromLayer, b = v.item.toLayer; if (!a && !b) return [0, keys.length - 1]; const i = order.get(a || keys[0]), j = order.get(b || keys.at(-1)); return i == null || j == null ? [0, keys.length - 1] : [Math.min(i, j), Math.max(i, j)]; };
+      const regions = globalThis.WaffleLayers.regionsOf(doc);
+      const spanOf = v => { const here = globalThis.WaffleLayers.holeLayers(v.item, null, doc, regions); if (here) return here.length ? [order.get(here[0]), order.get(here.at(-1))] : [0, -1]; const a = v.item.fromLayer, b = v.item.toLayer; if (!a && !b) return [0, keys.length - 1]; const i = order.get(a || keys[0]), j = order.get(b || keys.at(-1)); return i == null || j == null ? [0, keys.length - 1] : [Math.min(i, j), Math.max(i, j)]; };
       const allVias = geo.vias.map(v => ({id: v.id, net: v.net, at: v.at, r: (v.diameter || .6) / 2, span: spanOf(v)}));
       const vias = allVias.filter(v => profiledNets.has(v.net));
       const stitches = allVias.filter(v => !profiledNets.has(v.net)).map(v => ({...v, covers: k => { const i = order.get(k); return i != null && i >= v.span[0] && i <= v.span[1]; }}));
       const caps = [];
       for (const i of doc.items || []) if (i.kind === "part" && /^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
       const copperCuts = (k, ax, ay, bx, by, out) => layerIdx(k).cuts(ax, ay, bx, by, out);
-      found.push(...referenceCheck({tracks, values, copperAt, copperCuts, holes: vias}), ...referenceChangeCheck({vias, tracks, values, refNet, stitches, caps}));
+      found.push(...referenceCheck({tracks, values, copperAt, copperCuts, holes: vias}), ...referenceChangeCheck({vias, tracks, values, refNet, stitches, caps}, {most}));
       for (const n of local) notes?.push?.(n);
     } else notes?.push?.("Reference plane checks for impedance profiles need the signal integrity module (si.js).");
     let count = 0;
@@ -310,7 +311,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const t = byId.get(v.id) || tracks.find(x => x.net === v.net), r = t && ruleOf.get(t.id);
       if (!r) continue;
       const {check, severity, message, ...rest} = v;
-      flag(r, {...rest, title: (t.label || t.id) + " · " + message, what: WHAT[check], detail: message, check, ...(severity === "warning" ? {severity} : null), profile: t.profile});
+      flag(r, {...rest, title: [(t.label || t.id) + " · ", message], what: WHAT[check], detail: message, check, ...(severity === "warning" ? {severity} : null), profile: t.profile});
       count++;
     }
     return count;

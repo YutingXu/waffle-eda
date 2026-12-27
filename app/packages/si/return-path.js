@@ -220,7 +220,7 @@ globalThis.WaffleReturnPath = (() => {
     doc.items.push(v);
     return v;
   }
-  function drc(doc, defs, {rules, flag, notes, project, boardNetsDoc}) {
+  function drc(doc, defs, {rules, most = v => v, flag, notes, project, boardNetsDoc}) {
     const SI = globalThis.WaffleSI;
     if (!SI) { notes.push("Return path checks need the signal integrity module (si.js)."); return; }
     const nets = new Set();
@@ -231,19 +231,19 @@ globalThis.WaffleReturnPath = (() => {
     for (const [r, list] of byRule) {
       let rep, ctx;
       try {
-        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: r.distance, capRadius: r.capDistance, minVoid: r.minVoid});
+        ctx = SI.context(doc, defs, {project, boardNetsDoc, returnRadius: most(r.distance, 0), capRadius: most(r.capDistance, 0), minVoid: r.minVoid});
         rep = SI.analyze(doc, defs, {context: ctx, nets: list.sort()});
       } catch (e) { notes.push("Return path: " + e.message); continue; }
       const seen = new Set();
       for (const e of rep.events) {
         const isVoid = e.kind === "void" || e.kind === "partial" || e.kind === "no-reference", isSplit = e.kind === "split" || e.kind === "split-crossing";
         if (isVoid && r.voids === false || isSplit && r.splits === false) continue;
-        if (isVoid && e.kind !== "no-reference" && (e.length ?? 0) < (r.minVoid ?? 0) - EPS) continue;
+        if (isVoid && e.kind !== "no-reference" && (e.length ?? 0) < (r.minVoid > 0 ? most(r.minVoid, 0) : 0) - EPS) continue;
         const k = e.kind + e.id + e.ref + Math.round(e.at[0] * 100) + "," + Math.round(e.at[1] * 100); if (seen.has(k)) continue; seen.add(k);
         const fix = isSplit ? "Route over continuous " + (e.from || "reference") + " copper, or place a stitching capacitor between " + (e.from || "the planes") + " and " + (e.to || "the other plane") + " where the track crosses."
           : e.kind === "no-reference" ? "Move the track to a layer next to a plane, or add a plane under it." : "Fill the void on " + e.ref + " under the track, or reroute around it.";
         flag(r, {id: e.id, title: "Net " + e.net + " (" + e.layer + ")", what: isSplit ? "Plane split" : e.kind === "no-reference" ? "No reference plane" : "Reference void",
-          detail: e.detail + ". Fix: " + fix, at: e.at, kind: e.kind, reference: e.ref || null, ...(e.length != null ? {actual: e.length} : {})});
+          detail: [e.said?.detail || e.detail, ". Fix: " + fix], at: e.at, kind: e.kind, reference: e.ref || null, ...(e.length != null ? {actual: e.length} : {})});
       }
       if (r.layerChange !== false) for (const x of rep.returns) {
         if (x.status === "ok") continue;
@@ -251,8 +251,8 @@ globalThis.WaffleReturnPath = (() => {
         const allRefs = [...(x.refsFrom || []), ...(x.refsTo || [])];
         const netNames = [...new Set(allRefs.map(q => q.net).filter(isRef))];
         const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => q.layer))];
-        const detail = x.kind === "missing-via" ? "Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within " + r.distance + " mm. Fix: " + (sug ? "add a " + sug.net + " via at (" + sug.at.join(", ") + ")." : "add a via of the reference net next to the signal via (Tools › Stitching › Return Path Vias).")
-          : x.kind === "net-change" ? "Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within " + r.capDistance + " mm. Fix: place a capacitor between " + (netNames.join(" and ") || "the reference planes") + " next to the via."
+        const detail = x.kind === "missing-via" ? ["Layer change " + x.from + " → " + x.to + (x.chain ? " (" + x.chain.kind + " vias)" : "") + ": no stitching via or via chain within ", r.distance, ". Fix: ", ...(sug ? ["add a " + sug.net + " via at (", sug.at[0], ", ", sug.at[1], ")."] : ["add a via of the reference net next to the signal via (Tools › Stitching › Return Path Vias)."])]
+          : x.kind === "net-change" ? ["Reference changes net at " + x.from + " → " + x.to + " with no stitching capacitor within ", r.capDistance, ". Fix: place a capacitor between " + (netNames.join(" and ") || "the reference planes") + " next to the via."]
           : x.kind === "unassigned-plane" ? "Layer change " + x.from + " → " + x.to + ": reference plane " + (unassignedLayers.join(" and ") || "layer") + " has no assigned net. Fix: name the plane layer after a board net in the Layer Stack Manager or pour a plane polygon so return-path stitching can be verified."
           : "No reference plane on one side of the layer change " + x.from + " → " + x.to + ".";
         flag(r, {id: x.via, title: "Net " + x.net + " via " + x.from + " → " + x.to, what: "Return path", detail, at: x.at, kind: x.kind, ...(x.status === "warn" ? {severity: "warning"} : {}), ...(sug ? {fix: sug} : {}), ...(x.distance != null ? {actual: x.distance} : {})});
@@ -300,6 +300,11 @@ globalThis.WaffleReturnPath = (() => {
     } catch { /* rules optional */ }
     const pairOf = new Map();
     for (const p of pairs) if (p.positive && p.negative) { pairOf.set(p.positive, {name: p.name, mate: p.negative}); pairOf.set(p.negative, {name: p.name, mate: p.positive}); }
+    // The span of a hole, narrower where its board region has not all of the layers (WaffleLayers.holeLayers).
+    const holeRegions = globalThis.WaffleLayers.regionsOf(doc), holeSpan = (i, part, span) => {
+      const here = globalThis.WaffleLayers.holeLayers(i, part, doc, holeRegions);
+      return here ? here.length ? spanOf(here[0], here.at(-1)) : [0, -1] : span;
+    };
     const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeGrid = new Map();
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const addHole = h => {
@@ -317,16 +322,16 @@ globalThis.WaffleReturnPath = (() => {
           if (net) push(tracksByNet, net, s);
         }
       } else if (i.kind === "via" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
-        const v = {id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: (!i.fromLayer && !i.toLayer) ? [0, keys.length - 1] : spanOf(i.fromLayer, i.toLayer)};
+        const v = {id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: holeSpan(i, null, (!i.fromLayer && !i.toLayer) ? [0, keys.length - 1] : spanOf(i.fromLayer, i.toLayer))};
         vias.push(v); addHole(v);
       } else if (i.kind === "pad" && i.drill > 0 && i.plated !== false && !i.holeOnly && Number.isFinite(i.x) && Number.isFinite(i.y)) {
-        addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: [0, keys.length - 1]});
+        addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: holeSpan(i, null, [0, keys.length - 1])});
       } else if (i.kind === "part") {
         if (/^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
         const res = partPins(i, defs);
         if (res) for (const p of res.pins) {
           if (p.drill > 0 && p.plated !== false && !p.holeOnly && p.at && p.net) {
-            addHole({id: i.id, net: p.net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: [0, keys.length - 1]});
+            addHole({id: i.id, net: p.net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: holeSpan(p, i, [0, keys.length - 1])});
           }
         }
       }
@@ -564,8 +569,8 @@ globalThis.WaffleReturnPath = (() => {
             const kind = bad.status === "void" ? "void" : "partial";
             const severity = bad.status === "void" ? "fail" : "warn";
             const zNote = zNom && zAct && Math.abs(zAct - zNom) >= 1 ? " (" + Math.round(zNom) + "→" + Math.round(zAct) + " Ω)" : "";
-            segIssues.push({kind, severity, net: s.net, layer: s.layer, ref: bad.layer, a, b, at: mid, len: r3(len), zNom: zNom != null ? r1(zNom) : null, zAct: zAct != null ? r1(zAct) : null, zDeltaPct,
-              detail: (kind === "void" ? "Reference void" : "Partial reference") + " on " + bad.layer + " (" + r3(len) + " mm)" + zNote});
+            segIssues.push(Waffle.units.record({kind, severity, net: s.net, layer: s.layer, ref: bad.layer, a, b, at: mid, len: r3(len), zNom: zNom != null ? r1(zNom) : null, zAct: zAct != null ? r1(zAct) : null, zDeltaPct,
+              detail: [(kind === "void" ? "Reference void" : "Partial reference") + " on " + bad.layer + " (", Waffle.units.length(len, 3), ")" + zNote]}, "detail"));
           }
         }
       }
@@ -666,17 +671,17 @@ globalThis.WaffleReturnPath = (() => {
         if (c.byChain) row.byChain = c.byChain;
         if (c.kind === "no-reference") row.detail = "No reference plane on one side of " + from + " → " + to;
         else if (c.kind === "shared") row.detail = "Shared reference " + c.shared.layer;
-        else if (c.kind === "via") row.detail = "Stitched by " + c.byNet + (c.byChain ? " via chain" : " via") + " (" + row.distance + " mm)";
+        else if (c.kind === "via") row.detail = ["Stitched by " + c.byNet + (c.byChain ? " via chain" : " via") + " (", row.distance, ")"];
         else if (c.kind === "missing-via") {
           row.refNet = c.refNet;
           const sug = suggest(ctx, row, {distance: pvro.returnRadius, viaRadius: pv.r, extraSegs: pendingSegs, extraHoles: pendingVias, outline: doc.outline, doc});
           row.fix = sug;
-          row.detail = "No " + (sug?.net || c.refNet) + " stitching via within " + pvro.returnRadius + " mm (" + from + " → " + to + ")";
+          row.detail = ["No " + (sug?.net || c.refNet) + " stitching via within ", pvro.returnRadius, " (" + from + " → " + to + ")"];
           if (sug && !suggestedVia) suggestedVia = sug;
         } else if (c.kind === "unassigned-plane") row.detail = "Unassigned reference plane at " + from + " → " + to;
-        else if (c.kind === "capacitor") row.detail = "Return coupled via " + c.by + " (" + row.distance + " mm)";
+        else if (c.kind === "capacitor") row.detail = ["Return coupled via " + c.by + " (", row.distance, ")"];
         else row.detail = "Reference net changes at " + from + " → " + to + " — add stitching capacitor";
-        viaResults.push(row);
+        viaResults.push(Waffle.units.record(row, "detail"));
       }
     }
 
@@ -703,18 +708,18 @@ globalThis.WaffleReturnPath = (() => {
         summary = "Ref net change — add stitch cap";
         chip = "Need stitch cap";
       } else {
-        summary = firstIssue.detail;
+        summary = firstIssue.said?.detail || firstIssue.detail;
         chip = firstIssue.kind === "no-reference" ? "No ref plane" : "Check return path";
       }
     } else if (refNames.length) {
       const okVia = viaResults.find(v => v.kind === "via");
-      summary = "Ref " + refNames.join("/") + (okVia ? " · via " + okVia.distance + " mm" : "");
+      summary = ["Ref " + refNames.join("/"), okVia ? [" · via ", okVia.distance] : ""];
       chip = "Ref " + refNames.join("/");
     } else if (headRefs.length) {
       summary = "Ref " + headRefs[0].layer;
       chip = "Ref " + headRefs[0].layer;
     }
-    return {net: primaryNet, pair, layer: preview.layer || pendingSegs[pendingSegs.length - 1].layer, refs: headRefs, status, tone: status, issues, vias: viaResults, summary, chip, suggestedVia};
+    return Waffle.units.record({net: primaryNet, pair, layer: preview.layer || pendingSegs[pendingSegs.length - 1].layer, refs: headRefs, status, tone: status, issues, vias: viaResults, summary, chip, suggestedVia}, "summary");
   }
 
   // Draw live return-path markers directly over the in-progress route on the PCB canvas.
@@ -853,11 +858,7 @@ globalThis.WaffleReturnPath = (() => {
       if (!rep || (!rep.issues.length && !rep.vias.length)) return null;
       return {overlay: (g, env) => drawLive(g, rep, env)};
     });
-    const C = globalThis.WaffleNavCommon, on = isLiveOn();
-    if (typeof document !== "undefined") {
-      C?.menuItem?.("view", "return-path-live", "Return path while routing", {after: "timing-vision-live", scope: "pcb", checkable: true, checked: on});
-      C?.setChecked?.("return-path-live", on);
-    }
+    globalThis.WaffleNavCommon?.setChecked?.("return-path-live", isLiveOn());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

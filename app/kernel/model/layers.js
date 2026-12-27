@@ -9,6 +9,8 @@ globalThis.WaffleLayers = (() => {
   const copperIndices=new Map([["Top",0],["Bottom",127]]);
   for(let i=1;i<=126;i++)copperIndices.set("Inner "+i,i);
   const index=layer=>copperIndices.get(layer)??-1;
+  // The file name extension of a copper layer's Gerber file, as Altium Designer writes it.
+  const copperExtension=layer=>layer==="Top"?"GTL":layer==="Bottom"?"GBL":"G"+index(layer);
   function name(layer){
     if(names[layer])return names[layer];
     const mid=index(layer);
@@ -19,10 +21,12 @@ globalThis.WaffleLayers = (() => {
   // above and Mechanical 2 to 32 (Mechanical is Mechanical 1).
   const drawn=[...Object.keys(names).filter(k=>index(k)<0),...Array.from({length:31},(_,i)=>"Mechanical "+(i+2))];
   const keys=copper=>[...copper,...drawn];
-  // Altium's MECHANICAL17 to MECHANICAL32, which its import keeps under that source name (pcb-import.js highMechanical):
-  // Mechanical 17 to 19 are other formats' adhesive, margin and glue layers.
+  // Altium's MECHANICAL17 and up, which its import keeps under that source name (pcb-import.js highMechanical):
+  // Mechanical 17 to 19 are other formats' adhesive, margin and glue layers. Above 32 only an import names one: it is a
+  // layer of the boards whose objects are on it (the callers of key and boardKey ask for that), and no unknown name.
   const highMechanical=Array.from({length:16},(_,i)=>"MECHANICAL"+(i+17));
   const known=new Set([...copperIndices.keys(),...drawn,...highMechanical]);
+  const imported=value=>/^MECHANICAL[1-9]\d{1,4}$/.test(value)&&+value.slice(10)>32&&+value.slice(10)<=32767;
   const flat=s=>s.replace(/[\s_.-]/g,"").toLowerCase(),spelled=new Map();
   for(const k of [...copperIndices.keys(),...drawn])for(const s of [k,name(k)])spelled.set(flat(s),k);
   for(const [k,list] of Object.entries({Top:["F.Cu"],Bottom:["B.Cu"],Silk:["Top silk","Silkscreen","Top silkscreen"],"Bottom silk":["Bottom silkscreen"],
@@ -201,7 +205,7 @@ globalThis.WaffleLayers = (() => {
   function unknownNotes(project){
     const notes=[],tell=(owner,lists)=>{
       const names=new Map();
-      for(const list of lists)for(const row of list||[])if(row&&!isKey(row.layer)){const n=JSON.stringify(row.layer);names.set(n,(names.get(n)||0)+1);}
+      for(const list of lists)for(const row of list||[])if(row&&!isKey(row.layer)&&!imported(row.layer)){const n=JSON.stringify(row.layer);names.set(n,(names.get(n)||0)+1);}
       if(names.size)notes.push(owner+" use layer names that Waffle does not have: "+[...names].map(([n,count])=>n+" ("+count+")").join(", ")+
         ". The objects stay on them, and are in no copper, check or fabrication file.");
     };
@@ -318,17 +322,103 @@ globalThis.WaffleLayers = (() => {
   }
   // The copper layers the drill of a pad or via passes through, whether or not it has a land there: a via's span, and
   // every layer for a pad on Multi or on one copper layer (its land is there, its hole goes through the board). null
-  // without a drill, and for a pad on a layer that is no copper. What a back-drill takes away is WaffleViaStack's.
+  // without a drill, and for a pad on a layer that is no copper. What a back-drill takes away is backdrillOn's.
   function holeSpan(item,parent){
     if(!(item.drill>0))return null;
     if(item.kind==="via")return copperSpan(item);
     const layer=padLayer(parent,item);
     return layer==="Multi"||index(layer)>=0?copperSpan(null):null;
   }
+  // The back-drill that takes the barrel of `via` away on a copper layer, {side, stopLayer, drill, stubMax}, or null: of
+  // two the wider one. It bores BACKDRILL_OVERSIZE mm wider than the drill where it names no diameter. (Asked of every
+  // back-drilled via on every layer: nothing is allocated but the answer.)
+  const BACKDRILL_OVERSIZE=.2;
+  const plain=o=>o!==null&&typeof o==="object"&&!Array.isArray(o),sixDigits=v=>Math.round(v*1e6)/1e6+0;
+  function backdrillReach(via,raw,side,i){
+    if(!plain(raw))return null;
+    const stop=index(raw.toLayer);
+    if(stop<0||!crossesSpan(via,stop)||(side==="bottom"?i<=stop:i>=stop))return null;
+    return {side,stopLayer:raw.toLayer,drill:sixDigits(Number.isFinite(raw.diameter)&&raw.diameter>0?raw.diameter:(via.drill||0)+BACKDRILL_OVERSIZE),
+      stubMax:Number.isFinite(raw.stubMax)&&raw.stubMax>=0?sixDigits(raw.stubMax):.2};
+  }
+  function crossesSpan(via,i){const span=copperSpan(via);return span===null||span[0]<=i&&i<=span[1];}
+  function backdrillOn(via,layer){
+    const bd=via?.backdrill,i=index(layer);
+    if(!bd||i<0||!crossesSpan(via,i))return null;
+    if(!Array.isArray(bd)){
+      if(!plain(bd))return null;
+      if(!plain(bd.top)&&!plain(bd.bottom))return backdrillReach(via,bd,bd.from==="bottom"?"bottom":"top",i);
+      const top=backdrillReach(via,bd.top,"top",i),bottom=backdrillReach(via,bd.bottom,"bottom",i);
+      return top&&bottom?(bottom.drill>top.drill?bottom:top):top||bottom;
+    }
+    let best=null,seenTop=false,seenBottom=false;
+    for(const raw of bd){
+      if(!plain(raw))continue;
+      const side=(raw.side??raw.from)==="bottom"?"bottom":"top";
+      if(side==="bottom"?seenBottom:seenTop)continue;
+      if(index(raw.toLayer)>=0){if(side==="bottom")seenBottom=true;else seenTop=true;}
+      const hit=backdrillReach(via,raw,side,i);
+      if(hit&&(!best||hit.drill>best.drill))best=hit;
+    }
+    return best;
+  }
+  // Whether the drill of a pad or via has its wall on a copper layer, with a land there or without: the drill passes the
+  // layer (holeSpan) and no back-drill took the barrel away. Every reader that asks which layers a hole meets asks
+  // this. `board` is the board the hole is in: the answer depends on where on it the hole lies (holeLayers).
+  function holeOn(item,parent,layer,board){
+    const span=holeSpan(item,parent),i=index(layer);
+    if(span===null||i<span[0]||i>span[1]||item.backdrill&&backdrillOn(item,layer))return false;
+    const here=holeLayers(item,parent,board);
+    return here===null||here.includes(key(layer));
+  }
+  // ---- The regions of a rigid-flex board. Each has the copper of its own layer stack, a part of the board's or all of
+  // it, so a hole meets the layers of the region its centre lies in. Their reader (rigid-flex.js regionsResolved) is
+  // given here by its own module.
+  let readRegions=null;
+  const regionsFrom=read=>{readRegions=read;};
+  // Whether a board may have another stack from place to place: it stores regions and stacks for them.
+  const splitStack=board=>board?.stackup?.substacks?.length>0&&board.stackup.regions?.length>0;
+  // The regions of such a board, or null for every other one.
+  function regionsOf(board){
+    if(!splitStack(board))return null;
+    if(!readRegions)throw Error("The board's regions have layer stacks of their own, and the module that reads them (rigid-flex.js) is not loaded.");
+    return readRegions(board);
+  }
+  // The copper layers the hole of a pad or via, or a via without one, meets where it lies, in stack order: those of its
+  // span that its region has. They may have a gap, and there may be none. null: all of its span, as on a board of one
+  // stack, in no region, and for a pad without a drill. Whoever asks for many holes at once gives the regions
+  // (regionsOf) himself.
+  function holeLayers(item,parent,board,regions=regionsOf(board)){
+    const via=item.kind==="via";
+    if(!regions||!via&&!(item.drill>0))return null;
+    const region=regions.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
+    if(!region?.lacks.length)return null;
+    const span=via?copperSpan(item)||[0,127]:holeSpan(item,parent),within=i=>i>=span[0]&&i<=span[1];
+    return span&&region.lacks.some(within)?region.copper.filter(k=>within(index(k))):null;
+  }
+  // The layers of `copper` a hole is drilled through that its region has not, for its answer `here` of holeLayers. It has no
+  // land and joins nothing there, but it can reach over the region's edge: other copper keeps clear of its wall.
+  function holeBeyond(item,parent,copper,here){
+    const span=here&&holeSpan(item,parent);
+    return span?copper.filter(k=>{const i=index(k);return i>=span[0]&&i<=span[1]&&!here.includes(k)&&!backdrillOn(item,k);}):[];
+  }
+  // The span of a pad's or via's copper, [first, last], as narrow as the layers it meets where it lies (holeLayers):
+  // `span` itself where they are all of it, and null for none. Between the two a layer may be missing: no copper is there.
+  function spanHere(span,item,parent,board,regions){
+    const here=holeLayers(item,parent,board,regions);
+    return here===null?span:here.length?[index(here[0]),index(here.at(-1))]:null;
+  }
+  // The layer rows of the stack a hole is drilled in, where that is not the board's main one; else null.
+  function stackHere(item,parent,board,regions=regionsOf(board)){
+    const region=regions?.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
+    return region&&region.stack!=="main"?region.layers:null;
+  }
+  // landLayers: a hole as the canvas shows it (pcb-appearance.js shown), whose layers may have a gap or be one alone.
   function onLayer(layer,active,item){
     if(layer===active)return true;
     const c=index(active);
     if(layer!=="Multi" || c<0)return false;
+    if(item?.landLayers?.length)return item.landLayers.some(k=>index(k)===c);
     const span=copperSpan(item);
     return span!==null && span[0]<=c && c<=span[1];
   }
@@ -339,7 +429,7 @@ globalThis.WaffleLayers = (() => {
   const partialSpan=p=>index(p.fromLayer)>=0 && index(p.toLayer)>=0 && !throughSpan(p);
   // (Text on the Keep-Out Layer is text: it keeps nothing out.)
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
-  return Object.freeze({index,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
+  return Object.freeze({index,copperExtension,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
-    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,onLayer,throughSpan,partialSpan,isKeepout});
+    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,regionsFrom,splitStack,regionsOf,holeLayers,holeBeyond,spanHere,stackHere,onLayer,throughSpan,partialSpan,isKeepout});
 })();

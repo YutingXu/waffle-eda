@@ -176,7 +176,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "drc-pours", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting")
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -761,11 +761,12 @@ class Automation:
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
                   hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
-        tool("waive", "Waive one problem by its check key (from check), with a note. holds: while-not-worse (default for a measured problem: holds while "
+        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
              "schematic ones with the project; a waiver that stops holding turns stale and is never removed silently.",
-             dict(violation_key={"type": "string", "maxLength": 200}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
-                  author={"type": "string", "maxLength": 80}, **edit), ["violation_key"], "edit")
+             dict(violation_key={"type": "string", "maxLength": 200},
+                  violation_keys={"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 500, "uniqueItems": True}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
+                  author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
         tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
              "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
@@ -2224,7 +2225,7 @@ class Automation:
         return dict(self.js("erc", a, modules=("erc", "query", "component-classes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     DRC_MODULES = ("connectivity", "stackup", "pcb-appearance", "board-shape", "viastack", "via-stubs", "rule-sets",
-                   "dfa", "drc", "drc-pours", "polygon-pour", "si", "ipc2152")
+                   "dfa", "drc", "polygon-pour", "si", "ipc2152")
 
     def tool_run_drc(self, a):
         return dict(self.js("drc", a, modules=(*self.DRC_MODULES, "drc-waivers", "drc-fixes"))[0], file_revision=self.server.digest, untrusted_design_text=True)
@@ -2325,10 +2326,11 @@ class Automation:
             return dict(result, mode="plan", file_revision=self.server.digest)
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
+    # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
+    DFM_MODULES = ("dfm", "panel", "output-jobs")
+
     def tool_dfm_check(self, a):
-        # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-        jobs = ("output-jobs",) if (self.server.project or {}).get("outputJobs") else ()
-        return dict(self.js("dfm_check", a, modules=("dfm", "panel", *jobs))[0], file_revision=self.server.digest)
+        return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -2473,7 +2475,7 @@ class Automation:
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
-    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "panel", "insights", "insights-intent", "checks", "checks-cross")
+    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", *DFM_MODULES, "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
         result = self.js("check", a, modules=self.CHECK_MODULES)[0]
@@ -2969,7 +2971,7 @@ class Automation:
 
     def release_modules(self):
         from board_runner import MODULES
-        return ("release", "drc-waivers") + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
+        return ("release",) + tuple(m for m in ("print", "netlist-text", "dfm") if m in MODULES)  # fab-presets: the DFM gate
 
     def tool_release(self, a):
         if "definition" in a and not self.allow_write:

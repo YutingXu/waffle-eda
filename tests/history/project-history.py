@@ -232,7 +232,7 @@ class ProjectHistory(unittest.TestCase):
             git(root, "rm", "-q", "--", board.name)
             git(root, "commit", "-qm", "Referenced drawing absent")
             missing = server.call("project_history", {"limit": 1})["commits"][0]
-            self.assertIn("referenced drawings unavailable", missing["untrusted_design_text"]["summary_error"])
+            self.assertIn("1 referenced drawing unavailable", missing["untrusted_design_text"]["summary_error"])
 
 
 if __name__ == "__main__":

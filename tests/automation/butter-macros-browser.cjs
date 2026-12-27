@@ -358,6 +358,16 @@ async function run(browser) {
     assert.deepEqual(late.editedWidths, [.52, .52]);
     assert.equal(late.untouchedOther, late.otherWidth, "replaying the late macro leaves the later selection untouched");
 
+    // Stopped by its command, a recording opens for saving as it does from the Stop button.
+    await page.evaluate(async () => {
+      await WaffleButterEditor.apply("butter.macros.record-start", {});
+      WaffleNavHost.act("drc");
+    });
+    await waitUntil(page, async () => (await WaffleButter.run("butter.macros.record-status")).result.count === 1);
+    await page.evaluate(() => WaffleKeymap.command("butter.macros.record-stop").run());
+    await waitUntil(page, () => globalThis.WaffleMacrosUI?.editing?.draft);
+    assert.deepEqual(await page.evaluate(() => WaffleMacrosUI.editing.macro.steps.map(step => step.command)), ["butter.macros.check-design-rules"]);
+
     await page.evaluate(() => WafflePrefs.set("butter.macros", false));
     assert.equal(await page.evaluate(() => WaffleKeymap.command("butter.macros.alias.width-and-rules")), null);
     assert.equal(await page.evaluate(() => WaffleButter.run("butter.macros.list").catch(error => error.code)), "butter_disabled");

@@ -241,8 +241,8 @@ globalThis.WaffleContextMenu = (() => {
   function editOutline(ctx) {ctx.host.select([ctx.item.id], ctx.item.id); ctx.host.info("Drag a vertex handle to move it, or a midpoint to add a vertex. Escape ends.");}
   function pourProperties(ctx) {
     const P = globalThis.WafflePolygonPourUI, h = ctx.host;
-    if (!P?.open) {h.act("polygon-pour"); return;}
-    P.open({doc:h.doc(), defs:h.defs(), unit:h.units(), edit:h.edit, info:h.info, layer:ctx.item.layer || h.activeLayer?.() || "Top", options:{project:h.project()}, polygon:ctx.item});
+    if (!P) {h.act("polygon-pour"); return;}
+    P.openOn(h, {polygon:ctx.item});
   }
   function runPourOp(ctx, action) {
     const targetId = ctx.item?.id || null, focusMoved = ctx.host.watchFocus();
@@ -327,25 +327,23 @@ globalThis.WaffleContextMenu = (() => {
   }
   // Add Comment: Annotate mode (review-annotate.js, lazy) opens its composer beside the clicked object or point.
   async function addComment(ctx) {
-    const L = globalThis.WaffleLazy;
+    const L = globalThis.WaffleLazy, focusMoved = ctx.host.watchFocus();
     if (!globalThis.WaffleReviewAnnotate && L?.modules?.().includes("WaffleReviewAnnotate")) await L.need("WaffleReviewAnnotate");
     if (!ctx.isCurrent()) return;
     const M = globalThis.WaffleReviewAnnotate;
-    if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add");
+    ctx.host.afterWait(focusMoved, () => { if (M?.commentOn) M.commentOn(ctx.item, ctx.point); else ctx.host.act("comment-add"); });
   }
   function fixes() {return globalThis.WaffleDRCFixesUI || null;}
   // A violation can be waived when it names an object (drc-waivers.js keeps rule + object IDs).
-  function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId);}
+  function waivable(v) {return !!v && !!v.type && !!(v.id || v.otherId || v.copper);}
   // Repour this pour: select it (the trigger usually has) and run repour-selected.
   function repourThis(ctx) {
     if (ctx.item?.id && !ctx.sel.includes(ctx.item.id)) ctx.host.select([ctx.item.id], ctx.item.id);
     ctx.host.act("repour-selected");
   }
   function fixable(v) {
-    const F = fixes(), canFix = globalThis.WaffleDRCFixes?.canFix;
-    if (canFix) return !!canFix(v);
-    if (F) return !!(F.fix || F.apply || F.open);
-    return !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
+    const F = globalThis.WaffleDRCFixes;
+    return F ? !!F.canFix(v) : !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {
     const project = ctx.host.project();
@@ -418,12 +416,19 @@ globalThis.WaffleContextMenu = (() => {
     return out;
   }
 
+  // A row with a function of its own, handed over by a detached window: this window runs its row for its selection.
+  function runRow(host, action) {
+    const ctx = context(host), row = resolve(TYPES[ctx.type] || TYPES.object, ctx).findLast(e => e.action === action);
+    return row?.run ? row.run(ctx, action) : host.act(action);
+  }
+
   // ------------------------------------------------------------------ menu UI
   // menu-fit: keep a menu inside the window (also used by the menu bar, workbench.js). A submenu (`row`
   // = its trigger) is fixed beside its parent menu: after it, else before it, else on the roomier side;
   // level with the row, shifted up to fit. A menu taller than the window scrolls (.menu-scroll shadows).
   // The top edge stays below the macOS title bar (--window-caption-height, docs/ui-library.md).
   const captionTop = (d = document) => (parseFloat((winOf(d)?.getComputedStyle || getComputedStyle)(d.documentElement).getPropertyValue("--window-caption-height")) || 0);
+  const shifted = new WeakSet(); // the menus moved sideways: their own right end is off
   function fitMenu(menu, row) {
     const d = docOf(menu) || document, w = winOf(d);
     const s = menu.style, M = 4, W = w.innerWidth, H = w.innerHeight, T = M + captionTop(d);
@@ -437,7 +442,7 @@ globalThis.WaffleContextMenu = (() => {
         for (const a of n.getAnimations?.() || []) a.finish();
       }
       s.position = "fixed"; s.left = s.top = "0px"; s.right = s.bottom = "auto";
-    } else if (menu.dataset.fitX) s.left = s.right = menu.dataset.fitX = "";
+    } else if (shifted.delete(menu)) s.right = "";
     // Use the menu's settled dimensions to fit it even while its entrance scales the box.
     const box = menu.getBoundingClientRect(), r = {left:box.left, top:box.top, width:menu.offsetWidth || box.width, height:menu.offsetHeight || box.height};
     r.right = r.left + r.width; r.bottom = r.top + r.height;
@@ -453,10 +458,12 @@ globalThis.WaffleContextMenu = (() => {
       const top = menu.closest(".appbar") ? M : T;
       if (r.top < top || r.bottom > H - M) s.maxHeight = (r.top < top ? r.bottom - top : H - r.top - M) + "px";
       const dx = Math.max(M - r.left, Math.min(0, W - M - r.right));
-      if (dx) {s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; menu.dataset.fitX = "1";}
+      if (dx) {s.left = menu.offsetLeft + dx + "px"; s.right = "auto"; shifted.add(menu);}
     }
     menu.classList.toggle("menu-scroll", menu.scrollHeight > menu.clientHeight + 1);
   }
+  // The menu bar's own menus, which CSS places: fitted now, and again with the window.
+  const keepFitted = (menu, row) => globalThis.WaffleLayer.placed(menu, () => fitMenu(menu, row));
   // `marked`: the row a context menu was opened on (Projects panel, document tabs). It keeps a ring for
   // as long as its menu is open, as in Finder: the menu covers the pointer and takes focus, so neither
   // :hover nor :focus can carry it, and the selection (aria-current) is not changed by a right-click.
@@ -529,7 +536,9 @@ globalThis.WaffleContextMenu = (() => {
                 ctx.project = ctx.host.project();
               }
             }
-            await (e.run ? e.run(ctx, e.action) : ctx.host.act(e.action));
+            // (In a detached window the main window runs what is about the whole project, also an entry with a function of its own.)
+            if (!e.run) await ctx.host.act(e.action);
+            else if (e.borrowed || !ctx.host.handOver?.(e.action, {row:true}, run)) await e.run(ctx, e.action);
           } catch (err) { ctx.host.info(err.message); }
         };
         const L = globalThis.WaffleLazy, modules = ctx.project && !e.run && L?.forAction(e.action, kind);
@@ -545,7 +554,7 @@ globalThis.WaffleContextMenu = (() => {
     for (const s of wrap.parentElement.querySelectorAll(":scope > .nav-sub.open")) if (s !== wrap) closeSub(s);
     wrap.classList.add("open"); wrap.firstChild.setAttribute("aria-expanded", "true");
     const inner = wrap.lastChild;
-    fitMenu(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
+    keepFitted(inner, wrap.firstChild); // menu-fit: replaces the right-edge flip and bottom nudge
     // As a top menu does: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
     if (focus) { const first = items(inner)[0]; if (first) first.focus(); else { inner.tabIndex = -1; inner.focus(); } }
   }
@@ -569,10 +578,10 @@ globalThis.WaffleContextMenu = (() => {
   function open(host, x, y, opts = {}) {
     const doc=host.doc();
     if (opts.hit?.doc && opts.hit.doc !== doc) return null;
-    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own editor,
+    // What a drawing, a panel or Board Planning keeps outside the document's items is picked by its own tool,
     // which loads WaffleCanvasInput.
     const input=globalThis.WaffleCanvasInput,canvas=host.canvas(),view=host.view();
-    const local=opts.hit?.pick?opts.hit:input?.documentHit(doc,opts.hit?.point,view.scale());
+    const local=opts.hit?.pick?opts.hit:input&&host.toolAt(opts.hit?.point,view.scale());
     if(local?.pick){
       local.pick();
       const list=[{label:tx("Properties"),enabled:true,run:()=>showProperties({host})},
@@ -647,7 +656,7 @@ globalThis.WaffleContextMenu = (() => {
       ["Rename document…", "rename-document", {run:onDocument("rename-document")}],
       SEP, ...save, ...reveal,
       SEP,
-      ["Compare with…", "diff-compare", {run:compare(v => v.open({doc:id}))}],
+      ["Compare with…", "diff-compare-with", {run:compare(v => v.open({doc:id}))}],
       ...(grant && (H?.ownsFolderGrant ? H.ownsFolderGrant(grant) : grant === H?.folderGitGrant) && H?.gitHead
         ? [["Compare with HEAD", "diff-compare", {run:compare(v => v.quick({type:"head"}, {type:"working"}, id))}]] : []),
       ...(doc.kind === "pcb" ? [["Run design rule check", "drc", {run:onDocument("drc")}]]
@@ -704,10 +713,7 @@ globalThis.WaffleContextMenu = (() => {
     const list = resolve(actions, ctx);
     if (!add) {
       const label = globalThis.WaffleProjectTree?.connectionLabel(project) ?? t("project.connection_scope", {value:"Global"});
-      const item = {label, action:"project-connection-scope", enabled:true, run:projectAction(
-        ["WaffleProjectConnections", "WaffleRules"], () => G.WaffleProjectConnections.open(host))};
-      const at = !active ? 2 : 0;
-      list.splice(at, 0, item, SEP);
+      list.splice(active ? 0 : 2, 0, {label, action:"project-connection-scope", enabled:true}, SEP);
     }
     const box = trigger.getBoundingClientRect();
     popup(ctx, list, trigger.getAttribute("aria-label"), box.left, box.bottom, trigger, true);
@@ -771,7 +777,7 @@ globalThis.WaffleContextMenu = (() => {
     try {
       const t = globalThis.WaffleLeaveProject.begin(host, {
         ...(session ? {session} : {}),
-        reason: "close",
+        reason: "close-project",
         async prompt({name}) {
           const choice = await globalThis.WaffleLeaveProject.confirmSave(name);
           if (!t.current()) return false;
@@ -895,24 +901,25 @@ globalThis.WaffleContextMenu = (() => {
       targetDoc.body.append(portal);
     }
     // Fit the menu to the pointer before the entrance starts.
-    const r = {width:root.offsetWidth, height:root.offsetHeight};
     if (pointer) {x -= POINTER_INSET; y -= POINTER_INSET;}
-    const W = targetWin.innerWidth, H = targetWin.innerHeight;
-    const left = Math.max(4, Math.min(x, W - r.width - 4));
-    const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - r.height : y, H - r.height - 4));
-    root.style.left = left + "px";
-    root.style.top = top + "px";
-    const at = root.getBoundingClientRect();
-    if (Math.abs(at.left - left) > .01 || Math.abs(at.top - top) > .01) {
-      root.style.left = Math.round(2 * left - at.left) + "px";
-      root.style.top = Math.round(2 * top - at.top) + "px";
-    }
-    fitMenu(root); // menu-fit: a menu taller than the window scrolls
+    const menu = root;
+    globalThis.WaffleLayer.placed(menu, () => {
+      const width = menu.offsetWidth, height = menu.offsetHeight;
+      const left = Math.max(4, Math.min(x, targetWin.innerWidth - width - 4));
+      const top = Math.max(4 + captionTop(targetDoc), Math.min(above ? y - height : y, targetWin.innerHeight - height - 4));
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
+      const at = menu.getBoundingClientRect();
+      if (Math.abs(at.left - left) > .01 || Math.abs(at.top - top) > .01) {
+        menu.style.left = Math.round(2 * left - at.left) + "px";
+        menu.style.top = Math.round(2 * top - at.top) + "px";
+      }
+      fitMenu(menu); // menu-fit: a menu taller than the window scrolls
+    });
     root.addEventListener("scroll", ev => {for (const s of ev.target.querySelectorAll?.(":scope > .nav-sub.open") || []) fitMenu(s.lastChild, s.firstChild);}, true);
     back = globalThis.WaffleShell.opener(focus);
     lastCtx = ctx;
     if (ctx?.project) ctx.held = globalThis.WaffleProjectSession.holdDraft(ctx.host, ctx.projectId);
-    const menu = root;
     if (anchor?.nodeType === 1) globalThis.WaffleLayer?.watch?.(menu, anchor, () => { if (root === menu) close(false, true); });
     // The focus moves into the menu even when no item is enabled: the menu itself takes it, so Escape closes the menu
     // and only the menu, never the dialog behind it.
@@ -1002,9 +1009,9 @@ globalThis.WaffleContextMenu = (() => {
     const current = canvasTarget(host);
     if (!fixes() && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI")) await WaffleLazy.need("WaffleDRCFixesUI");
     if (!current()) return;
-    const F = fixes(), fn = F && (F.fix || F.apply || F.open);
-    if (!fn) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
-    return fn.call(F, host, v);
+    const F = fixes();
+    if (!F) {host.info("No automatic fix for this violation. Explain shows the rule and the measured value."); return;}
+    return F.fix(host, v);
   }
   async function drcExplain(host) {
     const v = markerNow(host); if (!v) {host.info("Right-click a DRC marker to explain it."); return;}
@@ -1035,8 +1042,8 @@ globalThis.WaffleContextMenu = (() => {
   }
   // Waive…: a persistent waiver (drc-waivers.js, lazy) with an optional note.
   async function drcWaive(host) {
-    const v = markerNow(host);
-    if (!v || !(globalThis.WaffleDRCView?.violations?.(host.currentId()) || []).includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
+    const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId()) || [];
+    if (!v || !list.includes(v)) {host.info("Right-click a DRC marker to waive it."); return;}
     if (!waivable(v)) {host.info("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session."); return;}
     const current = canvasTarget(host);
     if (!globalThis.WaffleDRCWaivers && globalThis.WaffleLazy?.modules?.().includes("WaffleDRCWaivers")) await WaffleLazy.need("WaffleDRCWaivers");
@@ -1044,7 +1051,7 @@ globalThis.WaffleContextMenu = (() => {
     const W = globalThis.WaffleDRCWaivers;
     if (!W) {host.info("Waivers are unavailable in this build."); return;}
     lastCtx = null;
-    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.());
+    W.waiveDialog(host, v, () => globalThis.WaffleDRCView?.refresh?.(), list);
   }
   function attach(host) {
     host.registerAction("drc-waive", () => drcWaive(host));
@@ -1055,6 +1062,11 @@ globalThis.WaffleContextMenu = (() => {
     host.registerAction("drc-ignore", () => drcIgnore(host));
     host.registerAction("close-project", () => closeProject(host));
     host.registerAction("add-existing", () => addExisting(host));
+    host.registerAction("project-connection-scope", async () => {
+      const current = G.WaffleProjectSession.capture(host);
+      await G.WaffleLazy.need(["WaffleProjectConnections", "WaffleRules"]);
+      if (current()) return G.WaffleProjectConnections.open(host);
+    });
     host.registerAction("reveal-project", () => revealProject(host));
     host.on?.("document", () => {lastCtx = null;});
     host.on?.("replace", () => {lastCtx = null;});
@@ -1162,5 +1174,5 @@ globalThis.WaffleContextMenu = (() => {
   // opened it there, so it takes POINTER_INSET; a keyboard menu passes the element's corner and no pointer.
   const contextPopup = (ctx, entries, heading, x, y, focus, {pointer = false, above = false} = {}) =>
     popup(ctx, entries.map(command), heading, x, y, focus, false, above, pointer);
-  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, net:menuNet, TYPES, attach, fitMenu});
+  return Object.freeze({open, explorer, projectActions, closeProject, editing, dropdown, popup:contextPopup, statusItems, zoomItems, close, isOpen:() => !!root, table, labels, context, runRow, net:menuNet, TYPES, attach, fitMenu, keepFitted});
 })();

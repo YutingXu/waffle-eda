@@ -2,7 +2,7 @@
 globalThis.WaffleEasyEDAStandardWriter = (() => {
   // Layer numbers and the 10-mil unit are the importer's (import-easyeda.js), read when a file is written.
   const tables=()=>WaffleEasyEDAImport.tables;
-  const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14"};
+  const layerNames={1:"TopLayer",2:"BottomLayer",3:"TopSilkLayer",4:"BottomSilkLayer",5:"TopPasteMaskLayer",6:"BottomPasteMaskLayer",7:"TopSolderMaskLayer",8:"BottomSolderMaskLayer",10:"BoardOutLine",11:"Multi-Layer",12:"Document",13:"Mechanical 13",14:"Mechanical 14",15:"Mechanical"};
   const colors={1:"#FF0000",2:"#0000FF",3:"#FFCC00",4:"#66CC33",10:"#CC00CC"};
   const electric={0:1,1:3,2:2,4:0,7:4};
   const loc=o=>[o.x,o.y];
@@ -14,6 +14,8 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     const U=tables().U, n=x=>c.round(x/U), pt=p=>[c.round(p[0]/U+ox),c.round(p[1]/U+oy)];
     const points=ps=>ps.map(p=>pt(p).join(" ")).join(" "), path=ps=>ps.map((p,i)=>(i?"L ":"M ")+pt(p).join(" ")).join(" ");
     const out=[], usedLayers=new Set(), kept=new Set();
+    // Standard has one layer, Mechanical, for the mechanical layers without one of their own.
+    const spare=WaffleImportFormats.spareLayers([15],[d]);
     // A new shape takes a placeholder id. Once the original primitives kept verbatim are known, placeholders
     // become gge1, gge2… past the ids those hold, so a save does not depend on the ids the source used.
     let seq=0, owner=null;
@@ -26,7 +28,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     };
     const row=(...args)=>args.join("~");
     function layer(name) {
-      const l=tables().standardLayer(name);
+      const l=tables().standardLayer(name) || spare.number(name);
       if(l)usedLayers.add(l);
       return l;
     }
@@ -195,6 +197,7 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     for(let k=0;k<out.length;k++)if(!kept.has(k) && typeof out[k]==="string")out[k]=out[k].replace(/\u0001(\d+)\u0002/g,(_,j)=>named[j]);
     const data={head:{...old?.head,docType:pcb?"3":"1",editorVersion:old?.head?.editorVersion || "6.5.22",newgId:true},canvas,shape:out,title:d.name};
     if(pcb){
+      for(const note of spare.notes("EasyEDA's Mechanical"))c.add("Mechanical layer","approximated",d,null,note);
       const oldLayers=new Map((old?.layers || []).map(v=>[Number(String(v).split("~")[0]),v]));
       for(const l of [1,2,3,4,10,11])usedLayers.add(l);
       data.layers=[...usedLayers].sort((a,b)=>a-b).map(l=>oldLayers.get(l) || row(l,layerNames[l] || "Inner"+(l-20),colors[l] || "#BBBBBB","true","true","true",""));

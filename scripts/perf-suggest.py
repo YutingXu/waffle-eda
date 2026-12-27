@@ -69,6 +69,7 @@ if(!window.__wrapped){window.__wrapped=1;v.render=function(...a){rendered=true;r
 window.requestAnimationFrame=cb=>raf(ts=>{rendered=false;const t0=performance.now();cb(ts);if(!rendered)return;ctx.getImageData(0,0,1,1);__f.push(performance.now()-t0);});
 new PerformanceObserver(l=>{for(const e of l.getEntries())__long.push(e.duration);}).observe({entryTypes:["longtask"]});}
 window.__f=[];window.__long=[];WaffleRouteSuggest._state.lat.length=0;WaffleRouteSuggest._state.mainMs.length=0;
+WaffleAdaptive.setTestEnabled(false); // every suggestion here is ignored, and the app then waits longer on purpose
 H.setTool("route");H.redraw();
 const aw=(H.connections()?.airwires||[]).filter(w=>Math.hypot(w.to[0]-w.from[0],w.to[1]-w.from[1])>2);
 return JSON.stringify(aw.slice(0,40).map(w=>({net:w.net,from:w.from,to:w.to})));})()"""

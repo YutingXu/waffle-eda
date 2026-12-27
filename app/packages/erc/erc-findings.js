@@ -10,9 +10,7 @@ globalThis.WaffleERCFindings = (() => {
   const IDS = ("duplicateDesignators unannotated missingFootprint obsoletePart floatingInputs unconnectedPins singlePinNets multipleNames netTies duplicateNets floatingLabels " +
     "floatingPower danglingWires noDriver duplicateGate missingPowerGate unplacedGate mismatchedPartParams duplicatePinNumbers offGrid boardMismatch missingSheet hierarchyLoop " +
     "unmatchedEntries unconnectedSheetEntry busWidth busSlice pinMatrix hierarchy calculationAssertion").split(" ");
-  // Rule types (project-rules.js): erc<Check> per check, ercPinMatrix for the matrix; "hierarchy" has none.
-  const ruleType = id => id === "pinMatrix" ? "ercPinMatrix" : id === "hierarchy" ? null : "erc" + id.charAt(0).toUpperCase() + id.slice(1);
-  const CHECKS = IDS.map(id => ({id: "schematic." + id, ruleTypes: ruleType(id) ? [ruleType(id)] : [], domains: id === "boardMismatch" ? ["schematic", "layout"] : ["schematic"], tiers: F.TIERS, module: "WaffleERC", incremental: "project"}));
+  const CHECKS = IDS.map(id => ({id: "schematic." + id}));
   const SEVERITY = {Fatal: "fatal", Error: "error", Warning: "warning"};
   const checkOf = m => m && SEVERITY[m.class] && m.check ? "schematic." + (m.check === "matrix" ? "pinMatrix" : m.check) : null;
   // The identity of an ERC finding: its object and what erc.js says it is about (pin number, wire end,

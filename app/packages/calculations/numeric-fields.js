@@ -92,12 +92,13 @@ globalThis.WaffleNumericFields = (() => {
     if (entry) list.push(entry);
     if (list.length) project.numericExpressions = list; else delete project.numericExpressions;
   }
-  // target: the field, when it is to be judged alone; some fields of a locked object stay open (Waffle.locks).
+  // Some fields of a locked object stay open (Waffle.locks): target is the field, when it is to be judged alone.
+  const lockHolds=(owner,target)=>!!owner.locked && (target?.scope!=="item" || Waffle.locks.holds(target.path[0]));
   function writeAllowed(project, owner, doc, host, target) {
     return !project.readOnly && !project.atriumCompat?.readOnly && !G.WaffleRevisionRecord.locked(project) &&
       !doc.readOnly && !doc.locked && !owner.readOnly &&
-      !(owner.locked && (target?.scope !== "item" || Waffle.locks.holds(target.path[0]))) &&
-      host?.folderProject?.()?.canEdit?.(doc.id) !== false && host?.canEdit?.(doc.id) !== false &&
+      !lockHolds(owner,target) &&
+      host?.folderProject?.()?.canEdit?.(doc.id) !== false &&
       !G.WaffleCollabLock?.manager?.()?.blocked?.(doc.id) && !G.WaffleCollabLive?.objectsBlocked([owner.id]);
   }
   function localInputs(project, options, prior) {
@@ -123,8 +124,9 @@ globalThis.WaffleNumericFields = (() => {
   }
   const lower=value=>String(value ?? "").toLowerCase();
   const padFields=new Set(["w","h","drill","slotLength","slotAngle"]),poseFields=new Set(["x","y","angle"]),boardFields=new Set([...padFields,"diameter",...poseFields]);
-  // The place of an object, and on a board its size, belong to the property writer (WafflePCBEdit.applyField).
-  const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields : at.doc.kind==="schematic" ? poseFields : null)?.has(at.field);
+  // The place of an object, and its size on a board or with entries, belong to the property writer (WafflePCBEdit.applyField).
+  const isWritten=at=>at.owner===at.object && (at.doc.kind==="pcb" ? boardFields.has(at.field) : at.doc.kind==="schematic" &&
+    (poseFields.has(at.field) || ["w","h"].includes(at.field) && !!G.WaffleSchObjects?.hasEntries(at.owner)));
   const prepareWriter=at=>{
     const names=isWritten(at) ? ["WafflePCBEdit",at.doc.kind==="schematic" ? "WaffleSchPlace" : "WaffleViaStack"] : [];
     return names.every(name=>G[name]) ? undefined : G.WaffleLazy?.need(names);
@@ -344,8 +346,8 @@ globalThis.WaffleNumericFields = (() => {
   const LOCKED="The movement would change a locked object.";
   // Sets fields of objects of one document, rows of {row, owner, field, value}, on one copy of it. Returns
   // accepted, the rows with the objects they change (move: an added one has no original, a removed one is gone), and
-  // refused, the reason of each object that keeps all its values. On a board a pass sets one field of every object; a
-  // hole that waits for its land takes another. On a sheet the objects take their places together, then, when that
+  // refused, the reason of each object that keeps all its values. A pass sets one field of every object; a hole that
+  // waits for its land takes another. On a sheet the objects take their places in one pass, together, then, when that
   // would change a net, one after another; one whose wires are locked stays.
   function planEdits(project, doc, rows) {
     const writer=G.WafflePCBEdit, sheet=doc.kind==="schematic";
@@ -355,21 +357,26 @@ globalThis.WaffleNumericFields = (() => {
       if(!sheet && !owners.has(i) && !i.dimension?.refs)return i;
       const copy=owners.has(i) ? G.Waffle.clone(i) : {...i};copies.set(copy,i);return copy;
     })};
-    const poseOf=owner=>Object.fromEntries(rows.filter(r=>r.owner===owner).map(r=>[r.field,r.value ?? 0]));
+    const passOf=r=>sheet && poseFields.has(r.field) ? "pose" : r.field;
+    const poseOf=owner=>Object.fromEntries(rows.filter(r=>r.owner===owner && passOf(r)==="pose").map(r=>[r.field,r.value ?? 0]));
     for(let left=rows,single=false;left.length;) {
       const next=[], some=[...new Set(left.map(r=>r.owner))];refused.clear();
-      const passes=!sheet ? [...new Set(left.map(r=>r.field))].map(field=>({field,values:new Map(left.filter(r=>r.field===field).map(r=>[r.owner.id,r.value ?? 0]))}))
-        : (single ? some.map(owner=>[owner]) : [some]).map(list=>({field:"pose",values:new Map(list.map(owner=>[owner.id,poseOf(owner)]))}));
+      const passes=[...new Set(left.map(passOf))].flatMap(field=>{
+        const taking=left.filter(r=>passOf(r)===field);
+        if(field!=="pose")return {field,values:new Map(taking.map(r=>[r.owner.id,r.value ?? 0]))};
+        const placed=[...new Set(taking.map(r=>r.owner))];
+        return (single ? placed.map(owner=>[owner]) : [placed]).map(list=>({field,values:new Map(list.map(owner=>[owner.id,poseOf(owner)]))}));
+      });
       for(const {field,values} of passes) {
         const why=new Map(writer.applyField(draft,project,new Set(values.keys()),field,undefined,defs,{values,touched}).skipped.map(s=>[s.id,s.reason]));
-        for(const r of left)if((sheet || r.field===field) && values.has(r.owner.id) && why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
+        for(const r of left)if(passOf(r)===field && values.has(r.owner.id) && why.has(r.owner.id)){next.push(r);refused.set(r.owner,why.get(r.owner.id));}
       }
       if(next.length===left.length && (!sheet || single || some.length===1))break;
       left=next;single=sheet;
     }
     const kept=rows.filter(r=>!refused.has(r.owner));
     // The copy holds what a refused object took of its other values: plan the rest without it.
-    if(!sheet && refused.size && kept.length+refused.size<rows.length)return {accepted:kept.length ? planEdits(project,doc,kept).accepted : [],refused};
+    if([...refused.keys()].some(owner=>new Set(rows.filter(r=>r.owner===owner).map(passOf)).size>1))return {accepted:kept.length ? planEdits(project,doc,kept).accepted : [],refused};
     const live=new Set(draft.items), moves=[...touched].flatMap(next=>{
       const original=copies.get(next) ?? null;
       if(!live.has(next))return original ? [{original,next,gone:true,fields:[]}] : [];
@@ -673,7 +680,7 @@ globalThis.WaffleNumericFields = (() => {
     const state={spec, input, dirty:false, serial:0, saved:input.waffleNumericBefore ?? input.value, originalType,
       sessionEntry:null, echo:false, host, project};
     controls.set(input,state);
-    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="";
+    let status, chip, timer, controller, promise, source, cache, evaluatedRevision, shownIssue, lastError="", told=null;
     // A torn-off tool moves the field into another window's document, and back: read the document
     // at each use, so focus checks and the nodes made here belong to where the field is now.
     const docNow=()=>input.ownerDocument;
@@ -691,12 +698,27 @@ globalThis.WaffleNumericFields = (() => {
       doc.addEventListener("pointerup",release,true);doc.addEventListener("pointercancel",release,true);
       doc.defaultView?.addEventListener("blur",release);
     }
+    // Why a value was refused, for a field that shows no line itself: where its owner says (spec.onError), else on the
+    // status line of the dialog around it, which covers the window's status bar. Without a line, what stood there returns.
+    function tell(line) {
+      if(spec.onError) {
+        if(line || told)spec.onError("");
+        if(line)spec.onError(line);
+        told=line ? {line} : null;return;
+      }
+      const d=input.closest("dialog"), node=d?.querySelector(".ui-dialog-status .ui-status-text");
+      const standing=!!told && node?.textContent===told.line;
+      if(!line){if(standing)node.textContent=told.before;told=null;}
+      else if(node){told={line,before:standing ? told.before : node.textContent};node.textContent=line;}
+      else if(d?.update){d.update({status:line});told={line,before:""};}
+      else host?.info?.(line);
+    }
     function message(line, bad=false, committed=false) {
       lastError=bad ? (line || "") : "";
       if (!bad) delete input.dataset.numericError;
       if (!presentationEnabled()) {
         if (bad) input.setAttribute("aria-invalid","true"); else input.removeAttribute("aria-invalid");
-        if (bad && committed) host?.info?.(line);
+        if (!bad) tell(""); else if (committed) tell(line);
         return;
       }
       G.WaffleLazy?.numericPresentation?.().catch(() => {});
@@ -779,10 +801,9 @@ globalThis.WaffleNumericFields = (() => {
       });
       return promise;
     }
-    const replay=new WeakSet();
     function dispatch(type) {
       const E=docNow().defaultView?.Event || G.Event;
-      const event=new E(type,{bubbles:true,cancelable:true});replay.add(event);input.dispatchEvent(event);
+      const event=new E(type,{bubbles:true,cancelable:true});replays.add(event);input.dispatchEvent(event);
     }
     function materialise(result) {
       const value=result.value;
@@ -808,15 +829,23 @@ globalThis.WaffleNumericFields = (() => {
     async function commit() {
       if (!state.dirty) return true;
       if (state.applying) return state.applying;
-      const text=input.value, owner=project(), rev=host?.revision?.();
+      const text=input.value, owner=project();
+      let rev=host?.revision?.();
       clearTimeout(timer);
       state.applying=(async()=>{
         flight.add(state);
         try {
           if(spec.authority && cache?.watches?.length)stop();
-          const r=cache && source===text && evaluatedRevision===rev ? cache : await run();
-          const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
-          if (input.value!==text || owner!==project() || host && rev!==host.revision?.() || input.isConnected===false) return false;
+          let r;
+          // Another edit while it is read (that of the field left just before) has it read again, not dropped.
+          for (let n=0;;n++) {
+            r=cache && source===text && evaluatedRevision===rev ? cache : await run();
+            const ready=r?.ok && prepareTarget(spec.target);if(ready)await ready;
+            if (input.value!==text || owner!==project() || input.isConnected===false) return false;
+            if (!host || rev===host.revision?.()) break;
+            if (n===8) return false;
+            rev=host.revision?.();
+          }
           if (!r?.ok) {
             if (r?.diagnostic) return reject(r.diagnostic.message);
             if (lastError) return reject();
@@ -827,7 +856,8 @@ globalThis.WaffleNumericFields = (() => {
           if (spec.target && !spec.stage) {
             destination=locate(owner,spec.target);
             if(!destination && !tableTarget(spec.target) && !targetResolver(spec.target))destination=locate(owner,{...spec.target,path:["id"]});
-            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host,spec.target)) return reject("This field is read-only or its object is unavailable.");
+            if (!destination || !writeAllowed(owner,destination.owner,destination.doc,host,spec.target)) return reject(spec.target.scope==="item" && destination && lockHolds(destination.owner,spec.target) ?
+              Waffle.locks.message([destination.owner]) : "This field is read-only or its object is unavailable.");
             if(typeof destination.unit==="string" && spec.tableUnit!==undefined && spec.tableUnit!==destination.unit) {
               return reject(changedColumnUnit);
             }
@@ -875,8 +905,8 @@ globalThis.WaffleNumericFields = (() => {
               state.sessionEntry=r.entry;state.sessionRevision=rev;
               if(r.entry && r.watches?.length || state.transientId)attachHost(host)?.watchControl(state,r.entry?r.watches:[]);
             }
-            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
-            state.usedDesign=!!r.watches?.length;state.saved=input.value; state.dirty=false; stop(); message(""); syncChip();
+            if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onError?.(""); }
+            state.usedDesign=!!r.watches?.length;state.saved=state.given=input.value; state.dirty=false; stop(); message(""); syncChip();
             if (r.entry?.target && !spec.stage) attachHost(host);
             return true;
           } finally { state.echo=false; committing=saved; }
@@ -891,15 +921,15 @@ globalThis.WaffleNumericFields = (() => {
       try { return await state.applying; } finally {active?.delete(state.applying);state.applying=null;}
     }
     function inputEvent(e) {
-      if (replay.has(e)) return;
+      if (replays.has(e)) return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if(!spec.nativeInput?.(input.value))e.stopImmediatePropagation();
-      stop(); state.dirty=true;
+      stop(); state.dirty=true;state.given=null;
       // Superseded work is cancelled. A numeric field never starts an idle loop.
       timer=setTimeout(run,60);
     }
     function change(e) {
-      if(replay.has(e))return;
+      if(replays.has(e))return;
       if(state.echo){e.stopImmediatePropagation();return;}
       if (plainPreference()) {
         if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; }
@@ -908,10 +938,10 @@ globalThis.WaffleNumericFields = (() => {
         return;
       }
       const entry=prior();
-      // Browsers can deliver change on blur after Enter has already committed a
-      // live value. Only a later user edit may replace its source.
+      // Browsers can deliver change on blur after Enter has already committed the
+      // value. Only a later user edit may give it again or replace its source.
       if (!state.dirty && (input.value===state.saved || entry && input.value==="="+entry.source)) {
-        if(entry)e.stopImmediatePropagation();
+        if(entry || state.given===input.value)e.stopImmediatePropagation();
         return;
       }
       const text=!input.waffleNumeric && !entry ? input.waffleNativeNumber?.() : null;
@@ -929,7 +959,7 @@ globalThis.WaffleNumericFields = (() => {
       if (state.echo || e.isComposing) return;
       if (e.key==="Escape" && (state.dirty || input.value!==state.saved)) {
         e.preventDefault();e.stopImmediatePropagation();stop();state.dirty=false;
-        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onRestoreError?.(""); }
+        if (keepRejected()) { clearRejected(scope(),spec.target); delete input.dataset.numericError; spec.onError?.(""); }
         input.value=state.saved;message("");syncChip();return;
       }
       if (e.key==="Enter" && state.dirty && !plainPreference()) {
@@ -946,7 +976,7 @@ globalThis.WaffleNumericFields = (() => {
       if (kept.saved===state.saved && kept.unit===(spec.unit || "")) {
         if (originalType==="number" && input.type!=="text") G.WaffleLazy.numericText(input,false);
         input.value=kept.text;state.dirty=true;message(kept.message,true,false);
-        if (kept.message) spec.onRestoreError?.(kept.message);
+        if (kept.message) spec.onError?.(kept.message);
       } else clearRejected(scope(),spec.target);
     }
     syncChip(); if(docNow().activeElement===input) enter();
@@ -971,6 +1001,10 @@ globalThis.WaffleNumericFields = (() => {
     });
   }
   function draft(input) {return controls.get(input)?.dirty === true;}
+  // A draft whose value is not being given just now: what that edit draws may build the field again.
+  const entering=input=>draft(input) && !controls.get(input).echo;
+  // An input or change event a field sends again once it has read what a person typed.
+  const replays=new WeakSet(),isReplay=event=>replays.has(event);
   // The entry has been taken up by a control here (it was focused, or holds a rejected value): its wiring is fixed.
   const attached = input => controls.has(input);
   const inFlight=()=>[...flight].map(state=>state.applying).filter(Boolean);
@@ -989,7 +1023,7 @@ globalThis.WaffleNumericFields = (() => {
       return true;
     })();
   }
-  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
+  return Object.freeze({evaluate,convert,attach,attachHost,flush,pending,draft,entering,isReplay,attached,commitField,finishEdits,inFlight,pressed,hasRejected,capture,remember,stored,key,locate,prepareTarget,prepareWriter,readValue,writeAllowed,validateChanges,settle,registerTargetResolver,geometryLocals,presentationEnabled,
     editingBinding:()=>!!committing?.target && (!!committing.result.entry || !!stored(committing.project,committing.target)),
     copyIssues:(from,to)=>{if(diagnostics.has(from))diagnostics.set(to,diagnostics.get(from));},
     issue:(p,t)=>diagnostics.get(p)?.get(key(t)),stats:h=>({evaluations:hosts.get(h)?.evaluations || 0})});

@@ -8,7 +8,7 @@
 // Run: node tests/checks/creepage.cjs   (or scripts/test-jsc.sh creepage)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "pcb-appearance", "sch-objects", "hierarchy", "erc", "net-intent", "altium-rules", "query", "signals", "rules", "project-rules", "pcb-pours",
-  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-pcb", "insights-intent", "drc-findings", "erc-findings", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "stackup", "board-shape", "viastack", "polygon-pour", "net-intent-index", "undo-store", "insights", "insights-sch", "insights-pcb", "insights-intent", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "drc-pours", "creepage", "messages"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, K = WaffleCreepage, I = WaffleInsights, R = WaffleRules, PR = WaffleProjectRules, T = K.tables;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
@@ -161,7 +161,7 @@ test("48 V creepage groups only the same canonical net pair and expansion preser
     strip("+48V", 45), strip("SENSE", 46.3)]);
   const raw = hints(D);
   // Both pair names and every distinct set of copper objects survive the normal Insights engine and the check adapter.
-  const rows = raw.map((x, i) => ({no: i + 1, documentId: D.pcb.id, objectId: x.objects[0], text: x.message, problem: WaffleChecks.fromInsight(x)}));
+  const rows = raw.map((x, i) => ({no: i + 1, documentId: D.pcb.id, objectId: x.objects[0], text: x.message, problem: WaffleInsightsFindings.fromInsight(x)}));
   assert.equal(raw.length, 4);
   const M = WaffleMessages, collapsed = M.groupNetPairs(rows, new Set());
   assert.equal(collapsed.length, 2);
@@ -224,7 +224,12 @@ test("rule: Creepage Distance checks confirmed voltages in DRC (unified violatio
   assert.equal(u.check, "layout.creepage"); assert.equal(u.severity, "error"); assert.equal(u.domain, "layout");
   assert.deepEqual(u.measure, {actual: 1, required: 4, limit: "min", unit: "mm"});
   assert.equal(u.objects.length, 2, "both tracks, for cross-probe"); assert.ok(u.at[0].point.every(Number.isFinite));
-  assert.equal(WaffleFindings.check("layout.creepage").ruleTypes[0], "creepage", "in the check registry");
+  assert.equal(WaffleFindings.check("layout.creepage")?.source, "drc", "in the check registry");
+  // A check of one net finds the pair from either side, also where the other is a component's pad.
+  const P = withRule(project([track("DCLINK", [[5, 10], [40, 10]]), {id: "r1", kind: "part", def: "two", ref: "R1", value: "1k", x: 20, y: 12, angle: 0, pinNets: {"1": "GND", "2": "SDA"}}],
+    {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}));
+  const ofNet = net => R.drc(P.pcb, DEFS, R.stored(P.pcb, P.p), {project: P.p, types: ["creepage"], netFilter: [net]}).total;
+  assert.deepEqual(["DCLINK", "GND", "SDA"].map(ofNet), [2, 1, 1]);
   // Unknown nets not checked: the SDA pair goes.
   const S = withRule(project(items(), {signals: tagStore([{name: "HV", params: {voltage: 400}}], {DCLINK: "HV"})}), {unknown: "skip"});
   assert.deepEqual(drc(S).map(x => x.title), ["Track (Top Layer) DCLINK ↔ Track (Top Layer) GND"]);

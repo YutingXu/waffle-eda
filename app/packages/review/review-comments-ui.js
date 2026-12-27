@@ -105,12 +105,16 @@ globalThis.WaffleReviewCommentsUI = (() => {
     filter.query = query;
     if (!filterFrame) filterFrame = requestAnimationFrame(() => { filterFrame = 0; paint(); });
   }
+  // A reply being written stays with its thread: when the box is left, the list is drawn again or another thread is chosen.
+  const replies = new Map();
   let mentionCleanups = [];
   function clearMentions() { while (mentionCleanups.length) try { mentionCleanups.pop()(); } catch {} }
   function paint() {
     if (filterFrame) { cancelAnimationFrame(filterFrame); filterFrame = 0; }
     if (changeTimer) { clearTimeout(changeTimer); changeTimer = 0; }
-    if (!panel || panel.hidden || !host) return;
+    if (panel && !panel.hidden && host) globalThis.WaffleUIKit.redraw(ui.list, showThreads, () => [selected, host.project()]);
+  }
+  function showThreads() {
     clearMentions();
     const doc = filter.scope === "doc" ? host.currentId?.() : null, query = line(filter.query, 200).toLowerCase();
     const groups = new Map(), cmd = WaffleProjectSession.command(host, {live: true});
@@ -159,12 +163,12 @@ globalThis.WaffleReviewCommentsUI = (() => {
     }
     if (t.status === "resolved" && t.resolved) c.append(el("p", "Resolved by " + t.resolved.by + " · " + when(t.resolved.at), "rc-note"));
     const box = el("textarea", null, "rc-input ui-field"); box.rows = 2; box.placeholder = "Reply… (@name to mention)"; box.setAttribute("aria-label", "Reply");
-    box.maxLength = MAX_TEXT;
+    box.maxLength = MAX_TEXT; box.value = replies.get(t.id) || ""; box.oninput = () => { replies.set(t.id, box.value); };
     const actions = el("div", null, "rc-buttons");
     const send = btn("Reply", () => {
       const text = box.value; if (!clean(text).trim()) { box.focus(); return; }
       if (cmd.edit(() => reply(host.project(), t.id, {text, author: author()}), undefined, REVIEW) === false) return;
-      host.info("Reply added"); paint();
+      replies.delete(t.id); host.info("Reply added"); paint();
     }, "is-primary");
     const detach = globalThis.WaffleMentions?.attachInput?.(box, {host, project: () => host.project(), doc: () => host.project?.()?.documents?.find(d => d.id === t.doc) || host.doc()});
     if (detach) mentionCleanups.push(detach);
@@ -182,12 +186,14 @@ globalThis.WaffleReviewCommentsUI = (() => {
     c.append(box, actions);
     return c;
   }
-  // Select a thread: show its document, zoom to its pin and expand it in the panel.
+  // Select a thread: show its document, zoom to its pin and expand it in the panel, which comes to the front of its tabs.
+  // A second press on its pin lets it go, once the panel shows it.
   function focus(id, zoom) {
     const p = host.project(), t = thread(p, id);
     if (!t) return;
-    selected = selected === id && !zoom ? null : id;
+    selected = selected === id && !zoom && panel?.checkVisibility() ? null : id;
     if (!panel || panel.hidden) toggle(true, false);
+    if (selected && !panel.checkVisibility()) globalThis.WaffleWorkbench.revealPanel("comments");
     if (t.doc !== host.currentId?.()) host.selectDocument?.(t.doc);
     const doc = host.doc(), at = locate(doc, host.defs(), t);
     if (zoom) {
@@ -235,7 +241,7 @@ globalThis.WaffleReviewCommentsUI = (() => {
         const b = await host.pickPoint("Click the opposite corner.", {from: a});
         if (!b || !cmd.isCurrent() || host.doc() !== doc) return;
         const bx = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-        composeFor(cmd, doc, [{kind: "area", label: "Area " + (+(bx[2] - bx[0]).toFixed(2)) + " × " + (+(bx[3] - bx[1]).toFixed(2)) + " mm", at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
+        composeFor(cmd, doc, [{kind: "area", label: Waffle.units.sentence(["Area ", Waffle.units.length(bx[2] - bx[0], 2), " × ", Waffle.units.length(bx[3] - bx[1], 2)], host.units?.()), at: [(bx[0] + bx[2]) / 2, bx[1]], box: bx}]);
         return;
       }
       const at = await host.pickPoint("Click a part, net, track or point to comment on. Esc cancels.");
@@ -370,13 +376,8 @@ globalThis.WaffleReviewCommentsUI = (() => {
     setHot(pin ? pin.id : null);
   }
   function onPointer(e) {
-    if (e.button !== 0 || !host || host.tool?.() !== "select" || host.drag?.() || host.panHeld?.()) return;
-    const pane = host.panes?.().find(q => q.canvas === e.target);
-    if (!pane) return;
-    const pin = pinAt(pane, e.clientX, e.clientY);
-    if (!pin) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    focus(pin.id, false);
+    const pane = host.panes?.().find(q => q.canvas === e.target), pin = pane && pinAt(pane, e.clientX, e.clientY);
+    WaffleNavCommon.press(host, e, pin && (() => focus(pin.id, false)), {modified: true});
   }
   function attach(h) {
     host = h;

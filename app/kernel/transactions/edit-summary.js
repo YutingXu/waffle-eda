@@ -98,13 +98,16 @@ globalThis.WaffleEditSummary = (() => {
   // A part's lands are those of the footprint it is placed with (one of several, by its footprintName).
   const padsOf = (item, doc, defs) => item.kind === "part" ?
     (G.WafflePCBAppearance?.readDefinition?.(defs, item.def, doc, item) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
-  // Its lands, each with its search radius (land-contours.js), and its strokes.
-  function copperBox(item, doc, defs, copper) {
-    if (doc.kind === "pcb" && (item.kind === "via" || item.kind === "pad" || item.kind === "part")) {
-      const C = G.WaffleLandContours, part = item.kind === "part" ? item : null;
+  // Its lands, each with its search radius (land-contours.js), and its strokes. placed: the lands, when the caller
+  // holds them (placedCopper of each).
+  function copperBox(item, doc, defs, copper, placed) {
+    const {kind} = item;
+    if (doc.kind === "pcb" && (kind === "via" || kind === "pad" || kind === "part")) {
+      const C = G.WaffleLandContours, part = kind === "part" ? item : null;
       if (!C || !G.WafflePCBAppearance) return null;
       let b = null;
-      for (const p of padsOf(item, doc, defs)) for (const q of C.placedCopper(p, part, copper)) b = union(b, C.contactBox(q));
+      if (placed) for (const q of placed) b = union(b, C.contactBox(q));
+      else for (const p of padsOf(item, doc, defs)) for (const q of C.placedCopper(p, part, copper)) b = union(b, C.contactBox(q));
       return finite(b) ? b : null;
     }
     const b = strokeBox(item);
@@ -126,11 +129,11 @@ globalThis.WaffleEditSummary = (() => {
     return [item.x - r, item.y - r, item.x + r, item.y + r];
   }
   const BOXES = {copper: copperBox, extent: extentBox};
-  function boxOf(which, item, doc, defs, copper) {
+  function boxOf(which, item, doc, defs, copper, lands) {
     const f = BOXES[which || "copper"];
     if (!f) throw Error("WaffleEditSummary: no box named " + which);
     stats.boxes++;
-    return f(item, doc, defs, copper ?? G.WaffleLandContours?.copperLookup?.(doc, defs));
+    return f(item, doc, defs, copper ?? G.WaffleLandContours?.copperLookup?.(doc, defs), lands);
   }
   const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
   // One side of an edit: an object at one journal position. Each fact is worked out on first read.

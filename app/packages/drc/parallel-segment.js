@@ -24,9 +24,11 @@ globalThis.WaffleParallelSegment = (() => {
   function segments(doc, nets) {
     const out = [];
     for (const t of doc.items || []) {
-      if (t.kind !== "track" || !t.net || !nets.has(t.net) || !Array.isArray(t.points) || t.keepout || t.fill) continue;
-      for (let k = 1; k < t.points.length; k++) {
-        const a = t.points[k - 1], b = t.points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (t.kind !== "track" || !t.net || !nets.has(t.net) || t.keepout || t.fill) continue;
+      const {points} = t;
+      if (!Array.isArray(points)) continue;
+      for (let k = 1; k < points.length; k++) {
+        const a = points[k - 1], b = points[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (L > EPS) out.push({id: t.id, net: t.net, layer: t.layer || "Top", w: +t.width || .15, a, b, L, ux: (b[0] - a[0]) / L, uy: (b[1] - a[1]) / L});
       }
     }
@@ -84,15 +86,15 @@ globalThis.WaffleParallelSegment = (() => {
         const k = r.id + "\u0001" + [h.a.net, h.b.net].sort().join("\u0001") + "\u0001" + h.relation;
         const e = sums.get(k) || {r, a: h.a, b: h.b, length: 0, gap: Infinity, relation: h.relation, at: h.at};
         e.length += h.length; if (h.gap < e.gap) { e.gap = h.gap; e.at = h.at; } sums.set(k, e);
-      } else if (h.length > r.limit + EPS) report(flag, r, h);
+      } else if (h.length > R.most(r.limit, EPS) + EPS) report(flag, r, h);
     }
-    for (const e of sums.values()) if (e.length > e.r.limit + EPS) report(flag, e.r, e, true);
+    for (const e of sums.values()) if (e.length > R.most(e.r.limit, EPS) + EPS) report(flag, e.r, e, true);
     return hits.candidates || 0;
   }
   function report(flag, r, h, sum) {
     const where = h.relation === "same" ? h.a.layer : h.a.layer + " / " + h.b.layer;
     flag(r, {id: h.a.id, otherId: h.b.id, title: "Net " + h.a.net + " ↔ " + h.b.net + " (" + where + ")", what: "Parallel length",
-      detail: (sum ? "Summed parallel run " : "Parallel run ") + r4(h.length) + " mm at a gap of " + r4(h.gap) + " mm" + (h.relation === "adjacent" ? " (broadside)" : "") + "; limit " + r.limit + " mm below " + r.gap + " mm. Increase the spacing or shorten the shared run.",
+      detail: [sum ? "Summed parallel run " : "Parallel run ", h.length, " at a gap of ", h.gap, (h.relation === "adjacent" ? " (broadside)" : "") + "; limit ", r.limit, " below ", r.gap, ". Increase the spacing or shorten the shared run."],
       actual: h.length, required: r.limit, limit: "max", at: h.at, otherAt: h.at, gap: h.gap, relation: h.relation});
   }
   return Object.freeze({scan, parallel, drc, layerOrder});

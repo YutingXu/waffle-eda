@@ -147,6 +147,8 @@ globalThis.WaffleDrawingFab = (() => {
       if (!(h?.d > 0) || !Array.isArray(h.at)) continue;
       const at = [h.at[0], h.at[1]];
       const span = Array.isArray(h.span) && h.span.length === 2 ? [Math.min(h.span[0], h.span[1]), Math.max(h.span[0], h.span[1])] : [0, last];
+      // The kind is that of the span as drawn; the layers named are those its board region has (fab-outputs.js drillGroups).
+      const stated = h.stated ?? span, drawn = span.join("-"), pairKey = drawn + (stated.join("-") === drawn ? "" : "@" + stated.join("-"));
       if (h.backdrill) {
         const side = h.backdrill === "bottom" ? "bottom" : "top";
         const stopKey = typeof h.stop === "string" ? h.stop : "";
@@ -154,12 +156,12 @@ globalThis.WaffleDrawingFab = (() => {
         const stopLabel = stopIdx >= 0 ? layerNum(stopIdx) : (stopKey || "—");
         const stub = fin(h.stub) && h.stub >= 0 ? r3(h.stub) : 0.2;
         const depth = backdrillDepth(side, stopKey, stub, depths);
-        const spanLabel = spanLabelOf(span, side === "bottom");
-        const key = "BD|" + h.d.toFixed(3) + "|" + side + "|" + span[0] + "-" + span[1] + "|" + stopLabel + "|" + stub.toFixed(3);
+        const spanLabel = spanLabelOf(stated, side === "bottom");
+        const key = "BD|" + h.d.toFixed(3) + "|" + side + "|" + pairKey + "|" + stopLabel + "|" + stub.toFixed(3);
         if (!bdGroups.has(key)) {
           bdGroups.set(key, {
             key, d: h.d, plated: false, backdrill: true, side: side === "bottom" ? "Bottom" : "Top",
-            span, spanLabel, stop: stopKey, stopIdx, stopLabel, stub, depth, count: 0, slot: false
+            span, stated, spanLabel, stop: stopKey, stopIdx, stopLabel, stub, depth, count: 0, slot: false
           });
         }
         bdGroups.get(key).count++;
@@ -170,7 +172,7 @@ globalThis.WaffleDrawingFab = (() => {
       const plated = !!h.plated;
       const through = span[0] === 0 && span[1] === last;
       const spanKind = h.laser ? "microvia" : through ? "through" : (span[0] === 0 || span[1] === last) ? "blind" : "buried";
-      const spanLabel = spanLabelOf(span);
+      const spanLabel = spanLabelOf(stated);
       let slotLength = 0, slotAngle = 0, endpoints = null;
       if (Array.isArray(h.endpoints) && h.endpoints.length === 2 &&
           Array.isArray(h.endpoints[0]) && Array.isArray(h.endpoints[1])) {
@@ -190,14 +192,14 @@ globalThis.WaffleDrawingFab = (() => {
       }
       const isSlot = slotLength > h.d + 1e-4;
       const k = isSlot
-        ? (plated ? "SP" : "SN") + h.d.toFixed(3) + "x" + slotLength.toFixed(3) + "@" + slotAngle.toFixed(1) + "|" + span[0] + "-" + span[1]
-        : (plated ? "P" : "N") + h.d.toFixed(3) + "|" + span[0] + "-" + span[1] + (h.laser ? "|uV" : "");
+        ? (plated ? "SP" : "SN") + h.d.toFixed(3) + "x" + slotLength.toFixed(3) + "@" + slotAngle.toFixed(1) + "|" + pairKey
+        : (plated ? "P" : "N") + h.d.toFixed(3) + "|" + pairKey + (h.laser ? "|uV" : "");
 
       const here = k + "@" + spot(at);
       if (seen.has(here)) stacked++; else seen.set(here, true);
       if (!primaryGroups.has(k)) {
         primaryGroups.set(k, {
-          d: h.d, plated, count: 0, vias: 0, span, spanLabel, spanKind,
+          d: h.d, plated, count: 0, vias: 0, span, stated, spanLabel, spanKind,
           laser: !!h.laser, slot: isSlot, slotLength: isSlot ? slotLength : 0, slotAngle: isSlot ? slotAngle : 0,
           backdrill: false
         });
@@ -213,6 +215,7 @@ globalThis.WaffleDrawingFab = (() => {
       });
     }
 
+    const byStated = (a, b) => a.stated[0] - b.stated[0] || a.stated[1] - b.stated[1];
     const kindRank = g => g.slot ? 2 : g.spanKind === "through" ? 0 : 1;
     const drill = [...primaryGroups.entries()]
       .sort((a, b) =>
@@ -222,13 +225,14 @@ globalThis.WaffleDrawingFab = (() => {
         b[1].plated - a[1].plated ||
         a[1].span[0] - b[1].span[0] ||
         a[1].span[1] - b[1].span[1] ||
-        a[1].slotAngle - b[1].slotAngle
+        a[1].slotAngle - b[1].slotAngle ||
+        byStated(a[1], b[1])
       )
       .map(([k, g], n) => ({...g, key: k, symbol: n}));
 
     const sideCounts = {Top: 0, Bottom: 0};
     const backdrillGroups = [...bdGroups.values()]
-      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) || a.stub - b.stub || a.stopIdx - b.stopIdx)
+      .sort((a, b) => a.d - b.d || a.span[0] - b.span[0] || a.span[1] - b.span[1] || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0) || a.stub - b.stub || a.stopIdx - b.stopIdx || byStated(a, b))
       .map((g, i) => {
         const prefix = g.side === "Top" ? "T" : "B";
         const bdIndex = ++sideCounts[g.side];
@@ -264,6 +268,20 @@ globalThis.WaffleDrawingFab = (() => {
     return g.plated ? (t?.pth || "±0.08") : (t?.npth || "±0.05");
   }
 
+  // Rows that read the same because of the layers the board regions have (analyzeDrills keys the pair as drawn, and the
+  // one stated where that is another) are one row, with the symbols of all: symbolMeta's `also` has [symbol, meta] of the
+  // others. count: the column of the counts.
+  function mergeRows(out, groups, count, pairs) {
+    const at = new Map(), rows = out.rows, metas = out.symbolMeta;
+    out.rows = []; out.symbolMeta = [];
+    rows.forEach((row, i) => {
+      const g = groups[i], key = (g.spanKind || "") + "|" + String(g.key ?? i).replace(/\|(\d+-\d+)@(\d+-\d+)/, pairs ? "|$2" : "|$1"), first = at.get(key);
+      if (first === undefined) { at.set(key, out.rows.length); out.rows.push(row); out.symbolMeta.push(metas[i]); return; }
+      out.rows[first][count] = String(+out.rows[first][count] + +row[count]);
+      (out.symbolMeta[first].also ||= []).push([row[0], metas[i]]);
+    });
+    return out;
+  }
   function drillTableData(G, options = {}) {
     const primary = G.drill || [];
     const bds = G.backdrillGroups || [];
@@ -291,7 +309,7 @@ globalThis.WaffleDrawingFab = (() => {
       out.symbolMeta = primary.map(() => ({slot: false, backdrill: false}));
       out.foot = ["", "Total", String(primary.reduce((n, g) => n + g.count, 0)), "", ""];
       if (!out.rows.length) out.note = "The board has no holes.";
-      return out;
+      return mergeRows(out, primary, 2, false);
     }
 
     const showDetails = hasSlots || hasBackdrills;
@@ -316,7 +334,7 @@ globalThis.WaffleDrawingFab = (() => {
     const totalText = totalBds ? totalHoles + " (+" + totalBds + " BD)" : String(totalHoles);
     out.foot = ["", "Total", ...(showLayerPairs ? [""] : []), "", totalText, "", ...(showDetails ? [""] : [])];
     if (!out.rows.length) out.note = "The board has no holes.";
-    return out;
+    return mergeRows(out, [...primary, ...bds], showLayerPairs ? 4 : 3, showLayerPairs);
   }
 
   // ------------------------------------------------------------------ impedance table
@@ -413,8 +431,10 @@ globalThis.WaffleDrawingFab = (() => {
   }
 
   // ------------------------------------------------------------------ graphical stackup legend
+  // A copper layer keeps its number of the whole board in the legend of a substack, as in the drill table.
+  const boardNum = (G, keys, i) => { const at = G.model?.stack?.indexOf(keys[i]) ?? -1; return layerNum(at >= 0 ? at : i); };
   function collectStackupSpans(G, cuKeys) {
-    const n = cuKeys.length, last = Math.max(0, n - 1);
+    const num = i => boardNum(G, cuKeys, i), n = cuKeys.length, last = Math.max(0, n - 1);
     const masterStack = Array.isArray(G.model?.stack) && G.model.stack.length ? G.model.stack : cuKeys;
     const isSubstack = masterStack.length !== cuKeys.length || masterStack.some((k, i) => k !== cuKeys[i]);
     const mapMasterIdx = idx => {
@@ -436,12 +456,12 @@ globalThis.WaffleDrawingFab = (() => {
     // 1. Actual primary drill spans from board holes/vias first (so laser microvias are not
     //    duplicated as generic "blind" bars when WaffleStackup.drillPairs also lists them).
     for (const g of G.drill || []) {
-      const [mLo, mHi] = g.span || [0, masterStack.length - 1];
+      const [mLo, mHi] = (isSubstack ? g.stated : g.span) || [0, masterStack.length - 1];
       const a = mapMasterIdx(mLo), b = mapMasterIdx(mHi);
       if (a >= 0 && b >= 0 && a !== b) {
         const lo = Math.min(a, b), hi = Math.max(a, b);
         const kind = g.laser ? "microvia" : (!isSubstack && g.spanKind) ? g.spanKind : (lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried");
-        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi) + (g.laser ? " uV" : ""), title: kind});
+        add({kind, from: lo, to: hi, label: num(lo) + "-" + num(hi) + (g.laser ? " uV" : ""), title: kind});
       }
     }
     // 2. Defined drill pairs from stackup (skip any span already covered by actual vias/microvias)
@@ -453,12 +473,12 @@ globalThis.WaffleDrawingFab = (() => {
         const lo = Math.min(a, b), hi = Math.max(a, b);
         if (coveredPairs.has(lo + "|" + hi)) continue;
         const kind = lo === 0 && hi === last ? "through" : (lo === 0 || hi === last) ? "blind" : "buried";
-        add({kind, from: lo, to: hi, label: layerNum(lo) + "-" + layerNum(hi), title: p.name || kind});
+        add({kind, from: lo, to: hi, label: num(lo) + "-" + num(hi), title: p.name || kind});
       }
     }
     // 3. Backdrill spans
     for (const bd of G.backdrillGroups || []) {
-      const [mLo, mHi] = bd.span || [0, 0];
+      const [mLo, mHi] = (isSubstack ? bd.stated : bd.span) || [0, 0];
       const a = mapMasterIdx(mLo), b = mapMasterIdx(mHi);
       if (a >= 0 && b >= 0) {
         const lo = Math.min(a, b), hi = Math.max(a, b);
@@ -466,8 +486,8 @@ globalThis.WaffleDrawingFab = (() => {
         const mappedStop = bd.stop ? cuKeys.indexOf(bd.stop) : (bd.stopIdx >= 0 ? mapMasterIdx(bd.stopIdx) : -1);
         if (isSubstack && mappedStop < 0) continue;
         const stopIdx = mappedStop >= 0 ? mappedStop : (side === "bottom" ? Math.max(0, lo - 1) : Math.min(last, hi + 1));
-        const spanLabel = isSubstack ? spanLabelOf([lo, hi], side === "bottom") : bd.spanLabel;
-        const stopLabel = isSubstack ? layerNum(stopIdx) : bd.stopLabel;
+        const spanLabel = isSubstack ? side === "bottom" ? num(hi) + "-" + num(lo) : num(lo) + "-" + num(hi) : bd.spanLabel;
+        const stopLabel = isSubstack ? num(stopIdx) : bd.stopLabel;
         add({
           kind: "backdrill", side, from: side === "bottom" ? last : 0, to: stopIdx,
           removed: [lo, hi], stopIdx, stub: bd.stub, depth: bd.depth,
@@ -477,7 +497,7 @@ globalThis.WaffleDrawingFab = (() => {
     }
     // Always show at least the Through span if copper layers exist
     if (!spans.length && n >= 2) {
-      add({kind: "through", from: 0, to: last, label: "L1-" + layerNum(last), title: "Through"});
+      add({kind: "through", from: 0, to: last, label: num(0) + "-" + num(last), title: "Through"});
     }
     const rank = s => s.kind === "through" ? 0 : s.kind === "blind" ? 1 : s.kind === "microvia" ? 2 : s.kind === "buried" ? 3 : 4;
     spans.sort((a, b) => rank(a) - rank(b) || a.from - b.from || a.to - b.to);
@@ -489,12 +509,13 @@ globalThis.WaffleDrawingFab = (() => {
     const size = 2.2 * k, pad = 1.2 * k, textWidth = helpers.textWidth;
     const S = globalThis.WaffleStackup;
     const allSubs = S?.substacks && G.stack ? S.substacks(G.stack) : [];
+    const built = view.options?.substack && G.stacks?.find(s => s.id === view.options.substack || s.name === view.options.substack);
     const wantSub = view.options?.substack
       ? allSubs.find(sub => sub.id === view.options.substack || sub.name === view.options.substack)
       : null;
     const activeLayers = wantSub?.layers || G.stack?.layers || [];
     const rawLayers = activeLayers.filter(l => l.type !== "Overlay" || view.options?.overlay);
-    const totalThickness = wantSub
+    const totalThickness = built ? built.thickness : wantSub
       ? rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0)
       : (G.thickness != null ? G.thickness : rawLayers.reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0));
     const cuKeys = [];
@@ -505,9 +526,9 @@ globalThis.WaffleDrawingFab = (() => {
       const t = fin(l.thickness) && l.thickness > 0 ? l.thickness : 0;
       let num = "", key = l.key || "";
       if (isCu) {
-        num = layerNum(cuIdx);
         key = key || (cuIdx === 0 ? "Top" : cuIdx === totalCu - 1 ? "Bottom" : "Inner " + cuIdx);
         cuKeys.push(key);
+        num = boardNum(G, cuKeys, cuIdx);
         cuIdx++;
       }
       const kind = l.type === "Dielectric" ? (l.dielectric || "Core") : (l.type || "");
@@ -542,7 +563,7 @@ globalThis.WaffleDrawingFab = (() => {
 
     // Rigid-flex substack summary when model.flex or multiple substacks exist
     const hasFlex = !!G.model?.flex || allSubs.length > 1;
-    const flexSubstacks = hasFlex ? allSubs.map(sub => {
+    const flexSubstacks = G.stacks ? G.stacks.map(s => ({id: s.id, name: s.name, flex: s.flex, copperCount: s.copper.length, thickness: r3(s.thickness)})) : hasFlex ? allSubs.map(sub => {
       const subCu = (sub.layers || []).filter(l => COPPER.has(l.type)).length;
       const subT = (sub.layers || []).reduce((s, l) => s + (fin(l.thickness) ? l.thickness : 0), 0);
       return {id: sub.id, name: sub.name || sub.id, flex: !!sub.flex, copperCount: subCu, thickness: r3(subT)};

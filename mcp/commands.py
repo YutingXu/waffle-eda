@@ -43,7 +43,7 @@ MODULES.update({
     "dynamic-symbol": _mod("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
@@ -230,7 +230,7 @@ COMMANDS = {
     "sheet_cross_refs": cmd("Update or clear the generated sheet cross-references (the [sheet zone] text beside ports and off-sheet connectors). "
                             "Hand-written cross-references are kept.", "edit", ("channel-tabs",),
                             dict(action={"enum": ["update", "clear"]}), ["action"], group="place and edit items"),
-    "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", (),
+    "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", ("sch-place",),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
     "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
                            "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
@@ -716,6 +716,8 @@ COVERAGE.update({
     "sch-sheet-template": I("applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one "
                             "and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies "
                             "a template or sets the title block, border or zones, and render draws the sheet with its title block."),
+    "project-connection-scope": I("chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; "
+                                  "read_netlist and run_erc follow the stored choice."),
     "pcb-annotate": I("renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; "
                       "edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints."),
     "board-channel-overrides": I("edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators."),
@@ -772,7 +774,7 @@ _PANEL_PARAMS = {"type": "object", "additionalProperties": False, "description":
              "\"rail:top|bottom|left|right\": \"vscore\" | \"mousebite\" | null (back to separation)}. V-score gaps beside routed ones are 0 wide.",
              "additionalProperties": {"enum": ["vscore", "mousebite", None]}},
     "fab_profile": S(80)}}
-_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair"]  # app/packages/panelize/panel.js PRESETS
+_PANEL_PRESETS = ["jlc-vscore-2x2", "mousebite-5mm-rails", "frame-mousebite", "assembly-frame", "proto-pair", "flex-frame"]  # app/packages/panelize/panel.js PRESETS
 COMMANDS.update({
     "panel_report": cmd("Read-only panel report: size, boards and their positions, tabs, mouse bites, V-score lines, the approximate panel check "
                         "(tabs on components or edge connectors, V-score through components, overhangs, gaps, fab limits) and the output files. "

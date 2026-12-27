@@ -90,7 +90,7 @@ DELEGATES = {
             "app/packages/pcb-autorouter/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
             "app/shell/canvas-host/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
             "app/shell/canvas-host/canvas-gpu.js": (("stacked",), "hasPadRows")},
-    "G09": {"app/packages/dfm-dfa/dfm.js": (("maskCandidates",), "maskSeeds"), FAB: (("analyse",), "maskSeeds")},
+    "G09": {"app/packages/dfm-dfa/dfm.js": (("maskCandidates",), "seedsIn"), FAB: (("analyse",), "seedsIn")},
 }
 ROWS = {
     "G01": {MODEL: "", "app/packages/pcb-routing/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/packages/drc/rules.js": ""},
@@ -128,7 +128,7 @@ def adapter_sites(owner, retired, paths):
 SOLVER_LISTENER = r"\bWaffleThermalServe\b|\.\s*on(?:message|error)\s*="
 COPPER_SOLVER = "app/shared/geometry-graphics/copper-solver.js"
 PDN = "app/packages/pdn/pdn.js"
-ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe", "WaffleSolverClient")}
+ADAPTER_OWNERS = {("BR01", COPPER_SOLVER): ("WaffleSolverServe",)}
 ADAPTER_OWNERS["LA04", "app/packages/tables/table-visual.js"] = ("projectedCell",)
 
 KEYMAP = "app/shell/commands-keymap/keymap.js"
@@ -137,7 +137,7 @@ LIBRARY_PANEL_UI = "app/packages/library/library-panel-ui.js"
 RELEASE = "app/shell/project-io-staging/release.js"
 PORTABLE_PROJECTION = r"\b(?:inflate|portableModels|portableSource)\s*\(|\bmirrorSig\b"
 ADAPTER_SCOPES = {
-    ("PF02", RELEASE): ("generate", "release"),
+    ("PF02", RELEASE): ("previewAsync", "releaseAsync"),
     ("LA02", LIBRARY_PANEL_UI): ("openLibraryFile", "reloadLibraryFile"),
     ("LA03", LIBRARY_PANEL): ("libraryFile", "saveToLibrary"),
     ("LA03", "app/packages/library/library-sources.js"): ("saveReviewed",),
@@ -164,8 +164,8 @@ ADAPTERS = {
     "PF01": adapter_sites("createPreparation(",
         r"\b(?:ctx|scope)\.(?:writers|panelPreparation)\b|\bscope\.(?:boards|panel)\b|\bmodelWithoutIsolatedLands\b|\.\s*(?:analyse|prepare)\(\s*(?:ctx\.)?project\b",
         "app/shell/project-io-staging/output-jobs.js app/packages/translator-worker/translator-manufacturing.js"),
-    "PF02": adapter_sites("captureRun(",
-        r"\b(?:currentDesign|interceptor|workerFor)\s*\(|\bJ\(\)\.(?:runAsync|settle)\s*(?:\?\.)?\(",
+    "PF02": adapter_sites("settled(",
+        r"\bJ\(\)\.(?:run|settle)\s*(?:\?\.)?\(|\bWaffleProjectSession\.capture\(",
         RELEASE),
     "LA03": {
         **adapter_sites("portableDefinition(", PORTABLE_PROJECTION, LIBRARY_PANEL),
@@ -184,10 +184,10 @@ ADAPTERS = {
         "app/packages/fab-outputs/ipc2581.js"),
     "BR01": {
         **adapter_sites("WaffleSolverServe(", SOLVER_LISTENER, COPPER_SOLVER),
-        **adapter_sites("runSolver(", SOLVER_LISTENER, f"{PDN} app/packages/thermal/thermal.js"),
-        **adapter_sites("WaffleSolverServe(self, WafflePDNCore", SOLVER_LISTENER, "app/packages/pdn/pdn-worker.js"),
-        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
-        **adapter_sites("WaffleSolverServe(self, WaffleThermalCore", r"\bWaffleThermalServe\b", "tests/workers/worker-start-probe.js"),
+        **adapter_sites("WaffleCopperSolver.step(", SOLVER_LISTENER, "app/packages/thermal/thermal.js"),
+        **adapter_sites("CS.step(", SOLVER_LISTENER, PDN),
+        **adapter_sites('WaffleSolverServe(self, {"pdn.solve": WafflePDNCore', SOLVER_LISTENER, "app/packages/pdn/pdn-worker.js"),
+        **adapter_sites('WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore', SOLVER_LISTENER, "app/packages/thermal/thermal-worker.js"),
     },
     "MH04": adapter_sites("hoverStatus(", r"(?<![\w-])(?:status-drc-hover|drc-hovering)(?![\w-])",
         "app/packages/drc/drc-markers.js app/packages/schematic-authoring/sch-markers.js"),
@@ -271,8 +271,7 @@ ADAPTERS.update({
 
 ADAPTERS.update({
     "BR02": adapter_sites("WaffleWorkerPool.blobWorker(", r'\bURL\.revokeObjectURL\s*\(',
-        "app/packages/impedance/field-solver.js app/packages/pdn/pdn.js app/packages/thermal/thermal.js"
-        " app/packages/mcad-dxf/step-import.js app/packages/mcad-dxf/step-export.js"),
+        "app/packages/impedance/field-solver.js app/shell/loader-workers/job-host.js"),
     "LA04": {
         **adapter_sites("V.projectedCell(", r'\bT\.merged\(\s*state\s*,\s*row\.id\s*,\s*col\.id',
             "app/packages/tables/table-editor.js"),
@@ -1225,8 +1224,16 @@ FIXED_KEY = re.compile(r"""(?:[!=]==?\s*|\bcase\s*|[\[,]\s*)(["'`])(?:[A-Za-z\d 
                        r"""|\[(?:a-z|A-Z|0-9|\\d|[A-Za-z\d]{2,})[^\]\n]*\][^\n/]*/\w*\.test\(""")
 
 
-# While the key for Pan is held, or a presentation runs, a press on a canvas pans. A listener on the page takes the press
-# before the editor does, so one that looks at a canvas asks the editor first.
+# A listener on the page hears a press on a canvas before the editor does. What it opens there is drawn over the drawing,
+# and whether the overlay or the object under it takes the press is WaffleNavCommon.press()'s to say. A mode of its own
+# takes every press while it is on, but the key for Pan still pans: it asks panHeld().
+OWN_PRESS = {
+    "app/packages/editor-tools/lasso.js": "the lasso, while its tool is on",
+    "app/packages/pcb-editing/pin-swap.js": "the pin swap, while its tool is on",
+    "app/packages/review/review-annotate.js": "the area of a comment being placed",
+    "app/packages/schematic-authoring/connection-preview.js": "closes its card, and notes the entry the press selects",
+    "app/shell/navigation/crossprobe-input.js": "notes an Alt press, for the click that may follow",
+}
 WATCHES_PRESS = {
     "app/packages/widgets/sheet-widget-runtime.js": "notes where the press was; the click that follows asks",
     "app/shell/navigation/split-follow.js": "notes where the press was, for the pane beside it",
@@ -1242,8 +1249,21 @@ def press_listener_findings(path, raw):
     code = IGNORED.sub(lambda m: blank(m[0]), raw)
     for match in PRESS_LISTENER.finditer(raw):
         handler = handler_text(raw, code, match.end()) if code[match.start()] != " " else None
-        if handler and ON_CANVAS.search(handler) and not re.search(r"\b(?:panHeld|allowsHover)\b", handler):
-            yield match.start(), "takes a press on a canvas that may be for Pan; ask the host's panHeld() first"
+        if handler and ON_CANVAS.search(handler) and not re.search(r"\.press\(" if path not in OWN_PRESS else r"\bpanHeld\b", handler):
+            yield match.start(), "takes a press on a canvas that may be for the object there, a tool or Pan; ask WaffleNavCommon.press()"
+
+
+# Keys of a composing input method never reach a listener (app/shell/ui/host-documents.js gateComposition), so a key
+# listener asks nothing about it. The checks from before the gate go as their files are touched: this may only shrink.
+COMPOSITION_CHECKS = 52  # the gate is one of them
+
+
+def composition_findings(raw):
+    if "isComposing" in raw:
+        code = IGNORED.sub(lambda m: blank(m[0]), raw)
+        for match in KEY_LISTENER.finditer(raw):
+            if code[match.start()] != " " and not match[1] and "isComposing" in (handler_text(raw, code, match.end()) or ""):
+                yield match.start()
 
 
 # The text of a listener that begins at `at`, in place or as a function of the file named there; None where it is not found.
@@ -1287,7 +1307,7 @@ def key_listener_findings(path, raw):
 
 def repository_scan(root):
     """The rules that hold in every script of app/ and mcp/, not at listed sites."""
-    failed = False
+    failed, composing = False, []
     for base in SCRIPT_ROOTS:
         for file in sorted(f for f in (root / base).rglob("*") if f.suffix in (".js", ".cjs", ".mjs")):
             rel = file.relative_to(root).as_posix()
@@ -1297,6 +1317,10 @@ def repository_scan(root):
             for index, reason in (*placed_footprint_findings(rel, source), *document_name_findings(rel, source), *key_reader_findings(rel, source), *key_text_findings(rel, source), *key_listener_findings(rel, source), *press_listener_findings(rel, source)):
                 print(f"{rel}:{source.count(chr(10), 0, index) + 1}: {reason}")
                 failed = True
+            composing += [f"{rel}:{source.count(chr(10), 0, index) + 1}" for index in composition_findings(source)]
+    if len(composing) > COMPOSITION_CHECKS:
+        print(f"{len(composing)} key listeners check isComposing, {COMPOSITION_CHECKS} did; host-documents.js keeps those keys from every listener: " + ", ".join(composing))
+        failed = True
     return failed
 
 
@@ -1348,8 +1372,9 @@ def controls():
         ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
         ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
         ("G05", "app/packages/pcb-autorouter/autorouter.js", "function eachCopper() { function pad(p) { padPlanes(p); } } function other(q) { return q.padStack &&\n q.stackMode; }", True),
-        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", False),
-        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.seedsIn(r, p); }", False),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.seedsIn(r, p); M.padLand(p); }", True),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", True),
         ("G01", CONNECTIVITY, "function fillPieces(p) { return A.triangulateRing(p,a,true); }", False),
         ("G01", CONNECTIVITY, "function fillPieces(p) { A.triangulateRing(p,a,true); idx.splice(i,1); }", True),
         ("G01", "app/packages/pcb-routing/router.js", "function triangulate(p) { return Waffle.triangulateRing(p); }", True),
@@ -1440,13 +1465,11 @@ def controls():
          r"function findRecords(text) { return text.search(/\bDATA\s*;/); }"),
         ("XF03", "app/packages/fab-outputs/ipc2581.js", 'return xml.parse(String(text), {profile:"ipc"});',
          'function nextTag(text, i) { return text.indexOf("<", i); }'),
-        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } "
-         "function WaffleSolverClient(worker) { worker.onerror = fail; } "
-         "runSolver: WaffleSolverClient;",
+        ("BR01", COPPER_SOLVER, "function WaffleSolverServe(scope) { scope.onmessage = receive; } serve: WaffleSolverServe(",
          "function runLocally(worker) { worker.onmessage = receive; }"),
-        ("BR01", "app/packages/thermal/thermal.js", "return WaffleCopperSolver.runSolver(j, options, {transfers(plain) { return plain.q.map(a => a.buffer); }});",
+        ("BR01", "app/packages/thermal/thermal.js", 'const res = yield* WaffleCopperSolver.step("thermal.solve", iterJob);',
          "function useLocalWorker(active) { active.onerror = fail; }"),
-        ("BR01", "app/packages/thermal/thermal-worker.js", "WaffleSolverServe(self, WaffleThermalCore(WaffleCopperRasterCore()));",
+        ("BR01", "app/packages/thermal/thermal-worker.js", 'WaffleSolverServe(self, {"pdn.solve": WafflePDNCore(raster), "thermal.solve": WaffleThermalCore(raster)});',
          "function WaffleThermalServe(scope) { scope.onmessage = receive; }"),
         ("MH04", "app/packages/drc/drc-markers.js", 'P.hoverStatus("drc", busy(host) ? null : statusText(item, "mm"));',
          'function writeStatus(text) { document.querySelector(".status-drc-hover").textContent = text; }'),
@@ -1475,8 +1498,8 @@ def controls():
             ("ED06", paths + unannounced), ("ED06", paths + unannounced.replace("refresh()", "UNDO.unchanged()")),
             ("ED05", "function applyChange(o){navEmit('change',o);}"), ("ED05", ANNOUNCER + ANNOUNCER))):
         raise SystemExit("single-owner ED05/ED06 project switch control failed")
-    preview = "function generate() { return captureRun(p, o, settings, s => s.run(set)); }"
-    package = "function release() { return captureRun(p, o, settings, s => s.run(set)); }"
+    preview = "function previewAsync() { const {set} = settled(p, o); return opts.make(set); }"
+    package = "function releaseAsync() { const {set} = settled(p, o); return opts.pack(set); }"
     restored = preview.replace("return", "J().settle?.(p, set, o); return")
     if list(finds("PF02", RELEASE, preview + package)) or not list(finds("PF02", RELEASE, restored + package)):
         raise SystemExit("single-owner PF02 release lifecycle control failed")
@@ -1527,10 +1550,14 @@ def controls():
                  """canvas.onkeydown = e => { if (/^[wasd]$/.test(e.key)) go(); };""", "let spaceHeld = false;"):
         if list(key_listener_findings(EDITOR, listens)) or not list(key_listener_findings(EDITOR, listens + "\n" + copy)):
             raise SystemExit("single-owner key listener control failed: " + copy)
-    asks = """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
-    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };"""):
+    asks = """document.addEventListener("pointerdown", e => { const v = paneOf(e.target) && at(e); C.press(host, e, v && (() => open(v))); }, true); window.addEventListener("pointerdown", e => { if (!card.contains(e.target)) close(); });"""
+    for copy in ("""document.addEventListener("pointerdown", e => { if (e.target.tagName === "CANVAS") open(e); }, true);""", """window.addEventListener("pointerdown", onDown, true); const onDown = e => { if (e.target === H.canvas()) open(e); };""",
+                 """document.addEventListener("pointerdown", e => { if (e.target.tagName !== "CANVAS" || host.panHeld()) return; open(e); }, true);"""):
         if list(press_listener_findings(EDITOR, asks)) or not list(press_listener_findings(EDITOR, asks + "\n" + copy)):
             raise SystemExit("single-owner press listener control failed: " + copy)
+    composes = """field.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) commit(); });"""
+    if not list(composition_findings(composes)) or list(composition_findings(composes.replace("keydown", "input"))):
+        raise SystemExit("single-owner composition control failed")
     if not list(key_listener_findings("app/shell/workbench/dock.js", listens)):
         raise SystemExit("single-owner key listener control failed: a list entry with nothing behind it")
     kit = {

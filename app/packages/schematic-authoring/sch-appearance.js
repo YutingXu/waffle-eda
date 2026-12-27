@@ -71,11 +71,13 @@ globalThis.WaffleSchAppearance = (() => {
   // with one backslash is overlined whole, \RESET; "\\" at the start writes one literal backslash and the
   // rest follows the per-character rule. -> {text, bars: indices of overlined characters or null, all}
   let single=null;
-  // singleNegation(on, true) (the Preferences toggle) also redraws every pane and drops cached PCB text layouts.
+  // singleNegation(on, true) (the Preferences toggle, and a worker told the editor's preference with each request)
+  // also redraws every pane and drops cached PCB text layouts when that changes it.
   function singleNegation(v,redraw){
+    const was=single??=G.WafflePref?.get?.("schematic.singleNegation",true)!==false;
     if(v!==undefined)single=v!==false;
-    if(redraw){G.WafflePCBText?.clearCache?.();G.WaffleNavHost?.redraw?.(true);}
-    return single??=G.WafflePref?.get?.("schematic.singleNegation",true)!==false;
+    if(redraw&&single!==was){G.WafflePCBText?.clearCache?.();G.WaffleNavHost?.redraw?.(true);}
+    return single;
   }
   function negation(text,on=singleNegation()){
     text=String(text??"");
@@ -856,7 +858,7 @@ globalThis.WaffleSchAppearance = (() => {
     if(!ctx.current())throw Error("The design changed while reading the SchDoc. Choose the original again.");
     const {appearance,matched,custom}=planRestore(doc,project.library,source);
     ctx.edit(()=>{doc.schRestored=appearance;},undefined,[{doc,items:[],fields:["schRestored"]}]);
-    ctx.info("Restored sheet appearance · "+matched+" matched objects"+(custom?" · "+custom+" custom symbol placements kept":""));
+    ctx.info("Restored sheet appearance · "+matched+(matched===1?" matched object":" matched objects")+(custom?" · "+custom+(custom===1?" custom symbol placement":" custom symbol placements")+" kept":""));
   }
   // canvas.js paints junctions and free graphics in `body`; Altium draws both in navy.
   return {sheetSizes:SIZES,importedGrid,visibleGrid,isInfinite,drawingBounds,sheetOf,validateSheet,sheetSetup,setSheetSetup,resolveSpecialStrings,convertSpecialStrings,displayText,setProject,sheetSettings,pageBounds,zoneOf,page,shape,glyph,textQuad,textAdvance,upright,negation,singleNegation,refs,pinText,label,labelBox,fontStack,baselineShift,crossReferences,drawCrossRefText,selection,grip,wire,body:wire,component,select,get workspace(){return palette.workspace;},get paper(){return palette.paper;},get marquee(){return palette.marquee;},setTheme,fontSize,eligible,sourceKey,planRestore,restore,displayItem,displayDef};

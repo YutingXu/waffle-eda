@@ -51,10 +51,9 @@ globalThis.WaffleSchObjectInspector = (() => {
     try {const u = new URL(raw.trim()); return /^https?:$/.test(u.protocol) && u.hostname && !u.username && !u.password ? u.href : "";} catch {return "";}
   }
   function openURL(url) {
-    const href = webURL(url), H = globalThis.WaffleHost;
+    const href = webURL(url);
     if (!href) return false;
-    if (H?.openURL) Promise.resolve(H.openURL(href)).catch(() => {});
-    else if (!H) globalThis.open?.(href, "_blank", "noopener,noreferrer");
+    globalThis.WaffleShell.openURL(href);
     return true;
   }
   function linksOf(...bags) {
@@ -160,15 +159,12 @@ globalThis.WaffleSchObjectInspector = (() => {
   // c: {edit, info, project(), doc(), units:{parse,value,unit}, selectDocument, choose}
   function inspector(s, item, c, {el, button, field = defaultField, descend, grid}) {
     const A = globalThis.Waffle;
-    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, withEntryWires, resizeBox} = globalThis.WaffleSchObjects;
+    const {POWER_TITLES, IO, SIDES, reflow, repeatOf, command, fitSymbol, make, editEntries} = globalThis.WaffleSchObjects;
     // An edit of this inspector changes the inspected object, unless it says what else (touched).
     const edit = (fn, touched) => c.edit(fn, undefined, touched ?? [item]), project = c.project();
     const editNotebookObject = () => command("edit-notebook-object", c, item).catch(e => c.info(e.message));
     const uLabel = label => label + " (" + c.unit() + ")";
-    const editWires = fn => {
-      let touched;
-      edit(() => { touched = withEntryWires(c.doc(), c.defs?.(), item, fn); }, () => touched);
-    };
+    const editWires = fn => editEntries(c, item, fn);
     const dim = (key, fallback) => [item[key] ? A.units.value(item[key], c.unit()) : fallback ? A.units.value(fallback, c.unit()) : "", v => {
       const n = A.units.parse(v, c.unit());
       if (n > 0) edit(() => { item[key] = n; });
@@ -180,13 +176,11 @@ globalThis.WaffleSchObjectInspector = (() => {
       v => edit(() => { if (!!v === def) delete item[key]; else item[key] = !!v; }), {check: true}];
     const len = (label, key, obj = item, min = 0) => {const input=field(s, uLabel(label), A.units.value(obj[key], c.unit()), v => {
       const n = A.units.parse(v, c.unit()); if (!(n > min)) {c.info("Enter a length such as 0.25mm or 10mil."); return;}
-      let touched;
+      if (WaffleSchObjects.hasEntries(obj)) {put(key, n); return;}
       edit(() => {
         if (obj.widget && globalThis.WaffleSheetWidgets) {const [w,h]=WaffleSheetWidgets.size(obj.widget.type,key==="w"?n:obj.w,key==="h"?n:obj.h);obj.w=w;obj.h=h;}
-        else if (obj.kind === "sheetsymbol" || obj.kind === "harnessconnector") {
-          touched = resizeBox(c.doc(), c.defs?.(), obj, key, n);
-        } else obj[key]=n;
-      }, () => touched || [obj]);
+        else obj[key]=n;
+      }, [obj]);
     });
       globalThis.WaffleLazy?.numericField?.(input,{unit:c.unit(),storageUnit:"mm",nanometres:true,min:min+1e-6,
         locals:()=>globalThis.WaffleNumericFields.geometryLocals(item,c.doc().id),
@@ -199,7 +193,7 @@ globalThis.WaffleSchObjectInspector = (() => {
         const r = el("div", null, "sch-entry-row");
         const name = el("input"); name.value = e.name; name.setAttribute("aria-label", label + " name"); name.onchange = () => name.value.trim() && edit(() => {e.name = name.value.trim();});
         const side = el("select"); for (const v of SIDES) side.add(new Option(v, v)); side.value = e.side; side.setAttribute("aria-label", label + " side");
-        side.onchange = () => editWires(() => {e.side = side.value; onReflow?.();});
+        side.onchange = () => editWires(() => {item.entries.find(x => x.id === e.id).side = side.value; onReflow?.();});
         const rm = button("×", () => {
           let touched = [item];
           edit(() => {
@@ -239,16 +233,16 @@ globalThis.WaffleSchObjectInspector = (() => {
         break;
       case "sheetsymbol": {
         field(s, "Designator", item.name, v => v.trim() && edit(() => {item.name = v.trim();}));
-        const sheets = project.documents.filter(d => d.kind === "schematic" && d.id !== c.doc().id);
+        const sheets = A.everyDocument(project).filter(d => d.kind === "schematic" && d.id !== c.doc().id);
         field(s, "Child sheet", item.sheet, v => edit(() => {item.sheet = v;}), {options:[["", "— None —"], ...sheets.map(d => [d.id, d.name])]});
         len("Width", "w"); len("Height", "h");
         const rep = repeatOf(item);
-        if (rep) s.append(el("p", "Repeats " + (Math.abs(rep.to - rep.from) + 1) + " channels: " + rep.name + rep.from + " … " + rep.name + rep.to + ".", "side-note"));
+        if (rep) s.append(el("p", "Repeats " + WaffleI18n.plural(Math.abs(rep.to - rep.from) + 1, "channel") + ": " + rep.name + rep.from + " … " + rep.name + rep.to + ".", "side-note"));
         const child = A.childSheet(project, c.doc(), item);
         const actions = el("div", null, "inspect-actions");
         if (child) actions.append(button("Open " + child.name, () => descend(item, null, c)), button("Sync entries", () => command("sch-sync-entries", {...c, selected:() => item})));
         else actions.append(button("Create child sheet", () => {
-          const d = A.sheet("schematic", item.name.replace(/^U_/, "") || "Sheet"), {entryPort} = globalThis.WaffleSchObjects;
+          const d = A.projectSheet(project, item.name.replace(/^U_/, "") || "Sheet", c.doc()), {entryPort} = globalThis.WaffleSchObjects;
           item.entries.forEach((e, n) => d.items.push(make("port", [0, n * grid * 2], {text:entryPort(e.name), io:e.io})));
           edit(() => {c.project().documents.push(d); item.sheet = d.id;}, [{doc:c.doc(), items:[item]}, {doc:d, items:[], fields:true}]);
         }));
@@ -506,7 +500,7 @@ globalThis.WaffleSchObjectInspector = (() => {
       table.append(show,heading,value,remove);
     }
     s.append(table);
-    const add = el("div", null, "sch-param-add");
+    const add = el("form", null, "sch-param-add");
     const nameIn = el("input"); nameIn.placeholder = "Name"; nameIn.setAttribute("aria-label", "New parameter name");
     const valueIn = el("input"); valueIn.placeholder = "Value"; valueIn.setAttribute("aria-label", "New parameter value");
     const quick = el("select"); quick.setAttribute("aria-label", "Common parameters");
@@ -514,7 +508,7 @@ globalThis.WaffleSchObjectInspector = (() => {
     quick.onchange = () => {if (quick.value) {nameIn.value = quick.value; valueIn.focus();} quick.value = "";};
     add.append(quick, nameIn, valueIn, button("Add", () => {
       const k = nameIn.value.trim(); if (!k) {nameIn.focus(); return;}
-      c.edit(() => {setValue(k,valueIn.value);}, undefined, [part]);
+      if (c.edit(() => {setValue(k,valueIn.value);}, undefined, [part]) !== false) add.reset();
     }));
     s.append(add);
   }

@@ -2,7 +2,7 @@
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../encoding-crypto/base64.js");
 // Shared infrastructure for the KiCad, Eagle and EasyEDA importers.
 //
-// WaffleSexpr parses S-expression text (KiCad 6–9 .kicad_sch/.kicad_pcb) into
+// WaffleSexpr parses S-expression text (.kicad_sch, .kicad_pcb and the other KiCad files) into
 // nested arrays: (head a "b" (c)) -> ["head","a","b",["c"]]. Quoted strings and
 // bare atoms both become strings; numbers are read on demand with num().
 //
@@ -11,24 +11,39 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../encod
 //   read(name, bytes)        -> {documents, library, notes} for one file
 //   readSet([{name, bytes}]) -> one result per file, in order, after cross-file
 //                               linking (KiCad project settings, sheet references)
-// Everything is written from the publicly documented file formats; see
-// tests/import-*.cjs for the synthetic fixtures that pin the behaviour.
+// Everything is written from the publicly documented file formats.
 globalThis.WaffleSexpr = (() => {
+  const CONFLICT = "The file has unresolved merge conflict markers (<<<<<<<). Resolve the merge, then import it again.";
   const MAX_DEPTH = 256, MAX_TEXT = 512 * 1024 * 1024, MAX_LISTS = 20000000;
-  function parse(text, {comments = false} = {}) {
+  // The escapes KiCad's reader knows; any other backslash is itself.
+  const ESCAPES = {'"': '"', "\\": "\\", a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v"}, CODE = /x[0-9a-fA-F]{1,2}|[0-7]{1,3}/y;
+  // KiCad reads a line whose first character is # as a comment, and a # elsewhere as text.
+  function startsLine(text, i) {
+    while (i > 0) { const c = text.charCodeAt(--i); if (c === 10) return true; if (c > 32) return false; }
+    return true;
+  }
+  // A part of a text keeps the whole text in memory. A longer word is a copy (engines copy the short ones).
+  const own = word => word.length > 12 ? (" " + word).slice(1) : word;
+  function parse(text) {
     if (text.length > MAX_TEXT) throw Error("The file is too large to import.");
-    const n = text.length, root = [], stack = [root];
-    let i = 0, top = root, lists = 0;
+    // values: the members of every open list, each from its place in starts. A closed list is cut out of it at its
+    // exact length. words: the last short word of each hash, so that a repeated one is one string.
+    const n = text.length, values = [], starts = [], words = Array(16384).fill("");
+    let i = 0, size = 0, lists = 0;
     while (i < n) {
       const c = text.charCodeAt(i);
       if (c === 40) {
-        if (stack.length > MAX_DEPTH) throw Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
+        if (starts.length >= MAX_DEPTH) throw Error("The file nests lists too deeply (over " + MAX_DEPTH + " levels).");
         if (++lists > MAX_LISTS) throw Error("The file has too many objects to import (over " + MAX_LISTS.toLocaleString("en") + " lists).");
-        const l = []; top.push(l); stack.push(l); top = l; i++;
+        starts.push(size); i++;
       }
-      else if (c === 41) { if (stack.length < 2) throw Error("Unbalanced ')' at character " + i + "."); stack.pop(); top = stack[stack.length - 1]; i++; }
-      else if (comments && c === 35) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
+      else if (c === 41) {
+        if (!starts.length) throw Error("Unbalanced ')' at character " + i + ".");
+        const start = starts.pop(), list = values.slice(start, size);
+        values[start] = list; size = start + 1; i++;
+      }
       else if (c <= 32) i++;
+      else if (c === 35 && startsLine(text, i)) { const next = text.indexOf("\n", i); i = next < 0 ? n : next + 1; }
       else if (c === 34) {
         let s = "", j = i + 1;
         for (;;) {
@@ -36,24 +51,35 @@ globalThis.WaffleSexpr = (() => {
           const d = text.charCodeAt(j);
           if (d === 34) break;
           if (d === 92) {
-            const e = text[j + 1];
-            s += e === "n" ? "\n" : e === "t" ? "\t" : e === "r" ? "\r" : e === undefined ? "" : e;
-            j += 2; continue;
+            const e = text[++j];
+            if (Object.hasOwn(ESCAPES, e)) { s += ESCAPES[e]; j++; continue; }
+            CODE.lastIndex = j;
+            const code = CODE.exec(text)?.[0];
+            if (code) { s += String.fromCharCode(code[0] === "x" ? parseInt(code.slice(1), 16) : parseInt(code, 8) & 255); j += code.length; }
+            else s += "\\";
+            continue;
           }
           let k = j;
           while (k < n) { const x = text.charCodeAt(k); if (x === 34 || x === 92) break; k++; }
           s += text.slice(j, k); j = k;
         }
-        top.push(s); i = j + 1;
+        values[size++] = own(s); i = j + 1;
       } else {
-        let j = i;
-        while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; j++; }
-        top.push(text.slice(i, j)); i = j;
+        let j = i, hash = 0;
+        while (j < n) { const x = text.charCodeAt(j); if (x <= 32 || x === 40 || x === 41) break; hash = Math.imul(hash, 31) + x | 0; j++; }
+        const slot = (hash ^ hash >>> 14) & 16383;
+        let word = words[slot];
+        if (word.length !== j - i || !text.startsWith(word, i)) {
+          word = text.slice(i, j);
+          if (word === "<<<<<<<" || word === ">>>>>>>") throw Error(CONFLICT);
+          if (j - i < 13) words[slot] = word;
+        }
+        values[size++] = own(word); i = j;
       }
     }
-    if (stack.length !== 1) throw Error("Unbalanced parentheses: the file is truncated.");
-    if (!Array.isArray(root[0])) throw Error("This is not an S-expression file.");
-    return root[0];
+    if (starts.length) throw Error("Unbalanced parentheses: the file is truncated.");
+    if (!Array.isArray(values[0])) throw Error("This is not an S-expression file.");
+    return values[0];
   }
   const isList = Array.isArray;
   const all = (node, head) => node ? node.filter(x => isList(x) && x[0] === head) : [];
@@ -87,7 +113,7 @@ globalThis.WaffleSexpr = (() => {
     }
     return null;
   }
-  return {parse, all, one, val, num, xy, flag,pngInfo};
+  return {parse, all, one, val, num, xy, flag,pngInfo,CONFLICT};
 })();
 
 globalThis.WaffleImportFormats = (() => {
@@ -293,7 +319,7 @@ globalThis.WaffleImportFormats = (() => {
   }
   // Points along an arc in the coordinates given, `sweep` degrees from angle `start`.
   // Import-wide geometry budget: every generated or parsed point is spent from it, so a
-  // small file cannot expand into gigabytes of arcs, polygons or zones (review finding 1).
+  // small file cannot expand into gigabytes of arcs, polygons or zones.
   const BUDGET = 2000000, budget = {used: 0};
   function fatal(message) { const e = Error(message); e.fatal = true; return e; }
   // Library indexing reads many small files one by one: each starts with a full budget.
@@ -433,7 +459,7 @@ globalThis.WaffleImportFormats = (() => {
     return fallback();
     function fallback() {
       // Chaining of flattened primitives; the largest closed loop is the board. Path ends are
-      // indexed in a 0.01 mm hash grid, so each step is O(1) (review finding 6).
+      // indexed in a 0.01 mm hash grid, so each step is O(1).
       if (edges.length > 200000) {
         if (observe) edges.forEach((_, i) => observe(i, "dropped", "The outline exceeds the tracing limit."));
         return ["The board outline has too many edges (" + edges.length + ") to trace; draw it as fewer primitives."];
@@ -481,7 +507,8 @@ globalThis.WaffleImportFormats = (() => {
           else observe(i, "kept");
         });
       }
-      return loops.length > 1 ? [(loops.length - 1) + " board cutout(s) need board-shape support and were omitted."] : [];
+      const cutouts = loops.length - 1;
+      return cutouts > 0 ? [cutouts + (cutouts === 1 ? " board cutout needs board-shape support and was" : " board cutouts need board-shape support and were") + " omitted."] : [];
     }
   }
   // Collects repeated notes as "message (n)".
@@ -501,6 +528,32 @@ globalThis.WaffleImportFormats = (() => {
         return keys.get(id) || null;
       },
       name(doc) { if (keys.size) doc.layerNames = Object.fromEntries([...keys].map(([id, key]) => [key, nameOf(id)])); }
+    };
+  }
+  // The other way, for a writer: each mechanical layer the format has no layer for takes the next free one of `numbers`,
+  // so two layers never merge while one is free; after that they share the last. `docs` name the layers.
+  function spareLayers(numbers, docs) {
+    const given = new Map(), held = new Set(), free = [...numbers], last = free.at(-1);
+    const named = key => docs.map(d => d.layerNames?.[key]).find(Boolean);
+    const rows = () => [...new Set(given.values())].map(n => [n, [...given.keys()].filter(key => given.get(key) === n)]);
+    return {
+      // The layer's number, or 0 for a key that is no mechanical layer.
+      number(key) {
+        if (!/^mechanical ?\d+$/i.test(key || "")) return 0;
+        if (!given.has(key)) given.set(key, free.shift() ?? last);
+        return given.get(key);
+      },
+      // Keeps the number a layer has in the file it came from, unless that number or the layer is taken.
+      hold(key, number) {
+        if (given.has(key) || [...given.values()].includes(number)) return;
+        given.set(key, number); held.add(key);
+        if (free.includes(number)) free.splice(free.indexOf(number), 1);
+      },
+      // Number to name, for the file's layer table.
+      names: () => new Map(rows().map(([n, keys]) => [n, keys.map(k => named(k) || k).join(", ")])),
+      // A sentence for each number taken: which layers went there.
+      notes: tool => rows().filter(([, keys]) => !held.has(keys[0])).map(([n, keys]) => keys.map(k => k + (named(k) ? " \"" + named(k) + "\"" : "")).join(", ") +
+        (keys.length > 1 ? " share " : " is on ") + tool + " layer " + n + " in the file.")
     };
   }
   // Symbol and footprint definitions shared by identical geometry.
@@ -547,19 +600,11 @@ globalThis.WaffleImportFormats = (() => {
     if(audit && globalThis.WaffleRules)classDefaults.set(doc,classRuleEvidence(doc.rules,defaults));
   }
 
-  function sourceClassDefaults(doc) {
-    const evidence = classDefaults.get(doc);
-    const R = globalThis.WaffleRules;
-    if (!R) return evidence;
-    const derived = new Set((doc?.rules?.list || []).filter(rule =>
-      rule.origin?.kind === "default" && rule.origin.key === rule.id && !R.kit.allScope(rule.scope)).map(rule => rule.id));
-    if (!derived.size) return evidence;
-    // Use the final imported rule. A linked source can raise the priority of
-    // its own constraint while keeping the generated pad-only limit as a fallback.
-    const baselines = R.migrate(doc.rules).list.filter(rule => derived.has(rule.id)).map(rule =>
-      ({id:rule.id, type:rule.type, explicit:false, baseline:rule}));
-    return [...(evidence || []), ...baselines];
+  // Rules an importer sets in place of Waffle's stock ones: until someone edits them, no export counts them as the design's.
+  function importerRules(doc, rules) {
+    classDefaults.set(doc, [...(classDefaults.get(doc) || []), ...rules.map(rule => ({id: rule.id, type: rule.type, explicit: false, baseline: {...rule}}))]);
   }
+  const sourceClassDefaults = doc => classDefaults.get(doc);
 
   // ------------------------------------------------------------ hostile-input guards
   // Dictionaries keyed by file content: no prototype, so "__proto__" or "constructor"
@@ -568,7 +613,7 @@ globalThis.WaffleImportFormats = (() => {
   // Stores value under a content-supplied key on a model object; refuses "__proto__".
   const put = (o, k, v) => { if (k === "__proto__") return false; o[k] = v; return true; };
   // Glob (* and ?) match without regular expressions: O(n·m), no backtracking blow-up.
-  // `cost` (optional {steps, max}) caps the total work of many matches (review finding 7).
+  // `cost` (optional {steps, max}) caps the total work of many matches.
   function wildcard(pattern, text, cost) {
     const p = String(pattern).slice(0, 256), t = String(text).slice(0, 255);
     let pi = 0, ti = 0, star = -1, mark = 0;
@@ -588,8 +633,22 @@ globalThis.WaffleImportFormats = (() => {
   const fin = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < LIMIT;
   const okPoint = p => Array.isArray(p) && p.length === 2 && fin(p[0]) && fin(p[1]);
   const okXY = o => fin(o.x) && fin(o.y) && (o.angle == null || fin(o.angle));
+  // Leaves out the mask, paste and land values of one object that are no usable number, so the object itself stays: its
+  // openings follow the rules, and a layer has the pad's or via's own size, on the hole. Returns how many.
+  function settleLands(o) {
+    let left = 0;
+    for (const k of ["maskExpansion", "pasteExpansion"]) if (o[k] != null && !fin(o[k])) { delete o[k]; left++; }
+    if (o.padStack && typeof o.padStack === "object") for (const land of Object.values(o.padStack)) {
+      if (!land) continue;
+      const bad = k => land[k] != null && !fin(land[k]);
+      if (bad("diameter")) { land.diameter = o.diameter; left++; }
+      if (bad("w") || bad("h")) { land.w = o.w; land.h = o.h; left++; }
+      if (bad("x") || bad("y")) { delete land.x; delete land.y; left++; }
+    }
+    return left;
+  }
   function scrub(result, fidelity) {
-    let dropped = 0;
+    let dropped = 0, settled = 0;
     const keep = (list, test) => { const out = list.filter(o => { const ok = test(o); if (!ok) fidelity?.reject(o); return ok; }); dropped += list.length - out.length; return out; };
     const widthOk = o => o.width == null || fin(o.width) && o.width >= 0;
     const shapeOk = sh => widthOk(sh) && (sh.size == null || fin(sh.size) && sh.size > 0) && (sh.kind !== "text" || typeof sh.text === "string") &&
@@ -602,18 +661,22 @@ globalThis.WaffleImportFormats = (() => {
         if (g.pins) { g.pins = keep(g.pins, okXY); for (const pin of g.pins) { str(pin, "number"); str(pin, "name"); } }
         if (g.pads) g.pads = keep(g.pads, p => okXY(p) && fin(p.w) && p.w > 0 && fin(p.h) && p.h > 0 && (p.drill == null || fin(p.drill) && p.drill >= 0) &&
           (p.poly == null || Array.isArray(p.poly) && p.poly.every(okPoint)));
+        for (const o of [...g.shapes, ...g.pads || []]) settled += settleLands(o);
       }
+      // The text of a skipped pin goes with it.
+      if (def.schDrawing?.pins) def.schDrawing.pins = def.schDrawing.pins.filter(t => okPoint(t.start) && okPoint(t.end));
     }
     for (const doc of result.documents || []) {
       for (const i of doc.items) if (i.kind === "part") { str(i, "ref", "U?"); str(i, "value"); }
-      doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") && i.points ? i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) : okXY(i) &&
+      doc.items = keep(doc.items, i => (!["label", "netlabel", "power", "port", "offsheet"].includes(i.kind) || typeof i.text === "string") && i.points ? i.points.length >= (i.kind === "polygon" ? 3 : 2) && i.points.every(okPoint) && widthOk(i) : okXY(i) &&
         (i.diameter == null || fin(i.diameter) && i.diameter > 0) && (i.w == null || fin(i.w) && i.w > 0) && (i.h == null || fin(i.h) && i.h > 0) &&
         (i.r == null || fin(i.r)) && (i.size == null || fin(i.size) && i.size > 0) && (i.width == null || fin(i.width) && i.width >= 0));
+      for (const i of doc.items) settled += settleLands(i);
       doc.outline = (doc.outline || []).every(okPoint) ? doc.outline : [];
       if (doc.items.length > 4e6) throw Error("The design has too many objects to import.");
     }
-    if (dropped) {
-      const note = dropped + " object(s) with invalid coordinates or sizes were skipped.";
+    for (const note of [dropped && dropped + (dropped === 1 ? " object with invalid coordinates or sizes was" : " objects with invalid coordinates or sizes were") + " skipped.",
+      settled && settled + (settled === 1 ? " mask, paste or land value that is no usable number was" : " mask, paste or land values that are no usable number were") + " left out."].filter(Boolean)) {
       result.notes = [...(result.notes || []), note];
       for (const d of result.documents || []) d.notes = [...(d.notes || []), note];
     }
@@ -621,7 +684,7 @@ globalThis.WaffleImportFormats = (() => {
   }
 
   // Runs one object's import; a missing or malformed required value skips that object
-  // with a note instead of failing the file (review finding 10). Budget and size errors
+  // with a note instead of failing the file. Budget and size errors
   // still stop the import.
   function guard(notes, fn) {
     try { return fn(); }
@@ -721,6 +784,30 @@ globalThis.WaffleImportFormats = (() => {
     }
     return results;
   }
-  return {handles, read, readSet, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
-    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, sourceClassDefaults};
+  // The bytes of a text file another tool wrote: UTF-16 by its byte order mark (or the zero bytes of its first "<"),
+  // else UTF-8 when it is valid. Only then does the encoding an XML declaration names count, since tools copy or
+  // guess it. A file without one, or with one that cannot be true, is UTF-8 with damaged characters when at least as
+  // many others are sound (no other encoding reads as UTF-8 by chance that often), else in the Windows code page.
+  function decodeText(bytes) {
+    if (typeof bytes === "string") return bytes.replace(/^\uFEFF/, "");
+    const [a, b] = bytes, wide = a === 0xff && b === 0xfe || a === 0x3c && b === 0 ? "utf-16le" : a === 0xfe && b === 0xff || a === 0 && b === 0x3c ? "utf-16be" : null;
+    if (wide) return new TextDecoder(wide).decode(bytes);
+    try { return new TextDecoder("utf-8", {fatal: true}).decode(bytes); }
+    catch { // silent: probe (not UTF-8: the declared encoding below)
+      const western = new TextDecoder("windows-1252");
+      const declared = /^\s*<\?xml\s[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]{1,40})["']/.exec(western.decode(bytes.subarray(0, 256)))?.[1];
+      if (!declared || /^utf|^ucs|10646/i.test(declared)) {
+        const text = new TextDecoder("utf-8", {ignoreBOM: true}).decode(bytes);
+        let sound = 0;
+        for (const c of text) if (c > "\x7f") sound += c === "\ufffd" ? -1 : 1;
+        return sound >= 0 ? text.replace(/^\uFEFF/, "") : western.decode(bytes);
+      }
+      // TextDecoder knows these Windows code pages by other names.
+      const page = {932: "shift_jis", 936: "gbk", 949: "euc-kr"}[/^(?:cp|ms)?(\d{3})$/i.exec(declared)?.[1]];
+      try { return new TextDecoder(page || declared).decode(bytes); }
+      catch { return western.decode(bytes); /* silent: probe (the runtime does not decode this encoding) */ }
+    }
+  }
+  return {handles, read, readSet, decodeText, base64, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip, utf8, stem, baseName, dict, put, wildcard, scrub, fatal, spend, resetBudget, explain, guard,
+    geom: {circle3, through3, arcPoints: projectArc, arc3, arcFrom3, arcFromChord, chordCircle, arcByAngle, circlePoints, area, setOutline, padOutline, hull, P, r6}, notebook, ownLayers, spareLayers, definitions, rulesFrom, setClassRules, classRuleEvidence, importerRules, sourceClassDefaults};
 })();

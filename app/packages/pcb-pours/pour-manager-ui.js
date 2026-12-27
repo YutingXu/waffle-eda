@@ -50,7 +50,7 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.state.shelved": "Shelved",
     "pours.state.unpoured": "Not Poured",
     "pours.state.cutout": "Cutout",
-    "pours.islands": "{n} islands",
+    "pours.islands_one": "{n} island", "pours.islands": "{n} islands",
     "pours.dead": "{n} dead",
     "pours.no_copper": "no copper (every island removed)",
     "pours.refilled": "refilled {time} ({ms})",
@@ -92,10 +92,10 @@ globalThis.WafflePourManagerUI = (() => {
     "pours.properties": "Properties…",
     "pours.said.changed": "{name}: {field} changed. It repours with the live pours, or use Repour.",
     "pours.said.order": "Pour order changed. Repour to apply it.",
-    "pours.said.repoured": "Repoured {n} pours in {ms} ms.",
+    "pours.said.repoured_one": "Repoured {n} pour in {ms} ms.", "pours.said.repoured": "Repoured {n} pours in {ms} ms.",
     "pours.said.nothing": "Select pours to repour.",
-    "pours.said.shelved": "Shelved {n} pours.",
-    "pours.said.restored": "Restored and repoured {n} pours."
+    "pours.said.shelved_one": "Shelved {n} pour.", "pours.said.shelved": "Shelved {n} pours.",
+    "pours.said.restored_one": "Restored and repoured {n} pour.", "pours.said.restored": "Restored and repoured {n} pours."
   });
   let host = null, panel = null, ui = null, timer = 0, busy = false, lastClick = null;
   const selected = new Set();
@@ -139,11 +139,11 @@ globalThis.WafflePourManagerUI = (() => {
     const doc = boardDoc();
     if (!doc) return;
     const touched = [];
-    try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(e.message, true); paint(); }
+    try { let out; Waffle.editOrThrow(host, () => { out = fn(doc, touched); }, undefined, () => [{doc, items: touched, fields: ["pcbDrawing", "sourcePourSignature"]}]); say(label); return out; } catch (e) { say(Waffle.units.told(e, "message", unit()), true); paint(); }
   }
   // force: fill the pours that read as current too; said: what to say once the pours are filled; kept: what the command
   // left alone.
-  async function doRepour(ids, {force = false, said = (n, ms) => t("pours.said.repoured", {n, ms}), kept = ""} = {}) {
+  async function doRepour(ids, {force = false, said = (n, ms) => t(n === 1 ? "pours.said.repoured_one" : "pours.said.repoured", {n, ms}), kept = ""} = {}) {
     if (busy) return;
     if (ids && !ids.length) { say(t("pours.said.nothing"), true); return; }
     busy = true;
@@ -165,8 +165,8 @@ globalThis.WafflePourManagerUI = (() => {
     }
     const done = change("", (doc, touched) => shelve(doc, ids, on, touched));
     if (!done) return; // refused: change() said why
-    if (on) { say(t("pours.said.shelved", {n: done.length}) + kept); return; }
-    if (done.length) await doRepour(done, {said: () => t("pours.said.restored", {n: done.length}), kept});
+    if (on) { say(t(done.length === 1 ? "pours.said.shelved_one" : "pours.said.shelved", {n: done.length}) + kept); return; }
+    if (done.length) await doRepour(done, {said: () => t(done.length === 1 ? "pours.said.restored_one" : "pours.said.restored", {n: done.length}), kept});
     else if (kept) say(kept.trim());
   }
   function select(ids, zoom) {
@@ -194,12 +194,13 @@ globalThis.WafflePourManagerUI = (() => {
     const meta = el("div", null, "pm-meta");
     const bits = [r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net")), layerLabel(r)];
     if (!r.regions && r.fill !== "outline" && (r.state === "poured" || r.state === "stale")) bits.push(t("pours.no_copper"));
-    if (r.regions) bits.push(U() && unit() === "mil" ? (r.area / 645.16).toFixed(3) + " in²" : r.area.toFixed(2) + " mm²", t("pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
+    if (r.regions) bits.push(U().sentence([U().area(r.area)], unit()), t(r.islands === 1 ? "pours.islands_one" : "pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
     if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: ago(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
     const text = el("div", null, "ui-row-text"); text.append(line, meta); node.append(text);
     if (r.state === "failed") text.append(el("p", t(r.regions ? "pours.failed" : "pours.failed_bare", {reason: r.reason}), "pm-why"));
+    if (r.warning) text.append(el("p", r.warning, "pm-why"));
     node.onclick = e => {
       if (e.target.closest("button")) return;
       let ids = [r.id];
@@ -257,10 +258,11 @@ globalThis.WafflePourManagerUI = (() => {
   }
   // The selected pour's settings (one pour selected), each change one undo step.
   function paintDetail() {
-    if (!ui) return;
+    if (ui) G.WaffleUIKit.redraw(ui.detail, showDetail, () => [[boardDoc()?.id, ...selected].join(), host.project(), boardDoc()]);
+  }
+  function showDetail() {
     const doc = boardDoc(), r = selected.size === 1 && rowsNow.find(x => x.id === [...selected][0]);
     if (!doc || !r) { ui.detail.replaceChildren(el("p", t("pours.none_selected"), "pm-hint")); return; }
-    const focusKey = document.activeElement?.closest?.(".pm-detail") ? document.activeElement.getAttribute("data-key") : null;
     const form = el("div", null, "pm-form");
     const set = (key, label) => v => change(t("pours.said.changed", {name: nameOf(r), field: label}), (d, touched) => setField(d, r.id, key, v, touched, host.defs()));
     const field = (label, control) => { const l = el("label", null, "pm-field"); l.append(el("span", label, "pm-label"), control); form.append(l); return control; };
@@ -298,7 +300,7 @@ globalThis.WafflePourManagerUI = (() => {
       select("connectStyle", t("pours.f.connect"), STYLES.map(s => [s, t("pours.style." + s)]), r.connectStyle);
       select("fill", t("pours.f.fill"), FILLS.map(f => [f, t("pours.fill." + f)]), r.fill);
       check("removeIslands", t("pours.f.dead"), r.removeIslands);
-      text("islandArea", t("pours.f.island_area"), r.islandArea ? String(+r.islandArea.toFixed(4)) : "", v => set("islandArea", t("pours.f.island_area"))(v.trim() === "" ? 0 : v), "0", "mm²");
+      text("islandArea", t("pours.f.island_area"), r.islandArea ? String(U().fromMm2(r.islandArea, unit())) : "", v => set("islandArea", t("pours.f.island_area"))(v.trim() === "" ? 0 : U().toMm2(parseFloat(v), unit())), "0", unit() + "²");
       const neck = length("neckWidth", t("pours.f.necks"), r.neckWidth || null, true);
       if (r.fill !== "solid") neck.disabled = true;
       length("arcApproximation", t("pours.f.arc"), r.arcApproximation, false);
@@ -309,7 +311,7 @@ globalThis.WafflePourManagerUI = (() => {
     if (!r.cutout) {
       const properties = btn(t("pours.properties"), () => {
         const p = boardDoc()?.items.find(i => i.id === r.id);
-        if (p) WafflePolygonPourUI.open({doc: boardDoc(), defs: host.defs(), unit: unit(), edit: host.edit, info: host.info, layer: p.layer, options: {project: host.project()}, polygon: p});
+        if (p) WafflePolygonPourUI.openOn(host, {polygon: p});
       });
       const rep = btn(t(r.state === "failed" ? "pours.retry" : "pours.repour"), () => doRepour([r.id])); rep.disabled = !r.enabled;
       actions.append(rep, r.enabled ? btn(t("pours.shelve"), () => doShelve([r.id], true)) : btn(t("pours.restore"), () => doShelve([r.id], false)));
@@ -321,7 +323,6 @@ globalThis.WafflePourManagerUI = (() => {
     }
     const headRow = el("div", null, "pm-detail-head"); headRow.append(el("h3", t("pours.selected") + ": " + nameOf(r)));
     ui.detail.replaceChildren(...(actions.childElementCount ? [headRow, actions, form] : [headRow, form]));
-    if (focusKey) ui.detail.querySelector('[data-key="' + focusKey + '"]')?.focus({preventScroll: true});
   }
   function keys(e) {
     if (e.target !== ui.list) return;

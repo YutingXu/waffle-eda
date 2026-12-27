@@ -21,7 +21,7 @@ type WaffleGen<K extends string> = K extends keyof WaffleGenerated ? WaffleGener
 // ------------------------------------------------------------------ native host (native/bridge.js)
 
 /** A File the host picked; library files picked for reloading carry their canonical path. */
-type HostFile = File & {path?: string};
+type HostFile = File & {path?: string; folderProject?: {grant: string; draftScope?: string}};
 /**
  * window.WaffleHost exists only inside the native apps (WKWebView, WebKitGTK, WebView2), and is
  * frozen. In a browser it is undefined: always test `globalThis.WaffleHost` (or `?.`) first.
@@ -90,6 +90,8 @@ interface WaffleHostAPI {
   startRecoverySession(session: string): void;
   recentFiles(): unknown[];
   refreshRecentFiles(): Promise<unknown[]>;
+  linkRecentProjects(projectId: string): Promise<{name: string; path: string}[]>;
+  folderClose(o: {grant: string}): Promise<unknown>;
   openRecent(entry: {path: string} | string, options?: {activate?: boolean}): Promise<HostFile[]>;
   readFile(path: string): Promise<HostFile>;
   /** run:external (app/external-tools.js): programs the user chose; the host keeps the paths. */
@@ -153,6 +155,10 @@ interface WaffleBoardTransform {
 }
 type AssemblyVariant = NonNullable<Project["variants"]>[number];
 type VariantRef = string | {id: string} | null;
+/** A length, an area or a point said in a sentence, in millimetres; `digits` of a millimetre are kept; style: "+" with its sign, "0" with its zeros, "#" without its unit. */
+interface Figure {mm?: number; mm2?: number; at?: readonly number[]; digits?: number; style?: string}
+/** Text and figures by turns; a bare number is a length. */
+type Said = string | number | Figure | null | undefined | Said[];
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -177,6 +183,8 @@ interface WaffleModelAPI {
     fieldOf(params: Record<string, string>): Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", string>;
     FIELD_KEYS: Record<"mpn" | "manufacturer" | "supplier" | "supplierPn", RegExp>;
     fallbackParameters(params: Record<string, string>, fallback?: Record<string, string>): Record<string, string>;
+    isDnp(item: object, def?: object): boolean;
+    notInBOM(item: object, def?: object, params?: Record<string, string>): boolean;
   };
   projectNumber(value: number): number;
   id(): string;
@@ -227,6 +235,9 @@ interface WaffleModelAPI {
     placed<I extends {mirror?: boolean}, F>(item: I, footprint: F): {item: I | (Omit<I, "mirror"> & {mirror: false}); footprint: F};
     placedShape<T extends object>(shape: T): T;
   };
+  inFootprint(feature: {parent?: any; item?: any; art?: any; of?: any}): string;
+  aboutKey(finding: {id?: string | null; otherId?: string | null; within?: string; copper?: string}): string;
+  about(a: any, b?: any, part?: string): {id: string | null; otherId?: string | null; within?: string};
   footprintPadKeys(definition: string, pad: PadDef, index: number, count: number): {padKey: string; padFallback?: string};
   padCornerRatio(pad?: {roundrectRadiusRatio?: number} | null): number;
   /** A pin orientation's body-to-tip direction in the symbol's own axes. */
@@ -272,6 +283,19 @@ interface WaffleModelAPI {
     format(mm: number, unit?: string, digits?: number): string;
     /** NaN when the text is not a length. */
     parse(text: unknown, unit?: string): number;
+    readout(mm: number, unit?: string, digits?: number): string;
+    reading(mm: number, unit?: string, digits?: number): string;
+    fromMm2(mm2: number, unit?: string): number;
+    toMm2(value: number, unit?: string): number;
+    length(mm: number, digits?: number, style?: string): Figure;
+    area(mm2: number, digits?: number, style?: string): Figure;
+    point(at: readonly number[], digits?: number, style?: string): Figure;
+    sentence(said: Said, unit?: string): string;
+    phrase(t: (key: string, args?: object) => string, key: string, args: object): Said[];
+    record<T extends object>(x: T, ...fields: (string | number)[]): T;
+    refusal(said: Said, props?: object): Error;
+    plain(x: unknown): string;
+    told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };
@@ -321,9 +345,12 @@ interface WaffleModelAPI {
     watch(): (left: readonly string[], opened?: number) => string;
     group<T extends object>(items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
   };
+  /** Parsed JSON; throws "This is not a valid <what>." when the text is damaged. */
+  readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
+  offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;
   landWithin(round: boolean, w: number, h: number, ring: readonly (readonly number[])[]): boolean;
   triangulateRing<T extends readonly number[]>(points: readonly T[], area?: number, mode?: "paint"): T[][];
   triangulateRing<T extends readonly number[]>(points: readonly T[], area: number, mode: "complete"): T[][] | null;
@@ -334,6 +361,8 @@ interface WaffleModelAPI {
   sameDocumentMetadata(documents: readonly DocumentMetadata[], previous?: readonly DocumentMetadata[] | null): boolean;
   /** A new project with one schematic and one board. (Literal fields are widened: model.js builds it untyped.) */
   project(name: string, library?: Definition[]): Built<Project, "format" | "version">;
+  /** A new schematic sheet that joins its nets as the sheet beside it does (its parent, else the project's first). */
+  projectSheet(project: Project, name: string, beside?: DocumentBase): DocumentBase & {kind: "schematic"};
   findDocument<D extends DocumentMetadata>(project: {documents: readonly D[]}, ref: D | string | null | undefined, kind?: DocumentKind): D | null;
   boardSelection(project: Project, set: {board?: string; panel?: string},
     panelSources?: (project: Project, panel: PanelDocument) => PcbDocument[],
@@ -390,6 +419,12 @@ interface WaffleModelAPI {
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
   parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
+  /** A document as a detached window holds it when it is not the window's own: its parts' names and its ports. */
+  named(document: WaffleDocument): Pick<WaffleDocument, "id" | "kind" | "name" | "items">;
+  /** The other documents of the project (by id) this window shows one document of. */
+  setElsewhere(project: string, documents?: Pick<WaffleDocument, "id" | "kind" | "name" | "items">[]): void;
+  /** The project's documents, with those this window holds by name only. */
+  everyDocument(project?: Project | null): WaffleDocument[];
   packageTracker(proj?: Project | null): {
     used: Map<string, any[]>;
     packages: Map<string, any>;
@@ -492,6 +527,8 @@ interface WaffleModelAPI {
   validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
+  /** The via.backdrill value for these entries, or null when there are none. */
+  packBackdrill(entries: ReturnType<WaffleModelAPI["backdrillsOf"]>): object | null;
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
   settleMeanders(board: any): {gone: number, dropped: number} | null;
@@ -613,6 +650,9 @@ declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/pa
 declare var WaffleDRCFindings: WaffleGen<"WaffleDRCFindings">; // app/packages/drc/drc-findings.js
 declare var WaffleERCFindings: WaffleGen<"WaffleERCFindings">; // app/packages/erc/erc-findings.js
 declare var WaffleERCLive: WaffleGen<"WaffleERCLive">; // app/packages/erc/erc-live.js
+declare var WaffleDFMFindings: WaffleGen<"WaffleDFMFindings">; // app/packages/dfm-dfa/dfm-findings.js
+declare var WaffleDFMLive: WaffleGen<"WaffleDFMLive">; // app/packages/dfm-dfa/dfm-live.js
+declare var WaffleInsightsFindings: WaffleGen<"WaffleInsightsFindings">; // app/packages/insights/insights-findings.js
 declare var WaffleDatasheetReader: WaffleGen<"WaffleDatasheetReader">; // app/packages/datasheets/datasheet-reader.js
 declare var WaffleDatasheetRecord: WaffleGen<"WaffleDatasheetRecord">; // app/datasheet-record.js
 declare var WaffleDatasheets: WaffleGen<"WaffleDatasheets">; // app/datasheets.js
@@ -965,10 +1005,13 @@ declare var WaffleInsightsUI: WaffleGen<"WaffleInsightsUI">; // app/insights-ui.
 declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium reader load independently.
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
+declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
 declare var WaffleKiCad: WaffleGen<"WaffleKiCad">; // app/kicad-export.js
+declare var WaffleKiCadFootprint: WaffleGen<"WaffleKiCadFootprint">; // app/packages/import-export-kicad/kicad-footprint.js
 declare var WaffleKiCadImport: WaffleGen<"WaffleKiCadImport">; // app/import-kicad.js
 declare var WaffleKiCadLibraryExport: WaffleGen<"WaffleKiCadLibraryExport">; // app/packages/import-export-kicad/kicad-library-export.js
 declare var WaffleKiCadLibraryUI: WaffleGen<"WaffleKiCadLibraryUI">; // app/packages/import-export-kicad/kicad-library-ui.js
@@ -1131,8 +1174,8 @@ declare var WaffleRelated: WaffleGen<"WaffleRelated">; // app/related-parts.js
 declare var WaffleRelease: WaffleGen<"WaffleRelease">; // app/release.js
 declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/release-preview.js
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
-declare var WaffleReleaseWorker: WaffleGen<"WaffleReleaseWorker">; // app/release-worker.js
-declare var WaffleReleaseWorkerModules: readonly (readonly [name: string, file: string])[]; // app/release-worker-modules.js
+declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
+declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
@@ -1209,6 +1252,8 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  /** Opens a link outside the app, and reports a refusal in the status line. */
+  openURL(href: string, win?: any): any;
   opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;
@@ -1230,6 +1275,8 @@ declare var WaffleStarterLibrary: WaffleGen<"WaffleStarterLibrary">; // app/star
 declare var WaffleStartPage: WaffleGen<"WaffleStartPage">; // app/start-page.js
 declare var WaffleSTEP: WaffleGen<"WaffleSTEP">; // app/step-export.js
 declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.js
+declare var WaffleSTEPJobs: WaffleGen<"WaffleSTEPJobs">; // app/step-jobs.js
+declare var WaffleSTEPTriangulation: WaffleGen<"WaffleSTEPTriangulation">; // app/packages/mcad-dxf/step-triangulation.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js
 declare var WaffleSupportPlace: WaffleGen<"WaffleSupportPlace">; // app/support-placement.js
@@ -1261,6 +1308,7 @@ declare var WaffleToolWindow: WaffleGen<"WaffleToolWindow">; // app/shell/workbe
 declare var WaffleToast: WaffleGen<"WaffleToast">; // app/nav-common.js
 declare var WaffleTopology: WaffleGen<"WaffleTopology">; // app/topology.js
 declare var WaffleTouchPrecision: WaffleGen<"WaffleTouchPrecision">;
+declare var WaffleTrace: WaffleGen<"WaffleTrace">; // app/kernel/trace/trace.js
 declare var WaffleTranslatorAdapters: WaffleGen<"WaffleTranslatorAdapters">; // app/translator-adapters.js
 declare var WaffleTranslatorClient: WaffleGen<"WaffleTranslatorClient">; // app/import-worker-client.js
 declare var WaffleTranslatorExports: WaffleGen<"WaffleTranslatorExports">; // app/translator-exports.js
@@ -1328,7 +1376,6 @@ declare function importScripts(...urls: string[]): void;
 declare function WaffleFieldSolverServe(scope: any, api: any): void;
 declare function WaffleCopperRasterCore(): any;
 declare function WaffleSolverServe(scope: any, core: any): void;
-declare function WaffleSolverClient(job: any, options: any, adapt: any): { promise: Promise<any>; cancel: () => void };
 declare function WafflePDNCore(cu?: any): any;
 /** JavaScriptCore's shell clock (tests under scripts/test-jsc.sh), in seconds. */
 declare function preciseTime(): number;

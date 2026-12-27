@@ -675,3 +675,23 @@ console.log("PASS EAGLE XML pair and single-source export, live edits, net refer
   assert.deepEqual(rows.filter(r=>r.source.object === "shelved" || r.kind === "Filled copper region").map(r=>[r.kind,r.status,r.count]),
     [["polygon","dropped",1],["Filled copper region","dropped",1]]);
 }
+
+// EAGLE has no layer for most mechanical layers (KiCad's User.1 is Mechanical 32): each takes a layer of the designer's own,
+// 100 and up, with its name. No two merge, and the report says where each went.
+{
+  const p = Waffle.project("Mechanical"), d = p.documents.find(d=>d.kind === "pcb"), keys = [2,17,19,20,21,31,32].map(n=>"Mechanical "+n);
+  d.items = keys.map((layer,i)=>({id:"g"+i,kind:"graphic",layer,width:.1,points:[[0,i],[3+i,i]]}));
+  d.layerNames = {"Mechanical 32":"F.Stiffener"};
+  p.library = [{id:"f",name:"F",footprint:{name:"F",pads:[],shapes:[{kind:"path",layer:"Mechanical 32",width:.1,points:[[0,0],[9,0]]}]}}];
+  d.items.push({id:"u",kind:"part",def:"f",ref:"U1",x:20,y:20,angle:0,layer:"Bottom"});
+  const {files,rows} = write(p,undefined,{scope:"document",documentId:d.id}), text = files[0].text;
+  const name = n => new RegExp('<layer number="'+n+'" name="([^"]+)"').exec(text)?.[1], lines = [...text.matchAll(/<wire [^>]*width="0.1" layer="(\d+)"/g)].map(m=>+m[1]);
+  assert.equal(new Set(lines).size,keys.length,"a layer each, and the footprint's drawing is on the board's F.Stiffener");
+  assert.deepEqual([...new Set(lines)].map(name).sort(),["F.Stiffener","Mechanical 19","Mechanical 2","Mechanical 20","Mechanical 21","Mechanical 31","tGlue"]);
+  assert.ok(!rows.some(r=>r.status === "dropped"));
+  assert.equal(rows.filter(r=>r.kind === "Mechanical layer").length,6);
+  assert.ok(rows.some(r=>/^Mechanical 32 "F\.Stiffener" is on EAGLE layer 1\d\d in the file\.$/.test(r.reason)));
+  const back = importPair([file("Mechanical.brd",text)]).model.documents.find(d=>d.kind === "pcb");
+  assert.equal(new Set(back.items.filter(i=>i.kind === "graphic").map(i=>i.layer)).size,keys.length);
+  assert.ok(Object.values(back.layerNames).includes("F.Stiffener"));
+}

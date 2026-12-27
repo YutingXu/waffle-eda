@@ -353,6 +353,26 @@ module.exports = async function run(browser) {
       await open(wired, ["r"]); await run([], async () => { await key("Escape"); if (mouse) await page.mouse.up(); });
       const s = await state(); assert.deepEqual(s.items, wired); assert.equal(s.steps, 0, "Escape leaves nothing behind");
     });
+    await check("Move object takes up what a click selects: the whole group, nothing past a locked member, nothing the filter leaves out", async () => {
+      const pair = [via("v", 20, {unionId: "u"}), via("w", 26, {unionId: "u"})], xs = s => s.items.map(i => [i.x, i.y].join());
+      await open(pair, []); const before = await state(); await grip("move-object"); await move([21, 21]);
+      assert.deepEqual(xs(await state()), ["21,21", "27,21"], "the objects move, not a ghost"); await drop([24, 25]);
+      let s = await state(); assert.deepEqual([xs(s), s.steps], [["24,25", "30,25"], before.steps + 1]);
+      assert.deepEqual(await page.evaluate(() => [WaffleNavHost.tool(), WaffleNavHost.selection()]), ["select", ["v", "w"]]);
+      await act("undo"); assert.deepEqual((await state()).items, before.items);
+      for (const [locked, said] of [["w", /^Grouped objects stay together\. .*locked/], ["v", /locked/]]) {
+        await open(pair.map(i => ({...i, locked: i.id === locked})), []); await grip("move-object"); assert.match((await state()).status, said); await move([24, 25]);
+        s = await state(); assert.deepEqual([xs(s), s.steps, await page.evaluate(() => WaffleNavHost.drag())], [["20,20", "26,20"], 0, null], locked + " locked"); await key("Escape");
+      }
+      await page.evaluate(() => WafflePCBEdit.setFilter("vias", false, "pcb"));
+      try { await open(pair, []); await grip("move-object"); assert.equal(await page.evaluate(() => WaffleNavHost.drag()), null, "vias are filtered out"); await key("Escape"); }
+      finally { await page.evaluate(() => WafflePCBEdit.setFilter("vias", true, "pcb")); }
+      for (const [how, end] of [["Escape", () => key("Escape")], ["a right click", async () => { await page.mouse.click(...await at([24, 25]), {button: "right"}); await frame(); }], ["another tool", () => act("via")], ["Undo", () => act("undo")]]) {
+        await open(pair, []); await grip("move-object"); await move([24, 25]); await end(); await page.waitForFunction(() => !WaffleNavHost.drag());
+        s = await state(); assert.deepEqual([xs(s), s.steps], [["20,20", "26,20"], 0], how);
+        if (how !== "Undo") assert.notEqual(await page.evaluate(() => WaffleNavHost.tool()), "move-object", how);
+      }
+    });
     await check("what is shown and predicted while Move selection holds a part is what the drop leaves", async () => {
       await page.evaluate(() => WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleGuides"]));
       const sorted = items => items.sort((a, b) => a.id < b.id ? -1 : 1), q = {...KINDS.component[0], id: "q", x: 30.2, y: 27.3};

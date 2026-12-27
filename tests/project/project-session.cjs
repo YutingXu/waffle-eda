@@ -259,7 +259,7 @@ require("../support/async-suite.cjs")(async () => {
   // Async results belong to the exact source they read. A panel can remain open
   // through edits while each computation within it watches the authored revision.
   {
-    const s = PS.create({name: "Source"}, "d1");
+    const s = PS.create({name: "Source", documents: []}, "d1");
     let active = s.id, doc = "d1", authored = 1, folder = {};
     const host = {project: () => s.project, activeProjectId: () => active, session: () => s,
       folderProject: () => folder, currentId: () => doc, authoredRevision: () => authored};
@@ -268,6 +268,7 @@ require("../support/async-suite.cjs")(async () => {
     doc = "d2";
     assert.ok(!view() && current() && edit());
     let board = {id: doc};
+    s.project.documents.push(board);
     host.doc = () => board;
     host.defs = () => new Map();
     host.edit = fn => fn();
@@ -278,27 +279,47 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(fixed.edit(() => 42), 42);
     const importTarget = PS.capture(host, {document: true});
     assert.ok(importTarget());
+    // A workspace window's refresh brings the same project as new objects.
+    const unchanged = PS.holdValue(() => host.project().documents);
     board = {...board};
-    assert.ok(!importTarget() && current(), "an equal-ID document replacement invalidates the import target");
+    s.project = {...s.project, documents: [board]};
+    assert.ok(!importTarget() && !current(), "a result computed from the objects of before is not applied to the new ones");
+    assert.ok(PS.capture(host, {document: true, object: false})() && unchanged());
+    assert.equal(fixed.edit(() => fixed.doc), board, "a command's document is the one of now");
+    assert.equal(fixed.project, s.project);
     const refused = () => assert.fail("must not dispatch a stale edit");
-    assert.equal(fixed.edit(refused), false);
-    assert.equal(tab.edit(() => tab.doc), tab.doc);
-    assert.notEqual(tab.doc, board, "project tabs keep their original target across navigation");
-    assert.equal(live.edit(() => host.doc()), board, "a live tool can rebind after undo");
+    doc = "d3";
+    const next = {id: doc};
+    s.project.documents.push(next);
+    assert.ok(!unchanged(), "an editor that writes back a whole value sees a change of it");
+    host.doc = () => next;
+    assert.equal(fixed.edit(refused), false, "a command belongs to the tab it was asked from");
+    assert.equal(fixed.doc, board);
+    assert.equal(tab.edit(() => tab.doc), board, "project tabs keep their original target across navigation");
+    assert.equal(live.edit(() => host.doc()), next, "a live tool goes with the person");
+    { // A run's mark: its own edit moves it, and nothing else does.
+      const mark = PS.mark(host), other = PS.mark(host);
+      assert.equal(mark.own(() => false), false); assert.ok(mark.current(), "an edit that was refused");
+      assert.equal(mark.own(() => { authored++; return "made"; }), "made"); assert.ok(mark.current() && !other.current());
+      const during = PS.mark(host); during.own(() => { authored += 2; }); assert.ok(!during.current(), "another edit within its own");
+      mark.own(() => { authored++; }); assert.ok(!mark.current(), "another edit before its own");
+      authored = 1;
+    }
+    const edited = PS.capture(host, {revision: true}), shown = PS.capture(host);
     authored++;
     assert.equal(fixed.authoredRevision(), 2, "commands read the live authored counter");
-    assert.ok(!edit() && current());
+    assert.ok(!edited() && shown());
     active = "another";
-    assert.ok(!current());
+    assert.ok(!shown());
     assert.equal(tab.edit(refused), false);
     assert.equal(live.edit(refused), false);
     active = s.id;
     s.newProjectEpoch();
-    assert.ok(!current());
+    assert.ok(!shown());
     assert.equal(live.edit(refused), false);
     const sameSession = PS.capture(host), otherTab = PS.command(host, {document: false});
     s.project = {...s.project};
-    assert.equal(otherTab.edit(refused), false);
+    assert.equal(otherTab.edit(() => otherTab.project), s.project);
     assert.ok(!sameSession());
     const sameObject = PS.capture(host);
     folder = {};

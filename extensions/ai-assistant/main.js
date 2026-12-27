@@ -46,7 +46,7 @@ exports.activate = async function activate(api, context) {
     maxTurns: Number.isInteger(stored.maxTurns) ? stored.maxTurns : 8
   };
   const keys = {...(await api.storage.get("keys") || {})};
-  const state = {items: [], messages: [], busy: false, ctrl: null, settingsOpen: false, proposals: new Map(), nextProposal: 0,
+  const state = {items: [], messages: [], busy: false, ctrl: null, settingsOpen: false, chosen: 0, proposals: new Map(), nextProposal: 0,
     approved: false, declined: false, notes: [], current: null, retry: null, usage: null, thinking: false, cards: new Map()};
   const saveSettings = () => api.storage.set("settings", settings);
   const spec = () => PROVIDERS[settings.provider];
@@ -113,7 +113,7 @@ exports.activate = async function activate(api, context) {
     fields.push({key: "key", label: s.keyed ? "API key" + (key ? " (saved ••••" + key.slice(-4) + ")" : "") : "API key (optional)", type: "password", value: "", placeholder: key ? "Leave blank to keep the saved key" : s.keyHint || ""});
     fields.push({key: "askBeforeSend", label: "Ask before sending design data", type: "boolean", value: settings.askBeforeSend});
     fields.push({key: "maxTurns", label: "Tool rounds per reply", type: "number", value: settings.maxTurns});
-    v.push({type: "form", id: "ai-settings", fields, submit: {label: "Save", command: "ai.saveSettings"}});
+    v.push({type: "form", retainDraft: true, id: state.chosen, fields, submit: {label: "Save", command: "ai.saveSettings"}});
     const notes = [];
     if (s.models.length) notes.push(s.models[0] + " is the default; Sonnet and Haiku answer faster. Any model ID works.");
     if (s.keyed) notes.push("Get a key at " + s.keyUrl + ". It is stored on this computer in Waffle's extension storage, never in a project file or log, and sent only to " + s.host + ".");
@@ -138,8 +138,7 @@ exports.activate = async function activate(api, context) {
     for (const it of state.items.slice(-MAX_ITEMS)) v.push(...itemView(it));
     if (state.retry) v.push({type: "text", level: "warn", text: state.retry});
     if (state.busy) v.push({type: "buttons", items: [{label: "■ Stop", command: "ai.stop"}]});
-    // The composer is shown only while idle, so streaming re-renders never touch what the user types.
-    else v.push({type: "form", id: "ai-composer", keep: true, clearOnSubmit: true,
+    else v.push({type: "form", retainDraft: true,
       fields: [{key: "prompt", label: "Message", type: "textarea", rows: 3, enterSubmits: true, value: "", placeholder: "Ask about this design…"}],
       submit: {label: "Send", command: "ai.send"}});
     return {type: "stack", follow: true, children: v};
@@ -234,7 +233,7 @@ exports.activate = async function activate(api, context) {
       if (!u.input && !u.output) { /* the server reported no usage */ }
       else if (last && state.items.indexOf(last) > state.items.map(i => i.role).lastIndexOf("user")) last.usage = u;
       else state.items.push({role: "note", text: usageText(u)});
-      if (r.stop === "max_turns") state.items.push({role: "note", text: "Stopped after " + r.turns + " tool rounds (the limit in Settings). Say \"continue\" to let it carry on."});
+      if (r.stop === "max_turns") state.items.push({role: "note", text: "Stopped after " + r.turns + (r.turns === 1 ? " tool round" : " tool rounds") + " (the limit in Settings). Say \"continue\" to let it carry on."});
       if (r.stop === "max_tokens") state.items.push({role: "note", text: "The reply reached the length limit."});
     } catch (e) {
       agent.repair(provider, state.messages);
@@ -271,7 +270,7 @@ exports.activate = async function activate(api, context) {
   });
   reg("ai.setModel", async id => {
     try { agent.checkModel(id); } catch (e) { await api.ui.showMessage(e.message); return false; }
-    settings.models[settings.provider] = id; await saveSettings(); render(true); return true;
+    settings.models[settings.provider] = id; state.chosen++; await saveSettings(); render(true); return true;
   });
   reg("ai.saveSettings", async values => {
     const errors = [];
@@ -305,7 +304,7 @@ exports.activate = async function activate(api, context) {
       const r = await tools.review(api, p);
       p.status = r.status; p.applied = r.applied; p.message = r.message;
     } catch (e) { p.status = "failed"; p.message = e.message; }
-    state.notes.push("The user reviewed proposal " + id + ": " + p.status + (p.applied ? " (" + p.applied + " changes applied)" : "") + ".");
+    state.notes.push("The user reviewed proposal " + id + ": " + p.status + (p.applied ? " (" + p.applied + (p.applied === 1 ? " change" : " changes") + " applied)" : "") + ".");
     render(true);
     return p.status;
   });

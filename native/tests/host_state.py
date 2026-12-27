@@ -14,6 +14,7 @@ import sys
 import tempfile
 
 NATIVE = Path(__file__).resolve().parents[1]
+EXPORT_TYPES, IMPORT_TYPES = (NATIVE.parent / "app/shell/project-io-staging" / name for name in ("export-types.json", "import-types.json"))
 
 
 def load_linux():
@@ -60,6 +61,8 @@ def translator_fixture(path):
 def linux_tests(tmp):
     app = load_linux()
     app.TRANSLATORS = app.TranslatorFiles(tmp / "translators.json")
+    assert app.EXPORT_TYPES == set(json.loads(EXPORT_TYPES.read_text())), "every type of the shared list is saved"
+    assert app.IMPORT_TYPES == set(json.loads(IMPORT_TYPES.read_text())), "every type of the shared list is picked"
 
     capability = "window-test:"
     command = json.dumps({"action": "dirty", "dirty": False})
@@ -172,6 +175,46 @@ def linux_tests(tmp):
     closing.abandon()
     assert not closing.pending and not closing.finished(True, False), "a crashed page abandons the save"
 
+    # The page's process ended: one restart for the window, then only a close.
+    restart = app.EditorRestart()
+    for refused in (None, 7, "", "A" * 8, "a" * 33, "a\n", "a');alert(1)//"):
+        restart.remember(refused)
+        assert restart.session is None, "only a plain recovery session is kept"
+    restart.remember("m1abc9")
+    assert restart.offered and restart.message() == (
+        "The editor closed unexpectedly.", "Restart the editor to review your autosaved work.")
+    first = restart.begin()
+    assert '__waffleRendererRestart = {"session": "m1abc9"};' in first
+    assert "__waffleBridgeRequestBase = 4294967296;" in first, "a late answer cannot reach the new page's requests"
+    assert not restart.offered and restart.message() == (
+        "The editor closed unexpectedly again.", "Open Waffle again and choose File \u203a Recover to see autosaved work. "
+        "Help \u203a Troubleshooting \u203a Crash diagnostics\u2026 shows the failure history.")
+    page = restart.REQUEST_PAGE
+    assert restart.asked(page + 1) and restart.asked(2 * page), "the restarted page's requests are answered"
+    assert not any(restart.asked(late) for late in (1, page, 2 * page + 1, None, "1")), "the lost page's are not"
+    second = restart.begin()  # the user may still restart a page that stopped answering
+    assert "__waffleRendererRestart = {};" in second, "the lost page's session is offered once"
+    assert "__waffleBridgeRequestBase = 8589934592;" in second and not restart.offered
+
+    # A restarted writer keeps its other windows and takes requests again under its new grant.
+    sent = []
+    def peer(key):
+        return {"id": key, "scope": lambda: scope, "reply": lambda *a, **k: sent.append((key, a, k)),
+                "send": lambda event: sent.append((key, event)), "visible": lambda: True, "tab": key, "capture": lambda: None}
+    scope = ("Board.waffle", "p1", "old")
+    writer, other = peer("writer"), peer("other")
+    group = app.WorkspaceWindows("p1", scope, writer, None)
+    group.members["other"] = other
+    group.request(other, {"id": 1, "operation": "snapshot"})
+    group.renderer_failed(writer)
+    assert ("other", {"type": "writer-unavailable"}) in sent
+    assert sent[-1] == ("other", (1,), {"error": "The project window writer is unavailable."})
+    expect_error(lambda: group.request(other, {"id": 2, "operation": "snapshot"}), "writer is unavailable")
+    scope = ("Board.waffle", "p1", "new")
+    group.adopt_scope(scope)
+    group.request(other, {"id": 3, "operation": "snapshot"})
+    assert sent[-1][0] == "writer" and sent[-1][1]["type"] == "rpc" and group.members["other"] is other
+
     # Library reads: only chosen .atrlib/.json files, regular, capped, JSON objects.
     library = work / "parts.atrlib"
     library.write_text('{"format":"atrium-library","version":1,"defs":[]}')
@@ -257,6 +300,10 @@ let work = URL(fileURLWithPath: args[1]), outside = URL(fileURLWithPath: args[2]
 HostFiles.supportDirectory = URL(fileURLWithPath: args[3])
 let fm = FileManager.default
 let translators = TranslatorFiles(URL(fileURLWithPath: args[4]))
+for list in args[5...6].map({ URL(fileURLWithPath: $0) }) {
+    let shared = try! JSONSerialization.jsonObject(with: Data(contentsOf: list)) as! [String]
+    expect(!shared.isEmpty && Set(TranslatorFiles.sharedTypes(list).map { "." + $0 }) == Set(shared), "every type of " + list.lastPathComponent + " is taken")
+}
 expect(translators.accepts(work.appendingPathComponent("Test.KICAD_SCH")) && translators.libraries.contains("kicad_sym"), "registered design and library")
 expect(try! translators.openTypes([".KICAD_SCH"]) == ["kicad_sch"], "narrowed design filter")
 fails("read-only Open filters", "Unrecognised import") { _ = try translators.openTypes([".gbr"]) }
@@ -382,7 +429,7 @@ def swift_tests(tmp):
     for name in ("work", "outside"):
         (tmp / ("s-" + name)).mkdir()
     altium_fixture(tmp / "s-work", tmp / "s-outside")
-    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json")],
+    result = subprocess.run([str(binary), str(tmp / "s-work"), str(tmp / "s-outside"), str(tmp / "s-support"), str(tmp / "translators.json"), str(EXPORT_TYPES), str(IMPORT_TYPES)],
                             capture_output=True, text=True)
     assert result.returncode == 0 and "PASS" in result.stdout, result.stdout + result.stderr
     print("macos: selection filters, read-only imports, paths, recent list and libraries passed")

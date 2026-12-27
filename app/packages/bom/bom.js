@@ -57,16 +57,9 @@ globalThis.WaffleBOM = (() => {
   }
 
   // ------------------------------------------------------------- collection
-  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, samePart, notFittedParts} = globalThis.Waffle.partParameters;
+  const {clean, upper, paramKey, parameters, fieldOf, FIELD_KEYS, fallbackParameters, falsy, doNotPopulate, notInBOM, isDnp, samePart, notFittedParts} = globalThis.Waffle.partParameters;
   // Parameters shown through dedicated columns or used only for exclusion.
   const reserved = new Set(["COMMENT", "DESCRIPTION", "DESIGNATOR", "FOOTPRINT", "LIBREF", "LIB REF", "LIBREFERENCE"]);
-  // Altium component kinds: 1 mechanical, 2 graphical, 4 net tie (no BOM), 5 standard (no BOM).
-  function notInBOM(item, def, params) {
-    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
-    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
-    if (/^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind)) return true;
-    return truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
-  }
   const powerName = /^(gnd[a-z0-9]*|[adp]gnd|earth|chassis|ground|v(cc|dd|ee|ss|bat|bus|in|out|ref)[a-z0-9_]*|v[+-]|[+-]?\d+(\.\d+)?v\d*|[+-]?\d+v\d+)$/i;
   function virtualSymbol(item, def, hasFootprint) {
     if (item?.virtual === true || item?.power === true || def?.virtual === true || def?.power === true) return true;

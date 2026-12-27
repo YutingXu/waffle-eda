@@ -13,17 +13,16 @@ globalThis.WaffleCanvasInput = (() => {
   const HOLD = TOUCH.hold, TAP = TOUCH.doubleTap, SLOP = TOUCH.slop, SWIPE = TOUCH.swipe;
   const clock = {now: () => performance.now(), later: (f, ms) => setTimeout(f, ms), clear: id => clearTimeout(id)};
   const keys = {shiftKey: false, ctrlKey: false, altKey: false};
-  const replayed = new WeakSet(), grips = new WeakSet(), surfaces = new WeakMap(), coasting = new WeakMap();
-  const sketches=new WeakSet(),tools=new WeakSet(),claimed=new WeakMap();
+  const replayed = new WeakSet(), grips = new WeakSet(), drags = new WeakSet(), surfaces = new WeakMap(), coasting = new WeakMap();
+  const sketches=new WeakSet(),strokes=new WeakMap(); // strokes: canvas to what cancels the stroke under way
   let touchEvent=null;
-  function arm(set,canvas,on){
-    if(on)set.add(canvas);
-    else {set.delete(canvas);const active=claimed.get(canvas);if(active?.set===set)active.cancel();}
+  function setSketchActive(canvas,on){
+    if(on)sketches.add(canvas);
+    else {sketches.delete(canvas);cancelSketch(canvas);}
   }
   function cancelSketch(canvas){
-    const active=claimed.get(canvas);
-    if(active?.set!==sketches)return false;
-    active.cancel();return true;
+    const cancel=strokes.get(canvas);
+    cancel?.();return !!cancel;
   }
   function setModifiers(next = {}) { for (const key of Object.keys(keys)) keys[key] = !!next[key]; }
   const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -33,7 +32,7 @@ globalThis.WaffleCanvasInput = (() => {
   function dispatch(c, type, detail) {
     return !c.dispatchEvent(new CustomEvent(type, {detail, bubbles: true, composed: true, cancelable: true}));
   }
-  function editEvent(c, e, type, at = client(e), grip = false) {
+  function editEvent(c, e, type, at = client(e), grip = false, drag = false) {
     const touch = e.pointerType === "touch";
     const init = {bubbles: true, cancelable: true, composed: true, view: window,
       clientX: at[0], clientY: at[1], pointerType: e.pointerType, pointerId: e.pointerId, isPrimary: true,
@@ -45,6 +44,7 @@ globalThis.WaffleCanvasInput = (() => {
     if(!("pointerType" in next))for(const key of ["pointerType","pointerId","isPrimary","pressure","tiltX","tiltY","width","height"])Object.defineProperty(next,key,{value:init[key]});
     replayed.add(next);
     if (grip && touch) grips.add(next);
+    if (drag) drags.add(next);
     const prior=touchEvent;touchEvent=touch?next:null;
     try{c.dispatchEvent(next);}finally{touchEvent=prior;}
   }
@@ -92,11 +92,6 @@ globalThis.WaffleCanvasInput = (() => {
   function registerView(pane) {
     surfaces.set(pane.canvas,pane);
     return ()=>{globalThis.WaffleCamera?.stopWheel?.(pane.view);pane.input.dispose?.();surfaces.delete(pane.canvas);};
-  }
-  function documentHit(doc,point,scale) {
-    const editor=doc?.kind==="drawing"?globalThis.WaffleDrawingUI:doc?.kind==="panel"?globalThis.WafflePanelUI:
-      globalThis.WaffleStackup?.isPlanning?.()?globalThis.WafflePCBDrawUI:null;
-    return editor?.inputAt?.(point,scale);
   }
   function library(canvas,stage,options={}) {
     const pane={canvas,view:stage.view}, origin=stage.O;
@@ -164,26 +159,26 @@ globalThis.WaffleCanvasInput = (() => {
       d.editPoint = s.offset ? world(s, [d.clientX+s.offset[0], d.clientY+s.offset[1]]) : d.world;
       dispatch(s.pane.canvas, "waffle-touch-edit", {...d, phase});
     }
-    function stream(s, e, phase, name=s.stream) {
+    function stream(s, e, phase) {
       let events;
       try { events = e.getCoalescedEvents?.(); } catch {}
       const rect=s.pane.input?null:s.pane.canvas.getBoundingClientRect();
       const project=v=>rect?s.pane.view.screenToWorld([v.clientX-rect.left,v.clientY-rect.top]):world(s,client(v));
       const samples = (events?.length ? events : [e]).map(v => ({world:project(v), pressure:v.pressure,
         tiltX:v.tiltX, tiltY:v.tiltY, twist:v.twist, timeStamp:v.timeStamp}));
-      return dispatch(s.pane.canvas, name, {...detail(s,e), phase, samples, pressure:e.pressure, tiltX:e.tiltX, tiltY:e.tiltY});
+      return dispatch(s.pane.canvas, "waffle-sketch-input", {...detail(s,e), phase, samples, pressure:e.pressure, tiltX:e.tiltX, tiltY:e.tiltY});
     }
     function replay(s, e, type, at) {
       entering = s;
       try {
         at ??= client(e);
         if(s.offset) at=[at[0]+s.offset[0],at[1]+s.offset[1]];
-        editEvent(s.pane.canvas,e,type,at,s.grip);
+        editEvent(s.pane.canvas,e,type,at,s.grip,s.mode==="drag");
       } finally { entering = null; }
     }
     function rollback(s) {
       if (s.mode === "drag") replay(s,s.last,"pointercancel");
-      if (s.mode === "stream") {claimed.delete(s.pane.canvas);stream(s,s.last,"cancel");}
+      if (s.mode === "stream") {strokes.delete(s.pane.canvas);stream(s,s.last,"cancel");}
       if (s.aim || s.mode === "drag" || s.mode === "place") editing(s,s.last,"cancel");
       s.aim = false;
     }
@@ -216,8 +211,8 @@ globalThis.WaffleCanvasInput = (() => {
       if (s.grip) return true;
       if (!item || !active(s)) return false;
       if (s.pane.input) return !!s.pane.input.selected?.(item);
-      // A drawing or panel object: selected when it is that document's own current pick.
-      if (s.hit.pick) return !!s.hit.grip || documentHit(s.hit.doc,null,s.pane.view.scale?.())?.item?.id===item.id;
+      // What a tool keeps of its own (a drawing, a panel, Board Planning): selected when it is that tool's current pick.
+      if (s.hit.pick) return s.hit.grip===true || host(s).toolAt?.(null,s.pane.view.scale?.())?.item?.id===item.id;
       const ids=new Set(host(s).selection?.()||[]);
       if (!ids.size) return false;
       if (ids.has(item.id)) return true;
@@ -266,7 +261,7 @@ globalThis.WaffleCanvasInput = (() => {
       if (!valid(s)) return;
       s.mode = "hold"; activate(s);
       const d = {...detail(s,e,s.start),point:s.startWorld,world:s.startWorld,source:"hold"};
-      if(s.pane.input?.hold(d)) return;
+      if(s.pane.input?.hold(d) || !s.pane.input && ops.back?.()) return;
       const h = host(s), hit = s.hit;
       if (d.item && !hit.pick && !s.selected) h.select([d.itemId]);
       const open = m => { if (valid(s) && active(s) && h.currentId() === d.docId) m.open(h,d.clientX,d.clientY,{hit,returnFocus:d.canvas,pointer:true}); };
@@ -302,7 +297,7 @@ globalThis.WaffleCanvasInput = (() => {
       s.hit=host(s).hit(s.pane.canvas,e.clientX,e.clientY); s.offset=null; s.grip=false;
       s.startWorld=s.hit?.point || world(s,s.start);
       if(!s.pane.input && active(s)){
-        const local=documentHit(s.hit?.doc,s.startWorld,s.pane.view.scale?.());
+        const local=host(s).toolAt?.(s.startWorld,s.pane.view.scale?.());
         if(local){s.hit={...s.hit,...local};s.tool=local.tool||s.tool;}
       }
       if(e.pointerType==="touch" && active(s)){
@@ -316,12 +311,10 @@ globalThis.WaffleCanvasInput = (() => {
       }
       if(active(s)){
         const canvas=s.pane.canvas;
-        for(const [set,name] of [[tools,"waffle-canvas-tool-input"],[sketches,"waffle-sketch-input"]]){
-          if((set.has(canvas)||set===sketches&&e.pointerType==="pen")&&stream(s,e,"start",name)){
-            s.mode="stream";s.stream=name;
-            claimed.set(canvas,{set,cancel:()=>{rollback(s);s.mode="ignored";}});
-            return;
-          }
+        if((sketches.has(canvas)||e.pointerType==="pen")&&stream(s,e,"start")){
+          s.mode="stream";
+          strokes.set(canvas,()=>{rollback(s);s.mode="ignored";});
+          return;
         }
       }
       s.selected=selectedAt(s);
@@ -452,7 +445,7 @@ globalThis.WaffleCanvasInput = (() => {
       if (!cancel) move(s,e);
       hideCue(s);
       if (cancel) { rollback(s); s.mode="ignored"; s.invalid=true; s.tap=null; s.swipe=null; s.velocity=null; }
-      else if(s.mode==="stream") {claimed.delete(s.pane.canvas);stream(s,e,"end");}
+      else if(s.mode==="stream") {strokes.delete(s.pane.canvas);stream(s,e,"end");}
       else if(s.mode==="pending") tap(s,e);
       else if(s.mode==="held") menu(s,e);
       else if(s.mode==="drag" || s.mode==="place") {
@@ -615,7 +608,7 @@ globalThis.WaffleCanvasInput = (() => {
       }
       if(e.type==="pointerdown" && e.pointerType==="mouse") {
         stopMotion(); if(pane) state(pane).recent=-Infinity;
-        if(!pane || e.button!==0 || !sketches.has(pane.canvas)&&!tools.has(pane.canvas))return false;
+        if(!pane || e.button!==0 || !sketches.has(pane.canvas))return false;
         const taken=direct(e,pane),s=state(pane);if(taken&&s.mode==="stream")return true;
         if(taken)reset(s);return false;
       }
@@ -651,11 +644,11 @@ globalThis.WaffleCanvasInput = (() => {
       clear();
     },true);
     // Loading touch-only grips can wait until the next fresh, ordinary finger contact.
-    const needsTouchPrecision=canvas=>!owners.size && !sketches.has(canvas) && !tools.has(canvas);
+    const needsTouchPrecision=canvas=>!owners.size && !sketches.has(canvas);
     // Help › Troubleshooting › Input Diagnostics (input-diagnostics.js) watches what the scheme took while it is open.
     const traced=(e,pane)=>{const taken=handle(e,pane);globalThis.__waffleInputTrace?.(e,taken,pane);return taken;};
     return {handle:traced,clear,prune,stopMotion,needsTouchPrecision};
   }
-  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, documentHit, cancelSketch, setSketchActive:(c,on)=>arm(sketches,c,on),setToolActive:(c,on)=>arm(tools,c,on),
-    ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), setModifiers, modifiers:()=>({...keys})};
+  return {TOUCH, GESTURES, create, orientation, zoomBox, library, registerView, cancelSketch, setSketchActive,
+    ignoreSnap:()=>!!touchEvent?.altKey, surface:c=>surfaces.get(c), stopMotion:v=>coasting.get(v)?.(), isReplay:e=>replayed.has(e), isGrip:e=>grips.has(e), isDrag:e=>drags.has(e), setModifiers, modifiers:()=>({...keys})};
 })();

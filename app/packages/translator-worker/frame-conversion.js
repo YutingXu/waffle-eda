@@ -134,7 +134,7 @@ globalThis.WaffleFrameConversion = (() => {
     };
     const {doc,frame,defs,loc,local,contained,before,names,instances,original,prior} = data;
     const box = S.frameBounds(frame), title = frame.text.trim() || "Sheet";
-    const child = A.sheet("schematic",uniqueName(title,new Set(project.documents.map(d => d.name))));
+    const child = A.projectSheet(project,uniqueName(title,new Set(project.documents.map(d => d.name))),doc);
     if (makeId !== A.id) child.id = makeId();
     child.grid = doc.grid;
     if (doc.hopOvers) child.hopOvers = true;

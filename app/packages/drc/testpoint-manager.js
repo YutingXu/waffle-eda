@@ -33,10 +33,10 @@ globalThis.WaffleTestpointManager = (() => {
       const list = assyBySide[side];
       for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
         const req = Math.max(list[i].clearance, list[j].clearance);
-        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < req) {
+        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < compiled.least(req)) {
           for (const x of [list[i], list[j]]) if (x.net) {
             const arr = spacingIssues.get(x.net) || [];
-            arr.push("Assy TP " + x.c.label + " (" + side + ") closer than " + req + " mm to another probe");
+            arr.push(["Assy TP " + x.c.label + " (" + side + ") closer than ", req, " to another probe"]);
             spacingIssues.set(x.net, arr);
           }
         }
@@ -60,7 +60,7 @@ globalThis.WaffleTestpointManager = (() => {
           for (const s of sidesOf(c[prop])) {
             if (s === "Top") top++; else if (s === "Bottom") bottom++;
             const sr = styleRuleFor(compiled, styleType, c, s);
-            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr))) issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
+            if (!c.sides.includes(s) || (sr && !MR().sideEligible(c, s, sr, compiled))) issues.push(tagLabel + " TP " + c.label + " (" + s + ") violates style rule");
             if (c.sides.includes(s) && sideAllowed(s, usage)) anyOkSide = true;
           }
           if (anyOkSide) valid++;
@@ -75,6 +75,7 @@ globalThis.WaffleTestpointManager = (() => {
       if (assyOk) assyCovered++;
       if (fabUsage?.required && !fabOk) issues.push("Missing fabrication testpoint");
       if (assyUsage?.required && !assyOk) issues.push("Missing assembly testpoint");
+      Waffle.units.record(issues, ...issues.keys());
       violations += issues.length;
 
       const proj = (c, side) => ({itemId: c.itemId, pin: c.pin, kind: c.kind, label: c.label, side, at: c.at, diameter: c.diameter, drill: c.drill});
@@ -97,10 +98,14 @@ globalThis.WaffleTestpointManager = (() => {
     };
   }
 
+  // Where a kind is kept: on a via or a free pad, and per pin on a part.
+  const FIELDS = {fab: ["fabTestpoint", "padFabTestpoints"], assy: ["assyTestpoint", "padAssyTestpoints"]};
+  // The assignments of a kind and which are locked: what Clear all asks about.
+  const assignments = (doc, kind) => doc.items.filter(i => FIELDS[kind].some(f => i[f])).map(i => [i.id, Waffle.locks.is(i), ...FIELDS[kind].map(f => i[f])]);
+
   function applyAssignment(cand, kind, side) {
     if (side != null && !VALID_SIDES.has(side)) fail("Testpoint side must be Top, Bottom, Both, or null.");
-    const field = kind === "assy" ? "assyTestpoint" : "fabTestpoint";
-    const mapField = kind === "assy" ? "padAssyTestpoints" : "padFabTestpoints";
+    const [field, mapField] = FIELDS[kind === "assy" ? "assy" : "fab"];
     if (cand.kind === "via" || cand.kind === "pad") {
       if (side) cand.item[field] = side; else delete cand.item[field];
     } else if (cand.kind === "partPad") {
@@ -181,12 +186,12 @@ globalThis.WaffleTestpointManager = (() => {
       let hit = false;
       if (item.kind === "via" || item.kind === "pad") {
         if (onlyNets && !onlyNets.has(item.net)) continue;
-        for (const [k, f] of [["fab", "fabTestpoint"], ["assy", "assyTestpoint"]]) {
+        for (const [k, [f]] of Object.entries(FIELDS)) {
           if ((kind !== "both" && kind !== k) || !item[f]) continue;
           if (keep) locked++; else { delete item[f]; hit = true; cleared++; }
         }
       } else if (item.kind === "part") {
-        for (const [k, mapField] of [["fab", "padFabTestpoints"], ["assy", "padAssyTestpoints"]]) {
+        for (const [k, [, mapField]] of Object.entries(FIELDS)) {
           if ((kind !== "both" && kind !== k) || !item[mapField]) continue;
           for (const pin of Object.keys(item[mapField])) {
             if (onlyNets && !onlyNets.has(item.pinNets?.[pin])) continue;
@@ -298,10 +303,10 @@ globalThis.WaffleTestpointManager = (() => {
     const clearAll = {label: "Clear all", role: "utility", run: async () => {
       const {kind, selected} = state, nets = selected.size ? [...selected] : undefined;
       if (!nets) {
-        const target = board();
+        const unchanged = G.WaffleProjectSession.holdValue(() => assignments(board(), kind));
         if (!await G.WaffleShell.confirm("This clears assignments on every net, including filtered-out nets. Locked items keep their assignments.",
           {title: "Clear all " + (kind === "fab" ? "fabrication" : "assembly") + " testpoints?", confirmLabel: "Clear all", danger: true}) || !d.open) return false;
-        if (board() !== target) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
+        if (!unchanged()) { setStatus("The board changed. Review the assignments and try again.", "warning"); return false; }
       }
       runEdit("Clear testpoints", doc => {
         const res = clear(doc, {kind, nets});
@@ -310,10 +315,10 @@ globalThis.WaffleTestpointManager = (() => {
       return false;
     }};
     const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
+      paint();
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
-        await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()})));
-        setStatus("Exported " + name);
+        if (await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()}))) !== false) setStatus("Exported " + name);
       } catch (e) { setStatus(e.message, "danger"); }
       return false;
     }};
@@ -327,7 +332,8 @@ globalThis.WaffleTestpointManager = (() => {
       cachedDoc = doc; cachedRev = rev; cachedLen = len;
       return cachedRep = analyze(doc, defs(), R().effective(doc, project()), {project: project()});
     }
-    function paint(forceAnalyze = false) {
+    const paint = forceAnalyze => { G.WaffleUIKit.keepFocus(tbody, () => draw(forceAnalyze)); };
+    function draw(forceAnalyze) {
       if (forceAnalyze) cachedRep = null;
       paintedDuringEdit = true;
       fabBtn.setAttribute("aria-checked", String(state.kind === "fab")); fabBtn.tabIndex = state.kind === "fab" ? 0 : -1;
@@ -338,7 +344,7 @@ globalThis.WaffleTestpointManager = (() => {
       const doc = board(), rep = getReport(doc);
       const cov = state.kind === "assy" ? rep.summary.assyCovered : rep.summary.fabCovered;
       const pct = state.kind === "assy" ? rep.summary.assyPercent : rep.summary.fabPercent;
-      setStatus(cov + " of " + rep.summary.totalNets + " nets covered (" + pct + "\u00a0%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
+      setStatus(cov + " of " + WaffleI18n.plural(rep.summary.totalNets, "net") + " covered (" + pct + "\u00a0%)" + (rep.summary.violations ? " · " + rep.summary.violations + " issue" + (rep.summary.violations === 1 ? "" : "s") : ""));
 
       const rawQ = String(state.query || "").trim(), q = rawQ.toLowerCase();
       const qf = rawQ ? G.WaffleQueryFilter?.compile?.(rawQ, project(), doc, {defs: defs(), domain: "nets"}) : null;
@@ -352,10 +358,11 @@ globalThis.WaffleTestpointManager = (() => {
       tbody.replaceChildren();
       for (const row of rows) {
         const tr = el("tr"), list = state.kind === "assy" ? row.assy : row.fab;
+        tr.dataset.key = row.net;
         if (state.selected.has(row.net)) tr.setAttribute("aria-selected", "true");
         const tdStatus = el("td"), badge = el("span", row.issues.length ? "Issue" : list.length ? "Covered" : "Uncovered", "ui-badge");
         badge.dataset.tone = row.issues.length ? "danger" : list.length ? "success" : "warning";
-        if (row.issues.length) badge.title = row.issues.join("; ");
+        if (row.issues.length) badge.title = row.issues.map((_, i) => Waffle.units.told(row.issues, i, host?.units?.())).join("; ");
         tdStatus.append(badge);
 
         const tdAct = el("td"), acts = el("span", null, "ui-row-actions"), actBtn = btn(list.length ? "Clear" : "Assign", ev => {

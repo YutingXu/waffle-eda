@@ -81,16 +81,27 @@ async function test() {
   assert.ok(new TextDecoder().decode(sheetFile.bytes).includes('LINK'));
   const placed=board.items.find(item=>item.kind==='part');
   const definition=p.library.find(def=>def.id===placed.def);
-  const artworkLayer='Mechanical 17';
-  const footprint={...definition.footprint,shapes:[{kind:'path',layer:artworkLayer,points:[[0,0],[1,0]],width:.1}]};
-  const artworkProject=Waffle.project('Footprint artwork');
-  artworkProject.documents=artworkProject.documents.filter(d=>d.kind==='pcb');
-  artworkProject.documents[0].items=[placed];
-  artworkProject.library=[{...definition,footprint}];
-  const altiumArtwork=await E.prepare({format:'altium',project:artworkProject});
-  assert.deepEqual(altiumArtwork.summary.lost,[{label:'Footprint graphic',count:1,
-    detail:`Graphics on layers Altium has no equivalent for (${artworkLayer}) omitted.`}]);
-  assert.ok(altiumArtwork.summary.kept.some(row=>row.label==='Component' && row.count===1));
+  // Altium sets no limit to mechanical layers, but its layer ID counts them up to 32767: a drawing on one of those comes
+  // back on its layer, and one on a layer past them is counted as lost.
+  const drawnOn=async layer=>{
+    const footprint={...definition.footprint,shapes:[{kind:'path',layer,points:[[0,0],[1,0]],width:.1}]};
+    const project=Waffle.project('Footprint artwork');
+    project.documents=project.documents.filter(d=>d.kind==='pcb');
+    project.documents[0].items=[placed];
+    project.library=[{...definition,footprint}];
+    const {summary,files}=await E.prepare({format:'altium',project}), file=files.find(f=>f.name.endsWith('.PcbDoc'));
+    const again=await C.import([{name:file.name,bytes:file.bytes}]);
+    return {...summary,layers:again.model.library.flatMap(def=>def.footprint.shapes).map(s=>s.layer)};
+  };
+  for(const n of [17,33]){
+    const drawn=await drawnOn('Mechanical '+n);
+    assert.deepEqual(drawn.lost,[]);assert.deepEqual([...drawn.layers],['MECHANICAL'+n]);
+  }
+  const altiumArtwork=await drawnOn('Mechanical 32768');
+  assert.equal(altiumArtwork.layers.length,0);
+  assert.deepEqual(altiumArtwork.lost,[{label:'Footprint graphic',count:1,
+    detail:'Graphics on layers Altium has no equivalent for (Mechanical 32768) omitted.'}]);
+  assert.ok(altiumArtwork.kept.some(row=>row.label==='Component' && row.count===1));
 
   // The ordinary worker's source-format action also handles EAGLE pairs. Its verified
   // originals can contribute otherwise uneditable records while live edits take precedence.
@@ -140,13 +151,13 @@ async function test() {
   bare.documents[0].items.push({id:'t',kind:'track',width:.25,points:[[0,0],[5,0]],layer:'Top'});
   const pads=Waffle.project('Standalone pads');pads.library=[];pads.documents=pads.documents.filter(d=>d.kind==='pcb');
   const pad={kind:'pad',w:1,h:1,layer:'Top',shape:'round'};
-  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'omitted',x:3,y:0,drill:2});
+  pads.documents[0].items.push({...pad,id:'usable',x:0,y:0},{...pad,id:'hole',x:3,y:0,drill:2},{...pad,id:'omitted',x:6,y:0,w:0});
   const padPlan=await E.prepare({format:'kicad',project:pads});
-  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:1}]);
-  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads with inconsistent copper or drill dimensions omitted.'}]);
+  assert.deepEqual(padPlan.summary.kept.filter(row=>row.label==='Pad'),[{label:'Pad',count:2}]);
+  assert.deepEqual(padPlan.summary.lost,[{label:'Pad',count:1,detail:'Pads without a valid position, size or drill omitted.'}]);
   assert.ok(!Object.values(padPlan.summary).flat().some(row=>row.label==='Footprint pad'));
   const boardText=padPlan.files.find(f=>f.name.endsWith('.kicad_pcb')).text;
-  assert.equal(boardText.match(/\(footprint\s/g).length,1);
+  assert.equal(boardText.match(/\(footprint\s/g).length,2);assert.match(boardText,/np_thru_hole circle [^\n]*\(drill 2\)/);
   const artwork=Waffle.project('Two fabrication layers');
   artwork.documents=[{...bare.documents[0],items:Array.from({length:18},(_,i)=>({id:'fab-'+i,kind:'graphic',
     points:[[i,0],[i,1]],width:.1,layer:i===0?'Mechanical 14':'Mechanical 13'}))}];
@@ -181,7 +192,7 @@ async function test() {
   for (const format of ['kicad','altium']) {
     const actual=await E.prepare({format,project:bare});
     assert.equal(usedRules(actual),3,format+' named or modified rules');
-    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,1);
+    if (format==='kicad') assert.equal(actual.summary.lost.find(r=>r.label==='Design rule').count,2,'the disabled rule, and the one below a rule for the same objects');
   }
   const classic='(kicad_pcb (version 20211014) (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net_class "Default" "" (clearance 0.2)) (segment (start 0 0) (end 5 0) (width 0.2) (layer "F.Cu")))';
   const sourceRule=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(classic)}]);
@@ -189,16 +200,14 @@ async function test() {
   assert.deepEqual(Array.from(owned).filter(r=>r.explicit).map(r=>r.type),['clearance']);
   for (const format of ['kicad','altium'])
     assert.equal(usedRules(await E.prepare({format,project:sourceRule.model,provenance:sourceRule.provenance})),1,
-      'Source provided the stock clearance, while the importer supplied width and pad-only drill defaults.');
+      'Source provided the stock clearance, while the importer supplied the width and silkscreen defaults.');
   const editedDefault=Waffle.clone(sourceRule.model);
-  const padLimit=editedDefault.rules.list.find(rule=>rule.type==='holeSize');
-  assert.equal(padLimit.scope.source,'pad');
-  padLimit.name='Authored pad drill';
+  editedDefault.rules.list.find(rule=>rule.type==='silkToMask').name='Authored silkscreen gap';
   const explicitWidth=await C.import([{name:'one.kicad_pcb',bytes:new TextEncoder().encode(
     classic.replace('(clearance 0.2)','(clearance 0.2) (trace_width 0.25)'))}]);
   for (const format of ['kicad','altium']) {
     assert.equal(usedRules(await E.prepare({format,project:editedDefault,provenance:sourceRule.provenance})),2,
-      'An edited pad fallback becomes an authored rule even while it retains its template identity.');
+      'An edited importer default becomes an authored rule even while it retains its template identity.');
     assert.equal(usedRules(await E.prepare({format,project:explicitWidth.model,provenance:explicitWidth.provenance})),2,
       'Source width and clearance both count even when they equal the importer defaults.');
   }
@@ -216,5 +225,5 @@ async function test() {
   assert.equal((await E.exportImported({session:altered,project:p,choice:'export'})).reason,'[Choose source again]');
 }
 require("../support/async-suite.cjs")(async()=>{
-  try{await test();}finally{C.cancel();cleanup();}
+  try{await test();}finally{cleanup();}
 });

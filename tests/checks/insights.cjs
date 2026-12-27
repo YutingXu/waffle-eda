@@ -7,7 +7,7 @@
 // Run: scripts/test-jsc.sh insights   (or node tests/checks/insights.cjs)
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
-  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch", "problem-marks", "insights-findings", "checks", "insights-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../pcb/dense-board.js");
 const A = Waffle, I = WaffleInsights, S = WaffleStackup, R = WaffleRules, PP = WafflePolygonPour, U = WaffleUndoStore;
 const now = () => globalThis.performance?.now?.() ?? Date.now();

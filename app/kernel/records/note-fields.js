@@ -54,11 +54,13 @@ globalThis.WaffleNoteFields = (() => {
     const U=globalThis.WaffleUndoStore;
     return U?.documentVersions?.(doc,project) ?? U?.verifiedDocumentVersions?.(doc,project) ?? null;
   }
+  // (A board without versions whose list is frozen, as a pour solved ahead of a drop has, is kept by that list.)
   function sheetIndex(project,doc) {
-    const v=versionsOf(doc,project);
-    let ix=v && sheets.get(doc);
+    const v=versionsOf(doc,project), fixed=!v && Object.isFrozen(doc.items);
+    let ix=(v || fixed) && sheets.get(doc);
+    if (fixed && ix?.list===doc.items) return ix;
     if (ix && ix.rev===v.items && ix.floor===v.floor) return ix;
-    if (ix && ix.floor===v.floor) {
+    if (v && ix?.floor===v.floor) {
       const delta=globalThis.WaffleUndoStore?.recordedChanges?.(doc,ix.seq);
       if (delta?.ids) {
         for (const id of delta.ids) remove(ix,id);
@@ -70,6 +72,7 @@ globalThis.WaffleNoteFields = (() => {
       for (const item of doc.items || []) add(ix,item);
     }
     if (v) {ix.rev=v.items;ix.seq=v.seq;ix.floor=v.floor;sheets.set(doc,ix);}
+    else if (fixed) {ix.list=doc.items;sheets.set(doc,ix);}
     return ix;
   }
   function definition(project,doc,id) {
@@ -274,7 +277,8 @@ globalThis.WaffleNoteFields = (() => {
   function resolve(project,doc,expression,prior,opts={}) {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
-    if ((q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
+    // (opts.mentions false: a text that holds no mentions, whether or not their module is loaded)
+    if (opts.mentions !== false && (q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
       const targetDoc=q.sheet ? docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet)) : doc;
       if (q.sheet && !targetDoc) return {text:"⟦"+q.text+"⟧",broken:true,code:"missing",binding:null,sourceId:"",label:q.text,raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,candidates:[]};
       const dotPart=/\.[^.]+$/.exec(q.text)?.[0] || "";

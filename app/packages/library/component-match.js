@@ -715,7 +715,7 @@ globalThis.WaffleComponentMatch = (() => {
       score += Math.round(46 * equal / total);
       if (equal === total && total >= 2) score += 16;
       if (ap.size && bp.size) score -= Math.round(12 * (1 - equal / total));
-      reasons.push("Same nets on " + equal + " of " + total + " pins" + (renamed ? " (" + renamed + " after net rename)" : ""));
+      reasons.push("Same nets on " + equal + " of " + total + (total === 1 ? " pin" : " pins") + (renamed ? " (" + renamed + " after net rename)" : ""));
     }
     if (lib) {score += 17; reasons.push("Same library part");}
     if (fp) {score += 14; reasons.push("Same footprint");}

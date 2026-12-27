@@ -41,6 +41,36 @@ const d0 = M.metrics("nets", nets[1]);
 assert.equal(d0.status, "pass", [...d0.fails].join());
 assert.equal(M.metrics("nets", nets[2]).status, "pass", "GND passes the default width rule");
 
+// A pair's nets are held to the width the check holds them to: Width's, and on a board with rules from Altium the pair rule's,
+// beside a Width rule made or changed in Waffle.
+{
+  const strict = JSON.parse(JSON.stringify(R.effective(doc, project)));
+  strict.list.find(r => r.type === "width").min = .18;
+  const pair = strict.list.find(r => r.type === "diffPairsRouting"), stock = JSON.parse(JSON.stringify(R.migrate(R.defaults()).list.find(r => r.type === "diffPairsRouting")));
+  pair.widthMin = .12;
+  const status = (altium, change, source) => {change?.(strict); const own = withRules(strict); if (altium) for (const r of own.rules.list) if (r.type === "width") r.origin = {kind: "import", tool: "Altium", board: doc.id, record: 1, limits: R.widthLimits({...r, ...source})};
+    const m = K.model(own, own.documents[0], defs); return m.metrics("nets", m.rows("nets").find(r => r.name === "USB_P")).status;};
+  assert.deepEqual([status(false), status(true)], ["fail", "pass"], "without and with a rule from Altium");
+  assert.equal(status(true, null, {min: .1}), "fail", "a Width rule changed after the import");
+  assert.deepEqual([status(true, s => {for (const r of s.list) if (r.type === "diffPairsRouting") r.enabled = false;}), status(true, () => {Object.assign(pair, stock, {id: pair.id, priority: pair.priority, gapMin: .11});})], ["fail", "fail"], "no pair rule, and one with Waffle's default widths");
+}
+
+// The min gap of a pair rule from Altium is not a check there, nor here: Clearance holds the space between the nets.
+{
+  const wide = JSON.parse(JSON.stringify(R.effective(doc, project)));
+  for (const r of wide.list) if (r.type === "diffPairsRouting") r.gapMin = r.gapPreferred = .19;
+  const status = (origin, scope) => {
+    const own = withRules(wide);
+    if (scope) for (const r of own.rules.list) if (r.type === "clearance") r.scope = scope;
+    for (const r of own.rules.list) if (r.type === "diffPairsRouting") {delete r.origin; if (origin) r.origin = origin;}
+    const m = K.model(own, own.documents[0], defs), row = m.metrics("pairs", m.rows("pairs")[0]);
+    row.heavy();
+    return row.fails.has("gapActual");
+  };
+  const altium = {kind: "import", tool: "Altium", board: doc.id, record: 1};
+  assert.deepEqual([status(), status(altium), status(altium, WaffleDesignQueryRecord.selector("net", "GND"))], [true, false, true], "a Waffle rule, a rule from Altium, and one where no Clearance rule governs the pair");
+}
+
 // ---- edits write scoped rules (one change each) ---------------------------------------------------
 let set = JSON.parse(JSON.stringify(R.effective(doc, project)));
 const msg = K.setCell(set, "nets", nets[0], "lengthMin", 15, M);
@@ -285,4 +315,28 @@ assert.ok(tVisible < 300, "40 visible rows " + tVisible + " ms");
 assert.ok(tAll < 3000, "all 3000 rows " + tAll + " ms");
 const tp = Date.now(), ph = BM.rows("physical"); for (const r of ph) BM.metrics("physical", r).heavy(); const tPhys = Date.now() - tp;
 assert.ok(tPhys < 2000, "physical " + tPhys + " ms");
+// ---- the Spacing tab's Check clearance counts what poured copper breaks, by the classes of its nets -------------
+{
+  const {appFile} = require("../support/app-source-paths.cjs"), dom = require("../library/support/mini-dom.cjs").createMiniDOM({syncRaf: true});
+  const before = Object.fromEntries(["document", "requestAnimationFrame", "ResizeObserver", "WaffleNavHost"].map(k => [k, globalThis[k]]));
+  globalThis.document = dom.doc; globalThis.requestAnimationFrame = fn => { fn(); return 0; };
+  try {
+    for (const m of ["i18n", "nav-common", "dialog", "shell/ui/kit", "windowed-table", "pcb-pours", "drc-pours", "constraints-view"]) require(appFile(m + ".js"));
+    const box = (x, y, X, Y) => [[[x, y], [X, y], [X, Y], [x, Y]]], set = R.create();
+    set.netClasses = {Power: ["VCC"], Fast: ["CLK"]};
+    // Copper of VCC over a track of CLK, and beside copper of a net in no class.
+    const board = {kind: "pcb", id: "b", name: "Board", outline: box(0, 0, 40, 30)[0], items: [track("t", "CLK", "Top", .2, [[4, 5], [4, 7]])],
+      pcbDrawing: {annotations: {}, pours: [WafflePCBPours.region(box(3, 4, 5, 8), "Top", "VCC", {}), WafflePCBPours.region(box(5.05, 4, 9, 8), "Top", "GND", {})]}};
+    const p = {name: "P", library: [], documents: [board]};
+    R.store(board, p, set);
+    const tool = WaffleConstraintsView.open({project: p, doc: board, defs, info() {}, edit: fn => { fn(); return true; }});
+    globalThis.WaffleNavHost = {units: () => "mm"};   // for the kit's redraw; the window itself has no editor here
+    const press = text => tool.querySelectorAll("button").find(b => b.textContent === text).onclick();
+    press("Spacing"); press("Check clearance");
+    const table = tool.querySelectorAll("table").find(t => t.getAttribute("aria-label") === "Class-to-class clearance"), rows = table.querySelectorAll("tr"), names = rows[0].querySelectorAll("th").map(x => x.textContent);
+    const counts = {};
+    for (const row of rows.slice(1)) row.children.forEach((cell, k) => { const n = cell.querySelector(".cm-hits.fail"); if (n) counts[row.children[0].textContent + " " + names[k]] = n.textContent; });
+    assert.deepEqual(counts, {"All Power": "1", "Fast Power": "1"});
+  } finally { Object.assign(globalThis, before); }
+}
 console.log("constraints: nets, classes, pairs, groups, physical, spacing, templates, CSV, MCP OK; 25.6k objects: index+rows " + tRows + " ms, 40 rows " + tVisible + " ms, all 3000 " + tAll + " ms, physical " + tPhys + " ms");

@@ -3,6 +3,8 @@ globalThis.WaffleEasyEDAProWriter = (() => {
   // Layer numbers and units (10 mil on the sheet, 1 mil on the board) are the importer's (import-easyeda.js).
   const tables=()=>WaffleEasyEDAImport.tables;
   const titles={1:"TOP",2:"BOTTOM",3:"TOP_SILK",4:"BOTTOM_SILK",5:"TOP_SOLDER_MASK",6:"BOTTOM_SOLDER_MASK",7:"TOP_PASTE_MASK",8:"BOTTOM_PASTE_MASK",9:"TOP_ASSEMBLY",10:"BOTTOM_ASSEMBLY",11:"OUTLINE",12:"MULTI",13:"DOCUMENT"};
+  // EasyEDA Pro's custom layers, which take the mechanical layers it has none for.
+  const CUSTOM=Array.from({length:30},(_,i)=>71+i);
   const palette={1:"#ff0000",2:"#0000ff",3:"#ffcc00",4:"#33cc66",11:"#cc00cc"};
   const types={0:1,1:3,2:2,4:0,7:4}, loc=i=>[i.x,i.y];
   const encode=rows=>rows.map(r=>JSON.stringify(r)).join("\n")+"\n";
@@ -31,8 +33,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       claimed.set(v,i.id);return v;
     };
     // A Pro board keeps each component's Unique ID on its COMPONENT row; the Designator ATTR names it.
+    const sourceRows=d=>(c.source(d)?.lines || []).flatMap(line=>{try{const r=JSON.parse(line);return Array.isArray(r)?[r]:[];}catch{return []; /* silent: probe (a line that is no JSON row holds no Unique ID and no layer) */}});
     function heldIds(d) {
-      const rows=(c.source(d)?.lines || []).flatMap(line=>{try{const r=JSON.parse(line);return Array.isArray(r)?[r]:[];}catch{return []; /* silent: probe (a line that is no JSON row holds no Unique ID) */}});
+      const rows=sourceRows(d);
       const byComponent=new Map(rows.filter(r=>r[0]==="COMPONENT").map(r=>[r[1],r[7]?.["Unique ID"]]));
       return new Map(rows.filter(r=>r[0]==="ATTR" && r[7]==="Designator" && byComponent.get(r[3])).map(r=>[String(r[8]),byComponent.get(r[3])]));
     }
@@ -66,7 +69,13 @@ globalThis.WaffleEasyEDAProWriter = (() => {
     const keptIds=new Set();
     const id=()=>"\u0001"+(++seq)+"\u0002";
     const add=(kind,status,why,count)=>c.add(kind,status,doc,owner,why,count);
-    const {U,MIL,proLayer:layerNumber}=tables();
+    const {U,MIL,proLayer}=tables(), boardDocs=docs.filter(d=>d.kind==="pcb"), spare=WaffleImportFormats.spareLayers(CUSTOM,boardDocs), layerRows=new Map();
+    // A layer of the designer's own that was read from Pro keeps its number and its row.
+    for(const d of boardDocs)if(d.layerNames)for(const r of sourceRows(d))if(r[0]==="LAYER")for(const [key,name] of Object.entries(d.layerNames))
+      if(name===String(r[3] || r[2]) && !proLayer(key)){spare.hold(key,+r[1]);if(spare.number(key)===+r[1])layerRows.set(+r[1],r);}
+    const layerNumber=name=>proLayer(name) || spare.number(name);
+    // Whether an original record is on the layer its object is written on now.
+    const sameLayer=(r,i)=>proLayer(i.layer) || !["LINE","ARC","POLY","FILL"].includes(r[0]) || spare.number(i.layer)===+r[4];
     const sp=p=>[c.round(p[0]/U),c.round(-p[1]/U)], bp=p=>[c.round(p[0]/MIL),c.round(-p[1]/MIL)];
     const mil=n=>c.round(n/MIL);
     const pack=(name,rows)=>files.push({name,rows});
@@ -253,7 +262,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         }
         const net=String(i.net || "");if(net)nets.add(net);
         const raw=c.source(d)?.record(i);
-        if(raw){const r=JSON.parse(raw);if(!r[2] && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);keptIds.add(String(r[1]));if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
+        if(raw){const r=JSON.parse(raw);if(!r[2] && sameLayer(r,i) && (r[0]!=="VIA" || !r[4]) && ["LINE","ARC","PAD","VIA","POLY","FILL","POUR"].includes(r[0])){out.push(r);keptIds.add(String(r[1]));if(i.layer)layer(i.layer);add(i.kind,"kept","Verified unchanged original Pro record retained.");continue;}}
         const l=layer(i.layer || "Top");
         if(i.kind==="part"){
           const def=c.defs.get(i.def);if(!Waffle.placedFootprint(c.defs,i,d))ok=false;
@@ -280,7 +289,9 @@ globalThis.WaffleEasyEDAProWriter = (() => {
         out.push(["POLY",id(),0,"",11,0,[...ps[0],"L",...ps.slice(1).flat(),...ps[0]],0]);add("Board outline",loop.some(s=>s.kind==="arc")?"approximated":"kept",loop.some(s=>s.kind==="arc")?"Curved segments exported as a closed polyline.":undefined);
       }
       const rows=[...header("PCB","1.8",{editorVersion:"2.2",importFlag:0}),["CANVAS",0,0,"mil",5,5,5,5,1,1,2,0,5]];
-      for(const l of [...usedLayers].sort((a,b)=>a-b)){const title=titles[l] || "INNER_"+(l-14);rows.push(["LAYER",l,title,title,3,palette[l] || "#bbbbbb",1,palette[l] || "#777777",.5]);}
+      const own=spare.names();
+      for(const l of [...usedLayers].filter(l=>!own.has(l)).sort((a,b)=>a-b)){const title=titles[l] || "INNER_"+(l-14);rows.push(["LAYER",l,title,title,3,palette[l] || "#bbbbbb",1,palette[l] || "#777777",.5]);}
+      for(const [l,name] of own)rows.push(layerRows.get(l) || ["LAYER",l,"CUSTOM",name,3,"#bbbbbb",1,"#777777",.5]);
       for(const name of nets)rows.push(["NET",name,null,null,1,null,0,null]);
       const source=c.source(d),legacy=/(?:^|\/)PCB\/([^/]+)\.epcb$/i.exec(source?.path || "");
       const idPCB=legacy && !meta.pcbs[legacy[1]]?legacy[1]:uuid("pcb/"+d.id);meta.pcbs[idPCB]=d.name;pcbKeys.push({id:idPCB,source:source?.manifest,key:legacy?.[1]});pack("PCB/"+idPCB+".epcb",[...rows,...out]);
@@ -288,6 +299,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       if(rules)add("Board design rules","dropped","Pro rule definitions are not written; configure the destination board rules before fabrication.",rules.list?.length || 1);
     }
     for(const d of docs){doc=d;owner=null;c.check();if(d.kind==="pcb")pcb(d);else schematic(d);owner=null;add(d.kind==="pcb"?"PCB document":"Schematic document","kept");}
+    for(const note of spare.notes("EasyEDA"))c.add("Mechanical layer","approximated",boardDocs[0] || docs[0],null,note);
     const groups=Object.keys(meta.schematics);
     const claimedGroups=new Set(),boards=new Map();
     function board(name,value){const base=name;let n=2;while(boards.has(name))name=base+" "+n++;boards.set(name,value);}

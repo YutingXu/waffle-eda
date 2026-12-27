@@ -350,7 +350,8 @@ def item_shapes():
         "track": obj({**path, "width": NNM, "layer": STRING, "net": TEXT, "teardrop": BOOL},
                      ["points"]),
         "graphic": obj({**path, **shape, "width": NNM, "layer": STRING, "text": TEXT}, ["points"]),
-        "polygon": obj({"points": seq(POINT, minItems=3), "layer": STRING, "net": TEXT,
+        "polygon": obj({"points": seq(POINT, minItems=3), "layer": STRING, "net": TEXT, "clearance": NNM,
+                        "clearanceMode": {**const("minimum"), "description": "The clearance is the least the pour keeps: a larger rule gap applies."},
                         "width": NNM, "pour": BOOL, "planeVoid": BOOL, "powerPlane": obj({
                             "sourceLayer": STRING,
                             "pad": r("planeRelief"), "via": r("planeRelief"),

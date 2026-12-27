@@ -143,7 +143,7 @@ globalThis.WaffleEditorFiles = (() => {
       const done = await before(async () => { rules = await fab(project); }, project);
       if (!done) return;
       if (done !== "shown") show(project,project.documents[0].id);
-      info(rules ? "Project created with " + rules + " rules" : "Project created");
+      info(rules ? "Project created with " + WaffleI18n.plural(rules, "rule") : "Project created");
     },"Create",undefined,"app");
   }
   function validName(host,name,kind,id) {
@@ -178,17 +178,19 @@ globalThis.WaffleEditorFiles = (() => {
         catch (error) { if (here()) host.info(error.message); return; }
       }
       if (!here() || !validName(host,name,kind)) return;
-      const offered = globalThis.Waffle.sheet(kind,name);
+      const {sheet,projectSheet} = globalThis.Waffle, offered = board ? sheet(kind,name) : projectSheet(host.project(),name);
       globalThis.WafflePrefs?.sheetDefaults?.(offered);
       accept(offered);
     },"Add");
   }
   function renameDocument(host) {
-    const doc = host.doc();
+    const doc = host.doc(), {id} = doc;
     if (host.folderProject()?.standalone) { host.info("Rename this document in the file manager after closing it."); return; }
-    promptValue("Rename document",doc.name,name => {
-      // (A change read from disk while the dialog was open replaced the document: nothing is renamed, and it says so.)
-      if (host.docById(doc.id) !== doc) { host.info(doc.name + " was not renamed: the project changed in another window while the dialog was open. Rename it again."); host.canvas().focus(); return; }
+    const held = globalThis.WaffleProjectSession.capture(host,{object:false}), was = doc.name;
+    promptValue("Rename document",was,name => {
+      // (A document renamed or removed elsewhere while the dialog was open is not renamed, and it says so.)
+      const doc = held() && host.docById(id);
+      if (doc?.name !== was) { host.info(was + " was not renamed: the project changed in another window while the dialog was open. Rename it again."); host.canvas().focus(); return; }
       if (doc.name !== name && validName(host,name,doc.kind,doc.id))
         host.edit(() => {doc.name = name;},"Rename document",[{doc,items:[],fields:["name"]}],{documents:[doc.id]});
       host.canvas().focus();
@@ -459,7 +461,7 @@ globalThis.WaffleEditorFiles = (() => {
           opened = await openFolder(first.memberPath ? {...first.folderProject,memberPath:first.memberPath} : first.folderProject);
         } else {
           try {
-            opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{host,openFolder,signal:options.signal});
+            opened = await (await WaffleLazy.need("WaffleProjectArchiveUI")).open(first,{openFolder,signal:options.signal});
           } catch (zipError) {
             if (zipError?.name === "AbortError" || ["cancelled","stale_target"].includes(zipError?.code)) throw zipError;
             const bytes = new Uint8Array(await first.arrayBuffer());

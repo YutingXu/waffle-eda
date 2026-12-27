@@ -26,10 +26,8 @@
 // there are several (problem-marks.js). PCB overviews group nearby projected components. A click goes
 // to a problem of the component whose badge is drawn.
 globalThis.WaffleChecksCross = (() => {
-  const G = globalThis, K = () => G.WaffleChecks;
-  const CHECKS = [["cross.sync", "WaffleECO", ["warning"]], ["cross.pinMatrix", "WaffleERC", ["error", "warning"]],
-    ["cross.intent", "WaffleSignals", ["error", "warning", "hint"]], ["cross.footprintPins", "WaffleChecks", ["warning"]]]
-    .map(([id, module, tiers]) => ({id, domains: ["schematic", "layout"], tiers, module, incremental: "project", cost: id === "cross.sync" ? "heavy" : "cheap"}));
+  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
+  const CHECKS = ["cross.sync", "cross.pinMatrix", "cross.intent", "cross.footprintPins"].map(id => ({id}));
   const up = s => String(s ?? "").trim().toUpperCase();
 
   // ---------------------------------------------------------------- findings → violations
@@ -94,16 +92,17 @@ globalThis.WaffleChecksCross = (() => {
       catch (e) { notes.push(b.name + ": " + e.message); }
     }
   }
-  // The schematic net of each component pin (ref/pin), from the live ERC compile when there is one.
-  function schematicNets(p) {
-    const hier = K().state?.("erc")?.hierarchy, out = new Map();
+  // The schematic net of each component pin (ref/pin), from the compiled project.
+  function schematicNets(hier) {
+    const out = new Map();
     for (const n of hier?.nets || []) for (const x of n.pins) out.set(up(x.ref) + "/" + x.pin.number, n.name);
     return out;
   }
-  function pinMatrix(p, out) {
-    const E = G.WaffleERC;
-    if (!E?.settings) return;
-    const cfg = E.settings(p), defs = defsOf(p), sch = schematicNets(p), schDefs = new Map(), refs = boardRefs(p);
+  // Board nets that connect pins the ERC matrix forbids. The compiled project is read only when there is one.
+  function pinConflicts(p) {
+    const E = G.WaffleERC, out = [];
+    if (!E?.settings) return out;
+    const cfg = E.settings(p), defs = defsOf(p), schDefs = new Map(), refs = boardRefs(p);
     for (const s of p.documents.filter(d => d.kind === "schematic")) for (const i of partsOf(s)) if (defs.get(i.def)?.symbol) for (const r of refs(s, i)) schDefs.set(r, defs.get(i.def));
     const CLASS = {Warning: "warning", Error: "error", Fatal: "error"}, PIN = E.PIN_TYPES;
     for (const b of p.documents.filter(d => d.kind === "pcb")) {
@@ -125,16 +124,21 @@ globalThis.WaffleChecksCross = (() => {
           if (!CLASS[mode] || (a === c && typed.get(a).length < 2)) continue;
           const involved = a === c ? typed.get(a) : [...typed.get(a), ...typed.get(c)];
           // Pins the schematic already joins: ERC reports them there.
-          const names = new Set(involved.map(v => sch.get(up(v.part.ref) + "/" + v.num)));
-          if (names.size === 1 && !names.has(undefined)) continue;
+          const joined = sch => { const names = new Set(involved.map(v => sch.get(up(v.part.ref) + "/" + v.num))); return names.size === 1 && !names.has(undefined); };
           const pinText = v => PIN[E.pinType(v.q)] + " pin " + v.part.ref + "-" + v.num;
-          out.push({check: "cross.pinMatrix", severity: CLASS[mode], doc: b.id, domain: "layout", objects: involved.slice(0, 8).map(v => ({doc: b.id, id: v.part.id})),
+          out.push({joined, row: {check: "cross.pinMatrix", severity: CLASS[mode], doc: b.id, domain: "layout", objects: involved.slice(0, 8).map(v => ({doc: b.id, id: v.part.id})),
             at: [{doc: b.id, point: [involved[0].part.x, involved[0].part.y]}], sig: net + "|" + a + "," + c, subject: {net},
             text: "Board net " + net + " connects " + (a === c ? "multiple " + PIN[a] + " pins" : PIN[a] + " and " + PIN[c] + " pins") + " (" + involved.slice(0, 4).map(pinText).join(", ") +
-              (involved.length > 4 ? " and " + (involved.length - 4) + " more" : "") + "), which the schematic keeps apart"});
+              (involved.length > 4 ? " and " + (involved.length - 4) + " more" : "") + "), which the schematic keeps apart"}});
         }
       }
     }
+    return out;
+  }
+  function pinMatrix(conflicts, hier, out) {
+    if (!conflicts.length) return;
+    const sch = schematicNets(hier);
+    for (const c of conflicts) if (!c.joined(sch)) out.push(c.row);
   }
   function footprintPins(p, out) {
     const defs = defsOf(p), seen = new Set(), sheets = p.documents.filter(d => d.kind === "schematic");
@@ -184,11 +188,11 @@ globalThis.WaffleChecksCross = (() => {
   }
   // Every cross-domain finding of a project (headless and live).
   function run(p, o = {}, online) {
-    const {findings:out = [], notes = []} = online || {};
+    const {findings:out = [], notes = [], conflicts, hierarchy = K().state?.("erc")?.hierarchy} = online || {};
     const want = id => !o.checks?.length || o.checks.some(c => id === c || id.startsWith(c + ".") || c.startsWith(id));
     if (!p.documents.some(d => d.kind === "pcb") || !p.documents.some(d => d.kind === "schematic")) return {list: [], notes};
     if (want("cross.sync") && !online) sync(p, out, notes);
-    if (want("cross.pinMatrix")) pinMatrix(p, out);
+    if (want("cross.pinMatrix")) pinMatrix(conflicts || pinConflicts(p), hierarchy, out);
     if (want("cross.intent")) intent(p, out, notes);
     if (want("cross.footprintPins")) footprintPins(p, out);
     return {list: out.map(fromCross).filter(Boolean), notes};
@@ -209,13 +213,16 @@ globalThis.WaffleChecksCross = (() => {
     S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
+      reads: versionsOf,
       due(p) {
         return state.project !== p || state.versions == null || state.versions !== versionsOf(p) || state.disk !== diskVersion();
       },
       *start(p) {
         while (h.drag?.()?.before) yield S.WAIT;
-        const revision = h.revision?.(), versions = versionsOf(p), disk = diskVersion();
-        const current = () => h.project?.() === p && h.revision?.() === revision && diskVersion() === disk && !h.drag?.()?.before;
+        const versions = versionsOf(p), disk = diskVersion();
+        // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
+        const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
+        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk && !h.drag?.()?.before;
         const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
         const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
         try {
@@ -239,9 +246,15 @@ globalThis.WaffleChecksCross = (() => {
             else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
             for (const row of result?.findings || []) findings.push(row);
           }
+          if (!current()) return retry();
+          // The live check's reply has no compiled project: the design worker sends it when asked.
+          const conflicts = pinConflicts(p);
+          let hierarchy;
+          if (conflicts.length) try { hierarchy = yield K().state?.("erc")?.requestHierarchy?.(controller.signal); }
+          catch (e) { if (e?.name !== "AbortError") throw e; return retry(); }
           if (!current() || versions != null && versions !== versionsOf(p)) return retry();
           for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
-          const r = run(p, {}, {findings, notes});
+          const r = run(p, {}, {findings, notes, conflicts, hierarchy});
           state = {project:p, versions:versionsOf(p), disk};
           K().publish("project", "cross", r.list, x => x);
           return r;
@@ -270,7 +283,7 @@ globalThis.WaffleChecksCross = (() => {
   // A component's badge sits at its top-right corner, off the body a press selects and drags.
   function corner(h, d, it) {
     let b = null;
-    try { b = G.WaffleNavCommon?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
+    try { b = nav?.itemBox?.(d, h.defs?.(), it); } catch { b = null; }
     return b ? [b[2], b[1]] : [it.x, it.y];
   }
   // A document's parts by board designator (refs: boardRefs), read when a problem first asks for one: with
@@ -374,8 +387,9 @@ globalThis.WaffleChecksCross = (() => {
   const badgeScore = b => -(WaffleFindings.RANK[b.severity] ?? 9);
   const badgeReaches = ({screen:[x,y], radius}, [left,top,right,bottom]) =>
     x + radius >= left && x - radius <= right && y + radius >= top && y - radius <= bottom;
+  const marks = () => G.WaffleProblemMarks;
   function boardBadgePlan(d, frame, list) {
-    const P = G.WaffleProblemMarks;
+    const P = marks();
     const cell = P.pcbCell(frame);
     if (!cell || list.length < 2) return null;
     return (planFor ||= P.register())(d, frame, [list], () => {
@@ -418,12 +432,12 @@ globalThis.WaffleChecksCross = (() => {
       const plan = boardBadgePlan(d, a, list);
       const areas = a.damageRects?.length ? a.damageRects : a.area ? [a.area] : null;
       const badges = !plan ? list : !areas ? plan.badges : plan.marks.filter(m => areas.some(box => badgeReaches(m,box))).map(m => m.badge);
-      const M = G.WaffleProblemMarks;
+      const M = marks();
       M.paintBadges(ctx, a, badges, "pcb", M.BOARD);
     };
     if (list.length > 1) overlay.panDamage = (a, dx, dy) => {
       const plan = boardBadgePlan(d, a, list);
-      return plan ? G.WaffleProblemMarks.groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
+      return plan ? marks().groupPanDamage(plan.groups, a, plan.center, badgeScore, plan.radius, dx, dy) : [];
     };
     return {overlay};
   }
@@ -434,7 +448,7 @@ globalThis.WaffleChecksCross = (() => {
     if (!list.length && d.kind === "schematic") return null;
     const b = pane.canvas.getBoundingClientRect();
     const x = cx - b.left, y = cy - b.top;
-    const P = G.WaffleProblemMarks;
+    const P = marks();
     const plan = d.kind === "pcb" && boardBadgePlan(d, P.paneFrame(pane, b), list);
     if (!plan) return P.badgeUnder(pane, list, d.kind === "pcb" ? "pcb" : "schematic", x, y);
     const hit = P.pick(plan, x, y);
@@ -450,12 +464,9 @@ globalThis.WaffleChecksCross = (() => {
     if (typeof document === "undefined") return;
     const paneOf = c => h.panes?.().find(p => p.canvas === c) || null;
     document.addEventListener("pointerdown", e => {
-      if (e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || h.tool?.() !== "select" || h.drag?.() || h.panHeld?.()) return;
       const pane = paneOf(e.target), b = pane && badgeAt(h, pane, e.clientX, e.clientY);
-      if (!b) return;
-      e.preventDefault(); e.stopPropagation();
-      h.info?.(b.text);
-      K().focus(h, b.problems[0]); // cross-probe to the problem in its own document
+      // Opened, it cross-probes to the problem in its own document.
+      nav.press(h, e, b && (() => { h.info?.(b.text); K().focus(h, b.problems[0]); }));
     }, true);
   }
   // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
@@ -465,6 +476,6 @@ globalThis.WaffleChecksCross = (() => {
       const r = run(project, {checks: request.checks});
       return {raw: r.list, notes: r.notes};
     }});
-  G.WaffleNavCommon?.ready?.(h => { if (K()) attach(h); });
+  nav?.ready?.(h => { if (K()) attach(h); });
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();

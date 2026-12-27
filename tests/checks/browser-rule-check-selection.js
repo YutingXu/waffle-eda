@@ -193,6 +193,40 @@ async function run(browser) {
     await draft.getByRole("button", {name:"Save and run DRC"}).click();
     assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:[], online:["width"]});
     assert.equal(await draft.count(), 1, "the superseded command stopped before closing and running DRC");
+    await draft.evaluate(d => d.close());
+
+    // An import leaves out what only Waffle's default rule of a kind governs. The editor says so and why. A new rule for all
+    // turns the check on, with no change of the selection; with one for some objects it is on in part.
+    await page.evaluate(() => {
+      const h = WaffleNavHost;
+      h.edit(() => {h.doc().ruleCheckSelection = {batch:["widthDefaults"], online:["widthDefaults"]};});
+    });
+    const imported = await openRules("checks"), widthOf = mode => imported.getByRole("checkbox", {name:"Width " + mode + " DRC", exact:true});
+    assert.deepEqual([await widthOf("Online").isChecked(), await widthOf("Batch").isChecked()], [false, false]);
+    await imported.getByText(/only Waffle's default rule applies/).waitFor();
+    await imported.getByRole("button", {name:"Width", exact:true}).click();
+    await imported.getByText(/only Waffle's default rule applies/).waitFor();
+    await imported.getByRole("button", {name:"New rule", exact:true}).click();
+    assert.equal(await imported.locator(".rules-check-notice").count(), 0, "the new rule is checked");
+    await imported.getByRole("button", {name:"Save", exact:true}).click();
+    await imported.waitFor({state:"hidden"});
+    assert.deepEqual(await page.evaluate(() => WaffleNavHost.doc().ruleCheckSelection), {batch:["widthDefaults"], online:["widthDefaults"]});
+    await page.waitForFunction(() => (WaffleDRCView.violations("board-1") || []).some(v => v.type === "width"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => {
+      const list = WaffleDRCView.violations("board-1") || [];
+      return list.some(v => v.type === "clearance") && !list.some(v => v.type === "width");
+    });
+    await page.evaluate(() => WaffleNavHost.edit(() => {
+      const p = WaffleNavHost.project(), d = WaffleNavHost.doc(), set = WaffleRules.migrate(WaffleRules.stored(d, p));
+      WaffleRules.placeRule(set.list, WaffleRules.make("width", "Some", {min:.2, scope:WaffleDesignQueryRecord.selector("net", "Nowhere")}), 1);
+      WaffleRules.store(d, p, set);
+    }));
+    const part = await openRules("checks"), box = part.getByRole("checkbox", {name:"Width Batch DRC", exact:true});
+    assert.deepEqual(await box.evaluate(b => [b.indeterminate, b.checked]), [true, false]);
+    await box.click();
+    assert.deepEqual(await box.evaluate(b => [b.indeterminate, b.checked]), [false, true], "one click turns the whole check on");
+    await part.evaluate(d => d.close());
     assert.deepEqual(errors, [], "no uncaught page errors");
     console.log("PASS browser-rule-check-selection: Check Selection UI, inline type toggles, rule notice, online vs batch DRC, Undo, Enable all");
   } finally {

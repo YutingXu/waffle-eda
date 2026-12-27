@@ -12,9 +12,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Keep every main push. A newer commit supersedes pending checks on the same pull request.
-  group: performance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  # As in ci.yml: a push to main waits for the run in progress, and only the newest one waits.
+  # A manual run has its own group, so repeated measurements never cancel each other or a push.
+  group: performance-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   performance:

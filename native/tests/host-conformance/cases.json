@@ -132,7 +132,10 @@
   ],
   "not": {
    "double": "the stand-in chooser always creates the suggested folder, so a different folder cannot be chosen"
-  }
+  },
+  "requires": [
+   "trailing-dot"
+  ]
  },
  {
   "id": "create-refuses-drive-root",

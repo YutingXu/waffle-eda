@@ -270,7 +270,7 @@ globalThis.WaffleSchChannels = (() => {
 
   function collectUsedRefs(project, doc, excludeIds = null) {
     const used = new Set();
-    for (const d of project?.documents || [doc]) {
+    for (const d of project ? A().everyDocument(project) : [doc]) {
       if (d?.kind !== "schematic") continue;
       for (const item of d.items || []) {
         if (item.kind === "part" && item.ref && !(d === doc && excludeIds?.has(item.id))) {
@@ -2248,14 +2248,11 @@ globalThis.WaffleSchChannels = (() => {
 
   // ------------------------------------------------------------------ region picker
   function activePane() { return HOST?.panes?.().find(p => p.active) || null; }
-  function worldAt(pane, e) {
-    const r = pane.canvas.getBoundingClientRect();
-    return pane.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]);
-  }
   function boxOf(a, b) { return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]; }
 
+  const sayPicker = () => HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
   function updatePickerHits() {
-    if (!picker || !picker.a || !picker.b) return;
+    if (!picker?.a) return;
     const d = HOST.doc(), defs = HOST.defs(), v = HOST.view();
     const b = boxOf(picker.a, picker.b);
     const items = v.enclosed ? v.enclosed(d, defs, b, {hidden: new Set()}) : [];
@@ -2270,7 +2267,6 @@ globalThis.WaffleSchChannels = (() => {
     const p = picker;
     if (!p) return;
     picker = null;
-    p.followStop?.();
     HOST.clearCursor?.("sch-channels");
     const hits = apply && p.docId === HOST.currentId() ? (p.hits || []) : [];
     HOST.redrawOverlay?.();
@@ -2291,12 +2287,35 @@ globalThis.WaffleSchChannels = (() => {
     stopExplosion();
     const d = HOST.doc();
     if (!d || d.kind !== "schematic") { HOST.info("Open a schematic sheet to repeat channels."); return; }
+    if (HOST.addLiveTool?.(pickerMode) === false) return;
     ensureRenderer();
-    picker = {docId: d.id, a: null, b: null, hits: [], dragging: false, downScreen: null};
+    picker = {docId: d.id, a: null, b: null, hits: []};
     markPicker();
-    HOST.info("Drag, or click two corners, around a schematic region to repeat as channels. Escape cancels.");
+    sayPicker();
     HOST.redrawOverlay?.();
   }
+  // Two corners, by a drag or by two clicks (editor.js liveTools).
+  const pickerMode = {
+    name: "channel region", mode: true, edits: true, live: () => !!picker, get drag() { return !!picker?.down; },
+    press(p) {
+      const second = !!picker.a;
+      picker.a ||= p; picker.b = p; picker.down = !second;
+      updatePickerHits();
+      if (second) stopPicker(true);
+      return true;
+    },
+    move(p) {
+      if (!picker.a) return;
+      picker.dragging = picker.down; picker.b = p;
+      updatePickerHits();
+    },
+    drop(p) { picker.down = false; if (picker.dragging) pickerMode.press(p); },
+    cancel() {
+      if (!picker.down) { stopPicker(false); return; }
+      picker = {docId: picker.docId, a: null, b: null, hits: []};
+      sayPicker(); HOST.redrawOverlay?.();
+    }
+  };
   function markPicker() {
     const pane = activePane();
     if (pane) HOST.setCursor?.("sch-channels", "crosshair", {canvas: pane.canvas, layer: "mode"});
@@ -3116,7 +3135,7 @@ globalThis.WaffleSchChannels = (() => {
       let result;
       const ok = cmd.edit(() => {
         result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
-      }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
+      }, "Repeat " + plural(plan.count, "channel"), () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;
       closeSession(true);
 
@@ -3129,7 +3148,7 @@ globalThis.WaffleSchChannels = (() => {
 
     // Enter repeats from any field, as the Repeat button does.
     card.addEventListener("keydown", e => {
-      if (e.key !== "Enter" || e.isComposing || e.target?.closest?.("button,select")) return;
+      if (e.key !== "Enter" || e.target?.closest?.("button,select")) return;
       e.preventDefault();
       commit();
     });
@@ -3153,6 +3172,7 @@ globalThis.WaffleSchChannels = (() => {
     host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
     if (unbindEvents) return;
+    const NC = G.WaffleNavCommon;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
     // group card follow it onto the new project, else they end.
     const onDocChange = follow => {
@@ -3183,7 +3203,7 @@ globalThis.WaffleSchChannels = (() => {
       labelQueued = true;
       queueMicrotask(() => {
         labelQueued = false;
-        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+        NC?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
       });
     };
     const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
@@ -3199,9 +3219,9 @@ globalThis.WaffleSchChannels = (() => {
     syncMenuLabel();
 
     if (typeof window !== "undefined") {
-      const pillAt = (pane, e) => {
-        const d = HOST?.doc?.();
-        if (!pane || !d || !lastPillBoxes.length) return null;
+      const pillAt = e => {
+        const pane = activePane(), d = HOST?.doc?.();
+        if (!pane || e.target !== pane.canvas || !d || !lastPillBoxes.length) return null;
         const r = pane.canvas.getBoundingClientRect();
         const sx = e.clientX - r.left, sy = e.clientY - r.top;
         const touch = e.pointerType === "touch";
@@ -3209,135 +3229,48 @@ globalThis.WaffleSchChannels = (() => {
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
       const onDown = e => {
-        const panHeld = !!HOST.panHeld?.();
-        if (explosion && !explosion.reduced) {
-          const pane = activePane();
-          if (pane && e.target === pane.canvas) stopExplosion();
-        }
-        const openCard = groupPopover?.card || session?.card;
+        const pane = activePane(), onCanvas = !!pane && e.target === pane.canvas;
+        if (onCanvas && explosion && !explosion.reduced) stopExplosion();
+        const pill = pillAt(e), openCard = groupPopover?.card || session?.card;
+        const took = NC.press(HOST, e, pill && (() => {
+          if (pill.action === "toggle-collapse") toggleGroupCollapse(pill.groupId);
+          else openGroupPopover(pill.groupId, pill.channelId);
+        }));
+        if (took) return;
         if (openCard && !insideCard(openCard, e.target)) {
-          const pane = activePane();
-          const onCanvas = !!pane && e.target === pane.canvas;
           // A press that pans or zooms the canvas (another button, touch, the Pan tool or its key) leaves the card open.
-          const panning = onCanvas && (panHeld || e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
-          if (!panning && !(onCanvas && pillAt(pane, e))) {
+          const panning = onCanvas && (HOST.panHeld?.() || e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
+          if (!panning) {
             if (groupPopover) closeGroupPopover();
             if (session) closeSession();
           }
-        }
-        if (!picker && e.button === 0 && !panHeld) {
-          const pane = activePane();
-          if (pane && e.target === pane.canvas) {
-            const hitPill = pillAt(pane, e);
-            if (hitPill) {
-              e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-              if (hitPill.action === "toggle-collapse") toggleGroupCollapse(hitPill.groupId);
-              else openGroupPopover(hitPill.groupId, hitPill.channelId);
-              return;
-            }
-          }
-        }
-        if (!picker) return;
-        const pane = activePane();
-        if (!pane || e.target !== pane.canvas) return;
-        if (e.button === 2) { e.preventDefault(); e.stopPropagation(); stopPicker(false); return; }
-        if (e.button !== 0 || panHeld) return;
-        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-        const p = worldAt(pane, e);
-        if (!picker.a) {
-          const curPicker = picker;
-          curPicker.a = p;
-          curPicker.b = p;
-          curPicker.downScreen = [e.clientX, e.clientY];
-          curPicker.dragging = false;
-          if (G.WafflePointerDrag?.follow) {
-            curPicker.followStop = G.WafflePointerDrag.follow(pane.canvas, e, {
-              move(ev) {
-                if (picker !== curPicker || !curPicker.a) return;
-                ev.stopPropagation?.();
-                if (!curPicker.dragging && curPicker.downScreen && Math.hypot(ev.clientX - curPicker.downScreen[0], ev.clientY - curPicker.downScreen[1]) > 5) {
-                  curPicker.dragging = true;
-                }
-                curPicker.b = worldAt(pane, ev);
-                updatePickerHits();
-              },
-              end(ev) {
-                if (picker !== curPicker || !curPicker.a) return;
-                curPicker.followStop = null;
-                curPicker.downScreen = null;
-                if (ev && ev.type !== "pointerup") { stopPicker(false); return; }
-                if (!curPicker.dragging) return;
-                ev?.stopPropagation?.();
-                curPicker.dragging = false;
-                curPicker.b = worldAt(pane, ev);
-                updatePickerHits();
-                stopPicker(true);
-              }
-            });
-          }
-          updatePickerHits();
-        } else {
-          picker.b = p;
-          updatePickerHits();
-          stopPicker(true);
         }
       };
       // Hovering a pill outlines it; the pointer stays the arrow (only links use the hand).
       const onMove = e => {
         if (!picker && !groupPopover) {
-          const pane = activePane();
-          const hit = pane && e.target === pane.canvas && lastPillBoxes.length && e.pointerType !== "touch" ? pillAt(pane, e) : null;
-          const nextKey = hit ? hit.key : null;
+          const nextKey = e.pointerType !== "touch" && pillAt(e)?.key || null;
           if (nextKey !== hoveredPillKey) {
             hoveredPillKey = nextKey;
             HOST.redrawOverlay?.();
           }
         }
-        // (A drag that began with another press pans.)
-        if (!picker || !picker.a || picker.followStop || e.buttons && !picker.downScreen) return;
-        const pane = activePane();
-        if (!pane) return;
-        e.stopPropagation();
-        if (!picker.dragging && picker.downScreen && Math.hypot(e.clientX - picker.downScreen[0], e.clientY - picker.downScreen[1]) > 5) {
-          picker.dragging = true;
-        }
-        picker.b = worldAt(pane, e);
-        updatePickerHits();
       };
-      const onUp = e => {
-        if (!picker || !picker.a || picker.followStop) return;
-        picker.downScreen = null;
-        if (!picker.dragging) return;
-        e.stopPropagation();
-        picker.dragging = false;
-        const pane = activePane();
-        if (pane) picker.b = worldAt(pane, e);
-        updatePickerHits();
-        stopPicker(true);
-      };
-      // Escape closes the picker or a card. An open option list or a dialog takes its own Escape first.
+      // Escape closes a card. An open option list or a dialog takes its own Escape first.
       const onKey = e => {
         if (e.key !== "Escape" || G.WaffleSelectPopup?.isOpen?.() || e.target?.closest?.("dialog[open]")) return;
-        if (picker) { e.preventDefault(); e.stopPropagation(); stopPicker(false); }
-        else if (session) { e.preventDefault(); e.stopPropagation(); closeSession(true); }
+        if (session) { e.preventDefault(); e.stopPropagation(); closeSession(true); }
         else if (groupPopover) { e.preventDefault(); e.stopPropagation(); closeGroupPopover(true); }
         else if (explosion) { stopExplosion(); }
       };
-      const onCtx = e => {
-        if (picker) { e.preventDefault(); e.stopPropagation(); stopPicker(false); }
-      };
       window.addEventListener("pointerdown", onDown, true);
       window.addEventListener("pointermove", onMove, true);
-      window.addEventListener("pointerup", onUp, true);
       window.addEventListener("keydown", onKey, true);
-      window.addEventListener("contextmenu", onCtx, true);
       unbindEvents = () => {
         offDoc?.(); offChg?.(); offRep?.(); followReplace = null;
         window.removeEventListener("pointerdown", onDown, true);
         window.removeEventListener("pointermove", onMove, true);
-        window.removeEventListener("pointerup", onUp, true);
         window.removeEventListener("keydown", onKey, true);
-        window.removeEventListener("contextmenu", onCtx, true);
       };
     }
   }

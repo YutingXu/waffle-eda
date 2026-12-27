@@ -82,31 +82,42 @@ globalThis.WaffleTiming = (() => {
     let layers = null;
     try { layers = stack?.layers || S()?.get?.(board, defs, index)?.layers || null; } catch { layers = null; }
     const isCu = l => l && (l.type === "Signal" || l.type === "Plane");
-    // z of each copper layer centre and the dielectric profile along z.
-    const z = new Map(), diel = [];
-    let total = 0;
-    if (Array.isArray(layers) && layers.length) {
-      let acc = 0, n = 0;
-      const cu = layers.filter(isCu).length;
-      for (const l of layers) {
-        const t = +l.thickness || 0;
-        if (isCu(l)) { const key = l.key || (n === 0 ? "Top" : n === cu - 1 ? "Bottom" : "Inner " + n); z.set(key, acc + t / 2); n++; }
-        else if (t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish" && l.type !== "Solder Mask" && l.type !== "Stiffener") diel.push({from: acc, to: acc + t, dk: l.dk > 0 ? l.dk : DK});
-        acc += t;
+    // z of each copper layer centre and the dielectric profile along z, of a stack's rows.
+    function profile(layers) {
+      const z = new Map(), diel = [];
+      let total = 0;
+      if (Array.isArray(layers) && layers.length) {
+        let acc = 0, n = 0;
+        const cu = layers.filter(isCu).length;
+        for (const l of layers) {
+          const t = +l.thickness || 0;
+          if (isCu(l)) { const key = l.key || (n === 0 ? "Top" : n === cu - 1 ? "Bottom" : "Inner " + n); z.set(key, acc + t / 2); n++; }
+          else if (t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish" && l.type !== "Solder Mask" && l.type !== "Stiffener") diel.push({from: acc, to: acc + t, dk: l.dk > 0 ? l.dk : DK});
+          acc += t;
+        }
+        total = acc;
       }
-      total = acc;
+      if (!z.size) {
+        total = board?.thickness > 0 ? board.thickness : 1.6;
+        z.set("Top", 0); z.set("Bottom", total); diel.push({from: 0, to: total, dk: DK});
+      }
+      const zOf = key => z.has(key) ? z.get(key) : (k => k == null ? 0 : k / 127 * total)(copperIndex(key));
+      // Thickness-weighted εr of the dielectric between two heights.
+      function erBetween(a, b) {
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        let h = 0, e = 0;
+        for (const d of diel) { const o = Math.min(hi, d.to) - Math.max(lo, d.from); if (o > 0) { h += o; e += o * d.dk; } }
+        return h > 0 ? e / h : DK;
+      }
+      return {z, total, zOf, erBetween};
     }
-    if (!z.size) {
-      total = board?.thickness > 0 ? board.thickness : 1.6;
-      z.set("Top", 0); z.set("Bottom", total); diel.push({from: 0, to: total, dk: DK});
-    }
-    const zOf = key => z.has(key) ? z.get(key) : (k => k == null ? 0 : k / 127 * total)(copperIndex(key));
-    // Thickness-weighted εr of the dielectric between two heights.
-    function erBetween(a, b) {
-      const lo = Math.min(a, b), hi = Math.max(a, b);
-      let h = 0, e = 0;
-      for (const d of diel) { const o = Math.min(hi, d.to) - Math.max(lo, d.from); if (o > 0) { h += o; e += o * d.dk; } }
-      return h > 0 ? e / h : DK;
+    const main = profile(layers), {z, total, zOf, erBetween} = main, profiles = new Map();
+    // The profile a via is drilled through: its board region can have a stack of its own.
+    function profileAt(v) {
+      const rows = v ? WaffleLayers.stackHere(v, null, board) : null;
+      if (!rows) return main;
+      if (!profiles.has(rows)) profiles.set(rows, profile(rows));
+      return profiles.get(rows);
     }
     const factors = new Map();
     function factor(layer, width) {
@@ -140,13 +151,14 @@ globalThis.WaffleTiming = (() => {
       return opts.z0 * c / 2;
     }
     // Effective remaining open stub beyond (from..to) for an un-backdrilled / partially backdrilled via.
-    function stubDelay(v, fromKey, toKey, kind) {
+    function stubDelay(v, fromKey, toKey, kind, {z, total, zOf, erBetween}, here) {
       if (!opts.lumped || kind === "microvia" || !v) return 0;
       const VS = globalThis.WaffleViaStack;
-      const [sA, sB] = VS?.spanOf ? VS.spanOf(v) : [pickLayer(v.fromLayer, keys[0] ?? "Top"), pickLayer(v.toLayer, keys.at(-1) ?? "Bottom")];
+      const [sA, sB] = here ? [here[0], here.at(-1)] : VS?.spanOf ? VS.spanOf(v) : [pickLayer(v.fromLayer, keys[0] ?? "Top"), pickLayer(v.toLayer, keys.at(-1) ?? "Bottom")];
       let zTop = zOf(sA), zBot = zOf(sB);
       if (zTop > zBot) [zTop, zBot] = [zBot, zTop];
       for (const bd of backdrills(v)) {
+        if (here && !z.has(layerKey(bd.toLayer))) continue;
         const zStop = zOf(layerKey(bd.toLayer)), sm = num(bd.stubMax) ? bd.stubMax : 0.2;
         if (bd.side === "top") zTop = Math.max(zTop, Math.max(0, zStop - sm));
         else zBot = Math.min(zBot, Math.min(total, zStop + sm));
@@ -174,17 +186,19 @@ globalThis.WaffleTiming = (() => {
     }
     // Delay of one via (ps) from `from` to `to` copper layer (the full barrel by default).
     function via(v, from, to) {
-      const fromKey = pickLayer(from ?? v?.fromLayer, keys[0] ?? "Top");
-      const toKey = pickLayer(to ?? v?.toLayer, keys.at(-1) ?? "Bottom");
+      const here = v ? WaffleLayers.holeLayers(v, null, board) : null, P = profileAt(v), {zOf, erBetween} = P;
+      const fromKey = pickLayer(from ?? (here ? here[0] : v?.fromLayer), keys[0] ?? "Top");
+      const toKey = pickLayer(to ?? (here ? here.at(-1) : v?.toLayer), keys.at(-1) ?? "Bottom");
       const kind = classifyVia(v || {fromLayer: fromKey, toLayer: toKey}, keys);
-      const a = zOf(fromKey), b = zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
+      // (A via whose region has none of its layers has no barrel.)
+      const a = zOf(fromKey), b = here && !here.length ? a : zOf(toKey), len = Math.abs(b - a), er = erBetween(a, b);
       const ov = overrideDelay(v, kind, fromKey, toKey);
       if (ov) return {type: kind, length: len, barrel: ov.ps, lumped: 0, stub: 0, ps: ov.ps, er, source: ov.source};
       const VS = globalThis.WaffleViaStack;
       const padDia = (VS?.diameterOn && v ? Math.max(VS.diameterOn(v, fromKey), VS.diameterOn(v, toKey)) : 0) || v?.diameter || 0;
       const barrel = len * Math.sqrt(er) / C0;
       const lump = lumped(len, er, padDia, kind);
-      const stub = stubDelay(v, fromKey, toKey, kind);
+      const stub = here && !here.length ? 0 : stubDelay(v, fromKey, toKey, kind, P, here);
       return {type: kind, length: len, barrel, lumped: lump, stub, get ps() { return this.barrel + this.lumped + this.stub; }, er, source: "model"};
     }
     const typical = via({diameter: 0.6, fromLayer: keys[0] || "Top", toLayer: keys.at(-1) || "Bottom"}, keys[0] || "Top", keys.at(-1) || "Bottom");
@@ -478,7 +492,7 @@ globalThis.WaffleTiming = (() => {
     const key = o.revision ?? null, proj = o.project || globalThis.WaffleSignals?.projectOf?.(board) || null;
     const c = statusCache.get(board);
     if (key != null && c && c.key === key && c.project === proj) return c.map;
-    const map = new Map();
+    const map = new Map(), {least = v => v, most = v => v} = Rl()?.kit?.judgement(board) || {};
     const put = (net, rec) => { const prev = map.get(net); if (!prev || prev.state === "ok" && rec.state !== "ok") map.set(net, rec); };
     const E = L();
     const idx = o.routingIndex ?? E?.routingIndex?.(board, defs, {revision: o.revision, project: proj}) ?? null;
@@ -494,7 +508,8 @@ globalThis.WaffleTiming = (() => {
         if (m.unrouted || m.kind !== "net") continue;
         const value = delay ? m.delay : m.length, target = delay ? g.targetDelay : g.target, tol = delay ? g.delayTolerance : g.tolerance;
         const delta = value - target;
-        let state = delta < -tol - EPS ? "short" : delta > tol + EPS ? "long" : "ok";
+        const over = (delay ? tol : most(tol, EPS)) + EPS;
+        let state = delta < -over ? "short" : delta > over ? "long" : "ok";
         if (m.status === "skew") state = (delay ? m.skewDelay : m.skew) > 0 ? "long" : "short";
         put(m.nets[0], {net: m.nets[0], basis: delay ? "delay" : "length", unit: delay ? "ps" : "mm", value, length: m.length, delay: m.delay,
           min: target - tol, max: target + tol, target, tolerance: tol, state, source: g.name, group: g.key, skew: delay ? m.skewDelay : m.skew});
@@ -509,7 +524,7 @@ globalThis.WaffleTiming = (() => {
       if (lr && (num(lr.min) && lr.min > 0 || num(lr.max))) {
         const value = lengths?.get(net)?.length ?? tOf(net).length, lo = lr.min || 0, hi = num(lr.max) ? lr.max : Infinity;
         put(net, {net, basis: "length", unit: "mm", value, min: lo, max: hi, target: hi < Infinity ? (lo + hi) / 2 : lo, tolerance: hi < Infinity ? (hi - lo) / 2 : 0,
-          state: value < lo - EPS ? "short" : value > hi + EPS ? "long" : "ok", source: lr.ruleName || "Length"});
+          state: value < least(lo, EPS) - EPS ? "short" : value > most(hi, EPS) + EPS ? "long" : "ok", source: lr.ruleName || "Length"});
       }
       const dr = query(board, "delay", {net}, proj);
       if (dr && (num(dr.min) && dr.min > 0 || num(dr.max))) {
@@ -544,7 +559,7 @@ globalThis.WaffleTiming = (() => {
       const x = t(net);
       if (!(x.length > EPS)) continue;
       const low = num(r.min) && x.delay + EPS < r.min, high = num(r.max) && x.delay - EPS > r.max;
-      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: "Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (" + x.length.toFixed(3) + " mm)",
+      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: ["Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (", Waffle.units.length(x.length, 3, "0"), ")"],
         delay: {actual: x.delay, required: low ? r.min : r.max, limit: low ? "min" : "max"}, unit: "ps", at: x.at});
     }
     if (active("matchedDelays")) {
@@ -586,11 +601,8 @@ globalThis.WaffleTiming = (() => {
 
   // ------------------------------------------------------------------ UI
   let host = null, always = false, live = true, hud = null, lastPointer = null, hoverNet = null, raf = 0;
-  try {
-    const s = JSON.parse(globalThis.localStorage?.getItem("atrium-timing-vision") || "null");
-    if (s) { always = !!s.always; live = s.live !== false; }
-  } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-timing-vision", JSON.stringify({always, live})); } catch { /* storage unavailable */ } };
+  // Both settings are one copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
+  let shared = null;
   const TOOLS = new Set(["route", "route-diffpair", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase"]);
   const busy = () => !!host && TOOLS.has(host.tool?.());
   const on = () => always || live && busy();
@@ -643,7 +655,7 @@ globalThis.WaffleTiming = (() => {
       if (tune.mode === "phase") {
         const ps = g.length * (speed || 6.8);
         return {net: tune.net, kind: "phase", value: g.length, rec: {basis: "length", unit: "mm", min: g.min, max: g.max, target: 0, tolerance: g.tolerance, source: "Phase"},
-          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + g.length.toFixed(3) + " mm · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
+          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + fmtV(g.length, "mm") + " · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
       }
       const base = netTiming(d, host.defs(), tune.net, rev), delay = g.delay ?? (base.delay + (g.length - base.length) * (speed || speedOf(d, host.defs(), tune.net, base)));
       const timeRec = rec?.basis === "delay" ? rec : null;
@@ -690,14 +702,14 @@ globalThis.WaffleTiming = (() => {
     };
   }
   // ------------------------------------------------------------------ HUD
-  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : v.toFixed(3) + " mm";
+  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : Waffle.units.readout(v, host?.units?.());
   function hudModel(st) {
     if (!st) return null;
     const rec = st.rec, unit = rec?.unit || "mm";
     const lines = [];
     if (st.text) lines.push(st.text);
     else if (rec) {
-      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : ((rec.max - rec.min) / 2).toFixed(3)) : rec.max === Infinity ? " min" : "";
+      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : Waffle.units.reading((rec.max - rec.min) / 2, host?.units?.())) : rec.max === Infinity ? " min" : "";
       lines.push(fmtV(st.value, unit) + " / " + fmtV(rec.max === Infinity ? rec.min : rec.target, unit) + tol);
     } else lines.push(fmtV(st.length, "mm"));
     const other = unit === "ps" ? (st.length != null ? fmtV(st.length, "mm") : "") : (st.delay != null ? fmtV(st.delay, "ps") : "");
@@ -752,11 +764,19 @@ globalThis.WaffleTiming = (() => {
   }
   const later = () => { if (!raf) raf = (globalThis.requestAnimationFrame || (f => setTimeout(f, 16)))(refreshHud); };
 
-  function setAlways(v) { always = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision", always); host?.invalidate(); later(); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
-  function setLive(v) { live = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision-live", live); host?.invalidate(); later(); }
+  function showSettings() {
+    const C = globalThis.WaffleNavCommon;
+    C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live); host?.invalidate(); later();
+  }
+  function set(change) { if (shared) shared.change(change); else change(); showSettings(); }
+  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setLive(v) { set(() => { live = !!v; }); }
 
   function attach(h) {
     host = h;
+    shared = h.shared?.("atrium-timing-vision", {changed: showSettings, text: () => JSON.stringify({always, live}),
+      read(text) { const s = JSON.parse(text || "{}"); always = !!s.always; live = s.live !== false; }});
+    shared?.sync();
     host.registerAction("timing-vision", () => setAlways(!always));
     host.registerAction("timing-vision-live", () => setLive(!live));
     host.addRenderer((d, info) => {

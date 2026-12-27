@@ -34,6 +34,7 @@ function load(text, fsStub) {
       if (name === "node:fs") return fsStub;
       if (name === "node:http") return {createServer(fn) { handler = fn; return server; }};
       if (name === "node:path") return path;
+      if (name === "./packed-mirror.cjs") return require(name);
       throw new Error("unexpected require " + name);
     },
     __dirname: "/synthetic/tests/support",

@@ -6,11 +6,12 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 // DFM Check (Tools › DFM check, and the DFM gate of File › Release…), driven by a fab preset's limits
-// (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix.
+// (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix. The check in the editor: dfm-live.js.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
-//   WaffleDFM.messages(result, doc)          Messages panel rows
+//   WaffleDFM.messages(result, doc, unit)    Messages panel rows
 //   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
+//   WaffleDFM.cacheFor(doc)                  the board's kept cache, for a run in the app
 //   WaffleDFM.CHECKS                         [{id, title, fix}]
 //
 // Issues measured against one limit also carry {actual, required, unit?} (the unified checks compare them
@@ -47,7 +48,6 @@ globalThis.WaffleDFM = (() => {
   const M = globalThis.WaffleMaskOpenings, PCB = globalThis.WafflePCBAppearance;
   const MASK_CHECKS = ["maskWeb", "maskSliver", "maskTrace", "silkPad"];
   const r4 = v => Math.round(v * 1e4) / 1e4;
-  const mm = v => r4(v) + " mm";
 
   // ---------------------------------------------------------------- geometry
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -109,7 +109,7 @@ globalThis.WaffleDFM = (() => {
 
   // ---------------------------------------------------------------- features of one object
   // {copper:[], holes:[], openings:[], silk:[], text:[], tracks:[]} for one board item.
-  function itemFeatures(item, def, doc, copperKeys) {
+  function itemFeatures(item, def, doc, copper) {
     const out = {copper: [], holes: [], openings: [], silk: [], text: [], tracks: []}, id = item.id;
     const cu = (base, core, r) => out.copper.push(feat(base, core, r));
     const PCB = globalThis.WafflePCBAppearance;
@@ -125,21 +125,20 @@ globalThis.WaffleDFM = (() => {
         const core = PCB.padDrillCore(p, parent, center), slotRing = globalThis.WaffleRules?.kit?.slotRing;
         const slot = plated && p.drill < size && core.length === 2 && slotRing ? slotRing(core, p.drill / 2, [p], parent) : undefined;
         out.holes.push({id, label, at: center, core, d: p.drill, plated, via: false, net, span: [0, 127], size,
-          ring: !plated || !(p.drill < size) ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
-          own: parent ? parent.id + ":" + p.number : id, ...(parent ? {partPad: p, def: parent.def, padIndex, padCount} : null)});
+          ring: !plated || !(p.drill < size) || copper.here(p, parent)?.length === 0 ? null : slot === undefined ? (size - p.drill) / 2 : slot === null ? null : Math.max(0, slot),
+          own: parent ? parent.id + ":" + p.number : id, ...(parent ? {def: parent.def, padIndex, padCount} : null), parent, item: p});
       }
-      const base = {id, label, net, span, kind: "pad", own: parent ? parent.id + ":" + p.number : id, component: parent?.ref || null, plated, at: center};
+      const base = {id, label, net, span, kind: "pad", own: parent ? parent.id + ":" + p.number : id, component: parent?.ref || null, parent, item: p, plated, at: center};
       if (size > 0) {
-        const faces = M.padFaces(layer, p.drill, copperIndex(layer) != null);
-        if (faces.length) out.openings.push({base, source: p, parent, faces});
+        out.openings.push({base, source: p, parent});
       }
       // An unplated hole's land is copper too (of the pad's net, as the DRC and connectivity see it): other
       // holes and panel separations keep their distance from it. A land the drill removes is none.
       if(p.drill>0&&!plated&&!(p.plated===false&&(layer==="Multi"||copperIndex(layer)!=null)))return;
       const L=WaffleResolvedLand;
-      for(const key of PCB.padPlanes(p,layer,()=>copperKeys)){
+      for(const key of PCB.padPlanes(p,layer,copper,parent)){
         const land=L.geometry(p,key);
-        if(!land||land.holeOnly||p.drill>0&&!plated&&p.drill>=Math.min(land.w,land.h)-EPS)continue;
+        if(!land||land.holeOnly)continue;
         const {at,angle,mirror}=L.place(land,parent),{core,r}=L.core(land,at,angle,mirror);
         const k=key?copperIndex(key):null;
         cu({...base,at,span:k!=null?[k,k]:span,nonConvex:land.shape==="custom"},core,r);
@@ -161,14 +160,15 @@ globalThis.WaffleDFM = (() => {
       const span = WaffleLayers.copperSpan(item) || [0, 127], at = [item.x, item.y];
       const base = {id, label: "Via", net: item.net || "", span, kind: "via", own: id, at}, VS = globalThis.WaffleViaStack;
       // Per-layer lands (via stacks, and none on back-drilled layers): WaffleViaStack.padOn, as the DRC.
-      if (VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
-        for (const key of copperKeys) {
+      const here = copper.here(item, null);
+      if (here || VS && (item.backdrill || VS.modeOf(item) !== "simple")) {
+        for (const key of here ?? copper()) {
           const k = copperIndex(key), land = VS.padOn(item, key);
           if (k != null && land.diameter > 0) cu({...base, span: [k, k]}, [at], land.diameter / 2);
         }
       } else cu(base, [at], (item.diameter || 0) / 2);
-      if (item.drill > 0) out.holes.push({id, label: "Via", at, d: item.drill, plated: true, via: true, net: item.net || "", span, size: item.diameter || 0, ring: item.diameter > item.drill ? (item.diameter - item.drill) / 2 : null, own: id});
-      out.openings.push({base, source: item, faces: M.FACES});
+      if (item.drill > 0) out.holes.push({id, label: "Via", at, d: item.drill, plated: true, via: true, net: item.net || "", span, size: item.diameter || 0, ring: here?.length !== 0 && item.diameter > item.drill ? (item.diameter - item.drill) / 2 : null, own: id});
+      out.openings.push({base, source: item});
     } else if (item.kind === "pad") pad(item, null);
     else if (item.kind === "graphic" && item.keepout !== true) {
       if (SILK[item.layer]) silkShape(out, item, item.layer, id, "Silkscreen line", null);
@@ -179,12 +179,12 @@ globalThis.WaffleDFM = (() => {
       for (const s of fp.shapes || []) {
         const layer=WaffleLayers.shapeLayer(item,s);
         if (!SILK[layer] || s.keepout || s.cutout) continue;
-        if (s.kind === "text") text(out, s, SILK[layer], item, "Text of " + ref);
+        if (s.kind === "text") text(out, s, SILK[layer], item, "Text of " + ref, s);
         else silkShape(out, s, layer, id, "Silkscreen of " + ref, item);
       }
       // The preset checks authored text dimensions. Default references keep the editor's generated size.
       for (const row of PCB.partText(doc,item,def))
-        if (row.kind !== "reference" && SILK[row.text.layer]) text(out, {...row.text,id}, SILK[row.text.layer], null, "Text of " + ref);
+        if (row.kind !== "reference" && SILK[row.text.layer]) text(out, {...row.text,id}, SILK[row.text.layer], null, "Text of " + ref, {number: row.member.join(":")});
     }
     return out;
   }
@@ -192,7 +192,7 @@ globalThis.WaffleDFM = (() => {
     if (shape.keepout || shape.cutout || shape.dimension) return;
     const C=globalThis.WaffleGeometryCurves;
     if (C.artworkPolarity(shape)==="clear") return;
-    const transform=part&&C.artworkFrame(part), base={id,label,side:SILK[layer],component:part?.ref || null};
+    const transform=part&&C.artworkFrame(part), base={id,label,side:SILK[layer],component:part?.ref || null,...(part&&{art:shape,of:part})};
     const project=edge=>{
       const placed=C.placeEdge(edge,transform);
       return placed.kind==="line"?[placed.a,placed.b]:C.flatten([placed],.00005);
@@ -215,10 +215,10 @@ globalThis.WaffleDFM = (() => {
       }
     });
   }
-  function text(out, t, side, parent, label) {
+  function text(out, t, side, parent, label, art) {
     const T = globalThis.WafflePCBText, {height:size, width:stroke} = T.props(t);
     const corners = T.corners(t, parent ? {frame:parent} : {});
-    const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true}, corners, 0);
+    const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true, art, of: parent}, corners, 0);
     out.text.push(f); out.silk.push(f);
   }
   // Placements can share a footprint. Read its current content once per check, including
@@ -239,9 +239,10 @@ globalThis.WaffleDFM = (() => {
     const stack = globalThis.WaffleStackup, saved = stack?.stored(board);
     const layers = saved && new Set(saved.layers.filter(stack.isCopper).map(l => l.key));
     const candidates = [];
-    for (const {base, source, parent, faces} of sources) {
+    const regions = WaffleLayers.regionsOf(board), growth = regions?.coverlayGrowth(project);
+    for (const {base, source, parent} of sources) {
       const span = source.kind === "via" && layers && !(layers.has(source.fromLayer) && layers.has(source.toLayer)) ? M.FACES : undefined;
-      for (const {mask, land} of M.maskSeeds(source,parent,faces,rules,span)) {
+      for (const {mask, land} of M.seedsIn(M.regionOf(regions,source,parent),source,parent,rules,span,growth)) {
         const {at} = WaffleResolvedLand.place(land,parent);
         candidates.push({base:{...base,at},mask,land:M.placedProfile(land,parent)});
       }
@@ -255,7 +256,7 @@ globalThis.WaffleDFM = (() => {
       const geom = M.aperture(mask, land, policy, ruleDefault);
       if (!geom || !(geom.w > 0 && geom.h > 0)) continue;
       const {core, r} = M.openingShape(geom, base.at), {by, rule} = M.decide(mask, policy);
-      const decided = by === "rule" ? "rule “" + rule + "”" : by === "own" ? (mask.via ? "the via's own tenting" : "the pad's own mask settings") :
+      const decided = by === "rule" ? "rule “" + rule + "”" : by === "own" ? (mask.via ? "the via's own tenting" : "the pad's own mask settings") : by === "coverlay" ? "the coverlay" :
         "the Gerber output settings" + (mask.via ? " (vias not tented)" : "");
       openings.push(feat({...base, side: mask.face.toLowerCase(), via: mask.via, nonConvex: geom.shape === "custom", decided: base.label + " by " + decided}, core, r));
     }
@@ -294,7 +295,7 @@ globalThis.WaffleDFM = (() => {
     const skippedTraces=[];
     const add = (check, level, text, id, at, extra = {}) => {
       const where = check === "ring" ? extra.subject.padIndex ?? "" : at ? r4(at[0]) + "," + r4(at[1]) : "";
-      const key = check + "|" + id + "|" + where + "|" + (extra.otherId || "") + "|" + (extra.maskSide || "");
+      const key = check + "|" + id + "|" + where + "|" + (extra.otherId || "") + "|" + (extra.within || "") + "|" + (extra.maskSide || "");
       const previous = seen.get(key);
       if (previous) {
         if (extra.outputs) {
@@ -317,7 +318,10 @@ globalThis.WaffleDFM = (() => {
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
-      const copperKeys=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"], stackKey=copperKeys.join(",");
+      const copper=WaffleLandContours.copperLookup(doc,defs), stackKey=copper().join(",");
+      // Where a hole lies tells its lands, so what was read of the objects goes with the board's regions.
+      const regions=JSON.stringify(WaffleLayers.regionsOf(doc)?.regions.map(r=>[r.points,r.copper])??null);
+      if(cache.regions!==regions){cache.items.clear();cache.regions=regions;}
       const limKey = want.has("minHole") || want.has("text") || want.has("sliver") ? JSON.stringify(L) : null;
       for (const item of doc.items || []) {
         if (!item?.id) continue;
@@ -326,7 +330,7 @@ globalThis.WaffleDFM = (() => {
         const labels = part && PCB.sourceLabelRows(doc,item);
         const sig = JSON.stringify(item) + (part?.signature || "") + (labels ? JSON.stringify(labels) : "") + stackKey;
         let e = cache.items.get(item.id);
-        if (!e || e.sig !== sig) { e = {sig, f: itemFeatures(item, part?.definition, doc, copperKeys), single: null, lim: null}; cache.items.set(item.id, e); cache.misses++; } else cache.hits++;
+        if (!e || e.sig !== sig) { e = {sig, f: itemFeatures(item, part?.definition, doc, copper), single: null, lim: null}; cache.items.set(item.id, e); cache.misses++; } else cache.hits++;
         for (const k of kinds) for (const x of e.f[k]) F[k].push(x);
         if (e.f.skippedTrace && ["acid","sliver","maskTrace","drillCopper","panel"].some(c=>want.has(c))) skippedTraces.push(e.f.skippedTrace);
         if (limKey != null) {
@@ -364,6 +368,7 @@ globalThis.WaffleDFM = (() => {
     if (want.has("panel")) panels(doc, F, L, add, o, notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
+    for (const i of issues) A().units.record(i, "text");
     issues.sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1) || order[a.check] - order[b.check]);
     const byCheck = {};
     for (const i of issues) byCheck[i.check] = (byCheck[i.check] || 0) + 1;
@@ -375,21 +380,21 @@ globalThis.WaffleDFM = (() => {
   function singleChecks(f, L) {
     const out = [], add = (check, level, text, id, at, extra) => out.push({check, level, text, id, at, extra});
     for (const h of f.holes) {
-      if (h.plated && h.d + EPS < (L.minHole ?? 0)) add("minHole", "error", h.label + ": plated hole " + mm(h.d) + " is below the " + mm(L.minHole) + " minimum.", h.id, h.at);
-      if (!h.plated && h.d + EPS < (L.npthMin ?? 0)) add("minHole", "error", h.label + ": non-plated hole " + mm(h.d) + " is below the " + mm(L.npthMin) + " minimum.", h.id, h.at);
-      if (L.maxHole && h.d - EPS > L.maxHole) add("minHole", "error", h.label + ": hole " + mm(h.d) + " is above the " + mm(L.maxHole) + " maximum.", h.id, h.at);
+      if (h.plated && h.d + EPS < (L.minHole ?? 0)) add("minHole", "error", [h.label + ": plated hole ", h.d, " is below the ", L.minHole, " minimum."], h.id, h.at, A().about(h));
+      if (!h.plated && h.d + EPS < (L.npthMin ?? 0)) add("minHole", "error", [h.label + ": non-plated hole ", h.d, " is below the ", L.npthMin, " minimum."], h.id, h.at, A().about(h));
+      if (L.maxHole && h.d - EPS > L.maxHole) add("minHole", "error", [h.label + ": hole ", h.d, " is above the ", L.maxHole, " maximum."], h.id, h.at, A().about(h));
     }
     for (const t of f.text) {
-      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", t.label + ": height " + mm(t.size) + " is below " + mm(L.silkHeight) + ".", t.id, t.core[0]);
-      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is below " + mm(L.silkWidth) + ".", t.id, t.core[0]);
-      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is thinner than 1:" + L.silkRatio + " of the height.", t.id, t.core[0]);
+      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", [t.label + ": height ", t.size, " is below ", L.silkHeight, "."], t.id, t.core[0], A().about(t));
+      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", [t.label + ": stroke ", t.stroke, " is below ", L.silkWidth, "."], t.id, t.core[0], A().about(t));
+      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", [t.label + ": stroke ", t.stroke, " is thinner than 1:" + L.silkRatio + " of the height."], t.id, t.core[0], A().about(t));
     }
     if (L.silkWidth) {
       const thin = f.silk.find(s => !s.text && s.width > 0 && s.width + EPS < L.silkWidth);
-      if (thin) add("text", "warning", thin.label + ": line " + mm(thin.width) + " is below " + mm(L.silkWidth) + ".", thin.id, thin.core[0]);
+      if (thin) add("text", "warning", [thin.label + ": line ", thin.width, " is below ", L.silkWidth, "."], thin.id, thin.core[0]);
     }
     const sliverMin = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
-    for (const c of f.copper) if (c.kind === "track" && c.width > 0 && c.width + EPS < sliverMin) { add("sliver", "error", c.label + ": copper " + mm(c.width) + " wide is below " + mm(sliverMin) + ".", c.id, c.core[0]); break; }
+    for (const c of f.copper) if (c.kind === "track" && c.width > 0 && c.width + EPS < sliverMin) { add("sliver", "error", [c.label + ": copper ", c.width, " wide is below ", sliverMin, "."], c.id, c.core[0]); break; }
     return out;
   }
 
@@ -457,7 +462,7 @@ globalThis.WaffleDFM = (() => {
         if (!k) at = [r[0], r[1]];
       });
       if (per > 0 && area > 0 && 2 * area / per + EPS < min / 2)
-        add("sliver", "warning", "Poured copper on " + (g.layer || "copper") + " averages " + mm(2 * area / per) + " wide (minimum " + mm(min) + ").", g.polygon || null, at);
+        add("sliver", "warning", ["Poured copper on " + (g.layer || "copper") + " averages ", 2 * area / per, " wide (minimum ", min, ")."], g.polygon || null, at);
     }
   }
   // Annular rings: below the fab minimum, and (plated component holes) breaking out at drill tolerance.
@@ -470,9 +475,9 @@ globalThis.WaffleDFM = (() => {
       const breakout = !h.via && tol > 0 && h.ring - tol < -EPS;
       if (!ringError && !breakout) continue;
       const subject = {ring: h.ring};
-      if (h.partPad) Object.assign(subject, {padIndex: h.padIndex}, A().footprintPadKeys(h.def, h.partPad, h.padIndex, h.padCount));
-      if (ringError) add("ring", "error", h.label + ": annular ring " + mm(h.ring) + " is below the " + mm(min) + " " + (h.via ? "via" : "PTH") + " minimum.", h.id, h.at, {actual: h.ring, required: min, subject});
-      else add("ring", "warning", h.label + ": the ring " + mm(h.ring) + " breaks out at drill tolerance (+" + mm(L.drillTolPlus) + " oversize, ±" + mm(L.holePosition) + " position).", h.id, h.at, {subject});
+      if (h.parent) Object.assign(subject, {padIndex: h.padIndex}, A().footprintPadKeys(h.def, h.item, h.padIndex, h.padCount));
+      if (ringError) add("ring", "error", [h.label + ": annular ring ", h.ring, " is below the ", min, " " + (h.via ? "via" : "PTH") + " minimum."], h.id, h.at, {actual: h.ring, required: min, subject});
+      else add("ring", "warning", [h.label + ": the ring ", h.ring, " breaks out at drill tolerance (+", L.drillTolPlus, " oversize, ±", L.holePosition, " position)."], h.id, h.at, {subject});
     }
   }
   // Copper wholly inside a hole (round or slotted) is measured to the hole wall, as the DRC
@@ -500,12 +505,12 @@ globalThis.WaffleDFM = (() => {
           const g = inHole(hf, c) ?? gap(hf, c);
           if (g + EPS < need && (!worst || g < worst.g)) worst = {g, c, need};
         }
-        if (worst) add("drillCopper", "error", h.label + " hole to " + worst.c.label + (worst.c.net ? " (" + worst.c.net + ")" : "") + ": " + mm(worst.g) + ", minimum " + mm(worst.need) + ".", h.id, h.at, {otherId: worst.c.id});
+        if (worst) add("drillCopper", "error", [h.label + " hole to " + worst.c.label + (worst.c.net ? " (" + worst.c.net + ")" : "") + ": ", worst.g, ", minimum ", worst.need, "."], h.id, h.at, A().about(h, worst.c));
       }
       if (want.has("drillEdge") && edges.length && L.holeToEdge > 0) {
         let g = Infinity;
         for (const e of edges) if (boxGap(hf.box, e.box) < L.holeToEdge) g = Math.min(g, gap(hf, e));
-        if (g + EPS < L.holeToEdge) add("drillEdge", "warning", h.label + ": hole edge " + mm(g) + " from the board edge (minimum " + mm(L.holeToEdge) + ").", h.id, h.at);
+        if (g + EPS < L.holeToEdge) add("drillEdge", "warning", [h.label + ": hole edge ", g, " from the board edge (minimum ", L.holeToEdge, ")."], h.id, h.at, A().about(h));
       }
     }
     if (want.has("holeToHole") && L.holeToHolePad > 0) {
@@ -513,28 +518,28 @@ globalThis.WaffleDFM = (() => {
       for (const a of pads) for (const b of g.near(a.box, L.holeToHolePad)) {
         if (b.n <= a.n || b.own === a.own) continue;
         const d = gap(a, b);
-        if (d + EPS < L.holeToHolePad) add("holeToHole", "error", a.label + " ↔ " + b.label + ": holes " + mm(d) + " apart (minimum " + mm(L.holeToHolePad) + ").", a.id, a.at, {otherId: b.id, actual: d, required: L.holeToHolePad});
+        if (d + EPS < L.holeToHolePad) add("holeToHole", "error", [a.label + " ↔ " + b.label + ": holes ", d, " apart (minimum ", L.holeToHolePad, ")."], a.id, a.at, {...A().about(a, b), actual: d, required: L.holeToHolePad});
       }
     }
   }
   function mask(openings, L, add, openGrid, copperGrid, edges, want) {
     if (want.has("maskWeb") && L.maskWeb > 0) {
-      const done = new Set();
+      const done = new Set(), own = o => o.own + A().inFootprint(o); // (pads of one number are apart)
       for (const o of openings) {
         for (const q of openGrid.near(o.box, L.maskWeb)) {
           if (q === o || q.side !== o.side || q.own === o.own) continue;
-          const k = o.side + "|" + (o.own < q.own ? o.own + "|" + q.own : q.own + "|" + o.own);
+          const k = o.side + "|" + [own(o), own(q)].sort().join("|");
           if (done.has(k)) continue;
           done.add(k);
           const d = gap(o, q);
-          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", "Mask web " + mm(d) + " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o, q), o.id, o.at, {otherId: q.id, maskSide: o.side, actual: d, required: L.maskWeb});
+          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", ["Mask web ", d, " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum ", L.maskWeb, ")." + openedBy(o, q)], o.id, o.at, {...A().about(o, q), maskSide: o.side, actual: d, required: L.maskWeb});
         }
       }
     }
     if (want.has("maskSliver") && L.maskWeb > 0 && edges.length) for (const o of openings) {
       let d = Infinity;
       for (const e of edges) if (boxGap(o.box, e.box) < L.maskWeb) d = Math.min(d, gap(o, e));
-      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", "Mask sliver " + mm(d) + " between " + o.label + " and the board edge on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o), o.id, o.at, {maskSide: o.side, actual: d, required: L.maskWeb});
+      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", ["Mask sliver ", d, " between " + o.label + " and the board edge on the " + o.side + " (minimum ", L.maskWeb, ")." + openedBy(o)], o.id, o.at, {...A().about(o), maskSide: o.side, actual: d, required: L.maskWeb});
     }
     if (want.has("maskTrace") && L.maskToTrace > 0) for (const o of openings) {
       if (o.via) continue;
@@ -542,7 +547,7 @@ globalThis.WaffleDFM = (() => {
       for (const c of copperGrid.near(o.box, L.maskToTrace)) {
         if (c.kind !== "track" || c.span[0] !== k || c.net && c.net === o.net) continue;
         const d = gap(o, c);
-        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(d) + " from the " + o.side + " mask opening of " + o.label + " (minimum " + mm(L.maskToTrace) + ")." + openedBy(o), c.id, o.at, {otherId: o.id, maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
+        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", d, " from the " + o.side + " mask opening of " + o.label + " (minimum ", L.maskToTrace, ")." + openedBy(o)], c.id, o.at, {...A().about(c, o), maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
       }
     }
   }
@@ -552,12 +557,12 @@ globalThis.WaffleDFM = (() => {
       if (sides?.[s.side] === false) continue;
       for (const o of openGrid.near(s.box, need)) {
         if (o.side !== s.side) continue;
-        const k = s.side + "|" + s.id + "|" + o.own;
+        const k = s.side + "|" + s.id + "|" + o.own + A().inFootprint(o);
         if (done.has(k)) continue;
         const d = gap(s, o);
         if (d + EPS >= need) continue;
         done.add(k);
-        add("silkPad", "warning", s.label + (d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : " is " + mm(d) + " from the mask opening of " + o.label + " (minimum " + mm(need) + ").") + openedBy(o), s.id, s.core[0], {otherId: o.id, actual: d, required: need, maskSide: o.side});
+        add("silkPad", "warning", [s.label, d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : [" is ", d, " from the mask opening of " + o.label + " (minimum ", need, ")."], openedBy(o)], s.id, s.core[0], {...A().about(s, o), actual: d, required: need, maskSide: o.side});
       }
     }
   }
@@ -573,7 +578,7 @@ globalThis.WaffleDFM = (() => {
         if (d < w) w = d;
       }
       if (n === 4) { const a = dist(ring[0], ring[1]), b = dist(ring[1], ring[2]); w = Math.min(w, a, b); }
-      if (w + EPS < L.npthSlotMin) add("slot", "error", "Board cutout " + mm(w) + " wide is below the " + mm(L.npthSlotMin) + " minimum unplated slot.", null, ring[0]);
+      if (w + EPS < L.npthSlotMin) add("slot", "error", ["Board cutout ", w, " wide is below the ", L.npthSlotMin, " minimum unplated slot."], null, ring[0]);
     }
   }
   function thermals(doc, defs, L, add, notes, o) {
@@ -584,7 +589,7 @@ globalThis.WaffleDFM = (() => {
     const need = L.thermalSpokes || 2;
     for (const t of list) {
       const min = Math.min(Math.max(t.minEntries || 0, need), t.entries || need);
-      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + " relief spokes reach the pour.", t.id, t.at);
+      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + (t.entries === 1 ? " relief spoke" : " relief spokes") + (t.entries === 1 || t.connected === 1 ? " reaches" : " reach") + " the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
     }
   }
   // Copper near the panel's V-score lines or mouse-bite tabs (panels that place this board).
@@ -612,16 +617,16 @@ globalThis.WaffleDFM = (() => {
         // The worst edge: a V-score line before a mouse-bite edge, then the closest.
         let w = null;
         for (const x of edges) if (boxGap(c.box, x.e.box) < x.need) { const d = gap(c, x.e); if (d + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && d < w.d)) w = {...x, d}; }
-        if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(w.d) + " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum " + mm(w.need) + ").", c.id, c.core[0]); }
+        if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", w.d, " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum ", w.need, ")."], c.id, c.core[0]); }
       }
       if (edges.some(x => !x.v)) notes.push("Mouse-bite clearance is checked along the whole board edge of panel " + name + "; tabs sit on part of it.");
     }
   }
 
-  // ---------------------------------------------------------------- Messages, gate, action
-  function messages(result, doc) {
+  // ---------------------------------------------------------------- Messages, gate
+  function messages(result, doc, unit) {
     const rows = result.issues.map(i => ({class: i.level === "error" ? "Error" : "Warning", source: "DFM · " + i.title, document: doc?.name || "", documentId: doc?.id,
-      objectId: i.id || undefined, point: i.at || undefined, text: i.text + " Fix: " + i.fix}));
+      objectId: i.id || undefined, point: i.at || undefined, text: A().units.told(i, "text", unit) + " Fix: " + i.fix}));
     rows.push({class: "Info", source: "DFM", document: doc?.name || "", text: (result.limits?.name ? "Limits from " + result.limits.name + ". " : "") + result.counts.error + " error" + (result.counts.error === 1 ? "" : "s") + ", " +
       result.counts.warning + " warning" + (result.counts.warning === 1 ? "" : "s") + " in " + result.ms + " ms." + (result.notes.length ? " " + result.notes.join(" ") : "")});
     return rows;
@@ -660,8 +665,8 @@ globalThis.WaffleDFM = (() => {
       counts.error += r.counts.error;
       counts.warning += r.counts.warning;
       for (const message of r.skippedTraces) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
-      for (const i of r.issues) items.push({text: i.title + ": " + i.text + (artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""),
-        level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}});
+      for (const i of r.issues) items.push(A().units.record({text: [i.title + ": ", i.said?.text || i.text, artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""],
+        level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}}, "text"));
     }
     if (!names.size) return null;
     const presets = [...names].join(", ");
@@ -669,27 +674,6 @@ globalThis.WaffleDFM = (() => {
       : counts.warning ? counts.warning + " DFM warning" + (counts.warning === 1 ? "" : "s") + ", no errors (" + presets + ")." : "No DFM problems against " + presets + ".";
     return check("dfm", "Manufacturability (DFM)", counts.error ? "fail" : counts.warning ? "warn" : "pass", summary, items, {action: "dfm-check", label: "Open DFM Check"});
   }
-  function attach(host) {
-    host.registerAction("dfm-check", async () => {
-      const doc = host.doc(), project = host.project();
-      if (doc?.kind !== "pcb") { host.info("Open a board layout to check it for manufacturing."); return; }
-      const FP = globalThis.WaffleFabPresets;
-      if (FP) await FP.loadAll().catch(() => {});
-      let L = limitsFor(project, doc, null);
-      if (!L && FP) {
-        const p = FP.nearest(doc, host.copperLayers?.()?.length || 2);
-        if (p) { L = FP.limits(p.id); host.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
-      }
-      if (!L) { host.info("No fab preset is available to check against."); return; }
-      const result = run(doc, host.defs(), L, {project, cache: cacheFor(doc)});
-      // Problems (checks.js): the issues join the board's problems, origin fab (the Fab sign-off view).
-      globalThis.WaffleChecks?.publishDFM?.(doc, result, L.id || doc.fabPreset?.id || null);
-      const M = globalThis.WaffleMessages || await globalThis.WaffleLazy?.need("WaffleMessages");
-      M?.show(host.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: messages(result, doc), rerun: () => host.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
-      host.info?.("DFM: " + result.counts.error + " errors, " + result.counts.warning + " warnings (" + result.ms + " ms).");
-    });
-  }
-  globalThis.WaffleNavCommon?.ready?.(attach);
   // MCP dfm_check: {document_id, preset?, checks?, limit?}.
   function headless(a, env) {
     const p = env.project(), doc = a.document_id == null ? A().boardSelection(p, {}).board : A().findDocument(p, a.document_id, "pcb");
@@ -706,5 +690,5 @@ globalThis.WaffleDFM = (() => {
     return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
-  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, headless, attach, geometry: Object.freeze({gap, feat, segSeg})});
+  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, cacheFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
 })();

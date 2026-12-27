@@ -73,13 +73,12 @@ globalThis.WaffleRevisionsUI = (() => {
   function ctxOf(ctx) {
     const live = () => ctx?.currentProject?.() || host?.project?.() || ctx?.project;
     // The dialog can span several edits. Each asynchronous action also binds the authored revision.
-    const project = host.project(), owner = G.WaffleProjectSession.capture(host, {draft: false});
-    const current = () => owner() && live() === project;
+    const current = G.WaffleProjectSession.capture(host, {draft: false, object: false});
     const guard = () => {
-      const unchanged = G.WaffleProjectSession.capture(host, {revision: true});
-      return () => {
-        if (!current() || !unchanged()) throw Error("The design changed. Reopen Board revisions and try again.");
-      };
+      const mark = G.WaffleProjectSession.mark(host);
+      return Object.assign(() => {
+        if (!current() || !mark.current()) throw Error("The design changed. Reopen Board revisions and try again.");
+      }, {own: mark.own});
     };
     const info = m => (ctx?.info || host?.info)?.(m);
     // One undo step, allowed through the read-only gate (these are the revision operations).
@@ -139,7 +138,7 @@ globalThis.WaffleRevisionsUI = (() => {
     if (!bar) return;
     chip = bar.querySelector(".revision-chip") || el("button", "", "revision-chip status-action", {type:"button", "data-sb-item":"revision"});
     if (!chip.isConnected) {
-      chip.onclick = () => open({});
+      chip.onclick = () => host.act("revisions");
       const anchor = bar.querySelector(".variant-switch") || bar.querySelector(".hv-status") || bar.querySelector(".status-sep-project") || bar.querySelector("#doc-kind");
       if (anchor) anchor.after(chip); else bar.append(chip);
     }
@@ -154,7 +153,9 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     const text = el("div", null, "ui-notice-text"), actions = el("div", null, "ui-notice-actions");
     text.append(el("span", "Rev " + w.letter, "ui-notice-title"), " " + R.statusLabel(w.status) + " · read-only. Edits start in a new revision.");
-    actions.append(btn("New revision from " + w.letter, () => newFrom({}, null), "revision-banner-primary"), btn("Revisions…", () => open({}), "revision-banner-more"));
+    // (A detached window has no revisions of its own to start from: the main window asks.)
+    const fromHere = () => G.WaffleProjectWindowClient?.isMirror?.() ? host.act("revision-new") : newFrom({}, null);
+    actions.append(btn("New revision from " + w.letter, fromHere, "revision-banner-primary"), btn("Revisions…", () => host.act("revisions"), "revision-banner-more"));
     for (const b of actions.children) delete /** @type {HTMLElement} */ (b).dataset.size; // the notice sizes its actions
     banner.replaceChildren(el("span", null, "ui-dot", {"aria-hidden": "true", "data-tone": "success"}), text, actions);
   }
@@ -175,12 +176,24 @@ globalThis.WaffleRevisionsUI = (() => {
     const R = RV();
     // focusAfter: the revision whose row takes the focus at the next paint (after Open or Delete).
     let view = options.view || "overview", shown = view, focusRow = 0, focusAfter = null, message = "", bad = false, stats = "";
+    // The checks and the release run in one worker (release-session.js), opened with the first of them. running: the
+    // status line of the one that runs, over which its progress and Cancel show (K.jobProgress).
+    let session = null, running = null, releasing = false, give = null;
     // The footer status: the last message, else how much the frozen revisions take.
-    const line = () => message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null;
+    const line = () => running || (message ? K.statusLine(message, {tone: bad ? "danger" : null}) : stats || null);
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
     const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog"});
+    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
+      onClose() { session?.close(); if (releasing) G.WaffleToast.show("Release cancelled"); }});
+    // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer: Save, once there are outputs.
+    async function follow(job) {
+      const from = d.contains(document.activeElement) ? document.activeElement : null;
+      running = K.statusLine(""); d.update({status: line()});
+      const back = K.jobProgress(running, job, session.words, from);
+      try { return await job.done; } finally { running = null; give = () => back(d.querySelector(".ui-split-foot-end " + (rel.files ? ".is-primary" : ".ui-button:not(:disabled)"))); }
+    }
+    const letGo = () => { rel.busy = false; releasing = false; if (d.open) { paint(); give?.(); } give = null; };
     d.dataset.noCutTooltip = "";
     // Escape in the release flow goes back to the overview.
     d.addEventListener("keydown", e => {
@@ -334,6 +347,7 @@ globalThis.WaffleRevisionsUI = (() => {
     // Each preflight owns its override reasons. Discarding its results also discards the approvals.
     const rel = {job: null, variants: "active", outputs: true, review: null, busy: false, files: null, folder: "", draft: null};
     const draftKey = w => w ? w.id || "legacy:" + w.letter : null;
+    const releaseLetter = p => { const w = R.working(p); return w && !w.legacy ? w.letter : R.nextLetter(p); };
     const stampNow = () => G.WaffleProjectSession.authoredRevision(host);
     function releaseFor(p) {
       const key = draftKey(R.working(p));
@@ -343,7 +357,7 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     function releaseView(p) {
       releaseFor(p);
-      const w = R.working(p), letter = w && !w.legacy ? w.letter : R.nextLetter(p);
+      const letter = releaseLetter(p);
       const J = G.WaffleOutputJobs;
       const names = J ? [...J.list(p).map(x => x.name), ...J.presets().map(x => x.name)] : ["Generic fab + assembly"];
       rel.job = rel.job && names.includes(rel.job) ? rel.job : names.includes("Generic fab + assembly") && !J?.list(p).length ? "Generic fab + assembly" : names[0];
@@ -388,35 +402,42 @@ globalThis.WaffleRevisionsUI = (() => {
       t.append(tb);
       return t;
     }
-    // The Release page's model (release.js, WaffleReleaseUI), which output-jobs.js registers, so it loads first; and
+    // The Release page's model (release.js, release-session.js), and
     // every document and definition of a folder project, which loads them on demand: a release checks and freezes the
     // whole design, never the part a window has read so far.
     async function modules(check) {
-      await G.WaffleLazy.need("WaffleOutputJobs");
       await G.WaffleLazy.need("WaffleReleaseUI");
       check();
       await host?.requireProjectClosure?.({purpose: "release"});
+      session ||= G.WaffleReleaseSession.open();
       return G.WaffleRelease;
     }
     async function runChecks() {
-      rel.review = null; rel.busy = true; report("Running the checks…"); paint();
+      rel.review = null; rel.busy = true; report(); paint();
       try {
         await host?.settle?.(); // what is laid is checked and released too
         const unchanged = c.guard(), {job, variants, draft} = rel;
-        const check = () => {
+        const settings = () => {
           if (!d.open || job !== rel.job || variants !== rel.variants) throw Error("The release settings changed. Run the checks again.");
           if (draft !== draftKey(R.working(c.live()))) throw Error(T("revisions.checks_stale"));
-          unchanged();
         };
+        const check = () => { settings(); unchanged(); };
         const Release = await modules(check);
         check();
-        const pre = Release.preflight(c.live(), job, {reportOnly: true, variants, unsaved: false, git: {available: false}});
-        const checks = pre.checks.filter(x => x.id !== "git");
-        rel.review = {checks, check, stamp: stampNow(), overrides: {}};
+        // The design is checked as it will be released, with the revision record its texts can show.
+        const p = c.live(), preflight = await follow(session.check(released(p, releaseLetter(p), new Date()), job, {variants, git: {available: false}}));
+        check();
+        const checks = preflight.checks.filter(x => x.id !== "git");
+        rel.review = {preflight, checks, settings, unchanged, stamp: stampNow(), overrides: {}};
         const blocking = Release.blocking(checks);
         report(blocking.length ? Release.blockingMessage(blocking) : "All checks passed.", !!blocking.length);
-      } catch (e) { report(e.message, true); }
-      rel.busy = false; if (d.open) paint();
+      } catch (e) { report(e.cancelled ? "Checks cancelled." : e.message, !e.cancelled); }
+      letGo();
+    }
+    // The open design with its revision record as the release freezes it.
+    function released(p, letter, date) {
+      const w = R.working(p) || {letter, status: "draft"};
+      return {...p, revision: {...(w.legacy ? {letter: w.letter} : w), letter, status: "released", date: date.toISOString().slice(0, 10)}};
     }
     async function doRelease(letter) {
       const {review, job, variants, outputs} = rel;
@@ -425,10 +446,11 @@ globalThis.WaffleRevisionsUI = (() => {
       if (rel.draft !== draftKey(R.working(c.live())) || review.stamp !== stampNow()) {
         report(T("revisions.checks_stale"), true); paint(); return;
       }
-      rel.busy = true; paint();
-      const {checks} = review;
+      rel.busy = releasing = true; report(); paint();
+      const {checks, preflight, settings, unchanged} = review;
       const check = () => {
-        review.check();
+        settings();
+        unchanged();
         checkEditors();
         if (reviewPending()) throw Error(T("revisions.review_first"));
         c.alone();
@@ -440,42 +462,37 @@ globalThis.WaffleRevisionsUI = (() => {
         const blocking = Release.blocking(checks, overrides);
         if (blocking.length) throw Error(Release.blockingMessage(blocking));
         const p = c.live(), date = new Date(), folder = R.outputsFolder(p, letter);
-        let res = null;
-        if (outputs) {
-          const w = R.working(p) || {letter, status: "draft"};
-          const frozen = {...p, revision: {...(w.legacy ? {letter: w.letter} : w), letter, status: "released", date: date.toISOString().slice(0, 10)}};
-          report("Making the outputs for Rev " + letter + "…");
-          res = await Release.release(frozen, job, {date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false}, worker: true,
-            progress: e => { if (e.phase === "start") report("Rev " + letter + ": " + (e.index + 1) + " of " + e.total + ": " + e.label + "…"); }});
-          check();
-        }
         // Freezing adds to the frozen revisions' chunks, which a folder project reads on demand, and writes the design's
         // native files, reusing the saved bytes of unchanged documents.
-        await host?.requireRevisions?.();
-        check();
-        const snapshot = await snapshotReady(p, check);
+        const files = async () => { await host?.requireRevisions?.(); check(); const kept = await snapshotReady(p, check); check(); return kept; };
+        const res = await follow(session.release(released(p, letter, date), job, {preflight, recheck: true, landing: unchanged.own, date, revision: letter, variants, overrides, notes: R.working(p)?.notes || "", git: {available: false},
+          outputs, archive: {folder}, freeze: {project: p, options: {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined}, files}}));
         check();
         const entry = c.edit(q => {
-          const e = R.freeze(q, {date, letter, checks, overrides, outputs: outputs ? folder + "/" : undefined, release: res?.record?.id, ...snapshot});
-          if (res?.record) Release.add(q, res.record);
+          const e = R.applyFreeze(q, res.frozen);
+          if (res.record) Release.add(q, res.record);
           return e;
         }, "Release revision " + letter, [{fields: ["revision", "revisions", "releases"]}]);
         // The editor refuses an edit it cannot make (a read-only document, a collaboration lock, a mirrored window).
         if (!entry || !R.find(c.live(), entry)) throw Error(T("revisions.release_refused", {letter}));
         // (The editor seals Undo at the release, as at any edit that adds a released revision: editor.js sealHistory.)
         rel.draft = draftKey(R.working(c.live()));
-        rel.files = res ? res.files.map(f => ({name: folder + "/" + f.name, data: f.data})) : null;
+        rel.files = res.archives?.[0].data ?? null;
         rel.folder = folder;
-        report("Released Rev " + letter + (res ? (res.ok ? "" : " (some outputs failed: see the Release page)") + ". Save the outputs." : ". No outputs were made."), res && !res.ok);
-      } catch (e) { report(e.message, true); }
-      rel.busy = false; if (d.open) paint();
+        const failed = outputs && !res.ok;
+        report("Released Rev " + letter + (failed ? " (some outputs failed: see the Release page)" : "") + ", not saved yet. " + (outputs ? "Save the outputs." : "No outputs were made."), failed);
+      } catch (e) {
+        // The checks ran again: the new ones show, with the reasons that still hold.
+        if (e.preflight) rel.review = {...review, preflight: e.preflight, checks: e.preflight.checks.filter(x => x.id !== "git"), stamp: stampNow(),
+          overrides: Object.fromEntries(Object.entries(review.overrides).filter(([id]) => !e.others.includes(id)))};
+        report(e.cancelled ? "Release cancelled." : e.message, !e.cancelled);
+      }
+      letGo();
     }
     async function saveOutputs() {
       try {
-        const Z = await G.WaffleLazy.need("WaffleZip");
-        if (!c.current()) return;
-        const data = Z.create(rel.files, {date: new Date()}), name = rel.folder.replace("/", "-") + ".zip";
-        if (await c.exportFile?.(name, data)) report("Saved " + name + " (" + rel.folder + "/ inside).");
+        const name = rel.folder.replace("/", "-") + ".zip";
+        if (await c.exportFile?.(name, rel.files)) report("Saved " + name + " (" + rel.folder + "/ inside).");
       } catch (e) { report(e.message, true); }
     }
 

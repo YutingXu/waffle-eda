@@ -204,6 +204,10 @@ const A = Waffle, H = WaffleCommandsHeadless;
   const added = H.run(project, "add_document", {kind: "schematic", name: "Power", size: "A3"});
   assert.deepEqual(added.sheet, {size: "A3", orientation: "landscape", width: 420, height: 297});
   assert.deepEqual(project.documents.find(d => d.id === added.document_id).sheet, {size: "A3"});
+  // In a project from KiCad the new sheet joins its nets by KiCad's rules, as the others do.
+  const kicad = Waffle.project("KiCad"); kicad.documents.find(d => d.kind === "schematic").netNaming = "kicad";
+  H.run(kicad, "add_document", {kind: "schematic", name: "Power"});
+  assert.equal(kicad.documents.at(-1).netNaming, "kicad");
   assert.throws(() => H.run(project, "add_document", {kind: "pcb", name: "Board 2", orientation: "portrait"}),
     {message: "orientation sets up a schematic sheet; kind is \"pcb\", so leave it out or use kind \"schematic\"."});
   assert.throws(() => H.run(project, "add_document", {kind: "schematic", name: "Bad", size: "A5"}), /^Error: size "A5" is not a size this sheet offers/);

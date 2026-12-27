@@ -201,8 +201,8 @@ globalThis.WaffleRuleGroups = (() => {
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
   // A rule's constraints in the rule sets' tables: R().constraintLabel's "key value · key value" with the sets' short
   // words (Min, Max, Pref, Disallowed), two lines at most with the whole text as the tooltip (rule-sets.css).
-  function formatConstraint(r) {
-    const raw = R().constraintLabel(r, "mm");
+  function formatConstraint(r, unit) {
+    const raw = R().constraintLabel(r, unit);
     if (raw === "No attributes") return el("span", "All nets routed", "rset-type");
     const clean = raw
       .replace(/\bMinimum\s+\w+\s+(?=[\d.-])/gi, "Min ")
@@ -218,7 +218,7 @@ globalThis.WaffleRuleGroups = (() => {
   function section(o) {
     // The manager's side list (Variant management's shape): its heading with + (a new set named in place) and the ⋯
     // menu; each set's row has its enabled box, its count and its commands in its context menu.
-    const K = o.kit;
+    const K = o.kit, unit = R().units.initial(o.ctx);
     // The split is the section itself, so the dialog's body takes it edge to edge.
     const root = el("section", null, "ui-split-manager rgrp", {"aria-label": "Rule sets on this board"}), split = root;
     const side = el("div", null, "ui-manager-side");
@@ -276,7 +276,7 @@ globalThis.WaffleRuleGroups = (() => {
             const f = o.ctx.pickFile ? await o.ctx.pickFile([".json", ".waffle-rules"]) : null;
             if (!f) return;
             const text = f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer());
-            run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + " rules)").join(", ") + " added to the board."; });
+            run(r => importText(r, text, f.name || ""), got => { selected = got[0]?.set.name || selected; return got.map(g => g.set.name + " (" + g.rules + (g.rules === 1 ? " rule" : " rules") + ")").join(", ") + " added to the board."; });
           } catch (e) { o.say(e.message); }
         }},
         {label: "Export…", enabled: !!s, run: async () => {
@@ -341,7 +341,7 @@ globalThis.WaffleRuleGroups = (() => {
         wrap.replaceChildren();
         picks.length = 0;
         const q = filterQuery.trim().toLowerCase();
-        const shown = q ? mine.filter(x => (x.name + " " + (R().types[x.type]?.title || x.type) + " " + R().constraintLabel(x, "mm")).toLowerCase().includes(q)) : mine;
+        const shown = q ? mine.filter(x => (x.name + " " + (R().types[x.type]?.title || x.type) + " " + R().constraintLabel(x, unit)).toLowerCase().includes(q)) : mine;
         if (!shown.length) {
           const emp = el("div", null, "ui-empty", {"data-centred": ""});
           emp.append(el("p", mine.length ? "No rules match \"" + filterQuery + "\"" : "No rules in this set yet", "ui-empty-title"),
@@ -360,7 +360,7 @@ globalThis.WaffleRuleGroups = (() => {
           const tr = el("tr", null, x.enabled ? "" : "is-muted"), c = el("input", null, "ui-checkbox", {type: "checkbox", "aria-label": "Select " + x.name});
           picks.push([c, x.id]);
           const td = el("td"); td.append(c);
-          const cTd = el("td"); cTd.append(formatConstraint(x));
+          const cTd = el("td"); cTd.append(formatConstraint(x, unit));
           tr.append(td, el("td", x.name), el("td", R().sentence(R().types[x.type]?.title || x.type), "rset-type"), el("td", String(x.priority), "rset-num is-number"), cTd);
           tbody.append(tr);
         }

@@ -375,13 +375,14 @@ globalThis.WaffleStress = (() => {
     const d = globalThis.WaffleShell.dialog({title: "Component stress", size: "large", labelWidth: 120,
       toolbar: [K.toolbarField("Variant", varSel), wc, fl, "->", spiceBtn],
       body: [params, K.section("Results", {}, wrap), K.section("Net voltages", {collapsible: true, open: false}, netsBody)], status: " ",
-      actions: [{label: "Export CSV", role: "utility", run: () => {
+      actions: [{label: "Export CSV", role: "utility", run: async () => {
         if (!rep) return false;
         // Same rule as WaffleBOM.csvCell: text a spreadsheet would evaluate as a formula gets a leading ' (numbers pass).
         const q = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
         const lines = [["Ref", "Kind", "Value", "Check", "Applied", "Limit", "Rating", "Unit", "Use %", "Status", "Basis", "Nets", "Detail"].join(",")];
         for (const r of rep.rows) lines.push([r.ref, r.kind, r.value, r.check, r.applied, r.limit, r.rating, r.unit, Number.isFinite(r.usage) ? r.usage : "", r.status, r.basis, r.nets.join(" "), r.detail].map(q).join(","));
-        host.exportFile?.("component-stress.csv", lines.join("\n") + "\n");
+        try { if (await host.exportFile?.("component-stress.csv", lines.join("\n") + "\n")) host.info?.("Exported component-stress.csv"); }
+        catch (e) { host.info?.(e.message); }
         return false;
       }}, {label: "Close", role: "dismiss", default: false}],
       onClose: () => { if (dlg === d) dlg = null; }});
@@ -391,8 +392,8 @@ globalThis.WaffleStress = (() => {
     function say(text) { message = text; paintStatus(); }
     function paintStatus() {
       const c = rep?.counts;
-      statusText.textContent = message || (rep ? rep.stats.checked + " checks on " + rep.stats.parts + " parts · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + " missing ratings · " + c.unknown + " not computable" +
-        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op: " + Object.keys(spice.nodes).length + " nodes" : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "") : "");
+      statusText.textContent = message || (rep ? rep.stats.checked + (rep.stats.checked === 1 ? " check" : " checks") + " on " + rep.stats.parts + (rep.stats.parts === 1 ? " part" : " parts") + " · " + c.fail + " over rating · " + c.warn + " over derated limit · " + c.missing + (c.missing === 1 ? " missing rating" : " missing ratings") + " · " + c.unknown + " not computable" +
+        (rep.variant ? " · variant " + rep.variant.name : "") + (spice ? " · SPICE .op: " + Object.keys(spice.nodes).length + (Object.keys(spice.nodes).length === 1 ? " node" : " nodes") : "") + (rep.notes.length ? " · " + rep.notes.join(" ") : "") : "");
     }
     function locate(r) {
       try {

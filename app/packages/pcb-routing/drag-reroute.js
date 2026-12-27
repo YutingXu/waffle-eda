@@ -283,7 +283,7 @@ globalThis.WaffleDragReroute = (() => {
     const restOf = c => [c.cut.at, ...c.pts.slice(c.cut.next)];
     function rebuild() {
       sc.reset(); W.n = W.nPersist; W.pn = pn0;
-      for (const f of shiftFeats) C.copyFeature(W, f, dx, dy);
+      C.moveFeatures(W, shiftFeats, dx, dy);
       for (const ch of rigidChains) for (const x of ch.items) sc.addLine(x.item.points.map(p => [p[0] + dx, p[1] + dy]), (x.item.width || 0) / 2, C.layerIndex(x.item.layer), C.layerIndex(x.item.layer), W.owners[x.owner].net);
       for (const c of conns) { const r = restOf(c); if (r.length > 1) sc.addLine(r, c.hw, c.li, c.li, c.net); }
       for (const u of order) for (const c of u.conns) if (c.res?.path && c.res.path.length > 1 && c.res.status !== "rubber") sc.addLine(c.res.path, c.hw, c.li, c.li, c.net);
@@ -598,7 +598,7 @@ globalThis.WaffleDragReroute = (() => {
       if (shoves.size) parts.push(shoves.size + " shoved");
       if (bad) parts.push(bad + " with violations");
       if (stopped) parts.push(stopped + " " + C.STOPPED + ": this machine is too slow for them");
-      if (uncoupled) parts.push(uncoupled + " pair nets uncoupled");
+      if (uncoupled) parts.push(uncoupled + (uncoupled === 1 ? " pair net" : " pair nets") + " uncoupled");
       parts.push(...left);
       lastPreview = {preview:[], pushed, hidden, vias:[], airwires, labels, status, mode:"drag", modeName:"Drag re-route",
         statusName:status === "ok" ? "Re-routed" : status === "partial" ? "Re-routing" : status === "timeout" ? "Stopped at the time limit" : "Violation",
@@ -877,10 +877,10 @@ globalThis.WaffleDragReroute = (() => {
       const name = l.net.length > 10 ? l.net.slice(0, 9) + "…" : l.net, v = a.value;
       ctx.fillText(name, x + 11, yy + (H - 2) / 2);
       ctx.fillStyle = T[l.band] || T.ok; ctx.textAlign = "right";
-      ctx.fillText((l.approx ? "≈" : "") + (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2) + " mm", x + Wd - 6, yy + (H - 2) / 2);
+      ctx.fillText((l.approx ? "≈" : "") + (v >= 0 ? "+" : "−") + Waffle.units.readout(Math.abs(v), WaffleNavHost.units(), 2), x + Wd - 6, yy + (H - 2) / 2);
       ctx.textAlign = "left";
     });
-    if (rows.length > shown.length) { ctx.globalAlpha = .8; ctx.fillStyle = T.ink; ctx.fillText("+" + (rows.length - shown.length) + " more matched nets", x + 4, y + shown.length * H + 6); }
+    if (rows.length > shown.length) { ctx.globalAlpha = .8; ctx.fillStyle = T.ink; ctx.fillText("+" + WaffleI18n.plural(rows.length - shown.length, "more matched net"), x + 4, y + shown.length * H + 6); }
     ctx.restore();
     for (const k of anim.keys()) if (!keep.has(k)) anim.delete(k);
     if (busy && env.redraw) env.redraw();

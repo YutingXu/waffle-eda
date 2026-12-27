@@ -85,7 +85,6 @@ assert.deepEqual(base.dnp, ["R3"]);
 assert.deepEqual(full.dnp, []);
 assert.deepEqual(lean.dnp, ["R2", "R3"]);
 assert.equal((lean.svg.match(/stroke="#d0281e"/g) || []).length, 4);
-assert.ok(WaffleKiCad.exportBOM(V.forOutput(project, "lean"), board.id).content.includes('"R3"'));
 assert.equal(selection(project, null).description, standard.description);
 
 // A schematic-only flag or comment applies to the footprint unless the variant explicitly fits it.

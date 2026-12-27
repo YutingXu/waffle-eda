@@ -13,12 +13,11 @@
 // UNROUTED=1 (as the editor: the persistent client's requests leave Un-Routed Net to it, and its net-wide
 // findings hold none, and the un-routed nets of the editor's connectivity, as a set, are a fresh worker's).
 const assert = require("node:assert/strict");
-const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
 const root = process.argv[2] || resolve(__dirname, "../../.."), app = resolve(root, "app");
 const SEED = +(process.argv[3] || 1), STEPS = +(process.argv[4] || 80);
-const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs"));
+const {appFileFrom} = require(resolve(root, "tests/support/app-source-paths.cjs")), {thread} = require("../../support/packed-mirror.cjs");
 new Function(readFileSync(resolve(app, "translator-worker-modules.js"), "utf8"))();
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js"])
   require(appFileFrom(app, file));
@@ -36,12 +35,12 @@ G.document = {baseURI: "https://waffle.test/app/index.html"};
 const workers = [];
 let tabled = 0;
 function port() {
-  const worker = new Worker(`
+  const worker = thread(`
     const {parentPort,workerData} = require("node:worker_threads");
     globalThis.postMessage = msg => parentPort.postMessage(msg);
     new Function("require","module",workerData)();
     parentPort.on("message",data => globalThis.onmessage({data}));
-  `, {eval: true, workerData: WaffleDRCWorkerSource});
+  `, {later: true, workerData: WaffleDRCWorkerSource});
   workers.push(worker);
   const p = {postMessage(data) {sent.push(data.type); worker.postMessage(data);}, terminate: () => worker.terminate()};
   // (an editor that reads finding tables gets its findings as tables)

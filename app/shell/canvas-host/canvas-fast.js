@@ -161,7 +161,7 @@ globalThis.WaffleCanvasFast = (() => {
 
   // ------------------------------------------------------------------ board-layer key
   // Options drawn above the board layer (not in the key), and the selection (compared on its own).
-  const TOP = new Set(["measure", "block", "marquee", "marqueeMode", "paste", "pasteAt", "route", "routePreview", "pointer", "lengthTuning", "viaFence", "guides",
+  const TOP = new Set(["measure", "block", "marquee", "marqueeMode", "paste", "pasteAt", "route", "routePreview", "pointer", "viaFence", "guides",
     "ghost", "snapAt", "overlay", "scaleBar", "reuseBase", "noReuse"]);
   const SEL = new Set(["selected", "selectedIds"]);
   // Appearance edits change PCB.system, PCB.opacity and the layer colours in place: a version.
@@ -196,7 +196,7 @@ globalThis.WaffleCanvasFast = (() => {
     const P = globalThis.WafflePCBAppearance, d = globalThis.document, pcb = doc.kind === "pcb";
     const pours = pcb && !opts.hidden?.has("Source pours") && doc.pcbDrawing?.pours?.length ? frame?.state ?? I.pourState(doc, defs) : null;
     const airwires = pcb && opts.showUnrouted && !opts.transientGeometry ? I.connectivity : null;
-    const labels = pcb ? globalThis.WaffleNavHost?.units?.() : new Date().toDateString();
+    const labels = globalThis.WaffleNavHost?.units?.() + (pcb ? "" : new Date().toDateString());
     const lod = pcb ? globalThis.WafflePCBPours?.lod : null, scale = v[2] * v[6];
     // The camera-independent gesture key still needs the global epoch. For an unrotated
     // backing at a known camera, match the device-pixel scale of the pour painter's transform.

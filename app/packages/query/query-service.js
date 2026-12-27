@@ -477,6 +477,8 @@ globalThis.WaffleQueryService = (() => {
       rememberPair(a,b);
     }
     function rememberPair(a,b) {
+      // A check may ask which rule would hold against an object the board does not have: that is no candidate pair.
+      if (a.imagined || b.imagined) return;
       const one = ref(a), two = ref(b);
       if (!one || !two) { unqualifiedPair = true; return; }
       const ordered = [one,two].sort((x,y) => I.order(idOf(x),idOf(y)));
@@ -523,12 +525,12 @@ globalThis.WaffleQueryService = (() => {
           stored.type === "routingTopology" && Rules.topologyChecked.includes(stored.topology);
         const scopeIssues = [...DRC.measurementIssues.values()];
         if (checkable) {
-          const checked = Rules.drc(doc,defs,Rules.stored(doc,project),{compiled:traced,project,types:[stored.type],limit,scopes:false,geo,
+          const checked = Rules.checkBoard(doc,defs,Rules.stored(doc,project),{compiled:traced,project,types:[stored.type],limit,scopes:false,geo,
             onRulePair(rule,a,b) { if (rule.id === ruleId) winningPair(a,b); }});
           violations = checked.violations.filter(issue => issue.ruleId === ruleId && !issue.scopeDiagnostic).map(issue => ({
             id:issue.id,otherId:issue.otherId,type:issue.type,actual:issue.actual,required:issue.required}));
           diagnostics = checked.diagnostics;
-          for (const note of checked.notes) if (/\b(?:needs?|unavailable|skipped|out of date|unsupported shapes)\b/i.test(note))
+          for (const note of checked.notes) if (/\b(?:needs?|unavailable|skipped|out of date|unsupported shapes?)\b/i.test(note))
             diagnostics.push({code:"coverage",message:note});
         }
         for (const issue of scopeIssues) if (!diagnostics.some(d => d.ruleId === issue.ruleId && d.side === issue.side && d.code === issue.code))
@@ -537,16 +539,16 @@ globalThis.WaffleQueryService = (() => {
         // Mask and paste rules are no DRC check: they win the pad and via openings the export settles by them on a face.
         const openings = (stored.type === "solderMask" || stored.type === "pasteMask") && G.WaffleMaskOpenings;
         if (openings) {
-          const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find;
-          const decides = (item,parent,faces) => !!find && faces.some(face =>
+          const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find, regions = WaffleLayers.regionsOf(doc);
+          // (Paste is printed where the pad is, and a mask rule also covers or opens a land in a coverlay.)
+          const decides = (item,parent) => !!find && openings.facesIn(paste ? null : openings.regionOf(regions,item,parent),item,parent,true).some(([face]) =>
             (item.kind === "via" ? openings.via(item,null,face) : openings.pad(item,parent,face)) && find(item,parent,face)?.id === ruleId);
           for (const item of doc.items) {
-            if (item.kind === "via" && !paste && decides(item,null,openings.FACES)) remember(winners,item);
+            if (item.kind === "via" && !paste && decides(item,null)) remember(winners,item);
             const parent = item.kind === "part" ? item : null;
             const pads = parent ? PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads || [] : item.kind === "pad" ? [item] : [];
             pads.forEach((pad,padIndex) => {
-              const layer = WaffleLayers.padLayer(parent,pad);
-              if (!(paste && pad.drill > 0) && decides(pad,parent,openings.padFaces(layer,pad.drill,WaffleLayers.index(layer) >= 0)))
+              if (!(paste && pad.drill > 0) && decides(pad,parent))
                 remember(winners,parent ? {id:parent.id,kind:"pad",parent,padIndex} : item);
             });
           }

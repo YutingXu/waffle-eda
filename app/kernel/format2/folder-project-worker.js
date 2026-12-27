@@ -32,6 +32,8 @@ self.onmessage = async ({data: message}) => {
     } else if (message.op === "draftConversionMembers") {
       const members = value.members.map(({path,bytes}) => ({path,bytes}));
       self.postMessage({requestId,ok:true,result:{members}}, [...new Set(members.map(row => row.bytes.buffer))]);
+    } else if (message.op === "draftOwners") {
+      self.postMessage({requestId,ok:true,result:value}, value.bases.map(row => row.bytes.buffer));
     } else if (value?.bytes instanceof Uint8Array) {
       self.postMessage({requestId,ok:true,result:value},[value.bytes.buffer]);
     } else self.postMessage({requestId,ok:true,result:value});

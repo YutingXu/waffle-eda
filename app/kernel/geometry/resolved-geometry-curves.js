@@ -130,8 +130,10 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
       else emit(stroke(loop), "ring", true);
       return true;
     }
-    if (!shape.points?.length) return false;
-    const exact = shape.fill && shape.points.length >= 3 && shape.regionShape && globalThis.WaffleBoardShape.regionOf(shape);
+    // Read once: a packed row makes the list at each read.
+    const authored = shape.points;
+    if (!authored?.length) return false;
+    const exact = shape.fill && authored.length >= 3 && shape.regionShape && globalThis.WaffleBoardShape.regionOf(shape);
     if (exact) {
       const edges = loop => loop.map(edge => edge.kind === "arc" ? artworkArc(edge) : edge);
       const outer = edges(exact.contour);
@@ -144,9 +146,9 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
       emit(stroke([artworkArc(path)]), "arc", true);
       return true;
     }
-    const source = preparePolygon ? preparePolygon(shape) : shape;
-    if (!source?.points?.length) return true;
-    const {points, closed, strokeOutline} = source, filled = source.fill && points.length >= 3;
+    const source = preparePolygon ? preparePolygon(shape) : shape, points = source === shape ? authored : source?.points;
+    if (!points?.length) return true;
+    const {closed, strokeOutline} = source, filled = source.fill && points.length >= 3;
     const edges = lineEdges(points);
     if ((filled || closed) && points.length > 2 && !same(points[0], points.at(-1))) edges.push(line(points.at(-1), points[0]));
     if (filled) emit(region(edges), "region", false);

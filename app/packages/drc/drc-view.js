@@ -41,8 +41,9 @@ globalThis.WaffleDRCView = (() => {
   const rulesOf = (doc, project) => R().stored(doc, project) || R().defaults();
 
   // ------------------------------------------------------------------ messages
+  const checker = () => globalThis.WaffleDRC;
   function measure(v, unit) {
-    try {return globalThis.WaffleDRC?.message ? WaffleDRC.message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
+    try {return checker()?.message ? checker().message(v, unit) : (R().types[v.type]?.title || v.type) + ": " + v.title;}
     catch {return v.title || v.type;}
   }
   // Plain words first for the most common newcomer message, then the Altium-style detail.
@@ -52,12 +53,12 @@ globalThis.WaffleDRCView = (() => {
   }
   // Rules that passed collapse into one Info row; choosing it lists them (expanded: true).
   // Waived violations (doc.drcWaivers) collapse into a "Waived (N)" row; waivedOpen lists them.
-  function toMessages(result, {doc, unit = "mm", expanded = false, waivedOpen = false} = {}) {
+  function toMessages(result, {doc, unit = "mm", rules = null, expanded = false, waivedOpen = false} = {}) {
     const rows = [], time = new Date(), split = waivers(doc) ? WaffleDRCWaivers.apply(doc, result) : null, waived = split?.waived || [];
     if (split) result = split.result;
     for (const v of result.violations) rows.push({class:v.type === "unrouted" || v.warning ? "Warning" : "Error", source:(v.ruleSet ? v.ruleSet + " › " : "") + (v.ruleName || v.source || v.type), text:plain(v) + measure(v, unit),
       document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v});
-    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
+    const passed = result.rules.filter(r => !r.count), rule = r => ({class:"Info", source:"Rule summary", text:(checker()?.describe?.(r, rules, unit) || r.description || r.name) + ": " + (r.count ? r.count + " violation" + (r.count === 1 ? "" : "s") : "passed"),
       document:doc?.name || "", documentId:doc?.id, time});
     for (const r of result.rules) if (r.count) rows.push(rule(r));
     if (passed.length) {
@@ -65,7 +66,7 @@ globalThis.WaffleDRCView = (() => {
         document:doc?.name || "", documentId:doc?.id, time, ruleSummary:true});
       if (expanded) for (const r of passed) rows.push(rule(r));
     }
-    rows.push({class:"Info", source:"DRC", text:"Design rule check: " + result.total + " violation" + (result.total === 1 ? "" : "s") + " · " + result.rules.length + " rules checked · " + result.stats.ms + " ms",
+    rows.push({class:"Info", source:"DRC", text:"Design rule check: " + result.total + " violation" + (result.total === 1 ? "" : "s") + " · " + result.rules.length + " rule" + (result.rules.length === 1 ? "" : "s") + " checked · " + result.stats.ms + " ms",
       document:doc?.name || "", documentId:doc?.id, time});
     if (waived.length) {
       rows.push({class:"Info", source:"Waived", text:(waivedOpen ? "▾ " : "▸ ") + "Waived (" + waived.length + ")" + (waivedOpen ? " · click or Enter to hide" : " · click or Enter to list them"),
@@ -73,7 +74,7 @@ globalThis.WaffleDRCView = (() => {
       if (waivedOpen) for (const {violation:v, waiver:w} of waived) rows.push({class:"Info", source:"Waived · " + (v.ruleName || v.type), text:"Waived · " + measure(v, unit) + (w.note ? " · " + w.note : ""),
         document:doc?.name || "", documentId:doc?.id, objectId:v.id || v.otherId || null, point:v.at || v.otherAt || null, time, drc:v, waiver:w.id});
     }
-    for (const n of result.notes || []) rows.push({class:"Info", source:"DRC", text:n, document:doc?.name || "", documentId:doc?.id, time});
+    for (const n of (result.notes || []).keys()) rows.push({class:"Info", source:"DRC", text:Waffle.units.told(result.notes, n, unit), document:doc?.name || "", documentId:doc?.id, time});
     return rows;
   }
 
@@ -151,10 +152,10 @@ globalThis.WaffleDRCView = (() => {
     // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
     // the connectivity came last)
     if (enabled && state.wantsStore) S()?.plan?.("drc-certs");
-    // Poured copper verified against the Clearance rules (drc-pours.js), kept until the next verification, and
+    // Poured copper checked against other copper (drc-pours.js), kept until the next check, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
-    const pours = state.pours?.length && R().checkSelected(d,"clearance",onlineMode) ? state.pours : EMPTY;
+    const pours = state.pours?.length && checksPours(d) ? state.pours : EMPTY;
     const found = shorts ? (connectedNow(d, state) && state.shorts || EMPTY) : EMPTY;
     if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
     else if (pours.length) list = list.concat(pours);
@@ -316,8 +317,7 @@ globalThis.WaffleDRCView = (() => {
         if (!still()) throw Object.assign(Error("Cancelled"), {cancelled:true});
       }
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
-      const liveEnc = (operation === "batch" || operation === "report") && !d.mcad?.enclosure?.text ? globalThis.WaffleMCADStep?.current?.(d) : null;
-      const encPayload = liveEnc?.tris?.length ? {name:liveEnc.name, digest:liveEnc.digest || "", offset:liveEnc.offset || [0, 0, 0], rz:liveEnc.rz || 0, tris:liveEnc.tris, bbox:liveEnc.bbox, gap:d.mcad?.enclosure?.gap} : null;
+      const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
         {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
@@ -423,7 +423,8 @@ globalThis.WaffleDRCView = (() => {
   }
   const findCurrent = id => current(host?.docById?.(id) || visibleBoards().find(d => d.id === id));
   const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
-  const needsPourCheck = d => R()?.checkSelected(d,"clearance",onlineMode) &&
+  const checksPours = (d, options = onlineMode) => !!R()?.pourChecks(d,options).length;
+  const needsPourCheck = d => checksPours(d) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
   // A board whose check is on its way keeps its previous findings until the new result publishes;
   // the check store marks them pending. Without a coming check they are withdrawn.
@@ -558,7 +559,7 @@ globalThis.WaffleDRCView = (() => {
         return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
           e => finish(e.cancelled ? null : e));
       }
-      const rules = rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api.prepare(rules, d);
+      const rules = rulesOf(d, project), api = checker(), prepared = api.prepare(rules, d);
       if (prepared) return later(prepared, complete);
       const entry = U?.changed?.(d), defs = owner.defs();
       try {
@@ -582,9 +583,9 @@ globalThis.WaffleDRCView = (() => {
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
-        state.poursAt = R().checkSelected(d,"clearance",options) ? stamp(d) : null;
+        state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
-        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short"); list = list.filter(v => v.type !== "short").concat(state.shorts);}
+        if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short" && !v.poured); list = list.filter(v => v.type !== "short").concat(state.shorts);}
         // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
@@ -597,7 +598,7 @@ globalThis.WaffleDRCView = (() => {
         if (enabled && (hosted() ? !seeded : state.engine.at()==null)) schedule();
         owner.invalidate();
         let expanded = false, unit = owner.units();
-        const messages = () => toMessages(result, {doc:d, unit, expanded, waivedOpen});
+        const messages = () => toMessages(result, {doc:d, unit, rules:rulesOf(d, project), expanded, waivedOpen});
         const activate = m => {
           if (!batchCurrent(d)) return false;
           if (m?.ruleSummary) expanded = !expanded;
@@ -636,7 +637,7 @@ globalThis.WaffleDRCView = (() => {
   async function report(d, result, unit) {
     // Waived violations stay in the report, in their own section marked waived.
     const split = waivers(d) ? WaffleDRCWaivers.apply(d, result) : null;
-    let html = WaffleDRC.report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.WaffleRuleSets?.label(host.project(), d) || ""});
+    let html = checker().report(split ? split.result : result, {board:d.name, project:host.project().name, unit, rules:R().effective?.(d, host.project()), ruleSet:globalThis.WaffleRuleSets?.label(host.project(), d) || ""});
     if (split?.waived.length) html = html.replace("</body></html>", WaffleDRCWaivers.reportSection(split.waived, unit) + "</body></html>");
     try {const saved = await host.exportFile((d.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + " DRC.html", html); if (saved !== false) host.info("Design rule check report exported");}
     catch (e) {host.info(e.message);}
@@ -687,8 +688,8 @@ globalThis.WaffleDRCView = (() => {
       due: d => !!dragState && dragState.doc === d && !dragState.active,
       *start(d) { if (dragState?.doc === d) previewDrag(); }});
   }
-  // Poured copper against the Clearance rules (drc-pours.js), lazily in idle slices after a refill or
-  // a rule change, in short steps (drc-pours.js). Outputs verify it again before they are made.
+  // Poured copper against other copper, keep-outs and the board edge (drc-pours.js), lazily in idle slices after
+  // a refill or a rule change, in short steps. Outputs verify it again before they are made.
   // The board worker checks it with the online rules; a headless caller checks it on its own.
   function pourClient() {
     S()?.client?.({id:"pour-drc", key:d => "pour-drc:" + d.id, phase:() => "idle", unrecorded:"sync",
@@ -1147,7 +1148,7 @@ globalThis.WaffleDRCView = (() => {
     if (saved) return [...(saved.shown || EMPTY), ...(saved.waived || EMPTY)];
     if (shown.has(d.id) || waivedShown.has(d.id)) return [...(shown.get(d.id) || EMPTY), ...(waivedShown.get(d.id) || EMPTY)];
     if (!state.published) return EMPTY;
-    return state.pours?.length && R().checkSelected(d, "clearance", onlineMode) ? state.published.concat(state.pours) : state.published;
+    return state.pours?.length && checksPours(d) ? state.published.concat(state.pours) : state.published;
   }
   function dragBase(board, state) {
     if (dragState?.saved) return {active: dragState.saved.shown || EMPTY, waived: dragState.saved.waived || EMPTY};
@@ -1298,14 +1299,16 @@ globalThis.WaffleDRCView = (() => {
     const isPending = state.pendingAt === key || (!current(d) && checkComing(d));
     if (netWideOnly) { publishNetWide(d, isPending); return; }
     const checkedLocal = types ? new Set(types.filter(t => !nwAll.has(t))) : null;
-    const checkPours = (!checkedLocal || checkedLocal.has("clearance")) && complete && (hosted() || !!globalThis.WaffleDRCPours);
-    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type)), freshPours = freshLocal.filter(v => v.type === "pourClearance");
-    if (checkPours && (state.pours?.length || freshPours.length)) state.pours = (state.pours || []).filter(v => !sameNet(v)).concat(freshPours);
-    if ((!checkedLocal || checkedLocal.has("short")) && state.shorts) state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshLocal.filter(v => v.type === "short"));
+    // (poured copper's findings are apart from the board worker's, under the rule types of its check)
+    const checkPours = complete && (hosted() || !!globalThis.WaffleDRCPours);
+    const pourChecked = v => checkPours && (!checkedLocal || checkedLocal.has(v.type === "pourClearance" ? "clearance" : v.type));
+    const freshLocal = freshViolations.filter(v => !nwAll.has(v.type)), freshPours = freshLocal.filter(v => v.poured);
+    if (checkPours && (state.pours?.length || freshPours.length)) state.pours = (state.pours || []).filter(v => !(pourChecked(v) && sameNet(v))).concat(freshPours);
+    if ((!checkedLocal || checkedLocal.has("short")) && state.shorts) state.shorts = state.shorts.filter(v => !sameNet(v)).concat(freshLocal.filter(v => v.type === "short" && !v.poured));
     const priorAll = currentAllViolations(d, state);
-    const replaced = v => sameNet(v) && (v.type === "pourClearance" ? checkPours : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type));
-    const nextAll = priorAll.filter(v => !replaced(v)).concat(checkPours ? freshLocal : freshLocal.filter(v => v.type !== "pourClearance"));
-    if (state.published != null) { state.published = nextAll.filter(v => v.type !== "pourClearance"); state.publishedRest = null; }
+    const replaced = v => sameNet(v) && (v.poured ? pourChecked(v) : checkedLocal ? checkedLocal.has(v.type) : !nwAll.has(v.type) && !NET_SKIP.has(v.type));
+    const nextAll = priorAll.filter(v => !replaced(v)).concat(checkPours ? freshLocal : freshLocal.filter(v => !v.poured));
+    if (state.published != null) { state.published = nextAll.filter(v => !v.poured); state.publishedRest = null; }
     if (!current(d) && (nextAll.length || shown.has(d.id) || waivedShown.has(d.id))) state.netMarkersAt = key;
     updateWhileDragging(d, () => { applyMarkerLists(d, nextAll, () => showing(d)); publish(d, isPending); offerFixes(shown.get(d.id)); });
   }
@@ -1330,7 +1333,7 @@ globalThis.WaffleDRCView = (() => {
         await WaffleLazy.need(["WaffleRules", "WaffleDRC"]);
         if (!current()) return null;
       }
-      const rules = opts.rules || rulesOf(d, project), api = globalThis.WaffleDRC, prepared = api?.prepare?.(rules, d);
+      const rules = opts.rules || rulesOf(d, project), api = checker(), prepared = api?.prepare?.(rules, d);
       if (prepared) await prepared;
       if (!current()) return null;
       compiled ||= R().compiled(d, {rules, defs, project});
@@ -1602,11 +1605,6 @@ globalThis.WaffleDRCView = (() => {
     client(host);
     schedule();
     if (typeof document === "undefined") return;
-    let after = "drc";
-    for (const [id, label, checkable] of [["drc-online", "Online DRC", true], ["drc-check-net", "Run DRC on net"],
-      ["drc-clear", "Clear DRC markers"], ["drc-waivers", "DRC waivers…"], ["drc-next", "Next violation"], ["drc-prev", "Previous violation"]]) {
-      C.menuItem("tools", id, label, {after, ...(checkable ? {checkable} : null), scope: "pcb"}); after = id;
-    }
     C.setChecked("drc-online", enabled);
     // Hover and click on markers in any pane: drc-markers.js writes the status-bar line and opens
     // the Violation inspector on a click (or, with the Altium-style preference, the popover).
@@ -1618,13 +1616,13 @@ globalThis.WaffleDRCView = (() => {
     }, {passive: true});
     document.addEventListener("pointerleave", () => M()?.hovered?.(host, null), true);
     document.addEventListener("pointerdown", e => {
-      if (e.defaultPrevented || e.target?.tagName !== "CANVAS" || e.button !== 0 || e.altKey || e.shiftKey || host.panHeld?.()) return;
-      // While something is held the click places it, also where the preview shows a violation.
-      const p = paneOf(e.target), v = p && !host.drag?.() && markerAt(p, e.clientX, e.clientY);
-      if (!v || host.tool() !== "select") { if (host.tool() === "select") M()?.clickedEmpty?.(host); return; }
-      if (p.active === false && !host.activatePane?.(p)) return;
-      focused = v; M()?.lightShort?.(host, v); host.invalidate();
-      if (M()?.clicked?.(host, v)) { e.preventDefault(); e.stopPropagation(); }
+      const p = paneOf(e.target), v = p && markerAt(p, e.clientX, e.clientY);
+      const took = C.press(host, e, v && (() => {
+        if (p.active === false && !host.activatePane?.(p)) return;
+        focused = v; M()?.lightShort?.(host, v); host.invalidate();
+        M()?.clicked?.(host, v);
+      }));
+      if (took === false && host.tool() === "select") M()?.clickedEmpty?.(host);
     }, true);
   }
   C?.ready(attach);

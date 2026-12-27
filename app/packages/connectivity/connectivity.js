@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 
 globalThis.WaffleConnectivity = (() => {
   const A=Waffle, EPS=1e-6; // one nanometre, in model millimetres
@@ -10,6 +11,8 @@ globalThis.WaffleConnectivity = (() => {
   const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
   const dist2=(a,b)=>(a[0]-b[0])**2+(a[1]-b[1])**2;
   const compareKey=(a,b)=>cmp(a.key,b.key);
+  // A board row as a plain object, for {...row}: a worker's board can be packed (WafflePackedBoard).
+  const plainRow=row=>globalThis.WafflePackedBoard.plain(row);
   // A point of an entity an airwire may end at. Its id and label are its entity's, and its key (the
   // entity's key and its place among the entity's anchors) is made when it is first read: most
   // anchors never end an airwire.
@@ -517,8 +520,7 @@ globalThis.WaffleConnectivity = (() => {
   function builder(doc,defs,cut){
     const b={entities:[],features:[],excluded:0,unassigned:0};
     const {index,padLayer}=WaffleLayers, {hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
-    let copperKeys;
-    const copper=()=>copperKeys??=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"];
+    const copper=globalThis.WaffleLandContours.copperLookup(doc,defs);
     // Drill-only pads have no copper that could take part in the connectivity check.
     const drillOnly = i => i.kind === "pad" && (i.holeOnly ||
       !hasPadRows(i) && WaffleResolvedLand.geometry(i)?.holeOnly);
@@ -531,7 +533,7 @@ globalThis.WaffleConnectivity = (() => {
       // layer, one object for the counts. The ratsnest takes the lands of one pad as one terminal (terminals()).
       if(i.kind==="pad"&&i.plated===false&&i.drill>0&&declared==="Multi"){
         const excluded=b.excluded,unassigned=b.unassigned,first=b.entities.length,pin=JSON.stringify([parent?.id||i.id,slot]);
-        for(const key of copper())addEntity({...i,layer:key},parent,slot+"/"+key);
+        for(const key of copper())addEntity({...plainRow(i),layer:key},parent,slot+"/"+key);
         for(let n=first;n<b.entities.length;n++){b.entities[n].pin=pin;if(n>first)b.entities[n].twin=true;}
         b.excluded=Math.min(b.excluded,excluded+1);b.unassigned=Math.min(b.unassigned,unassigned+1);
         return;
@@ -556,21 +558,28 @@ globalThis.WaffleConnectivity = (() => {
         }
         points.push(line[0]);
       }else if(i.kind==="track"){
-        if(!(i.width>0)||!Array.isArray(i.points)||i.points.length<2){b.excluded++;return;}
+        if(!(i.width>0)||globalThis.WafflePackedBoard.pointCount(i)<2){b.excluded++;return;}
         const path=WaffleGeometryCurves.pathPoints(i,.001),line=parent?path.map(p=>A.world(p,parent)):path;
-        if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...i,points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
+        if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...plainRow(i),points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
         for(let j=1;j<line.length;j++)shapes.push({core:[line[j-1],line[j]],radius:i.width/2});
         if(i.closed&&!A.same(line[0],line.at(-1)))shapes.push({core:[line.at(-1),line[0]],radius:i.width/2});
         points.push(line[0]);if(!A.same(line[0],line.at(-1)))points.push(line.at(-1));
       }else{
         // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC).
-        for(const key of i.kind==="via"&&i.backdrill?copper():padPlanes(i,declared,copper)){
+        for(const key of i.kind==="via"&&i.backdrill&&!copper.here(i,parent)?copper():padPlanes(i,declared,copper,parent)){
           const plane=key==null?-1:index(key);
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);
           if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center))continue;
           shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
           if(!points.length)points.push(geom.center);
+        }
+        // Where no land covers it, the wall of its drill is the copper (WaffleResolvedLand.bare).
+        const walls=WaffleResolvedLand.bareLayers(i,parent,copper,doc),center=walls.length?WafflePCBAppearance.padCenter(i,parent):null;
+        if(center&&!(cut&&WaffleBoardShape.inCutout(doc,center))){
+          const core=WafflePCBAppearance.padDrillCore(i,parent,center);
+          for(const key of walls)shapes.push({center,hole:0,core,radius:i.drill/2,layerSpan:shared([index(key),index(key)])});
+          if(!points.length)points.push(center);
         }
         if(!shapes.length){if(!drillOnly(i))b.excluded++;return;}
       }
@@ -613,12 +622,12 @@ globalThis.WaffleConnectivity = (() => {
         if(ink.kind==="stroke"){
           if(s.fill||!(ink.width>0))return;
           accepted=true;
-          addEntity({...s,kind:"track",points:C.project(ink.centerline,.001,{closed:!!s.closed||part==="ring"}),arc:undefined},parent,slot);
+          addEntity({...plainRow(s),kind:"track",points:C.project(ink.centerline,.001,{closed:!!s.closed||part==="ring"}),arc:undefined},parent,slot);
         }else{
           // An unassigned fill can conduct through any pads it touches.
           const {outer,holes}=ink.islands[0],project=loop=>C.project(loop,.001,{closed:true}).slice(0,-1);
           accepted=true;
-          addEntity({...s,kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,slot,holes.map(project));
+          addEntity({...plainRow(s),kind:"region",points:project(outer),width:part==="disk"?0:s.width},parent,slot,holes.map(project));
         }
       });
       if(!accepted)b.excluded++;

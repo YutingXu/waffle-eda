@@ -148,7 +148,7 @@ Waffle.validate(p);
     query: () => qb.items};
   let renderers = new Set(), edits = 0, infos = [], mode = null;
   const session = {id: "p", projectEpoch: 1, project: q};
-  const host = {activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
+  const host = {focusMoved: () => false, activeProjectId: () => session.id, session: () => session, project: () => q, doc: () => qb, defs: () => qdefs, units: () => "mm", tool: () => "select", setTool() {}, canvas: () => canvas, view: () => view,
     panes: () => [{canvas, view, docId: qb.id, active: true}], selectable: () => true, edit: fn => { edits++; fn(); }, info: t => infos.push(t), redraw() {}, redrawOverlay() {}, invalidate() {},
     hit: (c, x, y) => { const pt = [x / 10, y / 10]; const item = qb.items.find(i => { const b = WaffleNavCommon.itemBox(qb, qdefs, i); return b && pt[0] >= b[0] - .2 && pt[0] <= b[2] + .2 && pt[1] >= b[1] - .2 && pt[1] <= b[3] + .2; }) || null; return {doc: qb, item, point: pt}; },
     addRenderer: f => { renderers.add(f); return () => renderers.delete(f); }, registerAction() {}, on() {}, pointer: () => null, addLiveTool: t => { mode = t; }};
@@ -165,10 +165,12 @@ Waffle.validate(p);
     const count = () => [...listeners.values()].reduce((n, s) => n + s.size, 0);
     assert.equal(count(), 0, "no listeners while the mode is off"); assert.equal(renderers.size, 0, "no renderer while the mode is off");
     M.enter();
-    assert.ok(M.isOn()); assert.equal(renderers.size, 1); assert.ok(count() >= 5);
+    assert.ok(M.isOn()); assert.equal(renderers.size, 1); assert.equal(count(), 2, "it hears no press of its own");
     const fire = (t, e) => { for (const f of [...(listeners.get(t) || [])]) f({target: canvas, button: 0, buttons: 0, pointerId: 1, preventDefault() {}, stopImmediatePropagation() {}, ...e}); };
+    // The editor follows the pointer and calls the mode (editor.js liveTools).
+    const at = (clientX, clientY, shiftKey = false) => [[clientX / 10, clientY / 10], {target: canvas, clientX, clientY, shiftKey}];
     // hover the pin, step up with Alt, back down
-    fire("pointermove", {clientX: 90, clientY: 100});
+    mode.move(...at(90, 100));
     assert.equal(M.state().label, "Pin R12.1 A"); assert.deepEqual(M.state().crumbs, ["R12.1", "R12", "VDD", "PSU"]);
     fire("keydown", {key: "Alt"});
     assert.equal(M.state().label, "R12 · 10 kΩ"); assert.equal(M.state().level, 1);
@@ -177,7 +179,7 @@ Waffle.validate(p);
     fire("keydown", {key: "Alt", shiftKey: true}); fire("keydown", {key: "Alt", shiftKey: true});
     assert.equal(M.state().level, 0);
     // click locks and opens the composer; Ctrl+Enter posts
-    fire("pointerdown", {clientX: 90, clientY: 100}); fire("pointerup", {clientX: 90, clientY: 100});
+    mode.press(...at(90, 100)); mode.drop(...at(90, 100));
     assert.equal(M.state().locked, "Pin R12.1 A"); assert.ok(M.state().composer);
     const composer = stage.children.find(n => n.matches(".ann-composer"));
     const text = composer.querySelector(".ann-c-text");
@@ -190,21 +192,21 @@ Waffle.validate(p);
     let list = C.threads(q, {status: "all"});
     assert.equal(list.length, 1); assert.equal(list[0].anchor.kind, "pin"); assert.equal(list[0].text, "<img src=x onerror=alert(1)> check", "text is stored as typed, never parsed");
     // Shift+click two parts: one group comment
-    fire("pointermove", {clientX: 100, clientY: 95});
-    fire("pointerdown", {clientX: 100, clientY: 95, shiftKey: true}); fire("pointerup", {clientX: 100, clientY: 95, shiftKey: true});
-    fire("pointermove", {clientX: 200, clientY: 95});
-    fire("pointerdown", {clientX: 200, clientY: 95, shiftKey: true}); fire("pointerup", {clientX: 200, clientY: 95, shiftKey: true});
+    mode.move(...at(100, 95));
+    mode.press(...at(100, 95, true)); mode.drop(...at(100, 95, true));
+    mode.move(...at(200, 95));
+    mode.press(...at(200, 95, true)); mode.drop(...at(200, 95, true));
     assert.equal(M.state().group, 2); assert.match(M.state().locked, /^2 objects/);
     text.value = "Same value?"; composer.handlers.keydown({key: "Enter", metaKey: true, preventDefault() {}, stopPropagation() {}});
     list = C.threads(q, {status: "all"});
     assert.deepEqual(list.find(t => t.anchor.kind === "group").anchor.ids, ["r1", "c1"]);
     // a cancelled pointer lets the area go
-    fire("pointermove", {clientX: 400, clientY: 400});
-    fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); assert.ok(mode.drag);
-    fire("pointercancel", {}); assert.ok(!mode.drag && mode.live(), "the mode stays");
+    mode.move(...at(400, 400));
+    mode.press(...at(400, 400)); mode.move(...at(450, 430)); assert.ok(mode.drag);
+    mode.cancel(); assert.ok(!mode.drag && mode.live(), "the mode stays");
     // drag an area on empty canvas
-    fire("pointermove", {clientX: 400, clientY: 400});
-    fire("pointerdown", {clientX: 400, clientY: 400}); fire("pointermove", {clientX: 450, clientY: 430, buttons: 1}); fire("pointerup", {clientX: 450, clientY: 430});
+    mode.move(...at(400, 400));
+    mode.press(...at(400, 400)); mode.move(...at(450, 430)); mode.drop(...at(450, 430));
     assert.match(M.state().locked, /^Area 5 mm × 3 mm$/);
     assert.equal(composer.querySelector(".ui-section-title").textContent, "Comment · area 5 mm × 3 mm", "the head names an area in Waffle's lower case");
     // Escape comes through the editor (editor.js liveTools): it closes the composer, a second one leaves the mode

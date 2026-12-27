@@ -149,7 +149,7 @@ for (const many of [1, undefined]) {
   const next = B.add(via("b", 4));
   assert.equal(B.bytes().rows, 3); assert.equal(B.bytes().columns, before.columns, "the slot is used again");
   // Its new row never shows through the view that had it.
-  for (const read of [() => past.x, () => past.net, () => past.id, () => P.plain(past), () => P.has(past, "x"), () => P.pointCount(past), () => P.readPoints(past, []), () => B.release(past), () => B.replace(past, via("c", 1))])
+  for (const read of [() => past.x, () => past.net, () => past.id, () => P.plain(past), () => P.has(past, "x"), () => P.pointCount(past), () => P.ofKind([past], "via"), () => P.readPoints(past, []), () => B.release(past), () => B.replace(past, via("c", 1))])
     assert.throws(read, /read after its release/);
   same(older, via("a", 2), "a row still in the history"); same(live, via("a", 3), "live"); same(next, via("b", 4), "new");
 }
@@ -165,6 +165,15 @@ for (const many of [1, undefined]) {
     assert.equal(P.readPoints(r, out), flat ? want.length : -1);
     if (flat) assert.deepStrictEqual(out.slice(0, 2 * want.length), want.flat());
   }
+}
+
+// ---- Kinds -------------------------------------------------------------------------------------
+// Rows in tables, loose ones and plain ones; kinds that are no string, and none.
+{
+  const B = P.make(3), kinds = ["via", "track", "via", 7, "via", undefined, "via", 7, "polygon", 7, "track", null, 7];
+  const plain = kinds.map((kind, n) => ({id: "k" + n, kind, x: n})).concat({id: "none", x: 1}), rows = plain.map((row, n) => n % 5 === 4 ? row : B.add({...row}));
+  assert.ok(B.bytes().tables > 1 && rows.some(r => !P.is(r)));
+  for (const kind of new Set([...kinds, "pad"])) assert.deepStrictEqual(P.ofKind(rows, kind).map(r => r.id), plain.filter(r => r.kind === kind).map(r => r.id));
 }
 
 // A path changed over and over: the pool gives its room back, and the paths that did not change stay.

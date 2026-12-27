@@ -79,6 +79,8 @@ globalThis.WaffleBrowserProject = (() => {
         if (!next.has(manifest) || next.size > A.bounds.entries ||
             [...next.values()].reduce((sum,row)=>sum+row.length,0) > A.bounds.totalBytes)
           invalid("The saved project exceeds the browser ZIP limits.");
+        // A desktop folder refuses two members whose names differ only by case, and so does opening the ZIP.
+        if (new Set([...next.keys()].map(F.pathKey)).size < next.size) invalid("Two project members have the same portable name.");
         const accept = result => {
           files = next;
           return {saved:true,transaction:result?.transaction || String(++sequence),hashes};

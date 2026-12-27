@@ -146,12 +146,12 @@ globalThis.WaffleMessages = (() => {
   let problemCache = {key:null, rows:[]};
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
-    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return v.text;
+    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return WaffleFindings.text(v, unit);
     try {
       const message = WaffleDRC.message(v.raw, unit), original = v.member?.text;
       // Keep the limit attribution added by the merge while formatting the rule's measurements in the user's units.
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
-    } catch {return v.text;}
+    } catch {return WaffleFindings.text(v, unit);}
   }
   // A finding's text, object and point for the view are read from the finding when the view first reads them
   // (it keeps a row for every finding and paints the few in view): accessors the rows share, which a read or a
@@ -300,7 +300,7 @@ globalThis.WaffleMessages = (() => {
       if (!g || g.members.length < 2) {display.push(m); continue;}
       if (g.members[0] !== m) continue;
       const {a, b, key} = g.pair, open = expanded.has(key);
-      display.push({...m, no:-m.no, objectId:null, problem:null, text:t("messages.net_pair", {a, b}),
+      display.push({...m, no:-m.no, objectId:null, point:null, problem:null, text:t("messages.net_pair", {a, b}),
         netGroup:{key, count:g.members.length, open}});
       if (open) for (const child of g.members) display.push({...child, netGroupChild:true});
     }
@@ -449,7 +449,9 @@ globalThis.WaffleMessages = (() => {
     const exportSummary = el("summary", "Export");
     exportMenu.append(exportSummary, exportItems);
     exportMenu.addEventListener("toggle", () => {
-      if (!exportMenu.open) return;
+      if (exportMenu.open) globalThis.WaffleLayer.placed(exportItems, placeExport);
+    });
+    function placeExport() {
       // Fixed positioning needs the summary's own coordinates when the dock header has scrolled.
       const anchor = exportSummary.getBoundingClientRect(), viewport = document.documentElement, gap = 4;
       const width = exportItems.offsetWidth, height = exportItems.offsetHeight;
@@ -463,7 +465,7 @@ globalThis.WaffleMessages = (() => {
       else globalThis.WaffleLazy?.need("WaffleContextMenu").then(menu => {
         if (exportMenu.open) menu.fitMenu(exportItems);
       }, error => state.ctx?.info?.(error.message));
-    });
+    }
     exportItems.append(button("Print…", () => {exportMenu.open = false; printReport("print");}), button("Export PDF…", () => {exportMenu.open = false; printReport("pdf");}),
       button("Report (.html)", () => {exportMenu.open = false; save("html");}), button("Spreadsheet (.csv)", () => {exportMenu.open = false; save("csv");}));
     const clearButton = button("Clear", () => clear(), null, "Remove all messages");
@@ -664,8 +666,10 @@ globalThis.WaffleMessages = (() => {
     if (!/^(?:Delete|Backspace)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !globalThis.WaffleShell?.browserShortcut?.(e)) e.stopPropagation();
   }
   const selectedMessage = () => state.selected == null ? undefined : ui?.rows.find(m => m.no === state.selected);
+  // What a row can be gone to by: an object, or a place alone (a finding of copper that is no object of the board).
+  const placed = m => !!(m?.objectId || m?.point);
   function syncActions(selected = selectedMessage()) {
-    ui.locateButton.disabled = !selected?.objectId && !selected?.activate;
+    ui.locateButton.disabled = !placed(selected) && !selected?.activate;
     [...ui.extra.children].forEach((b, i) => {const a = state.actions[i]; b.disabled = a.enabled ? !a.enabled(selected) : false;});
   }
   // A Problems row: the check store goes to the violation (document, camera, inspector); a stale waiver frames its objects.
@@ -674,7 +678,7 @@ globalThis.WaffleMessages = (() => {
     if (m.netGroup) {togglePair(m.netGroup.key); return;}
     const host = globalThis.WaffleNavHost;
     if (m.problem && K()?.focus && host) {K().focus(host, m.problem); return;}
-    if (m.objectId) locate(m, true);
+    if (placed(m)) locate(m, true);
   }
   // Select a row by its index in the displayed order. Center scrolls it to the middle of the list (Show in
   // Messages) instead of just into view; the keyboard focus follows the selection when it is on a row
@@ -817,7 +821,7 @@ globalThis.WaffleMessages = (() => {
   function rowFor(m) {
     const tr = el("tr", null, "msg-" + m.class.toLowerCase()); tr.dataset.no = m.no;
     tr.dataset.motionKey = motionKey(m); tr.setAttribute("aria-selected", String(m.no === state.selected)); tr.tabIndex = -1;
-    if (m.objectId || m.activate) tr.classList.add("msg-locatable");
+    if (placed(m) || m.activate) tr.classList.add("msg-locatable");
     const severity = m.netGroup ? "hint" : m.problem?.severity;
     // The severity's word is plain text, the first item of the row's detail line; its mark carries the colour.
     const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", severity === "hint" ? "Hint" : LABEL[m.class]));
@@ -881,11 +885,12 @@ globalThis.WaffleMessages = (() => {
       m.activate();
       return true;
     }
-    if (!m.objectId) {ctx.info?.("This message has no object to locate."); return false;}
+    if (!m.objectId && !(m.point && ctx.locate)) {ctx.info?.("This message has no object to locate."); return false;}
     const p = project();
-    if (p && !p.documents?.some(d => d.items.some(i => i.id === m.objectId))) {ctx.info?.("This object no longer exists. Compile again to refresh the messages."); return false;}
-    ctx.select?.(m.objectId);
-    if (m.point && ctx.locate) ctx.locate(m.objectId, m.point);
+    if (p && m.objectId && !p.documents?.some(d => d.items.some(i => i.id === m.objectId))) {ctx.info?.("This object no longer exists. Compile again to refresh the messages."); return false;}
+    if (p && !m.objectId && m.documentId && !p.documents?.some(d => d.id === m.documentId)) {ctx.info?.("This document no longer exists. Compile again to refresh the messages."); return false;}
+    if (m.objectId) ctx.select?.(m.objectId);
+    if (m.point && ctx.locate) ctx.locate(m.objectId || null, m.point, m.documentId);
     if (keepFocus) ui?.grid.focus();
     return true;
   }
@@ -930,7 +935,7 @@ globalThis.WaffleMessages = (() => {
     if (typeof document === "undefined") return store;
     if (!panel) build();
     if (!preserve) panel.hidden = false;
-    const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && m.objectId);
+    const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && placed(m));
     if (!preserve || !viewList().some(m => m.no === state.selected)) {
       state.selected = first?.no ?? null; state.selectedKey = null; state.selectedPair = null;
     }
@@ -1018,7 +1023,7 @@ globalThis.WaffleMessages = (() => {
   // A problem as the board, the sheet, a hover card or the violation inspector holds it: a check-store
   // finding (key), a DRC violation (its own object, or the same rule and objects after a re-check), or an insight.
   const unifiedProblem = v => !!v && typeof v.key === "string" && typeof v.check === "string";
-  const drcKey = v => v?.type ? v.type + "|" + (v.ruleName || "") + "|" + [v.id, v.otherId].filter(Boolean).sort().join("|") : "";
+  const drcKey = v => v?.type ? v.type + "|" + (v.ruleName || "") + "|" + Waffle.aboutKey(v) : "";
   function revealProblem(v, ctx = null, o = {}) {
     if (!v) return false;
     if (unifiedProblem(v)) return reveal(m => m.problem === v || m.problem?.key === v.key, {...o, ctx});

@@ -686,7 +686,7 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
 
 {
   const vmLayerOrder = vm.createContext({WaffleLayers, WafflePCBAppearance, WaffleSpatial});
-  vm.runInContext(gpuCode.replace(sceneExport,"{scope, layerPlan, drawPasses, render, damage, stats,"),vmLayerOrder);
+  vm.runInContext(gpuCode.replace(sceneExport,"{scope, layerPlan, drawPasses, L, render, damage, stats,"),vmLayerOrder);
   const {scope,layerPlan,drawPasses}=vmLayerOrder.WaffleCanvasGPU;
   const visible = ["Top", "Bottom", "Multi", "Mechanical 1", "Mechanical 2", "Silk"];
   const layers = new Map(visible.map(layer=>[layer,{layer,rep:{kind:"via",fromLayer:"Top",toLayer:"Bottom"}}]));
@@ -699,6 +699,13 @@ console.log("Repeated and mirrored panel occurrences update Canvas hits and GPU 
   const active = {layer:"Top"}, multi = layers.get("Multi").rep;
   assert.ok(WafflePCBAppearance.visible("Multi",multi,{...active,layerMode:"single"}));
   assert.ok(!WafflePCBAppearance.visible("Multi",{...multi,fromLayer:"Inner 1"},{...active,layerMode:"single"}));
+  // The holes of a board region with other layers between its own (PCB.shown) have a bucket, and are seen, by those.
+  {
+    const S = {layers:new Map()}, bucket = landLayers => vmLayerOrder.WaffleCanvasGPU.L(S,"Multi",{kind:"via",fromLayer:"Top",toLayer:"Bottom",...(landLayers && {landLayers})});
+    const buckets = [bucket(),bucket(["Top","Bottom"]),bucket(["Top","Inner 1","Bottom"])];
+    assert.deepEqual(buckets.map(l=>WafflePCBAppearance.visible("Multi",l.rep,{layer:"Inner 1",layerMode:"single"})),[true,false,true]);
+    assert.equal(bucket(["Top","Bottom"]),buckets[1]);
+  }
   const stored = {layer:"Top",bounds:[-1,-1,2,2]};
   board.pcbDrawing = {pours:[stored]};
   const preview = [stored,{layer:"Mechanical 2",bounds:[-2,-2,2,2]}];
@@ -1225,8 +1232,8 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay is recorded once per accepted posted step, and stops at the recorder boundary.
-    const source=fs.readFileSync(path.join(__dirname,"../../app/shell/problems-diagnostics/performance-diagnostics.js"),"utf8");
-    vm.runInContext(source,sliceVM);
+    for(const file of ["kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
+      vm.runInContext(fs.readFileSync(path.join(__dirname,"../../app",file),"utf8"),sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
     const waitStage=()=>stage("stationary-dispatch"), waits=()=>waitStage()?.counts.completed||0;
@@ -1623,8 +1630,8 @@ function renderStageAttribution() {
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, scene, L,");
-  const diagnostics = ["performance-diagnostics.js", "diagnostics.js"].map(file =>
-    fs.readFileSync(path.join(__dirname, "../../app/shell/problems-diagnostics", file), "utf8")).join("\n");
+  const diagnostics = ["kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
+    fs.readFileSync(path.join(__dirname, "../../app", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
     const context = vm.createContext({
       WaffleLayers, WafflePCBAppearance, WaffleResolvedLand, WaffleCanvasGPUPref:{decision:() => ({use:true})}, stageLeaves:leaf,

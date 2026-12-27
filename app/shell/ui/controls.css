@@ -709,6 +709,13 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > .ui-split-foot-end {flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;margin-inline-start:auto}
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > :is(.ui-split-foot-start,.ui-split-foot-end) > :is(button,.ui-checkbox-row,select),
 :is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot) > button {flex:none;white-space:nowrap}
+/* A long job in a footer (K.jobProgress): its row and Cancel lie over what the footer holds, which keeps its room, so
+   the footer keeps its height. The row's width does not follow its words. */
+:where(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot)[data-job] {position:relative}
+:is(.ui-dialog-actions,.work-actions,.ui-split-foot,.ui-tool-foot)[data-job] > :not(.ui-foot-job,.visually-hidden) {visibility:hidden}
+.ui-foot-job {display:flex;align-items:center;justify-content:space-between;gap:var(--s-16);min-inline-size:0}
+[data-job] > .ui-foot-job {position:absolute;inset:0;padding:inherit}
+.ui-foot-job > .ui-progress-row {flex:0 1 calc(var(--s-16) * 20)}
 .ui-dialog-title,:where(.work-dialog,.message-dialog) h2 {
   margin:0 0 var(--s-12);
   font-size:var(--fs-14);
@@ -742,10 +749,10 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   line-height:var(--s-16);
 }
 /* Keep the last action row available in a scrolling, standard-padded dialog. An open select list
-   (shell/ui/select-popup.js) is appended to the dialog after it; without :has() the row stays sticky only
-   while it is the last child. */
-:where(.work-dialog) > :where(.work-actions:is(:last-child,:has(+ #ui-select-list:last-child))),
-:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:has(+ #ui-select-list:last-child))) {
+   (shell/ui/select-popup.js), a scroll thumb (overlay-scroll.js) and the tooltip are appended to the dialog after
+   it; without :has() the row stays sticky only while it is the last child. */
+:where(.work-dialog) > :where(.work-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))),
+:where(.ui-dialog) > :where(.ui-dialog-actions.ui-sticky-actions:is(:last-child,:not(:has(~ :not(#ui-select-list,.ui-scroll-thumb,.ui-tooltip))))) {
   position:sticky;
   bottom:calc(-1 * var(--s-16));
   z-index:var(--z-sticky);
@@ -810,9 +817,10 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 }
 /* The popover frame (K.popover): its head (the title and ×, in the section head's face) sits on the popover's edges,
    8 px above and 12 px at the sides and foot; it is 340 px wide at most, 480 px when its body is a table. A popover
-   that commits ends in the footer groups, 12 px under the body. A popover built by hand keeps its own inset. */
-.ui-popover:has(> .ui-popover-head) {box-sizing:border-box;max-inline-size:min(340px,calc(100vw - 2 * var(--s-8)));padding:var(--s-8) var(--s-12) var(--s-12)}
-.ui-popover[data-table]:has(> .ui-popover-head) {max-inline-size:min(480px,calc(100vw - 2 * var(--s-8)))}
+   that commits ends in the footer groups, 12 px under the body. A popover built by hand keeps its own inset. A card
+   placed inside a stage or a pane sets --ui-popover-room to 100%, so it stays 8 px clear of that box, not the window. */
+.ui-popover:has(> .ui-popover-head) {box-sizing:border-box;max-inline-size:min(340px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)));padding:var(--s-8) var(--s-12) var(--s-12)}
+.ui-popover[data-table]:has(> .ui-popover-head) {max-inline-size:min(480px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)))}
 .ui-popover > .ui-popover-head {margin-block-end:var(--s-8)}
 .ui-popover > .ui-dialog-actions {margin-block-start:var(--s-12)}
 

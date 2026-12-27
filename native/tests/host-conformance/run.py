@@ -133,7 +133,7 @@ def run_step(cmd, names, case_dir, step):
     if command == "write":
         for rel, text in step["files"].items():
             (case_dir / rel).parent.mkdir(parents=True, exist_ok=True)
-            (case_dir / rel).write_text(text, encoding="utf-8")
+            (case_dir / rel).write_bytes(text.encode("utf-8"))
         return None
     chosen = step.get("selection") or step["root"]
     root = Path(case_dir.anchor) if chosen == "/" else case_dir / chosen  # "/": the volume's root, as a drive root
@@ -170,7 +170,7 @@ def check_after(case_dir, after):
             return f"{rel} exists"
         if isinstance(want, list) and (not target.is_dir() or sorted(os.listdir(target)) != sorted(want)):
             return f"{rel} holds {sorted(os.listdir(target)) if target.is_dir() else 'nothing'}, expected {want}"
-        if isinstance(want, str) and (not target.is_file() or target.read_text(encoding="utf-8") != want):
+        if isinstance(want, str) and (not target.is_file() or target.read_bytes() != want.encode("utf-8")):
             return f"{rel} differs"
     return None
 
@@ -184,7 +184,7 @@ def run_case(case, cmd, names, scratch):
             if rel.endswith("/"):
                 (case_dir / rel).mkdir(exist_ok=True)
             else:
-                (case_dir / rel).write_text(text, encoding="utf-8")
+                (case_dir / rel).write_bytes(text.encode("utf-8"))
         for private in case_dir.glob("*/.waffle/**/"):  # a journal is its user's alone, as the hosts create it
             private.chmod(0o700)
         for step in case["steps"]:
@@ -203,6 +203,15 @@ def case_sensitive(scratch):
         return not Path(str(probe).replace("Case-", "case-")).exists()
     finally:
         probe.rmdir()
+
+
+def keeps_trailing_dot(scratch):
+    probe = Path(tempfile.mkdtemp(dir=scratch))
+    try:
+        (probe / "Dot.").mkdir()
+        return os.listdir(probe) == ["Dot."]
+    finally:
+        shutil.rmtree(probe)
 
 
 def checked(cases, baseline):
@@ -230,7 +239,7 @@ def checked(cases, baseline):
 
 def git_json(ref, name):
     rel = (HERE / name).relative_to(ROOT).as_posix()
-    shown = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=ROOT, capture_output=True, text=True)
+    shown = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=ROOT, capture_output=True, encoding="utf-8")
     return json.loads(shown.stdout) if shown.returncode == 0 else None
 
 
@@ -281,7 +290,7 @@ def main():
     failed += [f"{name} is required but excluded by --only" for name in sorted(args.require - args.only)]
     scratch = Path(tempfile.mkdtemp(prefix="waffle-host-conformance-")).resolve()  # /var is a link on macOS
     try:
-        volume = {"case-sensitive"} if case_sensitive(scratch) else set()
+        volume = {name for name, probe in (("case-sensitive", case_sensitive), ("trailing-dot", keeps_trailing_dot)) if probe(scratch)}
         for name, (cmd, can, names, why) in drivers(args, scratch).items():
             if cmd is None:
                 (failed.append if name in args.require else print)(f"SKIP  {name}: {why}" if name not in args.require

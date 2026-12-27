@@ -17,7 +17,7 @@
 globalThis.WafflePanelUI = (() => {
   const PN = () => globalThis.WafflePanel;
   const r4 = v => Math.round(v * 1e4) / 1e4 + 0;
-  const fmt = v => String(r4(v));
+  const unit = () => H?.units?.(), len = mm => Waffle.units.format(mm, unit()), size = (w, h) => Waffle.units.value(w, unit()) + " × " + len(h);
   const SVGNS = "http://www.w3.org/2000/svg";
   let H = null;                      // the navigation host (WaffleNavHost)
   const state = {hover: null, drag: null, sel: null, tab: null, draft: null, G: null, layoutKey: null, check: null, settle: null, raf: 0, inspector: null};
@@ -131,9 +131,10 @@ globalThis.WafflePanelUI = (() => {
   }
   const cursorFor = h => !h ? "" : h.kind === "gapx" ? "ew-resize" : h.kind === "gapy" ? "ns-resize" : h.kind === "rail" ? (h.side === "top" || h.side === "bottom" ? "ns-resize" : "ew-resize")
     : h.kind === "tab" ? (h.tab.side === "top" || h.tab.side === "bottom" ? "ew-resize" : "ns-resize") : "pointer";
+  const reach = () => Math.max(.3, 6 / (H.view().scale() || 1));
   function world(e) {
-    const c = H.canvas(), v = H.view(), r = c.getBoundingClientRect();
-    return {p: v.screenToWorld([e.clientX - r.left, e.clientY - r.top]), tol: Math.max(.3, 6 / (v.scale() || 1))};
+    const r = H.canvas().getBoundingClientRect();
+    return {p: H.view().screenToWorld([e.clientX - r.left, e.clientY - r.top]), tol: reach()};
   }
   const sameHit = (a, b) => (!a && !b) || (a && b && a.kind === b.kind && a.index === b.index && a.side === b.side && a.tab?.key === b.tab?.key && a.tab?.t === b.tab?.t && a.inst?.index === b.inst?.index);
   const snap = (v, step, e) => e.altKey ? r4(v) : Math.round(v / step) * step;
@@ -143,7 +144,7 @@ globalThis.WafflePanelUI = (() => {
     else if(hit.kind==="tab"){state.tab={key:hit.tab.key,t:hit.tab.t};state.sel=null;}
     refreshInspector(); syncDialog(); H.redraw();
   }
-  function inputAt(point,scale) {
+  function at(point,scale,e) {
     const doc=liveDoc(),G=doc&&layoutOf(doc);
     if(!G)return null;
     let hit;
@@ -160,7 +161,7 @@ globalThis.WafflePanelUI = (() => {
     const box=hit.inst?.box||hit.tab?.rect||[...hit.at,...hit.at];
     const label={cell:"Board cell",tab:"Board tab",gapx:"Column spacing",gapy:"Row spacing",rail:"Panel rail"}[hit.kind];
     // Spacing and rail handles are always-on grips: a finger drags them like a grip of a selection.
-    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab",pick:()=>pick(hit)};
+    return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab"&&!e?.ctrlKey&&!e?.metaKey,pick:()=>pick(hit)};
   }
 
   // Tab fractions along one edge: the dragged set, or the even spacing perEdge gives.
@@ -169,24 +170,20 @@ globalThis.WafflePanelUI = (() => {
     const n = P.tabs.perEdge; return Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
   }
 
-  function onDown(e) {
-    if (!H || e.button !== 0 || !liveDoc() || !H.allowsHover?.(H.canvas?.()) || e.target !== H.canvas?.() || e.ctrlKey || e.metaKey) return;
-    const doc = liveDoc(), G = layoutOf(doc);
-    if (!G) return;
-    const {p, tol} = world(e), hit = hitAt(G, p, tol);
-    if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return; }
-    e.preventDefault(); e.stopPropagation();
-    state.drag = {hit, pointerId:e.pointerId, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
-    H.addLiveTool?.(held);
-    if (hit.kind !== "cell") H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
-    try { H.canvas().setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+  function press(p, e) {
+    const doc = liveDoc(), G = doc && !e.ctrlKey && !e.metaKey && layoutOf(doc);
+    if (!G) return false;
+    const hit = hitAt(G, p, reach());
+    if (!hit) { if (state.sel || state.tab) { state.sel = null; state.tab = null; refreshInspector(); syncDialog(); H.redraw(); } return false; }
+    if (hit.kind === "cell") { pick(hit); return true; }   // a board is picked, not moved
+    state.drag = {hit, start: p, doc: doc.id, base: PN().normalize(doc.panel), G0: G, moved: false, shift: e.shiftKey};
+    H.setCursor?.("panel-ui-drag", cursorFor(hit), {layer: "gesture"});
+    return true;
   }
-  function dragTo(e) {
+  function dragTo(p, e) {
     const g = state.drag, doc = docById(g.doc);
     if (!doc) { cancel(); return; }
-    const {p, tol} = world(e), dx = p[0] - g.start[0], dy = p[1] - g.start[1];
-    if (!g.moved && Math.hypot(dx, dy) < tol * .6) return;
-    if (g.hit.kind === "cell") return;          // a board is picked, not moved
+    const dx = p[0] - g.start[0], dy = p[1] - g.start[1];
     g.moved = true;
     const P = JSON.parse(JSON.stringify(g.base)), h = g.hit, G0 = g.G0;
     if (h.kind === "tab") {
@@ -196,17 +193,17 @@ globalThis.WafflePanelUI = (() => {
       const list = fractions(P, t.key);
       list[t.t] = r4(mm / len);
       P.tabs.manual = {...(P.tabs.manual || {}), [t.key]: list};
-      g.readout = "Tab at " + fmt(mm) + " mm along the edge";
+      g.readout = "Tab at " + len(mm) + " along the edge";
     } else if (h.kind === "gapx" || h.kind === "gapy") {
       const x = h.kind === "gapx", k = h.index + .5 + (x ? (G0.rails.some(r => r.side === "left") ? 1 : 0) : (G0.rails.some(r => r.side === "top") ? 1 : 0));
       const base = x ? G0.spacingX : G0.spacingY, v = Math.max(0, snap(base + (x ? dx : dy) / k, .1, e));
-      if (g.shift) { P.spacing = r4(v); delete P.spacingY; g.readout = "Spacing " + fmt(v) + " mm (X and Y)"; }
-      else if (x) { P.spacingY = G0.spacingY; P.spacing = r4(v); g.readout = "Column gap " + fmt(v) + " mm"; }
-      else { P.spacingY = r4(v); g.readout = "Row gap " + fmt(v) + " mm"; }
+      if (g.shift) { P.spacing = r4(v); delete P.spacingY; g.readout = "Spacing " + len(v) + " (X and Y)"; }
+      else if (x) { P.spacingY = G0.spacingY; P.spacing = r4(v); g.readout = "Column gap " + len(v); }
+      else { P.spacingY = r4(v); g.readout = "Row gap " + len(v); }
     } else if (h.kind === "rail") {
       const d = h.side === "top" ? dy : h.side === "bottom" ? -dy : h.side === "left" ? dx : -dx;
       P.rails.width = r4(Math.max(1, Math.min(50, snap(g.base.rails.width + d, .5, e))));
-      g.readout = "Rails " + fmt(P.rails.width) + " mm";
+      g.readout = "Rails " + len(P.rails.width);
     }
     state.draft = PN().normalize(P);
     g.pointer = p;
@@ -235,12 +232,10 @@ globalThis.WafflePanelUI = (() => {
   }
   function clearHover() { if (!state.hover) return; state.hover = null; H.clearCursor?.("panel-ui"); H.redraw(); }
   function cancel() { if (!state.drag) return; state.drag = null; state.draft = null; H.clearCursor?.("panel-ui-drag"); H.redraw(); }
-  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
-    get commands() { return !liveDoc() ? null : state.drag ? {delete: held.cancel} : state.tab ? {delete: () => removeTab(liveDoc(), state.tab)} : null; }};
+  const held = {name: "panel edit", drag: true, live: () => !!state.drag, get holds() { return state.drag && (() => docById(state.drag.doc)?.panel); }, press, move: dragTo, drop: endDrag, double, at, cancel() { cancel(); return H.info("Panel edit cancelled."); }, // editor.js liveTools
+    get commands() { return !liveDoc() ? null : !state.drag && state.tab ? {delete: () => removeTab(liveDoc(), state.tab)} : null; }};
   function onMove(e) {
-    if (!H || !liveDoc()) return;
-    if (state.drag) { if(state.drag.pointerId===e.pointerId){e.stopPropagation();dragTo(e);} return; }
-    if (e.buttons) return;
+    if (!H || !liveDoc() || state.drag || e.buttons) return;
     if (H.tool?.() !== "select" || e.target !== H.canvas?.()) { clearHover(); return; }
     const G = layoutOf(liveDoc());
     if (!G) return;
@@ -248,16 +243,14 @@ globalThis.WafflePanelUI = (() => {
     H.setCursor?.("panel-ui", cursorFor(hit));
     if (!sameHit(hit, state.hover)) { state.hover = hit; H.redraw(); }
   }
-  function onUp(e) { if (state.drag?.pointerId===e.pointerId) { e.stopPropagation(); endDrag(); } }
-  function onDbl(e) {
-    if (!H || !liveDoc() || e.target !== H.canvas?.()) return;
-    const doc = liveDoc(), G = layoutOf(doc), {p, tol} = world(e), hit = G && hitAt(G, p, tol);
-    if (hit?.kind !== "tab") return;
-    e.preventDefault(); e.stopPropagation();
+  function double(p) {
+    const doc = liveDoc(), G = doc && layoutOf(doc), hit = G && hitAt(G, p, reach());
+    if (hit?.kind !== "tab") return false;
     const key = hit.tab.key;
-    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return; }
+    if (!PN().normalize(doc.panel).tabs.manual?.[key]) { H.info?.("This edge already uses automatic tabs."); return true; }
     commit(doc.id, next => { delete next.tabs.manual[key]; if (!Object.keys(next.tabs.manual).length) delete next.tabs.manual; }, "Tabs on that edge are automatic again.");
     syncDialog();
+    return true;
   }
   function removeTab(doc, tab) {
     const P = PN().normalize(doc.panel), list = fractions(P, tab.key);
@@ -340,7 +333,7 @@ globalThis.WafflePanelUI = (() => {
   // ------------------------------------------------------------------ live preview (SVG)
   function preview(G, onPick, doc = document) {
     const pad = Math.max(G.W, G.H) * .03 + 1, s = svg("svg", {viewBox: [-pad, -pad, r4(G.W + 2 * pad), r4(G.H + 2 * pad)].join(" "), class: "panel-preview", role: "img",
-      "aria-label": "Panel preview: " + fmt(G.W) + " by " + fmt(G.H) + " mm, " + G.instances.length + " boards"}, doc);
+      "aria-label": "Panel preview: " + size(G.W, G.H) + ", " + WaffleI18n.plural(G.instances.length, "board")}, doc);
     const path = loops => loops.map(l => "M" + l.map(q => r4(q[0]) + " " + r4(q[1])).join("L") + "Z").join("");
     s.append(svg("path", {d: path([...G.profile.outer, ...G.profile.holes]), class: "pv-profile", "fill-rule": "evenodd"}, doc));
     for (const r of G.rails) s.append(svg("rect", {x: r.rect[0], y: r.rect[1], width: r4(r.rect[2] - r.rect[0]), height: r4(r.rect[3] - r.rect[1]), class: "pv-rail"}, doc));
@@ -367,32 +360,14 @@ globalThis.WafflePanelUI = (() => {
   // ------------------------------------------------------------------ tool surface
   function open(host, options = {}) {
     H ||= host;
-    if (globalThis.WaffleProjectWindowClient?.isMirror?.()) {
-      return globalThis.WaffleShell?.openTool?.({
-        id: "panelize",
-        isCurrent: WaffleProjectSession.command(host, {live: true}).isCurrent,
-        title: "Panelize",
-        scope: ["pcb", "panel"],
-        requiresWriter: true,
-        action: "panelize",
-        // The Writer shows its own document: name the board or panel this window is on.
-        args: {...options, docId: options.docId ?? host.doc()?.id},
-        build: () => null,
-      }) ?? null;
-    }
     // The rail is built from the UI kit (lazy): the tool opens once it is there.
-    const current = WaffleProjectSession.capture(host, {document:true});
-    return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options) : null, e => current() && host.info?.(e.message));
+    const current = WaffleProjectSession.capture(host, {document:true}), focusMoved = host.watchFocus();
+    return WaffleLazy.need("WaffleUIKit").then(() => current() ? openPanel(host, options, focusMoved) : null, e => current() && host.info?.(e.message));
   }
-  function openPanel(host, options) {
+  function openPanel(host, options, focusMoved) {
     ensureCss();
     const project = host.project();
-    // A detached window names its own document. Never substitute the writer's current tab.
-    const from = options.docId == null ? host.doc() : docById(options.docId, host);
-    if (!from || (options.docId != null && from.kind !== "panel" && from.kind !== "pcb")) {
-      host.info?.("The requested board or panel is unavailable.");
-      return null;
-    }
+    const from = host.doc();
     let doc = from.kind === "panel" && !options.create ? from : null;
     if (!doc) {
       const board = from.kind === "pcb" ? from : from.kind === "panel" ?
@@ -402,9 +377,10 @@ globalThis.WafflePanelUI = (() => {
         PN().sourceBoards(project, x, {allowIncomplete:true}).includes(board));
       if (!doc) {
         doc = PN().create(project, {board: board.id});
-        doc.panel = PN().applyPreset(doc.panel, "mousebite-5mm-rails");
+        const preset = PN().PRESETS.find(x => x.id === PN().startPreset(board, new Map((project.library || []).map(d => [d.id, d]))));
+        doc.panel = PN().applyPreset(doc.panel, preset.id);
         if (host.edit(() => { project.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return null;
-        host.info("Panel " + doc.name + " created from the “Mouse-bite tabs, 5 mm rails” preset. Its boards stay linked: board edits show here.");
+        host.info("Panel " + doc.name + " created from the “" + preset.name + "” preset. Its boards stay linked: board edits show here.");
       }
     }
     if (host.doc() !== doc) host.selectDocument(doc.id);
@@ -417,10 +393,9 @@ globalThis.WafflePanelUI = (() => {
     return globalThis.WaffleShell.openTool({
       id: "panelize",
       isCurrent: current,
+      focusMoved,
       title: "Panelize",
       scope: ["pcb", "panel"],
-      requiresWriter: true,
-      action: "panelize",
       defaultHost: "float",
       preferredDockArea: "right",
       defaultSize: {w: 840, h: 620},
@@ -436,9 +411,11 @@ globalThis.WafflePanelUI = (() => {
         const K = globalThis.WaffleUIKit;
         const pel = (tag, text, cls) => el(tag, text, cls, tDoc());
         // A number field with its unit inside (no unit for a count), named by its row's caption.
-        const pNum = (v, step, min, max, label, unit = "mm") => {
-          const box = K.field({type: "number", value: v, label, unit: unit === "ea" ? undefined : unit, doc: tDoc()}), i = box.querySelector?.("input") || box;
-          i.dataset.numericUnit = unit; i.step = String(step); i.min = String(min); i.max = String(max);
+        // A length is shown and typed in the project's unit and read with mm(input); its step, limits and value here are mm.
+        const u = Waffle.units.normal(unit()), shown = x => Waffle.units.value(x, u), mm = i => Waffle.units.toMm(+i.value, u);
+        const pNum = (v, step, min, max, label, counts) => {
+          const box = K.field({type: "number", value: counts ? v : shown(v), label, unit: counts ? undefined : u, doc: tDoc()}), i = box.querySelector?.("input") || box;
+          i.dataset.numericUnit = counts ? "ea" : u; i.step = !counts && u === "mil" ? "any" : String(step); i.min = String(counts ? min : shown(min)); i.max = String(counts ? max : shown(max));
           return [box, i];
         };
         const pStepper = (v, min, max, label) => { const box = K.stepper({value: v, min, max, step: 1, label}); box.input.dataset.numericUnit = "ea"; return [box, box.input]; };
@@ -487,8 +464,8 @@ globalThis.WafflePanelUI = (() => {
         rows.onchange = () => { if (+rows.value !== P().rows) set(p => { p.rows = +rows.value; }); };
         cols.onchange = () => { if (+cols.value !== P().cols) set(p => { p.cols = +cols.value; }); };
         const [sxBox, sx] = pNum(p0.spacing, .1, 0, 50, "Column gap"), [syBox, sy] = pNum(p0.spacingY ?? p0.spacing, .1, 0, 50, "Row gap"), [linkRow, link] = pSwitch(p0.spacingY == null, "Same X and Y gap");
-        sx.onchange = () => set(p => { p.spacing = +sx.value; if (link.checked) delete p.spacingY; });
-        sy.onchange = () => set(p => { if (link.checked) { p.spacing = +sy.value; delete p.spacingY; } else p.spacingY = +sy.value; });
+        sx.onchange = () => set(p => { p.spacing = mm(sx); if (link.checked) delete p.spacingY; });
+        sy.onchange = () => set(p => { if (link.checked) { p.spacing = mm(sy); delete p.spacingY; } else p.spacingY = mm(sy); });
         link.onchange = () => set(p => { if (link.checked) delete p.spacingY; else p.spacingY = p.spacing; });
         const rot = pSel([[0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], p0.rotation); rot.onchange = () => set(p => { p.rotation = +rot.value; });
         const alt = pSel([["none", "None"], ["rows", "Every other row 180°"], ["cols", "Every other column 180°"], ["both", "Checkerboard 180°"]], p0.alternate || "none");
@@ -496,9 +473,9 @@ globalThis.WafflePanelUI = (() => {
         const [fitWBox, fitW] = pNum(100, 1, 10, 600, "Fill width"), [fitHBox, fitH] = pNum(100, 1, 10, 600, "Fill height");
         const fit = K.button("Fill", {run: () => {
           try {
-            const f = PN().fitArray(host.project(), cur(), [+fitW.value, +fitH.value]);
-            if (!f.count) { statusText.textContent = "Not even one board fits " + fitW.value + " × " + fitH.value + " mm with these rails and gaps."; return; }
-            set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + " boards fit (" + f.size.join(" × ") + " mm).");
+            const f = PN().fitArray(host.project(), cur(), [mm(fitW), mm(fitH)]);
+            if (!f.count) { statusText.textContent = "Not even one board fits " + size(mm(fitW), mm(fitH)) + " with these rails and gaps."; return; }
+            set(p => { p.rows = f.rows; p.cols = f.cols; p.rotation = f.rotation; }, f.rows + " × " + f.cols + (f.rows * f.cols === 1 ? " board fits (" : " boards fit (") + size(...f.size) + ").");
           } catch (e) { statusText.textContent = e.message; }
         }});
         const arr = section("Array", row("Board", board), row("Rows", rowsBox), row("Columns", colsBox), row("Column gap", sxBox), row("Row gap", syBox),
@@ -508,11 +485,11 @@ globalThis.WafflePanelUI = (() => {
         const seg = K.segmented([["mousebite", "Mouse-bite tabs"], ["vscore", "V-score"]], {value: p0.separation, label: "Separation", onChange: v => set(p => {
           p.separation = v; if (v === "vscore") { p.spacing = 0; delete p.spacingY; } else if (!(p.spacing > 0)) p.spacing = 2;
         })});
-        const [twBox, tw] = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), [tnBox, tn] = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", "ea");
+        const [twBox, tw] = pNum(p0.tabs.width, .1, .3, 50, "Tab width"), [tnBox, tn] = pNum(p0.tabs.perEdge, 1, 0, 12, "Tabs per edge", true);
         const [thBox, th] = pNum(p0.tabs.hole, .05, 0, 3, "Hole diameter"), [tpBox, tp] = pNum(p0.tabs.pitch, .05, .1, 10, "Hole pitch"), [toBox, to] = pNum(p0.tabs.offset, .05, -2, 2, "Hole offset");
-        tw.onchange = () => set(p => { p.tabs.width = +tw.value; }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
-        th.onchange = () => set(p => { p.tabs.hole = +th.value; }); tp.onchange = () => set(p => { p.tabs.pitch = +tp.value; }); to.onchange = () => set(p => { p.tabs.offset = +to.value; });
-        const [millBox, mill] = pNum(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (+mill.value > 0) p.mill = {radius: +mill.value}; else delete p.mill; });
+        tw.onchange = () => set(p => { p.tabs.width = mm(tw); }); tn.onchange = () => set(p => { p.tabs.perEdge = +tn.value; });
+        th.onchange = () => set(p => { p.tabs.hole = mm(th); }); tp.onchange = () => set(p => { p.tabs.pitch = mm(tp); }); to.onchange = () => set(p => { p.tabs.offset = mm(to); });
+        const [millBox, mill] = pNum(p0.mill?.radius || 0, .1, 0, 5, "Mill radius"); mill.onchange = () => set(p => { if (mm(mill) > 0) p.mill = {radius: mm(mill)}; else delete p.mill; });
         const resetRow = row("", K.button("Reset dragged tabs", {run: () => set(p => { delete p.tabs.manual; }, "Every tab is automatic again.")}));
         const tabRows = pel("div");
         tabRows.append(row("Tab width", twBox), row("Tabs per edge", tnBox), row("Hole diameter", thBox), row("Hole pitch", tpBox), row("Hole offset", toBox), row("Mill radius", millBox), resetRow);
@@ -526,12 +503,12 @@ globalThis.WafflePanelUI = (() => {
           return c;
         }), "Rails");
         const [railWBox, railW] = pNum(p0.rails.width, .5, 0, 50, "Rail width");
-        railW.onchange = () => set(p => { p.rails.width = +railW.value; });
+        railW.onchange = () => set(p => { p.rails.width = mm(railW); });
         const [feRow, fe] = pSwitch(p0.fiducials.enabled, "Fiducials"), [fdBox, fd] = pNum(p0.fiducials.diameter, .1, .2, 5, "Fiducial diameter"), [foBox, fo] = pNum(p0.fiducials.opening, .1, .2, 10, "Fiducial mask opening");
-        fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = +fd.value; }); fo.onchange = () => set(p => { p.fiducials.opening = +fo.value; });
+        fe.onchange = () => set(p => { p.fiducials.enabled = fe.checked; }); fd.onchange = () => set(p => { p.fiducials.diameter = mm(fd); }); fo.onchange = () => set(p => { p.fiducials.opening = mm(fo); });
         const fidSub = pel("div"); fidSub.append(row("Copper", fdBox), row("Mask opening", foBox));
         const [geRow, ge] = pSwitch(p0.tooling.enabled, "Tooling holes"), [gdBox, gd] = pNum(p0.tooling.diameter, .1, .5, 6.5, "Tooling hole diameter");
-        ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = +gd.value; });
+        ge.onchange = () => set(p => { p.tooling.enabled = ge.checked; }); gd.onchange = () => set(p => { p.tooling.diameter = mm(gd); });
         const toolSub = pel("div"); toolSub.append(row("Hole diameter", gdBox));
         const [xeRow, xe] = pSwitch(p0.text.enabled, "Rail text"), xr = K.field({value: p0.text.revision, placeholder: "A", label: "Revision", short: true, doc: tDoc()});
         const dateRow = K.checkbox("Date", {checked: p0.text.date}), xd = dateRow.querySelector("input");
@@ -541,7 +518,7 @@ globalThis.WafflePanelUI = (() => {
         const T0 = p0.thieving || PN().THIEVING, [ceRow, ce] = pSwitch(T0.enabled, "Copper thieving"), cp = pSel([["dots", "Dots"], ["hatch", "Hatch"]], T0.pattern);
         const [csBox, cs] = pNum(T0.size, .1, .2, 5, "Thieving size"), [cgBox, cg] = pNum(T0.pitch, .1, .5, 20, "Thieving pitch");
         const thv = fn => set(p => { p.thieving = {...(p.thieving || PN().THIEVING)}; fn(p.thieving); });
-        ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = +cs.value; }); cg.onchange = () => thv(t => { t.pitch = +cg.value; });
+        ce.onchange = () => thv(t => { t.enabled = ce.checked; }); cp.onchange = () => thv(t => { t.pattern = cp.value; }); cs.onchange = () => thv(t => { t.size = mm(cs); }); cg.onchange = () => thv(t => { t.pitch = mm(cg); });
         const thvSub = pel("div"); thvSub.append(row("Pattern", cp), row("Size", csBox), row("Pitch", cgBox));
         const frame = section("Rails and features", row("Rails", rails), row("Rail width", railWBox),
           row("Fiducials", feRow), fidSub, row("Tooling holes", geRow), toolSub, row("Rail text", xeRow), textSub, row("Copper thieving", ceRow), thvSub);
@@ -561,34 +538,40 @@ globalThis.WafflePanelUI = (() => {
         body.append(form, cadPane);
 
         // Footer: the Export menu and New panel at the start, with the status; Export fab ZIP… at the end.
-        async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) statusText.textContent = "Exported " + fileName + "."; }
+        // The status is the last export's answer; a cancelled one has none.
+        const exporting = make => async () => {
+          statusText.textContent = "";
+          try {
+            const [fileName, data, notes = ""] = await make();
+            if (await WaffleIO.exportFile(fileName, data)) statusText.textContent = "Exported " + fileName + "." + notes;
+          } catch (e) { if (e?.name !== "AbortError") statusText.textContent = e.message; }
+        };
         const now = () => new Date();
         const exportMenuBtn = K.menuButton("Export", () => [
-          {label: "Panel drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { statusText.textContent = e.message; } }},
-          {label: "Order notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { statusText.textContent = e.message; } }},
-          {label: "3D model (STEP)…", run: async () => {
-            const target = cur(), unchanged = WaffleProjectSession.capture(host, {revision:true});
-            try {
-              if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
-              if (closed || !unchanged() || docById(pid) !== target) return;
-              const r = PN().step(host.project(), target, {format:"step"});
-              await save(r.name, r.data);
-            } catch (e) { statusText.textContent = e.message; }
-          }}
+          {label: "Panel drawing (SVG)…", run: exporting(() => { const r = PN().drawing(host.project(), cur(), {date: now()}); return [r.name, r.content]; })},
+          {label: "Order notes (.txt)…", run: exporting(() => [globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", PN().orderNotes(host.project(), cur(), {date: now()}).text])},
+          {label: "3D model (STEP)…", run: exporting(async () => {
+            const PS = WaffleProjectSession, target = cur(), unchanged = PS.capture(host, {revision:true});
+            const check = PS.exportCheck(() => unchanged() && docById(pid) === target, {signal: {get aborted() { return closed; }}});
+            if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
+            check();
+            const r = PN().step(host.project(), target, {format:"step"});
+            return [r.name, r.data];
+          })}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
         const footStart = pel("div", null, "ui-split-foot-start");
         footStart.append(exportMenuBtn, K.button("New panel", {run: () => open(host, {create: true})}), status);
         const actions = pel("div", null, "ui-split-foot-end");
-        actions.append(K.button("Export fab ZIP…", {variant: "primary", run: async () => {
-          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + r.warnings.length + " note(s) in the readme."; }
-          catch (e) { statusText.textContent = e.message; }
-        }}));
+        actions.append(K.button("Export fab ZIP…", {variant: "primary", run: exporting(() => {
+          const r = PN().build(host.project(), cur(), {date: now()});
+          return [r.name, globalThis.WaffleFabOutputs.zip(r), r.warnings.length ? " " + WaffleI18n.plural(r.warnings.length, "note") + " in the readme." : ""];
+        })}));
         footFrag.append(footStart, actions);
 
         function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }
-        function refresh() {
-          if (closed) return;
+        const refresh = () => { if (!closed) K.keepFocus(body, draw); };
+        function draw() {
           const dd = cur();
           if (dd.kind !== "panel") return;
           const q = P();
@@ -598,7 +581,7 @@ globalThis.WafflePanelUI = (() => {
             const old = pv.querySelector("svg");
             const next = preview(G, pick, tDoc());
             if (old) old.replaceWith(next); else pv.append(next);
-            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm" + sizeText;
+            cadDim.textContent = size(G.W, G.H) + sizeText;
           }
           const pr = presetList.find(x => x.id === q.preset);
           presetSel.value = pr ? pr.id : "";
@@ -614,13 +597,13 @@ globalThis.WafflePanelUI = (() => {
           try {
             const r = checkOf(host.project(), dd);
             const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-            sizeText = " · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " + (q.separation === "vscore" ? r.vlines + " V-score lines" : r.tabs + " tabs · " + r.bites + " mouse bites");
-            cadDim.textContent = fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm" + sizeText;
+            sizeText = " · " + r.boards + " board" + (r.boards === 1 ? "" : "s") + " · " + (q.separation === "vscore" ? WaffleI18n.plural(r.vlines, "V-score line") : WaffleI18n.plural(r.tabs, "tab") + " · " + WaffleI18n.plural(r.bites, "mouse bite"));
+            cadDim.textContent = size(...r.size) + sizeText;
             statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
             statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
             drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
               const li = pel("li", null); li.dataset.level = i.level;
-              const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + i.message;
+              const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + Waffle.units.told(i, "message", unit());
               if (i.at) { const b = K.button(text, {variant: "quiet", size: "sm", run: () => zoomTo(i.at)}); b.classList.add("panel-finding"); li.append(b); } else li.textContent = text;
               return li;
             }));
@@ -628,27 +611,27 @@ globalThis.WafflePanelUI = (() => {
         }
         function fill() {
           if (closed) return;
-          const q = P(), v = (i, x) => { if (tDoc().activeElement !== i) i.value = String(x); };
+          const q = P(), v = (i, x) => { if (tDoc().activeElement !== i) i.value = String(x); }, vmm = (i, x) => v(i, shown(x));
           if (cur().kind !== "panel") return;
           if (tDoc().activeElement !== name) name.value = cur().name;
-          v(board, q.board); v(rows, q.rows); v(cols, q.cols); v(sx, q.spacing); v(sy, q.spacingY ?? q.spacing); link.checked = q.spacingY == null; v(rot, q.rotation); v(alt, q.alternate || "none");
-          v(railW, q.rails.width); for (const side of ["top", "bottom", "left", "right"]) railBoxes[side].checked = q.rails[side];
-          v(tw, q.tabs.width); v(tn, q.tabs.perEdge); v(th, q.tabs.hole); v(tp, q.tabs.pitch); v(to, q.tabs.offset); v(mill, q.mill?.radius || 0);
-          fe.checked = q.fiducials.enabled; v(fd, q.fiducials.diameter); v(fo, q.fiducials.opening); ge.checked = q.tooling.enabled; v(gd, q.tooling.diameter);
+          v(board, q.board); v(rows, q.rows); v(cols, q.cols); vmm(sx, q.spacing); vmm(sy, q.spacingY ?? q.spacing); link.checked = q.spacingY == null; v(rot, q.rotation); v(alt, q.alternate || "none");
+          vmm(railW, q.rails.width); for (const side of ["top", "bottom", "left", "right"]) railBoxes[side].checked = q.rails[side];
+          vmm(tw, q.tabs.width); v(tn, q.tabs.perEdge); vmm(th, q.tabs.hole); vmm(tp, q.tabs.pitch); vmm(to, q.tabs.offset); vmm(mill, q.mill?.radius || 0);
+          fe.checked = q.fiducials.enabled; vmm(fd, q.fiducials.diameter); vmm(fo, q.fiducials.opening); ge.checked = q.tooling.enabled; vmm(gd, q.tooling.diameter);
           xe.checked = q.text.enabled; v(xr, q.text.revision); xd.checked = q.text.date; v(fab, q.fabProfile || "");
-          const T = q.thieving || PN().THIEVING; ce.checked = T.enabled; v(cp, T.pattern); v(cs, T.size); v(cg, T.pitch);
+          const T = q.thieving || PN().THIEVING; ce.checked = T.enabled; v(cp, T.pattern); vmm(cs, T.size); vmm(cg, T.pitch);
         }
         // Typing previews at once; the value commits on change (one undo step).
         for (const i of body.querySelectorAll("input[type=number]")) i.addEventListener("input", () => { if (i.onchange && i.value !== "" && Number.isFinite(+i.value)) livePreview(); });
         function livePreview() {
-          const q = P(), dd = cur(), n = (x, k) => Number.isFinite(+x.value) && x.value !== "" ? +x.value : k;
-          const draft = {...q, rows: n(rows, q.rows), cols: n(cols, q.cols), spacing: n(sx, q.spacing), rails: {...q.rails, width: n(railW, q.rails.width)}, tabs: {...q.tabs, width: n(tw, q.tabs.width), perEdge: n(tn, q.tabs.perEdge)}};
-          if (!link.checked) draft.spacingY = n(sy, q.spacingY ?? q.spacing);
+          const q = P(), dd = cur(), n = (x, k, of = i => +i.value) => Number.isFinite(+x.value) && x.value !== "" ? of(x) : k;
+          const draft = {...q, rows: n(rows, q.rows), cols: n(cols, q.cols), spacing: n(sx, q.spacing, mm), rails: {...q.rails, width: n(railW, q.rails.width, mm)}, tabs: {...q.tabs, width: n(tw, q.tabs.width, mm), perEdge: n(tn, q.tabs.perEdge)}};
+          if (!link.checked) draft.spacingY = n(sy, q.spacingY ?? q.spacing, mm);
           const G = layoutOf(dd, PN().normalize(draft));
           if (G) {
             const old = pv.querySelector("svg"), next = preview(G, pick, tDoc());
             if (old) old.replaceWith(next); else pv.append(next);
-            cadDim.textContent = fmt(G.W) + " × " + fmt(G.H) + " mm";
+            cadDim.textContent = size(G.W, G.H);
           }
         }
         syncHook = () => { if (!closed) { fill(); refresh(); } };
@@ -735,15 +718,15 @@ globalThis.WafflePanelUI = (() => {
       const line = (label, value) => ui?.row ? ui.row(s, label, value) : s.append(el("p", label + ": " + value));
       line("Boards", r.boards + " (" + (names.join(", ") || "none") + ", linked)");
       line("Array", P.rows + " × " + P.cols + (P.alternate ? ", alternating" : ""));
-      line("Size", fmt(r.size[0]) + " × " + fmt(r.size[1]) + " mm");
-      line("Separation", P.separation === "vscore" ? "V-score, " + r.vlines + " lines" : "Mouse bites, " + r.tabs + " tabs");
-      line("Check", e ? e + " errors, " + w + " warnings" : w ? w + " warnings" : "ready for fab (approximate)");
+      line("Size", size(...r.size));
+      line("Separation", P.separation === "vscore" ? "V-score, " + WaffleI18n.plural(r.vlines, "line") : "Mouse bites, " + WaffleI18n.plural(r.tabs, "tab"));
+      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "ready for fab (approximate)");
     } catch (e) { node.append(el("p", e.message)); }
     if (state.sel) node.append(...cellEditor(doc, () => refreshInspector()));
     const G = layoutOf(doc), tab = state.tab && G?.tabs.find(t => t.key === state.tab.key && t.t === state.tab.t);
     if (tab) {
       const box = el("div", null, "panel-cell-editor");
-      box.append(el("p", "Tab on board " + tab.instance + ", " + tab.side + " edge", "panel-cell-title"), el("p", "At " + fmt(tab.frac * tab.len) + " mm of " + fmt(tab.len) + " mm" + (tab.manual ? " (dragged)" : " (automatic)"), "panel-hint"),
+      box.append(el("p", "Tab on board " + tab.instance + ", " + tab.side + " edge", "panel-cell-title"), el("p", "At " + len(tab.frac * tab.len) + " of " + len(tab.len) + (tab.manual ? " (dragged)" : " (automatic)"), "panel-hint"),
         WaffleNavCommon.actionButton("Remove tab", () => removeTab(doc, state.tab)));
       node.append(box);
     }
@@ -763,16 +746,10 @@ globalThis.WafflePanelUI = (() => {
     };
     host.on?.("document", resetPanel);
     host.on?.("replace", d => { if (!d?.sameProject) resetPanel(); });
-    document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("pointermove", onMove, true);
-    document.addEventListener("pointerup", onUp, true);
-    const cancelPointer=e=>{if(state.drag?.pointerId===e.pointerId)cancel();};
-    document.addEventListener("pointercancel",cancelPointer,true);
-    document.addEventListener("lostpointercapture",cancelPointer,true);
-    document.addEventListener("dblclick", onDbl, true);
     if (liveDoc()) host.redraw?.();
   }
   if (typeof document !== "undefined" && document.createElement) globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({open, inspect, preview, handles, hitAt, inputAt, state});
+  return Object.freeze({open, inspect, preview, handles, hitAt, state});
 })();

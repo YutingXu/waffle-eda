@@ -432,7 +432,7 @@ globalThis.WaffleNetlist = (() => {
     const name = footprintDef ? footprintDef.footprint.name : String(c.footprint || "").replace(/^.*:/, "");
     const key = up(name) + "\u0000" + [...pins].sort(cmp).join(",");
     if (cache.has(key)) return {def: cache.get(key), how: "generic"};
-    const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + " pins)", category: "Netlist import", prefix: prefixOf(c.ref),
+    const def = {id: A.id(), name: "Netlist part " + (name || prefixOf(c.ref)) + " (" + pins.size + (pins.size === 1 ? " pin" : " pins") + ")", category: "Netlist import", prefix: prefixOf(c.ref),
       value: c.value || "", symbol: boxSymbol(c.pins.length ? c.pins : [{number: "1"}]), source: "netlist-import"};
     if (name) def.footprintName = name;
     if (footprintDef && !p.library.some(d => d.id === footprintDef.id)) p.library.push(A.clone(footprintDef));
@@ -453,7 +453,7 @@ globalThis.WaffleNetlist = (() => {
     let name = String(o.sheet_name || o.sheetName || "Netlist import").trim() || "Netlist import";
     const names = new Set(p.documents.map(d => up(d.name)));
     for (let k = 2; names.has(up(name)); k++) name = (o.sheet_name || o.sheetName || "Netlist import") + " " + k;
-    const sheet = A.sheet("schematic", name);
+    const sheet = A.projectSheet(p, name);
     sheet.grid = 1.27;
     const cache = new Map(), placed = new Map(), defsAdded = [], how = {library: 0, starter: 0, generic: 0};
     let x = 0, y = 0, rowH = 0;
@@ -501,24 +501,22 @@ globalThis.WaffleNetlist = (() => {
   async function client() {
     return globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
   }
-  async function exportAction(format) {
-    if (!host) return;
-    try {
-      const p = host.project(), d = host.doc?.(), current = captureTarget();
-      // The File menu lists the whole compiled schematic or the active board's pad nets.
-      const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
-      const r = await (await client()).export("netlist-" + format,p,{...target,
-        date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
-      if (!current()) throw Error("The project or document changed. Export the netlist again.");
-      const {components,nets} = r.details.counts;
-      if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
-      const file = r.files[0];
-      if (await host.exportFile(file.name,file.text) === false) return;
-      const issues = r.details.diagnostics;
-      host.info("Exported " + components + " components and " + nets + " nets from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
-        (issues.length ? " · " + issues.length + " note" + (issues.length === 1 ? "" : "s") + ": " + issues[0] : "") + ".");
-      return r;
-    } catch (e) { host.info(e.message); }
+  const exportAction = format => host && WaffleProjectSession.attempt(host, () => exportFile(format));
+  async function exportFile(format) {
+    const PS = WaffleProjectSession, p = host.project(), d = host.doc?.(), check = PS.exportCheck(PS.capture(host, {revision:true}));
+    // The File menu lists the whole compiled schematic or the active board's pad nets.
+    const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
+    const r = await (await client()).export("netlist-" + format,p,{...target,
+      date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
+    check();
+    const {components,nets} = r.details.counts;
+    if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
+    const file = r.files[0];
+    if (await host.exportFile(file.name,file.text) === false) return;
+    const issues = r.details.diagnostics;
+    host.info("Exported " + components + (components === 1 ? " component" : " components") + " and " + nets + (nets === 1 ? " net" : " nets") + " from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
+      (issues.length ? " · " + issues.length + " note" + (issues.length === 1 ? "" : "s") + ": " + issues[0] : "") + ".");
+    return r;
   }
   function checkImportTarget(current) {
     if (!current()) throw Error("The project or document changed. Import the netlist again.");
@@ -533,6 +531,7 @@ globalThis.WaffleNetlist = (() => {
     checkImportTarget(current);
     const r = await c.import(files,{...options,project:p,documentId:d?.kind === "pcb" ? d.id : undefined,starter,
       provenance:globalThis.WaffleImportReports?.provenance()});
+    options.signal?.throwIfAborted();
     checkImportTarget(current);
     const summary = r.provenance.netlist;
     if (!summary) throw Error("Select a KiCad, Protel or CSV netlist.");
@@ -544,7 +543,7 @@ globalThis.WaffleNetlist = (() => {
       p.documents.push(...added);
     }, undefined, [{library: defs}, ...added.map(doc => ({doc, items: [], fields: true}))]);
     if (host.project() !== p) return r;
-    host.info("Imported " + summary.components + " components and " + summary.nets + " nets into sheet " + summary.sheet_name +
+    host.info("Imported " + summary.components + (summary.components === 1 ? " component" : " components") + " and " + summary.nets + (summary.nets === 1 ? " net" : " nets") + " into sheet " + summary.sheet_name +
       (summary.issues.length ? " · " + summary.issues[0] : "") + ". Review the change order to add them to the board.");
     const imported = WaffleProjectSession.capture(host, {revision:true});
     await host.selectDocument?.(summary.board_id);
@@ -560,9 +559,9 @@ globalThis.WaffleNetlist = (() => {
       const current = captureTarget();
       const f = await WaffleIO.pickFile([".net",".NET",".csv",".txt",".frp"]);
       if (!f) return;
-      const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
+      const file = await (await client()).open(f);
       checkImportTarget(current);
-      return await importFiles([{name:f.name,bytes}]);
+      return await importFiles([file]);
     } catch (e) { host.info(e.message); }
   }
   function attach(h) {

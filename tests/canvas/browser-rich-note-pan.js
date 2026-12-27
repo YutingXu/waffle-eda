@@ -1,7 +1,6 @@
 "use strict";
-const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs/promises"),{pathToFileURL}=require("node:url"),{chromium}=require("../support/playwright.cjs");
+const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs/promises"),{pathToFileURL}=require("node:url"),{chromium}=require("../support/playwright.cjs"),{startTrace}=require("../../scripts/ci/interaction_trace.cjs");
 function stats(list){const s=list.slice().sort((a,b)=>a-b),v=q=>Number(s[Math.min(s.length-1,Math.floor(s.length*q))].toFixed(3));return {n:s.length,p50:v(.5),p95:v(.95),max:v(1),over16:s.filter(n=>n>16).length};}
-async function trace(cdp){const done=new Promise(r=>cdp.once("Tracing.tracingComplete",r));await cdp.send("Tracing.end");const {stream}=await done,parts=[];for(;;){const p=await cdp.send("IO.read",{handle:stream});parts.push(p.base64Encoded?Buffer.from(p.data,"base64").toString():p.data);if(p.eof)break;}await cdp.send("IO.close",{handle:stream});return JSON.parse(parts.join("")).traceEvents;}
 (async()=>{
   const browser=await chromium.launch(process.env.CHROME?{executablePath:process.env.CHROME}:{channel:"chrome"});
   const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:"reduce"});
@@ -32,13 +31,13 @@ async function trace(cdp){const done=new Promise(r=>cdp.once("Tracing.tracingCom
     });
     assert.equal(setup.bench.edited.paragraphs-setup.bench.initial.paragraphs,1,"only the changed field's paragraph relays out");
     await page.mouse.move(setup.cx,setup.cy);await page.mouse.down({button:"middle"});
-    const cdp=await page.context().newCDPSession(page);await cdp.send("Tracing.start",{categories:"toplevel,blink.user_timing,devtools.timeline",transferMode:"ReturnAsStream"});
+    const stop=await startTrace(await page.context().newCDPSession(page),["toplevel","blink.user_timing","devtools.timeline"]);
     await page.evaluate(()=>{window.frames=[];window.recording=true;performance.mark("notes-start");requestAnimationFrame(function loop(t){if(recording){frames.push(t);performance.mark("notes-frame");requestAnimationFrame(loop);}});});
     for(let i=0;i<140;i++) {await page.mouse.move(setup.cx+150*Math.sin(i/16),setup.cy+75*Math.cos(i/19));await page.waitForTimeout(11);}
     await page.mouse.up({button:"middle"});
     const out=await page.evaluate(()=>{window.recording=false;performance.mark("notes-end");return {frames:window.frames,stats:{...WaffleRichText.stats},cam:WaffleNavHost.view().camera()};});
     assert.notEqual(out.cam.cx,setup.camera.cx,"trusted middle-button drag pans the live editor");
-    const t=await trace(cdp),start=t.find(x=>x.name==="notes-start"),end=t.find(x=>x.name==="notes-end"),main=t.filter(e=>e.pid===start.pid&&e.tid===start.tid&&e.ts<=end.ts&&e.ts+(e.dur||0)>=start.ts);
+    const t=await stop(),start=t.find(x=>x.name==="notes-start"),end=t.find(x=>x.name==="notes-end"),main=t.filter(e=>e.pid===start.pid&&e.tid===start.tid&&e.ts<=end.ts&&e.ts+(e.dur||0)>=start.ts);
     const marks=main.filter(e=>e.name==="notes-frame").sort((a,b)=>a.ts-b.ts),tasks=main.filter(e=>e.ph==="X"&&["RunTask","ThreadControllerImpl::RunTask"].includes(e.name)&&e.dur>0),wall=[],cpu=[];
     for(let i=1;i<marks.length;i++){const a=marks[i-1].ts,b=marks[i].ts;
       wall.push(tasks.reduce((sum,t)=>sum+Math.max(0,Math.min(b,t.ts+t.dur)-Math.max(a,t.ts)),0)/1000);

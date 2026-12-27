@@ -11,6 +11,7 @@ require("node:v8").setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
 const oracle = require("../support/pour-oracle.cjs"), scoped = require("../checks/support/scope-board.cjs");
 const {worker} = require("../support/packed-mirror.cjs"), {census} = require("../support/census-board.cjs"), {appFile} = require("../support/app-source-paths.cjs");
+require(appFile("design-worker-client.js"));
 const quick = process.argv.includes("--quick");
 const KINDS = "object part component resistor track arc via pad hole net polygon region fill label graphic keepout room signal".split(" ");
 const FIELDS = ("value power width length x y diameter height clearance holeDiameter rotation pinCount locked plated fitted dnp teardrop paired hasNet signalLayer innerLayer " +
@@ -219,7 +220,7 @@ async function everyKind() {
     asked.push(...["STACK", "WIDE", "SIG"].map(net => ["query-search", {query: 'net where name = "' + net + '"', documentId: board.id, limit: 9, fields: ["length"]}]));
     await W.each(w => w.open(p));
     const length = async net => { const {result} = await W.packed.ask(...asked.find(([, a]) => a.query?.includes('"' + net + '"') && a.fields?.length === 1)); return result.rows[0].fields.length?.magnitude ?? null; };
-    assert.equal(await length("STACK"), null, "a land no wider than its hole joins nothing"); assert.ok(await length("WIDE") > 0);
+    assert.equal(await length("STACK"), null, "a land no wider than its hole joins nothing beside the hole"); assert.ok(await length("WIDE") > 0);
     // A path of one point has no length, which is not a length of 0.
     const {result: short} = await W.packed.ask("query-search", {query: "track where length < 100 mm", documentId: board.id, limit: 200, fields: []}), found = JSON.stringify(short.rows), points = n => board.items.filter(i => i.kind === "track" && i.points.length === n && !i.arc);
     assert.ok(found.includes('"' + points(2)[0].id + '"') && points(1).length && points(1).every(i => !found.includes('"' + i.id + '"')));
@@ -239,7 +240,49 @@ async function everyKind() {
   console.log("  the census board: every request the same, packed and loose");
 }
 
+// The requests that the client lets go on over a refill (readsCopper) may read a mirror whose copper is behind: they
+// read none of what a repour writes.
+async function noCopper() {
+  const p = structuredClone(project("example")), board = p.documents.find(d => d.kind === "pcb"), W = worker({plain: true}), read = new Set();
+  // An ERC rule for a class or a query, which ERC looks up on the board.
+  p.rules = {format: "atrium-rules", version: 3, units: "mm", list: [{kind: "componentclass", value: "Any"}, {kind: "query", value: "InNet('GND') Or InPolygon"}].map((scope, i) =>
+    ({id: "r" + i, type: "ercUnconnectedPins", name: "R" + i, enabled: true, priority: i + 1, scope, where: "schematic", severity: "error"}))};
+  board.componentClasses = {Any: board.items.filter(i => i.kind === "part").map(i => i.ref)};
+  await W.open(p);
+  const trap = (owner, key, value) => Object.defineProperty(owner, key, {configurable: true, enumerable: true, get() { read.add(key); return value; }});
+  const mirror = W.G.WaffleUndoStore.root().documents[p.documents.indexOf(board)];
+  mirror.pcbDrawing ??= {annotations: {}};
+  for (const [key, value] of [["pours", [{net: "GND", layer: "Top", polygon: "p", data: ""}]], ["pourSignatures", {p: "1"}], ["pourSignatureVersion", 3], ["importedPourSignature", "1"], ["sourceHatchSignature", "1"]]) trap(mirror.pcbDrawing, key, value);
+  trap(mirror, "sourcePourSignature", "1");
+  let free = 0;
+  for (const [operation, args] of requests(p, board, true)) if (!WaffleDesignWorker.readsCopper(operation)) {
+    const {result, error} = await W.ask(operation, args);
+    assert.ok(result && !error, operation + ": " + error);
+    assert.deepEqual([...read], [], operation + " reads poured copper: a refill must start it again (design-worker-client.js readsCopper)");
+    free++;
+  }
+  assert.ok(free >= 6);
+  W.G.WaffleCopper.regions(mirror);
+  assert.ok(read.has("pours"), "a reader of the worker's copper is seen");
+}
+
+// A board of several stacks: the worker has the reader of its regions, and answers for a hole by the stack it lies in.
+async function regions() {
+  const p = structuredClone(project("scopes")), board = p.documents[0], x = board.items.filter(i => i.kind === "via").map(i => i.x).sort((a, b) => a - b), far = 1e4, seam = x[x.length >> 1] + .01;
+  const at = (id, a, b) => ({id: "r-" + id, name: id, stack: id, points: [[a, -far], [b, -far], [b, far], [a, far]]});
+  const W = pair({}); await W.each(async w => { await w.open(p); await w.ask("query-search", {query: "net where length > 1 mm", documentId: board.id, limit: 1, fields: []}); });
+  const S = W.packed.G.WaffleStackup, stack = S.preset(4); delete stack.derived;
+  stack.substacks = [{id: "flex", name: "flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], stack.layers.filter(S.isCopper))}];
+  board.stackup = {...stack, regions: [at("main", -far, seam), at("flex", seam, far)]};
+  await W.each(w => w.open(p)); await W.check(p, board, true, "a board of several stacks");
+  assert.ok(![...W.seen.failed].some(e => /not loaded|regions/.test(e)), [...W.seen.failed].join("; "));
+  const {G} = W.packed, doc = G.WaffleUndoStore.root().documents[0], lands = doc.items.filter(i => i.kind === "via").map(i => G.WaffleLayers.holeLayers(i, null, doc));
+  assert.ok(lands.includes(null) && lands.some(l => l?.join() === "Inner 1,Inner 2"), "vias on both sides of the seam");
+}
+
 require("../support/async-suite.cjs")(async () => {
+  await noCopper();
+  await regions();
   await everyKind();
   await caches();
   await work();

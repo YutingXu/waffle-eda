@@ -269,6 +269,7 @@ globalThis.WaffleDiffPair = (() => {
     if (!pair) throw Error("Choose a net that belongs to a differential pair.");
     const W = C.worldFor(board, defs, o), rules = C.rulesFor(board, o.rules, o.project, defs);
     W.scene.reset();
+    const len = (mm, digits) => Waffle.units.readout(mm, o.unit, digits), num = mm => Waffle.units.reading(mm, o.unit);
     const P = pair.positive, N = pair.negative;
     const idP = W.netIds.has(P) ? W.netIds.get(P) : 1e9, idN = W.netIds.has(N) ? W.netIds.get(N) : 1e9 + 1;
     let layer = o.layer || "Top";
@@ -920,13 +921,13 @@ globalThis.WaffleDiffPair = (() => {
       const shrinkNecks = t.necks.filter(n => n.kind === "shrink");
       const shrink = {enabled:st.autoShrink, active:shrinkNecks.length > 0, zones:shrinkNecks.length, length:shrinkLen,
         width:shrinkNecks.length ? Math.min(...shrinkNecks.map(n => n.width)) : st.width, gap:shrinkNecks.length ? Math.min(...shrinkNecks.map(n => n.gap)) : st.gap};
-      shrink.text = shrink.active ? "Auto-shrink " + shrink.width.toFixed(3) + "/" + shrink.gap.toFixed(3) + " mm over " + shrinkLen.toFixed(2) + " mm" : "";
+      shrink.text = shrink.active ? "Auto-shrink " + num(shrink.width) + "/" + len(shrink.gap) + " over " + len(shrinkLen, 2) : "";
       const notes = [];
       if (shrink.text) notes.push(shrink.text);
-      if (t.entry) notes.push("Pad entry " + t.entry.length.toFixed(3) + " mm uncoupled" + (finite(st.maxUncoupled) ? " (max " + st.maxUncoupled.toFixed(3) + ")" : "") + (t.entry.width < st.width - 1e-9 ? " · neck-down " + t.entry.width.toFixed(3) + " mm" : ""));
+      if (t.entry) notes.push("Pad entry " + len(t.entry.length) + " uncoupled" + (finite(st.maxUncoupled) ? " (max " + num(st.maxUncoupled) + ")" : "") + (t.entry.width < st.width - 1e-9 ? " · neck-down " + len(t.entry.width) : ""));
       if (r && r.twisted && !globalThis.WafflePinSwap) globalThis.WaffleLazy?.need?.("WafflePinSwap")?.catch?.(e => globalThis.WaffleNavHost?.info?.(e.message));
       if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Tools › Pin swapping) or cross over on another layer");
-      if (t.pairBad) notes.push("Pair gap " + t.pairGap.toFixed(3) + " mm < " + t.pairNeed.toFixed(3) + " mm");
+      if (t.pairBad) notes.push("Pair gap " + len(t.pairGap) + " < " + len(t.pairNeed));
       return {preview, centre:t.legs.map(l => l.centre), vias:C.previewVias(st.vias), pushed, hidden,
         status, reached:!!(r && r.reached) && status !== "violation", breakoutOk:!t.fanBad,
         lengthP:t.lenP, lengthN:t.lenN, skew:t.lenP - t.lenN, uncoupledP:t.unP, uncoupledN:t.unN,
@@ -1051,7 +1052,7 @@ globalThis.WaffleDiffPair = (() => {
             const denied = [...pList, ...nList].find(x => x.denial)?.denial;
             restoreState(saved);
             if (!anyLegal) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (denied) return {ok:false, message:denied};
+            if (denied) return {ok:false, message:Waffle.units.sentence(denied, o.unit)};
             return {ok:false, message:"No room for the pair's vias here."};
           }
         } else {
@@ -1061,7 +1062,7 @@ globalThis.WaffleDiffPair = (() => {
           if (!placedP.ok || !placedN.ok) {
             restoreState(saved);
             if (!placedP.legalSize || !placedN.legalSize) return {ok:false, message:"No shared via of this diameter and drill meets the member nets' design rules."};
-            if (placedP.denial || placedN.denial) return {ok:false, message:placedP.denial || placedN.denial};
+            if (placedP.denial || placedN.denial) return {ok:false, message:Waffle.units.sentence(placedP.denial || placedN.denial, o.unit)};
             if (placedP.tooClose || placedN.tooClose) return {ok:false, message:"Too close to another via of this route."};
             return {ok:false, message:"No room for the pair's vias here."};
           }
@@ -1320,7 +1321,7 @@ globalThis.WaffleDiffPair = (() => {
       const pg = PP.length && NN.length ? minGap(PP, NN).gap : Infinity;
       if (pg < minPairGap) minPairGap = pg;
       const need = Math.min(pGapUsed ?? Infinity, ...runs.map(r => rules.clearance(P, N, r.T.layer)), ...runs.map(r => Math.min(...r.segs.map(s => s.sep - (r.T.width + r.partner.width) / 2))));
-      if (!bad && pg < Math.min(need, pGapUsed ?? need) - 1e-5) bad = {id:null, reason:"Pair gap " + pg.toFixed(3) + " mm"};
+      if (!bad && pg < Math.min(need, pGapUsed ?? need) - 1e-5) bad = {id:null, reason:"Pair gap " + Waffle.units.readout(pg, o.unit)};
       // Commit validated pair geometry to W.scene so subsequent pairs validate against its new position.
       for (const ln of addedLines) W.scene.addLine(ln.points, ln.hw, ln.li, ln.li, ln.nid);
     }

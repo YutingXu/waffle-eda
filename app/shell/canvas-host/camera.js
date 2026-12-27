@@ -39,7 +39,12 @@ globalThis.WaffleCamera = (() => {
   function subscribe() {
     const P = globalThis.WafflePrefs;
     if (subscribed || !P?.on) return;
-    subscribed = true; P.on("mouse.", reload); P.on("camera.", () => { reload(); edgeSync(); });
+    subscribed = true; P.on("mouse.", reload); P.on("camera.", () => { reload(); edgeSync(); minimapSync(); });
+  }
+  // The minimap follows its preference: left open in an earlier session, or turned on or off in another window.
+  function minimapSync() {
+    const on = () => cfg["camera.minimap"], M = globalThis.WaffleMinimap;
+    if (M ? M.isOpen() !== on() : on()) globalThis.WaffleLazy?.need("WaffleMinimap").then(M => M.show(on()), () => {});
   }
   function setPref(key, value) {
     value = clean(key, value);
@@ -613,7 +618,7 @@ globalThis.WaffleCamera = (() => {
     };
     command("camera-zoom-selection","Zoom to selected object",keyboard=>{
       const id=H.selection()[0],item=H.doc().items.find(i=>i.id===id);
-      const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):globalThis.WaffleCanvasInput?.documentHit(H.doc())?.box;
+      const box=item?globalThis.WaffleNavCommon?.itemBox(H.doc(),H.defs(),item):H.toolAt()?.box;
       if(box) globalThis.WaffleCanvasInput?.zoomBox({view:H.view(),canvas:H.canvas()},box,()=>H.redraw(),{fly:!keyboard});
     },"shown");
     for(const [id,title,step] of [["left","Rotate view anticlockwise",-1],["right","Rotate view clockwise",1],["reset","Reset view rotation",0]]){
@@ -632,9 +637,7 @@ globalThis.WaffleCamera = (() => {
     else H.on("replace", detail => { if (!detail?.sameProject) lastEdit = null; });
     globalThis.WaffleKeymap?.onChange?.(edgeSync);
     globalThis.WafflePower?.onChange?.(edgeSync);
-    edgeSync(); observe();
-    // A minimap left open in an earlier session comes back.
-    if (cfg["camera.minimap"] && globalThis.WaffleLazy && !globalThis.WaffleMinimap) globalThis.WaffleLazy.need("WaffleMinimap").then(M => M.show?.(true), () => {});
+    edgeSync(); observe(); minimapSync();
   }
   const moved = new Set();
   function onMoved() { for (const f of moved) try { f(); } catch {} }
@@ -643,6 +646,7 @@ globalThis.WaffleCamera = (() => {
   // Preferences › Mouse and camera (prefs.js loads lazily too; whichever arrives second registers the page).
   function registerPrefs() {
     const P = globalThis.WafflePrefs; if (!P?.registerPage) return false;
+    subscribe();
     P.registerPage({id: "mouse", title: "Mouse and camera", order: 3.5, resetKeys: Object.keys(DEFAULTS), render: prefsPage,
       keywords: "mouse wheel scroll zoom pan right button drag side wheel tilt thumb back forward buttons camera fly animation rts wasd edge scroll minimap trackpad"});
     return true;

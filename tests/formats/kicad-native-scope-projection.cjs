@@ -23,14 +23,16 @@ const output=WaffleKiCad.exportBoard(p,doc), seen=[];
 WaffleKiCad.designRules(doc,p,nets,p.name,{observed:(d,r,kind,status)=>{if(kind==="Design rule")seen.push([r.id,status]);}});
 const file=ext=>output.files.find(f=>f.name.endsWith(ext)).content;
 const rules=file(".kicad_dru"), pro=JSON.parse(file(".kicad_pro"));
-for(const id of ["WithoutPower","SigOrAux","BoundBattery"]){
+for(const id of ["WithoutPower","BoundBattery"]){
   assert.equal(rules.includes('(rule "'+id+'"'),false);
   assert.ok(seen.some(([rule,status])=>rule===id&&status==="dropped"),id);
 }
+assert.ok(rules.includes("(condition \"(A.NetName == 'SIG' || A.NetName == 'AUX')\")"),"either net, in brackets");
 for(const id of ["ExactNet","LowerLayer","LowerByName","PairOnly"])assert.ok(rules.includes('(rule "'+id+'"'),id);
 const classes=pro.net_settings.classes;
 assert.equal(classes.find(c=>c.name==="Default").track_width,.25);
 assert.equal(classes.find(c=>c.name==="Default").clearance,.2);
 const vio=classes.find(c=>c.nets?.includes("VIO"));assert.deepEqual(vio.nets,["VIO"]);assert.equal(vio.track_width,.45);
-assert.equal(classes.length,2,"a dropped, layer-specific or two-sided custom rule cannot change a net-wide default");
+const either=classes.find(c=>c.nets?.includes("SIG"));assert.deepEqual([either.nets,either.track_width],[["AUX","SIG"],.72]);
+assert.equal(classes.length,3,"a dropped, layer-specific or two-sided custom rule cannot change a net-wide default");
 console.log("KiCad custom, layer and two-sided scopes affect only their representable output; exact net classes keep their routing sizes.");

@@ -292,15 +292,15 @@ async function preferenceMutationControls(page, session, dialog, scope, report) 
   assert.equal(await unit.textContent(), "min");
   assert.ok((await number.getAttribute("aria-describedby"))?.split(/\s+/).includes(await unit.getAttribute("id")));
   await number.press("ArrowUp");
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await number.press("ArrowDown");
   assert.equal(Number(await number.inputValue()), original);
   await number.press("Shift+Equal");
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await number.press("Minus");
   assert.equal(Number(await number.inputValue()), original);
   await stepper.getByRole("button", {name:"Increase Autosave interval", exact:true}).click();
-  assert.equal(Number(await number.inputValue()), original + 1);
+  assert.equal(Number(await number.inputValue()), original + .5);
   await stepper.getByRole("button", {name:"Decrease Autosave interval", exact:true}).click();
   assert.equal(Number(await number.inputValue()), original);
   await number.click();
@@ -641,6 +641,7 @@ async function auditDialogs(page, session, report, action, context, original) {
       const {census, metrics:coverage} = await fieldCoverage(locator,fieldText);
       const measurements = [...G.fieldResults(items), ...G.fieldTextResults(fieldText), ...coverage, ...sections, ...await G.keyListGeometry(locator), ...await G.viewportGeometry(locator)];
       measurements.push(...await G.sectionHeads(locator), ...await G.tableGeometry(locator), ...await G.cutText(locator));
+      if (report.profile === "light") measurements.push(...await G.fitMinimum(page, session, locator));
       const strays = await strayShortcuts(locator);
       report.dialogs.push({...surface, action, context, fields:items.length, sections:sections.length,
         fieldText, census, measurements, failures:G.failures(measurements)});

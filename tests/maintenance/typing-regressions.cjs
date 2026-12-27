@@ -101,7 +101,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   require("../../app/shell/ui/shortcut.js");
   require("../../app/shell/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
   require("../../app/shell/commands-keymap/keymap-editor.js");
-  const keymap = globalThis.WaffleKeymap;
+  const keymap = globalThis.WaffleKeymap; globalThis.WaffleNavHost = {units: () => "mm"};
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
     const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
@@ -146,8 +146,8 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
-  globalThis.WaffleNavHost = {watchFocus: () => () => false};
+  for (const f of ["i18n-core.js", "model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  globalThis.WaffleNavHost = {watchFocus: () => () => false, units: () => "mm"};
   const registered = new Map();
   globalThis.WaffleDock = {
     registerTool(spec) { registered.set(spec.id, spec); body.append(spec.element); spec.onHostChange?.({host: "float", tabbed: false, width: spec.defaultSize?.w || 560}); },
@@ -231,12 +231,6 @@ async function sharedPerformanceOwners() {
     const batch = WaffleAutorouter.prepare(board, defs, {}).job;
     assert.ok((await WaffleAutorouter.run(batch, {foreground:true}).promise).stats);
 
-    const adapt = {compute: job => ({value: job.input}), makeWorker: () => null};
-    const finished = WafflePDN.runSolver({input:7}, {foreground:true}, adapt);
-    const cancelled = WafflePDN.runSolver({input:9}, {foreground:true}, adapt);
-    cancelled.cancel();
-    await assert.rejects(cancelled.promise, /Cancelled/);
-    assert.equal((await finished.promise).value, 7);
     assert.ok((await WaffleFieldSolver.async({structure:"microstrip", w:1, h:1, er:1})).ok);
 
     const snapshot = D.performanceSnapshot();
@@ -248,8 +242,6 @@ async function sharedPerformanceOwners() {
     for (const [component, operation] of [["analysis","request"], ["routing","request"]]) {
       assert.equal(counts(component, operation)?.ready, 1);
     }
-    const solve = counts("analysis", "compute");
-    assert.deepEqual([solve.queued, solve.started, solve.ready, solve.completed, solve.cancelled], [2, 1, 1, 1, 1]);
     assert.equal(JSON.stringify(D.performanceSnapshot({shareable:true})).includes(secret), false);
   } finally { lease.stop(); }
   const stopped = D.performanceSnapshot();

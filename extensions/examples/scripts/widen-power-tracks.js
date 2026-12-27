@@ -7,5 +7,5 @@ if (doc.kind !== "pcb") return "Open a board layout first.";
 const narrow = (await api.items.list({doc: doc.id, kind: "track", fields: ["id", "net", "width"]})).filter(t => t.net && pattern.test(t.net) && t.width < width);
 if (!narrow.length) return "Every power track is at least " + width + " mm.";
 const r = await api.transaction("Widen power tracks to " + width + " mm", tx => narrow.forEach(t => tx.update(t.id, {width})));
-console.log("Widened " + narrow.length + " tracks on " + [...new Set(narrow.map(t => t.net))].join(", "));
+console.log("Widened " + narrow.length + (narrow.length === 1 ? " track" : " tracks") + " on " + [...new Set(narrow.map(t => t.net))].join(", "));
 return {widened: narrow.length, applied: r.applied};

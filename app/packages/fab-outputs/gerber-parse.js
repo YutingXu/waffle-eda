@@ -1558,7 +1558,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // -----------------------------------------------------------------------
     // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js).
     function extractArchive(bytes) {
-      const unzip = globalThis.WaffleImportFormats?.unzip || globalThis.WaffleSexpr?.unzip;
+      const unzip = globalThis.WaffleImportFormats?.unzip;
       if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleImportFormats.");
       const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const map = unzip(raw);
@@ -1877,7 +1877,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return DESIGN_DROP_EXT.test(s);
     }
     function hasWaffleManifest(bytes) {
-      const unzip = G.WaffleImportFormats?.unzip || G.WaffleSexpr?.unzip;
+      const unzip = G.WaffleImportFormats?.unzip;
       if (typeof unzip !== "function") return false;
       try {
         const map = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));

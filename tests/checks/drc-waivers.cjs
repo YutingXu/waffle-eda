@@ -93,4 +93,76 @@ assert.doesNotThrow(() => Waffle.validate(JSON.parse(JSON.stringify(p))));
   assert.deepEqual(parted.active.map(v => v.subject.nets.join()).sort(), ["GND,S0", "GND,S1", "GND,S2", "GND,S3"]);
   assert.deepEqual(W.list(old, found).map(w => [w.id, w.state]), [["w-old-island", "unused"], ["w-old-pair", "holds"]]);
 }
+{
+  // Flex findings. Each names what it is about, so a waiver of one hides no other, and holds while the measured value is no
+  // worse. Bends, regions and stiffeners are objects of the layer stack that a waiver can name like any item.
+  for (const m of ["vectorize", "pcb-text-rich", "pcb-text", "impedance", "stackup", "rigid-flex", "flex-drc", "mask-openings"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  const S = WaffleStackup, RF = WaffleRigidFlex, R = WaffleRules, defs = new Map(), plainJSON = v => JSON.parse(JSON.stringify(v));
+  const board = () => {
+    const doc = Waffle.sheet("pcb", "Flex"), st = S.preset(2); delete st.derived; st.layers.find(l => l.type === "Dielectric").thickness = .05;
+    doc.outline = [[0, 0], [80, 0], [80, 24], [0, 24]];
+    st.substacks = [{id:"flex", name:"Flex", flex:true, layers:S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper))}];
+    st.regions = [["L", "main", 0, 20], ["X", "flex", 20, 60], ["R", "main", 60, 80]].map(([id, stack, x, y]) => ({id, name:id, stack, points:[[x, 0], [y, 0], [y, 24], [x, 24]]}));
+    doc.stackup = S.normalize(st);
+    return doc;
+  };
+  const run = (doc, types) => R.drc(doc, defs, R.defaults(), {types, limit:1e5}).violations, texts = list => list.map(v => v.title + " | " + (v.detail || v.what)).sort();
+  const flexTypes = ["flexLayers", "flexVias", "bendKeepout", "bendCrossing", "bendRadius", "flexCopper", "stiffener", "flexRouting", "flexBuild"];
+  const full = board(), pad = (id, x, y) => ({id, kind:"pad", number:id, x, y, w:1, h:1, shape:"round", layer:"Top", net:"N"}), track = (id, points, layer = "Top", net = "N") => ({id, kind:"track", layer, net, width:.2, points});
+  RF.addBend(full, {id:"b1", name:"Bend 1", a:[21, 0], b:[21, 24], angle:90, radius:.3}, defs); RF.addBend(full, {id:"b2", name:"Fold", a:[21.5, 0], b:[21.5, 20], angle:90, radius:.3}, defs);
+  RF.addStiffener(full, {id:"s1", side:"Bottom", material:"FR-4", thickness:.3, points:[[22.2, 2], [30, 2], [30, 20], [22.2, 20]]}, defs);
+  full.items.push(pad("p1", 35, 10), pad("p2", 44, 10), track("t", [[35, 10], [44, 10]]), track("u", [[5, 4], [30, 4], [50, 18], [75, 18]], "Top", "U"), track("d", [[35, 14], [52, 14]], "Bottom", "D"), track("e", [[35, 14], [52, 14]], "Top", "E"),
+    {id:"v", kind:"via", x:21.8, y:6, diameter:.8, drill:.4, net:"V"}, {id:"f", kind:"graphic", layer:"Top", net:"G", points:[[33, 1], [38, 1], [38, 3], [33, 3]], closed:true, fill:true, width:0});
+  let all = run(full, flexTypes);
+  for (const id of ["b1", "b2", "t", "u", "v", "f"]) assert.ok(all.some(v => v.id === id), id + " has a finding");
+  assert.ok(new Set(all.map(v => v.type)).size >= 6);
+  for (const v of all) {
+    assert.ok(W.canWaive(v), v.title);
+    const made = W.add(full, v), left = W.split(full, run(full, flexTypes));
+    assert.deepEqual([texts(left.waived.map(x => x.violation)), left.active.length], [texts([v]), all.length - 1], "a waiver of one finding hides that one only");
+    assert.equal(W.list(full, all).find(w => w.id === made.id).state, "holds");
+    W.remove(full, made.id);
+  }
+  // A track 12 degrees off at a bend; the bend turned the better way, then the worse.
+  const turned = board(), off = Math.tan(12 * Math.PI / 180), bend = (x, y) => RF.editBend(turned, "b1", {a:[x, 0], b:[y, 24]}, defs);
+  RF.addBend(turned, {id:"b1", name:"Bend 1", a:[40, 0], b:[40, 24], angle:90, radius:2}, defs); turned.items.push(track("t", [[5, 5], [75, 5 + 70 * off]]));
+  const crossing = W.add(turned, run(turned, ["bendCrossing"])[0]), shown = () => W.split(turned, run(turned, ["bendCrossing"])).active.length;
+  assert.deepEqual([crossing.holds, crossing.objects, crossing.measure.required], ["while-not-worse", ["b1", "t"], 10]); assert.ok(Math.abs(crossing.measure.actual - 12) < 1e-6);
+  bend(40.2, 39.8); assert.equal(run(turned, ["bendCrossing"]).length, 1); assert.equal(shown(), 0, "no worse: it holds");
+  bend(25, 55); assert.equal(shown(), 1, "worse: the finding shows again");
+  assert.equal(W.list(turned, run(turned, ["bendCrossing"]))[0].state, "stale");
+  // Bends alone: a waiver until something changes sees an edit in place, and the bend's removal.
+  const fold = board(); RF.addBend(fold, {id:"b1", name:"Bend 1", a:[40, 0], b:[40, 24], angle:90, radius:.1}, defs);
+  const radius = () => run(fold, ["bendRadius"]).find(v => v.what), strict = W.add(fold, radius(), {holds:"until-changed"});
+  assert.deepEqual([strict.objects, W.split(fold, [radius()]).waived.length, W.stale(fold)], [["X", "b1"], 1, []]);
+  assert.doesNotThrow(() => Waffle.validate(plainJSON({...Waffle.project("W"), documents:[fold], library:[]})));
+  fold.stackup.bends[0].radius = .12; S.touch?.(fold);
+  assert.equal(W.split(fold, [radius()]).active.length, 1); assert.equal(W.list(fold, [radius()])[0].current, false);
+  WaffleWaivers.keep({documents:[fold]}, strict.id, WaffleDRCFindings.fromDRC(radius(), fold));
+  assert.equal(W.split(fold, [radius()]).waived.length, 1, "kept as the bend is now");
+  fold.stackup.bends = []; assert.deepEqual(W.stale(fold).map(w => w.id), [strict.id], "the bend is gone");
+  // An item that has a bend's id (imports number bends) keeps a waiver it had before the bend was waivable.
+  const both = board(); both.items.push(track("b1", [[2, 2], [9, 2]])); RF.addBend(both, {id:"b1", name:"Bend 1", a:[40, 0], b:[40, 24], angle:90, radius:2}, defs);
+  assert.ok(WaffleWaivers.signatures(both, "b1").includes(WaffleWaivers.signature(both.items[0])));
+
+  // Saved by an earlier version, when all findings of a rule on one object shared a key. The one on a track with a
+  // single finding still holds; the one on a track with a crossing and corners hides nothing.
+  const old = board(); RF.addBend(old, {id:"b1", name:"Bend 1", a:[40, 0], b:[40, 24], angle:90, radius:2}, defs);
+  old.items.push(track("both", [[5, 4], [30, 4], [50, 18], [75, 18]], "Top", "A"), track("one", [[34, 16], [46, 20]], "Top", "B"));
+  old.drcWaivers = [{"id": "w-one", "key": "layout.bendCrossing:76cb0084342aee7c", "check": "layout.bendCrossing", "holds": "until-changed", "rule": "BendLineCrossing", "objects": ["one"], "geometry": {"one": "58551b39d2b20903"}, "note": "", "created": "2026-11-30T10:00:00Z", "title": "Track (Top Layer) B across Bend 1", "at": [40, 18], "ruleId": "bendCrossing-1"}, {"id": "w-both", "key": "layout.bendCrossing:6108f425b959e1e9", "check": "layout.bendCrossing", "holds": "until-changed", "rule": "BendLineCrossing", "objects": ["both"], "geometry": {"both": "f12cdfedfe540e51"}, "note": "", "created": "2026-11-30T10:00:00Z", "title": "Track (Top Layer) A across Bend 1", "at": [40, 11], "ruleId": "bendCrossing-1"}];
+  all = run(old, ["bendCrossing"]); assert.equal(all.length, 3);
+  let was = W.split(old, all);
+  assert.deepEqual([was.waived.map(x => [x.violation.id, x.waiver.id]), was.active.map(v => v.id)], [[["one", "w-one"]], ["both", "both"]]);
+  assert.deepEqual(W.list(old, all).map(w => [w.id, w.state]), [["w-one", "holds"], ["w-both", "stale"]]);
+  // With only one finding left on the track, the waiver applies when that is the finding it was made for.
+  const corner = all.find(v => v.id === "both" && v.warning), across = all.find(v => v.id === "both" && !v.warning);
+  assert.equal(W.split(old, [corner]).active.length, 1, "another finding of the same object and rule");
+  assert.equal(W.split(old, [across]).waived.length, 1);
+  assert.equal(W.split(old, [{...across, at:[41, 11.7]}]).active.length, 1, "the same finding elsewhere");
+  const scope = {documents:[old]}, findings = list => list.map(v => WaffleDRCFindings.fromDRC(v, old));
+  assert.throws(() => WaffleWaivers.named(old.drcWaivers[1], findings(all)), /does not tell which problem/);
+  WaffleWaivers.keep(scope, "w-one", WaffleWaivers.named(old.drcWaivers[0], findings(all)));
+  assert.deepEqual(old.drcWaivers[0].objects, ["b1", "one"], "kept, it takes the finding's own key and objects");
+  assert.deepEqual(W.split(old, all).waived.map(x => x.waiver.id), ["w-one"]);
+}
 console.log("PASS DRC waivers: saved with the board, matched by rule and objects, hidden from counts, Waived group, report section, cleared on geometry change, island waivers of earlier versions");

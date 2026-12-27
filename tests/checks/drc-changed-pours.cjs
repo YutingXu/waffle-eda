@@ -1,10 +1,11 @@
 "use strict";
-// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks, pourKeepouts): the checks
+// Online DRC after refills (app/packages/drc/drc-online.js refreshCopper, thermalChecks): the checks
 // that read poured copper run again only for the polygons a refill or an edit reaches, and still equal a full
 // check. Random edits (moves, net changes, relief settings, keep-outs, deletes and re-adds), each followed or not
 // by a refill; after every step the persistent engine's Polygon Connect, keep-out, Creepage and Return Path
 // findings equal a fresh engine's full check, field for field. Midway the engine is seeded from a Manual DRC
 // that kept fewer findings per rule than Polygon Connect found (as a batch keeps 2,000), as the editor does.
+// Then the board is split into regions, one without Bottom: Region Layer Availability follows the refill too.
 const assert = require("node:assert/strict");
 const {resolve} = require("node:path");
 const root = resolve(__dirname, "../..");
@@ -12,7 +13,7 @@ const {appFile} = require(resolve(root, "tests/support/app-source-paths.cjs"));
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "drc-findings", "checks", "drc-online", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours",
   "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
-  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours"])
+  "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "rigid-flex"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
 const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;
@@ -50,7 +51,7 @@ function hint(engine) {
     library: v.library, pours: v.pours, floor: v.floor, project: p, journal: U,
     geometry: WaffleResolvedGeometry.read({kind: "editor", project: p, root: doc})};
 }
-const AFFECTED = new Set(["polygonConnect", "creepage", "returnPath"]);
+const AFFECTED = new Set(["polygonConnect", "creepage", "returnPath", "flexLayers"]);
 const affected = list => list.filter(v => AFFECTED.has(v.type) || v.type === "clearance" && v.what === "Keep-out")
   .map(v => JSON.stringify(Object.keys(v).sort().map(key => [key, v[key]]))).sort();
 let seed = 7;
@@ -101,6 +102,48 @@ try {
     for (const c of checked) if (c) counts.narrowed++; else counts.whole++;
   }
 } finally { R.drc = drc0; }
+// ---- a region without Bottom under copper poured before the split, then a pour drawn there, then the refill
+{
+  const S = WaffleStackup, RF = WaffleRigidFlex, st = S.preset(4), copper = st.layers.filter(S.isCopper);
+  delete st.derived;
+  for (const l of st.layers) if (l.type === "Plane") l.type = "Signal";
+  st.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Inner 1"], copper)}];
+  doc.stackup = st;
+  RF.splitRegion(doc, {a: [30, -1], b: [30, 31]});
+  RF.assignStack(doc, RF.regionsResolved(doc).regionAt([35, 15]).id, "flex");
+  doc.items.push({id: "run", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[32, 29], [38, 29]]});
+  const check = (what, expected, mode) => {
+    U.touch(p); U.sync(p);
+    const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
+    if (mode) assert.equal(online.mode, mode, what);
+    assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
+    assert.deepEqual(online.violations.filter(v => v.type === "flexLayers" && ["bottom", "bottomB", "run", "late", "gone", "last", "moved"].includes(v.id)).map(v => v.id).sort(), expected, what);
+  };
+  check("copper from before the split", ["bottom", "run"]);
+  // (bottomB ends at the border; gone lies in the region alone, so nothing of it can be poured)
+  doc.items.push(P.make(rect(20, 22, 36, 28), {id: "late", net: "B", layer: "Bottom", pourIndex: 2}), P.make(rect(32, 4, 38, 9), {id: "gone", net: "C", layer: "Bottom", pourIndex: 3}));
+  check("pours not poured yet", ["bottom", "gone", "late", "run"], "incremental");
+  P.apply(doc, defs, {project: p});
+  check("the refill", ["run"], "copper");
+  // Also with that rule alone, no other of which reads poured copper.
+  R.store(doc, p, {...rules(), list: rules().list.filter(r => r.type === "flexLayers")});
+  assert.equal(rules().list.length, 1);
+  doc.items.push(P.make(rect(32, 14, 38, 19), {id: "last", net: "C", layer: "Bottom", pourIndex: 4}));
+  check("that rule alone, a pour not poured yet", ["last", "run"]);
+  P.apply(doc, defs, {project: p});
+  check("that rule alone, the refill", ["run"], "copper");
+  // A track dragged into the region: the preview of the drag, then the edit and its refill in one pass.
+  const moved = {id: "moved", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[12, 27], [16, 27]]}, there = [[32, 27], [36, 27]];
+  doc.items.push(moved);
+  P.apply(doc, defs, {project: p});
+  check("a track beside the region", ["run"]);
+  const preview = WaffleDRCOnline.previewTentative(doc, defs, rules(), ["moved"], {project: p, budgetMs: 60000, next: {rows: [{...moved, points: there}], removed: []}});
+  assert.deepEqual(preview.violations.filter(v => v.type === "flexLayers").map(v => v.id), ["moved"], "the drag preview");
+  moved.points = there;
+  U.touch(p);
+  P.apply(doc, defs, {project: p});
+  check("a track moved there with a refill", ["moved", "run"], "incremental");
+}
 assert.ok(counts.starved > 0, "starved thermals are found: " + JSON.stringify(counts));
 assert.ok(counts.keepout > 0, "keep-out findings on poured copper are found: " + JSON.stringify(counts));
 assert.ok(counts.seededCapped > 0, "a seed from a Manual DRC over the cap is covered: " + JSON.stringify(counts));

@@ -6,7 +6,8 @@ Fails when
   2. --z-top or --z-alert is used outside the named app-wide surfaces below. Anything that belongs to
      one element (a thumb, ghost, hint, readout) joins its owner's layer (shell/ui/owner-layer.js) instead.
   3. a selector gives an element a resize cursor without being one of the shared resize handles in
-     shell/ui/components.css (they all light the same way), or a handle sets its own hover background.
+     shell/ui/components.css (they all light the same way), or a handle sets its own hover background,
+     or the shared handles lack touch-action:none, so the browser pans and cancels a finger's drag.
   4. a known element-owned decoration (thumb, ghost, hint, readout, flash, note editor) is placed
      without shell/ui/owner-layer.js.
   5. a pointer drag captures its pointer itself instead of through shell/ui/pointer-drag.js
@@ -33,12 +34,8 @@ DECORATIONS = [("packages/insights/naming.js", "nm-ghost", "ghost"), ("packages/
 # on (the expression before .setPointerCapture), with the code that ends that drag however its capture
 # ends. Any other site, in these files or elsewhere, is a handle and drags through WafflePointerDrag.follow
 # (splitters, sashes, grips, title bars, dividers): a sash added beside a listed canvas fails.
-DOC_LOST = ("the document's lostpointercapture cancels it", r'document\.addEventListener\("lostpointercapture"')
-WINDOW_UP = ("the window hears the release wherever it lands", r'window\.addEventListener\("pointerup", (?:onPointerUp|onUp), true\)')
 CANCEL_OR_LOST = r'for \(const type of \["pointercancel", "lostpointercapture"\]\) {0}\.addEventListener\(type'
 CAPTURE_TOOLS = {
-    "packages/drawings/drawing-ui.js": {"H.canvas()": DOC_LOST},
-    "packages/panelize/panel-ui.js": {"H.canvas()": DOC_LOST},
     "shell/canvas-host/canvas-input.js": {"s.pane.canvas": ("a lost capture ends the contact", r'lost=e\.type==="pointercancel"\|\|e\.type==="lostpointercapture"')},
     "packages/view3d/view3d.js": {"canvas": ("release, cancel and lost capture end it", r'\["pointerup", "pointercancel", "lostpointercapture"\]\) canvas\.addEventListener\(type, end\)')},
     "shell/workbench/editor.js": {name: ("a lost capture cancels the canvas contact", r'c\.addEventListener\("lostpointercapture",cancelContact\)') for name in ("canvas", "p.canvas")},
@@ -48,10 +45,6 @@ CAPTURE_TOOLS = {
     "shell/extension-host/extensions.js": {"svg": ("a lost capture drops the zoom band", CANCEL_OR_LOST.format("svg"))},
     "packages/notebook-authoring/notebook-image-ui.js": {"overlay": ("a lost capture cancels the crop", r'overlay\.onlostpointercapture=')},
     "packages/history-diff-merge/diff-view.js": {"c": ("a lost capture ends the pan", r'c\.addEventListener\("lostpointercapture", end\)')},
-    "packages/pcb-editing/pcb-draw-ui.js": {"H.canvas()": WINDOW_UP},
-    "packages/pcb-editing/rooms.js": {"H.canvas()": WINDOW_UP},
-    "packages/review/review-annotate.js": {"pane.canvas": ("the window hears the release wherever it lands", r'addEventListener\("pointerup", onUp, true\)')},
-    "packages/editor-tools/lasso.js": {"pane.canvas": ("the window hears the release and the cancel", r'window\.addEventListener\("pointercancel"')},
 }
 # The captured element: a name with property steps and calls, not preceded by another name or a dot.
 CAPTURE = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\(\))*)\??\.setPointerCapture\b")
@@ -82,7 +75,7 @@ def check(root, app):
     shared = handles(app)
     if not shared:
         problems.append("shell/ui/components.css: the shared resize-handle rule (:is(.ui-splitter,…):is(:hover,…)) is missing")
-    shared_classes = set().union(*(classes(h) for h in shared)) if shared else set()
+    shared_classes, dragged = set().union(*(classes(h) for h in shared)) if shared else set(), set()
     for rel, text in css_files(app):
         for decl in css_style_lint.declarations(text):
             selector = next((b for b in reversed(decl.context) if not b.startswith("@")), "")
@@ -96,6 +89,8 @@ def check(root, app):
                         parts = [p.strip() for p in selector.split(",")]
                         if not all(any(p == s or p.startswith(s) or s in classes(p) for s in allowed) for p in parts):
                             problems.append(f"{where}: {token} is for app-wide surfaces only; join the owner's layer (shell/ui/owner-layer.js) or use --z-float/--z-popover")
+            if decl.prop == "touch-action" and value == "none" and rel == "shell/ui/components.css" and selector.startswith(":is(") and selector.endswith(")"):
+                dragged |= classes(selector)
             if decl.prop == "cursor" and RESIZE_CURSOR.search(value):
                 own = classes(selector)
                 # A modifier of a shared handle (.dock-sash-left on a .dock-sash) is that handle.
@@ -104,6 +99,8 @@ def check(root, app):
             if decl.prop in ("background", "background-color", "box-shadow", "opacity", "outline", "outline-color", "border-color") and rel != "shell/ui/components.css" and ":hover" in selector:
                 if classes(selector) & (shared_classes - {".ui-splitter"}):
                     problems.append(f"{where}: resize handles light through the shared rule in shell/ui/components.css, not a local hover")
+    if shared_classes - dragged:
+        problems.append("shell/ui/components.css: no touch-action:none for the shared resize handles " + " ".join(sorted(shared_classes - dragged)))
     # Element-owned decorations (a class drawn over one element) are placed through the owner layer and
     # never appended to the body (or a document's body) themselves.
     for rel, name, var in DECORATIONS:
@@ -138,12 +135,12 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "app"
         (app / "shell/ui").mkdir(parents=True)
-        (app / "shell/ui/components.css").write_text(":is(.ui-splitter,.good-sash):is(:hover,.is-dragging) {background-color:var(--focus)}\n")
+        (app / "shell/ui/components.css").write_text(":is(.ui-splitter,.good-sash):is(:hover,.is-dragging) {background-color:var(--focus)}\n:is(.ui-splitter) {touch-action:none}\n")
         (app / "a.css").write_text(
             ".x {z-index:40}\n.y {z-index:5}\n.thumb {z-index:var(--z-top)}\n.dock-ghost {z-index:var(--z-top)}\n"
             ".grip {cursor:col-resize}\n.good-sash {cursor:ew-resize}\n.good-sash:hover {background:red}\n")
         found = "\n".join(check(Path(tmp), app))
-        for expected in ("z-index 40", ".thumb", "--z-top is for", ".grip", "not a local hover"):
+        for expected in ("z-index 40", ".thumb", "--z-top is for", ".grip", "not a local hover", "resize handles .good-sash"):
             assert expected in found, (expected, found)
         for unexpected in ("z-index 5", ".dock-ghost {", "a.css:6"):
             assert unexpected not in found, (unexpected, found)

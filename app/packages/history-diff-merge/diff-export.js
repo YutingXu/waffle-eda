@@ -39,10 +39,11 @@ globalThis.WaffleDiffExport = (() => {
     "diff.report.legend_note": "Ghost = old place (dashed) · Electrical changes lead each list",
     "diff.report.warning": "Warning: {text}",
     "diff.report.documents": "Documents",
-    "diff.report.doc_counts": "{total} changes: {electrical} electrical · {layout} layout · {cosmetic} cosmetic",
+    "diff.report.doc_counts_one": "{total} change: {electrical} electrical · {layout} layout · {cosmetic} cosmetic", "diff.report.doc_counts": "{total} changes: {electrical} electrical · {layout} layout · {cosmetic} cosmetic",
     "diff.report.drc": "DRC delta: {added} new · {fixed} fixed",
     "diff.report.drc_counts": "{added} new · {fixed} fixed",
     "diff.report.skipped": "(skipped: {boards}\u0029",
+    "diff.report.failed": "(check failed: {boards}\u0029",
     "diff.report.new_row": "New · {doc} · {title}",
     "diff.report.fixed_row": "Fixed · {doc} · {title}",
     "diff.report.new": "New",
@@ -56,7 +57,7 @@ globalThis.WaffleDiffExport = (() => {
     "diff.report.length_before": "Length before (mm)",
     "diff.report.after_col": "After",
     "diff.report.vias": "Vias",
-    "diff.report.overview": "{doc} · overview ({count} changes)",
+    "diff.report.overview_one": "{doc} · overview ({count} change)", "diff.report.overview": "{doc} · overview ({count} changes)",
     "diff.report.doc_changes": "{doc} · changes",
     "diff.report.pairs": "Before and after · changes {first}–{last} of {total}",
     "diff.report.pairs_first": "object changes (first {count}\u0029",
@@ -93,7 +94,8 @@ globalThis.WaffleDiffExport = (() => {
     for (const d of m.docs) { const c = m.docCounts().get(d.id); out.docs.push([d.name, d.kind === "pcb" ? T("diff.report.board") : d.kind === "schematic" ? T("diff.report.sheet") : d.kind, d.side, c?.total || 0, c?.electrical || 0, c?.layout || 0, c?.cosmetic || 0]); }
     list.forEach((c, i) => out.rows.push([c.severity, STATUS[c.status] || c.status, c.sentence || c.name, c.docName || "", c.layer || "", i + 1]));
     for (const r of m.routing || []) out.routing.push([r.net, r.docName, fmt(r.lengthBefore), fmt(r.lengthAfter), (r.lengthAfter - r.lengthBefore >= 0 ? "+" : "") + fmt(r.lengthAfter - r.lengthBefore), r.viasBefore + " → " + r.viasAfter]);
-    if (m.drc && typeof m.drc === "object") out.drc = {added: m.drc.added.map(v => [v.docName, v.title]), fixed: m.drc.fixed.map(v => [v.docName, v.title]), skipped: m.drc.skipped};
+    if (m.drc && typeof m.drc === "object") out.drc = {added: m.drc.added.map(v => [v.docName, v.title]), fixed: m.drc.fixed.map(v => [v.docName, v.title]),
+      left: (m.drc.failed.length ? " " + T("diff.report.failed", {boards: m.drc.failed.join(", ")}) : "") + (m.drc.skipped.length ? " " + T("diff.report.skipped", {boards: m.drc.skipped.join(", ")}) : "")};
     return out;
   }
   function palette(doc) {
@@ -186,10 +188,10 @@ globalThis.WaffleDiffExport = (() => {
     for (const w of L.warnings) { need(12); text(T("diff.report.warning", {text: w}), MARGIN, 8.5, false, fixed.moved); y += 12; }
     legend(); y += 4;
     text(T("diff.report.documents"), MARGIN, 10, true); y += 14;
-    for (const d of L.docs) { need(12); text(d[0], MARGIN, 9, false, "#000", 250); text(d[1] + (d[2] !== "both" ? " (" + d[2] + ")" : ""), MARGIN + 260, 9, false, "#000", 90); text(T("diff.report.doc_counts", {total: d[3], electrical: d[4], layout: d[5], cosmetic: d[6]}), MARGIN + 360, 9); y += 12; }
+    for (const d of L.docs) { need(12); text(d[0], MARGIN, 9, false, "#000", 250); text(d[1] + (d[2] !== "both" ? " (" + d[2] + ")" : ""), MARGIN + 260, 9, false, "#000", 90); text(T(d[3] === 1 ? "diff.report.doc_counts_one" : "diff.report.doc_counts", {total: d[3], electrical: d[4], layout: d[5], cosmetic: d[6]}), MARGIN + 360, 9); y += 12; }
     y += 8;
     if (L.drc) {
-      need(30); text(T("diff.report.drc", {added: L.drc.added.length, fixed: L.drc.fixed.length}) + (L.drc.skipped.length ? " " + T("diff.report.skipped", {boards: L.drc.skipped.join(", ")}) : ""), MARGIN, 10, true); y += 14;
+      need(30); text(T("diff.report.drc", {added: L.drc.added.length, fixed: L.drc.fixed.length}) + L.drc.left, MARGIN, 10, true); y += 14;
       for (const [dn, t] of L.drc.added.slice(0, 20)) { need(11); text(T("diff.report.new_row", {doc: dn, title: t}), MARGIN + 8, 8.5, false, fixed.removed); y += 11; }
       for (const [dn, t] of L.drc.fixed.slice(0, 20)) { need(11); text(T("diff.report.fixed_row", {doc: dn, title: t}), MARGIN + 8, 8.5, false, fixed.added); y += 11; }
       y += 6;
@@ -221,7 +223,7 @@ globalThis.WaffleDiffExport = (() => {
       let box = null;
       try { box = G.Waffle.docBounds(dd, defs); } catch { box = null; }
       if (dd && box) {
-        text(T("diff.report.overview", {doc: d.name, count: mine.length}), MARGIN, 11, true); y += 16;
+        text(T(mine.length === 1 ? "diff.report.overview_one" : "diff.report.overview", {doc: d.name, count: mine.length}), MARGIN, 11, true); y += 16;
         const ow = W - 2 * MARGIN, oh = H - y - MARGIN - 6;
         render(dd, defs, box, MARGIN, y, ow, oh, [(ctx, {scale}) => {
           const u = 1 / scale * R;
@@ -336,7 +338,7 @@ globalThis.WaffleDiffExport = (() => {
         T("diff.report.electrical"), T("diff.report.layout"), T("diff.report.cosmetic")].map(h => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>",
       ...L.docs.map(row), "</tbody></table>"];
     if (L.drc) {
-      out.push("<h2>" + esc(T("diff.report.drc_delta")) + "</h2><p>" + esc(T("diff.report.drc_counts", {added: L.drc.added.length, fixed: L.drc.fixed.length})) + "</p><table><tbody>",
+      out.push("<h2>" + esc(T("diff.report.drc_delta")) + "</h2><p>" + esc(T("diff.report.drc_counts", {added: L.drc.added.length, fixed: L.drc.fixed.length}) + L.drc.left) + "</p><table><tbody>",
         ...L.drc.added.map(([d, t]) => "<tr><td class=\"removed\">" + esc(T("diff.report.new")) + "</td><td>" + esc(d) + "</td><td>" + esc(t) + "</td></tr>"),
         ...L.drc.fixed.map(([d, t]) => "<tr><td class=\"added\">" + esc(T("diff.report.fixed")) + "</td><td>" + esc(d) + "</td><td>" + esc(t) + "</td></tr>"), "</tbody></table>");
     }

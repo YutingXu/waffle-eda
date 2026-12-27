@@ -120,6 +120,28 @@ class DiffDesigns(unittest.TestCase):
         opts = self.tool({"before": "HEAD", "options": {"ignoreFields": ["value"]}})
         self.assertTrue(opts["summary"]["identical"])
 
+    def test_drc_reads_poured_copper(self):
+        """Imported copper of one net, and a track of another that the second version moves onto it: a new violation,
+        for the MCP tool and for the command line."""
+        from native_sample import evaluate
+        folder = tempfile.TemporaryDirectory(prefix="waffle-diff-pours-", dir=self.tmp)
+        self.addCleanup(folder.cleanup)
+        clear, over = (make_sample(Path(folder.name) / name) for name in ("clear", "over"))
+        region = json.loads(evaluate('JSON.stringify(WafflePCBPours.region([[[102,102],[110,102],[110,110],[102,110]]],"Top","POURED",{}))'))
+        for path, y in ((clear, 120), (over, 105)):
+            design = read_design(path)
+            pcb = next(d for d in design["documents"] if d["kind"] == "pcb")
+            pcb["items"].append({"id": "moved", "kind": "track", "net": "MOVED", "layer": "Top", "width": 0.2, "points": [[104, y], [108, y]]})
+            pcb["pcbDrawing"] = {"annotations": {}, **pcb.get("pcbDrawing", {}), "pours": [region]}
+            pcb["sourcePourSignature"] = "0" * 16
+            write_design(path, design)
+        found = self.tool({"before": str(clear), "after": str(over), "category": "drc", "options": {"drc": True}})
+        texts = [c["text"] for c in found["untrusted_design_text"]["changes"] if c["kind"] == "drc.new"]
+        self.assertTrue(any("Poured copper POURED (Top)" in text and "MOVED" in text for text in texts), texts)
+        line = subprocess.run([str(TOOL), str(clear), str(over), "--options", '{"drc": true}'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(line.returncode, 1, line.stderr)
+        self.assertIn("Poured copper POURED (Top)", line.stdout)
+
     def test_files_and_confinement(self):
         r = self.tool({"before": str(self.other), "after": "saved"})
         self.assertEqual(r["before"]["source"], "file")
@@ -151,6 +173,8 @@ class DiffDesigns(unittest.TestCase):
         added = subprocess.run([str(TOOL), "/dev/null", str(self.board), "--format", "markdown", "--exit-zero"], capture_output=True, text=True, timeout=120)
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added", added.stdout)
+        text = subprocess.run([str(TOOL), "/dev/null", str(self.board)], capture_output=True, text=True, timeout=120)
+        self.assertIn("\n  NOTE  The schematic netlists come from different sources", text.stdout, "the text report prints the warnings")
         refs = subprocess.run([str(TOOL), "--project", str(self.board), "--before", "HEAD~1", "--after", "HEAD", "--format", "json"], capture_output=True, text=True, timeout=120)
         self.assertEqual(refs.returncode, 1, refs.stderr)
         self.assertEqual(json.loads(refs.stdout)["changes"][0]["kind"], "pin.swapped")

@@ -410,7 +410,7 @@ globalThis.WaffleViaFence = (() => {
     if (params.avoidOtherPours !== false) for (const k of spanned) for (const n of env.pours.byLayer.get(k)?.keys() || []) if (n !== net) { const ix = env.pours.get(k, n); if (ix) others.push(ix); }
     const margin = finite(params.pourMargin) ? params.pourMargin : 0.05;
     const minEdge = {value:0};
-    // Board regions without an end layer of the via and, unless the fence may enter flex, the Flex Via Keepout rule.
+    // Board regions the via would join fewer than two layers in and, unless the fence may enter flex, the Flex Via Keepout rule.
     const ask = params.avoidFlex === false ? () => null : (type, subject) => rules.ask([type], subject);
     const zones = W.limits?.vias(ask, net, lo, hi);
     function test(x, y) {
@@ -863,12 +863,21 @@ globalThis.WaffleViaFence = (() => {
     const refNets = new Set(o.referenceNets?.length ? o.referenceNets : [o.net || defaultNet(board, defs, null, [])]);
     const signalOk = typeof o.signal === "function" ? o.signal : o.nets ? (s => n => s.has(n))(new Set(o.nets)) : o.netClass ? (s => n => s.has(n))(new Set(classMembers(board, o.netClass, project))) : n => !!n && !GROUND.test(n);
     const items = board.items || [];
-    const tracksByNet = new Map();
-    for (const t of items) if (t.kind === "track" && t.net && Array.isArray(t.points)) { let l = tracksByNet.get(t.net); if (!l) tracksByNet.set(t.net, l = []); l.push(t); }
+    // The ends of each track, read once however many vias its net has.
+    const endsByNet = new Map();
+    for (const t of items) if (t.kind === "track" && t.net) {
+      const {points} = t;
+      if (!Array.isArray(points)) continue;
+      let l = endsByNet.get(t.net); if (!l) endsByNet.set(t.net, l = []);
+      l.push({layer: t.layer, hw: (t.width || 0) / 2, a: points[0], b: points.at(-1)});
+    }
     const keys = copperKeys(board, defs), order = new Map(keys.map((k, i) => [k, i]));
     const idxOf = k => order.has(k) ? order.get(k) : layerIdx(k);
     const fullSpan = [0, Math.max(keys.length - 1, 127)];
+    const regions = WaffleLayers.regionsOf(board);
     const spanOf = v => {
+      const here = WaffleLayers.holeLayers(v, null, board, regions);
+      if (here) return here.length ? [idxOf(here[0]), idxOf(here.at(-1))] : [0, -1];
       if (!v.fromLayer && !v.toLayer) return fullSpan;
       const i = idxOf(v.fromLayer || keys[0] || "Top"), j = idxOf(v.toLayer || keys.at(-1) || "Bottom");
       return i >= 0 && j >= 0 ? [Math.min(i, j), Math.max(i, j)] : fullSpan;
@@ -882,10 +891,8 @@ globalThis.WaffleViaFence = (() => {
     for (const v of items) {
       if (v.kind !== "via" || !v.net || refNets.has(v.net) || !signalOk(v.net, v)) continue;
       const r = (v.diameter || .6) / 2, layers = new Set();
-      for (const t of tracksByNet.get(v.net) || []) {
-        const hw = (t.width || 0) / 2, a = t.points[0], b = t.points.at(-1);
-        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(t.layer);
-      }
+      for (const {layer, hw, a, b} of endsByNet.get(v.net) || [])
+        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
       if (layers.size < 2) continue;
       const L = [...layers].sort((a, b) => idxOf(a) - idxOf(b));
       // Same reference plane on every layer (whatever its net): no reference change.
@@ -912,14 +919,14 @@ globalThis.WaffleViaFence = (() => {
   }
   // DRC-style check: [{id, net, at, layers, nearest, required, ok}].
   function returnPaths(board, defs, o = {}) {
-    const D = finite(o.distance) ? o.distance : 1;
+    const D = finite(o.distance) ? o.distance : 1, most = o.most?.(D, 1e-9) ?? D;
     return returnCandidates(board, defs, o, o.project).map(c => ({id:c.via.id, net:c.via.net, at:[c.via.x, c.via.y], layers:c.layers, refLayers:c.refLayers,
-      nearest:c.nearest, required:D, ok:c.nearest != null && c.nearest <= D + 1e-9, referenceNets:c.refNets}));
+      nearest:c.nearest, required:D, ok:c.nearest != null && c.nearest <= most + 1e-9, referenceNets:c.refNets}));
   }
   // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {
     return returnPaths(board, defs, o).filter(c => !c.ok).map(c => ({id:c.id, title:"Via " + c.net + " (" + c.layers.join(" → ") + ")",
-      detail:"No return via of " + c.referenceNets.join("/") + " within " + c.required + " mm" + (c.nearest != null ? " (nearest " + c.nearest + " mm)" : ""),
+      detail:["No return via of " + c.referenceNets.join("/") + " within ", c.required, c.nearest != null ? [" (nearest ", c.nearest, ")"] : ""],
       what:"Return via distance", actual:c.nearest ?? Infinity, required:c.required, limit:"max", at:c.at}));
   }
   function planReturn(env, spec, P, fenceId, st, prev) {
@@ -1115,7 +1122,7 @@ globalThis.WaffleViaFence = (() => {
     const st = pv.stats;
     if (st && view.worldToScreen && pv.placed?.length) {
       const first = pv.placed[0], at = view.worldToScreen([first.x, first.y]), dpr = view.dpr || 1;
-      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + (+st.largestGap).toFixed(2) + " mm" : "");
+      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + Waffle.units.readout(+st.largestGap, pv.unit, 2) : "");
       g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.font = "500 11px ui-monospace, Menlo, monospace";
       const w = g.measureText(text).width + 12, x = at[0] + 14, y = at[1] - 26;
       g.fillStyle = "rgba(20,20,20,.86)"; g.fillRect(x, y, w, 18); g.fillStyle = st.skipped ? "#f0c040" : "#9fe0b0"; g.fillText(text, x + 6, y + 13); g.restore();

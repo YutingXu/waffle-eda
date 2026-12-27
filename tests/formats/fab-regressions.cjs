@@ -96,6 +96,15 @@ const ff = text => /%TF\.FileFunction,([^*]*)\*%/.exec(text)?.[1] ?? /TF\.FileFu
   assert.deepEqual(file(over, ".GTS").match(/%ADD\d+[^*]*\*%/g), ["%ADD10R,1X1*%", "%ADD11R,1.1X1.1*%"], "override replaces rules, not pad values");
 }
 
+// ---- M1b: the opening of filled copper is a region, with a stroke along it where it grows ----
+{
+  const area = o => { const {p, pcb} = board("M1b"); pcb.items.push({id: "f", kind: "graphic", layer: "Top", net: "A", fill: true, closed: true, width: 0, points: [[10, 5], [12, 5], [12, 7], [10, 7]], ...o}); return F.build(p, pcb, {date}); };
+  const grown = file(area({maskExpansion: .1}), ".GTS"), exact = file(area({maskExpansion: 0}), ".GTS");
+  assert.match(grown, /G36\*/); assert.match(grown, /%ADD\d+C,0\.2\*%/);
+  assert.match(exact, /G36\*/); assert.doesNotMatch(exact, /%ADD/);
+  assert.doesNotMatch(file(area({}), ".GTS") || "", /G36/);
+}
+
 // ---- M2: Gerber format ------------------------------------------------------
 {
   const {p, pcb} = board("M2");
@@ -263,6 +272,8 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.equal(titles["Flex.GM15"], "Mechanical 15 (GM15)"); assert.equal(titles["Flex.GM16"], "Mechanical 16 (GM16)");
   assert.match(titles["Flex.GM17"], /board regions and bend lines/); assert.match(file(busy, "-Fabrication-Readme.txt"), /Mechanical 17 \(GM17\) shows the region outlines/);
   assert.equal(ff(file(busy, ".GM17")), "OtherDrawing,BoardRegions");
+  const types = require("../../app/shell/project-io-staging/export-types.json");
+  assert.deepEqual(busy.files.map(f => f.name).filter(n => !types.includes(n.slice(n.lastIndexOf(".")).toLowerCase())), [], "the desktop hosts save each file on its own");
   doc.items.splice(-2);
   // Footprint artwork there is plotted on request only: the region drawing keeps its name and the request does not meet it.
   p.library.push({id: "cy", name: "CY", footprint: {pads: [], shapes: [{layer: "Mechanical 15", width: .1, points: [[0, 0], [2, 0]]}]}});
@@ -311,6 +322,40 @@ for (const [name, units, profileWidth] of [["Rectangular profile", "mm", .254], 
   assert.ok(!file(half, ".GTS") && file(half, ".GBS") && file(half, ".GCT") && !file(half, ".GCB"));
   // Rigid boards keep both files.
   delete pcb.stackup; assert.ok(["GTS", "GBS"].every(e => file(F.build(p, pcb, {date, coverlayMask: true}), "." + e)));
+}
+// ---- What drawn solder mask artwork does to a coverlay: nothing beside a solder mask, an opening without one. ----
+{
+  const S = WaffleStackup, {p, pcb} = board("Cover"), cu = S.preset(4).layers.filter(S.isCopper), st = S.preset(4); delete st.derived;
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], shape = (id, points, layer = "Top mask") => ({id, kind: "graphic", layer, points, closed: true, fill: true, width: 0});
+  p.library.push({id: "win", name: "WIN", footprint: {pads: [], shapes: [{layer: "Top mask", points: rect(-1, -1, 1, 1), closed: true, fill: true, width: 0}]}});
+  pcb.stackup = S.normalize({...st, main: {name: "Rigid"}, substacks: [{id: "f", name: "Flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], cu)}],
+    regions: [{id: "r", name: "Body", stack: "main", points: rect(0, 0, 20, 40)}, {id: "t", name: "Tail", stack: "f", points: rect(20, 0, 50, 40)}]});
+  // The shape that keeps solder mask off the flex, a pad and a footprint with an opening of its own.
+  pcb.items.push(shape("off", rect(20, -1, 51, 41)), {id: "p1", kind: "pad", number: "1", x: 30, y: 6, w: 1, h: 1, shape: "rect", layer: "Top", net: "A"},
+    {id: "w1", kind: "part", def: "win", ref: "W1", x: 40, y: 20, angle: 0, layer: "Top", pinNets: {}});
+  const covered = (out, key) => out.model.flex.layers.find(l => l.key === key).features.reduce((sum, f) => sum + f.rings.reduce((t, r, i) => {
+    let a = 0; for (let k = 0; k < r.length; k += 2) { const n = (k + 2) % r.length; a += r[k] * r[n + 1] - r[n] * r[k + 1]; }
+    return t + (i ? -1 : 1) * Math.abs(a) / 2; }, 0), 0);
+  const out = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(out, "Top coverlay") - (1200 - 1.2 * 1.2 - 4)) < 1e-6, "the pad and the footprint open the coverlay, the board's mask artwork does not");
+  assert.ok(Math.abs(covered(out, "Bottom coverlay") - 1200) < 1e-6);
+  assert.ok(out.warnings.some(w => /^The coverlay stays closed under 1 shape drawn on a solder mask layer.*To open the coverlay, use a pad, or a footprint/.test(w)), out.warnings.join("\n"));
+  assert.ok(!out.warnings.some(w => /remove most of the coverlay/.test(w)));
+  // A rigid stack that names neither mask nor coverlay gets the usual solder mask, so the answer is the same.
+  const named = pcb.stackup;
+  pcb.stackup = S.normalize({...named, layers: named.layers.filter(l => l.type !== "Solder Mask")});
+  const implied = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(implied, "Top coverlay") - (1200 - 1.2 * 1.2 - 4)) < 1e-6, "a solder mask the stack does not name keeps the coverlay closed too");
+  assert.ok(implied.warnings.some(w => /^The coverlay stays closed under 1 shape/.test(w)), implied.warnings.join("\n"));
+  // The same shape on a flexible board without a solder mask opens the coverlay. The film is written all the same, with a warning.
+  pcb.stackup = S.normalize({version: 1, main: {name: "FPC", flex: true}, layers: S.flexLayers(["Top", "Bottom"], cu.slice(0, 1).concat(cu.at(-1)))});
+  pcb.items[0] = shape("off", rect(-1, -1, 51, 41));
+  const bare = F.build(p, pcb, {date});
+  assert.equal(covered(bare, "Top coverlay"), 0); assert.ok(file(bare, ".GCT") && file(bare, ".GCB")); assert.deepEqual(check(file(bare, ".GCT")).issues, []);
+  assert.ok(bare.warnings.some(w => /^Openings remove most of the coverlay\. What is left: Board top 0%\./.test(w)), bare.warnings.join("\n"));
+  pcb.items[0] = shape("off", rect(10, 10, 20, 20));
+  const window = F.build(p, pcb, {date});
+  assert.ok(Math.abs(covered(window, "Top coverlay") - (2000 - 100 - 1.44 - 4)) < 1e-6); assert.ok(!window.warnings.some(w => /coverlay/.test(w)), window.warnings.join("\n"));
 }
 // ---- Mechanical and laser vias of one span that are both filled have a fill file each. ----
 {

@@ -25,9 +25,9 @@ function testSurface(){
   }
   const doc={id:"sheet",kind:"schematic"},cam={x:0,y:0,scale:1};
   const c={isConnected:true,getBoundingClientRect:()=>({left:0,top:0,width:800,height:600}),setPointerCapture(){},
-    dispatchEvent(e){events.push(e);if(e.type==="waffle-sketch-input"||e.type==="waffle-canvas-tool-input"){
+    dispatchEvent(e){events.push(e);if(e.type==="waffle-sketch-input"){
         if(e.detail.phase==="start"&&c.claim===e.type)e.preventDefault();
-      }else if(e.type==="waffle-insert-request"||e.type==="waffle-canvas-hold")e.preventDefault();return !e.defaultPrevented;}};
+      }else if(e.type==="waffle-insert-request")e.preventDefault();return !e.defaultPrevented;}};
   const v={screenToWorld:p=>[(p[0]-cam.x)/cam.scale,(p[1]-cam.y)/cam.scale],pan:(x,y)=>{cam.x+=x;cam.y+=y;},zoom:k=>{cam.scale*=k;},camera:()=>({...cam})};
   const h={tool:()=>"select",hit:()=>({doc,item:null}),act:id=>history.push(id),selection:()=>[],select(){},currentId:()=>doc.id};
   const p={canvas:c,view:v},api=input.create({host:()=>h,docId:()=>doc.id,active:()=>true,frame:()=>draws++},time);
@@ -62,10 +62,14 @@ for(const kind of ["mouse","touch","pen"]){
   assert.equal(t.events.filter(e=>e.type==="pointerdown").length,0,"claimed ink is exclusive");
   input.setSketchActive(t.c,false);
 }
-{
-  const t=testSurface();input.setToolActive(t.c,true);t.c.claim="waffle-canvas-tool-input";
-  t.send("pointerdown",7,0);t.send("pointermove",7,4);input.setToolActive(t.c,false);t.send("pointerup",7,4);
-  assert.deepEqual(t.events.filter(e=>e.type===t.c.claim).map(e=>e.detail.phase),["start","move","cancel"]);
+for(const end of [c=>assert.equal(input.cancelSketch(c),true),c=>input.setSketchActive(c,false)]){
+  // Undo, or Sketch put away, ends the stroke. The rest of its contact is nobody's, and the next one draws.
+  const t=testSurface(),phases=()=>t.events.filter(e=>e.type===t.c.claim).map(e=>e.detail.phase);
+  input.setSketchActive(t.c,true);t.c.claim="waffle-sketch-input";
+  t.send("pointerdown",7,0);t.send("pointermove",7,4);end(t.c);t.send("pointermove",7,8);t.send("pointerup",7,8);
+  assert.deepEqual(phases(),["start","move","cancel"]);assert.equal(input.cancelSketch(t.c),false);
+  input.setSketchActive(t.c,true);t.send("pointerdown",8,0);t.send("pointerup",8,0);
+  assert.deepEqual(phases().slice(3),["start","end"]);input.setSketchActive(t.c,false);
 }
 {
   const t=testSurface();input.setSketchActive(t.c,true);t.c.claim="waffle-sketch-input";
@@ -97,7 +101,7 @@ for(const ordering of ["legacy","pointer-first","touch-first"]){
   const t=testSurface(),menus=[];globalThis.WaffleContextMenu={open:(h,x,y,o)=>menus.push({x,y,o})};
   t.send("pointerdown",6,40,28);t.cam.x=100;t.cam.scale=2;t.advance(460);
   assert.equal(menus.length,0,"the hold opens nothing while the finger is down");
-  assert.equal(t.events.filter(e=>e.type==="waffle-insert-request"||e.type==="waffle-canvas-hold").length,0);
+  assert.equal(t.events.filter(e=>e.type==="waffle-insert-request").length,0);
   t.send("pointermove",6,44,30);t.send("pointerup",6,44,30);t.advance(1);
   assert.deepEqual(menus.map(m=>[m.x,m.y]),[[40,28]],"the menu opens where the finger first pressed");
   delete globalThis.WaffleContextMenu;
@@ -131,9 +135,9 @@ for(const ordering of ["legacy","pointer-first","touch-first"]){
   const t=testSurface(),needs=()=>t.api.needsTouchPrecision(t.c);
   assert.equal(needs(),true);t.send("pointerdown",25,10,5,"pen");assert.equal(needs(),false);
   t.send("pointerup",25,10,5,"pen");assert.equal(needs(),true);
-  for(const arm of [input.setSketchActive,input.setToolActive]){arm(t.c,true);assert.equal(needs(),false);arm(t.c,false);assert.equal(needs(),true);}
+  input.setSketchActive(t.c,true);assert.equal(needs(),false);input.setSketchActive(t.c,false);assert.equal(needs(),true);
 }
 const angle=input.orientation(Math.PI/3),xy=[12,16],screen=angle.point(xy,420,300);
 assert.ok(angle.point(screen,420,300,true).every((v,i)=>Math.abs(xy[i]-v)<1e-9));
 assert.equal(input.orientation(0),null);
-console.log("PASS cancel, finite momentum, idle, exclusive sketch/tool claims, pen/touch/mouse and both legacy delivery orders");
+console.log("PASS cancel, finite momentum, idle, exclusive sketch claims, pen/touch/mouse and both legacy delivery orders");

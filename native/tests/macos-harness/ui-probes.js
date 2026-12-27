@@ -26,6 +26,12 @@ globalThis.__uiProbes = (() => {
   const topAt = (x, y) => document.elementFromPoint(x, y);
   const status = () => document.getElementById("status")?.textContent || "";
 
+  // Wheel and pinch events as WebKit delivers them, before the app takes them (ui-early.js). Returns the stop function.
+  const observe = (types, see) => {
+    const on = e => {if (types.includes(e.type)) see(e);};
+    globalThis.__uiObservers.add(on); return () => globalThis.__uiObservers.delete(on);
+  };
+
   // Page errors while the probes run.
   const errors = [];
   addEventListener("error", e => errors.push("error: " + e.message + " @" + String(e.filename || "").split("/").pop() + ":" + e.lineno));
@@ -94,9 +100,9 @@ globalThis.__uiProbes = (() => {
     }
     obs.disconnect();
     log(events.length === 0, "the four animation choices never reapply the window palette", events);
-    const toggle = '.wl-step[data-step="motion"] .wl-preview button', inspector = sp.querySelector(".wl-motion-stage .wl-mock-side");
-    await visit(toggle); const closed = inspector.hidden;
-    await visit(toggle); log(closed && !inspector.hidden, "the preview opens and closes the miniature Properties panel");
+    const toggle = '.wl-step[data-step="motion"] .wl-preview summary', section = sp.querySelector(".wl-motion-stage .wl-mock-section");
+    await visit(toggle); const closed = await until(3000, () => !section.open);
+    await visit(toggle); log(closed && await until(3000, () => section.open), "the preview closes and opens the section of the miniature Properties panel");
     await visit(".wl-finish button");
     log(sp.open && !sp.querySelector(".wl-panel") && host().isStarter(), "finishing setup stays on the home screen");
   }
@@ -376,8 +382,10 @@ globalThis.__uiProbes = (() => {
     const closeBtn = [...d.querySelectorAll(".ui-dialog-actions button")].find(b => b.textContent.trim() === "Close");
     await clickEl(closeBtn);
     await until(1500, () => !d.isConnected || !d.open);
-    // Closed dialogs (those kept in the DOM) take no space and no clicks.
-    const stillShown = [...document.querySelectorAll("dialog:not([open])")].filter(x => getComputedStyle(x).display !== "none").map(x => x.className || x.id);
+    // Closed dialogs (those kept in the DOM) take no space and no clicks, once they have faded out.
+    const shownClosed = () => [...document.querySelectorAll("dialog:not([open])")].filter(x => getComputedStyle(x).display !== "none").map(x => x.className || x.id);
+    await until(1500, () => !shownClosed().length);
+    const stillShown = shownClosed();
     await mouse(...at);
     const pd = lastSeen("pointerdown");
     const target = topAt(...at);
@@ -406,6 +414,7 @@ globalThis.__uiProbes = (() => {
       return {pos: getComputedStyle(f).position, scrolls: d.scrollHeight > d.clientHeight + 10, gap: Math.round((dr.bottom - bs - fr.bottom) * 10) / 10,
         okOnTop: topAt(x, y) === ok || ok.contains(topAt(x, y)), inside: fr.top >= dr.top && fr.bottom <= dr.bottom + 0.5};
     };
+    await until(1500, () => !d.getAnimations({subtree: true}).some(a => a.playState === "running")); // it grows as it opens
     d.scrollTop = 0; await wait(80); const top = check();
     d.scrollTop = d.scrollHeight / 2; await wait(80); const mid = check();
     await shot("sticky-footer-scrolled");
@@ -445,7 +454,16 @@ globalThis.__uiProbes = (() => {
       // The panel's own × (a floating or lone panel), or its dock tab's × when the Filter panel shares a
       // tab group (dock.css hides a heading that holds only the title and the close button there).
       const closeBtn = () => [document.querySelector(".query-close"), document.querySelector('.dock-tab-wrap.is-active > .dock-tab-close[data-dock-close="filter"]')].find(visible);
-      if (!closeBtn()) {act("query-panel"); await until(3000, closeBtn);}
+      // A dock tab shows its × while the pointer is on it.
+      const tab = () => [document.querySelector('[data-dock-tab="filter"]')].find(visible);
+      let nudge = 0;
+      const shown = async () => {
+        if (!closeBtn() && tab()) {const [x, y] = center(tab()); await mouse(x + ++nudge % 3, y, {kind:"move"}); await wait(60);}
+        // While the panel docks, its own × shows for a moment.
+        if (closeBtn()) await wait(200);
+        return closeBtn();
+      };
+      if (!await shown()) {if (!tab()) act("query-panel"); await until(3000, shown);}
       const b = closeBtn();
       if (!b) {out[theme] = {error: "Filter panel close button not shown"}; continue;}
       await until(600, () => +getComputedStyle(b).opacity === 1);
@@ -527,6 +545,7 @@ globalThis.__uiProbes = (() => {
 
   // ------------------------------------------------------------------ net highlight clicks
   async function netHighlight() {
+    await WaffleLazy.need("WaffleCrossProbe"); // netPoint asks it for the net; the app loads it on first use
     const out = {};
     for (const kind of ["pcb", "schematic"]) {
       await toKind(kind); await cleanup(); await fitView();
@@ -751,7 +770,8 @@ globalThis.__uiProbes = (() => {
   async function camera() {
     await toKind("pcb"); await cleanup(); await fitView();
     const h = host(), c = h.canvas(), r = rect(c), cam = () => h.view().camera(), out = {};
-    if (!globalThis.WaffleCamera) await globalThis.WaffleLazy.need("WaffleCamera");
+    // The first touch loads touch precision, and waits for it.
+    await globalThis.WaffleLazy.need(["WaffleCamera", "WaffleTouchPrecision"]);
     globalThis.WaffleCamera.setPref("camera.animate", false);
     const x = r.left + r.width * .45, y = r.top + r.height * .5;
     // Right-drag pans; no page or native menu.
@@ -785,12 +805,13 @@ globalThis.__uiProbes = (() => {
     const url = location.href, far = cam().cx;
     await post("other", {x, y, button: 3}); await wait(250); const back = cam().cx;
     await post("other", {x, y, button: 4}); await wait(250);
-    out.thumbButtons = {ok: Math.abs(back - f.cx) < 1e-6 && Math.abs(cam().cx - far) < 1e-6 && location.href === url, back: Math.abs(back - f.cx) < 1e-6, forward: Math.abs(cam().cx - far) < 1e-6, url: location.href === url,
+    const thumbs = {ok: Math.abs(back - f.cx) < 1e-6 && Math.abs(cam().cx - far) < 1e-6 && location.href === url, back: Math.abs(back - f.cx) < 1e-6, forward: Math.abs(cam().cx - far) < 1e-6, url: location.href === url,
       event: lastSeen("pointerdown") && {button: lastSeen("pointerdown").button, trusted: lastSeen("pointerdown").trusted}};
     globalThis.WaffleCamera.setPref("camera.animate", true);
     touchCamera(c,h.view());gridFrames();
     const bad = Object.entries(out).filter(([, v]) => !v.ok);
-    log(!bad.length, "Mouse: right-drag pans, a still right click opens the menu, side wheel pans, Altium wheel preset, thumb buttons step the view history", out);
+    log(!bad.length, "Mouse: right-drag pans, a still right click opens the menu, side wheel pans, Altium wheel preset", out);
+    log(thumbs.ok, "Mouse thumb buttons step the view history", thumbs);
   }
   async function view3DControls() {
     await toKind("pcb"); await cleanup();
@@ -822,7 +843,7 @@ globalThis.__uiProbes = (() => {
       log(orbitBefore.yaw!==orbited.yaw && same(orbitBefore.target,orbited.target) && orbited.yaw===panned.yaw && !same(orbited.target,panned.target) && !ctxMenu(),
         "3D uses primary drag to orbit and secondary drag to pan", {orbit:orbited.yaw-orbitBefore.yaw,pan:panned.target.map((n,i)=>n-orbited.target[i])});
 
-      const offset = await wheelOffset(x,y), sendWheels = settings => post("wheels",{x,y,ox:offset[0],oy:offset[1],count:1,ms:40,...settings});
+      const sendWheels = settings => post("wheels",{x,y,count:1,ms:40,...settings});
       a = cam(); await sendWheels({dx:-7,dy:-11,pixels:true});
       const precision = cam(), scroll = records.at(-1);
       await sendWheels({dx:0,dy:1,pixels:false});
@@ -874,7 +895,7 @@ globalThis.__uiProbes = (() => {
     if(!split)h.openSplit("right",null,{focus:false});
     const p=h.panes().find(p=>!p.active),events=[],types=["gesturestart","gesturechange","gestureend"];
     const record=e=>events.push([e.type,e.isTrusted,e.target===p.canvas]);
-    for(const type of types)window.addEventListener(type,record,true);
+    const unobserve=observe(types,record);
     const camera=p.view.camera();
     try{
       active.focus();h.setTool("pan");globalThis.WaffleCamera?.takeCamera?.(p.view);
@@ -893,7 +914,7 @@ globalThis.__uiProbes = (() => {
         h.canvas()===active&&document.activeElement===active&&h.tool()==="pan",
         "Native trackpad magnification zooms the other pane around its anchor and preserves Pan and editing focus",events);
     }finally{
-      for(const type of types)window.removeEventListener(type,record,true);
+      unobserve();
       p.view.restoreCamera(camera);if(!split)h.act("split-close");h.setTool(oldTool);h.redraw();
     }
   }
@@ -945,7 +966,7 @@ globalThis.__uiProbes = (() => {
     }finally{await h.replaceProject(previous,{force:true,dirty:false});h.selectDocument(previousId);}
   }
   // Right-click on every kind of surface: the Projects panel and tabs open the app's
-  // project or document menu; everything else opens no menu at all. WebKit's own menu (Reload, Back,
+  // project or document menu, the bars their own, and everything else no menu at all. WebKit's own menu (Reload, Back,
   // Inspect…) never shows. Then Close project from the panel: Cancel keeps unsaved edits, Don't Save
   // returns to Home with an empty workspace, and the demo comes back for the next probes.
   async function surfaces() {
@@ -959,8 +980,8 @@ globalThis.__uiProbes = (() => {
       ["empty left pane", app("#navigator"), "project", el => {const r = rect(el); return [r.left + r.width / 2, r.bottom - 12];}],
       ["document row", app("#documents [data-doc]"), "document"], ["document tab", app("#document-tabs [data-tab]"), "tab"],
       ["app icon", app(".appbar .brand"), null], ["search", app(".nav-command-centre"), null], ["quick access", app(".quick-access .command-link"), null],
-      ["status bar", app("#status") || app(".statusbar"), null], ["panel heading", app("#properties .pane-heading"), null],
-      ["Properties panel", app("#inspector"), null], ["active bar", app("#tools"), null, el => {const r = rect(el), y = r.top + r.height / 2; for (let x = r.right - 2; x > r.left; x -= 2) {const t = document.elementFromPoint(x, y); if (t && el.contains(t) && !t.closest(".tool")) return [x, y];} return center(el);}], ["layer tabs", app("#layer-tabs") || app(".layer-bar"), null]
+      ["status bar", app("#status") || app(".statusbar"), "own"], ["panel heading", app("#properties .pane-heading"), null],
+      ["Properties panel", app("#inspector"), null], ["active bar", app("#tools"), "own", el => {const r = rect(el), y = r.top + r.height / 2; for (let x = r.right - 2; x > r.left; x -= 2) {const t = document.elementFromPoint(x, y); if (t && el.contains(t) && !t.closest(".tool")) return [x, y];} return center(el);}], ["layer tabs", app("#layer-tabs") || app(".layer-bar"), "own"]
     ];
     const results = [];
     for (const [name, target, menu, where] of spots) {
@@ -975,7 +996,7 @@ globalThis.__uiProbes = (() => {
       const want = menu === "project" ? ["Validate project", "Add existing to project…", "Save project as…", "Close project", "Project options…"]
         : menu === "document" ? ["Open document", "Rename document…", "Save project"]
         : menu === "tab" ? ["Close", "Close others", "Close documents to the right", "Close documents to the left", "Close all", "Close saved documents", "Open document", "Rename document…"] : [];
-      const ok = !native.length && (menu ? want.every(w => entries.some(e => e.startsWith(w))) : !m);
+      const ok = !native.length && (menu ? !!m && want.every(w => entries.some(e => e.startsWith(w))) : !m);
       results.push({name, ok, native, entries: entries.length, missing: want.filter(w => !entries.some(e => e.startsWith(w)))});
       if (m) {await key("Escape"); await until(800, () => !document.body.contains(m));}
     }
@@ -1081,8 +1102,8 @@ globalThis.__uiProbes = (() => {
         menu:!!ctxMenu(),native:await post("nativeMenus"),dtP50:+dt[dt.length>>1]?.toFixed(1),dtMax:+dt.at(-1)?.toFixed(1)};
       log(out.events>60&&out.maxErr<.5&&!out.back&&out.endErr<.5&&!out.menu&&!out.native.length,"Continuous right-drag pans 1:1 on every event and frame with no snap-back: "+kind+" "+mode+(globalThis.__uiProject?" on UI_PROJECT":""),out);
       // Notched-wheel zoom at the pointer: the point under the pointer stays put.
-      const anchor=v.screenToWorld([x-r.left,y-r.top]),z0=v.scale(),o=await wheelOffset(x,y);
-      await post("wheels",{x,y,ox:o[0],oy:o[1],dx:0,dy:2,count:4,ms:40});
+      const anchor=v.screenToWorld([x-r.left,y-r.top]),z0=v.scale();
+      await post("wheels",{x,y,dx:0,dy:2,count:4,ms:40});
       const za=v.worldToScreen(anchor);
       log(Math.hypot(za[0]-(x-r.left),za[1]-(y-r.top))<.5&&Math.abs(Math.log(v.scale()/z0))>.2,"Notched wheel zoom keeps the point under the pointer: "+kind+" "+mode,{za,ratio:v.scale()/z0});
       v.restoreCamera(start);h.redraw();
@@ -1093,15 +1114,8 @@ globalThis.__uiProbes = (() => {
   // the point under the pointer stays put on every frame, frames keep coming, and the zoom-gesture shot
   // (zoom-<mode>-gesture) matches the exact frame at the same camera taken after it settles (zoom-<mode>-rest).
   const frame2=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-  // Where a harness scroll event lands relative to where it was sent (see "wheels" in ui-probes.swift).
-  async function wheelOffset(x,y){
-    let got=null;const take=e=>{got??=[e.clientX,e.clientY];e.preventDefault();e.stopImmediatePropagation();};
-    window.addEventListener("wheel",take,{capture:true,passive:false});
-    try{await post("wheels",{x,y,dx:0,dy:-1,count:1,ms:30,pixels:true});await until(500,()=>got);}finally{window.removeEventListener("wheel",take,{capture:true});}
-    return got?[x-got[0],y-got[1]]:[0,0];
-  }
   async function wheelNotch() {
-    const h=host(), C=await WaffleLazy.need("WaffleCamera"), classify=window.__waffleIsWheelNotch;
+    const h=host(), C=await WaffleLazy.need("WaffleCamera"), classify=window.__waffleWheelNotches;
     const mode=document.documentElement.getAttribute("data-motion"), animation=C.cfg["camera.animate"], preset=C.cfg["mouse.wheel"], zoomAt=C.cfg["mouse.zoomAt"];
     try {
       document.documentElement.setAttribute("data-motion","full");
@@ -1109,12 +1123,12 @@ globalThis.__uiProbes = (() => {
       for (const kind of ["pcb","schematic"]) {
         await toKind(kind); await cleanup();
         const c=h.canvas(), v=h.view(), r=rect(c), x=Math.round(r.left+r.width*.45), y=Math.round(r.top+r.height*.45);
-        const [ox,oy]=await wheelOffset(x,y);
         const events=[], seen=new WeakSet();
         const originalZoom=v.zoom, scales=[];
         v.zoom=(...args)=>{originalZoom(...args); scales.push(v.scale());};
-        window.__waffleIsWheelNotch=e=>{
-          const detent=classify(e);
+        // The camera asks this for every wheel event it takes (camera.js wheelPacket).
+        window.__waffleWheelNotches=e=>{
+          const steps=classify(e), detent=!!steps?.length;
           if(!seen.has(e)) {
             seen.add(e);
             const at=[e.clientX-r.left,e.clientY-r.top];
@@ -1122,11 +1136,11 @@ globalThis.__uiProbes = (() => {
             events.push(record);
             queueMicrotask(()=>{record.scaleAfterDispatch=v.scale();});
           }
-          return detent;
+          return steps;
         };
         const send=async (pixels,dy)=>{
           const n=events.length;
-          await post("wheels",{x,y,ox,oy,pixels,dy,dx:0,count:1,ms:35});
+          await post("wheels",{x,y,pixels,dy,dx:0,count:1,ms:35});
           await until(500,()=>events.length>n);
           return events[n];
         };
@@ -1136,9 +1150,10 @@ globalThis.__uiProbes = (() => {
           const factor=Math.exp(-line?.delta*.008);
           await until(500,()=>Math.abs(v.scale()/after.scale-factor)<1e-6);
           const rest=v.scale(), end=line&&v.worldToScreen(line.world);
+          const sent=[x-r.left,y-r.top], landed=line && Math.hypot(line.at[0]-sent[0],line.at[1]-sent[1])<1;
           const anchorError=end ? Math.hypot(end[0]-line.at[0],end[1]-line.at[1]) : Infinity;
           const panPixels=(before.cy-after.cy)*after.scale;
-          log(pixel?.trusted && line?.trusted && pixel.mode===line.mode && pixel.delta===line.delta && pixel.legacy===line.legacy &&
+          log(pixel?.trusted && line?.trusted && landed && pixel.mode===line.mode && pixel.delta===line.delta && pixel.legacy===line.legacy &&
             !pixel.detent && line.detent && after.scale===before.scale && Math.abs(panPixels+pixel.delta)<.01 && line.scaleAfterDispatch===after.scale &&
             scales.length>0 && (document.visibilityState!=="visible" || scales.length>1) &&
             Math.abs(rest/after.scale-factor)<1e-6 && anchorError<.5,
@@ -1146,7 +1161,7 @@ globalThis.__uiProbes = (() => {
         } finally { v.zoom=originalZoom; }
       }
     } finally {
-      window.__waffleIsWheelNotch=classify;
+      window.__waffleWheelNotches=classify;
       C.setPref("camera.animate",animation); C.setPref("mouse.wheel",preset); C.setPref("mouse.zoomAt",zoomAt);
       if(mode===null)document.documentElement.removeAttribute("data-motion");
       else document.documentElement.setAttribute("data-motion",mode);
@@ -1162,9 +1177,9 @@ globalThis.__uiProbes = (() => {
       const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.45),y=Math.round(r.top+r.height*.5);
       const start=v.camera(),grab=v.screenToWorld([x-r.left,y-r.top]),frames=[];let on=true;
       const tick=t=>{if(!on)return;const s=v.worldToScreen(grab);frames.push([t,Math.hypot(s[0]-(x-r.left),s[1]-(y-r.top)),v.scale()]);requestAnimationFrame(tick);};requestAnimationFrame(tick);
-      const o=await wheelOffset(x,y),W=a=>post("wheels",{x,y,ox:o[0],oy:o[1],dx:0,count:30,ms:8,pixels:true,ctrl:true,...a});
+      const W=a=>post("wheels",{x,y,dx:0,count:30,ms:8,pixels:true,ctrl:true,...a});
       const s0=v.scale();await W({dy:-4});const s1=v.scale();await frame2();await shot("zoom-"+kind+"-"+mode+"-gesture");
-      await wait(600);const s2=v.scale();await shot("zoom-"+kind+"-"+mode+"-rest");note("zoom scales "+[s0,s1,s2,v.scale(),o].join(" "));
+      await wait(600);const s2=v.scale();await shot("zoom-"+kind+"-"+mode+"-rest");note("zoom scales "+[s0,s1,s2,v.scale()].join(" "));
       await W({dy:-4});await W({dy:4,count:60});
       await wait(300);on=false;
       const dt=frames.slice(1).map((f,n)=>f[0]-frames[n][0]).sort((a,b)=>a-b),zooms=new Set(frames.map(f=>f[2])).size;
@@ -1181,10 +1196,10 @@ globalThis.__uiProbes = (() => {
     const out={};
     for(const kind of ["pcb","schematic"])for(const preset of ["zoom","altium"]){
       await toKind(kind);await cleanup();act("fit");await wait(300);globalThis.WaffleCamera?.setPref?.("mouse.wheel",preset);
-      const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.5),y=Math.round(r.top+r.height*.5),o=await wheelOffset(x,y);
-      const seen=[];const rec=e=>seen.push([e.deltaX,e.deltaY,e.deltaMode]);window.addEventListener("wheel",rec,true);
-      const a=v.camera();await post("wheels",{x,y,ox:o[0],oy:o[1],dx:-3,dy:-5,count:12,ms:8,pixels:true});await wait(100);
-      window.removeEventListener("wheel",rec,true);
+      const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.5),y=Math.round(r.top+r.height*.5);
+      const seen=[],unobserve=observe(["wheel"],e=>seen.push([e.deltaX,e.deltaY,e.deltaMode]));
+      const a=v.camera();await post("wheels",{x,y,dx:-3,dy:-5,count:12,ms:8,pixels:true});await wait(100);
+      unobserve();
       const b=v.camera(),sx=seen.reduce((t,e)=>t+e[0],0),sy=seen.reduce((t,e)=>t+e[1],0);
       const moved=[(a.cx-b.cx)*b.scale,(a.cy-b.cy)*b.scale];
       out[kind+" "+preset]={ok:b.scale===a.scale&&seen.length===12&&Math.abs(moved[0]+sx)<.01&&Math.abs(moved[1]+sy)<.01,moved,scrolled:[sx,sy],modes:[...new Set(seen.map(e=>e[2]))]};
@@ -1217,7 +1232,13 @@ globalThis.__uiProbes = (() => {
     await WaffleLazy.need("WaffleGroupLibraryUI");
     const local = WaffleGroupLocal, core = WaffleGroupLibrary;
     log(!!globalThis.crypto?.subtle && !!globalThis.indexedDB, "The desktop file origin exposes Web Crypto and IndexedDB");
-    const member = await local.member("Fixture reviewer"), info = {id: "native-" + Waffle.id(), name: "Native fixtures"};
+    // WebKit wraps a stored CryptoKey with a master key from the login keychain. A scratch HOME has no keychain
+    // and a locked one cannot be used unattended; the harness never lets macOS ask (UIProbes.run).
+    const keychain = await post("keychain");
+    if (keychain !== "ready") {await post("skip", {name: "The desktop webview stores a non-exportable signing key", why: keychain}); return;}
+    const member = await Promise.race([local.member("Fixture reviewer"), wait(30000)]);
+    if (!member) {log(false, "The desktop profile supplies its member key within 30 seconds"); return;}
+    const info = {id: "native-" + Waffle.id(), name: "Native fixtures"};
     log(!member.localOnly && member.privateKey?.extractable === false, "The desktop profile supplies a non-exportable member key");
     const record = await local.edit(info, async group => {
       const revision = await group.propose({id: "fixture", name: "Bench part", symbol: {pins: [], shapes: []}}, {author: member, note: "First revision"});
@@ -1463,15 +1484,23 @@ globalThis.__uiProbes = (() => {
           label:el.tagName === "HR" ? "-" : el.textContent.trim(), checked:el.getAttribute("aria-checked"), role:el.getAttribute("role"),
           x:el.firstElementChild ? rect(el.firstElementChild).left - rect(el).left : null
         }));
-        const overflow = entries.slice(0,hidden.length + 1).map(r => r.label);
         const labels = entries.filter(r => r.role);
         const checked = labels.filter(r => r.checked === "true").map(r => r.label);
-        log(JSON.stringify(overflow) === JSON.stringify([...hidden,"-"]) && checked.includes("Nets") &&
+        const listedAll = tabs().every(t => labels.some(r => r.label === t.textContent.trim()));
+        log(listedAll && checked.includes("Nets") &&
           labels.some(r => r.checked === "false") && new Set(labels.map(r => r.x)).size === 1 && Number.isInteger(rect(menu).left) && Number.isInteger(rect(menu).width),
-          "the dock menu starts with the hidden tabs and aligns checked and unchecked labels (" + tag + ")", entries);
+          "the dock menu lists every panel and aligns checked and unchecked labels (" + tag + ")", entries);
         await shot("dock-menu-" + tag);
         await key("Escape");
         await until(800, () => !visible(menu));
+        const counted = strip().querySelector(".dock-tab-hidden-button");
+        await clickEl(counted);
+        const list = await until(2000, () => visible(ctxMenu()) && ctxMenu());
+        const listed = list ? [...list.querySelectorAll(":scope > [role^=menuitem]")].map(el => el.textContent.trim()) : [];
+        log(JSON.stringify(listed) === JSON.stringify(hidden) && counted.textContent.trim() === String(hidden.length),
+          "the counted button lists the tabs with no room (" + tag + ")", {listed,hidden,count:counted.textContent});
+        await key("Escape");
+        await until(800, () => !visible(list));
       }
     } finally {
       await cleanup();

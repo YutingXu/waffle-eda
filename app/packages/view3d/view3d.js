@@ -14,7 +14,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
-// Covered copper takes the mask colour; bare copper shows only at mask openings (stencil).
+// Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
 // The first camera looks straight down over the 2D framing; the last one is kept per document
 // (storeCamera: in memory, and in a folder project's local workspace state).
 //
@@ -28,7 +28,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //   command(action, stage, param)  editor actions while 3D is open; true when handled
 //   refresh()            re-check revision, document and selection (called from the editor's frame)
 //   stats(stage)         renderer and build figures
-// Embedded STEP models are tessellated in a worker (step-import.js, lazy) and replace their
+// Embedded STEP models are tessellated in a worker (step-jobs.js, lazy) and replace their
 // bounding boxes when ready. Collisions (toolbar; collision-3d.js, lazy) tints bodies that
 // break the board's Component Clearance rule, or simply touch, at the current fold. View options ›
 // Rigid-flex › Preview folded STEP writes the folded STEP export and shows it read back.
@@ -203,7 +203,7 @@ globalThis.Waffle3D = (() => {
         byArray.set(p.positions, b); batches.push(b);
         cpuBytes += p.positions.byteLength + p.normals.byteLength + p.indices.byteLength + (p.walls?.byteLength || 0);
       }
-      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, opacity: p.opacity, matrix: M,
+      const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
       if (p.kind === "component" && !p.sub) parts.push(inst);
@@ -981,6 +981,7 @@ void main(){
     // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
     const fold = {t: 0, anim: null, board: null, project: null}, folds = new Map();
     let foldSrc = null;
+    const foldNotes = () => { const notes = foldPlan()?.notes || []; return notes.map((_, i) => Waffle.units.told(notes, i, displayUnit())); };
     const foldPlan = () => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, new Map((foldSrc.project?.library || []).map(x => [x.id, x]))); } catch { return null; } };
     const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
     function foldBoard(d, project, has) {
@@ -1049,12 +1050,13 @@ void main(){
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
-      const hasClearance = res.findings.some(f => f.kind !== "collision" && f.kind !== "board" && f.kind !== "enclosure-collision");
+      const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
       const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
-      const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
+      const len = mm => Waffle.units.format(mm, displayUnit());
+      const what = r ? "closer than " + Waffle.units.value(r.gap, displayUnit()) + " / " + len(r.vertical) : encGap > 0 ? "touching / " + len(encGap) + " enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
-        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (f.kind === "collision" || f.kind === "board" || f.kind === "enclosure-collision" ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
+        res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + Waffle.units.readout(f.actual, displayUnit(), 2))).join(", ") + (n > 4 ? " …" : "")
         : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
@@ -1073,10 +1075,10 @@ void main(){
       previewPending = null;
       if (!on) { preview = null; rebuild({force: true}); hudText(); invalidate(); return null; }
       if (!visible()) return null;
-      const d = docOf(), project = projectOf(), S = globalThis.WaffleSTEP, L = globalThis.WaffleLazy;
+      const d = docOf(), project = projectOf();
       const current = () => !v.closed && request === previewRequest && docOf() === d && projectOf() === project;
       hud.textContent = "Writing the folded STEP export…";
-      if (!globalThis.WaffleSTEPImport && L) await L.need("WaffleSTEPImport");
+      const J = globalThis.WaffleSTEPJobs || await WaffleLazy.need("WaffleSTEPJobs");
       if (!current()) return null;
       if (!visible()) {
         previewPending = () => { if (current()) setPreview(true).catch(e => { hud.textContent = "STEP preview failed: " + e.message; }); };
@@ -1085,19 +1087,19 @@ void main(){
       const t = fold.t > 0 ? fold.t : 1, t0 = now(), controller = new AbortController();
       previewController = controller;
       let out;
-      try { out = await S.buildAsync(project, d, {fold: t, deterministic: true}, controller.signal); }
+      try { out = await J.build(project, d, {fold: t, deterministic: true}, controller.signal); }
       catch (error) { if (controller.signal.aborted) return null; throw error; }
       finally { if (previewController === controller) previewController = null; }
       if (!current()) return null;
-      const res = await globalThis.WaffleSTEPImport.load(out.text);
+      const res = await J.load(out.text);
       if (!current()) return null;
       const show = () => {
         if (!current()) return null;
         const parts = res.parts.map((g, i) => ({kind: "preview", name: "STEP " + i, color: g.color, matrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), positions: g.positions, normals: g.normals, indices: g.indices}));
         scene = buildScene({parts}); scene.notes = out.notes; scene.thickness = foldSrc?.c.model.board.thickness || 1.6; R.upload(scene); colorsDirty = true;
         const b = res.bbox || [0, 0, 0, 0, 0, 0];
-        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + " solids · " + (out.stats.entities || 0) + " entities · " + (out.text.length / 1024).toFixed(0) + " KB · " +
-          [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(1)).join(" × ") + " mm · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
+        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + (res.stats.solids === 1 ? " solid" : " solids") + " · " + (out.stats.entities || 0) + (out.stats.entities === 1 ? " entity" : " entities") + " · " + (out.text.length / 1024).toFixed(0) + " KB · " +
+          [0, 1, 2].map(k => Waffle.units.reading(b[k + 3] - b[k], displayUnit(), 1)).join(" × ") + " " + displayUnit() + " · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
         if (editCtrl?.mode?.()) editCtrl.setMode(null);
         editCtrl?.onSceneRebuild?.();
         hudText(); fit(); invalidate();
@@ -1213,7 +1215,7 @@ void main(){
         const fs = K.slider({value: fold.t, min: 0, max: 1, step: 0.01, label: "Fold sequence", output: v => Math.round(v * 100) + " %", onInput: v => setFold(v, false)});
         const previewButton = small(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "preview");
         previewButton.setAttribute("aria-pressed", String(!!preview));
-        const notes = foldPlan()?.notes || [];
+        const notes = foldNotes();
         body.push(section("Rigid-flex", K.propRow("Fold", fs), ...(notes.length ? [K.notice({tone: "warning", items: notes})] : []), buttons(previewButton)));
       }
       const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
@@ -1231,8 +1233,8 @@ void main(){
     }
     function statsText() {
       const s = stats();
-      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + " bodies · " +
-        s.draws + " draws · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
+      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + (s.batches === 1 ? " body" : " bodies") + " · " +
+        s.draws + (s.draws === 1 ? " draw" : " draws") + " · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
     }
 
     // ---- scene
@@ -1300,7 +1302,7 @@ void main(){
       const current = () => visible() && docOf() === d && projectOf() === c.project &&
         ctx.folder?.() === c.folder && cache.get(d) === c;
       bodyJob = job;
-      Promise.resolve(globalThis.WaffleSTEPImport || globalThis.WaffleLazy?.need("WaffleSTEPImport")).then(I => {
+      Promise.resolve(globalThis.WaffleSTEPJobs || globalThis.WaffleLazy?.need("WaffleSTEPJobs")).then(I => {
         if (!I || controller.signal.aborted || !current()) return;
         return loadBodyMeshes(c, I, {signal: controller.signal, selected, current, update: () => refreshSoon(d)});
       }).catch(e => {
@@ -1316,12 +1318,12 @@ void main(){
     }
     function modelsSoon(c, d, project) {
       if (!c.pendingModels.length || c.loadingModels) return;
-      const L = globalThis.WaffleLazy, importer = globalThis.WaffleSTEPImport;
+      const L = globalThis.WaffleLazy, importer = globalThis.WaffleSTEPJobs;
       if (!importer && !L) return;
       const current = () => visible() && alive(v) && cache.get(d) === c && docOf() === d && projectOf() === project;
       const pending = c.pendingModels;
       c.loadingModels = true;
-      (importer ? Promise.resolve(importer) : L.need("WaffleSTEPImport"))
+      (importer ? Promise.resolve(importer) : L.need("WaffleSTEPJobs"))
         .then(async I => {
           const results = [];
           // Do not queue work on the shared importer after this view stops needing it.
@@ -1334,12 +1336,11 @@ void main(){
         .then(rs => {
           c.loadingModels = false;
           if (cache.get(d) !== c) return;
-          const ready = new Map();
-          rs.forEach((r, n) => { if (r.parts?.length) ready.set(pending[n], r); });
+          const ready = new Map(rs.map((r, n) => [pending[n], r])), shown = rs.some(r => r.parts?.length); // with those that failed: not tried again at once
           c.pendingModels = pending.slice(rs.length);
           const bad = rs.filter(r => r.error);
-          if (ready.size) c.readyModels = ready;
-          if (ready.size || c.pendingModels.length) {
+          if (shown) c.readyModels = ready;
+          if (shown || c.pendingModels.length) {
             for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
           } else if (openingSpan && opt.components && current()) finishFallbackOpening();
           if (bad.length && current()) ctx.info?.(bad.length + " STEP model" + (bad.length === 1 ? "" : "s") + " could not be read and show as boxes: " + bad[0].error);
@@ -1359,7 +1360,7 @@ void main(){
       }, error => {
         if (current()) {
           endOpening("failed");
-          hud.textContent = "3D geometry could not be prepared: " + error.message;
+          failure = "3D geometry could not be prepared: " + error.message; hudText();
         }
       });
       return null;
@@ -1402,12 +1403,12 @@ void main(){
         span?.end(e.code === "STALE_GEOMETRY" ? "cancelled" : "failed");
         if (e.code === "STALE_GEOMETRY") { if (!fallback) waitForJournal(); return; }
         endOpening("failed");
-        hud.textContent = "3D build failed: " + e.message; return;
+        failure = "3D build failed: " + e.message; hudText(); return;
       }
       try {
         const layers = wantLayers() ? c.layers || c.staleLayers : c.layers;
         const unchanged = built.mesh === c && built.layers === layers && built.bodyRevision === c.bodyRevision;
-        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision};
+        built = {doc: d, revision, project, mesh: c, layers, bodyRevision: c.bodyRevision}; failure = "";
         if (wantLayers() && !layersCurrent(c)) layersSoon(c, d, project);
         if (d.stackup && toldStack !== d.stackup) {
           toldStack = d.stackup;
@@ -1443,7 +1444,7 @@ void main(){
         editCtrl?.onSceneRebuild?.();
         if (!cam || !same) { cam = initialCamera(c); savedCam = cam; }
         if (clip) clip.pos = Math.max(scene.box[clip.axis === "x" ? 0 : 1], Math.min(scene.box[clip.axis === "x" ? 3 : 4], clip.pos));
-        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + " components");
+        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + (scene.parts.length === 1 ? " component" : " components"));
         span?.ready(); span?.end("completed"); span = null;
         if (openingSpan && completeScene()) readyOpening();
         invalidate(); collisionsSoon();
@@ -1480,14 +1481,14 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), covered = coveredCopper(mask), selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
         const list = [];
         for (const x of b.instances) {
           if (!visibleInst(x)) continue;
-          let c = x.kind === "board" ? mask : x.kind === "copper" && opt.board ? covered : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
+          let c = x.kind === "board" ? over(x) : x.kind === "copper" && opt.board ? coveredCopper(over(x)) : x.color || [0.5, 0.5, 0.5], a = x.kind === "board" || (x.kind === "stiffener" && opt.xray) ? boardAlpha : x.kind === "enclosure" ? 0.3 : x.opacity ?? 1;
           if (x.id && (coll.ids.has(x.id) || scene.flagged?.has(x.id))) c = c.map((v, i) => v * 0.2 + errC[i] * 0.8);
           if (x.id && selected.has(x.id)) c = c.map((v, i) => v * 0.35 + selC[i] * 0.65);
           if (x === hover) c = c.map(v => v + (1 - v) * 0.28);
@@ -1684,6 +1685,7 @@ void main(){
     }
     function updateHover() {
       hoverPending = false;
+      if (!scene) return;
       if (measure) {
         measure.hover = pointer && !drag ? snapAt(pointer[0], pointer[1], {freePick: measureAlt}) : null;
         hudText();
@@ -1696,7 +1698,9 @@ void main(){
         hudText();
       }
     }
+    let failure = ""; // Why the board as it is now has no model: shown until one is built.
     function hudText() {
+      if (failure) { hud.textContent = failure; return; }
       const editHud = editCtrl?.hudText?.();
       if (editHud) { hud.textContent = editHud; return; }
       if (measure) {
@@ -1714,8 +1718,8 @@ void main(){
       if (hover) { const it = docOf()?.items?.find(i => i.id === hover.id); hud.textContent = [hover.ref, it?.value, hover.side, hover.boundsOnly ? "model box" : "", coll.ids.has(hover.id) ? "collides" : ""].filter(Boolean).join(" · "); return; }
       const warnings = (built.mesh?.layers && wantLayers() ? built.mesh.layerWarnings : []).concat(built.mesh?.bodyWarnings || []);
       // What the fold could not do as drawn; the view options list all of it.
-      const bends = !preview && fold.t > 0 && foldSrc && foldPlan()?.notes || [], more = bends.length - 1;
-      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + " more shapes could not be displayed." : warnings[0],
+      const bends = !preview && fold.t > 0 && foldSrc ? foldNotes() : [], more = bends.length - 1;
+      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + (warnings.length - 1 === 1 ? " more shape" : " more shapes") + " could not be displayed." : warnings[0],
         more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();
       if (!busy) { hud.textContent = text; return; }
@@ -1891,6 +1895,7 @@ void main(){
       } else if (!drag.held) moveDrag(p);
     }
     canvas.addEventListener("pointermove", e => {
+      if (!scene) return;
       const p = pos(e);
       if (e.pointerType === "touch") {
         if (touches.has(e.pointerId)) { e.preventDefault(); moveTouch(e.pointerId, p); }
@@ -2039,7 +2044,7 @@ void main(){
     const EDIT = /^(move-object|rotate|rotate-ccw|rotate-cw|flip-side|view3d-move|view3d-snap-face|view3d-rotate)$/;
     // True when the 3D view answers for the command, also when it refuses it: the 2D editor must not then run it.
     function command(a, param) {
-      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.("The 3D view is still opening."), true);
+      if (!scene) return (EDIT.test(a) || BLOCKED.test(a)) && (ctx.info?.(failure || "The 3D view is still opening."), true);
       if (EDIT.test(a)) {
         if (ctx.refused(a)) return true;
         const ctrl = attachEdit(globalThis.WaffleView3DEdit);

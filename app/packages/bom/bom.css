@@ -74,7 +74,6 @@
 .bom-mismatches {list-style:none;padding-left:4px}
 .bom-check {display:flex;align-items:center;gap:4px;font-size:var(--fs-12);color:var(--muted)}
 @media(max-width:680px){
-  .bom-dialog .ui-sheet-toolbar {flex-wrap:wrap}
   .bom-columns:not(.collapsed) {position:absolute;inset:0 0 0 auto;height:100%;--ui-drawer-shadow:var(--elev-sheet-drawer)}
   .bom-dialog .ui-sheet-body {position:relative}
   .bom-detail {flex-direction:column}

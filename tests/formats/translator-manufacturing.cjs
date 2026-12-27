@@ -436,6 +436,28 @@ const baselineFile = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/base
 const asSlot = baselineFile.replaceAll('geometryType="KEEPOUT_AREA_COMPONENT"', 'geometryType="HOLE_NON_PLATED"');
 const slots = T.import([file("slotted.idx", asSlot)], {translator:"idx"});
 assert.ok(row(slots, "Drilled hole").references.some(r => r.status === "approximated" && r.source.object && /inscribed diameter/.test(r.reason)));
+// Mechanical tools write other encodings: the declared one, or UTF-16 with its byte order mark; IDF names none.
+const accented = baselineFile.replace(/>R1</g, ">R\xe41<"), latin = s => Uint8Array.from(s, c => c.charCodeAt(0));
+const utf16 = new Uint8Array([0xff, 0xfe, ...new Uint8Array(Uint16Array.from(accented.replace('"UTF-8"', '"UTF-16"'), c => c.charCodeAt(0)).buffer)]);
+for (const bytes of [latin(accented.replace('"UTF-8"', '"ISO-8859-1"')), utf16])
+  assert.ok(T.import([file("other.idx", bytes)], {translator:"idx"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
+assert.ok(T.import([file("latin.emn", latin(emn.text.replace(/"R1"/, '"R\xe41"')))], {translator:"idf"}).provenance.mechanical.design.parts.some(p => p.ref === "R\xe41"));
+// A declaration that cannot be true, or that the content does not need, refuses nothing.
+const refs = bytes => T.import([file("other.idx", bytes)], {translator:"idx"}).provenance.mechanical.design.parts.map(p => p.ref);
+const named = (name, text = baselineFile) => text.replace('"UTF-8"', '"' + name + '"');
+for (const name of ["utf-16", "GB2312", "Shift_JIS", "Big5", "windows-1254", "x-none"]) assert.ok(refs(named(name)).includes("R1"), name);
+assert.ok(refs(named("windows-1254", accented)).includes("R\xe41"), "UTF-8 whatever is declared");
+assert.ok(refs(latin(named("utf-16", accented))).includes("R\xe41") && refs(latin(named("x-none", accented))).includes("R\xe41"));
+// A damaged character costs itself, not the file's others.
+for (const name of ["UTF-8", "x"]) {
+  const text = baselineFile.replace(/>R1</g, ">\u7535\u963b<").replace(/>U1</g, ">R!<"), bytes = new TextEncoder().encode(name === "x" ? text.replace(' encoding="UTF-8"', "") : text);
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] === 0x21 && bytes[i - 1] === 0x52) bytes[i] = 0xff;
+  assert.deepEqual(refs(bytes).filter(r => /[^ -~]/.test(r)).sort(), ["R\ufffd", "\u7535\u963b"]);
+}
+let chinese = true;
+try { new TextDecoder("gbk"); } catch { chinese = false; } // the JavaScriptCore shim has no such table
+if (chinese) for (const [name, raw, text] of [["GB2312", "\xd6\xd0", "\u4e2d"], ["GB_2312-80", "\xd6\xd0", "\u4e2d"], ["cp936", "\xd6\xd0", "\u4e2d"], ["cp932", "\x92\xef", "\u62b5"], ["CP949", "\xc0\xfa", "\uc800"]])
+  assert.ok(refs(latin(named(name, baselineFile.replace(/>R1</g, ">" + raw + "<")))).includes(text), name);
 const base = T.export("idx", mc, {date, captureBaseline:true});
 assert.ok(base.details.baseline.seq === 1 && Object.keys(base.details.baseline.objects).length > 1);
 const placed = structuredClone(mc), boardForChanges = placed.documents.find(d => d.kind === "pcb");
@@ -463,7 +485,6 @@ assert.deepEqual([changes.details.stats.changed,changes.details.baseline.seq,Waf
 async function workerBindings() {
   const {Worker} = require("node:worker_threads");
   require("../../app/worker-source.js");
-  require("../../app/shell/project-io-staging/release.js");
   for (const source of [undefined, WaffleImportWorkerSource]) {
     const worker = new Worker(path.join(__dirname, "../workers/import-worker.cjs"), {workerData:{source}});
     let id = 0;
@@ -499,28 +520,8 @@ async function workerBindings() {
       const received = await request({operation:"translate-import", files:[{name:tray.name, buffer:tray.bytes.buffer}], options:{translator:"step"}});
       assert.deepEqual(received.provenance.files[0].bytes, tray.bytes);
       assert.equal(received.provenance.mechanical.mesh.stats.triangles, mesh.stats.triangles);
-      // Exercise the desktop Release page's actual interceptor and cache using the worker above.
-      globalThis.document = {};
-      globalThis.WaffleLazy = {need: async name => { assert.equal(name,"WaffleTranslatorClient"); return client; }};
-      const cache = WaffleRelease.createCache();
-      const release = await WaffleRelease.generate(p, jobs, {date, cache});
-      assert.ok(release.report.ok, JSON.stringify(release.report.outputs.map(r => [r.kind,r.message])));
-      assert.deepEqual(hashes(release), hashes(boardRun.old));
-      assert.equal(release.stats.worker, jobs.outputs.length);
-      assert.ok(release.report.outputs.every(r => r.translationReports.length));
-      const onceMore = await WaffleRelease.generate(p, jobs, {date, cache});
-      assert.equal(onceMore.stats.cached, jobs.outputs.length);
-      // Import records can change in place, even when the project and source object are unchanged.
-      const provenance = [{files:[]}];
-      for (let run = 0; run < 2; run++) {
-        const imported = await WaffleRelease.generate(p, jobs, {date, cache, provenance});
-        assert.equal(imported.stats.cached, 0);
-        assert.equal(imported.stats.worker, jobs.outputs.length);
-        assert.deepEqual(hashes(imported), hashes(boardRun.old));
-      }
-      console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files, mesh and " + jobs.outputs.length + " desktop release rows.");
+      console.log((source ? "Embedded" : "Static") + " isolated worker matches all 14 fabrication files and the mesh.");
     } finally {
-      delete globalThis.document; delete globalThis.WaffleLazy;
       await worker.terminate();
     }
   }

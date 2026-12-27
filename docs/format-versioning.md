@@ -77,7 +77,7 @@ The immutable `schematic-curves` project carries the optional schematic fields t
 keeps as ordinary item and shape values: a symbol circle, a symbol editor arc, ellipses
 (`ellipse {a, b, sweep}`) and Bézier curves (`bezier {controlPoints}`) beside their points, a sheet
 arc in the board form, and the signal, polarity, tags, netClass and diffPair directive fields on wires
-and net labels. Releases 0.8.0 to 0.8.8 open, draw and re-save it with those fields intact.
+and net labels. Releases 0.8.0 to 0.8.9 open, draw and re-save it with those fields intact.
 [Physical project](../tests/fixtures/format-2/schematic-curves) · [Curves](../app/packages/schematic-authoring/sch-curves.js)
 
 The immutable `auto-junctions` project carries the optional junction field `auto: true`, which marks a junction
@@ -103,6 +103,21 @@ fold of 90°, 90° for one of -90°. That says the direction of every fold but a
 and re-save the project with the field intact; they show a fold down as a half turn up, as they always did, and an edit of
 the stack in them saves that. A half turn saved without the field reads as a fold up.
 [Physical project](../tests/fixtures/format-2/folded-bends) · [Folds](../app/kernel/format2/format-2-values.js)
+
+The immutable `pour-minimum-clearance` project carries the optional field `clearanceMode: "minimum"` on a polygon. A
+polygon's `clearance` replaces the gaps of the clearance rules. With the field it is only the least the pour keeps: a
+larger rule gap applies, a rule that goes below another replaces it, and the pour fills to the edge of keep-outs, as a
+KiCad zone does. Releases 0.8.0 to 0.8.8 open and re-save the project with the field intact;
+they refill such a pour with its own clearance alone, and their check of the copper reports where a rule asks for more.
+[Physical project](../tests/fixtures/format-2/pour-minimum-clearance) · [Pours](../app/packages/pcb-pours/polygon-pour.js)
+
+A layer stack edit in an older release loses flex data. Releases 0.8.0 to 0.8.8 keep the whole stack through every other
+edit of the board. Saving their Layer Stack Manager writes a stack of what they know, which leaves out free-standing
+stiffeners (`stackup.stiffeners`), the region that stays flat (`fixed` on a region) and every field they do not know, and
+turns a fold down into a half turn up. Edit the layer stack of a flexible board in a release that has these features. From
+0.8.9 on, a stack edit keeps the unknown fields of the stack and its rows, the bends, stiffeners and regions it
+cannot read, and the name of a substack the board does not have.
+[Layer stack](../app/packages/pcb-stackup/stackup.js)
 
 ## Board revisions
 

@@ -29,9 +29,12 @@ function assess(samples, seconds, model, stepLimit) {
   check("heapMiB", 6);
   check("domNodes", 64);
   check("detachedNodes", 8);
-  // Below both limits a new undoable edit deliberately adds storage. Test the store's upper
+  // The journal's copy of the project (shadowBytes) stays as large as the project, which the edits do not enlarge.
+  check("shadowBytes", 128 * 1024);
+  // undoBytes is what the steps hold. Below both limits a new undoable edit deliberately adds storage. Test the store's upper
   // bounds at every checkpoint and its steady-state trend once the history has filled.
-  const full = s => s.steps >= stepLimit || s.undoBytes >= s.undoBudget;
+  // (A trimmed history is under its budget by up to one step.)
+  const full = s => s.steps >= stepLimit || s.undoBytes >= .95 * s.undoBudget;
   check("undoBytes", 128 * 1024, full(tail[0]));
   if (samples.some(s => s.steps > stepLimit || (s.undoBytes > s.undoBudget && s.steps > 1))) {
     failures.push("undo store exceeded its configured retention bounds");
@@ -40,8 +43,7 @@ function assess(samples, seconds, model, stepLimit) {
   check("frameP95", Math.max(2, .2 * median(early.map(s => s.frameP95))));
   const frameP95 = percentile(tail.flatMap(s => s.frames), .95);
   if (frameP95 > 34) failures.push("sustained " + model + " pan p95 exceeds 34 ms");
-  // The irreducible current-model shadow can exceed a deliberately small history setting.
-  const excess = Math.max(0, ...samples.map(s => s.undoBytes - Math.max(s.undoBudget, s.shadowBytes)));
+  const excess = Math.max(0, ...samples.map(s => s.undoBytes - s.undoBudget));
   const history = {budgetBytes: samples[0].undoBudget, stepLimit, peakSteps: Math.max(...samples.map(s => s.steps)),
     peakBytes: Math.max(...samples.map(s => s.undoBytes)), firstAtLimitSecond: samples.find(full)?.t ?? null};
   return {tailSamples: tail.length, firstTailSecond: tail[0].t, lastSecond: tail.at(-1).t,

@@ -13,14 +13,11 @@ globalThis.WaffleDRCOnline = (() => {
   const FALLBACK_NET_WIDE = new Set(["unrouted", "modifiedPolygon", "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay", "componentClearance", "viaCount", "smtToPlane", "fabricationTestpointUsage", "assemblyTestpointUsage"]);
   const netWideSet = () => R()?.NET_WIDE || FALLBACK_NET_WIDE;
   const netScopedList = () => R()?.NET_SCOPED_TYPES || [...FALLBACK_NET_WIDE].filter(t => t !== "modifiedPolygon" && t !== "componentClearance");
-  // Checks that read poured copper (pcbDrawing.pours): a refill re-runs only these. Creepage Distance
-  // (creepage.js regionFeatures) measures poured regions too, so a pour that refills closer to a mains net
-  // shows its marker without another edit.
-  const COPPER_TYPES = new Set(["polygonConnect", "returnPath", "creepage"]);
-  // Checks that ask anywhere on the board which layers carry poured copper and of which nets (the plane nearest a track,
-  // the reference layers of a via): when that changes, they run once on the whole board.
-  const CARRIER_TYPES = new Set(["currentCapacity", "returnPathVia"]);
-  const carriersOf = doc => [...new Set(WaffleCopper.regions(doc).map(r => r.layer + ":" + (r.net || "")))].sort().join("\n");
+  // The rule types that read poured copper (pcbDrawing.pours), as rules.js declares them, each with what it reads of it.
+  const pouredTypes = (rules, types) => R().rulesReadingPours(rules?.list ?? R().migrate(rules).list, types);
+  // What the types that read "layers" see of the copper: which layers have some, of which nets, and the pours that
+  // were filled solid for want of hatch openings.
+  const carriersOf = doc => [...new Set(WaffleCopper.regions(doc).map(r => r.layer + ":" + (r.net || "") + (r.hatchSkipped ? ":" + r.polygon : "")))].sort().join("\n");
   // Each pour polygon's regions, as the board lists them.
   function regionsBy(doc) {
     const by = new Map();
@@ -35,13 +32,13 @@ globalThis.WaffleDRCOnline = (() => {
     return out;
   }
   const PAIRS = "diffPairsRouting", pairWideFinding = v => v.type === PAIRS && !v.check;
-  const isPourFinding = v => !!v && (v.type === "pourClearance" || v.what === "Pour clearance" || v.what === "Plane clearance" ||
-    v.what === "Hole clearance" || v.what === "Polygon clearance" || v.source === "Pour clearance" || v.source === "Plane clearance" || v.pour != null);
+  // A finding of poured copper: drc-pours.js's, or Z-axis Clearance's of a pour.
+  const isPourFinding = v => !!v && (v.poured === true || v.pour != null);
   const now = () => globalThis.performance?.now?.() ?? Date.now();
-  function localTypes(doc, shorts = true, includeCopper = true) {
+  function localTypes(doc, shorts = true) {
     const rules = R(), netWide = netWideSet();
     return (rules.checkedTypes || Object.keys(rules.types)).filter(
-      t => !netWide.has(t) && (shorts || t !== "short") && (includeCopper || !COPPER_TYPES.has(t)) && rules.checkSelected(doc, t, onlineMode)
+      t => !netWide.has(t) && (shorts || t !== "short") && rules.checkSelected(doc, t, onlineMode)
     );
   }
   function filterTypesByKinds(ruleTypes, items, extraIds, extraMap) {
@@ -112,6 +109,16 @@ globalThis.WaffleDRCOnline = (() => {
     return ids.size ? R().drc(WaffleCopper.part(doc, near(boxes, ids).filter(isStroke)), defs, rules, {compiled, scopeDoc: doc, project, types: ["flexRouting"], checkMode: "online", limit, stackNets: nets}).violations.filter(stackFinding) : [];
   }
   const ofNets = (v, nets) => v.subject.nets.some(n => nets.has(n));
+  // What the openings leave of a region's coverlay (flex-drc.js, check "coverlay") takes every opening, so it is measured
+  // again on the whole board after an edit of an object that can open it. A preview keeps what the last check said.
+  const coverlayFinding = v => v.type === "flexBuild" && v.check === "coverlay";
+  const opensCoverlay = i => !!i && (i.kind === "via" || i.kind === "pad" || i.kind === "part" || i.layer === "Top mask" || i.layer === "Bottom mask" || Number.isFinite(i.maskExpansion));
+  function coverlayBoxes(doc, defs, compiled) {
+    if (doc.stackup == null || !compiled.byType.flexBuild?.length) return [];
+    return (R().flexModel?.(doc, defs)?.regions || []).filter(g => g.coverlay.Top || g.coverlay.Bottom).map(g => g.box);
+  }
+  const coverlayLeft = ({doc, defs, rules, compiled, project, limit}) =>
+    R().drc(WaffleCopper.part(doc, doc.items.filter(opensCoverlay)), defs, rules, {compiled, scopeDoc: doc, project, types: ["flexBuild"], checkMode: "online", limit, coverlayLeft: true}).violations;
   // Shared local-neighborhood rule evaluation for BOTH incremental committed updates and pre-commit drag previews.
   // The features the edited objects produce now or produced before the edit (rules.js featuresOf), or
   // null when an object's state on either side is unknown (every feature).
@@ -138,7 +145,7 @@ globalThis.WaffleDRCOnline = (() => {
     const here = new Set(items.map(i => i.id)), marks = [];
     for (const v of listed) if (runSet.has(v.type) && touches(v)) { here.add(v.id).add(v.otherId); if (v.at) marks.push([...v.at, ...v.at]); }
     if (marks.length) items = withThose(here, marks);
-    const r = effective.length ? R().drc(WaffleCopper.part(doc, items), defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys, stackNets: null}) : {violations: []};
+    const r = effective.length ? R().drc(WaffleCopper.part(doc, items), defs, rules, {compiled, scopeDoc: doc, project, types: effective, checkMode: "online", limit, stackKeys, stackNets: null, coverlayLeft: false}) : {violations: []};
     return {fresh: r.violations.filter(v => touches(v) && !pairWideFinding(v)), runSet, touches, checked: items.length};
   }
   const orderPick = (order, wanted, overlayMap, hiddenSet) =>
@@ -246,7 +253,7 @@ globalThis.WaffleDRCOnline = (() => {
     const features = editFeatures(doc, defs, partIds, id => [placed(id) ?? null, overlayMap.get(id) ?? null]);
     const ev = evaluateLocalRegion({doc, defs, rules: rulesObj, compiled, project, nearBoxes, partIds, items, runTypes: allTypes.filter(t => t !== PAIRS),
       stackKeys: opts.stackKeys ?? lazyStack(doc, defs), hasDeletion: !!(hiddenSet && [...hiddenSet].some(id => !overlayMap.has(id))), features, limit: opts.limit ?? Infinity,
-      listed: (opts.baseViolations || []).concat(opts.waived || []), withThose: (ids, marks) => { for (const i of neighbors(marks)) ids.add(i.id); return orderPick(order(), ids, overlayMap, hiddenSet); }});
+      listed: (opts.baseViolations || []).concat(opts.waived || []).filter(v => !isPourFinding(v)), withThose: (ids, marks) => { for (const i of neighbors(marks)) ids.add(i.id); return orderPick(order(), ids, overlayMap, hiddenSet); }});
     let pairViolations = [], touchedPairs = null, netIdx = opts.netIndex || null;
     if (allTypes.includes(PAIRS) && !opts.capped?.has?.(PAIRS) && compiled.pairs?.size) {
       touchedPairs = new Set();
@@ -267,7 +274,7 @@ globalThis.WaffleDRCOnline = (() => {
         near: (boxes, ids) => previewNeighbors(doc, defs, boxes, ids, overlayMap, hiddenSet, {boxes: opts.boxes, order: opts.order, query: opts.query, oldBoxes: dragInfo.oldBoxes, boxIndex: dragInfo.boxIndex, boxIndexSink: opts.boxIndexSink}), limit: opts.limit ?? Infinity});
     }
     const freshLocal = ev.fresh.concat(pairViolations, stackViolations);
-    const touches = v => isPourFinding(v) ? false : stackFinding(v) ? ofNets(v, stackNets)
+    const touches = v => isPourFinding(v) || coverlayFinding(v) ? false : stackFinding(v) ? ofNets(v, stackNets)
       : pairWideFinding(v) ? !!(touchedPairs?.size && touchedPairs.has(pairOfFinding(v, compiled, overlayMap, opts.pairTracks?.of, netIdx?.byId)))
       : (ev.touches(v) && (ev.runSet.has(v.type) || v.type === "clearance"));
     const kept = (opts.baseViolations || []).filter(v => !touches(v));
@@ -374,13 +381,8 @@ globalThis.WaffleDRCOnline = (() => {
     // change the outline, stackup or a footprint in place, so compare their content instead.
     const geometry = hint?.outer ?? JSON.stringify([...docOuterFields(doc), hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
-    const polygons = globalThis.WafflePolygonPour, paths = globalThis.WaffleReturnPath, creepage = globalThis.WaffleCreepage;
-    // Clearance reads poured copper too: copper under a keep-out (pcb-draw.js keepoutViolations).
-    const keepouts = globalThis.WafflePCBDraw?.keepoutViolations;
-    const readsCopper = rules?.list?.some(r => r.enabled !== false &&
-      ((polygons && r.type === "polygonConnect") || (paths && r.type === "returnPath") || (creepage && r.type === "creepage") ||
-        (keepouts && r.type === "clearance") || CARRIER_TYPES.has(r.type)));
-    const copper = readsCopper ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
+    const polygons = globalThis.WafflePolygonPour, paths = globalThis.WaffleReturnPath;
+    const copper = pouredTypes(rules).size ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
     return {doc, project:hint?.project, defs:hint?.library ?? defs, geometry, copper, polygons, paths};
   }
   const PROJECT_DRC = ["signals", "classes", "viaTemplates", "multichannel", "variants", "activeVariant", "variantApplied", "assignments", "units", "layoutBlocks", "ruleSets", "parameters"];
@@ -406,17 +408,6 @@ globalThis.WaffleDRCOnline = (() => {
   function pick(doc, boxes, regions, dirty, order) {
     const ids = queryBoxes(doc, boxes, regions, dirty);
     return order ? order.pick(ids) : doc.items.filter(i => ids.has(i.id));
-  }
-  // A pour polygon resolves no geometry rows of its own (its copper belongs to the board), so it is
-  // found by the extent of its poured regions: a keep-out moved over the copper picks the polygon.
-  function pouredExtents(doc) {
-    const out = new Map();
-    for (const {polygon, bounds:b} of WaffleCopper.regions(doc)) {
-      if (!polygon || !Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) continue;
-      const u = out.get(polygon);
-      out.set(polygon, u ? [Math.min(u[0], b[0]), Math.min(u[1], b[1]), Math.max(u[2], b[2]), Math.max(u[3], b[3])] : b.slice());
-    }
-    return out;
   }
   const planeLayers = (doc, defs) => {
     const S = globalThis.WaffleStackup;
@@ -492,23 +483,8 @@ globalThis.WaffleDRCOnline = (() => {
     for (const [x, y] of pts) if (Number.isFinite(x) && Number.isFinite(y)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     return x0 <= x1 ? [x0, y0, x1, y1] : null;
   }
-  function withPours(doc, bounds) {
-    if (!bounds) return bounds;
-    let poured = null;
-    return item => bounds(item) ?? (item.kind === "polygon" ? (poured ??= pouredExtents(doc)).get(item.id) ?? polyBounds(item.points) : null);
-  }
-  // After a refill, move each polygon's box to its new copper (the spatial index follows).
-  function repoured(doc, boxes) {
-    if (!boxes) return;
-    const poured = pouredExtents(doc), index = spatialPicks.get(boxes);
-    for (const item of doc.items) {
-      if (item.kind !== "polygon" || !boxes.has(item.id)) continue;
-      const old = boxes.get(item.id), next = poured.get(item.id) ?? polyBounds(item.points) ?? old;
-      if (old === next || old && next && old.every((v, k) => v === next[k])) continue;
-      boxes.set(item.id, next);
-      if (index) {index.remove(item.id); index.insert(item.id, 0);}
-    }
-  }
+  // A pour polygon resolves no geometry rows of its own (its copper belongs to the board): it is found by its outline.
+  const withOutlines = bounds => bounds && (item => bounds(item) ?? (item.kind === "polygon" ? polyBounds(item.points) : null));
   // limit: the findings a check keeps per rule (rules.js drc's limit). By default every one: a check of
   // the objects near an edit then gives what a full check gives without checking a type on the whole
   // board, as it must for a rule that found more than the limit (a full check keeps the first ones it
@@ -532,14 +508,14 @@ globalThis.WaffleDRCOnline = (() => {
     // other objects.
     let scan = null;
     function boundsOf(doc, defs, project, view, key) {
-      if (view) return withPours(doc, item => ownerBounds(view,doc,item.id));
+      if (view) return withOutlines(item => ownerBounds(view,doc,item.id));
       const receipts = globalThis.WaffleGeometryReceipts;
-      if (scan && receipts && key != null && scan.key === key && scan.doc === doc && scan.defs === defs && scan.project === project) return withPours(doc, scan.bounds);
+      if (scan && receipts && key != null && scan.key === key && scan.doc === doc && scan.defs === defs && scan.project === project) return withOutlines(scan.bounds);
       scan = null;
       if (!doc.items.length || !receipts || !globalThis.WaffleGeometryMaterial || !globalThis.WaffleMaskOpenings) return null;
       const made = receipts.boardItemBounds(project ?? globalThis.WaffleSignals?.projectOf?.(doc) ?? {documents:[doc],library:[...defs.values()]},doc,defs);
       if (made) scan = {doc, defs, project, key:null, bounds:made};
-      return withPours(doc, made);
+      return withOutlines(made);
     }
     const keepScan = () => {
       if (!scan || !state || scan.doc !== state.doc) return;
@@ -700,7 +676,6 @@ globalThis.WaffleDRCOnline = (() => {
         compiled, reader, ...copperLayers, issues: compiled.measurementIssues.size, ...indexBoard(doc, bounds), revision: hint?.geometry?.revision, floor: hint?.floor,
         violations: r.violations, netWide: nw, netIndex, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
         thermals: {by: thermals, regions: thermals.state === "current" ? regionsBy(doc) : null, due: {polygons: new Set(), nets: new Set()}, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
-        pourRegions: regionsBy(doc),
         capped: overCap(r.rules, doc), pairs: pairTracks(doc, compiled),
         content: hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null
       });
@@ -731,9 +706,15 @@ globalThis.WaffleDRCOnline = (() => {
       if (changed.has("width")) for (const view of [compiled, state.compiled].filter(Boolean))
         for (const [type, rs] of Object.entries(view.byType)) if (rs.some(r => [r.scopePlan, r.scope2Plan].some(p => p?.dependencies.includes("rule:MinWidth")))) changed.add(type);
       for (const t of changed) if (!SELF.has(t)) return null;
+      const off = (t, set) => R().checkOff(doc.ruleCheckSelection?.online, t, () => set);
+      if ([...changed].some(t => off(t, a) !== off(t, b))) return null;
+      // The pair check leaves to Clearance the gap of a pair that no Clearance rule governs.
+      const pairNeed = [compiled, state.compiled].some(c => c && R().pairClearance(c, doc));
+      if (changed.has("clearance") && pairNeed) changed.add("diffPairsRouting");
       const nwSet = new Set(netScoped()), local = new Set(types()), run = new Set([...changed].filter(t => local.has(t)));
       const nwRun = [...changed].filter(t => nwSet.has(t) && R().checkSelected(doc, t, onlineMode));
       let list = state.violations, nwList = state.netWide || [], store = state.certs, fromStore = null;
+      if (run.has("clearance") && pairNeed) state.certs = store = null;
       if (run.has("clearance") && store && !compiled.diagnostics.some(d => d.type === "clearance")) {
         const s = store.setRules(rules), kept = !s.rebuild && store.relabel(list.filter(v => v.type === "clearance" && !CERTS().isPair(v)));
         if (kept) { fromStore = store.violations().concat(kept); run.delete("clearance"); } else state.certs = store = null;
@@ -833,26 +814,28 @@ globalThis.WaffleDRCOnline = (() => {
       // A refill refreshes the board-wide checks that read poured copper.
       // Local edit slices leave those findings to the final whole-board pass.
       const copperChanged = state.copper !== deps.copper;
+      const readsPours = pouredTypes(rules, types()), onLayers = [...readsPours.keys()].filter(t => readsPours.get(t) === "layers");
+      // Those that read only which layers have copper run once on the whole board when that changed (boardWide), and
+      // near an edit otherwise.
       const carriers = copperChanged ? carriersOf(doc) : state.carriers;
       if (carriers !== state.carriers) {
         state.carriers = carriers;
-        for (const t of types()) if (CARRIER_TYPES.has(t) && state.compiled.byType[t]?.length) state.capped.add(t);
+        for (const t of onLayers) state.capped.add(t);
       }
-      // Polygon Connect and Return Path read the copper and the items themselves, not the extracted board
-      // features (only Creepage Distance does): an empty extraction spares a pass over the board.
-      const copperGeo = () => types().includes("creepage") && state.compiled.byType.creepage?.length || !R().kit?.extract ? null : {geo: R().kit.extract(WaffleCopper.part(doc, []), defs)};
-      // A refill: Return Path and Creepage Distance on the whole board, Polygon Connect and keep-outs over the
-      // poured copper for the polygons whose regions were replaced (and those due: edited, or of a net edited).
+      // The one that reads each pour's copper alone runs near an edit too, and after a refill for the pours (pourLayers).
+      for (const [t, reads] of readsPours) if (reads === "layers" || reads === "pours") readsPours.delete(t);
+      // A check that reads the copper and the items themselves, not the extracted board features, is given an empty
+      // extraction, which spares a pass over the board.
+      const noFeatures = () => R().kit?.extract ? {geo: R().kit.extract(WaffleCopper.part(doc, []), defs)} : null;
+      // A refill: the other types that read poured copper on the whole board, and Polygon Connect for the polygons
+      // whose regions were replaced (and those due: edited, or of a net edited).
       const refreshCopper = (violations, due) => {
-        const T = types().filter(t => COPPER_TYPES.has(t) && t !== "polygonConnect"), geo = copperGeo();
-        const regions = regionsBy(doc), replaced = repouredPolygons(state.pourRegions, regions);
-        const r = T.length ? runDrc(doc, defs, rules, state.compiled, hint?.project, T, geo) : {violations: []};
-        repoured(doc, state.boxes);
-        violations = violations.filter(v => !T.includes(v.type)).concat(r.violations);
-        violations = thermalChecks(violations, due, geo);
-        violations = pourKeepouts(violations, state.pourRegions ? new Set([...replaced, ...due.polygons]) : null);
-        state.pourRegions = regions;
-        return violations;
+        const geo = noFeatures();
+        for (const reads of ["board", "features"]) {
+          const T = [...readsPours].filter(([t, x]) => x === reads && t !== "polygonConnect").map(([t]) => t);
+          if (T.length) violations = violations.filter(v => !T.includes(v.type)).concat(runDrc(doc, defs, rules, state.compiled, hint?.project, T, reads === "board" ? geo : null).violations);
+        }
+        return pourLayers(thermalChecks(violations, due, geo));
       };
       // Polygon Connect, polygon by polygon (rules.js thermalsBy). The engine keeps each polygon's findings
       // (state.thermals.by) as of its regions then (regions): a polygon is checked again when its regions
@@ -861,15 +844,16 @@ globalThis.WaffleDRCOnline = (() => {
       // pending: an edit not yet refilled) nothing shows and what is due waits; other rules, library or board
       // fields check every polygon.
       const starved = v => v.type === "polygonConnect" && v.what !== "Rule scope";
-      const thermalChecks = (violations, due, geo = copperGeo()) => {
+      const thermalChecks = (violations, due, geo = noFeatures()) => {
         if (!types().includes("polygonConnect")) return violations;
         const held = state.thermals, regions = regionsBy(doc);
         const kept = !!held?.regions && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig;
-        let ids = null, nets = null;
+        let ids = null, nets = null, list;
+        const polygons = () => list ??= globalThis.WafflePackedBoard.ofKind(doc.items, "polygon");
         if (kept) {
           ids = new Set([...held.due.polygons, ...due.polygons, ...repouredPolygons(held.regions, regions)]);
           nets = new Set([...held.due.nets, ...due.nets]);
-          if (nets.size) for (const i of doc.items) if (i.kind === "polygon" && nets.has(i.net || "")) ids.add(i.id);
+          if (nets.size) for (const i of polygons()) if (nets.has(i.net || "")) ids.add(i.id);
         }
         const by = new Map(), P = globalThis.WafflePolygonPour;
         // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
@@ -884,7 +868,7 @@ globalThis.WaffleDRCOnline = (() => {
           // The polygons due on a board of their own with the objects on their nets (their possible targets,
           // rules.js thermalTargets), in board order; the rules read the whole board (scopeDoc).
           const targets = R().kit.thermalTargets(doc, defs, state.netIndex), items = new Set(), rank = i => state.netIndex.rank.get(i.id) ?? Infinity;
-          for (const i of doc.items) if (i.kind === "polygon" && ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
+          for (const i of polygons()) if (ids.has(i.id)) { items.add(i); for (const t of targets(P.settings(i).net)) items.add(t); }
           runDrc(WaffleCopper.part(doc, [...items].sort((a, b) => rank(a) - rank(b))), defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, scopeDoc: doc, thermalsBy: by, thermalPolygons: ids});
         } else runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by});
         // The list's starved thermals are this check's alone: any finding of the type another pass put there (a
@@ -901,18 +885,13 @@ globalThis.WaffleDRCOnline = (() => {
         state.thermals = {by: next, regions, due: noneDue(), state: by.state, ...keys};
         return rest.concat([...next.values()].flat());
       };
-      // Poured copper under a keep-out (Clearance) reads the copper: after a refill, re-check the poured
-      // polygons (ids; null: every one) against the keep-outs, on a board of just those objects.
-      const pourKeepouts = (violations, ids) => {
-        const D = globalThis.WafflePCBDraw;
-        if (!D?.keepoutViolations || !types().includes("clearance")) return violations;
-        const polygons = new Set(), owners = new Set(), items = [];
-        for (const i of doc.items) {
-          if (i.kind === "polygon") { if (!ids || ids.has(i.id)) { polygons.add(i.id); items.push(i); } }
-          else if (D.isKeepout(i) || i.kind === "part" && Waffle.placedFootprint(defs, i, doc)?.shapes?.some(s => D.isKeepout(s))) { owners.add(i.id); items.push(i); }
-        }
-        const mine = v => v.type === "clearance" && v.what === "Keep-out" && (ids ? ids.has(v.id) : polygons.has(v.id)) && owners.has(v.otherId), kept = violations.filter(v => !mine(v));
-        return polygons.size && owners.size ? kept.concat(runDrc(WaffleCopper.part(doc, items), defs, rules, state.compiled, hint?.project, ["clearance"], {scopeDoc: doc}).violations.filter(mine)) : kept;
+      // Region Layer Availability reads the copper of the pours, on a board with regions (rigid-flex.js): a refill
+      // checks them all again, also one that was only an outline and now holds no copper.
+      const pourLayers = violations => {
+        const pours = doc.stackup?.regions?.length && types().includes("flexLayers") ? globalThis.WafflePackedBoard.ofKind(doc.items, "polygon") : [];
+        if (!pours.length) return violations;
+        const ids = new Set(pours.map(i => i.id)), mine = v => v.type === "flexLayers" && ids.has(v.id);
+        return violations.filter(v => !mine(v)).concat(runDrc(WaffleCopper.part(doc, pours), defs, rules, state.compiled, hint?.project, ["flexLayers"], {scopeDoc: doc}).violations.filter(mine));
       };
       // What changed objects make due for those checks: the polygons among them and the nets they are and
       // were on (a part's pins, and a footprint pad's own net where the part names none). (A moved keep-out
@@ -1018,9 +997,12 @@ globalThis.WaffleDRCOnline = (() => {
       const due = dueOf(dirty, S, changedItems, state.thermalDue ? {polygons: new Set(state.thermalDue.polygons), nets: new Set(state.thermalDue.nets)} : undefined);
       const regions = extentsOf(dirty,changedItems,delta,physical);
       if (!regions) return rebuild("geometry unavailable");
+      const sidesOf = id => [S.objects?.get?.(id)?.was?.item, changedItems?.get?.(id) ?? state.order.get(id)];
       const flexNear = dirty.size && kinds.includes("flexRouting") ? flexBoxes(doc, defs, state.compiled) : null;
       if (flexNear) for (const [id, bs] of regions) if (bs.some(b => meetsAny(b, flexNear)))
-        for (const i of [S.objects?.get?.(id)?.was?.item, changedItems?.get?.(id) ?? state.order.get(id)]) if (isStroke(i)) stackNets.add(i.net || "");
+        for (const i of sidesOf(id)) if (isStroke(i)) stackNets.add(i.net || "");
+      const covered = dirty.size && kinds.includes("flexBuild") ? coverlayBoxes(doc, defs, state.compiled) : [];
+      const coverlayDue = covered.length > 0 && [...regions].some(([id, bs]) => bs.some(b => meetsAny(b, covered)) && sidesOf(id).some(opensCoverlay));
       const pending = state.pending, tracked = known || !reader.own;
       if (!dirty.size && !pending?.length) {
         if (copperChanged) state.violations = refreshCopper(state.violations, noneDue());
@@ -1048,9 +1030,10 @@ globalThis.WaffleDRCOnline = (() => {
       // journal: what the edit changed), not from the objects near the edit, which see part of an island.
       const all = types(), whole = all.includes("short") ? hint?.connections ?? connections(doc, defs, hint) : null;
       // Polygon Connect is checked polygon by polygon below (thermalChecks), never near an edit.
-      const store = state.certs, local = all.filter(t => t !== "polygonConnect" && !(copperChanged && COPPER_TYPES.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
+      const store = state.certs, local = all.filter(t => t !== "polygonConnect" && !(copperChanged && readsPours.has(t)) && !state.capped.has(t) && !(whole && t === "short"));
       const noClear = store ? local.filter(t => t !== "clearance") : local;
       if (store && dirty.size) store.update(dirty, changedItems);
+      const pairNeed = !!store && !!R().pairClearance(state.compiled, doc);
       const time = typeof opts?.timeRemaining === "function" ? opts.timeRemaining : null;
       for (; k < parts.length; k++) {
         const tp = now();
@@ -1060,8 +1043,9 @@ globalThis.WaffleDRCOnline = (() => {
         // Authored checks (for example component height) also have subjects that
         // emit no physical geometry. Include them by id with no spatial neighbours.
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true);
+        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, a pair no Clearance rule governs).
+        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
+          !(pairNeed && violations.some(v => v.what === R().PAIR_CLEARANCE && (part.has(v.id) || part.has(v.otherId))));
         const features = editFeatures(doc, defs, part, id => {
           const o = S.objects?.get?.(id);
           if (o) return [o.was?.item ?? null, o.now?.item ?? null];
@@ -1074,8 +1058,8 @@ globalThis.WaffleDRCOnline = (() => {
         });
         // A scope that lacked a measurement here leaves the check incomplete.
         if (state.compiled.measurementIssues.size) return rebuild("rule scope incomplete");
-        violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && COPPER_TYPES.has(v.type)) ||
-          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v)).concat(ev.fresh);
+        violations = violations.filter(v => !ev.touches(v) || !ev.runSet.has(v.type) || (copperChanged && readsPours.has(v.type)) ||
+          (skip && v.type === "clearance") || pairWideFinding(v) || stackFinding(v) || coverlayFinding(v)).concat(ev.fresh);
         checked += ev.checked;
         partMs = Math.max(partMs * .5, now() - tp);
       }
@@ -1095,6 +1079,7 @@ globalThis.WaffleDRCOnline = (() => {
       if (!left) violations = copperChanged ? refreshCopper(violations, due) : thermalChecks(violations, due);
       if (all.includes(PAIRS) && !state.capped.has(PAIRS)) violations = pairWide(violations, dirty);
       if (!left && stackNets.size && !state.capped.has("flexRouting")) violations = stackWide(violations);
+      if (coverlayDue && !state.capped.has("flexBuild")) violations = violations.filter(v => !coverlayFinding(v)).concat(coverlayLeft({doc, defs, rules, compiled: state.compiled, project: hint?.project, limit: LIMIT}));
       if (!left) violations = boardWide(violations);
       let netWide = state.netWide || [], checkedNets = null;
       if (!left && hint?.netWide !== false && touchedNets.size) {
@@ -1126,17 +1111,16 @@ globalThis.WaffleDRCOnline = (() => {
     // Project the batch findings into online marker types, and seed the live engine when needed.
     // batchOptions.reader (else .journal): the journal the engine reads later edits from (as update's hint).
     function seed(doc, defs, rules, violations, at, outer, library, pours, project, batchOptions, geometry, floor) {
-      const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type));
+      const keep = new Set(types(doc)), local = violations.filter(v => keep.has(v.type) && !v.poured);
       const nwKeep = new Set(netScoped()), netWide = violations.filter(v => nwKeep.has(v.type));
       // A batch can omit online-only checks. The next online pass must check the whole board.
       if (batchOptions?.seedOnline === false || geometry === null || [...keep].some(t => !R().checkSelected(doc, t, batchOptions))) { state = null; return local; }
       const deps = dependencies(doc, defs, rules, {outer, library, pours, project});
       // An engine that already follows this board at this journal position holds its item extents, and
       // the spatial index over them: a Manual DRC of a checked board keeps both instead of resolving
-      // every object again. Poured polygons follow their copper (repoured), as after a refill.
+      // every object again.
       const held = state && !geometry && batchOptions?.ordered && state.doc === doc && state.boxes && !state.reader.own && !state.revision &&
         at != null && state.at === at && state.floor === floor && state.geometry === deps.geometry && state.defs === deps.defs && !state.pending?.length ? state.boxes : null;
-      if (held) repoured(doc, held);
       const index = held ? {boxes: held} : indexBoard(doc, boundsOf(doc, defs, project, geometry, null)), rulesSig = JSON.stringify(rules);
       const {reader, compiled} = started(doc, defs, rules, project, storeOf(batchOptions), outsideKey(rulesSig, deps), batchOptions?.compiled);
       // A batch keeps fewer findings per rule (batchOptions.limit, 2,000 by default) and says how many each
@@ -1187,7 +1171,7 @@ globalThis.WaffleDRCOnline = (() => {
       const project = nwOpts.project ?? (sameDoc ? state.project : null), compiled = nwOpts.compiled ?? (sameDoc ? state.compiled : null);
       const netIdx = nwOpts.netIndex ?? (sameDoc ? (state.netIndex ??= R().itemNetIndex?.(doc) ?? null) : null);
       const callOpts = {...nwOpts, project, ...(compiled ? {compiled} : null), ...(netIdx ? {netIndex: netIdx} : null)};
-      const r = globalThis.WaffleDRC?.checkNets ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, callOpts) : R().drc(doc, defs, rules, {...callOpts, netFilter: targetNets, scopes: false});
+      const r = globalThis.WaffleDRC?.checkNets ? globalThis.WaffleDRC.checkNets(doc, defs, rules, targetNets, callOpts) : R().checkBoard(doc, defs, rules, {...callOpts, netFilter: targetNets, scopes: false});
       if (sameDoc && nwOpts.updateNetWide !== false && r.checkedNets?.length) {
         const updatedTypes = new Set((nwOpts.types || netScoped()).filter(t => netWideSet().has(t) && (unrouted || t !== "unrouted")));
         if (updatedTypes.size) state.netWide = spliceNetWide(doc, state.netWide, r.violations, new Set(r.checkedNets), updatedTypes, netIdx, compiled, project);
@@ -1284,7 +1268,10 @@ globalThis.WaffleDRCOnline = (() => {
     if (budgetMs <= 0) return empty([...changedSet], true);
     const project = opts?.project, sourceRules = rulesApi.stored?.(doc, project);
     const rawRules = rules?.set && rules?.byType ? rules.set : (rules ?? sourceRules ?? rulesApi.defaults());
-    let candidateTypes = localTypes(doc, true, false);
+    // The poured copper is as it was before the drag. A type that measures it with other objects is left out; one that
+    // reads only which layers have some is given it; the others get a board without it.
+    const readsPours = pouredTypes({list: Object.keys(rulesApi.types).map(type => ({type}))}), onLayers = t => readsPours.get(t) === "layers";
+    let candidateTypes = localTypes(doc).filter(t => !["board", "features"].includes(readsPours.get(t)));
     if (!candidateTypes.length) return empty([...changedSet]);
     const reach = reachOf(rawRules);
 
@@ -1338,7 +1325,7 @@ globalThis.WaffleDRCOnline = (() => {
       ? rulesApi.kit.compile((rulesApi.migrate || rulesApi.kit.migrate)(rawRules), {doc, defs, project, explicit: rawRules !== sourceRules})
       : rulesApi.compiled(doc, {rules: rawRules, defs, project});
     if (now() - t0 > budgetMs) return empty(foundChangedIds, true);
-    const sub = doc.pcbDrawing?.pours?.length ? {...doc, items: subItems, pcbDrawing: {...doc.pcbDrawing, pours: []}} : {...doc, items: subItems};
+    const near = WaffleCopper.part(doc, subItems), sub = doc.pcbDrawing?.pours?.length ? {...near, pcbDrawing: {...doc.pcbDrawing, pours: []}} : near;
     const silk = orderedTypes.some(type => rulesApi.RULE_READS?.[type]?.includes("silk") ?? true);
     const geo = rulesApi.kit?.extract ? rulesApi.kit.extract(sub, defs, {project, stackKeys: lazyStack(doc, defs), ...(orderedTypes.includes("sameNetClearance") && {padSlots: true}), ...(!silk && {silk: false})}) : undefined;
     const inSearch = p => !!p && searchBoxes.some(b => C.inside(p, b));
@@ -1349,7 +1336,7 @@ globalThis.WaffleDRCOnline = (() => {
     for (const type of orderedTypes) {
       if (now() - t0 > budgetMs) { partial = true; break; }
       if (compiled.byType && !compiled.byType[type]?.length) continue;
-      const r = rulesApi.drc(sub, defs, rawRules, {
+      const r = rulesApi.drc(onLayers(type) ? near : sub, defs, rawRules, {
         compiled, scopeDoc: doc, project, types: [type], checkMode: "online", limit, ...(geo ? {geo} : null)
       });
       for (const v of r.violations || []) {
@@ -1375,8 +1362,9 @@ globalThis.WaffleDRCOnline = (() => {
   // other requests can advance the board in between two clearance checks.
   // order: the online engine's board order at this version, when it has it (engine.order).
   function pourSteps(session, doc, defs, rules, project, version, journal, features = null, board = null) {
-    if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project});
-    return session.steps(doc,defs,rules,{project,seq:version?.seq,journal,features,board,
+    const types = R().pourChecks(doc,onlineMode);
+    if (!session) return WaffleDRCPours.steps(doc,defs,rules,{project,types});
+    return session.steps(doc,defs,rules,{project,types,seq:version?.seq,journal,features,board,
       key:version ? version.floor + "/" + version.library + "/" + outerPrint(doc,project) : null});
   }
   return {create:online,preview:evaluatePreview,previewTentative,PREVIEW_MAX_ITEMS,extent:itemExtent,signature,snapshots,reachOf,pick,pourSteps,get NET_WIDE() { return netWideSet(); },spliceNetWide,dragItems,dragOverlay,toIdSet,isPourFinding,planeState,planeKeeper};

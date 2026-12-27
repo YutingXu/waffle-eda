@@ -7,12 +7,12 @@
 // A finding, made by its engine's finding() from the engine's own shape (kept as the non-enumerable `raw`):
 //   {key, check, source, ruleId?, ruleName?, ruleSet?, origin?, severity: fatal|error|warning|hint,
 //    domain: schematic|layout, doc, objects: [{doc, id, role?}], at: [{doc, point}], subject?,
-//    measure?: {actual, required, limit: min|max, unit}, text, hint?, waiver?: {id, state}}
+//    measure?: {actual, required, limit: min|max, unit}, text, hint?, waiver?: {id, state}}; text(v, unit) for a reader in mil
 //   key = check + ":" + hash(rule name | sorted object ids | meaning signature). Keys are saved in projects
 //   (waivers): the same finding must always give the same key. `keys`: others it had before.
 //
-// A check is {id, source (its engine), ruleTypes, domains, tiers, module, incremental, cost, origin?, title?} and,
-// when it asks the same physical question as another engine's check:
+// A check is {id, source (its engine), title?, netWide? (about whole nets, so live checking reports it apart)} and, when
+// it asks the same physical question as another engine's check:
 //   into   the check it merges into (its own id stays valid in filters and MCP)
 //   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several (it
 //          also says which hints a reported finding hides)
@@ -57,21 +57,23 @@ globalThis.WaffleFindings = (() => {
   const OPT_FIELDS = ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver"];
   function make(fields, raw) {
     const v = {key: fields.key, check: fields.check, source: fields.source, severity: fields.severity, domain: fields.domain, doc: fields.doc ?? null,
-      objects: fields.objects || [], at: fields.at || [], text: String(fields.text ?? "")};
+      objects: fields.objects || [], at: fields.at || [], text: globalThis.Waffle.units.sentence(fields.text)};
     for (let i = 0; i < OPT_FIELDS.length; i++) { const k = OPT_FIELDS[i], val = fields[k]; if (val != null && val !== "") v[k] = val; }
     // Other keys the same finding had (a waiver made under one of them still finds it).
     if (fields.keys?.length) Object.defineProperty(v, "keys", {value: fields.keys, enumerable: false});
+    if (Array.isArray(fields.text)) Object.defineProperty(v, "said", {value: fields.text, enumerable: false});
     Object.defineProperty(v, "raw", {value: raw, enumerable: false});
     return v;
   }
+  // A finding's text for a reader in `unit` (made from parts, it is kept in mm: Waffle.units.sentence).
+  const text = (v, unit) => v.said ? globalThis.Waffle.units.sentence(v.said, unit) : v.text;
 
   // ---------------------------------------------------------------- engines and their checks
   const ENGINES = new Map(), CHECKS = new Map(), ID = /^(?:schematic|layout|cross)\.[A-Za-z][\w.-]{0,60}$/;
   const MERGES = new Map(), INTO = new Map(); // a check → the ids merged into it; one of those → the check
   let ordered = [];
   function own(engine, spec) {
-    CHECKS.set(spec.id, Object.freeze({domains: [spec.id.split(".")[0]], incremental: "doc", cost: "cheap", ...spec, source: engine.id,
-      ruleTypes: Object.freeze([...(spec.ruleTypes || [])]), tiers: Object.freeze([...(spec.tiers || ["error", "warning"])])}));
+    CHECKS.set(spec.id, Object.freeze({...spec, source: engine.id}));
     if (spec.into) { INTO.set(spec.id, spec.into); MERGES.set(spec.into, [...(MERGES.get(spec.into) || []), spec.id]); }
   }
   function provide(spec) {
@@ -95,7 +97,7 @@ globalThis.WaffleFindings = (() => {
     for (const e of ordered) if (e.grows && (id === undefined || e.grows.test(id))) for (const c of e.checks()) if (!CHECKS.has(c.id) && ID.test(c.id)) own(e, c);
   }
   const check = id => CHECKS.get(id) || (late(id), CHECKS.get(id)) || null;
-  const checks = f => (late(), [...CHECKS.values()]).filter(e => !f || (!f.source || e.source === f.source) && (!f.domain || e.domains.includes(f.domain)));
+  const checks = f => (late(), [...CHECKS.values()]).filter(e => !f?.source || e.source === f.source);
   // Display title of a check: the engine's own when it is loaded.
   function title(id) {
     const e = check(id), rest = id.slice(id.indexOf(".") + 1);
@@ -163,22 +165,26 @@ globalThis.WaffleFindings = (() => {
       if (!Array.isArray(x)) {
         res.push(INTO.has(x.check) ? mergedView(x, [x]) : x);
       } else {
-        const p = pick(x);
-        if (Array.isArray(p)) { for (let j = 0; j < p.length; j++) res.push(p[j]); }
-        else res.push(p);
+        for (const g of rowsOf(x)) {
+          let best = g[0];
+          for (const v of g) if (cmpPick(v, best) < 0) best = v;
+          res.push(mergedView(best, g));
+        }
       }
     }
     return res;
   }
   const cmpPick = (a, b) => RANK[a.severity] - RANK[b.severity] ||
     ((b.measure?.required ?? -Infinity) - (a.measure?.required ?? -Infinity)) * (a.measure?.limit === "max" ? -1 : 1);
-  // Findings of different engines about the same objects merge; two of one engine (two acid traps on one
-  // track) are separate findings and stay apart.
-  function pick(g) {
-    if (new Set(g.map(v => v.source)).size < g.length) return g.map(v => mergedView(v, [v]));
-    let best = g[0];
-    for (const v of g) if (cmpPick(v, best) < 0) best = v;
-    return mergedView(best, g);
+  // The rows a group makes, each the findings it stands for. Findings of different engines about the same objects merge;
+  // two of one engine (two acid traps on one track) are separate findings and stay apart, as are findings at different
+  // pads of a part (within, Waffle.about). One that names no pad goes with the first.
+  function rowsOf(g) {
+    const pads = new Map();
+    for (const v of g) { const p = v.raw?.within || "", row = pads.get(p); if (row) row.push(v); else pads.set(p, [v]); }
+    const loose = pads.get("");
+    if (loose && pads.size > 1) { pads.delete(""); pads.values().next().value.push(...loose); }
+    return [...pads.values()].flatMap(row => new Set(row.map(v => v.source)).size < row.length ? row.map(v => [v]) : [row]);
   }
   // The kept finding under the merged check id; which limit bound it, and the others it stands for. The same
   // object while its findings are the same ones (each report merges again; its readers keep their rows).
@@ -212,7 +218,9 @@ globalThis.WaffleFindings = (() => {
     const fab = v.origin?.kind === "fab";
     if (others.length || fab) {
       const by = fab ? "the fab's limit" + (v.origin.preset ? " (" + v.origin.preset + ")" : "") : "rule " + (v.ruleName || title(v.check));
-      out.text = v.text + (others.length ? " · stricter of the rule and the fab's limit: " + by + " applied" : "");
+      const which = others.length ? " · stricter of the rule and the fab's limit: " + by + " applied" : "";
+      out.text = v.text + which;
+      if (v.said) Object.defineProperty(out, "said", {value: [v.said, which], enumerable: false});
       out.bound = fab ? "fab" : "rule";
       if (fab || others.some(x => x.origin?.kind === "fab")) out.fab = true;
       if (others.length) out.merged = others.map(x => x.check);
@@ -253,6 +261,6 @@ globalThis.WaffleFindings = (() => {
     return out;
   }
 
-  return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make,
-    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, placeOf, merge, run});
+  return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text,
+    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

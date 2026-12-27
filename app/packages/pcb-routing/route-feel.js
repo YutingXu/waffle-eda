@@ -368,13 +368,15 @@ globalThis.WaffleRouteFeel = (() => {
   const layerIdx = l => WaffleLayers.index(l);
   const viaSpan = v => WaffleLayers.copperSpan(v);
   const padLayer = (pad, part) => WaffleLayers.padLayer(part, pad);
-  // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
+  // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label, here?}.
   function pads(p, r) {
     const h = host(), A = globalThis.Waffle; if (!h || !A) return [];
-    const d = h.doc(), defs = h.defs(), view = h.view(), out = [];
+    const d = h.doc(), defs = h.defs(), view = h.view(), out = [], regions = WaffleLayers.regionsOf(d);
+    // The layers a hole has lands on where its board region lacks others, for the filter.
+    const on = (pad, part) => { const here = WaffleLayers.holeLayers(pad, part, d, regions); return here && {here}; };
     const near = view.query ? view.query(d, defs, [p[0] - r - 6, p[1] - r - 6, p[0] + r + 6, p[1] + r + 6]) : d.items;
     for (const i of near) {
-      if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .6, h: i.h || i.diameter || .6, angle: i.angle || 0, id: i.id, net: i.net ?? "", layer: padLayer(i, null), label: "Pad"});
+      if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .6, h: i.h || i.diameter || .6, angle: i.angle || 0, id: i.id, net: i.net ?? "", layer: padLayer(i, null), label: "Pad", ...on(i, null)});
       else if (i.kind === "part") {
         const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, d, i); if (!def?.footprint) continue;
         for (const pin of A.pins(i, def, "pcb")) {
@@ -382,7 +384,7 @@ globalThis.WaffleRouteFeel = (() => {
           const w = +pin.w || +pin.size || +pin.diameter || .6, hh = +pin.h || +pin.size || +pin.diameter || .6;
           const angle = WafflePCBAppearance.padTurn(pin, i);
           out.push({at: pin.at, w, h: hh, angle, id: i.id, net: i.pinNets?.[pin.number] ?? pin.net ?? "", layer: padLayer(pin, i),
-            label: "Pad " + (i.ref || "") + (pin.number != null ? "." + pin.number : "")});
+            label: "Pad " + (i.ref || "") + (pin.number != null ? "." + pin.number : ""), ...on(pin, i)});
         }
       }
     }
@@ -398,6 +400,7 @@ globalThis.WaffleRouteFeel = (() => {
     return c => {
       if (!nets.has(c.net ?? "")) return false;
       if (!layer) return true;
+      if (c.here && !c.here.includes(layer)) return false;
       if (c.span) return li < 0 || (c.span[0] <= li && li <= c.span[1]);
       return !c.layer || c.layer === "Multi" || c.layer === layer;
     };
@@ -426,17 +429,18 @@ globalThis.WaffleRouteFeel = (() => {
   function objects(p, r, sp, padList) {
     const h = host(), d = h.doc(), defs = h.defs(), view = h.view(), out = [], hidden = h.hiddenLayers?.();
     const visible = i => (!h.selectable || h.selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
-    const add = (q, kind, id, net, layer, label, span = null) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, span, dist: e}); };
+    const regions = WaffleLayers.regionsOf(d);
+    const add = (q, kind, id, net, layer, label, span = null, here = null) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, span, here, dist: e}); };
     const items = view.query ? view.query(d, defs, [p[0] - r, p[1] - r, p[0] + r, p[1] + r]) : d.items;
     for (const i of items) {
       if (!visible(i)) continue;
-      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via", viaSpan(i)); }
+      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via", viaSpan(i), WaffleLayers.holeLayers(i, null, d, regions)); }
       else if (i.kind === "track") {
         if (sp.tracks === false || !i.points?.length) continue;
         i.points.forEach((q, k) => add(q, k === 0 || k === i.points.length - 1 ? "track-end" : "track", i.id, i.net, i.layer, k === 0 || k === i.points.length - 1 ? "Track end" : "Track vertex"));
       }
     }
-    if (sp.pads !== false) for (const pad of padList || pads(p, r)) if (!hidden?.has?.(pad.layer)) add(pad.at, "pad", pad.id, pad.net, pad.layer, pad.label + " · centre");
+    if (sp.pads !== false) for (const pad of padList || pads(p, r)) if (!hidden?.has?.(pad.layer)) add(pad.at, "pad", pad.id, pad.net, pad.layer, pad.label + " · centre", null, pad.here);
     return out;
   }
   // Nearest point on a visible same-net, same-layer track segment (for clean T-junctions).
@@ -527,7 +531,7 @@ globalThis.WaffleRouteFeel = (() => {
     return setSnap(p.slice(), "free", "", "free");
   }
   const same = (a, b) => a && b && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
-  const fmt = mm => { try { const u = host()?.units?.(); if (u === "mil") return Math.round(mm / .0254 * 100) / 100 + " mil"; } catch {} return +mm.toFixed(4) + " mm"; };
+  const fmt = mm => globalThis.Waffle.units.format(mm, host()?.units?.());
 
   // ---------------------------------------------------------------- route start (editor.js routeStart)
   // Altium starts a route from the pad or track under the cursor, not only an exact pad centre: take that
@@ -537,7 +541,7 @@ globalThis.WaffleRouteFeel = (() => {
     const q = c.pointer || p, A = globalThis.Waffle; let best = null;
     for (const i of c.view.query?.(c.doc, c.defs, [q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3]) || []) {
       if (i.kind === "pad") {
-        if (i.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(i, null, c.opts))) continue;
+        if (i.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(i, null, c.opts, c.doc))) continue;
         const w = +i.w || +i.size || +i.diameter || .8, h = +i.h || +i.size || +i.diameter || .8;
         const a = -(i.angle || 0) * Math.PI / 180, dx = q[0] - i.x, dy = q[1] - i.y;
         const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);
@@ -546,7 +550,7 @@ globalThis.WaffleRouteFeel = (() => {
       }
       if (i.kind !== "part") continue;
       for (const pin of A.pins(i, c.defs.get(i.def), "pcb")) {
-        if (pin.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(pin, i, c.opts))) continue;
+        if (pin.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(pin, i, c.opts, c.doc))) continue;
         const w = +pin.w || +pin.size || +pin.diameter || .8, h = +pin.h || +pin.size || +pin.diameter || .8;
         const a = -WafflePCBAppearance.padTurn(pin, i) * Math.PI / 180, dx = q[0] - pin.at[0], dy = q[1] - pin.at[1];
         const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);
@@ -661,7 +665,7 @@ globalThis.WaffleRouteFeel = (() => {
   const sameSuggestedVia = (a, b) => (!a && !b) || (!!a && !!b && a.net === b.net && a.at?.[0] === b.at?.[0] && a.at?.[1] === b.at?.[1] && a.from === b.from && a.to === b.to && a.diameter === b.diameter);
   const returnPathTipKey = r => r?.summary && (r.tone === "warn" || r.tone === "fail") ? r.tone + "\u0001" + r.summary : "";
   function returnPath(rep) {
-    const next = rep ? {summary: rep.summary || "", chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
+    const next = rep ? {summary: globalThis.Waffle.units.told(rep, "summary", host()?.units?.()), chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
     const prev = S.returnPath;
     if (!prev && !next) return;
     if (prev && next && prev.summary === next.summary && prev.chip === next.chip && prev.tone === next.tone && sameSuggestedVia(prev.suggestedVia, next.suggestedVia)) return;
@@ -704,6 +708,11 @@ globalThis.WaffleRouteFeel = (() => {
     const line = r.preview.findLast(l => l.head) || r.preview.at(-1);
     return limits.denialAlong(r.layer, [...line?.points || [], at]);
   }
+  // Which of these tracks run through a bend at a wrong angle, in words, or "".
+  function bendNote(tracks) {
+    const h = host();
+    return h ? globalThis.WaffleRegionLimits.bendNote(h.doc(), h.defs(), h.project?.(), tracks) : "";
+  }
   // r: the router or diff-pair preview; len(mm) formats a length in the document's units.
   function status(r, len) {
     const arc = /arc$/.test(r.corner || "") ? arcRadius() : null;
@@ -712,6 +721,8 @@ globalThis.WaffleRouteFeel = (() => {
     if (r.follow) parts.push("Following the cursor");
     if (r.corridor) parts.push(r.corridor === "outside" ? "Outside the corridor" : "In corridor");
     if (r.glossCapped) parts.push("Strong gloss stays weak on followed legs");
+    const bend = bendNote(r.preview || []);
+    if (bend) parts.unshift(bend);
     const state = r.status === "blocked" ? "Blocked" : r.status === "violation" ? "Violation" : "", why = state && regionDenial(r);
     // First, as the status bar cuts a long line at its end.
     if (why) parts.unshift(state, why.replace(/\.$/, "")); else if (state) parts.push(state);
@@ -1010,7 +1021,7 @@ globalThis.WaffleRouteFeel = (() => {
 
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {
-    return {ids: host.selection(), project: host.project(), revision: host.revision()};
+    return {ids: host.selection(), project: host.project(), unit: host.units?.(), revision: host.revision()};
   }
 
   // Gloss and retrace leave locked copper as it is: how much of the selection that was.
@@ -1021,7 +1032,7 @@ globalThis.WaffleRouteFeel = (() => {
   function retraceTracks(host, ui, text) {
     const input = text.toLowerCase();
     const mode = ["min", "max", "preferred", "current"].find(value => input.startsWith(value));
-    const gap = mode ? undefined : Waffle.units.parse(text, host.units());
+    const gap = mode ? undefined : Waffle.units.parse(text, host.units?.());
     if (!mode && !(gap > 0)) {host.info("Enter min, max, preferred, current or a gap."); return;}
     try {
       const doc = host.doc();
@@ -1081,7 +1092,7 @@ globalThis.WaffleRouteFeel = (() => {
     }
     if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
-      const current = WaffleProjectSession.capture(host, {document: true, revision: true});
+      const current = WaffleProjectSession.capture(host, {document: true, object: false});
       ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => {
         if (!current()) return;
         const ids = host.selection();
@@ -1101,7 +1112,7 @@ globalThis.WaffleRouteFeel = (() => {
         const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
         if (plan.add.length && !applied(host, doc, plan)) return;
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
-          (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
+          (plan.skipped.length ? " · " + WaffleI18n.plural(plan.skipped.length, "position") + " skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));
       }
     } catch (error) {host.info(error.message);}
@@ -1110,6 +1121,6 @@ globalThis.WaffleRouteFeel = (() => {
   // For tests and probes.
   function debug() { return {anims: S.anims.size, flashes: S.flashes.length, rings: S.rings.length, gloss: !!S.gloss, halo: S.halo.a, conflict: S.conflict.a, snap: {...S.snap}, glyph: {...S.glyph}, routing: S.routing, tip: S.tip && {...S.tip}, returnPath: S.returnPath && {...S.returnPath}, chipText: S.chipText}; }
 
-  return Object.freeze({snap, frame, paint, committed, spaceTapped, status, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
+  return Object.freeze({snap, frame, paint, committed, spaceTapped, status, bendNote, start, restartable, routeOptions, editTracks, arcKey, glossKey, followKey, corridorOf, arcRadius, timing, returnPath, motionOK, fadesOK, level, tokens, debug, pref, pairOffer: offer, declarePair,
     interpolate: (from, to, k) => mixPts(pairs(from, to), easeOut(k)), CORNER_NAMES, GLYPH_PATH});
 })();

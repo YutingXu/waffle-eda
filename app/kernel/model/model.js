@@ -18,6 +18,14 @@ globalThis.Waffle = (() => {
     try { return read(); } finally { allocateId = previous; }
   }
   const clone = value => JSON.parse(JSON.stringify(value));
+  /** The record in the text of a JSON file. what names the file for the user ("rule set file") when the text is damaged
+   *  or holds no record: the parser's own words are not for them. */
+  function readJSON(text, what, reviver) {
+    let value = null;
+    try { value = JSON.parse(String(text).replace(/^\uFEFF/, ""), reviver); } catch { /* silent: probe: refused below */ }
+    if (value === null || typeof value !== "object") throw Error("This is not a valid " + what + ".");
+    return value;
+  }
   // Gives an ArrayBuffer's memory back now, not at the next full collection. Its views have length 0 from
   // then on, so nothing may read them again. A host without ArrayBuffer.transfer (macOS before Safari 17.4) drops the
   // buffer with a message to a port whose other end is closed: a structuredClone would hold its memory until
@@ -130,6 +138,13 @@ globalThis.Waffle = (() => {
     return false;
   }
   const isDnp = (item, def) => doNotPopulate(item, clean(item?.value), null, def);
+  // Altium component kinds: 1 mechanical, 2 graphical, 4 net tie (no BOM), 5 standard (no BOM).
+  function notInBOM(item, def, params = parameters(item, def)) {
+    if (item?.excludeFromBOM === true || def?.excludeFromBOM === true || item?.inBOM === false || def?.inBOM === false) return true;
+    const kind = clean(item?.componentKind ?? def?.componentKind ?? params.COMPONENTKIND ?? params["COMPONENT KIND"]).toLowerCase();
+    if (/^(1|2|4|5|mechanical|graphical|net ?tie ?\(no ?bom\)|standard ?\(no ?bom\)|net_?tie_?no_?bom|standard_?no_?bom)$/.test(kind)) return true;
+    return truthy(params["EXCLUDE FROM BOM"]) || falsy(params["IN BOM"]) || falsy(params.BOM);
+  }
   // Flattened panel parts have unique occurrence IDs. Their unlinked source
   // stays an ID, never a link. The transient key is omitted by file writers.
   const occurrenceSource = Symbol("panel source part");
@@ -187,7 +202,7 @@ globalThis.Waffle = (() => {
       return links.has(source) && !direct.get(source)?.has(item.link);
     };
   }
-  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
+  const partParameters = {clean, upper, paramKey, parameterKeys, parameters, fieldOf, purchasingField, FIELD_KEYS, fallbackParameters, truthy, falsy, doNotPopulate, isDnp, notInBOM, keyOf, occurrenceSource, samePart, channelSource, channelEntries, appliedChannel, notFittedParts};
   // Project files keep twelve significant digits for noninteger coordinates below 1e9.
   function projectNumber(n) {
     if (Number.isInteger(n)) return n;
@@ -263,6 +278,47 @@ globalThis.Waffle = (() => {
       else if (number[0] === "-" && Number(number) === 0) number = number.slice(1);
       return number + " " + u;
     }
+    // A length that moves as it is read: `digits` of a millimetre or one fewer of a mil, its zeros kept. reading: the number alone.
+    const readout = (mm, unit, digits = 3) => format(mm, unit, digits - (normal(unit) === "mil" ? 1 : 0), {fixed: true});
+    const reading = (mm, unit, digits) => readout(mm, unit, digits).split(" ")[0];
+    // What says a length is made as parts, for whoever shows it to give in the reader's unit: text and, by turns, millimetres (a
+    // number), a length, an area or a point. `digits` of a millimetre are kept, or one fewer of a mil; style: "+" gives the sign, "0" the zeros at the end, "#" the number without its unit.
+    const how = (digits, style) => ({...(digits != null && {digits}), ...(style && {style})});
+    const length = (mm, digits, style) => ({mm, ...how(digits, style)}), area = (mm2, digits, style) => ({mm2, ...how(digits, style)}), point = (at, digits, style) => ({at, ...how(digits, style)});
+    function figure({mm, mm2, at, digits, style}, unit) {
+      const u = normal(unit), has = c => !!style?.includes(c), sign = v => has("+") ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) : String(v);
+      const of = v => has("0") ? reading(v, u, digits) : sign(value(v, u, digits == null ? digits : Math.max(0, digits - (u === "mil" ? 1 : 0))));
+      const end = name => has("#") ? "" : " " + name;
+      if (at) return "(" + at.map(of).join(", ") + ")" + end(u);
+      if (mm2 == null) return of(mm) + end(u);
+      if (u === "mm") return sign(Number(mm2.toFixed(digits ?? 2)) + 0) + end("mm²");
+      const in2 = mm2 / 645.16;
+      return sign(Number(in2.toFixed((digits ?? 2) + 1)) || Number(in2.toPrecision(2))) + end("in²");
+    }
+    // An area typed in a field: in mm or in square mils.
+    const fromMm2 = (mm2, unit) => normal(unit) === "mil" ? Number((mm2 / MIL / MIL).toFixed(2)) : Number(mm2.toFixed(6)), toMm2 = (v, unit) => normal(unit) === "mil" ? v * MIL * MIL : v;
+    const sentence = (said, unit) => Array.isArray(said) ? said.map(p => sentence(p, unit)).join("") : typeof said === "number" ? format(said, unit) :
+      said && typeof said === "object" ? figure(said, unit) : String(said ?? "");
+    // The parts of a translated text (a define() table's t), some of whose arguments are a length, an area or a point.
+    function phrase(t, key, args) {
+      const figures = [], plain = {...args};
+      for (const k in plain) if (plain[k] && typeof plain[k] === "object") plain[k] = "\u0001" + (figures.push(plain[k]) - 1) + "\u0001";
+      return t(key, plain).split("\u0001").map((s, i) => i % 2 ? figures[s] : s);
+    }
+    // A finding keeps the fields given as parts in mm, as reports, keys and MCP read them, and their parts in `said`; told: such a field in a reader's unit.
+    function record(x, ...fields) {
+      const said = {};
+      for (const f of fields) if (x[f] && typeof x[f] === "object") {
+        if ([x[f]].flat(Infinity).some(p => typeof p === "number" || p && typeof p === "object")) said[f] = x[f];
+        x[f] = sentence(x[f]);
+      }
+      return Object.keys(said).length ? Object.assign(x, {said}) : x;
+    }
+    // An error whose reason names a length: `message` in mm, told(error, "message", unit) in the reader's unit.
+    const refusal = (said, props) => record(Object.assign(Error(), props, {message:said}), "message");
+    // JSON of a reply or a report: the fields in mm, without their parts.
+    const plain = x => JSON.stringify(x, (k, v) => k === "said" && typeof v === "object" ? undefined : v);
+    const told = (x, field, unit) => sentence(x.said?.[field] ?? x[field], unit);
     function parse(text, unit = "mm") {
       const m = String(text ?? "").trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|µm|μm|um|cm)?$/);
       if (!m) return NaN;
@@ -279,7 +335,7 @@ globalThis.Waffle = (() => {
       const family = kind === "schematic" ? kind : "pcb", display = normal(unit), {min,max} = gridLimits(family);
       return lists[family][display].map(n => toMm(n,display)).filter(n => n >= min && n <= max);
     }
-    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, parse, gridLimits, presets};
+    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, gridLimits, presets};
   })();
   const rad = a => a * Math.PI / 180;
   function rotate(p, a) {
@@ -426,13 +482,15 @@ globalThis.Waffle = (() => {
   function pathArc(item) {
     // In older files arc:true annotates a polyline whose stored chords are the physical shape.
     const s = item.arc;
-    if (!validPathArc(s) || !item.points || item.points.length < 2) return null;
+    if (!validPathArc(s)) return null;
+    const {points} = item;
+    if (!points || points.length < 2) return null;
     // A polygon-only editor may have changed a vertex. Never plot stale copper over its edit.
     // Rotate the radius vector once per vertex, without evaluating trig per sample.
-    const a = rad(s.start), step = rad(-arcSweep(s) / (item.points.length - 1));
+    const a = rad(s.start), step = rad(-arcSweep(s) / (points.length - 1));
     const co = Math.cos(step), si = Math.sin(step), tol = 2e-6 + Math.max(Math.abs(s.c[0]), Math.abs(s.c[1]), s.r) * 1e-11;
     let x = s.r * Math.cos(a), y = -s.r * Math.sin(a);
-    for (const p of item.points) {
+    for (const p of points) {
       if (Math.abs(s.c[0] + x - p[0]) > tol || Math.abs(s.c[1] + y - p[1]) > tol) return null;
       const nx = co * x - si * y;
       y = si * x + co * y; x = nx;
@@ -453,11 +511,24 @@ globalThis.Waffle = (() => {
     const t = Math.max(0, Math.min(1, ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy || 1)));
     return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
   }
+  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a
+  // shrink inverts it. Used for mask and paste expansion of custom polygon pads, by region-limits.js, and for the openings of filled copper.
+  function offsetPoly(pts, e) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
+    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
+    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
+    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
+    const a1 = area(out);
+    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
+  }
   // A land centred on the origin (a w by h rectangle, or a circle across its short side) lies within
   // a simple outline when the origin does and no edge of the outline enters the land. Touching counts
-  // as within. Testing the land's corners alone misses a notch cut into it between them.
+  // as within, and so does an outline that follows the circle by chords (import-kicad.js fuse: up to 2 µm inside it).
+  // Testing the land's corners alone misses a notch cut into it between them.
   function landWithin(round, w, h, ring) {
-    const x = w / 2 * .999, y = h / 2 * .999, r = Math.min(x, y);
+    const x = w / 2 * .999, y = h / 2 * .999, r = Math.min(x, y) - .002;
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const a = ring[i], b = ring[j];
@@ -475,12 +546,17 @@ globalThis.Waffle = (() => {
     }
     return inside;
   }
+  // Made once: made in each call, they are new functions to the engine, which then stops inlining them, and every
+  // check after the first on a board with much text takes up to four times as long.
+  const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1], sameRef = (a,b) => a === b;
+  const turnAtA = (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+  // Native GPU coverage uses exact zero in its prior edge-relative turn.
+  const turnAtB = (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0]);
   // Keep input vertices and winding order stable. Electrical checks require
   // full coverage. Paint recovers slit contours, including touching bridges.
   function triangulateRing(points, area, mode) {
     const paint = mode === "paint", requireCoverage = mode === "complete";
-    const equalXY = (a,b) => a[0] === b[0] && a[1] === b[1];
-    const sameCorner = paint ? equalXY : (a,b) => a === b;
+    const sameCorner = paint ? equalXY : sameRef;
     if (paint && points.length > 3 && equalXY(points[0], points.at(-1))) points = points.slice(0,-1);
     if (points.length < 3) return requireCoverage ? null : [];
     if (area === undefined) {
@@ -490,9 +566,7 @@ globalThis.Waffle = (() => {
         area += a[0] * b[1] - b[0] * a[1];
       }
     }
-    // Native GPU coverage uses exact zero in its prior edge-relative turn.
-    const turn = paint ? (a,b,c) => (b[0]-a[0])*(c[1]-b[1]) - (b[1]-a[1])*(c[0]-b[0])
-      : (a,b,c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
+    const turn = paint ? turnAtB : turnAtA;
     const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
     const indices = points.map((_,i) => reverse ? points.length-1-i : i), triangles = [];
     let covered = 0;
@@ -556,6 +630,11 @@ globalThis.Waffle = (() => {
   }
   function sheet(kind, name) {
     return {id:id(), kind, name, grid:kind === "pcb" ? 0.25 : 1.27, items:[], outline:[], notes:[]};
+  }
+  // A new schematic sheet of a project. It joins its nets as the sheet it goes with does (its parent, else the
+  // project's first sheet): beside sheets read from KiCad, by KiCad's rules (hierarchy.js kicadNets).
+  function projectSheet(project, name, beside = project.documents.find(d => d.kind === "schematic")) {
+    return {...sheet("schematic", name), ...(beside?.netNaming === "kicad" ? {netNaming: "kicad"} : {})};
   }
   // Tabs and the Projects tree snapshot the ordered labels of both loaded documents and folder references.
   const documentMetadata = documents => documents.map(({id,kind,name,sourceName,missing}) => ({id,kind,name,sourceName,missing}));
@@ -713,7 +792,7 @@ globalThis.Waffle = (() => {
     return {board, sheets, hasPart:expects, hasDocument, concerns};
   }
   function childSheet(project, doc, symbol) {
-    return project?.documents?.find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
+    return everyDocument(project).find(d => d.kind === "schematic" && d.id === symbol?.sheet && d.id !== doc?.id) || null;
   }
   function project(name, library = []) {
     return {format:"atrium",version:1,formatVersion:"1.5",name,library:clone(library),documents:[sheet("schematic","Schematic"),sheet("pcb","Board layout")],id:id()};
@@ -1022,6 +1101,24 @@ globalThis.Waffle = (() => {
     return typeof pad.nativeId === "string" && pad.nativeId && (!pad.nativeIdOwner || pad.nativeIdOwner === def)
       ? {padKey: "pad:" + JSON.stringify([def, pad.nativeId]), padFallback: fallback} : {padKey: fallback};
   }
+  // Where copper or overlay of a footprint is in it: a pad's number and its place, which stay as the part moves, turns or
+  // goes to the other side (where its footprint is the mirrored one). "" for an object of its own. feature: {parent, item};
+  // {art, of} for overlay and text, whose part rule scopes do not read: the shape, or {number} for a label of the part.
+  function inFootprint({parent, item, art, of = parent}) {
+    const i = art || parent && item, sign = of?.layer === "Bottom" ? -1 : 1, um = v => (Math.round(v * 1e3) / 1e3 + 0).toFixed(3);
+    return i ? (i.number ?? "") + "@" + (i.points?.length ? [i.points[0], i.points.at(-1)] : [[i.x || 0, i.y || 0]]).map(([x, y]) => um(sign * x) + "," + um(y)).join(",") : "";
+  }
+  // The objects a finding is about, and within: where in their footprints, as all the pads of a part have its one id, and
+  // what of them (part), where one pair can have a finding for each.
+  function about(a, b, part = "") {
+    const p = inFootprint(a), q = b ? inFootprint(b) : "", v = {id: a.id ?? null};
+    if (b) v.otherId = b.id ?? null;
+    if (p || q || part) v.within = (!b ? p : (a.id === b.id ? p <= q : a.id < b.id) ? p + "|" + q : q + "|" + p) + (part && "|" + part);
+    return v;
+  }
+  // The objects and pads a finding is about, in any order, and poured copper without a polygon (copper: drc-pours.js): the
+  // same finding in two checks of a board has the same.
+  const aboutKey = v => [v.id, v.otherId, v.copper].filter(Boolean).sort().join("|") + (v.within ? "|in:" + v.within : "");
   function terminalGeometry(terminal) {
     if (!terminal || !Object.hasOwn(terminal, "nativeId")) return terminal;
     const {nativeId, nativeIdOwner, ...geometry} = terminal;
@@ -1204,7 +1301,7 @@ globalThis.Waffle = (() => {
     // use the reflected footprint in an unmirrored frame, which puts every pad, slot and outline
     // where the board draws it.
     function placed(item,fp){
-      return item?.mirror===true && fp ? {item:{...item,mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
+      return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
     return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,placed,placedShape:s=>shape(s,0,keep)};
   })();
@@ -1332,6 +1429,16 @@ globalThis.Waffle = (() => {
   const naturalCmp = typeof Intl !== "undefined" && Intl.Collator
     ? new Intl.Collator("en", {numeric:true, sensitivity:"base"}).compare
     : (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  // A detached window holds one document of its project. What gives a part its designator, a gate its package or a sheet
+  // symbol its sheet reads the others here, as the main window names them (named): their parts and ports, which are
+  // never edited or saved.
+  let elsewhere = {project:null, documents:[]};
+  const named = d => ({id:d.id, kind:d.kind, name:d.name, items:d.items.flatMap(i => i.kind !== "part" ?
+    i.kind === "port" || i.kind === "netlabel" && i.schPaint?.type === "port" ? [i] : [] :
+    [{id:i.id, kind:"part", ref:i.ref, def:i.def, ...(i.link ? {link:i.link} : {}),
+      ...(unitOf(i) ? {unit:unitOf(i), value:i.value, ...(i.parameters ? {parameters:i.parameters} : {})} : {})}])});
+  const setElsewhere = (project, documents = []) => { elsewhere = {project, documents}; };
+  const everyDocument = project => project?.id === elsewhere.project ? [...project.documents, ...elsewhere.documents] : project?.documents || [];
   // Shared multi-part package index for schematic annotation and headless authoring.
   function packageTracker(proj = null) {
     const used = new Map(), packages = new Map();
@@ -1376,7 +1483,7 @@ globalThis.Waffle = (() => {
     };
     if (proj) {
       const defs = new Map((proj.library || []).map(d => [d.id, d]));
-      for (const d of proj.documents || []) {
+      for (const d of everyDocument(proj)) {
         if (d.kind !== "schematic") continue;
         for (const i of d.items) {
           if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
@@ -1385,7 +1492,7 @@ globalThis.Waffle = (() => {
         }
       }
       finalize();
-      for (const d of proj.documents || []) {
+      for (const d of everyDocument(proj)) {
         if (d.kind === "schematic") continue;
         for (const i of d.items) {
           if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
@@ -1398,7 +1505,7 @@ globalThis.Waffle = (() => {
   }
   function nextRef(proj, prefix) {
     const base = String(prefix || "U").replace(/\?/g, "") || "U";
-    const used = new Set(proj.documents.flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
+    const used = new Set(everyDocument(proj).flatMap(d=>d.items.filter(i=>i.kind==="part"&&i.ref).map(i=>i.ref)));
     let n = 1;
     while (used.has(base+n)) n++;
     return base+n;
@@ -1504,7 +1611,7 @@ globalThis.Waffle = (() => {
   }
   // Wires connect at terminals and explicit junctions. A bare crossing joins neither net.
   // A nodes array collects [key, root] for each pin ("part/number"), net label, power port, port and off-sheet
-  // connector (its ID) and sheet or harness entry ("symbol/index"); equal roots share a net.
+  // connector (its ID) and sheet or harness entry ("symbol/entry"); equal roots share a net.
   function connectivity(doc, defs, nodes = null) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
     return span ? span.run(buildConnectivity, doc, defs, nodes) : buildConnectivity(doc, defs, nodes);
@@ -1525,7 +1632,7 @@ globalThis.Waffle = (() => {
       if (i.kind==="junction") tags.push([node([i.x,i.y]),i.id]);
       if (i.kind==="netlabel" && !globalThis.WaffleSchObjects?.isBus(i.text)) {const k=node([i.x,i.y]);if(i.text)names.push([k,i.text]);tags.push([k,i.id]);}
       // Power ports, ports and off-sheet connectors name nets; sheet entries are plain nodes (sch-objects.js).
-      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [n,[p,name]] of WaffleSchObjects.netSources(i).entries()) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);else nodes?.push([i.id+"/"+n,k]);if(name)names.push([k,name]);else entryNodes.add(k);}
+      if (globalThis.WaffleSchObjects?.KINDS.has(i.kind)) for (const [p,name,entry] of WaffleSchObjects.netSources(i)) {const k=node(p);if(isNetTag(i))tags.push([k,i.id]);else nodes?.push([i.id+"/"+entry,k]);if(name)names.push([k,name]);else entryNodes.add(k);}
     }
     // Index connection locations by axis for the common orthogonal case.
     const rows=new Map(),cols=new Map();
@@ -1586,9 +1693,10 @@ globalThis.Waffle = (() => {
     if (entry) return entry.names ??= globalThis.Waffle.connectivity(doc, defs);
     return globalThis.Waffle.connectivity(doc, defs);
   }
-  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five.
+  // Altium keepout restrictions in stored order. Older, unscoped keepouts block all five. An aperture in a plane
+  // (planeVoid) only opens the plane's copper, unless it states restrictions: a via, a pad or a track may cross it.
   const keepoutBits=Object.freeze({via:1,track:2,copper:4,smdPad:8,throughPad:16});
-  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null||!!(item.keepoutRestrictions&keepoutBits[kind]);
+  const keepoutBlocks=(item,kind)=>item.keepoutRestrictions==null?!item.planeVoid||kind==="copper":!!(item.keepoutRestrictions&keepoutBits[kind]);
   // An absolute drag reuses the geometry captured at its mark.
   // An image markup has no x/y: it sits in its image's own coordinates and moves with the image.
   function moveItem(item,dx,dy,src=item) {
@@ -1828,6 +1936,26 @@ globalThis.Waffle = (() => {
     }
     for (const p of offBase) if (reached.has(pointKey(p))) stops.delete(pointKey(p));
   }
+  // `points` without the stretch at either end that runs along one of `wires`; [] when nothing else is left.
+  function clearOfWires(points, wires) {
+    const trim = path => {
+      for (let on = true; on && path.length > 1;) {
+        const [a, b] = path, length = Math.hypot(b[0] - a[0], b[1] - a[1]), ε = wireContactTolerance;
+        const [ux, uy] = length ? [(b[0] - a[0]) / length, (b[1] - a[1]) / length] : [0, 0];
+        // How far along this leg a wire that covers its start reaches.
+        let reach = 0;
+        for (const {points: q} of wires) for (let n = 1; n < q.length; n++) {
+          const [s, t] = [q[n - 1], q[n]].map(([x, y]) => ({along:(x - a[0]) * ux + (y - a[1]) * uy, off:Math.abs((x - a[0]) * uy - (y - a[1]) * ux)}));
+          if (s.off < ε && t.off < ε && Math.min(s.along, t.along) < ε) reach = Math.max(reach, s.along, t.along);
+        }
+        on = !length || reach > ε;
+        if (reach > length - ε) path = path.slice(1);
+        else if (on) path = [[a[0] + ux * reach, a[1] + uy * reach].map(v => +v.toFixed(6)), ...path.slice(1)];
+      }
+      return path.length > 1 ? path : [];
+    };
+    return trim(trim(points.slice()).reverse()).reverse();
+  }
   // `lines`: the points where buses and signal harnesses meet what moves; those lines follow as wires do.
   /** @param {SchematicAttachmentOptions} [options] */
   function schematicAttachments(doc, defs, terminals, selected, options = {}) {
@@ -1941,14 +2069,26 @@ globalThis.Waffle = (() => {
       return (reverse ? legs.reverse() : legs).every(leg => leg(route));
     }, finish() {
       locks.automatic("attached", affected);
-      const collapsed = new Set();
-      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
-      if (collapsed.size) {
+      const collapsed = new Set(), was = new Map();
+      const drop = () => {
         let next = 0;
         for (const item of doc.items) if (!collapsed.has(item)) doc.items[next++] = item;
         doc.items.length = next;
+      };
+      for (const r of [...routed.values(), ...branches]) if (r.session?.spur && r.wire && r.wire.points.every(p => same(p, r.wire.points[0]))) collapsed.add(r.wire);
+      if (collapsed.size) drop();
+      // A lead gives up the stretch it shares with another wire, unless a net would change.
+      for (const {wire: lead} of branches) if (lead?.kind === "wire" && !collapsed.has(lead)) {
+        const points = clearOfWires(lead.points, doc.items.filter(i => i.kind === "wire" && i !== lead));
+        if (!exactWirePoints(points, lead.points)) {was.set(lead, lead.points); lead.points = points;}
       }
-      return !!collapsed.size;
+      if (was.size) {
+        const nets = points => pinGroups(doc.items.map(i => was.has(i) ? {...i, points:points(i)} : i).filter(i => i.kind !== "wire" || i.points.length), defs);
+        if (sameGroups(nets(i => was.get(i)), nets(i => i.points))) for (const lead of was.keys()) {if (!lead.points.length) collapsed.add(lead);}
+        else {for (const [lead, points] of was) lead.points = points; was.clear();}
+        drop();
+      }
+      return !!(collapsed.size || was.size);
     }};
   }
   // Power ports, ports, off sheet connectors, net labels and directives alone on a part's pin turn with it. wired:true
@@ -2498,7 +2638,10 @@ globalThis.Waffle = (() => {
       if(v.fabTestpoint!=null&&!TP_SIDES.has(v.fabTestpoint))invalid();
       if(v.assyTestpoint!=null&&!TP_SIDES.has(v.assyTestpoint))invalid();
       if(v.sourceDrillTool!=null&&!drillIndex(v.sourceDrillTool))invalid();
+      if([v.maskExpansion,v.pasteExpansion].some(endless))invalid();
+      if(obj(v.padStack))for(const land of Object.values(v.padStack))if(land&&[land.diameter,land.w,land.h,land.x,land.y].some(endless))invalid();
     }
+    const endless=v=>typeof v==="number"&&!Number.isFinite(v);
     function cornerRatio(v){
       if(v!=null&&(!xy(v)||v<0||v>.5))invalid();
     }
@@ -2611,6 +2754,9 @@ globalThis.Waffle = (() => {
       if(d.sourceLockVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLockVersion);}
       if(d.sourceUnionVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceUnionVersion);}
       if(d.sourceFlexVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceFlexVersion);}
+      if(d.sourceLayerVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceLayerVersion);}
+      if(d.sourceSheetVersion!=null){if(d.kind!=="schematic")invalid();sourceVersion(d.sourceSheetVersion);}
+      if(d.sourceRecordVersion!=null){if(d.kind!=="pcb")invalid();if(d.sourceRecordVersion!==2)sourceVersion(d.sourceRecordVersion);}
       if(d.sourceMeanderVersion!=null){if(d.kind!=="pcb")invalid();sourceVersion(d.sourceMeanderVersion);}
       if(d.lengthTuning!=null){
         if(d.kind!=="pcb"||!obj(d.lengthTuning))invalid();
@@ -3043,5 +3189,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();

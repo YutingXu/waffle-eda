@@ -1,144 +1,30 @@
 "use strict";
 
 globalThis.WaffleImport = (() => {
-  const pageURL = globalThis.document?.baseURI || globalThis.location?.href;
-  let scriptURL = globalThis.document?.currentScript?.src;
-  if (!scriptURL && pageURL) {
-    try { scriptURL = new URL("packages/translator-worker/import-worker-client.js", pageURL).href; }
-    catch { scriptURL = pageURL; } // Blob workers have opaque URLs and no relative base.
-  }
-  let connection = null, opening = null, unavailable = false, nextID = 0, jobsInFlight = 0, cancelEpoch = 0;
-  let nextExportSession = 0;
-  class WorkerUnavailable extends Error {}
-
-  function start(url) {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(url), jobs = new Map();
-      let ready = false, stopped = false;
-      const startup = setTimeout(() => stop("Import worker did not start."), 5000);
-
-      function stop(message) {
-        if (stopped) return;
-        stopped = true;
-        clearTimeout(startup);
-        worker.terminate();
-        const error = new WorkerUnavailable(message);
-        if (!ready) reject(error);
-        if (connection === session) connection = null;
-        for (const task of jobs.values()) task.reject(error);
-        jobs.clear();
-      }
-      const session = {
-        cancel() { stop("The import was cancelled."); },
-        notify(payload) {
-          if (!stopped) try {worker.postMessage(payload);} catch { /* already closed */ }
-        },
-        send(payload, transfers, options) {
-          if (stopped) return Promise.reject(new WorkerUnavailable("Import worker stopped."));
-          return new Promise((resolveJob, rejectJob) => {
-            const id = ++nextID, timeout = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : 120000;
-            const timer = setTimeout(() => stop("Translation took longer than " + Math.round(timeout / 1000) + " s and was stopped."), timeout);
-            jobs.set(id, {resolve(value) {clearTimeout(timer); resolveJob(value);}, reject(error) {clearTimeout(timer); rejectJob(error);},
-              progress: typeof options.onProgress === "function" ? options.onProgress : null});
-            try { worker.postMessage({id, ...payload}, transfers); }
-            catch (error) { stop(error?.message || "Could not send the translation to the worker."); }
-          });
-        }
-      };
-      worker.onmessage = ({data}) => {
-        if (stopped) return;
-        if (data?.type === "ready" && !ready) { ready = true; clearTimeout(startup); resolve(session); return; }
-        if (data?.type === "unavailable") { stop(data.message || "Import worker unavailable."); return; }
-        const task = jobs.get(data?.id);
-        if (!task) return;
-        if (data.type === "progress") { try { task.progress?.(data); } catch { /* display only */ } return; }
-        if (data.type === "result") { jobs.delete(data.id); task.resolve(data.value); }
-        else if (data.type === "parse-error") { jobs.delete(data.id); task.reject(Object.assign(Error(data.message),{code:data.code})); }
-        else stop("Unexpected import worker response.");
-      };
-      worker.onerror = event => { event.preventDefault?.(); stop(event.message || "Import worker could not run."); };
-      worker.onmessageerror = () => stop("Could not receive the translated files.");
-    });
-  }
-
-  async function findWorker() {
-    if (typeof Worker !== "function") return null;
-    const baseURL = scriptURL || globalThis.location?.href;
-    async function external() {
-      if (baseURL) try { return await start(new URL("import-worker.js", baseURL).href); } catch { /* try the other packaged entry */ }
-      return null;
-    }
-    const served = /^https?:/i.test(baseURL || "");
-    if (served) {
-      const worker = await external();
-      if (worker) return worker;
-    }
-    // The embedded worker also works on opaque desktop file origins. Load its source only
-    // when a translator actually runs; listing formats and opening the picker stay cheap.
-    if (typeof globalThis.WaffleImportWorkerSource !== "string" && globalThis.WaffleLazy) {
-      try { await WaffleLazy.need("WaffleImportWorkerSource"); } catch { /* static worker below */ }
-    }
-    if (typeof globalThis.WaffleImportWorkerSource === "string" && typeof globalThis.URL?.createObjectURL === "function") {
-      let url;
-      try {
-        url = URL.createObjectURL(new Blob([globalThis.WaffleImportWorkerSource], {type: "text/javascript"}));
-        return await start(url);
-      } catch { /* an origin may permit only a static worker */ }
-      finally { if (url) URL.revokeObjectURL(url); }
-    }
-    return served ? null : external();
-  }
-  async function acquire() {
-    if (connection) return connection;
-    if (!opening) opening = findWorker().then(result => {
-      connection = result;
-      unavailable = !result;
-      return result;
-    }).finally(() => { opening = null; });
-    const worker = await opening;
-    if (!worker) throw new WorkerUnavailable("An isolated translation worker could not start. Reopen the editor to retry.");
-    return worker;
-  }
+  // Does a request in the background: translator-jobs.js gives it (use), and this is the page's WaffleTranslatorClient from
+  // then on, not before: it could not ask for anything. MCP reads old designs with assemble() alone.
+  let ask = null;
   function byteView(input) {
     if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
     if (input instanceof ArrayBuffer) return new Uint8Array(input);
     throw Error("A translator input file must contain bytes.");
   }
-  function payloadBuffer(input, owned = false) {
+  // Exactly these bytes: a message copies the whole buffer of a view.
+  function payloadBuffer(input) {
     const view = byteView(input);
-    if (owned && view.buffer instanceof ArrayBuffer && !view.byteOffset && view.byteLength === view.buffer.byteLength) return view.buffer;
+    if (view.buffer instanceof ArrayBuffer && !view.byteOffset && view.byteLength === view.buffer.byteLength) return view.buffer;
     return new Uint8Array(view).buffer;
   }
   function workerOptions(options) {
-    const {onProgress, timeoutMs, signal, transferInput, preparedAssets, resolveAsset, ...data} = options;
+    const {onProgress, signal, preparedAssets, resolveAsset, ...data} = options;
     return data;
   }
-  async function run(makePayload, options = {}) {
-    const epoch = cancelEpoch;
-    if (options.signal?.aborted) throw Error("The import was cancelled.");
-    const worker = await acquire();
-    if (cancelEpoch !== epoch || options.signal?.aborted) throw Error("The import was cancelled.");
-    jobsInFlight++;
-    const abort = () => worker.cancel();
-    options.signal?.addEventListener("abort", abort, {once: true});
-    try {
-      const [payload, transfers] = makePayload(worker);
-      return await worker.send(payload, transfers, options);
-    } finally { jobsInFlight--; options.signal?.removeEventListener("abort", abort); }
+  // Text on a board is lettered, and copper round it signed, by the editor's Single "\" negation preference.
+  /** @param {string} kind @param {any} payload @param {{signal?: AbortSignal, onProgress?: (detail:any) => void}} [options] @param {(job:any) => any} [input] */
+  async function run(kind, payload, {signal, onProgress} = {}, input = job => job) {
+    return ask(kind, input({negation: globalThis.WaffleSchAppearance?.singleNegation(), ...payload}), {signal, progress: onProgress});
   }
-  function translatedRequest(component, makePayload, options) {
-    const timing = globalThis.WaffleDiagnostics?.performance?.begin(component, "request");
-    if (!timing) return run(makePayload, options);
-    const epoch = cancelEpoch;
-    return run(makePayload, options).then(result => {
-      timing.end("completed");
-      return result;
-    }, error => {
-      timing.end(epoch !== cancelEpoch || options.signal?.aborted || error?.name === "AbortError" ? "cancelled" : "failed");
-      throw error;
-    });
-  }
-  function filePayload(files, options) {
+  function filePayload(files) {
     const limits = globalThis.WaffleTranslatorRegistry?.limits || {files: 500, fileBytes: 256 * 1048576, totalBytes: 1024 * 1048576};
     if (!Array.isArray(files) || !files.length || files.length > limits.files) throw Error("Choose between one and " + limits.files + " files to translate.");
     let total = 0;
@@ -147,78 +33,57 @@ globalThis.WaffleImport = (() => {
       total += size;
       if (size > limits.fileBytes || total > limits.totalBytes) throw Error("The selected files exceed the translator size limit.");
     }
-    const members = files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), buffer: payloadBuffer(file.bytes, !!options.transferInput)}));
-    return {members, buffers: [...new Set(members.map(file => file.buffer))]};
+    return files.map(file => ({name: file.name, ...(file.path ? {path: file.path} : {}), buffer: payloadBuffer(file.bytes)}));
+  }
+
+  // A file that the user chose, read, for import(): the bytes are the worker's then, and gone here. If that worker is lost,
+  // again() reads the same file once more. have: its bytes, if they have been read. One that holds its bytes stays as it is.
+  /** @param {any} file @param {Uint8Array | null} [have] */
+  async function open(file, have = null) {
+    if (ArrayBuffer.isView(file.bytes)) return file;
+    const {name, size, lastModified} = file, read = async () => new Uint8Array(await (file.arrayBuffer ? file.arrayBuffer() : file.bytes()));
+    const bytes = have || await read(), length = bytes.byteLength;
+    return {name, bytes, async again() {
+      const now = await read().catch(() => null);   // silent: probe. It is gone, or the browser says that it changed
+      if (now?.byteLength !== length || file.size !== size || file.lastModified !== lastModified)
+        throw Error("The import stopped: its background worker stopped, and " + name + " has changed or is gone, so it could not be read again. Nothing was changed. Choose the files again.");
+      return now;
+    }};
+  }
+  // Files that can be read again are handed over, others are copied. A second ask reads all of them again, or fails:
+  // one import never has files of two times.
+  function importInput(files, job) {
+    if (!files.every?.(file => file.again)) return {...job, files: filePayload(files)};
+    let read = files;
+    return async () => {
+      read ||= await Promise.all(files.map(async file => ({...file, bytes: await file.again()})));
+      const members = filePayload(read);
+      read = null;
+      return {job: {...job, files: members}, transfer: [...new Set(members.map(file => file.buffer))]};
+    };
   }
 
   // Specialized choosers sometimes need the translator ID before requesting import options.
   // Copy only the same bounded header inspected by the real worker detector.
-  function detect(name, input, options = {}) {
-    return run(() => {
-      const bytes = byteView(input), sample = new Uint8Array(bytes.subarray(0,globalThis.WaffleTranslatorRegistry.limits.sniffBytes));
-      return [{operation: "detect", name, buffer: sample.buffer}, [sample.buffer]];
-    }, options);
+  async function detect(name, input, options) {
+    return run("import", {operation: "detect", name, buffer: payloadBuffer(byteView(input).subarray(0, WaffleTranslatorRegistry.limits.sniffBytes))}, options);
   }
-  function translateImport(files, options = {}) {
-    return translatedRequest("import", () => {
-      const {members, buffers} = filePayload(files, options);
-      return [{operation: "translate-import", files: members, options: workerOptions(options)}, buffers];
-    }, options);
+  async function translateImport(files, options = {}) {
+    return run("import", {operation: "translate-import", options: workerOptions(options)}, options, job => importInput(files, job));
   }
   const manufacturing = new Set(["gerber","excellon","fabrication","ipc2581","ipc356","odb"]);
   const exportSource = source => Array.isArray(source) && !source.length ? undefined : source;
-  // Release keeps each authored snapshot and its retained source stable for the
-  // life of a job. Both ends use that lifetime to avoid re-cloning the board.
-  function exportSession(project) {
-    const scope = {id:++nextExportSession, project, nextSnapshot:0, snapshots:new WeakMap(),
-      retained:new WeakMap(), reduced:new Map(), worker:null, closed:false};
-    return {
-      export:(id,model,options)=>translateExport(id,model,options,scope),
-      close() {
-        if (scope.closed) return;
-        scope.closed = true;
-        scope.worker?.notify({operation:"close-export-session",session:scope.id});
-        scope.worker = null;
-        scope.project = null;
-        scope.snapshots = new WeakMap();
-        scope.retained = new WeakMap();
-        scope.reduced.clear();
-      }
-    };
-  }
-  function exportPayload(worker, scope, id, model, options) {
-    const payload = {operation:"translate-export",translator:id,options:workerOptions(options)};
-    if (!scope) return {...payload,model};
-    if (scope.closed) throw Error("The output job has closed.");
-    if (scope.worker !== worker) {
-      scope.worker = worker;
-      scope.snapshots = new WeakMap();
-    }
-    const provenance = exportSource(options.provenance);
-    delete payload.options.provenance;
-    let bySource = scope.snapshots.get(model);
-    if (!bySource) scope.snapshots.set(model,bySource = new Map());
-    let snapshot = bySource.get(provenance);
-    const first = snapshot === undefined;
-    if (first) bySource.set(provenance,snapshot = ++scope.nextSnapshot);
-    return {...payload,session:scope.id,snapshot,...(first && {model,provenance})};
-  }
-  async function translateExport(id, model, options = {}, session) {
-    const job = session && manufacturing.has(id) ? session : null;
-    // A panel can depend on retained records from several boards. Re-read source data
-    // for each request and share the snapshot only when the writer received none.
-    const sourceJob = options.panelId ? null : job;
-    if (session?.closed) throw Error("The output job has closed.");
+  // The editor, when the model is the project open in it.
+  const editorOf = model => { const host = globalThis.WaffleNavHost; return host?.project?.() === model ? host : null; };
+  // What a writer needs from the open project besides the model: retained source records, notebook drawings. Only the
+  // page can read them.
+  async function exportOptions(id, model, options) {
     if (id === "odb") {
       if (options.odbEnabled === false || (options.odbEnabled !== true && (globalThis.WafflePrefs ?? globalThis.WafflePref)?.get("butter.odb") === false))
         throw Object.assign(Error("ODB++ output is disabled."), {code:"butter_disabled"});
       options = {...options, odbEnabled:true};
     }
-    const host = globalThis.WaffleNavHost;
-    // An applied assembly is a private model. Its retained records still
-    // belong to the authored project captured by the manufacturing job.
-    const owner = job?.project ?? model;
-    const folder = host?.project?.() === owner ? host.folderProject?.() : null;
+    const folder = editorOf(model)?.folderProject?.();
     // The notebook projection and retained source records are both keyed by document ID.
     const ref = options.documentId ?? options.document_id;
     if (ref != null && model.documents) {
@@ -241,65 +106,48 @@ globalThis.WaffleImport = (() => {
     }
     const film = id === "gerber" || id === "fabrication" || id === "odb" || id === "ipc356";
     if (film || ["altium","altium-source-copy","kicad","eagle","easyeda"].includes(id)) {
-      if(folder && host.project()===owner){
-        let retained = sourceJob?.retained.get(folder);
-        if (!retained) {
-          await folder.ensureImportReports?.();
-          options.signal?.throwIfAborted();
-          if(folder!==host.folderProject() || host.project()!==owner)throw Error("The project changed during export.");
-          retained = globalThis.WaffleImportReports?.provenance() || [];
-          sourceJob?.retained.set(folder,retained);
-        }
-        options={...options,provenance:retained};
+      if(folder && editorOf(model)){
+        await folder.ensureImportReports?.();
+        options.signal?.throwIfAborted();
+        if(folder!==editorOf(model)?.folderProject())throw Error("The project changed during export.");
+        options={...options,provenance:globalThis.WaffleImportReports?.provenance() || []};
       }
       const source = exportSource(options.provenance);
       if (film && source) {
         const sidecars = globalThis.WaffleImportSidecars || await globalThis.WaffleLazy.need("WaffleImportSidecars");
-        const documentId = options.panelId ? null : options.documentId;
-        let byBoard = sourceJob?.reduced.get(source);
-        if (sourceJob && !byBoard) sourceJob.reduced.set(source,byBoard = new Map());
-        let reduced = byBoard?.get(documentId);
-        if (!reduced) {
-          reduced = sidecars.manufacturingProvenance(source,documentId);
-          byBoard?.set(documentId,reduced);
-        }
-        options = {...options,provenance:reduced};
+        options = {...options,provenance:sidecars.manufacturingProvenance(source,options.panelId ? null : options.documentId)};
       } else if(!film && Array.isArray(options.provenance) && globalThis.WaffleImportReports?.withOriginals){
         options={...options,provenance:await WaffleImportReports.withOriginals(options.provenance,options.signal,options.scope==="project"?null:options.documentId)};
       }
     }
-    const snapshot = options.panelId && exportSource(options.provenance) ? null : job;
-    return translatedRequest("export", worker => {
-      // Retained records and the snapshot cache both depend on original object identity.
-      const payload = exportPayload(worker,snapshot,id,model,options);
-      if (payload.model && manufacturing.has(id)) payload.model = WaffleRevisionRecord.withoutSnapshotData(model);
-      return [payload,[]];
-    },options);
+    return options;
+  }
+  // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
+  // fab profiles. A worker has no storage, so they go with every export and with a release's design.
+  const TEXT = ["singleNegation", "convertSpecialStrings"];
+  const userSettings = () => ({text: Object.fromEntries(TEXT.map(name => [name, WaffleSchAppearance[name]()])), profiles: globalThis.WaffleFabProfiles?.storedText()});
+  async function translateExport(id, model, options = {}) {
+    options = await exportOptions(id, model, options);
+    if (manufacturing.has(id)) await globalThis.WaffleLazy?.need("WaffleFabProfiles");   // no other output reads them
+    editorOf(model)?.putMoveBack?.();   // here, not when it is copied: that waits for a move, and this one is still in the hand
+    // The model is copied when a worker takes it, which can be a while. An edit meanwhile is a new revision, and the
+    // callers compare that.
+    return run("export", {operation: "translate-export", translator: id, options: workerOptions(options), settings: userSettings()}, options,
+      job => () => ({job: {...job, model: manufacturing.has(id) ? WaffleRevisionRecord.withoutSnapshotData(model) : model}}));
   }
 
   // Source verification and the Altium folder chooser need individual records before a
   // project can be assembled. These compatibility projections also stay inside the worker.
-  function read(name, bytes) {
-    return run(() => {
-      const [member] = filePayload([{name, bytes}], {}).members;
-      return [{name, buffer: member.buffer}, [member.buffer]];
-    });
+  async function read(name, bytes) {
+    const [{buffer}] = filePayload([{name, bytes}]);
+    return run("import", {operation: "read", name, buffer});
   }
-  function readSet(files, options = {}) {
-    return run(() => {
-      const {members, buffers} = filePayload(files, options);
-      return [{operation: "foreign-set", files: members}, buffers];
-    }, options);
+  async function readSet(files, options) { return run("import", {operation: "foreign-set"}, options, job => importInput(files, job)); }
+  async function prepareSource(doc, library, bytes, options = {}) {
+    const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def)), [{buffer}] = filePayload([{name: doc.sourceName, bytes}]);
+    return run("export", {operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
+      ...(options.project ? {project: options.project} : {}), buffer}, {}, job => () => ({job}));
   }
-  function prepareSource(doc, library, bytes, options = {}) {
-    return run(() => {
-      const ids = new Set(doc.items.filter(item => item.kind === "part").map(item => item.def));
-      const [member] = filePayload([{name: doc.sourceName, bytes}], {}).members;
-      return [{operation: "source-copy", name: doc.sourceName, doc, library: library.filter(def => ids.has(def.id)),
-        ...(options.project ? {project: options.project} : {}), buffer: member.buffer}, [member.buffer]];
-    });
-  }
-  function cancel() { cancelEpoch++; if (jobsInFlight) connection?.cancel(); }
   const folderPaths = new WeakMap();
   const pathOf = file => file.altiumPath || folderPaths.get(file) || file.webkitRelativePath?.split("/").slice(1).join("/") || file.name;
   const stepFile = f => /\.(?:step|stp)$/i.test(f?.name || "");
@@ -383,30 +231,27 @@ globalThis.WaffleImport = (() => {
     });
   }
 
-  async function inspectMember(file, operation) {
+  async function inspectMember(file, operation, options) {
     const max = globalThis.WaffleTranslatorRegistry?.limits.fileBytes || 256 * 1048576;
     if (file.size > max) throw Error("The project manifest exceeds the translator size limit.");
     const bytes = byteView(await file.arrayBuffer());
     if (bytes.byteLength > max) throw Error("The project manifest exceeds the translator size limit.");
-    return run(() => {
-      const buffer = payloadBuffer(bytes, true);
-      return [{operation, name: file.name, buffer}, [buffer]];
-    });
+    return run("import", {operation, name: file.name, buffer: payloadBuffer(bytes)}, options);
   }
 
-  async function projectFiles(selection, pick = pickProjectFolder) {
+  async function projectFiles(selection, pick = pickProjectFolder, options = {}) {
     const manifests = selection.filter(f => /\.prjpcb$/i.test(f.name));
     if (manifests.length > 1) throw Error("Choose one Altium project at a time.");
     const project = manifests[0];
     if (!project || selection.length > 1 || project.altiumPath) return selection;
     const chosen = await pick(project.name);
     if (!chosen?.length) return [];
-    const original = await inspectMember(project, "inspect-manifest");
+    const original = await inspectMember(project, "inspect-manifest", options);
     const refs = [...original.manifest.paths, ...(original.manifest.modelPaths || [])];
     if (chosen.some(f => f.webkitRelativePath || f.altiumPath)) {
       const manifest = chosen.find(f => pathKey(f.name) === pathKey(project.name) &&
         (f.altiumPath || f.webkitRelativePath?.split("/").length === 2));
-      const candidate = manifest && (manifest.size == null || manifest.size === original.size) && await inspectMember(manifest, "source-digest");
+      const candidate = manifest && (manifest.size == null || manifest.size === original.size) && await inspectMember(manifest, "source-digest", options);
       if (!candidate || candidate.sha256 !== original.sha256)
         throw Error("Choose the project folder containing the selected " + project.name + ".");
       for (const file of chosen) if (file.webkitRelativePath) folderPaths.set(file, file.webkitRelativePath.split("/").slice(1).join("/"));
@@ -442,7 +287,7 @@ globalThis.WaffleImport = (() => {
     if (manifest?.drillPlots?.length) after.sourceDrillPlots = manifest.drillPlots;
     if (manifest?.parameters && !Array.isArray(after.parameters)) after.parameters = {...manifest.parameters, ...(after.parameters || {})}; /* PrjPcb parameters (gerber-parity-2) */
     const links = L.reconcile(after, docs, manifest?.netScope);
-    const appliedVariants = L.applyVariants?.(after, manifest);
+    const appliedVariants = L.applyVariants?.(after, manifest || all.find(x => x.variants));
     // Altium's per-sheet component classes that equal the classes Waffle generates from the linked sheets.
     const settled = (L.settleComponentClasses(after, docs) || []).map(({board, note}) => (board.sourceName || board.name) + " — " + note);
     if (own && !after.documents.some(d => d.kind === "pcb")) after.documents.push(L.placeholder("pcb", "Board layout"));
@@ -451,8 +296,7 @@ globalThis.WaffleImport = (() => {
     if (own) globalThis.WafflePCB?.addProfileJobs?.(after, manifest);
     return {after, newDoc: docs[0]?.id || current, openLib: !docs.length, libraryTarget: libs.some(l => l.symbol) ? "schematic" : "pcb"};
   }
-  return Object.freeze({detect, import: translateImport, export: translateExport, exportSession, read, readSet, cancel, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
-    get mode() {return connection ? "worker" : unavailable ? "unavailable" : "idle";}});
+  const client = Object.freeze({open, detect, import: translateImport, export: translateExport, exportOptions, userSettings, read, readSet, prepareSource, projectFiles, pathOf, attachBodyModels, assemble,
+    use(way) { ask = way; globalThis.WaffleTranslatorClient = client; }});
+  return client;
 })();
-
-globalThis.WaffleTranslatorClient = globalThis.WaffleImport;

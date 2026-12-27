@@ -43,7 +43,7 @@ globalThis.WaffleDiffModel = (() => {
     rotated: "modified", mirrored: "modified", flipped: "modified", reshaped: "modified", layer: "modified", outline: "modified", shape: "modified",
     merged: "modified", split: "modified", changed: "modified", geometry: "modified", stackup: "modified"};
   const SEV_MAP = {electrical: "electrical", mechanical: "layout", layout: "layout", cosmetic: "cosmetic"};
-  function fromEngine(r, P0, P1, defs = {}) {
+  function fromEngine(r, P0, P1, defs = {}, unit = "mm") {
     const out = [];
     let n = 0;
     const pins = sideNets(P0, P1), byNet = r?.byNet && typeof r.byNet === "object" ? r.byNet : {};
@@ -64,7 +64,7 @@ globalThis.WaffleDiffModel = (() => {
         doc: t.doc ?? g?.doc ?? null, docName: t.docName || "", docKind: "", item: t.afterId ?? t.id ?? t.part ?? null, beforeItem: t.beforeId ?? t.id ?? t.part ?? null,
         objectKind, kind, category: c.category || "", name: String(t.label || t.ref || t.pin || t.net || t.name || t.rule || TYPE_NAME[type] || type), ref: t.ref || "", pin: t.pin ?? null,
         layer: t.layer || (typeof c.after?.layer === "string" ? c.after.layer : "") || (typeof c.before?.layer === "string" ? c.before.layer : "") || "",
-        nets, text: String(c.text || ""), sentence: plainSentence(String(c.text || "")), fields: engineFields(c, ctx), confidence: c.match?.confidence ?? null, matchReasons: c.match?.reasons || [], matchReview: !!c.match?.review, engineGeometry: g};
+        nets, text: String(c.text || ""), sentence: plainSentence(globalThis.Waffle.units.told(c, "text", unit)), fields: engineFields(c, ctx, unit), confidence: c.match?.confidence ?? null, matchReasons: c.match?.reasons || [], matchReview: !!c.match?.review, engineGeometry: g};
       if (type === "pin" && t.part != null) { ch.item = t.part; ch.beforeItem = t.part; }
       if (c.translation) ch.translation = c.translation;
       if (type === "net" && (verb === "merged" || verb === "split" || verb === "renamed")) ch.topology = topologyOf(verb, c, pins, byNet, t);
@@ -81,7 +81,6 @@ globalThis.WaffleDiffModel = (() => {
   }
   const TYPE_NAME = {part: "Component", track: "Track", via: "Via", pad: "Pad", polygon: "Pour", wire: "Wire", netlabel: "Net label", label: "Text", library: "Library", rules: "Rules",
     document: "Document", board: "Board", project: "Project", order: "Drawing order", comments: "Comments"};
-  const LENGTH = new Set(["width", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y"]);
   const fmt = v => { const r = Math.round(v * 1000) / 1000; return String(Object.is(r, -0) ? 0 : r); };
   function same(a, b) {
     if (a === b) return true;
@@ -92,14 +91,14 @@ globalThis.WaffleDiffModel = (() => {
     return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && same(a[k], b[k]));
   }
   // A field value as table text (design text stays text: the view sets it with textContent).
-  function show(v, key) {
+  function show(v, key, unit) {
     const cut = s => s.length > 80 ? s.slice(0, 79) + "…" : s;
     if (v === undefined) return "—";
     if (v === null) return "none";
     if (v === "") return "empty";
     if (typeof v === "boolean") return v ? "yes" : "no";
-    if (typeof v === "number") return fmt(v) + (LENGTH.has(key) ? " mm" : key === "angle" ? "°" : "");
-    if (Array.isArray(v) && key === "points") return v.length + " points";
+    if (typeof v === "number") return globalThis.WaffleDiff.isLength(key) ? globalThis.Waffle.units.readout(v, unit).replace(/\.?0+(?= )/, "") : fmt(v) + (key === "angle" ? "°" : "");
+    if (Array.isArray(v) && key === "points") return v.length + (v.length === 1 ? " point" : " points");
     if (Array.isArray(v) && v.length === 2 && v.every(num)) return "(" + fmt(v[0]) + ", " + fmt(v[1]) + ")";
     if (Array.isArray(v) && v.every(x => typeof x === "string" || num(x))) return cut(v.join(", ")) || "none";
     if (typeof v === "string") return cut(v);
@@ -113,12 +112,15 @@ globalThis.WaffleDiffModel = (() => {
     size: "Text height", own: "Own-net copper", foreign: "Other nets touching", auto: "Automatic"};
   const INTERNAL = new Set(["id", "kind", "link", "refAt", "valueAt", "schPaint", "showRef", "showValue", "font", "family", "ink", "unit", "gate", "at", "align",
     "sourceId", "sourceName", "altiumSourceId", "altiumSourcePath", "kicadSourceId", "uid", "uuid", "style", "hidden", "order", "z"]);
+  // The same for the rows of a flexible board's stack, where a field means something else.
+  const FLEX_FIELD = {angle: "Angle", radius: "Inside radius", width: "Zone width", order: "Fold order", dynamic: "Dynamic", a: "From", b: "To", stack: "Substack", fixed: "Stays flat"};
   const label = k => FIELD[k] || String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, ch => ch.toUpperCase());
-  function engineFields(c, ctx = {}) {
+  function engineFields(c, ctx = {}, unit = "mm") {
+    const own = /^(?:bend|boardRegion|stiffener|substack)\./.test(c.kind || "") ? FLEX_FIELD : {};
     const names = Array.isArray(c.fields) ? c.fields.filter(f => typeof f === "string") : [];
     const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
     const libName = (side, id) => { const d = ctx[side]?.get?.(id); return d ? String(d.name || id) : id; };
-    const value = (side, v, k) => k === "def" && typeof v === "string" ? libName(side, v) : show(v, k);
+    const value = (side, v, k) => k === "def" && typeof v === "string" ? libName(side, v) : show(v, k, unit);
     if (plain(c.before) || plain(c.after)) {
       const keys = names.length && !(c.before && c.after && !names.some(k => k in (c.after || {}) || k in (c.before || {}))) ? names
         : [...new Set([...Object.keys(c.before || {}), ...Object.keys(c.after || {})])];
@@ -131,8 +133,8 @@ globalThis.WaffleDiffModel = (() => {
             rows.push({key: "pin:" + pin, label: "Pin " + pin + " net", before: c.before ? show(a[pin] ?? "", "net") : "", after: c.after ? show(b[pin] ?? "", "net") : "", changed: (a[pin] ?? "") !== (b[pin] ?? "")});
           continue;
         }
-        rows.push({key: k, label: label(k), before: c.before ? value("before", c.before[k], k) : "", after: c.after ? value("after", c.after[k], k) : "",
-          changed: !same(c.before?.[k], c.after?.[k]), hidden: INTERNAL.has(k)});
+        rows.push({key: k, label: own[k] || label(k), before: c.before ? value("before", c.before[k], k) : "", after: c.after ? value("after", c.after[k], k) : "",
+          changed: !same(c.before?.[k], c.after?.[k]), hidden: INTERNAL.has(k) && !own[k]});
       }
       return rows.sort((p, q) => Number(!!p.hidden) - Number(!!q.hidden) || Number(q.changed) - Number(p.changed)).slice(0, 60);
     }
@@ -307,7 +309,7 @@ globalThis.WaffleDiffModel = (() => {
       const used = new Set([...docs.values()].map(d => d.before).filter(Boolean));
       for (const d of P0?.documents || []) if (!used.has(d.id) && !docs.has(d.id)) docs.set(d.id, {id: d.id, name: d.name, kind: d.kind, side: "removed", before: d.id, after: null});
       index.clear();
-      const list = fromEngine(res, P0, P1, {before: defs0, after: defs1});
+      const list = fromEngine(res, P0, P1, {before: defs0, after: defs1}, o.unit);
       // A change names the after-side document; a removed document's rows name the before side.
       const byBefore = new Map([...docs.values()].filter(d => d.before).map(d => [d.before, d]));
       for (const c of list) if (c.doc != null && !docs.has(c.doc) && byBefore.has(c.doc)) c.doc = byBefore.get(c.doc).id;
@@ -328,7 +330,7 @@ globalThis.WaffleDiffModel = (() => {
       m.stats = {ms: Date.now() - t0, engine: true, ...(res.stats || {})};
       m.byNet = res.byNet || {};
       m.warnings = Array.isArray(res.stats?.warnings) ? res.stats.warnings.map(String) : [];
-      m.headline = Array.isArray(sum.headline) ? sum.headline.map(x => plainSentence(String(x))) : [];
+      m.headline = list.slice(0, sum.headline?.length || 0).map(c => c.sentence);
       m.suppressed = sum.suppressed || null;
       m.identical = !!sum.identical;
       for (const d of m.docs) d.counts = countOf(m.changes.filter(c => c.doc === d.id));
@@ -413,24 +415,26 @@ globalThis.WaffleDiffModel = (() => {
       const pos = i != null && n != null ? "Change " + (i + 1) + " of " + n + ". " : "";
       return pos + SEVERITY_LABEL[c.severity] + ", " + STATUS_LABEL[c.status].toLowerCase() + ". " + (c.sentence || c.name) + (c.docName ? ". On " + c.docName : "") + (c.layer ? ", layer " + c.layer : "") + ".";
     };
-    // DRC delta: violations new in "after" and fixed since "before", per board both sides have.
+    // DRC delta: violations new in "after" and fixed since "before", per board both sides have. skipped: the boards
+    // left out for their size; failed: those whose check failed on either side.
     m.drcDelta = async ({active = () => true, limit = 9000} = {}) => {
       const R = globalThis.WaffleRules;
       if (typeof R?.drc !== "function") return null;
-      const out = {added: [], fixed: [], boards: 0, skipped: []};
+      const out = {added: [], fixed: [], boards: 0, skipped: [], failed: []};
       for (const d of m.docs) {
         if (d.kind !== "pcb" || d.side !== "both") continue;
         const s = m.sides(d.id);
         if (s.before.items.length + s.after.items.length > limit) { out.skipped.push(d.name); continue; }
-        const run = (doc, defs, P) => { try { return R.drc(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
+        const run = (doc, defs, P) => { try { return R.checkBoard(doc, defs, R.stored?.(doc, P) || R.defaults?.(), {}); } catch { return null; } };
         const r0 = run(s.before, defs0, P0); await idle(); if (!active()) return null;
         const r1 = run(s.after, defs1, P1); await idle(); if (!active()) return null;
-        if (!r0 || !r1) continue;
+        if (!r0 || !r1) { out.failed.push(d.name); continue; }
         out.boards++;
+        const titleOf = v => globalThis.Waffle.units.told(v, "title", o.unit) || v.type;
         const key = v => [v.type, v.ruleId || "", v.title || "", ...(Array.isArray(v.at) ? v.at.map(x => Math.round(x * 100)) : [])].join("|");
         const k0 = new Set((r0.violations || []).map(key)), k1 = new Set((r1.violations || []).map(key));
-        for (const v of r1.violations || []) if (!k0.has(key(v))) out.added.push({doc: d.id, docName: d.name, title: String(v.title || v.type), type: v.type, at: v.at || null});
-        for (const v of r0.violations || []) if (!k1.has(key(v))) out.fixed.push({doc: d.id, docName: d.name, title: String(v.title || v.type), type: v.type, at: v.at || null});
+        for (const v of r1.violations || []) if (!k0.has(key(v))) out.added.push({doc: d.id, docName: d.name, title: titleOf(v), type: v.type, at: v.at || null});
+        for (const v of r0.violations || []) if (!k1.has(key(v))) out.fixed.push({doc: d.id, docName: d.name, title: titleOf(v), type: v.type, at: v.at || null});
       }
       m.drc = out; m.version++;
       return out;

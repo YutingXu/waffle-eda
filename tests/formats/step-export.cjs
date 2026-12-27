@@ -38,6 +38,23 @@ const byType=(E,t)=>[...E.values()].filter(e=>e.type===t);
     assert.ok(Math.abs(s-want)<1e-6*Math.max(1,want),"trial "+trial+": area "+s+" != "+want);
     assert.equal(tri.length/3,N+2*(rings.length-1)-2,"triangle count");
   }
+  // Rings that meet: at a corner, with a corner on an edge, along an edge, and an outline that comes back to a point.
+  {
+    const square=[[0,0],[10,0],[10,10],[0,10]];
+    const cases={
+      "a hole on an outline corner":[square,[[0,0],[2,5],[5,5],[5,2]]],
+      "two holes that share a corner":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,5],[5,8],[8,8],[8,5]]],
+      "a hole corner on an outline edge":[square,[[5,0],[3,3],[7,3]]],
+      "two holes that share an edge":[square,[[2,2],[2,5],[5,5],[5,2]],[[5,2],[5,5],[8,5],[8,2]]],
+      "an outline that touches itself":[[[0,0],[5,5],[10,0],[10,10],[5,5],[0,10]]]
+    };
+    for(const [name,rings] of Object.entries(cases))for(let d=0;d<360;d+=3){
+      const c=Math.cos(d*Math.PI/180),s=Math.sin(d*Math.PI/180);
+      const turned=rings.map(r=>r.flatMap(([x,y])=>[x*c-y*s,x*s+y*c])).map((r,i)=>(ringArea(r)>0)===(i===0)?r:r.reduceRight((o,v,k)=>k%2?o:[...o,v,r[k+1]],[]));
+      const {s:got,neg}=area(turned.flat(),S.triangulate(turned,true)),want=turned.reduce((a,r)=>a+ringArea(r),0);
+      assert.ok(Math.abs(got-want)<1e-4&&neg===0,name+" at "+d+" degrees: "+got+" != "+want);
+    }
+  }
 }
 
 // ---- Sample board --------------------------------------------------------------
@@ -346,6 +363,22 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   }
 }
 
+// A pour that cannot be filled takes nothing else with it, and the note says what is missing.
+{
+  const p=A.project("Failed pour",[]),d=p.documents.find(d=>d.kind==="pcb"),core=WafflePolygonPour._internal.core,solve=core.solve;
+  d.outline=[[0,0],[40,0],[40,30],[0,30]];
+  d.items=[{id:"t",kind:"track",layer:"Bottom",width:.3,points:[[12,10],[30,10]]},{id:"s",kind:"graphic",layer:"Silk",width:.2,points:[[5,5],[15,5]]},
+    {id:"g",kind:"polygon",layer:"Bottom",net:"GND",points:[[2,2],[38,2],[38,28],[2,28]]}];
+  let m,silk;
+  core.solve=()=>{throw Error("injected failure");};
+  try{m=S.model(p,d,{copper:true,silk:true});silk=S.model(p,d,{copper:false,silk:true});}finally{core.solve=solve;}
+  assert.deepEqual(m.layers.map(l=>l.key),["Bottom","Silk"]);
+  assert.equal(m.layers[0].prisms.length,1,"the track, without the pour");
+  const note=m.notes.find(n=>/missing from this file/.test(n));
+  assert.ok(/GND on Bottom.*injected failure/.test(note)&&!/no outputs/i.test(m.notes.join(" ")),m.notes.join(" "));
+  assert.deepEqual(silk.layers.map(l=>l.key),["Silk"]);
+  assert.ok(!silk.notes.some(n=>/pours/.test(n)),"silkscreen alone needs no pour");
+}
 // Read actual AP214 roof loops: add 190 mm², clear 32 mm² and restore 4 mm².
 {
   const p=A.project("Signed STEP",[]), doc=p.documents.find(d=>d.kind==="pcb");
@@ -407,6 +440,34 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   const invalid=S.model(p,doc,{...opts,fab:{maskExpansion:3}});
   assert.ok(invalid.notes.some(n=>/Expansions must be between -2 and 2 mm/.test(n)));
   assert.deepEqual(invalid.layers,[]);
+}
+
+// Copper under a coverlay is bare where the coverlay opens, not where the solder mask film does.
+{
+  const p=A.project("STEP coverlay",[]),doc=p.documents.find(d=>d.kind==="pcb"),K=WaffleStackup,st=K.preset(4);delete st.derived;
+  const rect=(x0,x1)=>[[x0,0],[x1,0],[x1,20],[x0,20]];
+  doc.outline=rect(0,40);
+  doc.stackup=K.normalize({...st,main:{name:"Rigid"},substacks:[{id:"f",name:"Flex",flex:true,layers:K.flexLayers(["Inner 1","Inner 2"],st.layers.filter(K.isCopper))}],regions:[{id:"r",name:"R",stack:"main",points:rect(0,20)},{id:"t",name:"T",stack:"f",points:rect(20,40)}]});
+  const smd=(id,x)=>({id,kind:"pad",number:"1",x,y:10,w:2,h:2,shape:"rect",layer:"Top"});
+  doc.items=[smd("a",10),smd("b",30),{id:"off",kind:"graphic",layer:"Top mask",closed:true,fill:true,width:0,points:rect(20,41)}];
+  const open=S.layersFor(p,doc,S.model(p,doc,{}),{copper:true,maskOpenings:true}).layers.filter(l=>l.key==="Top mask");
+  const wide=open.flatMap(l=>l.prisms).map(q=>{const xs=q.loops[0].map(e=>e.a[0]);return [Math.min(...xs),Math.max(...xs)].map(v=>+v.toFixed(2));}).sort((a,b)=>a[0]-b[0]);
+  assert.deepEqual(wide.at(-1),[28.9,31.1],"only the pad opens the coverlay");assert.equal(wide.length,2);
+  assert.ok(open[0].prisms.some(q=>q.z1<1.5),"on the copper of the flex");
+  const middle=q=>{const ys=q.loops[0].map(e=>e.a[1]);return +((Math.min(...ys)+Math.max(...ys))/2).toFixed(2);};
+  assert.deepEqual(open.flatMap(l=>l.prisms).filter(q=>q.loops[0].some(e=>Math.abs(e.a[0]-31.1)<.01)).map(middle),[-10],"over its pad");
+  // Covered copper is one solid at the height of its layer, with the hole through it.
+  doc.items=[{id:"v",kind:"via",layer:"Multi",x:30,y:10,diameter:1,drill:.4}];
+  const model=S.model(p,doc,{}),{layers}=S.layersFor(p,doc,model,{copper:true,maskOpenings:true}),copper=layers.filter(l=>l.kind==="copper");
+  assert.ok(copper.some(l=>l.cover),"tinted by its coverlay");
+  assert.ok(copper.every(l=>l.prisms.length===1&&l.prisms.every(q=>q.loops.length===2&&q.z1>q.z0&&typeof q.z1==="number")),"one drilled solid on each face");
+  for(const part of S.mesh({board:{bodies:[]},parts:[],layers},{tolerance:.02,flatLayerCaps:true}).parts)assert.ok(part.positions.every(Number.isFinite),part.name);
+  // One copper layer between two coverlays, with no other base: it lies on the film below, and its pads open the one above.
+  const film=(type,thickness)=>({name:type,type,material:"Polyimide",thickness}),only=st.layers.find(K.isCopper);
+  doc.stackup=K.normalize({version:1,main:{name:"FPC",flex:true},layers:st.layers,substacks:[{id:"one",name:"One",flex:true,layers:[film("Coverlay",.025),film("Adhesive",.025),{...only,thickness:.035},film("Coverlay",.025)]}],regions:[{id:"r",name:"R",stack:"one",points:rect(0,40)}]});
+  doc.items=[smd("a",10)];
+  const thin=S.model(p,doc,{}),drawn=S.layersFor(p,doc,thin,{copper:true,maskOpenings:true}).layers,at=kind=>drawn.filter(l=>l.kind===kind).flatMap(l=>l.prisms.map(q=>[+q.z0.toFixed(4),+q.z1.toFixed(4)]));
+  assert.equal(at("opening").length,1);assert.equal(at("copper").length,1);assert.equal(+thin.board.z1.toFixed(4),at("copper")[0][0],"on the film");
 }
 
 // The writer keeps source comments out of copied bodies and preserves complex part order.

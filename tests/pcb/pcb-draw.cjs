@@ -5,7 +5,7 @@
 // the router, autorouter and polygon pour; polygon vertex edits; key bindings and lazy loading.
 const assert = require("node:assert/strict");
 for (const m of ["lazy", "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "board-shape", "board-shape-editing", "polygon-pour", "keymap", "router", "autorouter", "pcb-edit",
-  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "connectivity", "rules", "zip", "stackup", "kicad-export", "fab-outputs", "canvas", "pcb-draw", "drc-pours", "pcb-draw-ui"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, D = WafflePCBDraw, DU = WafflePCBDrawUI, PP = WafflePolygonPour;
 const follow = d => WaffleBoardEdit.followDimensions(null, [{doc: d}]).flatMap(h => h.items);
 const close = (a, b, msg, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, msg + ": " + a + " vs " + b);
@@ -63,8 +63,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   assert.deepEqual(D.keepoutViolations(d, defs).map(v => v.id), [stack.id]);
   d.items = [stack, {...keeper, layer:"Top"}];
   assert.equal(D.keepoutViolations(d, defs).length, 0);
-  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:6.2}];
   assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, [], "a selectable hole outline cannot short a routed net");
+  // The plated wall of its drill can, and that of an unplated one cannot.
+  d.items = [{...hole, net:"A", w:4, h:4}, {...land, net:"B", x:5.5}];
+  assert.equal(WaffleConnectivity.inspect(d, defs).shorts.length, 1);
+  d.items = [{...hole, net:"A", w:4, h:4, plated:false}, {...land, net:"B", x:5.5}];
+  assert.deepEqual(WaffleConnectivity.inspect(d, defs).shorts, []);
 }
 
 // ---------------------------------------------------------------- arcs
@@ -174,8 +179,8 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
 // where the canvas draws it (the tool's netUnder reads the drawn footprint).
 {
   const {appFile} = require("../support/app-source-paths.cjs");
-  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI}, listeners = {};
-  globalThis.window = {addEventListener: (t, fn) => { (listeners[t] ||= []).push(fn); }};
+  const saved = {window: globalThis.window, document: globalThis.document, DU: globalThis.WafflePCBDrawUI};
+  globalThis.window = {addEventListener() {}};
   globalThis.document = {querySelector: () => null, body: {}, documentElement: {}};
   const file = appFile("pcb-draw-ui.js");
   delete require.cache[require.resolve(file)]; require(file);
@@ -185,14 +190,13 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
   const part = {id: "u1", kind: "part", def: "alt", ref: "U1", x: 0, y: 0, angle: 0, layer: "Top", footprintName: "Shifted", pinNets: {"1": "VCC"}};
   const d = {...A.sheet("pcb", "Net under"), items: [part]};
   const canvas = {focus() {}, setPointerCapture() {}, style: {}, getBoundingClientRect: () => ({left: 0, top: 0})};
-  let tool = "select";
+  let tool = "select", live = null;
   const host = {doc: () => d, project: () => ({documents: [d], library: [...defs.values()]}), defs: () => defs, selection: () => [], currentId: () => d.id,
     activeLayer: () => "Top", copperLayers: () => ["Top", "Bottom"], hiddenLayers: () => new Set(), tool: () => tool, setTool: t => { tool = t; },
     pointer: () => [0, 0], snapAt: q => q, units: () => "mm", info() {}, redraw() {}, inspect() {}, canvas: () => canvas, hitAt: () => part,
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
-    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}};
-  const ev = (x, y) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}});
-  const clickAt = (x, y) => { for (const t of ["pointerdown", "pointerup"]) for (const fn of listeners[t] || []) fn(ev(x, y)); };
+    edit: fn => fn(), registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { live = t; }};
+  const clickAt = (x, y) => assert.ok(live.press([x, y], {pointerType: "mouse"}));
   try {
     RU.install(host);
     acts["pcb-fill"](); clickAt(5, 0); clickAt(7, 2);
@@ -262,7 +266,9 @@ const board = () => { const p = WaffleParts.example(); return {p, d: p.documents
     const [kf] = D.itemFeatures(k, defs);
     for (const f of copper) {const g = D.featureGap(f, kf); if (g.d <= 1e-6) {want.push({otherId:k.id, at:g.pa, otherAt:g.pb}); break;}}
   }
-  const got = D.keepoutViolations(d, defs, {limit:Infinity}).filter(v => v.id === poly.id);
+  assert.deepEqual(D.keepoutViolations(d, defs, {limit:Infinity}).filter(v => v.id === poly.id), [], "the check of poured copper has it");
+  const place = v => keeps.findIndex(k => k.id === v.otherId);
+  const got = WaffleDRCPours.verify(d, defs, null, {limit:Infinity}).violations.filter(v => v.what === "Keep-out").sort((a, b) => place(a) - place(b));
   assert.deepEqual(got.map(v => v.otherId), want.map(v => v.otherId));
   assert.deepEqual(got.map(v => v.otherId), ["in-copper", "on-void", "corner", "across", "beside"]);
   got.forEach((v, k) => {
@@ -421,7 +427,40 @@ if (patched("H6 connectivity.js", [WaffleConnectivity.inspect], "joins (and so s
   const m = D.measure(d, new Map(), "sig", g.id);
   assert.ok(m.d > .1 && !m.overlap && !m.outline, "M5: clearance to the poured copper, not the outline (" + m.d + ")");
   d.items.push(D.keepoutItem({type: "fill", a: [2, 2], b: [4, 4]}, {layer: "Top"}));
-  assert.ok(D.keepoutViolations(d, new Map()).some(v => v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
+  assert.ok(WaffleDRCPours.verify(d, new Map(), null).violations.some(v => v.what === "Keep-out" && v.id === g.id), "L6: stale poured copper under a new keep-out is reported");
+  const violations = () => [...D.keepoutViolations(d, new Map()), ...WaffleDRCPours.verify(d, new Map(), null).violations.filter(v => v.what === "Keep-out")];
+  // KiCad and Altium fill up to a keep-out's edge: poured copper that only touches it is not in it. A track is.
+  const [x0] = d.pcbDrawing.pours[0].bounds, inside = depth => {
+    d.items.pop();
+    d.items.push(D.keepoutItem({type: "region", points: [[-3, 2], [x0 + depth, 2], [x0 + depth, 6], [0, 6], [0, 15], [-3, 15]]}, {layer: "Top"}));
+    return violations().map(v => v.id);
+  };
+  assert.deepEqual([0, .002, .02].map(depth => inside(depth).length), [0, 0, 1], "poured copper on a keep-out's edge is outside it");
+  d.items.unshift({id: "edge", kind: "track", net: "X", layer: "Top", width: .2, points: [[.1, 10], [.1, 11]]});
+  assert.deepEqual(inside(0), ["edge"], "a track that touches a keep-out is still in it");
+}
+// An aperture in a plane (planeVoid) opens the plane's copper only: a barrel, a pad or a part over it breaks nothing, and
+// placement may use the spot. Copper of the plane inside it is still reported, and an ordinary keep-out holds everything.
+{
+  const pad = {number: "1", x: 0, y: 0, w: 1, h: 1, shape: "round", layer: "Multi", drill: .5}, lib = new Map([["TH", {id: "TH", footprint: {pads: [pad], shapes: []}}]]);
+  const part = {id: "p", kind: "part", def: "TH", ref: "J1", x: 8, y: 8, layer: "Top"}, via = {id: "v", kind: "via", x: 4, y: 4, diameter: .6, drill: .3, net: "A"};
+  const d = pcbDoc([]), plane = PP.make([[1, 1], [39, 1], [39, 19], [1, 19]], {layer: "Top", net: "GND"});
+  d.items.push(plane, padAt("pg", "GND", 30, 10)); PP.apply(d, lib, {}); d.items.push(part, via);
+  const area = {...D.keepoutItem({type: "fill", a: [2, 2], b: [12, 12]}, {layer: "Top"})};
+  const held = extra => {
+    const doc = {...d, items: [...d.items, {...area, ...extra}]};
+    const poured = WaffleDRCPours.verify(doc, lib, null).violations.filter(v => v.what === "Keep-out");
+    return [[...D.keepoutViolations(doc, lib), ...poured].map(v => v.id).sort(), D.keepoutHoldsPart(D.boardKeepouts(doc, lib)[0], part, lib, doc)];
+  };
+  assert.deepEqual(held({planeVoid: true}), [[plane.id], false]);
+  // Restrictions the aperture states hold (an import and the inspector can set both): without copper the pour may cross it.
+  assert.deepEqual(held({planeVoid: true, keepoutRestrictions: 31 & ~Waffle.keepoutBits.copper}), [["p", "v"], true]);
+  // The inspector's boxes start from what the aperture holds.
+  const aperture = {kind: "graphic", layer: "Top", keepout: true, planeVoid: true};
+  D.toggleKeepoutBit([aperture], "via", true);
+  assert.deepEqual(["track", "via", "copper", "smdPad"].map(kind => Waffle.keepoutBlocks(aperture, kind)), [false, true, true, false]);
+  D.toggleKeepoutBit([aperture], "via", false); assert.ok(!("keepoutRestrictions" in aperture));
+  assert.deepEqual(held({}), [["p", "v", plane.id].sort(), true]);
 }
 // M6: keep-out DRC and dimension output load with the rules and board modules.
 if (patched("M6 lazy.js", [WaffleLazy.board().join()], "WafflePCBDraw")) {
@@ -590,10 +629,10 @@ require("../support/async-suite.cjs")(async () => {
     view: () => ({scale: () => 10, worldToScreen: q => [q[0] * 10, q[1] * 10], screenToWorld: q => [q[0] / 10, q[1] / 10]}),
     edit: fn => { undo.push(JSON.stringify(d.rooms ?? null)); fn(); }, registerAction: (a, fn) => { acts[a] = fn; }, addRenderer() {}, on() {}, addLiveTool: t => { if (t.tool) live = t; }};
   const pickAt = async (x, y) => { ptr = [x, y]; const r = pick; pick = null; tool = "select"; r([x, y]); await settle(); };
-  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, preventDefault() {}, stopImmediatePropagation() {}, ...o});
+  const ev = (x, y, o = {}) => ({target: canvas, button: 0, clientX: x * 10, clientY: y * 10, pointerType: "mouse", altKey: false, ...o});
   const fire = (t, e) => { for (const fn of listeners[t] || []) fn(e); };
-  const clickAt = (x, y) => { fire("pointerdown", ev(x, y)); fire("pointerup", ev(x, y)); };
-  const drag = (a, b) => { fire("pointerdown", ev(...a)); fire("pointermove", ev(...b)); fire("pointerup", ev(...b)); };
+  const clickAt = (x, y) => assert.ok(live.press([x, y], ev(x, y)));
+  const drag = (a, b) => { clickAt(...a); assert.ok(live.drag); live.move(b); live.drop(b); };
   // The keys are the editor's: Escape ends the shape under way, then the tool, and a command goes to what the tool offers.
   const key = k => { if (k !== "Escape") live.commands[{Enter: "place-at-pointer", Delete: "delete"}[k]](); else if (live.live()) live.finish(); else tool = "select"; };
   try {
@@ -662,7 +701,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.notEqual(RF.regionAt(d, [25, 4], host.defs()).id, RF.regionAt(d, [25, 12], host.defs()).id, "the step, not a straight line, divides the board");
     acts["split-region"](); clickAt(70, 0); clickAt(70, 20); key("Enter"); assert.match(msgs.at(-1), /does not cross a board region/); assert.equal(tool, "pcb-draw"); key("Escape");
     acts["add-bend-line"](); clickAt(50, 0); clickAt(50, 20); assert.equal(d.stackup.bends.length, 1); assert.match(msgs.at(-1), /^Bend 1 added \(90°, inside radius 1 mm\)/); key("Escape");
-    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); fire("dblclick", ev(10, 15));
+    acts["add-stiffener"](); for (const p of [[5, 5], [15, 5], [10, 15]]) clickAt(...p); assert.ok(live.double([10, 15], ev(10, 15)));
     assert.deepEqual(d.stackup.stiffeners.map(s => [s.side, s.material, s.thickness, s.points.length]), [["Bottom", "FR-4", .2, 3]]); key("Escape");
     assert.equal(undo.length, 3 + 1, "each is one edit (the refused split is dropped by the editor)"); RF.setPlanning(false);
   } finally {

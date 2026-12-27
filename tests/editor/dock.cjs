@@ -122,7 +122,7 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   const eager = html.match(/<script>\/\* dock: the saved workspace layout[\s\S]*?<\/script>/);
   assert.ok(eager, "eager snippet before first paint");
   assert.ok(eager[0].length < 1200, "the eager snippet stays tiny: " + eager[0].length);
-  assert.ok(html.indexOf(eager[0]) < html.indexOf('<main id="workbench"'), "it runs before the workbench is parsed");
+  assert.ok(html.includes('<main id="workbench">\n' + eager[0]), "it runs as the workbench opens, before any of it is painted");
   assert.ok(/WaffleLazy\.register\("WaffleDock",\{scripts:\["shell\/workbench\/dock\.js"\],css:\["shell\/workbench\/dock\.css"\](?:,deps:\[[^\]]+\])?\}/.test(html), "dock.js is lazy");
   assert.ok(html.includes('id="i-popout"'), "index.html defines #i-popout symbol");
   assert.ok(html.includes('id="i-float"'), "index.html defines #i-float symbol");
@@ -133,9 +133,8 @@ const previousDefault = {v:1, name:"Default", custom:false, areas:{
   const lazy = read("app/lazy.js");
   assert.ok(lazy.includes("WaffleToolSurface:") && lazy.includes("WaffleToolWindow:"), "lazy.js registers WaffleToolSurface and WaffleToolWindow");
   assert.ok(read("app/shell/workbench/shell.js").includes("openTool"), "shell.js exposes openTool");
-  const km = read("app/shell/commands-keymap/keymap.js");
-  assert.ok(km.includes('["F6","focus-part-next"],["Shift+F6","focus-part-prev"],["Mod+K Z","zen-mode"]'));
-  assert.ok(!/\["F6","focus-pane-other"\]/.test(km), "F6 cycles parts (panes included), not only panes");
+  const {keybindings} = JSON.parse(read("app/shell/commands-keymap/commands.json")), keyed = key => keybindings.filter(row => row.key === key).map(row => row.command);
+  assert.deepEqual(["F6", "Shift+F6", "Mod+K Z"].map(keyed), [["focus-part-next"], ["focus-part-prev"], ["zen-mode"]], "F6 cycles parts (panes included), not only panes");
   const dock = read("app/shell/workbench/dock.js");
   assert.ok(dock.includes('"general.layoutByKind"') && read("app/shell/prefs-theme-i18n/prefs.js").includes('"general.layoutByKind": ["shell/workbench/dock.js"]'), "Preferences reader for the auto switch");
   for (const a of ["move-panel", "zen-mode", "layout-save", "focus-part-next"]) assert.ok(read("mcp/commands.py").includes('"' + a + '": I(VIEW)'), "headless coverage: " + a);

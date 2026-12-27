@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let backgroundInspect = false, held = false, heldPanel = null;
+    let watched = null, given = null, moved = false;
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -119,31 +119,22 @@ globalThis.WaffleInspectorHost = (() => {
       return inp;
     }
 
-    function typingInInspector(panel) {
-      const a = document.activeElement;
-      return !!a && panel.contains(a) && a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");
+    function watch(panel) {
+      if (watched === panel) return;
+      watched = panel;
+      // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
+      panel.addEventListener("focusin", () => G.WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
+      // Until something is typed in a field the keyboard was brought back to, Undo there is the design's (editor-keys.js).
+      panel.addEventListener("focusin", e => { given = null; if (moved) e.target.dataset.editorHistory = "field"; moved = false; });
+      panel.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
+      panel.addEventListener("change", e => { given = e.target.form ? null : e.target; }, true); // (A form gives at its button.)
     }
-    function draftInInspector(panel) {
-      const N = G.WaffleNumericFields;
-      return typingInInspector(panel) || !!N?.draft && [...panel.querySelectorAll("input")].some(i => N.draft(i));
-    }
-    function holdInspector(panel) {
-      held = true; dirty = true;
-      if (heldPanel === panel) return;
-      heldPanel = panel;
-      panel.addEventListener("focusout", e => {
-        if (!held || panel.contains(e.relatedTarget)) return;
-        setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
-          .then(ok => { if (ok !== false && held && !draftInInspector(panel)) inspect(); }), 0);
-      });
-    }
+    // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
+    // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
+    const keepsKeyboard = (from, alike) => (moved = alike && from !== given) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
 
     function revealInspector(launch = false) {
-      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspectInBackground(false, launch); }
-    }
-    function inspectInBackground(reuseOverview = false, launch = false) {
-      const was = backgroundInspect; backgroundInspect = true;
-      try { inspect(reuseOverview, launch); } finally { backgroundInspect = was; }
+      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspect(false, launch); }
     }
 
     const own = n => !n.classList?.contains("intel-links") && !n.classList?.contains("blame-line");
@@ -324,14 +315,36 @@ globalThis.WaffleInspectorHost = (() => {
       });
     }
 
+    // The selection filter changed, maybe in another window: what it takes out stays selected while a value is typed for it.
+    let filtered = false;
+    function selectionFiltered() { filtered = true; inspect(); }
+    const prune = () => { if (filtered) { filtered = false; h.pruneSelection(); h.syncTools(); h.draw(); } };
+
+    // The meander that the selected copper (items) belongs to. False when there is none.
+    function inspectMeander(panel, d, items) {
+      if (!d.lengthTuning?.meanders?.length || !G.WaffleLength?.meandersOfSelection(d, h.selectedIds(), items).length) return false;
+      const show = (ui, target) => ui.inspectSelection(target, items);
+      if (G.WaffleLengthUI) show(G.WaffleLengthUI, panel); else G.WaffleLazy.appendOnLoad("WaffleLengthUI", panel, show, h.info);
+      return true;
+    }
     function inspect(reuseOverview = false, launch = false) {
       h.onInspectStart?.();
       dirty = !visible || !h.viewportVisible() && !launch;
-      if (dirty) return;
+      if (dirty) return prune();
       const panel = $("inspector");
       if (!panel) return;
-      if (backgroundInspect && draftInInspector(panel)) { holdInspector(panel); return; }
-      held = false;
+      watch(panel);
+      // (Its sections get their headings before a field is typed in again: a field that moves gives its value.)
+      const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; prune(); drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
+      const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
+      if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
+      // (A field with the keyboard waits for the kit, which holds this for it.)
+      else if (panel.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox],[type=radio]),textarea")) {
+        dirty = true; G.WaffleLazy.need("WaffleUIKit").then(() => { if (dirty) inspect(); }, draw);
+      } else draw();
+    }
+
+    function drawInspector(panel, reuseOverview) {
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
@@ -345,13 +358,12 @@ globalThis.WaffleInspectorHost = (() => {
       }
       if (!overview && reuseOverview === true && selectionStands(panel, d)) return;
       if (!overview && showForm(panel, d, reuseOverview === "selection", shown)) return;
-      const focused = document.activeElement, mine = panel.contains(focused);
-      const kept = mine && ["data-selection-kind", "data-keepout-restriction", "data-planned"].find(a => focused.hasAttribute(a)), key = kept && focused.getAttribute(kept);
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
-      const form = formBuilding = overview ? null : {binders: [], folds: [], ok: true};
+      const form = formBuilding = overview ? null : {binders: [], folds: [], moves: [], ok: true};
       try { inspectBody(panel); } finally { formBuilding = null; }
+      for (const move of form?.moves || []) move();
       selectionBuilt = overview ? null : selectionStamp(d);
       if (form?.ok && form.binders.length && selectionBuilt && selectionBuilt.items.length === 1) {
         form.built = selectionBuilt; form.kind = selectionBuilt.items[0].kind;
@@ -363,7 +375,6 @@ globalThis.WaffleInspectorHost = (() => {
       }
       gitBlameLine();
       if (h.selected() && selectedIds.size === 1 && !h.pcb()) { G.WaffleConnectionPreview?.properties(panel, d, h.active()); G.WaffleSchChannels?.inspectItem?.(panel, d, h.active(), h.navHost()); }
-      if (kept && document.activeElement === document.body) panel.querySelector(`[${kept}="${key}"]`)?.focus({preventScroll: true});
     }
 
     function retire(panel) {
@@ -397,13 +408,11 @@ globalThis.WaffleInspectorHost = (() => {
         for (const obj of items) { const k = G.WaffleSchObjects?.isFrame(obj) ? "frame" : obj.kind; counts.set(k, (counts.get(k) || 0) + 1); }
         for (const [kind, n] of counts) row(s, labels[kind] || kind, String(n));
         const fenceId = pcb && G.WaffleViaFence ? G.WaffleViaFence.fenceOfSelection(d, selectedIds, items) : null;
-        const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
         if (fenceId) {
           const fence = (ui, target) => ui.inspector(target, {...h.fenceCtx(), fenceId});
           if (G.WaffleViaFenceUI) fence(G.WaffleViaFenceUI, panel);
           else G.WaffleLazy.appendOnLoad("WaffleViaFenceUI", panel, fence, h.info);
-        } else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
-        else {
+        } else if (!inspectMeander(panel, d, items)) {
           pcbEdit?.inspectMulti(panel, s);
           if (!pcb) s.append(inspectorButton(G.WaffleSchChannels?.managesGroup?.(d, h.defs(), [...selectedIds]) ? "Manage channel group…" : "Repeat as channels…", "sch-repeat-channels"));
         }
@@ -528,10 +537,7 @@ globalThis.WaffleInspectorHost = (() => {
         }
         bound(() => { if (pcb) G.WafflePCBDrawUI?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
-        if (pcb && item.kind === "track" && d.lengthTuning?.meanders?.length && G.WaffleLength) {
-          const meanderId = h.activeMeander?.(d, null, [item]) ?? null;
-          if (meanderId) h.inspectMeander?.(panel, d, meanderId, [item]);
-        }
+        if (item.kind === "track") inspectMeander(panel, d, [item]);
         if (item.kind === "part") {
           const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
@@ -543,7 +549,7 @@ globalThis.WaffleInspectorHost = (() => {
           disclosure(panel, "Vertices", vs => {
             item.points.forEach((pt, j) => {
               const g = el("div", null, "vertex-row"); vs.append(g);
-              for (const [axis, k] of ["X", "Y"].map((a, k) => [a, k])) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, k ? [pt[0], v] : [v, pt[1]]]) : editItem(() => pt[k] = v), {length: true});
+              for (const [k, axis] of ["X", "Y"].entries()) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, item.points[j].with(k, v)]) : editItem(() => item.points[j][k] = v), {length: true});
             });
           });
         }
@@ -594,21 +600,17 @@ globalThis.WaffleInspectorHost = (() => {
       last?.();
     }
 
-    function withBackground(flag, fn) {
-      const was = backgroundInspect;
-      backgroundInspect = !!flag;
-      try { return fn(); } finally { backgroundInspect = was; }
-    }
     return {
       inspect,
-      inspectInBackground,
-      withBackground,
+      selectionFiltered,
       revealInspector,
       dropForms,
       field,
-      setVisible(v) { visible = !!v; if (visible && dirty) inspectInBackground(); },
+      setVisible(v) { visible = !!v; if (visible && dirty) inspect(); },
       isDirty: () => dirty,
-      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); }}
+      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); },
+        // Rows that belong after what is not built yet move when everything is; those that arrive late, once they are in.
+        arrange: move => { if (formBuilding) formBuilding.moves.push(move); else queueMicrotask(move); }}
     };
   }
 

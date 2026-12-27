@@ -95,7 +95,7 @@ globalThis.WaffleProblemHover = (() => {
   const words = v => v.hint ? t("problems.hover.after_compile", {severity: word(v.hint)}) : word(v.severity);
   function describeCheck(v) {
     const title = G.WaffleFindings.title(v.check);
-    let text = String(v.text || "");
+    let text = G.WaffleFindings.text(v, unit());
     // The unified text starts with the rule's or check's name; the card's title already says it.
     for (const lead of [v.ruleName, title]) if (lead && text.startsWith(lead + ": ")) { text = text.slice(lead.length + 2); break; }
     return {severity: v.waiver ? "waived" : v.severity, word: v.waiver ? word("waived") : words(v), title, text};
@@ -138,7 +138,7 @@ globalThis.WaffleProblemHover = (() => {
     return {severity, word: word(severity), title, text, value, note: value ? text.slice(info.measured.length).replace(/^ · /, "") : text, objects: info.objects.map(M.shortObject), raw: v, kind: "drc"};
   }
   const insightEntry = x => ({severity: "hint", word: t(x.severity === "advice" ? "problems.hover.advice" : "problems.hover.tip"),
-    title: x.title || x.check, text: x.message || "", raw: x, kind: "insight"});
+    title: x.title || x.check, text: G.Waffle.units.told(x, "message", unit()), raw: x, kind: "insight"});
   function insightObjects(d, defs, x, boxes, items) {
     const objects = names(d, defs, x.objects || [], boxes, items);
     if (x.net && !objects.includes(x.net)) objects.push(x.net);
@@ -381,7 +381,7 @@ globalThis.WaffleProblemHover = (() => {
     if (card && !card.hidden && card.contains(e.target)) return;
     hide(true);
     last = null;
-    const scope = e.pointerType === "touch" && e.isPrimary && hover.locate(e.target);
+    const scope = e.pointerType === "touch" && e.isPrimary && !G.WaffleNavCommon.onGrip(host, e) && hover.locate(e.target);
     tap = scope ? {id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, scope} : null;
   }
   function up(e) {

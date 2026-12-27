@@ -468,6 +468,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     postProcess(prep, out, work, defs, options, out.report.notes);
     hdiVias(out, work, defs, options, fan, prep.rules);
     pairCheck(prep, out, work, defs, options);
+    A.flexCheck(doc, defs, out, options);
     out.report.vias = out.add.filter(i => i.kind === "via").length - (fan?.add.filter(i => i.kind === "via").length || 0);
     out.report.quality = quality(out.add, out.report.failures, out.report.total);
     out.report.length = out.report.quality.length;

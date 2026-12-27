@@ -354,8 +354,8 @@ globalThis.WafflePalette = (() => {
       const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
       seen.add(cmd.action); seen.add(cmd.id);
       out.push({key:"cmd:" + cmd.id, kind:"command", label:title, detail:m ? m.path + " › " + m.own : cmd.category, alias:cmd.id + " " + cmd.category,
-        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
-        get disabled() {return m?.node.disabled || !!host?.refusal?.(cmd.action);}, run:() => runCommand(cmd)});
+        previewText:m && (m.node.dataset.tooltipLabel || m.node.title), icon:m?.icon, category:m?.category || cmd.category, action:cmd.action, runs:KM.target(cmd), keywords:KEYWORDS[cmd.action] || KEYWORDS[cmd.id] || "", hint:KM.hintKey(cmd.id, k),
+        get disabled() {return m?.node.disabled || !!host?.refusal?.(KM.target(cmd));}, run:() => runCommand(cmd)});
     }
     for (const [a, m] of menus) {
       if (seen.has(a) || m.hidden) continue;
@@ -372,8 +372,7 @@ globalThis.WafflePalette = (() => {
     return out;
   }
   function runCommand(cmd) {
-    if (cmd.run) cmd.run(cmd.param);
-    else if (host) host.executeKey(cmd.action, cmd.param);
+    if (host) host.executeKey(globalThis.WaffleKeymap.target(cmd), cmd.param);
     else globalThis.dispatchEvent?.(new CustomEvent("atrium-command", {detail:cmd.action}));
   }
   function settingEntries() {
@@ -454,7 +453,7 @@ globalThis.WafflePalette = (() => {
       if (ids.length) host.select(ids);
       if (box) host.zoomTo(box);
       globalThis.WaffleShell?.focusEditor();
-      host.info("Net class " + (t.nets?.length ? (t.nets.length + " nets · " + ids.length + " objects") : "with no nets"));
+      host.info("Net class " + (t.nets?.length ? (WaffleI18n.plural(t.nets.length, "net") + " · " + WaffleI18n.plural(ids.length, "object")) : "with no nets"));
       return;
     }
     if (host.project() !== p || guard && !guard()) return;
@@ -471,7 +470,7 @@ globalThis.WafflePalette = (() => {
       focus:t.type !== "net", activateOccurrence:!!guard, current:() => host.project() === p && (guard?.() ?? true),
       order:["highlight", "select", "zoom", "focus"],
       status(hit) {
-        host.info(t.type === "net" ? "Net " + hit.net + (hit.ids.length ? " · " + hit.ids.length + " objects" : "") :
+        host.info(t.type === "net" ? "Net " + hit.net + (hit.ids.length ? " · " + WaffleI18n.plural(hit.ids.length, "object") : "") :
           hit.label + (t.pad != null ? "." + t.pad : "") + " on " + doc.name);
       }});
   }
@@ -1398,7 +1397,7 @@ globalThis.WafflePalette = (() => {
   function run(i, values, modifier) {runEntry(results[i],values,modifier);}
   function runEntry(e, values = {}, modifier) {
     // A command the selection does not suit still runs: it says what it needs.
-    if (!e?.run || e.disabled && !host?.refusal?.(e.action)) return;
+    if (!e?.run || e.disabled && !host?.refusal?.(e.runs || e.action)) return;
     const req = requestOf(e,values), apply = modifier && e.answer;
     if (e.answer) {
       const liveInstance = host.instanceId || globalThis.WaffleConnectionPreview ? C.paletteInstance(host,session.docId) : session.instanceId;

@@ -37,7 +37,7 @@ globalThis.WaffleComponentClasses = (() => {
     }
     return cc;
   }
-  const parts = doc => (doc?.items || []).filter(i => i.kind === "part" && str(i.ref) && i.ref);
+  const parts = doc => globalThis.WafflePackedBoard.ofKind(doc?.items || [], "part").filter(i => str(i.ref) && i.ref);
   const linkKey = l => str(l) ? l.split("@")[0] : "";
   function paramClasses(...sources) {
     const out = [];

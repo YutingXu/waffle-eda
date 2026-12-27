@@ -40,6 +40,33 @@ test("a polygon poured with its own clearance below the rule is reported, settin
   assert.equal(near[0].type, "pourClearance");
 });
 
+test("a pour on a board from an Altium file may miss its clearance by 50 nm", () => {
+  const seen = (from, short) => { const d = pour({...board(.2 - short), ...from}, .1); return P.verify(d, new Map(), rules(.2)).violations.map(v => v.what); };
+  const altium = {sourceArcVersion: 1};
+  assert.ok(["Polygon clearance", "Pour clearance"].every(what => seen({}, 25e-6).includes(what)), "another board");
+  for (const short of [13e-6, 25e-6]) assert.deepEqual(seen(altium, short), []);
+  for (const what of ["Polygon clearance", "Pour clearance"]) assert.ok(seen(altium, 2e-3).includes(what), what);
+  const d = pour(board(), .2);
+  Object.assign(d, altium); d.items.push({id: "over", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 5], [22, 5]]});
+  assert.ok(P.verify(d, new Map(), rules(.2)).violations.some(v => v.otherId === "over" && v.actual === 0), "copper the pour covers");
+});
+
+test("a pour around an arc track is clean, outside and inside the bend", () => {
+  for (const r of [1.5, 4, 7.3]) for (const outside of [true, false]) {
+    const arc = {kind: "arc", c: [15, 10], r, start: 20, end: 160, ccw: true}, d = board();
+    d.items[1] = {id: "sig", kind: "track", net: "SIG", layer: "Top", width: .25, arc, points: A.arcProjection(arc)};
+    // The pour lies on one side of the arc's middle only.
+    const y = Math.sign(d.items[1].points[d.items[1].points.length >> 1][1] - 10), near = 10 + y * r, far = outside ? 10 + y * 9 : 10;
+    d.items[0].points = [[14, near], [16, near], [16, far], [14, far]];
+    pour(d, .2);
+    assert.ok(d.pcbDrawing.pours.length > 0, "the polygon poured");
+    assert.deepEqual(P.verify(d, new Map(), rules(.2)).violations, [], "radius " + r);
+    assert.ok(P.verify(d, new Map(), rules(.21)).violations.some(v => v.what === "Pour clearance" && v.otherId === "sig"), "the pour comes up to the arc");
+    const all = R.drc(d, new Map(), rules(.2), {types: ["clearance"], limit: Infinity}).violations;
+    assert.deepEqual(all.filter(v => [v.id, v.otherId].includes("pour")), [], "radius " + r);
+  }
+});
+
 test("a refill beside one pad of a part measures the pads near it, not the part's others", () => {
   const D = WaffleDRCOnline, pads = Array.from({length: 23}, (_, k) => ({number: String(k + 1), x: k, y: 0, w: .3, h: .3, shape: "rect", layer: "Top"}));
   const defs = new Map([["j", {id: "j", name: "j", pins: [], footprint: {pads, shapes: []}}]]), doc = board(.2), session = P.session(), book = R.migrate(rules(.2));
@@ -161,7 +188,7 @@ test("batch tallies regular and poured copper under the same rule and cap", () =
   const d = pour(board(.1), .2), D = WaffleDRC, defs = new Map(), book = rules(.2);
   d.items.push({id: "late", kind: "via", net: "SIG", layer: "Multi", x: 15, y: 5, diameter: .6, drill: .3},
     {id: "sig2", kind: "track", net: "OTHER", layer: "Top", width: .25, points: [[8, 10.3], [22, 10.3]]});
-  const types = ["clearance"], base = D.run(d, defs, book, {types}), pours = P.verify(d, defs, book).violations;
+  const types = ["clearance"], base = WaffleRules.drc(d, defs, book, {types}), pours = P.verify(d, defs, book, {types}).violations;
   assert.ok(base.violations.length && pours.length > 1);
   let reported;
   const recording = WaffleDiagnostics.startPerformance();
@@ -265,7 +292,7 @@ test("outputs verify poured copper before they are made", () => {
   d.rules = rules(.2);
   const model = WaffleFabOutputs.analyse(project, d);
   assert.ok(model.pourClearance?.length >= 1, "the model carries the violations");
-  assert.ok([...model.notes.keys()].some(m => /Poured copper is closer to other copper than the Clearance rules allow/.test(m)), "the outputs warn");
+  assert.ok([...model.notes.keys()].some(m => /Poured copper breaks the board's design rules/.test(m)), "the outputs warn");
 });
 
 function observePourWork(d, rules, options = {}) {
@@ -288,39 +315,39 @@ function observePourWork(d, rules, options = {}) {
   } finally {globalThis.WafflePCBPours=source;globalThis.WaffleRules=R;globalThis.WaffleGeometry=geometry;}
 }
 
-test("zero clearance skips spatial work while counting only readable scoped copper regions", () => {
+test("the check counts the copper regions it can read, and none while a rule query is loading", () => {
   const d = pour(board(.1), 0), r = d.pcbDrawing.pours[0];
   const other = {...r,polygon:"other"}, invalid = {...r,data:"!"}, nonCopper = {...r,layer:"Silk"};
-  const options = {regions:[r,other,invalid,nonCopper,{...r,count:0}],polygons:new Set([r.polygon])};
+  const options = {regions:[r,other,invalid,nonCopper,{...r,count:0}]};
   const q = observePourWork(d, rules(0), options);
-  assert.deepEqual(q.checked,[r]);
-  assert.equal(q.result.checked,1);
+  assert.deepEqual(q.checked,[r,other,invalid,nonCopper]);
+  assert.equal(q.result.checked,2);
   assert.deepEqual(q.result.violations,[]);
-  assert.deepEqual(q.counts,{extract:0,contours:2,grids:0},"proved zero must skip copper extraction and the spatial index");
-  const prior = PP.queryPending;
-  globalThis.WafflePolygonPour={...PP,queryPending:()=>true};
-  try {
-    const pending=observePourWork(d,rules(0),options);
-    assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
-    assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
-  } finally {globalThis.WafflePolygonPour=PP;}
-  assert.equal(WafflePolygonPour.queryPending,prior);
+  // (a scope whose compiler is not loaded: WaffleRules.compiled().waiting)
+  const waiting = type => ({...R.compiled(d,{rules:rules(0)}),waiting:new Set([type])});
+  const pending = observePourWork(d, rules(0), {...options,compiled:waiting("clearance")});
+  assert.deepEqual(pending.result,{violations:[],checked:0,ms:0,pending:true});
+  assert.deepEqual(pending.counts,{extract:0,contours:0,grids:0});
+  assert.equal(observePourWork(d, rules(0), {...options,compiled:waiting("width")}).result.checked,2,"a rule it does not read holds nothing up");
 });
 
-test("zero pour clearance keeps actual copper contact and batch Short Circuit diagnostics", () => {
+test("with a zero clearance rule copper that touches a pour is a short alone", () => {
   require(require("../support/app-source-paths.cjs").appFile("connectivity.js"));
   const d = pour(board(), 0), defs = new Map();
-  d.items.push({id:"crossing",kind:"track",net:"OTHER",layer:"Top",width:.2,points:[[15,8],[15,12]]});
+  d.items.push({id:"crossing",kind:"track",net:"OTHER",layer:"Top",width:.2,points:[[15,8],[15,8.5]]});
   const conn = WaffleConnectivity.inspect(d,defs);
-  assert.ok(conn.shorts.length>0,"the physical copper contact remains a short");
+  assert.equal(conn.shorts.length,0,"no other object touches the track");
   let onPours;
   const book=R.create();
   book.list.find(r=>r.type==="clearance").gap=0;
   d.rules=book;
   const batch=WaffleDRC.batch(d,defs,book,{types:["clearance","short"],connections:()=>conn,onPours:v=>{onPours=v;}});
-  assert.ok(batch.violations.some(v=>v.type==="short"));
-  assert.deepEqual(onPours,[]);
-  assert.ok(!batch.notes.some(note=>note.startsWith("Poured copper checked")));
+  assert.deepEqual(onPours.map(v=>[v.type,v.id,v.otherId,v.subject.nets,v.layer]),[["short","pour","crossing",["GND","OTHER"],"Top"]]);
+  assert.deepEqual(batch.violations,onPours);
+  assert.equal(batch.rules.find(r=>r.type==="short").count,1);
+  assert.deepEqual(WaffleDRC.batch(d,defs,book,{types:["clearance"],connections:()=>conn}).violations,[],"Short-Circuit not selected");
+  book.list.find(r=>r.type==="short").allowed=true;
+  assert.deepEqual(WaffleDRC.batch(d,defs,book,{types:["short"],connections:()=>conn}).violations,[],"the rule allows the short");
 });
 
 test("positive object cells and scoped polygon rules still use the normal clearance path", () => {
@@ -353,7 +380,8 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
   for (const global of [0,.1]) {
     const book = rules(global);
     const result = P.verify(d, new Map(), book, {regions:[region]});
-    const hits = new Map(result.violations.map(row=>[row.otherId,row]));
+    const hits = new Map(result.violations.filter(row=>row.type===P.TYPE).map(row=>[row.otherId,row]));
+    assert.deepEqual(result.violations.filter(row=>row.type!==P.TYPE).map(row=>[row.type,row.otherId]),[["short","contact"]],"the barrel in the plane's copper is a short");
     assert.equal(result.checked,1);
     assert.deepEqual([...hits.keys()].sort(),["contact","near-edge"],
       "local plane clearance must include a barrel beyond the global reach");
@@ -391,7 +419,7 @@ test("an internal plane checks its barrel clearance beyond a zero or smaller glo
   const book = R.create(), clearance = book.list.find(rule=>rule.type==="clearance");
   clearance.gap = 0;
   clearance.objects = {"poly-hole":.6};
-  const result = P.verify(d, new Map(), book, {regions:[region]});
+  const result = P.verify(d, new Map(), book, {regions:[region],types:["clearance"]});
   assert.deepEqual(result.violations.map(row=>[row.otherId,row.what]).sort(),
     [["contact","Hole clearance"],["near-edge","Hole clearance"]]);
 });
@@ -476,7 +504,7 @@ test("a track with no usable place takes no other finding of the pours with it",
     d.items = [{...PP.make(copper, {net: "GND", layer: "Top"}), id: "poly"}, ...Array.from({length: count}, (_, k) => via(k))];
     d.pcbDrawing = {...d.pcbDrawing, pours: [WafflePCBPours.regionLike(null, [copper], "Top", "GND", {polygon: "poly"})]};
     const sound = P.verify(d, new Map(), R0).violations;
-    assert.equal(sound.length, count);
+    assert.equal(sound.length, 2 * count, "each via is too near and a short");
     const track = {id: "t", kind: "track", net: "SIG", layer: "Top", width: .2, points: [first, [5, 8]]};
     d.items.push(track);
     const check = seq => { const it = session.steps(d, new Map(), R0, {key: "k", seq, changes: {ids: new Set(["t"]), items: new Map([["t", track]])}}); let r = it.next(); while (!r.done) r = it.next(); return r.value; };
@@ -518,7 +546,7 @@ test("pour gaps treat drill holes as voids rather than solid copper", () => {
     {id: "rr-large", kind: "pad", number: "2", net: "SIG", x: 35, y: 15, w: 6, h: 6, shape: "roundrect", roundrectRadiusRatio: .45, layer: "Multi", drill: 4}
   );
   dSub.pcbDrawing = {pours: [encodeIsland("Top", "GND", [[2, 2], [48, 2], [48, 28], [2, 28]])]};
-  const subs = P.verify(dSub, new Map(), rules(.2)).violations.filter(x => x.otherId === "ob-round" || x.otherId === "rr-large");
+  const subs = P.verify(dSub, new Map(), rules(.2)).violations.filter(x => x.type === P.TYPE && (x.otherId === "ob-round" || x.otherId === "rr-large"));
   assert.equal(subs.length, 2);
   assert.ok(subs.every(x => x.actual === 0), "submerged oval and large-radius roundrect report 0 mm shorts");
 });
@@ -548,7 +576,7 @@ test("every drilled hole keeps the Poly-Hole gap from poured copper the pour did
   // with no land its hole.
   const landed = pour(board(), .2);
   landed.items.push(hole("npth-land", 6, {plated: false, w: 2.4, h: 2.4}), hole("via-land", 12, {kind: "via", diameter: 1.2, drill: 1.2, net: "SIG"}));
-  assert.deepEqual(P.verify(landed, new Map(), rules(.2)).violations.map(v => [v.otherId, v.what]), [["npth-land", "Pour clearance"], ["via-land", "Hole clearance"]]);
+  assert.deepEqual(P.verify(landed, new Map(), rules(.2), {types: ["clearance"]}).violations.map(v => [v.otherId, v.what]), [["npth-land", "Pour clearance"], ["via-land", "Hole clearance"]]);
 });
 
 test("a pour keeps the rule from copper of no net: the pour engine clears it, the check reads it", () => {
@@ -556,6 +584,7 @@ test("a pour keeps the rule from copper of no net: the pour engine clears it, th
   const stale = pour(board(), .2);
   stale.items.push(free);
   assert.deepEqual(P.verify(stale, new Map(), rules(.2)).violations.map(v => [v.otherId, v.what, v.actual]), [["free", "Pour clearance", 0]]);
+  // (it touches the pour's net alone: no short)
   const poured = board();
   poured.items.push(free);
   assert.deepEqual(P.verify(pour(poured, .2), new Map(), rules(.2)).violations, []);
@@ -588,7 +617,8 @@ test("a pour of no net keeps the rule from copper of a net, checked in full and 
   stale.items.push(...late);
   const online = run(2, late);
   assert.equal(online.mode, "incremental");
-  assert.deepEqual(found(online.violations), [["pour", "a", "Pour clearance"], ["pour", "c", "Pour clearance"]]);
+  assert.deepEqual(found(online.violations), [["pour", "a", "Pour clearance"], ["pour", "c", "Pour clearance"], ["pour", "pour", undefined]]);
+  assert.deepEqual(online.violations[2].subject, {nets: ["A", "C"], bridge: true}, "it joins the two nets");
   // A region an importer stored without the field is copper of no net too.
   delete stale.pcbDrawing.pours[0].net;
   assert.deepEqual(found(P.verify(stale, new Map(), book).violations), found(online.violations));

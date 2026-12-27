@@ -41,7 +41,7 @@ The Windows host follows the macOS host action by action (`native/macos/main.swi
   - Two Waffle windows cannot save into the same folder at the same moment.
   - Exports accept only the listed manufacturing and exchange types.
   - An Altium copy can never overwrite its source.
-- **Autosave.** While a project has unsaved changes, a `Design.waffle~` recovery file is kept beside it, readable only by you. The start page offers it after a crash.
+- **Autosave.** While a project has unsaved changes, a `Design.waffle~` recovery file is kept beside it, readable only by you. The start page offers it after a crash. If only the editor inside a window ends, Waffle offers **Restart Editor** once in that window; it reopens the project and offers the autosaved work.
 - **Recent projects, library reloads.** The page can only reopen paths that you chose in a Windows dialog, and the host checks each path before using it. It refuses relative paths, `..`, device paths (`\\?\`, `\\.\`), alternate data streams and names such as `CON`. A file that has become a symbolic link or junction must be chosen again. OneDrive placeholder files still open.
 - **Clipboard.** Copy writes a Waffle selection format plus plain text, as on macOS and Linux, so paste works between Waffle windows and on other platforms.
 - **Printing** uses the Windows print preview.

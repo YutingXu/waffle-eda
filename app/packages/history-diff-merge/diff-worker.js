@@ -6,14 +6,18 @@
 globalThis.WaffleDiffWorker = (() => {
   let loaded = false;
   function load(drc) {
-    if (!loaded) { importScripts("../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/findings/findings.js", "../../kernel/findings/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
-    if (drc && !globalThis.WaffleRules) {
-      try {
-        importScripts("../query/design-query-worker-modules.js");
-        importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
-          "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../../kernel/model/signals.js");
-      } catch { /* DRC delta is skipped */ }
+    if (!loaded) { importScripts("../../shared/encoding-crypto/base64.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "../schematic-authoring/sch-objects.js", "../schematic-authoring/sch-harness.js", "../../kernel/model/hierarchy.js", "../schematic-authoring/multichannel.js", "../library/component-match.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../../kernel/findings/findings.js", "../../kernel/findings/waivers.js", "../insights/net-intent.js", "../../kernel/model/signals.js", "./diff.js"); loaded = true; }
+    if (drc && !globalThis.WaffleDRCPours) {
+      importScripts("../query/design-query-worker-modules.js");
+      importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
+        "../../kernel/model/net-ties.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../pcb-editing/rooms.js",
+        "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../schematic-authoring/sch-appearance.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../pcb-pours/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js");
     }
+  }
+  // The rule check of a board with several stacks needs their readers.
+  function loadStacks(...projects) {
+    if (!globalThis.WaffleRigidFlex && projects.some(p => p?.documents?.some(d => WaffleLayers.splitStack(d))))
+      importScripts("../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../../kernel/geometry/mask-openings.js", "../pcb-stackup/rigid-flex.js");
   }
   function strip(result) {
     // `matching` is a non-enumerable Map bundle; structured clone drops it anyway.
@@ -65,8 +69,8 @@ globalThis.WaffleDiffWorker = (() => {
           if (!globalThis.WaffleSHA256) importScripts("../../shared/encoding-crypto/sha256.js");
           if (!globalThis.WaffleHistorySummary) importScripts("./project-history-summary.js");
           if (!globalThis.WaffleHistorySource) importScripts("../../shared/encoding-crypto/vendor/cfb.min.js", "../library/parts.js", "../../shared/parsers/altium-ids.js", "../../kernel/format2/source-file.js",
-            "../import-export-altium/sch-import.js", "../../kernel/records/design-query-record.js", "../drc/altium-rules.js", "../pcb-pours/pcb-pours.js", "../../shared/pdf-fonts/truetype.js", "../../shared/pdf-fonts/pdf-fonts.js", "../../shared/parsers/altium-typefaces.js", "../import-export-altium/pcb-import.js", "../import-export-altium/io.js", "../pcb-editing/board-shape.js", "../translator-worker/board-shape-sources.js", "../../shared/parsers/sexpr.js",
-            "../../shared/parsers/kicad-records.js", "../import-export-kicad/import-kicad.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../pcb-editing/pcb-text-rich.js", "../translator-worker/import-link.js", "../translator-worker/import-worker-client.js", "../import-export-altium/library-import-altium.js", "./project-history-source.js");
+            "../../kernel/model/spatial.js", "../import-export-altium/sch-import.js", "../../kernel/records/design-query-record.js", "../drc/altium-rules.js", "../pcb-pours/pcb-pours.js", "../../shared/pdf-fonts/truetype.js", "../../shared/pdf-fonts/pdf-fonts.js", "../../shared/parsers/altium-typefaces.js", "../import-export-altium/pcb-import.js", "../import-export-altium/io.js", "../pcb-editing/board-shape.js", "../translator-worker/board-shape-sources.js", "../../shared/parsers/sexpr.js",
+            "../../shared/parsers/kicad-records.js", "../import-export-kicad/import-kicad.js", "../pcb-editing/pcb-appearance.js", "../../kernel/model/net-ties.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../../kernel/records/project-rules.js", "../pcb-editing/pcb-text-rich.js", "../translator-worker/import-link.js", "../translator-worker/import-worker-client.js", "../import-export-altium/library-import-altium.js", "./project-history-source.js");
           if (e.data.project) { self.postMessage({result: WaffleHistorySource.project(e.data.project)}); return; }
           const result = WaffleHistorySummary.fromProjects(WaffleHistorySource.project(e.data.before),
             WaffleHistorySource.project(e.data.after), e.data.region, true);
@@ -75,6 +79,7 @@ globalThis.WaffleDiffWorker = (() => {
         }
         const {before, after, opts} = e.data || {};
         load(!!opts?.drc);
+        if (opts?.drc) loadStacks(before, after);
         self.postMessage({result: strip(compare(before, after, {...(opts || {}), worker: false}))});
       } catch (error) {
         self.postMessage({error: String(error?.message || error)});

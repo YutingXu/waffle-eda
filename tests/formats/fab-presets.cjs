@@ -263,6 +263,14 @@ const bendLine = {id: "b1", name: "Fold", a: [20, -100], b: [20, 100], angle: 90
   for (const id of ["jlcpcb-2l", "jlcpcb-2l-fpc"]) FP.apply(p, doc, id, {defs});
   assert.deepEqual(doc.stackup.main, {name: "Tail", flex: true});
 }
+// Where JLCPCB's limit is 3.5 mil, tracks of that width at that distance pass, and thinner ones do not.
+for (const id of ["jlcpcb-4l", "jlcpcb-6l", "jlcpcb-2l-fpc-0.12"]) {
+  const p = sample(), doc = boardOf(p), defs = defsOf(p), mil = .0254;
+  FP.apply(p, doc, id, {defs});
+  const check = width => WaffleRules.drc({...doc, items: [0, 1].map(i => ({id: "t" + i, kind: "track", layer: "Top", net: "N" + i, width, points: [[2, 2 + i * (width + 3.5 * mil)], [8, 2 + i * (width + 3.5 * mil)]]}))},
+    defs, WaffleRules.stored(doc, p), {project: p, types: ["width", "clearance"]}).violations.map(v => v.type);
+  assert.deepEqual(check(3.5 * mil), [], id); assert.deepEqual(check(3.4 * mil), ["width", "width"], id);
+}
 // The preset a board is checked against when it records none follows its kind and layer count.
 assert.deepEqual([[{}, 2], [{}, 5], [{stackup: {main: {flex: true}}}, 2], [{stackup: {main: {flex: true}}}, 6]].map(([d, n]) => FP.nearest(d, n).id), ["jlcpcb-2l", "jlcpcb-4l", "jlcpcb-2l-fpc", "jlcpcb-4l-fpc"]);
 // ---- updated preset data: the board is told, with a diff to adopt it
@@ -341,7 +349,7 @@ assert.deepEqual([[{}, 2], [{}, 5], [{stackup: {main: {flex: true}}}, 2], [{stac
   assert.ok(list.presets.length >= 3 && list.presets.every(r => r.retrieved && r.hash));
   assert.equal(FP.headless("fab_presets_list", {layers: 4}, env).presets.every(r => r.layers === 4), true);
   const full = FP.headless("fab_presets_list", {id: "jlcpcb-4l"}, env).presets[0];
-  assert.equal(full.limits.track, .09); assert.ok(full.unverified.length);
+  assert.equal(full.limits.track, .0889); assert.ok(full.unverified.length);
   const before = JSON.stringify(proj);
   const plan = FP.headless("fab_preset_apply", {preset: "jlcpcb-4l", plan_only: true}, env);
   assert.equal(JSON.stringify(proj), before); assert.equal(plan.noop, false); assert.ok(plan.rules.length && plan.stackup.changes.length);

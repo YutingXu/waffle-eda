@@ -93,5 +93,10 @@
     "directory": "folded-bends",
     "manifest": "Folded Bends.waffle",
     "sha256": "9b3c9cd9cfd2cc785c9b9b07138dd669bda2604b4ef6318cfa88b3dfefe8aff7"
+  },
+  {
+    "directory": "pour-minimum-clearance",
+    "manifest": "Pour Minimum Clearance.waffle",
+    "sha256": "149b825a4ef33a88ce242cf419cc05a32d8f05f9ac6352825c92c39f1ed2fbd8"
   }
 ]

@@ -168,7 +168,6 @@
   "kernel/transactions/undo-store.js|WaffleSaveCache": 1,
   "kernel/transactions/undo-store.js|WaffleSchObjects": 1,
   "kernel/transactions/undo-store.js|WaffleStackup": 1,
-  "shared/geometry-graphics/copper-solver.js|WaffleDiagnostics": 1,
   "shared/geometry-graphics/copper-solver.js|WaffleStackup": 1,
   "shared/parsers/altium-records.js|WaffleLibraryStore": 1,
   "shared/parsers/kicad-records.js|WaffleTranslatorPrecision": 1,
@@ -180,7 +179,7 @@
   "shared/parsers/sexpr.js|WaffleIO": 2,
   "shared/parsers/sexpr.js|WaffleKiCadImport": 1,
   "shared/parsers/sexpr.js|WaffleLibraryImportKiCad": 2,
-  "shared/parsers/sexpr.js|WaffleRules": 3,
+  "shared/parsers/sexpr.js|WaffleRules": 2,
   "shared/parsers/sexpr.js|kernel/geometry/resolved-geometry-curves.js": 1,
   "shared/pdf-fonts/pdf.js|WaffleMathPDF": 2,
   "shared/pdf-fonts/pdf.js|WafflePCBText": 1

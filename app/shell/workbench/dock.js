@@ -682,6 +682,20 @@ globalThis.WaffleDock = (() => {
   function promoteFloat(w) {
     if (w) w.style.zIndex = String(++floatZ);
   }
+  // Where a float is drawn: its own size and place, as far as the window holds them. The layout keeps what the user set,
+  // so a float that a smaller window pressed in grows back with it. A move or a resize starts from what is drawn, and
+  // stores only the side it changes.
+  function floatBox(w, f) {
+    const vw = innerWidth || 1200, vh = innerHeight || 800, y = captionTop();
+    const width = Math.min(Math.max(f.w, parseFloat(w.style.minWidth) || 0), vw - 16), height = Math.min(Math.max(f.h, parseFloat(w.style.minHeight) || 0), vh - 16 - y);
+    return {left: Math.max(0, Math.min(f.x, vw - width)), top: Math.max(y, Math.min(f.y, vh - height)), width, height};
+  }
+  function placeFloats() {
+    for (const w of D.querySelectorAll(".dock-float")) {
+      const {f} = floatOf(w);
+      if (f) for (const [side, px] of Object.entries(floatBox(w, f))) w.style[side] = px + "px";
+    }
+  }
   function renderFloats() {
     const keep = new Set();
     const container = L.floats.length ? ensureFloatsRoot() : null;
@@ -712,20 +726,19 @@ globalThis.WaffleDock = (() => {
       const minW = Math.max(MIN.floatW, ...open.map(p => p.minSize?.w || 0));
       const minH = Math.max(MIN.floatH, ...open.map(p => p.minSize?.h || 0));
       w.style.minWidth = minW + "px"; w.style.minHeight = minH + "px";
-      const vw = innerWidth || 1200, vh = innerHeight || 800, top = captionTop(), fw = Math.min(Math.max(f.w, minW), vw - 16), fh = Math.min(Math.max(f.h, minH), vh - 16 - top);
-      Object.assign(w.style, {left: Math.max(0, Math.min(f.x, vw - fw)) + "px", top: Math.max(top, Math.min(f.y, vh - fh)) + "px", width: fw + "px", height: fh + "px"});
     });
     for (const w of D.querySelectorAll(".dock-float")) if (!keep.has(w.dataset.dockFloat)) {
       for (const p of [...w.querySelectorAll(":scope > .dock-group > .dock-body > *")]) (areaEl(reg.get(p.dataset.dockPanel)?.area || "left") || D.body).append(p);
       w.remove();
     }
+    placeFloats();
   }
-  // Sizes are root CSS variables: index.html sets them before first paint.
+  // Each size is a CSS variable on the one element it sizes: index.html sets the side bars' before first paint.
   function sizes() {
-    const r = D.documentElement.style, s = L.sizes;
-    s.left ? r.setProperty("--sidebar", "min(" + s.left + "px,45vw)") : r.removeProperty("--sidebar");
-    s.right ? r.setProperty("--properties", "min(" + s.right + "px,45vw)") : r.removeProperty("--properties");
-    s.bottom ? r.setProperty("--dock-bottom-h", "min(" + s.bottom + "px,70vh)") : r.removeProperty("--dock-bottom-h");
+    const bench = D.getElementById("workbench"), set = (el, name, px, max) => px ? el.style.setProperty(name, "min(" + px + "px," + max + ")") : el.style.removeProperty(name);
+    set(bench, "--dock-left", L.sizes.left, "45vw");
+    set(bench, "--dock-right", L.sizes.right, "45vw");
+    set(bottomEl(), "--dock-bottom-h", L.sizes.bottom, "70vh");
   }
   function collapse(side, hide) {
     D.body.classList.toggle("hide-" + side, hide);
@@ -1131,6 +1144,12 @@ globalThis.WaffleDock = (() => {
     };
     draw();
     const auto = K.switchRow("Switch layout by document kind", {checked: !!pref(AUTO, false), hideLabel: true, onChange: setAuto});
+    // A layout saved or deleted in another window, and the switch, however it was changed.
+    const off = globalThis.WafflePrefs?.on?.(({key, remote}) => {
+      if (!place.isConnected) off?.();
+      else if (key === NAMED && remote) draw();
+      else if (key === AUTO) auto.querySelector("input").checked = !!pref(AUTO, false);
+    });
     return dialog({title: "Workspace layouts", body: [place,
       K.settingRow("Switch layout by document kind", auto, {help: "Schematic capture for sheets, PCB routing for boards"})],
     actions: [{label: "Close", role: "primary"}]});
@@ -1261,16 +1280,17 @@ globalThis.WaffleDock = (() => {
   const HANDLE = ".dock-tab, [data-dock-panel] > .ui-tool-head, [data-dock-panel] > .ui-split-head, [data-dock-panel] > header, [data-dock-panel] > .pane-heading, [data-dock-panel] > .script-bar";
   const NOT_HANDLE = "input,select,textarea,a,[contenteditable],[role=tab],[data-no-drag],.dock-tab-close,button:not(.dock-tab)";
   function startDrag(e) {
-    if (e.button !== 0 || drag || matchMedia("(max-width:620px)").matches) return;
+    if (e.button !== 0 || e.pointerType === "touch" || drag || matchMedia("(max-width:620px)").matches) return;
     const h = e.target.closest?.(HANDLE); if (!h || (e.target.closest(NOT_HANDLE) && !e.target.closest(".dock-tab"))) return;
     const id = h.dataset.dockTab || h.closest("[data-dock-panel]")?.dataset.dockPanel;
     const p = id && reg.get(id);
     if (!p) return;
     if (p.tearable) globalThis.WaffleLazy?.need?.("WaffleToolWindow")?.catch?.(e => info(e.message));
     const fw = h.closest(".dock-float"), fr = fw?.getBoundingClientRect();
-    drag = {id, x: e.clientX, y: e.clientY, started: false, pointer: e.pointerId, target: null, outsideDetach: false,
+    drag = {id, x: e.clientX, y: e.clientY, started: false, target: null, outsideDetach: false,
       baseTitle: title(p), offX: fr ? e.clientX - fr.left : 40, offY: fr ? e.clientY - fr.top : 12};
-    addEventListener("pointermove", dragMove, true); addEventListener("pointerup", dragEnd, true); addEventListener("pointercancel", dragCancel, true);
+    // On what was pressed, not on the handle around it: a plain click keeps its target.
+    drag.stop = globalThis.WafflePointerDrag.follow(e.target, e, {move: dragMove, end: dragEnd});
     addEventListener("keydown", dragKey, true);
   }
   function setGhostDetach(ghost, baseTitle, detach) {
@@ -1293,7 +1313,6 @@ globalThis.WaffleDock = (() => {
     preview.dataset.mode = t?.target?.mode || t?.target?.area || "";
   }
   function dragMove(e) {
-    if (!drag) return;
     if (!drag.started) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
       drag.started = true; D.body.classList.add("dock-dragging");
@@ -1428,15 +1447,14 @@ globalThis.WaffleDock = (() => {
       arrivals.takeRecords(); bodyObserver.takeRecords();
     }
   }
-  function dragStop() {
-    removeEventListener("pointermove", dragMove, true); removeEventListener("pointerup", dragEnd, true); removeEventListener("pointercancel", dragCancel, true);
-    removeEventListener("keydown", dragKey, true);
-    globalThis.WaffleMotion?.placeBox(drag?.preview,null);
-    drag?.ghost?.remove(); drag?.preview?.remove(); D.body.classList.remove("dock-dragging");
-    const d = drag; drag = null; return d;
-  }
+  // Only a release drops the panel; a cancel, a lost release and Escape leave it where it was.
   function dragEnd(e) {
-    const d = dragStop(); if (!d?.started) return;
+    const d = drag; drag = null;
+    removeEventListener("keydown", dragKey, true);
+    if (!d.started) return;
+    globalThis.WaffleMotion?.placeBox(d.preview, null);
+    d.ghost.remove(); d.preview.remove(); D.body.classList.remove("dock-dragging");
+    if (e?.type !== "pointerup") return;
     e.preventDefault();
     // The click that follows a drag must not activate a tab or a header button.
     const eat = ev => {ev.stopPropagation(); ev.preventDefault();};
@@ -1462,8 +1480,7 @@ globalThis.WaffleDock = (() => {
     }
     if (d.target) moveTo(d.id, d.target);
   }
-  function dragCancel() {dragStop();}
-  function dragKey(e) {if (e.key === "Escape" && drag) {e.preventDefault(); e.stopPropagation(); dragStop(); info("Move cancelled.");}}
+  function dragKey(e) {if (e.key === "Escape") {e.preventDefault(); e.stopPropagation(); drag.stop(); info("Move cancelled.");}}
 
   // ---- sashes
   const sizeOf = a => {const n = areaEl(a); return n ? (a === "bottom" ? n.getBoundingClientRect().height : n.getBoundingClientRect().width) : 0;};
@@ -1547,7 +1564,7 @@ globalThis.WaffleDock = (() => {
     const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.button !== 0 || e.target.closest("button, input, select, a, [data-dock-tab]")) return;
     const {w, f} = floatOf(bar) || {}; if (!f) return;
     e.preventDefault();
-    const sx = e.clientX - f.x, sy = e.clientY - f.y;
+    const {left, top} = floatBox(w, f), sx = e.clientX - left, sy = e.clientY - top;
     const follow = m => {f.x = Math.max(0, Math.min(innerWidth - 60, m.clientX - sx)); f.y = Math.max(captionTop(), Math.min(innerHeight - 30, m.clientY - sy)); w.style.left = f.x + "px"; w.style.top = f.y + "px";};
     const saveFloatMove = () => {
       L.name = null;
@@ -1563,12 +1580,12 @@ globalThis.WaffleDock = (() => {
   }
   function floatKey(e) {
     const bar = e.target.closest?.(FLOAT_BAR); if (!bar || e.target !== bar) return;
-    const {f} = floatOf(bar) || {}; if (!f) return;
+    const {w, f} = floatOf(bar) || {}; if (!f) return;
     const v = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (!v) return;
     e.preventDefault(); e.stopPropagation();
-    const step = e.shiftKey ? 50 : 10;
-    if (e.altKey) {f.w = Math.max(MIN.floatW, f.w + v[0] * step); f.h = Math.max(MIN.floatH, f.h + v[1] * step);}
-    else {f.x = Math.max(0, f.x + v[0] * step); f.y = Math.max(captionTop(), f.y + v[1] * step);}
+    const step = e.shiftKey ? 50 : 10, {left, top, width, height} = floatBox(w, f);
+    const [side, from, least] = e.altKey ? v[0] ? ["w", width, MIN.floatW] : ["h", height, MIN.floatH] : v[0] ? ["x", left, 0] : ["y", top, captionTop()];
+    f[side] = Math.max(least, from + (v[0] + v[1]) * step);
     L.name = null; renderFloats();
     let nonTransient = false;
     for (const id of f.panels) {
@@ -1581,9 +1598,11 @@ globalThis.WaffleDock = (() => {
     let changed = false, toolChanged = [];
     for (const en of entries) {
       const w = en.target, f = L?.floats[+w.dataset.dockFloat?.split(":")[1]]; if (!f || w.hidden) continue;
-      const r = w.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      if (Math.abs(r.width - f.w) > 2 || Math.abs(r.height - f.h) > 2) {
-        f.w = Math.round(r.width); f.h = Math.round(r.height);
+      const r = w.getBoundingClientRect(), own = floatBox(w, f); if (!r.width || !r.height) continue;
+      const wide = Math.abs(r.width - own.width) > 2, high = Math.abs(r.height - own.height) > 2;
+      if (wide) f.w = Math.round(r.width);
+      if (high) f.h = Math.round(r.height);
+      if (wide || high) {
         const p = reg.get(f.active);
         if (p?.transient) toolChanged.push(p.id);
         else changed = true;
@@ -1658,7 +1677,7 @@ globalThis.WaffleDock = (() => {
   // Escape in a panel that did not handle it: a filled search field clears first; then the Library (a
   // picker, like Altium's Components panel) or a transient tool closes, and the keyboard goes back to the editor.
   function panelEscape(e) {
-    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== "Escape" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const t = e.target, node = t.closest?.("[data-dock-panel]");
     if (!node || t.closest("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
     if (t.matches("input[type=search], .ui-search input") && t.value) {
@@ -1716,7 +1735,7 @@ globalThis.WaffleDock = (() => {
     D.addEventListener("focusin", e => {const p = panelAt(e.target); if (p) lastFocused = p.id;});
     // The window's own resize. The resize event the dock sends after each sash step changes only strips the
     // strip observer already fits: measuring every strip again there cost 3 ms per keyboard step.
-    globalThis.addEventListener("resize", e => {if (e.isTrusted) revealActiveTabs();});
+    globalThis.addEventListener("resize", e => {if (e.isTrusted) {placeFloats(); revealActiveTabs();}});
     kindObserver.observe(D.body, {attributes: true, attributeFilter: ["data-kind"]});
     bodyObserver.observe(D.body, {attributes: true, attributeFilter: ["class"]});
     globalThis.WaffleWorkbench?.onOpen?.(() => syncMenus());

@@ -64,7 +64,10 @@ globalThis.WaffleEagleExport = (() => {
     const inner = /^Inner (\d+)$/.exec(layer || "");
     return inner && +inner[1] >= 1 && +inner[1] <= 14 ? +inner[1] + 1 : null;
   }
-  const layerNumber = layer => copper(layer) || tables().tech[layer] || null;
+  // EAGLE's own layers end at 98; from 100 they are the designer's, which take the mechanical layers EAGLE has none for
+  // (`spare`: WaffleImportFormats.spareLayers, one for a board and its schematic).
+  const OWN_LAYERS = Array.from({length:100},(_,i)=>100+i);
+  const layerNumber = (layer,spare) => copper(layer) || tables().tech[layer] || spare?.number(layer) || null;
   const wire = (a,b,width,layer,curve) => el("wire",{x1:n(a[0]),y1:n(-a[1]),x2:n(b[0]),y2:n(-b[1]),
     width:n(width),layer,curve:curve == null ? undefined : n(curve)});
   function wires(raw,width,layer,map = xy,closed = false) {
@@ -151,7 +154,7 @@ globalThis.WaffleEagleExport = (() => {
     const square = p.every((q,i)=>(n(q[0]) === n(p[(i+1)%4][0])) !== (n(q[1]) === n(p[(i+1)%4][1])));
     return square && xs.size === 2 && ys.size === 2 ? {x1:n(p[0][0]),y1:n(-p[0][1]),x2:n(p[2][0]),y2:n(-p[2][1])} : null;
   }
-  function drawings(content, layers, grid, original) {
+  function drawings(content, layers, grid, original, own) {
     const used = new Set(layers);
     function collect(row) {
       if (typeof row === "string") return;
@@ -161,7 +164,7 @@ globalThis.WaffleEagleExport = (() => {
     }
     collect(content);
     const defined = new Map([...used].sort((a,b)=>a-b).map(number=>[number,el("layer",{
-      number,name:palette[number] || "Route"+number,color:number === 1 ? 4 : number === 16 ? 1 : number === 91 ? 2 : 7,
+      number,name:own.get(number) || palette[number] || "Route"+number,color:number === 1 ? 4 : number === 16 ? 1 : number === 91 ? 2 : 7,
       fill:1,visible:"yes",active:"yes"})]));
     for (const row of list(get(original,"layers"),"layer")) {
       const number = +row.attrs.number;
@@ -206,7 +209,7 @@ globalThis.WaffleEagleExport = (() => {
   // lands: landRules for the board (the diameter each through pad is written with, and whether its stack is kept).
   // placeholders: the package carries EAGLE's >NAME and >VALUE texts, which label an element that has no
   // NAME or VALUE attribute of its own (a part with no board labels of its own: the generic placement).
-  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null,placeholders = true) {
+  function packageGeometry(def,name,bottom,mirror,doc,sink,elongation = 2,lands = null,placeholders = true,spare = null) {
     const footprint = def.footprint, angleFactor = bottom === mirror ? -1 : 1;
     const padNames = new Map(), reservePad = names();
     const transform = p => [xy(p)[0]*(bottom === mirror ? 1 : -1),xy(p)[1]], children = [];
@@ -251,10 +254,10 @@ globalThis.WaffleEagleExport = (() => {
     }
     for (const [index,shape] of (footprint.shapes || []).entries()) {
       const restrict = restrictLayers(shape);
-      const layer = layerNumber(shape.layer) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
+      const layer = layerNumber(shape.layer,spare) || (shape.style === "package" ? (bottom ? 52 : 51) : (bottom ? 22 : 21));
       const flip = bottom, textAngleFactor = bottom ? 1 : -1;
       const out = restrict ? restrict.layers.flatMap(l=>art({...shape,fill:shape.fill || shape.closed},bottom ? swapped(l) : l,transform,textAngleFactor,flip,true)) :
-        shape.layer && !layerNumber(shape.layer) ? [] : art(shape,bottom ? swapped(layer) : layer,transform,textAngleFactor,flip,true);
+        shape.layer && !layerNumber(shape.layer,spare) ? [] : art(shape,bottom ? swapped(layer) : layer,transform,textAngleFactor,flip,true);
       children.push(...out);
       const reason = !out.length ? "The footprint graphic or its layer has no EAGLE counterpart." : restrict && !restrict.exact ? RESTRICT :
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
@@ -304,7 +307,7 @@ globalThis.WaffleEagleExport = (() => {
     return [...listed].sort((a,b)=>order(a[0])-order(b[0])).map(([name,nodes])=>el("library",{name},[container("packages",nodes),
       ...(books ? [container("symbols",(books.get(name) || none).symbols),container("devicesets",(books.get(name) || none).sets)] : [])]));
   }
-  function boardLibraries(doc,defs,sink,elongation,lands) {
+  function boardLibraries(doc,defs,sink,elongation,lands,spare) {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
@@ -317,7 +320,7 @@ globalThis.WaffleEagleExport = (() => {
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry(def,"",bottom,mirror,doc,sink,elongation,lands,!own), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry(def,"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -327,7 +330,7 @@ globalThis.WaffleEagleExport = (() => {
         }
         packages.set(key,entry);
       }
-      const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27]);
+      const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27],spare);
       elements.push(el("element",{name,library:entry.library,package:entry.name,value:item.value ?? def.value ?? "",
         ...pos(item.x,item.y),rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),
         locked:item.locked ? "yes" : undefined,populate:item.dnp ? "no" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
@@ -360,7 +363,7 @@ globalThis.WaffleEagleExport = (() => {
     const placed = [...new Set(packages.values())];
     return {packages:placed.map(p=>p.node),libraries:libraryNodes(placed),elements,refs,refsByLink,byRef};
   }
-  function fieldPositions(item,layers) {
+  function fieldPositions(item,layers,spare) {
     // A board part's own labels (boardLabels, hiddenBoardLabels): place, layer, size, stroke, anchor, angle and mirror.
     const rows = [item.boardLabels,item.hiddenBoardLabels].filter(Array.isArray), labels = rows.flat().filter(l=>Array.isArray(l?.at));
     return [["NAME","ref",item.refAt,item.showRef,layers[0]],["VALUE","value",item.valueAt,item.showValue,layers[1]]].flatMap(([name,field,where,show,layer])=>{
@@ -368,7 +371,7 @@ globalThis.WaffleEagleExport = (() => {
       if (label) {
         const size = positive(label.size,1.27), angle = (item.angle || 0)+(label.angle || 0);
         // The field's own EAGLE layer (tNames, tValues…) when it reads back as the label's layer.
-        const own = tables().names[layer] === label.layer ? layer : layerNumber(label.layer) || layer;
+        const own = tables().names[layer] === label.layer ? layer : layerNumber(label.layer,spare) || layer;
         return [el("attribute",{name,...pt(A.world(label.at,item)),size:n(size),layer:own,...textStyle(label,size),
           rot:textRotation(label,-angle,mirroredText(label)),display:show === false ? "off" : "value"})];
       }
@@ -475,9 +478,9 @@ globalThis.WaffleEagleExport = (() => {
     }
     return {classes:container("classes",classes),assigned,parameters:Object.entries(properties).map(([name,value])=>el("param",{name,value}))};
   }
-  function board(doc,project,defs,sink,source) {
+  function board(doc,project,defs,sink,source,spare) {
     const elongation = longPadRatio(doc,defs,source), innerCopper = doc.items.some(i=>/^Inner \d+$/.test(i.layer || "")), restring = landRules(doc,defs,source);
-    const catalogue = boardLibraries(doc,defs,sink,elongation,restring), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
+    const catalogue = boardLibraries(doc,defs,sink,elongation,restring,spare), plain = outline(doc,sink), signals = new Map(), layers = new Set([1,16]);
     const signal = name => {
       if (!signals.has(name)) signals.set(name,{contacts:[],wires:[],vias:[],polygons:[]});
       return signals.get(name);
@@ -499,7 +502,7 @@ globalThis.WaffleEagleExport = (() => {
     }
     for (const item of doc.items) {
       if (item.kind === "part" || item.kind === "pad" && item.plated !== false) continue;
-      const layer = layerNumber(item.layer), net = item.net;
+      const layer = layerNumber(item.layer,spare), net = item.net;
       let status = "kept", reason;
       if (item.kind === "track" && copper(item.layer) && item.points?.length >= 2) {
         layers.add(layer);
@@ -670,7 +673,7 @@ globalThis.WaffleEagleExport = (() => {
     const name = reserve(node.attrs.name,"Package");
     return {name,pads,node:el("package",{name},children),complete};
   }
-  function schematic(docs,defs,sink,source,linkedBoard) {
+  function schematic(docs,defs,sink,source,linkedBoard,spare) {
     const reservePart = names(), reserveSet = names(), reserveSymbol = names(), reservePackage = names();
     const parts = [], books = new Map(), packages = new Map(), devices = new Map(), placements = new Map();
     // A device set and its symbols go in the library of the package it uses (libraryNodes).
@@ -683,7 +686,7 @@ globalThis.WaffleEagleExport = (() => {
       if (def.footprint) {
         if (!livePackages.has(def.id)) {
           const name = reservePackage(def.footprint.name || def.name,"Package");
-          const pkg = packageGeometry(def,name,false,false,doc,sink);
+          const pkg = packageGeometry(def,name,false,false,doc,sink,undefined,null,true,spare);
           livePackages.set(def.id,pkg); packages.set(pkg.node,pkg);
         }
         return {package:livePackages.get(def.id)};
@@ -1161,22 +1164,24 @@ globalThis.WaffleEagleExport = (() => {
       used.add(name.toUpperCase());
       return name;
     };
-    const add = (name,docs,content,layers,source) => {
+    const add = (name,docs,content,layers,source,spare) => {
       for (const doc of docs) say(sink,doc,null,"kept","Written to "+name+".");
-      entries.push({file:{name,text:drawings(content,layers,docs[0].grid,source?.drawing)},
+      entries.push({file:{name,text:drawings(content,layers,docs[0].grid,source?.drawing,spare.names())},
         detail:{name,documentId:docs[0].id,documentIds:docs.map(doc=>doc.id),kind:docs[0].kind}});
     };
     for (const {stem,boards,sheets} of plans.values()) {
+      const spare = WaffleImportFormats.spareLayers(OWN_LAYERS,boards);
       const boardFiles = boards.map(doc=>{
-        const source = byOwner.get(doc.id), result = board(doc,project,defs,sink,source);
+        const source = byOwner.get(doc.id), result = board(doc,project,defs,sink,source,spare);
         return {doc,source,result,name:filename(stem,".brd")};
       });
       if (sheets.length) {
         const source = byOwner.get(sheets[0].id), primary = boardFiles[0]?.result.catalogue;
-        add(filename(stem,".sch"),sheets,schematic(sheets,defs,sink,source,primary),
-          [91,92,93,94,95,96,97,98],source);
+        add(filename(stem,".sch"),sheets,schematic(sheets,defs,sink,source,primary,spare),
+          [91,92,93,94,95,96,97,98],source,spare);
       }
-      for (const {doc,source,result,name} of boardFiles) add(name,[doc],result.content,result.layers,source);
+      for (const {doc,source,result,name} of boardFiles) add(name,[doc],result.content,result.layers,source,spare);
+      for (const note of spare.notes("EAGLE")) say(sink,boards[0] || sheets[0],null,"approximated",note,"Mechanical layer");
     }
     if (!entries.length) throw Error("This project has no schematic or PCB documents to export as EAGLE XML.");
     reportRules(project,selected,sink);

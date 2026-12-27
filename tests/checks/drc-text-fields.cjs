@@ -7,7 +7,7 @@
 // Run: node tests/checks/drc-text-fields.cjs [seed] [steps]
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 const assert = require("node:assert/strict");
-const {Worker} = require("node:worker_threads");
+const {thread} = require("../support/packed-mirror.cjs");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
 const app = resolve(__dirname, "../../app"), {appFileFrom} = require("../support/app-source-paths.cjs");
@@ -44,7 +44,7 @@ function bench() {
   const past = [], next = [], workers = [], modes = {};
   U.reset(); U.mark(project);
   const client = WaffleLivePourClient.create(() => {
-    const worker = new Worker(`
+    const worker = thread(`
       const {parentPort, workerData} = require("node:worker_threads");
       globalThis.postMessage = msg => parentPort.postMessage(msg);
       new Function("require", "module", workerData)();
@@ -52,7 +52,7 @@ function bench() {
       const Now = Date; let day = null;
       globalThis.Date = class extends Now { constructor(...a) { super(...a.length || !day ? a : [day]); } };
       parentPort.on("message", data => { if (data.day) day = data.day; else globalThis.onmessage({data}); });
-    `, {eval: true, workerData: WaffleDRCWorkerSource}), port = {postMessage: data => worker.postMessage(data), terminate: () => worker.terminate()};
+    `, {later: true, workerData: WaffleDRCWorkerSource}), port = {postMessage: data => worker.postMessage(data), terminate: () => worker.terminate()};
     workers.push(worker);
     worker.on("message", data => port.onmessage?.({data})); worker.on("error", error => port.onerror?.(error));
     return port;

@@ -143,6 +143,22 @@ function design() {
   const net = (ref, n) => rows.find(r => r.component === ref && r.pin === n)?.after;
   assert.equal(net("R1", "2"), "SUPPLY"); assert.equal(net("R2", "1"), "SUPPLY"); assert.equal(net("R2", "2"), "VOUT");
   void top; void child;
+
+  // A net of an Altium sheet with two names of which the board has one is that net of the board. With both on the board,
+  // or on a sheet drawn here, it is a conflict.
+  const twice = A.project("Twice", WaffleParts.catalogue), sheet = twice.documents[0], pcb = twice.documents.find(d => d.kind === "pcb"), parts = [0, 20, 40].map((y, k) => place(sheet, "R" + (k + 1), 0, y));
+  wire(sheet, pin(parts[0], 2), [15, 0], [15, 20], pin(parts[1], 2)); label(sheet, "DATA", [15, 0]); label(sheet, "SDRAM_DATA", [15, 20]);
+  wire(sheet, pin(parts[2], 2), [15, 40]); label(sheet, "OTHER", [15, 40]);
+  const plan = (...nets) => {
+    pcb.items = parts.map((s, k) => ({id:"b" + k, kind:"part", def:R.id, ref:s.ref, value:s.value, link:s.link, x:0, y:20 * k, angle:0, pinNets:{2:nets[k]}}));
+    const {changes, issues} = WaffleECO.plan(twice, {board:pcb.id});
+    return [changes.filter(c => /net/i.test(c.action)).map(c => c.action + " " + c.before + ">" + c.after), issues.filter(i => /conflicting/.test(i)).length];
+  };
+  assert.deepEqual(plan("SDRAM_DATA", "SDRAM_DATA", "OTHER"), [[], 2]);
+  sheet.sourceName = "Twice.SchDoc";
+  assert.deepEqual(plan("SDRAM_DATA", "SDRAM_DATA", "OTHER"), [[], 0]);
+  assert.deepEqual(plan("DATA", "", "OTHER"), [["padNet >DATA"], 0]);
+  assert.deepEqual(plan("DATA", "SDRAM_DATA", "OTHER"), [[], 2]);
 }
 
 // 8. Importer: sheet symbols with entries and file names, buses, bus entries, No ERC.
@@ -193,6 +209,15 @@ function design() {
   assert.deepEqual(allowed.instances.filter(i=>i.channel).map(i=>i.channel.number),
     Array.from({length:256},(_,i)=>256-i));
   assert.ok(!allowed.issues.some(i=>i.kind==="channelLimit"));
+}
+{
+  // Thirty sheets that each place the next one twice would be a thousand million instances.
+  const sheets=Array.from({length:30},(_,n)=>({...A.sheet("schematic","S"+n),id:"s"+n}));
+  sheets.forEach((d,n)=>{if(sheets[n+1])d.items=[1,2].map(k=>({id:"y"+n+"-"+k,kind:"sheetsymbol",name:"Y"+k,x:0,y:20*k,w:20,h:10,sheet:"s"+(n+1),entries:[]}));});
+  const p=A.project("Doubling");p.documents=sheets;
+  const h=H.compile(p,{scope:"hierarchical"});
+  assert.equal(h.instances.length,16384);
+  assert.equal(h.issues.filter(i=>i.kind==="channelLimit").length,1);
 }
 {
   require(require("../support/app-source-paths.cjs").appFile("multichannel.js"));

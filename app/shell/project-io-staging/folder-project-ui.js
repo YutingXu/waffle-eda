@@ -10,8 +10,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved": "Saved Waffle project {name}",
     "import_save.folder.reading": "Reading every document and definition…"
   });
-  // Workflows that read the whole project: each waits for every member and definition before it opens.
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
   // field(key, value) gives them, in their order.
@@ -202,8 +200,16 @@ globalThis.WaffleFolderProjectUI = (() => {
       const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
+      // Undo takes the draft's work out again, and Redo puts it back (folder-drafts.js: what this window's own draft holds).
+      let installed = false, record, applied = true;
+      (session.restoredDrafts ||= []).push((records,dir) => {
+        if (installed) record ??= records.at(-1);
+        if (record && records.includes(record)) applied = dir > 0;
+      });
+      bundle.applied = () => applied;
       return WaffleRevisionRecord.allow(() => atomicEdit(session,() => host.edit(Waffle.locks.declared("restored",() => {
         installDraft(session.project,bundle,false);
+        installed = true;
         say(recoverRevisions(R,session.project,saved,undefined,open));
       }),"Restore private draft",host.touchedAll)),session.project) !== false;
     }
@@ -228,24 +234,26 @@ globalThis.WaffleFolderProjectUI = (() => {
     const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
     return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
   };
+  // True: a draft was offered.
   async function offerDrafts(session,ctx) {
-    const offers = await session.listDrafts();
-    for (let i=0; i<offers.length; i++) {
-      if (ctx.session() !== session) return;
-      const offer = i ? (await session.listDrafts()).find(o => o.head.writer === offers[i].head.writer) : offers[0];
-      if (!offer) continue;
+    // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
+    for (const asked = new Set();;) {
+      const offers = await session.listDrafts(), offer = offers.find(o => !asked.has(o.head.writer));
+      if (!offer || ctx.session() !== session) return asked.size > 0;
+      asked.add(offer.head.writer);
       const changed = offer.state === "changed", unsupported = offer.state === "unsupported";
       const names = offer.head.rows?.filter(r => !r.used).map(r => r.name || r.id).join(", ") || "Project settings";
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
-      if (!changed && !unsupported && offers.length > 1) options.push({label:"Open as separate copy",value:"separate"});
+      if (!changed && !unsupported && (offers.length > 1 || asked.size > 1)) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
       options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
-        " has unsaved changes from another window. Restore them to continue editing.");
+        " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
       const written = offer.head.written && recorded(new Date(offer.head.written));
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
-      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer);
+      // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
+      if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
     }
   }
   // A folder open is one leave-project transaction (shell/project-io-staging/leave-project.js): asked first, asked again before the
@@ -390,6 +398,7 @@ globalThis.WaffleFolderProjectUI = (() => {
 
     function publish(editor) {
       off = U.onAuthored((records, dir, project, action, restored) => {
+        for (const seen of session.restoredDrafts || []) seen(records,dir);
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
         const changes = ownerChanges(records, dir, project);
         const sheetStructure = changes.some(change => change.kind === "schematic" && (change.owner || change.deleted));
@@ -422,16 +431,21 @@ globalThis.WaffleFolderProjectUI = (() => {
         }).catch(error => { if (error.name !== "AbortError" && ctx.session() === session) ctx.info(label(error)); });
       });
       let restoredSplit = false, recoveryChecked = false, explorerQueued = false;
+      let offering, firstOffer;
+      const opened = new Promise(resolve => { firstOffer = resolve; }), offer = () => offering ??= offerDrafts(session,ctx).finally(() => { offering = null; });
       const checkRecovery = () => {
         if (recoveryChecked || ctx.session() !== session) return;
         recoveryChecked = true;
-        offerDrafts(session,ctx).catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
+        firstOffer();
+        offer().catch(error => { if (ctx.session() === session) ctx.info(label(error)); }).finally(() => {
           if (ctx.session() !== session) return;
           session.workspaceRecoveryReady = true;
           if (globalThis.WafflePrefs?.get("butter.windows") === true)
             globalThis.dispatchEvent?.(new Event("atrium-window-workspace-ready"));
         });
       };
+      // (File › Recover asks again about a draft kept for later, or joins the offer of a project that is just opening.)
+      session.reviewDrafts = () => opened.then(offer);
       session.onPaint = () => {
         if (explorers.has(session)) ctx.explorer();
         else if (!explorerQueued) {
@@ -643,7 +657,8 @@ globalThis.WaffleFolderProjectUI = (() => {
   async function askChanged(session, ctx, detail) {
     const settings = detail.id === session.project.id;
     const actions = [{label:"Keep my changes", value:"keep"}, {label:"Use disk version", value:"disk"}];
-    if (!settings) actions.push({label:"Merge", value:"merge", role:"primary"});
+    // (Without the saved copy both came from, nothing tells whose change is whose.)
+    if (!settings && detail.base) actions.push({label:"Merge", value:"merge", role:"primary"});
     const choice = await confirm(detail.message, settings ? "Project settings changed on disk" : "Document changed on disk", actions);
     if (choice && ctx.session() === session && session.conflicts.get(detail.id) === detail) await session.resolveConflict(detail.id, choice);
     if (ctx.session() === session) ctx.dirty(session.dirty);
@@ -756,6 +771,12 @@ globalThis.WaffleFolderProjectUI = (() => {
       return result.saved;
     } catch (error) { if (ctx.session() === session) ctx.info(label(error)); return false; }
   }
+  // Reads the project's first board (a sheet) when none has been read yet. Null when one has, or the project has none.
+  function readFirst(session, kind) {
+    const row = !session.project.documents.some(d => d.kind === kind) && session.documents().find(d => d.kind === kind);
+    return row ? session.requireClosure({purpose:"navigation",only:[row.id]}) : null;
+  }
+  // Whether a command waits for what it reads (keymap.js PROJECT_COMMANDS). It runs then.
   // report: the status line, for the wait and for a refusal.
   function workflow(session, action, run, report) {
     if (action==="rules" && session?.hasImportIndexes() && !globalThis.WaffleImportReports?.capture()?.loadedRetained) {
@@ -764,10 +785,15 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const library = ["library-place","library-panel","library-catalogue"].includes(action);
     const purpose = library ? "library-import" : action;
-    if (!session || !library && !DONE.includes(action) || session.completeFor(purpose)) return false;
-    report(t("import_save.folder.reading"));
-    session.requireClosure({purpose}).then(run, error => report(label(error)));
-    return true;
+    if (!session) return false;
+    const {wholeProject} = WaffleKeymap;
+    let reading;
+    if ((library || wholeProject(action, "all")) && !session.completeFor(purpose)) {
+      report(t("import_save.folder.reading"));
+      reading = session.requireClosure({purpose});
+    } else reading = wholeProject(action, "board") && readFirst(session, "pcb") || wholeProject(action, "sheet") && readFirst(session, "schematic");
+    if (reading) reading.then(run, error => report(label(error)));
+    return !!reading;
   }
   async function create(ctx, {name, source, entry, entries, entryDocument = ctx.current(), signal, download = true, firstSave = false} = {}) {
     const native = globalThis.WaffleHost;
@@ -878,5 +904,5 @@ globalThis.WaffleFolderProjectUI = (() => {
   function retainRecoveryFiles(project,files) {
     recoveryFiles.set(project,new Map([...files].map(([path,bytes])=>[path,globalThis.WaffleFolderDrafts.base64(bytes)])));
   }
-  return Object.freeze({open,save,create,retainRecoveryFiles,workflow,atomicEdit,mergeImported,present,ownerChanges,tabs,explorerDocuments,rememberView,restoreView,restoreSplit,revertOwner});
+  return Object.freeze({open,save,create,retainRecoveryFiles,readFirst,workflow,atomicEdit,mergeImported,present,ownerChanges,tabs,explorerDocuments,rememberView,restoreView,restoreSplit,revertOwner});
 })();

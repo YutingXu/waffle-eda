@@ -35,6 +35,7 @@ test("relocate: identity, else the same rule and objects nearest the old point",
   const same = {...v, at: [1.1, 1]}, far = {...v, at: [9, 9]}, other = {...v, otherId: "c"};
   assert.equal(I.relocate(v, [other, v]), v);
   assert.equal(I.relocate(v, [far, other, same]), same);
+  assert.equal(I.relocate({...v, within: "1@0,0"}, [{...v, within: "2@1,0"}]), null, "another pad of the part is another violation");
   assert.equal(I.relocate(v, [other]), null);
   assert.equal(I.relocate({...v, id: "b", otherId: "a"}, [same]), same, "object order does not matter");
 });

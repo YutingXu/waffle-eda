@@ -26,7 +26,8 @@
 //
 //   const r = WaffleCollabCRDT.create({replica: "alice", project})   // or {replica, snapshot}
 //   const batch = r.commit(editedProject)    // local edit -> {ops} (applied locally); null if none
-//   const res = r.receive(batch)             // remote ops, validated as untrusted input
+//   const res = r.receive(batch)             // remote ops, validated as untrusted input;
+//                                            // res.lost: edits of this replica they replaced unseen
 //   r.project()                              // materialised project (model-valid objects only)
 //   r.patch(target, res.touched)             // update an editor project in place
 //   r.undo() / r.redo()                      // per-user: only this replica's own operations
@@ -416,7 +417,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (op.pos != null && !validPos(op.pos)) throw Error("op pos");
         break;
       case "rem": checkId(op.o, "object"); if (!Array.isArray(op.tags) || op.tags.length > 64) throw Error("op tags"); op.tags.forEach(t => checkId(t, "tag")); break;
-      case "set": checkId(op.o, "object"); checkKey(op.k); if (op.k === "id" || op.k === "items") throw Error("op key"); break;
+      case "set": checkId(op.o, "object"); checkKey(op.k); if (op.k === "id" || op.k === "items") throw Error("op key"); if (op.base !== undefined) checkTs(op.base); break;
       case "pos": checkId(op.o, "object"); if (!validPos(op.v)) throw Error("op pos"); break;
       case "ins": checkId(op.o, "object"); checkKey(op.k); checkElem(op.e); if (op.after != null) checkElem(op.after);
         if (op.e !== op.ts.c + "." + op.ts.r + ".0") throw Error("op element"); break;
@@ -1336,7 +1337,10 @@ globalThis.WaffleCollabCRDT = (() => {
         if (record) {
           // An add is reactivated by its tag; its original geometry already lives in the replica.
           const entry = op.t === "add" ? {t: op.t, o: op.o, n: op.n, ts: op.ts, p: op.p, pos: op.pos} : op;
-          group.push({op: entry, prev: before(op)});
+          // The value an edit of a document replaces: its stamp tells the others what the author had seen (overridden).
+          const held = op.t === "set" && objs.get(op.o)?.parent === DOCS && (objs.get(op.o).f.get(op.k) || {ts: seed});
+          group.push({op: entry, prev: before(op), ...(held && {was: held.v})});
+          if (held) op.base = held.ts;
         }
         touched.add(apply(op));
       }
@@ -1472,6 +1476,20 @@ globalThis.WaffleCollabCRDT = (() => {
       redoStack = newerGroups(redoStack);
     }
 
+    // A property of a document is one value, so of two edits made at the same time one is lost. The edits of this
+    // replica to property k of document o that a later value by another author replaced without its having seen them
+    // (missed(op)): [{o, k, before, after, by}], each edit once. An older editor's operation does not say what it had seen.
+    function overridden(o, k, ts, missed) {
+      const out = [];
+      for (const group of undoStack) for (const e of group) {
+        if (!own(e, "was") || e.told || e.op.o !== o || e.op.k !== k || cmp(ts, e.op.ts) < 0 || !missed(e.op)) continue;
+        e.told = true;
+        if (out.length && out.at(-1).after === e.was) out.at(-1).after = e.op.v;
+        else out.push({o, k, before: e.was, after: e.op.v, by: ts.r});
+      }
+      return out;
+    }
+
     // ---- remote --------------------------------------------------------------------------
     // A remote batch: every op is checked before any is applied (all or nothing).
     // Bounds every incoming counter: no edits by this replica that it never made, no clock far
@@ -1503,8 +1521,13 @@ globalThis.WaffleCollabCRDT = (() => {
         if (size > LIMITS.value * 16) throw Error("too large");
         for (const op of checked) if (own(op, "v") && JSON.stringify(op.v).length > LIMITS.value) throw Error("value too large");
       } catch (e) { stats.rejected++; throw Error("Rejected a collaboration message: " + e.message); }
-      const touched = new Set(), dependencies = dependenciesBefore(checked);
-      for (const op of checked) { const id = apply(op); if (id) touched.add(id); }
+      const touched = new Set(), dependencies = dependenciesBefore(checked), lost = [];
+      for (const op of checked) {
+        const id = apply(op);
+        if (!id) continue;
+        touched.add(id);
+        if (op.t === "set" && op.base && op.ts.r !== replica) lost.push(...overridden(op.o, op.k, op.ts, edit => cmp(op.base, edit.ts) < 0));
+      }
       if (touched.size) {
         for (const id of changedDependencies(dependencies)) touched.add(id);
         dirty(touched);
@@ -1514,7 +1537,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (path && path[2] === "cells" && (op.k === "content" || op.k === "style"))
           cellPatchHints.set(touched, {item: path[1], cell: path[3], field: op.k});
       }
-      return {touched, applied: touched.size};
+      return {touched, applied: touched.size, lost};
     }
 
     // ---- sync, log and snapshots ----------------------------------------------------------
@@ -1749,8 +1772,12 @@ globalThis.WaffleCollabCRDT = (() => {
       });
       if (!changed) return {touched: new Set(), applied: 0};
       load(checked, true);
-      const touched = new Set(["#meta", ...objs.keys()]);
-      return {touched, applied: touched.size};
+      const touched = new Set(["#meta", ...objs.keys()]), sent = new Map(checked.vv).get(replica) || 0, lost = [];
+      for (const e of undoStack.flat()) {
+        const ts = own(e, "was") && !e.told && objs.get(e.op.o)?.f.get(e.op.k)?.ts;
+        if (ts && ts.r !== replica) lost.push(...overridden(e.op.o, e.op.k, ts, edit => edit.n > sent));
+      }
+      return {touched, applied: touched.size, lost};
     }
     // A project loaded into a fresh state: every replica that loads the same project (or the
     // snapshot made from it) shares ids, tags and positions.

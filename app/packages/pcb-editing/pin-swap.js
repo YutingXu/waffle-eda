@@ -117,41 +117,43 @@ globalThis.WafflePinSwap = (() => {
     if (pairs.every(([x, y]) => netOf(part, x) === netOf(part, y))) fail("Gates " + letter(u1) + " and " + letter(u2) + " of " + part.ref + " carry the same nets.");
     return {kind: "gate", partId, ref: part.ref, units: [u1, u2], pairs, label: part.ref + letter(u1) + " ↔ " + part.ref + letter(u2)};
   }
-  function terminal(pad, part) {
+  // `regions`: WaffleLayers.regionsOf the board. Between the ends of a span a layer may be missing: no copper is there.
+  function terminal(pad, part, regions) {
     const r = Math.max(pad.w || 0, pad.h || 0, pad.diameter || 0) / 2 || .3;
     const kind = pad.kind === "via" ? "via" : "pad";
-    const span = pad.holeOnly || (pad.drill > 0 && pad.plated === false) ? null : copperSpan({...pad, kind}, part);
+    const span = pad.holeOnly || (pad.drill > 0 && pad.plated === false) ? null : spanHere({...pad, kind}, part, regions);
     return {at: pad.at || [pad.x, pad.y], r, span};
   }
   // Pads of the board (part pins and free pads) per net.
   function terminals(board, defs) {
-    const out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
+    const regions = WaffleLayers.regionsOf(board), out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
     for (const i of board.items) {
       if (i.kind === "part") {
         const d = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, board, i);
         if (!d?.footprint) continue;
-        for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i), partId: i.id, number: String(p.number)});
-      } else if (i.kind === "pad") add(i.net, terminal(i));
+        for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i, regions), partId: i.id, number: String(p.number)});
+      } else if (i.kind === "pad") add(i.net, terminal(i, null, regions));
     }
     return out;
   }
   // The part's pads as terminals by number, placed once per call. Every pad of a repeated number is the
   // pin (pinNets gives them one net): a list, empty for a number with no pad.
-  function padsOf(defs, part) {
-    const d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
+  function padsOf(board, defs, part) {
+    const regions = WaffleLayers.regionsOf(board), d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
     if (d?.footprint) for (const p of A().pins(part, d, "pcb")) { const n = String(p.number); if (!pins.has(n)) pins.set(n, []); pins.get(n).push(p); }
-    return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part))); return made.get(n); };
+    return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part, regions))); return made.get(n); };
   }
+  const spanHere = (item, part, regions) => {const span = copperSpan(item, part); return span && WaffleLayers.spanHere(span, item, part, null, regions);};
   const sharesLayer = (a, b) => a && b && a[0] <= b[1] && b[0] <= a[1];
   const touchesPad = (copper, pad) => sharesLayer(copper.span, pad.span) &&
     copper.points.some(q => near(q, pad.at) <= pad.r + TOL);
 
   // The board's tracks and vias by net, read once for the islands of several pads.
   function copperByNet(board) {
-    const out = new Map();
+    const out = new Map(), regions = WaffleLayers.regionsOf(board);
     for (const item of board.items) {
       if (item.kind !== "track" && item.kind !== "via") continue;
-      const span = copperSpan(item);
+      const span = item.kind === "via" ? spanHere(item, null, regions) : copperSpan(item);
       if (!span) continue;
       const via = item.kind === "via";
       if (!out.has(item.net)) out.set(item.net, []);
@@ -179,7 +181,7 @@ globalThis.WafflePinSwap = (() => {
   function applyBoard(board, defs, plan, terms = null, touched = null) {
     const part = board.items.find(i => i.id === plan.partId) || fail("The component is no longer on the board.");
     terms ||= terminals(board, defs);
-    const actions = [], pads = padsOf(defs, part), copper = copperByNet(board);
+    const actions = [], pads = padsOf(board, defs, part), copper = copperByNet(board);
     for (const [a, b] of plan.pairs) for (const [n, to] of [[a, netOf(part, b)], [b, netOf(part, a)]]) {
       const from = netOf(part, n), own = pads(n);
       if (!from || !own.length) { actions.push({n, to, copper: [], leads: false}); continue; }
@@ -260,7 +262,7 @@ globalThis.WafflePinSwap = (() => {
       if (part.kind !== "part" || (only && !only.has(part.id)) || part.locked) continue;
       const def = libDef(defs, part), I = info(def);
       if (!I.swappable) continue;
-      const pads = padsOf(defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
+      const pads = padsOf(board, defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
       const at = new Map();
       for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = pads(padNum)[0]; if (p) at.set(padNum, p.at); }
       // Each pad's airwire for each net it may take, found and measured once (the cost table).
@@ -524,14 +526,12 @@ globalThis.WafflePinSwap = (() => {
   const el = (t, x, c) => WaffleNavCommon.el(t, x, c);
   function needECO() { return globalThis.WaffleECO ? Promise.resolve() : globalThis.WaffleLazy?.need?.("WaffleECO") || Promise.resolve(); }
   function board() { const d = host.doc(); return d?.kind === "pcb" ? d : null; }
-  // The part pad under a client point of the active pane.
-  function padAt(e) {
+  // The part pad under a board point.
+  function padAt(w) {
     const d = board(); if (!d) return null;
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas) return null;
-    const r = pane.canvas.getBoundingClientRect(), w = pane.view.screenToWorld([e.clientX - r.left, e.clientY - r.top]), defs = host.defs();
-    const slack = 4 / (pane.view.scale?.() || 1);
+    const view = host.view(), defs = host.defs(), slack = 4 / (view.scale?.() || 1);
     let best = null, bd = Infinity;
-    const cand = pane.view.query ? pane.view.query(d, defs, [w[0] - 3, w[1] - 3, w[0] + 3, w[1] + 3]) : d.items;
+    const cand = view.query ? view.query(d, defs, [w[0] - 3, w[1] - 3, w[0] + 3, w[1] + 3]) : d.items;
     for (const i of cand) {
       if (i.kind !== "part") continue;
       const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, undefined, i); if (!def?.footprint) continue;
@@ -559,7 +559,7 @@ globalThis.WafflePinSwap = (() => {
     host.info(what + (describe(res) ? " · " + describe(res) : ""));
     return res;
   }
-  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
+  const mode = {name: "swap", mode: true, edits: true, live: () => !!tool, press, move, cancel: () => stopTool("Swap ended.")}; // editor.js liveTools
   function startTool(kind) {
     if (!board()) { host.info("Open a PCB layout to swap pins or gates."); return; }
     if (host.addLiveTool?.(mode) === false) return;
@@ -586,12 +586,11 @@ globalThis.WafflePinSwap = (() => {
     if (u) for (const g of info(def).gateGroups) if (g.includes(u)) for (const v of g) if (v !== u) for (const [x, y] of gatePairs(def, u, v)) if (x === a.number) out.add(y);
     return out;
   }
-  function onDown(e) {
-    if (!tool || e.button !== 0) { if (tool && e.button === 2) { e.preventDefault(); e.stopPropagation(); stopTool("Swap ended."); } return; }
-    const pane = host.panes().find(p => p.active); if (!pane || e.target !== pane.canvas || host.panHeld?.()) return;
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
-    pane.canvas.focus?.({preventScroll: true}); // Escape comes from there, not from a field used meanwhile
-    const hit = padAt(e);
+  function press(w) {
+    pick(padAt(w));
+    return true;
+  }
+  function pick(hit) {
     if (!hit) { host.info("Click a pad of a component."); return; }
     if (!tool.first) {
       const c = candidates(hit);
@@ -602,9 +601,8 @@ globalThis.WafflePinSwap = (() => {
     if (r.error) { host.info(r.error); return; }
     needECO().then(() => { commit([r.plan], "Swapped " + r.plan.label, cmd); if (tool) { tool.first = null; host.redraw(); } }, err => host.info(err.message));
   }
-  function onMove(e) {
-    if (!tool) return;
-    const h = padAt(e);
+  function move(w) {
+    const h = padAt(w);
     if ((h?.number || "") + (h?.part.id || "") !== (tool.hover?.number || "") + (tool.hover?.part.id || "")) { tool.hover = h; host.redraw(); }
   }
   function ring(ctx, at, r, color, px, dash) {
@@ -622,7 +620,7 @@ globalThis.WafflePinSwap = (() => {
     const rev = host.revision?.(), f = tool.frame;
     if (rev != null && f?.doc === d && f.defs === defs && f.rev === rev && f.part === tool.first?.part) return f;
     let terms = null;
-    return tool.frame = {doc: d, defs, rev, part: tool.first?.part, pads: tool.first ? padsOf(defs, tool.first.part) : null, terms: () => terms ||= terminals(d, defs)};
+    return tool.frame = {doc: d, defs, rev, part: tool.first?.part, pads: tool.first ? padsOf(d, defs, tool.first.part) : null, terms: () => terms ||= terminals(d, defs)};
   }
   function overlay(ctx, {scale}) {
     const px = 1 / scale, d = board(); if (!d) return;
@@ -657,8 +655,9 @@ globalThis.WafflePinSwap = (() => {
     const d = board(); if (!d) { host.info("Open a PCB layout to optimise pin and gate assignments."); return null; }
     // The swaps apply to this board even while another document is in front.
     const cmd = WaffleProjectSession.command(host, {document: false});
+    let unfollow = null;
     const sel = host.selection().filter(id => d.items.some(i => i.id === id && i.kind === "part"));
-    const run = (routed) => optimise(d, host.defs(), {parts: sel.length ? sel : null, includeRouted: routed});
+    const run = (routed) => optimise(cmd.doc, cmd.defs, {parts: sel.length ? sel : null, includeRouted: routed});
     return WaffleShell.openTool({
       id: "pin-swap",
       isCurrent: cmd.isCurrent,
@@ -679,11 +678,11 @@ globalThis.WafflePinSwap = (() => {
           needECO().then(() => { if (commit(on, on.length + " swap" + (on.length === 1 ? "" : "s") + " applied", cmd)) sctx.close(); }, e => host.info(e.message));
         }});
         function paint() {
-          const items = run(routedBox.checked);
-          proposal = {list: items, checked: new Set(items)};
+          const off = new Set(proposal?.list.filter(p => !proposal.checked.has(p)).map(p => p.label)), items = run(routedBox.checked);
+          proposal = {list: items, checked: new Set(items.filter(p => !off.has(p.label)))};
           results.replaceChildren(items.length ? K.list(items.map(p => {
-            const gain = "−" + (p.before.length - p.after.length).toFixed(2) + " mm" + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
-            const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: true, meta: gain,
+            const gain = "−" + Waffle.units.readout(p.before.length - p.after.length, host.units?.(), 2) + (p.before.crossings !== p.after.crossings ? " · crossings " + p.before.crossings + " → " + p.after.crossings : "");
+            const row = K.checkbox((p.kind === "gate" ? "Gate swap " : "Pin swap ") + p.label, {checked: proposal.checked.has(p), meta: gain,
               onChange: on => { if (on) proposal.checked.add(p); else proposal.checked.delete(p); total(); host.redraw(); }});
             row.onpointerenter = () => host.redraw();
             return row;
@@ -693,16 +692,17 @@ globalThis.WafflePinSwap = (() => {
         }
         function total() {
           const on = proposal.list.filter(p => proposal.checked.has(p)), g = on.reduce((s, p) => s + p.before.length - p.after.length, 0);
-          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + " swaps · ratsnest −" + g.toFixed(2) + " mm" : "No swaps chosen";
+          statusText.textContent = on.length ? on.length + " of " + proposal.list.length + (proposal.list.length === 1 ? " swap" : " swaps") + " · ratsnest −" + Waffle.units.readout(g, host.units?.(), 2) : "No swaps chosen";
           apply.disabled = !on.length;
         }
         const content = K.el("div", "pin-swap-tool"), footer = sctx.doc().createDocumentFragment(), start = K.el("div", "ui-split-foot-start"), end = K.el("div", "ui-split-foot-end");
         content.append(intro, routed, results);
         start.append(status); end.append(apply); footer.append(start, end);
         paint();
+        unfollow = host.on?.("replace", detail => { if (detail?.sameProject && cmd.isCurrent()) paint(); });
         return {content, footer};
       },
-      onClose() { proposal = null; host.redraw(); }
+      onClose() { unfollow?.(); proposal = null; host.redraw(); }
     });
   }
   // Diff-pair router hint: is swapping these two pins of a part allowed? (pin swap suggestion)
@@ -753,10 +753,6 @@ globalThis.WafflePinSwap = (() => {
     host.addRenderer(d => (tool || proposal) && d.kind === "pcb" ? {overlay} : null);
     host.on?.("document", () => { stopTool(); });
     host.on?.("tool", t => { if (t !== "select") stopTool(); });
-    if (typeof window === "undefined") return;
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("contextmenu", e => { if (tool) { e.preventDefault(); e.stopPropagation(); } }, true);
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 

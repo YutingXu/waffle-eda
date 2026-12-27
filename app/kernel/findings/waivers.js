@@ -16,9 +16,14 @@
 // "Waivers to review" with Keep (re-baseline at today's value), Re-waive and Remove. Only the user, or
 // the explicit Remove Stale Waivers, removes one. A waiver whose violation is gone is "unused".
 //
+// A finding can carry a key that several findings shared in earlier versions (finding.shared: {key, title, at}). A waiver
+// saved under it holds for one present finding only: the one with its title and place, when no other has that key. Else it is
+// stale and hides nothing.
+//
 // Storage is where the objects live (docs/format-versioning.md):
 //   board waivers   doc.drcWaivers = [{id, key, check, holds, objects: [id], geometry, note, created, title,
-//                   rule?, ruleId?, at?, measure?: {actual, required, limit, unit}, author?}]
+//                   rule?, ruleId?, at?, measure?: {actual, required, limit, unit}, author?, copper?}]
+//                   (copper: what names poured copper without a polygon, drc-pours.js, where there is no object)
 //   schematic       project.waivers = {version: 1, list: [{id, key, check, holds, objects: [{doc, id}],
 //                   geometry, note, created, title?, author?, measure?}]} (ERC, cross-domain)
 //   hints           project.insights (insights.js dismissals and muted checks), read through records().
@@ -30,7 +35,8 @@
 //   remove(project, ids)  keep(project, id, violation?)  removeStale(project, violations?)
 //   match(project, violations)               {active, waived: [{violation, waiver}], stale: [record], states}
 //   state(record, project, violation?)       "holds" | "stale" | "unused"
-//   signature(item)  signatures(doc, item)  diff(before, after)
+//   named(record, violations)                the violation a waiver is about, whatever its state, or undefined
+//   signature(item)  signatures(doc, id)  diff(before, after)
 if (!globalThis.WaffleFindings && typeof require === "function") require("./findings.js");
 globalThis.WaffleWaivers = (() => {
   const G = globalThis, {hash, engine} = G.WaffleFindings;
@@ -43,20 +49,35 @@ globalThis.WaffleWaivers = (() => {
   // (not its position: a moved symbol keeps its waiver).
   const PCB_FIELDS = ["kind", "x", "y", "angle", "points", "width", "diameter", "drill", "slotLength", "slotAngle", "holeOnly", "w", "h", "shape", "layer", "fromLayer", "toLayer", "net", "pinNets", "def",
     "side", "mirror", "closed", "fill", "keepout", "keepoutRestrictions", "plated", "stackMode", "padStack", "template", "backdrill", "text", "size"];
+  // The same of the objects a board keeps in its layer stack.
+  const STACK_FIELDS = {regions: ["stack", "points"], bends: ["a", "b", "angle", "radius", "width", "dynamic"], stiffeners: ["side", "material", "thickness", "points"]};
   const SCH_FIELDS = ["kind", "def", "ref", "unit", "part", "text", "net", "pinNets", "noConnect", "hidden"];
   // Waiver signatures are saved: the digest must not change.
-  function signature(item, kind = "pcb") { return item ? hash(JSON.stringify((kind === "schematic" ? SCH_FIELDS : PCB_FIELDS).map(k => item[k] ?? null))) : null; }
+  const digest = (item, fields) => hash(JSON.stringify(fields.map(k => item[k] ?? null)));
+  function signature(item, kind = "pcb") { return item ? digest(item, kind === "schematic" ? SCH_FIELDS : PCB_FIELDS) : null; }
   // The signatures an object's waiver may hold: its own, and that of its layer names as the file has them, for a waiver
   // made before they were read as keys.
-  function signatures(doc, item) {
+  function itemSignatures(doc, item) {
     const kind = doc.kind === "schematic" ? "schematic" : "pcb", written = WaffleLayers.itemAsWritten(doc, item);
     return [signature(item, kind), ...(written !== item ? [signature(written, kind)] : [])];
   }
+  // An object of a document by its id: an item, or a row of the layer stack ([fields, row]). Both can have one id, as
+  // imports number their bends and regions: they are signed together, and a waiver of the item alone still holds.
+  const stackRows = (doc, id) => !plain(doc.stackup) ? [] : Object.entries(STACK_FIELDS).flatMap(([list, fields]) =>
+    (Array.isArray(doc.stackup[list]) ? doc.stackup[list] : []).filter(r => plain(r) && r.id === id).map(r => [fields, r]));
+  const exists = (doc, id) => byId(doc).has(id) || stackRows(doc, id).length > 0;
+  // The signatures a waiver may hold of the object, the present one first; none when it is gone.
+  function signatures(doc, id) {
+    const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], stack = stackRows(doc, id).map(([fields, r]) => digest(r, fields));
+    return stack.length ? [[...own.slice(0, 1), ...stack].join("+"), ...own] : own;
+  }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort();
+  // What names the copper of a finding of poured copper that has no polygon, so no id. It is in the finding's key.
+  const copperOf = v => str(v?.raw?.copper) && v.raw.copper ? v.raw.copper : null;
   const holdsFor = v => v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed";
 
   // ---------------------------------------------------------------- stores
-  const validBoard = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && w.objects.length > 0 && w.objects.every(str) && plain(w.geometry);
+  const validBoard = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && (w.objects.length > 0 || str(w.copper)) && w.objects.every(str) && plain(w.geometry);
   const validProject = w => plain(w) && str(w.id) && str(w.key) && str(w.check) && Array.isArray(w.objects) && w.objects.every(o => plain(o) && str(o.id));
   function projectStore(project) {
     const s = project?.waivers;
@@ -109,11 +130,11 @@ globalThis.WaffleWaivers = (() => {
   // Every object of the waiver still exists (and, for until-changed, keeps its signature).
   function objectsHold(rec, project, exact) {
     for (const o of rec.objects) {
-      const d = docOf(project, o.doc), item = d && byId(d).get(o.id);
-      if (!item) return false;
+      const d = docOf(project, o.doc);
+      if (!d || !exists(d, o.id)) return false;
       if (exact) {
         const g = rec.record?.geometry;
-        if (plain(g) && g[o.id] != null && !signatures(d, item).includes(g[o.id])) return false;
+        if (plain(g) && g[o.id] != null && !signatures(d, o.id).includes(g[o.id])) return false;
       }
     }
     return true;
@@ -148,16 +169,37 @@ globalThis.WaffleWaivers = (() => {
     if (holds === "while-not-worse" && !noWorse(rec, v)) return "stale";
     return "holds";
   }
+  // The findings by a key they shared in earlier versions, and the one of them a waiver under it was made for, or null.
+  function sharing(violations) {
+    const by = new Map();
+    for (const v of violations) if (v?.shared) {
+      const list = by.get(v.shared.key) || by.set(v.shared.key, []).get(v.shared.key);
+      if (!list.some(o => o.key === v.key)) list.push(v);
+    }
+    return by;
+  }
+  function meant(w, list) {
+    const [v] = list || [], at = v?.shared.at;
+    return list?.length === 1 && v.shared.title === w.title && Array.isArray(w.at) && at && Math.hypot(w.at[0] - at[0], w.at[1] - at[1]) < 0.01 ? v : null;
+  }
+  function named(w, violations) {
+    const v = violations.find(x => x.key === w.key || x.keys?.includes(w.key));
+    if (v) return v;
+    const list = sharing(violations).get(w.key);
+    if (list && (list.length > 1 || list[0].shared.title !== w.title)) throw Error("This waiver is from an earlier version and does not tell which problem it is for. Remove it, and waive the problems you accept.");
+    return list?.[0];
+  }
   // Waivers applied to findings; o.doc: only those of one document.
   function match(project, violations, o = {}) {
     const recs = o.records || records(project, o.doc || null), byKey = new Map();
     for (const r of recs) if (r.store !== "insights" && !byKey.has(r.key)) byKey.set(r.key, r);
     const muted = plain(project?.insights?.muted) ? project.insights.muted : {};
     const insightKeys = new Map(recs.filter(r => r.store === "insights").map(r => [r.insightKey, r]));
-    const active = [], waived = [], seen = new Map();
+    const active = [], waived = [], seen = new Map(), shared = sharing(violations);
     for (const v of violations) {
       let rec = v ? byKey.get(v.key) : null;
       if (!rec && v?.keys) for (const k of v.keys) if ((rec = byKey.get(k))) break;
+      if (!rec && v?.shared && (rec = byKey.get(v.shared.key)) && meant(rec.record, shared.get(v.shared.key))?.key !== v.key) { seen.set(rec.id, "stale"); rec = null; }
       if (!rec && v?.source === "insights") {
         const raw = v.raw, fallback = raw?.dismissalKeys?.find(key => insightKeys.has(key));
         rec = insightKeys.get(raw?.key) || insightKeys.get(fallback) ||
@@ -183,17 +225,16 @@ globalThis.WaffleWaivers = (() => {
     const holds = HOLDS.includes(o.holds) ? o.holds : holdsFor(v), note = String(o.note || "").slice(0, NOTE), date = o.date || stamp();
     const own = engine(v.source)?.waive;
     if (own) return {id: own(project, v, {note, date}), store: v.source};
-    const ids = idsOf(v);
-    if (!ids.length) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
+    const ids = idsOf(v), copper = ids.length ? null : copperOf(v);
+    if (!ids.length && !copper) throw Error("This violation names no object, so it cannot be waived. Ignore until next check hides it for this session.");
     const measure = v.measure && Number.isFinite(v.measure.actual) ? {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"} : null;
     if (v.domain === "layout" && v.objects.every(ob => ob.doc === v.doc)) {
       const d = docOf(project, v.doc) || (o.doc?.id === v.doc ? o.doc : null);
       if (!d || d.kind !== "pcb") throw Error("Waivers belong to a PCB layout.");
-      const items = byId(d);
-      for (const id of ids) if (!items.has(id)) throw Error("The violation's objects are no longer on the board. Run the design rule check again.");
+      const geometry = Object.fromEntries(ids.map(id => [id, signatures(d, id)[0]]));
+      for (const id of ids) if (!geometry[id]) throw Error("The violation's objects are no longer on the board. Run the design rule check again.");
       const list = Array.isArray(d.drcWaivers) ? d.drcWaivers : (d.drcWaivers = []);
       const raw = v.raw || {}, rule = String(raw.ruleName ?? v.ruleName ?? "");
-      const geometry = Object.fromEntries(ids.map(id => [id, signature(items.get(id))]));
       const old = list.find(w => validBoard(w) && w.key === v.key);
       if (old) {
         // Waiving again re-baselines it; how it holds changes only when asked.
@@ -205,7 +246,7 @@ globalThis.WaffleWaivers = (() => {
       }
       if (list.length >= MAX) throw Error("This board already has " + MAX + " waivers.");
       const at = v.at?.[0]?.point;
-      const w = {id: newId(), key: v.key, check: v.check, holds, ...(rule ? {rule} : {}), objects: ids, geometry, note, created: date, title: String(raw.title || v.text || "").slice(0, 300), ...(at ? {at: [+at[0], +at[1]]} : {}),
+      const w = {id: newId(), key: v.key, check: v.check, holds, ...(rule ? {rule} : {}), objects: ids, ...(copper ? {copper} : {}), geometry, note, created: date, title: String(raw.title || v.text || "").slice(0, 300), ...(at ? {at: [+at[0], +at[1]]} : {}),
         ...(measure ? {measure} : {}), ...(o.author ? {author: String(o.author).slice(0, 80)} : {})};
       if (raw.ruleId || v.ruleId) w.ruleId = String(raw.ruleId || v.ruleId);
       list.push(w);
@@ -214,7 +255,7 @@ globalThis.WaffleWaivers = (() => {
     // Schematic and cross-document waivers: project.waivers.
     const s = writableProject(project), objects = v.objects.filter(ob => str(ob.id)).map(ob => ({doc: ob.doc ?? v.doc ?? null, id: ob.id}));
     const geometry = {};
-    for (const ob of objects) { const d = docOf(project, ob.doc), item = d && byId(d).get(ob.id); if (item) geometry[ob.id] = signature(item, d.kind === "schematic" ? "schematic" : "pcb"); }
+    for (const ob of objects) { const d = docOf(project, ob.doc), now = d ? signatures(d, ob.id) : []; if (now.length) geometry[ob.id] = now[0]; }
     const old = s.list.find(w => validProject(w) && w.key === v.key), meaning = meaningOf(v);
     if (old) { old.note = note; old.geometry = geometry; old.holds = holds; if (meaning) old.meaning = meaning; if (measure) old.measure = measure; if (o.author) old.author = String(o.author).slice(0, 80); return old; }
     if (s.list.length >= MAX) throw Error("This project already has " + MAX + " waivers.");
@@ -247,8 +288,10 @@ globalThis.WaffleWaivers = (() => {
     const rec = records(project).find(r => r.id === id);
     if (!rec || rec.store === "insights") return null;
     const w = rec.record;
+    // One saved under a key that findings shared takes the key and the objects of the finding it is kept for.
+    if (v?.shared && v.shared.key === rec.key) { w.key = v.key; w.objects = idsOf(v); rec.objects = w.objects.map(id => ({doc: rec.doc, id})); }
     const geometry = {};
-    for (const o of rec.objects) { const d = docOf(project, o.doc), item = d && byId(d).get(o.id); if (item) geometry[o.id] = signature(item, d.kind === "schematic" ? "schematic" : "pcb"); }
+    for (const o of rec.objects) { const d = docOf(project, o.doc), now = d ? signatures(d, o.id) : []; if (now.length) geometry[o.id] = now[0]; }
     if (rec.objects.some(o => geometry[o.id] == null)) throw Error("Some of this waiver's objects were deleted. Remove the waiver, or waive the problem again.");
     w.geometry = geometry;
     const meaning = meaningOf(v);
@@ -286,5 +329,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, state, signature, signatures, diff, validBoard, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, named, state, signature, signatures, diff, validBoard, touched});
 })();

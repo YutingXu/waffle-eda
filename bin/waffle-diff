@@ -30,6 +30,7 @@ def text_report(result):
     if result.get("next_offset") is not None:
         lines.append("  ... " + str(result["total"] - result["next_offset"]) + " more (use --limit)")
     st = result.get("stats", {})
+    lines += ["  NOTE  " + text for text in st.get("warnings", [])]
     if st:
         m = st.get("matched", {})
         lines.append("matched %s objects (id %s, designator %s, net+geometry %s, geometry %s) in %s ms" % (

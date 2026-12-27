@@ -17,8 +17,8 @@ function vertices(points) {
   points.forEach(([x,y],i)=>{b.writeDoubleLE(tick(x),4+16*i);b.writeDoubleLE(tick(y),12+16*i);});
   return b;
 }
-function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none}={}) {
-  const h=Buffer.alloc(18);h[0]=layer;h[2]=keep?2:0;h.writeUInt16LE(net,3);h.writeUInt16LE(polygon,5);h.writeUInt16LE(owner,7);h.writeUInt16LE(holes.length,14);
+function raw(outer,holes=[],{shape=false,arc,layer=1,kind=0,cut=false,keep=false,scope,resolution,cavity,owner=none,polygon=none,net=none,teardrop=false}={}) {
+  const h=Buffer.alloc(18);h[0]=layer;h[1]=teardrop?16:0;h[2]=keep?2:0;h.writeUInt16LE(net,3);h.writeUInt16LE(polygon,5);h.writeUInt16LE(owner,7);h.writeUInt16LE(holes.length,14);
   let edge=vertices(outer);
   if(shape){
     edge=Buffer.alloc(4+37*(outer.length+1));edge.writeUInt32LE(outer.length);
@@ -46,6 +46,15 @@ function read(flat,shape,extra=[]) {
 function project(input) {const p=A.project("Regions",input.library);p.documents=input.documents;return p;}
 function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);return {out,back:project(WaffleIO.read("Regions.PcbDoc",out.bytes))};}
 
+{
+  // Altium marks the regions it draws as teardrops. They join the teardrop tools and queries, one group each, and are
+  // not taken for one of Waffle's own, which names its track. An ordinary region stays as it is.
+  const drops=[rect(3,3,1,1),rect(8,3,1,1)],read1=()=>read([...drops,rect(3,8,1,1)].map((r,k)=>raw(r,[],{teardrop:k<2,net:0})),[]).documents[0].items.filter(i=>i.kind==="graphic");
+  const items=read1(),groups=items.map(i=>i.groupId);
+  assert.deepEqual(items.map(i=>[/^teardrop:/.test(i.groupId||""),i.teardrop]),[[true,undefined],[true,undefined],[false,undefined]]);
+  assert.notEqual(groups[0],groups[1]);assert.deepEqual(read1().map(i=>i.groupId),groups,"the same file gives the same groups");
+  assert.deepEqual(WaffleRules.staleTeardrops({items},new Map()),[]);
+}
 {
   // Synthetic source records using the independently documented binary
   // primitive layouts. Geometry and names are authored here.
@@ -175,7 +184,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   const md=project(masked).documents[0],faces=md.items.filter(item=>item.kind==="graphic"&&item.fill);
   assert.deepEqual(faces.map(f=>f.layer).sort(),["Bottom mask","Top mask","Top paste"]);
   assert.equal(md.items.filter(item=>item.kind==="polygon").length,0,"no electrical pour on a mask or paste layer");
-  assert(masked.notes.includes("3 stored polygon region(s) on non-copper layers imported as artwork (Top mask 1, Bottom mask 1, Top paste 1)."),masked.notes.join(" | "));
+  assert(masked.notes.includes("3 stored polygon regions on non-copper layers imported as artwork (Top mask 1, Bottom mask 1, Top paste 1)."),masked.notes.join(" | "));
   assert(!masked.notes.some(n=>/unsupported polygon record|polygon-owned regions omitted/i.test(n)),masked.notes.join(" | "));
   const openings=WaffleFabOutputs.analyse(project(masked),md.id).layers;
   assert.equal(openings.get("Top mask").filter(f=>f.t==="region")[0].holes.length,1,"the mask opening keeps its hole");
@@ -441,7 +450,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   pourRows.length=0;
   const asciiDoc=["|RECORD=Board"+boardFields.replace(/^/,"|"),"|RECORD=Net|NAME=GND","|RECORD=Polygon"+pour,"|RECORD=Polygon"+pour+"|VX4=oops|VY4=0mil"].join("\n");
   WafflePCB.read("Pours.PcbDoc",null,asciiDoc,{fidelity});
-  assert.deepEqual(pourRows,[["kept",undefined],["approximated","1 unreadable vertex or arc centre value(s) left out; an arc without its centre is a straight edge."]]);
+  assert.deepEqual(pourRows,[["kept",undefined],["approximated","1 unreadable vertex or arc centre value left out; an arc without its centre is a straight edge."]]);
   // Lengths are read tick-exact (3 mil is 0.0762 mm, not 3 × 0.0254) and in any unit Altium writes.
   const units=WafflePCB.polygon({...rec(),VX1:"25400um",VX2:"25.4mm",VY2:"1in",VX3:"3mil",MINPRIMLENGTH:"3mil",TRACKWIDTH:"7mil",GRIDSIZE:"1270µm",HATCHSTYLE:"45Degree"},{toLayer:()=>"Top"});
   assert.deepEqual([units.points[0],units.points.at(-1),units.points.at(-2)],[[0,-0],[.0762,-25.4],[25.4,-25.4]]);
@@ -499,7 +508,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     "bend ends count from the lower left corner of their region");
   assert.equal(r.doc.sourceFlexVersion,1);
   assert.match(r.flex[0],/^Rigid-flex data imported: 1 substack \(Tail, flex\), 2 board regions \(Base, Arm\), 2 bend lines .* which side a positive angle means\.$/);
-  assert.match(r.flex[1],/not imported: 1 substack\(s\) no board region uses\.$/);
+  assert.match(r.flex[1],/not imported: 1 substack no board region uses\.$/);
   assert.equal(r.flex.length,2);
   assert(!r.notes.some(n=>/Omitted boardregions/.test(n)));
   assert.deepEqual(r.rows.filter(x=>x[0]==="Board region"),[["Board region","approximated","boardregions/data#0"],["Board region","approximated","boardregions/data#1"]]);
@@ -517,10 +526,10 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     bend(5,45,mm(2),1,mm(12),0,mm(12),""),bend(6,45,mm(2),500,mm(12),0,mm(12),mm(10))],8)]);
   assert.deepEqual(odd.doc.stackup.bends.map(b=>[b.angle,b.order]),[[-40,2],[45,undefined]]);
   const why=odd.flex.at(-1);
-  for(const part of ["1 bending line(s) of region Arm that the record counts","BENDINGLINE1=sharp;","BENDINGLINE2=45;0;","BENDINGLINE3=45;","BENDINGLINE4=45;","BENDINGLINE5=45;","fold index of BENDINGLINE6 of region Arm (500)"])assert(why.includes(part),part+": "+why);
+  for(const part of ["1 bending line of region Arm that the record counts","BENDINGLINE1=sharp;","BENDINGLINE2=45;0;","BENDINGLINE3=45;","BENDINGLINE4=45;","BENDINGLINE5=45;","fold index of BENDINGLINE6 of region Arm (500)"])assert(why.includes(part),part+": "+why);
   const torn=load([left,tail(good,2,true)]);
   assert.deepEqual([torn.doc.stackup.regions.map(g=>g.name),torn.doc.stackup.bends,torn.doc.stackup.substacks.length],[["Base"],undefined,1]);
-  assert.match(torn.flex.at(-1),/board region Arm and its 2 bending line\(s\) \(no readable outline: /);
+  assert.match(torn.flex.at(-1),/board region Arm and its 2 bending lines \(no readable outline: /);
   const lost=load([left,tail(good),Buffer.from([11,2,0,0,0,0,0])]);
   assert.equal(lost.doc.stackup.bends.length,2);
   assert.match(lost.flex.at(-1),/board region Region 3 \(no readable outline: Truncated region header\)/);
@@ -531,7 +540,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert.match(context.flex.at(-1),/the CONTEXT setting of "Top Cover", whose meaning is not known/);
   const idle=load([left,tail(good)],[stacks(),v8([...layers,["Loose stiffener",17039364,[],"DIELTYPE=6|DIELHEIGHT=8mil"]]),legacy].join("|"));
   assert.deepEqual(idle.doc.stackup.layers,s.layers,"a layer every substack leaves out is in no stack");
-  assert.match(idle.flex.at(-1),/the layer\(s\) "Loose stiffener", which no substack uses/);
+  assert.match(idle.flex.at(-1),/the layer "Loose stiffener", which no substack uses/);
   const unordered=load([left,tail([bend(0,30,mm(2),0,mm(6),0,mm(6),mm(10))])]);
   assert.deepEqual([unordered.doc.stackup.bends[0].order,/fold index/.test(unordered.flex.join())],[undefined,false],"fold index 0 is a bend without an order");
   // The dielectric that bonds a rigid part runs on over the inner copper of the flex.
@@ -555,7 +564,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   // Copper that disagrees with the layer list the objects were read by keeps the older stack, and says what it holds.
   const short=load([left,tail(good)],[stacks(),v8(layers.filter(l=>!["Dielectric 2","Bottom Layer"].includes(l[0]))),legacy].join("|"));
   assert.deepEqual([short.doc.stackup,short.doc.sourceFlexVersion],[older.doc.stackup,undefined]);
-  assert.match(short.flex[0],/not imported \(its copper layers differ .*2 substack\(s\): "Rigid part", "Tail", 2 board region\(s\) and 2 bending line\(s\)\.$/);
+  assert.match(short.flex[0],/not imported \(its copper layers differ .*2 substacks: "Rigid part", "Tail", 2 board regions and 2 bending lines\.$/);
   // A board that is flex throughout has one region, which needs no region record of its own.
   const whole=load([region(rect(0,0,30,30),["NAME=All","LAYERSTACKID="+FLEX,"BENDINGLINECOUNT=1",bend(0,90,mm(2),1,mm(12),0,mm(12),mm(30))].join("|"))],
     [stacks(),v8(layers.map(l=>["Dielectric 2","Bottom Layer"].includes(l[0])?[l[0],l[1],both,l[3]]:l)),legacy].join("|"));
@@ -572,6 +581,24 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
     assert.deepEqual(items.map(i=>i.sourceRecord),["shapebasedregions6/data#0"],"drawn once, under the record earlier imports named");
     assert(!free.notes.some(n=>/Unreadable region/.test(n)),free.notes.join("\n"));
     assert.deepEqual(WafflePCB.regionTwins(streams),[{flat:0,shape:0}],"a lock or union is written to both records");
+  }
+  // Two records whose rounded corner differs by more than one rounding are still one region, by their row, properties and
+  // extent. An import from before that drew both, and its unions and locks are written as it read them.
+  {
+    const pts=rect(1,1,2,3),off=pts.map((q,i)=>i===3?[q[0]+3*U,q[1]]:q);
+    const streams=(second,props2)=>new Map([["board6/data",props(boardFields)],["regions6/data",raw(second)],["shapebasedregions6/data",raw(pts,[],{shape:true,...props2})]]);
+    const drawn=(s,o)=>WafflePCB.read("Free.PcbDoc",s,null,o).documents[0].items.filter(i=>i.kind==="graphic").length;
+    assert.deepEqual([drawn(streams(off)),drawn(streams(off),{fullRecords:false})],[1,2]);
+    assert.deepEqual([WafflePCB.regionTwins(streams(off)).length,WafflePCB.regionTwins(streams(off),false).length],[1,2]);
+    assert.equal(drawn(streams(rect(1,1,2,3.1))),2,"another extent");
+    assert.equal(drawn(streams([...pts.slice(0,2),[2,2.5],...pts.slice(2)])),2,"another shape of that extent");
+    assert.equal(drawn(streams(off,{layer:32})),2,"another layer");
+    // The file's own arc resolution does not let regions that differ be taken for one.
+    const coarse=text=>{const s=streams(rect(1,1,2,3.1));s.set("regions6/data",raw(rect(1,1,2,3.1),[],{resolution:text}));s.set("shapebasedregions6/data",raw(pts,[],{shape:true,resolution:text}));return s;};
+    for(const text of ["50mm","1e999mil"])assert.equal(drawn(coarse(text)),2,text);
+    // Records that cannot be compared stay two regions, and the import says so.
+    const unread=WafflePCB.read("Free.PcbDoc",coarse("wide"),null).documents[0];
+    assert.equal(unread.items.filter(i=>i.kind==="graphic").length,2);assert.ok(unread.notes.some(n=>/^Region records that could not be compared: .*wide \(1\)\.$/.test(n)),unread.notes.join("\n"));
   }
   // Coverlay outlines have no Waffle counterpart, and are named.
   {
@@ -614,7 +641,7 @@ const curved=[[8,4],[8,12],[4,12],[4,4]],arc={x:8,y:8,r:4,sa:270,ea:90},hole=rec
   assert(!a.notes.some(n=>/Omitted region/.test(n)));
   const bare=parse(text(base,arm(null)));
   assert.deepEqual([bare.stackup.regions?.length,bare.stackup.bends],[1,undefined]);
-  assert(bare.notes.some(n=>/board region Arm and its 2 bending line\(s\)/.test(n)),bare.notes.join("\n"));
+  assert(bare.notes.some(n=>/board region Arm and its 2 bending lines/.test(n)),bare.notes.join("\n"));
 }
 {
   // Altium's regions meet the board edge along chords of their own, overlap by a few ticks, stop at cutouts, and can hold

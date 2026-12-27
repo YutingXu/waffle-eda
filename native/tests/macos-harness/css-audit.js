@@ -142,7 +142,9 @@ globalThis.__cssAudit = (() => {
     const before = document.documentElement.getAttribute("data-theme");
     for (const theme of ["dark", "light", "hc", "classic"]) {
       window.dispatchEvent(new CustomEvent("atrium-command", {detail: "theme-" + theme}));
-      await wait(150);
+      // The theme fades in, and may be fetched first.
+      const root = document.documentElement;
+      for (let n = 0; n < 40 && (n < 3 || root.dataset.theme !== theme || root.hasAttribute("data-theme-fading")); n++) await wait(50);
       const r = computeColours(parsed.mixes, parsed.tokens);
       checked[theme] = {applied: document.documentElement.getAttribute("data-theme"), checked: r.checked, invalid: r.invalid.length};
       for (const x of r.invalid) invalid.push({theme, ...x});

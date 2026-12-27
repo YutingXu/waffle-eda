@@ -111,6 +111,10 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
   assert.deepEqual([d.get("U2-17").style,d.get("U2-17").source],["none","override"]);assert.equal(d.get("C2-2").style,"relief");
   const regs=PP.pour(board([...gndItems,over],reordered),defs,over,{});
   assert.ok(!inRegions(30,20,regs),"No Connect clears the exposed pad");
+  // By its place in the footprint, an override is for one pad of several with a number, above the number's.
+  const place=defs.get("qfn").footprint.pads.findIndex(p=>p.number==="17"),placed={...over,connectOverrides:{...over.connectOverrides,["u2:#"+place]:"direct"}};
+  assert.equal(decisions(board([...gndItems,placed],reordered),placed).get("U2-17").style,"direct");
+  assert.ok(inRegions(30,20,PP.pour(board([...gndItems,placed],reordered),defs,placed,{})),"the pour joins it too");
   assert.ok(PP.validate(over)===over);assert.throws(()=>PP.validate({...over,connectOverrides:{x:"maybe"}}));
   // Invalid rule data is rejected.
   for(const bad of [r=>r.style="spokes",r=>r.entries=3,r=>r.kinds={bga:{}},r=>r.kinds={th:{width:1}},r=>r.minEntries=5])
@@ -134,6 +138,10 @@ const gndItems=[part("c2","C2","C_0402",20,20,{"1":"VDD","2":"GND"}),part("u2","
   const v=out.violations.filter(x=>x.type==="polygonConnect");
   assert.equal(v.length,1);assert.equal(v[0].id,"tp");assert.match(v[0].detail,/Starved thermal: 1 of 4 relief spokes connected, minimum 2/);
   assert.equal(out.rules.find(r=>r.type==="polygonConnect").count,1);
+  // The same pad in a component: a check of the net finds it.
+  doc.items[0]=part("tp","TP1","one",20,20,{"1":"GND"});defs.set("one",{id:"one",name:"one",footprint:{shapes:[],pads:[{...tp,x:0,y:0,net:undefined}]}});
+  PP.apply(doc,defs);
+  assert.deepEqual(["GND","SIG0"].map(net=>R.drc(doc,defs,doc.rules,{types:["polygonConnect"],netFilter:[net]}).violations.map(v=>v.id)),[["tp"],[]]);
   doc.items[2].points[0][0]=16.5;
   assert.ok(R.drc(doc,defs,doc.rules,{types:["polygonConnect"]}).notes.some(n=>/out of date/.test(n)),"stale pours are not checked");
 }

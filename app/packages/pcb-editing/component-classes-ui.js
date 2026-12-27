@@ -88,7 +88,7 @@ globalThis.WaffleComponentClassesUI = (() => {
             const sel = new Set(host.selection()), refs = parts(host.doc()).filter(p => sel.has(p.id)).map(p => p.ref);
             Waffle.editOrThrow(host, () => set(host.doc(), name, refs), undefined, classFields(host.doc()));
             current = {name, source: "user"}; pickerOpen = !refs.length; paint(true);
-            say(refs.length ? "Created " + name + " with " + refs.length + " selected components." : "Created " + name + ". Add components below.");
+            say(refs.length ? "Created " + name + " with " + WaffleI18n.plural(refs.length, "selected component") + "." : "Created " + name + ". Add components below.");
           })();
         }
         const plus = K.iconButton("plus", "New class", {size: "sm", run: create});
@@ -205,7 +205,7 @@ globalThis.WaffleComponentClassesUI = (() => {
           }
           g.restore();
 
-          const lbl = memberSet.size + " of " + boardParts.length + " parts highlighted";
+          const lbl = memberSet.size + " of " + WaffleI18n.plural(boardParts.length, "part") + " highlighted";
           g.font = "500 9.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
           const lw = g.measureText(lbl).width + 24;
           g.fillStyle = "rgba(15,20,27,0.88)";
@@ -221,9 +221,10 @@ globalThis.WaffleComponentClassesUI = (() => {
 
         // focusRow: the class's row takes the focus (after it was created or renamed).
         function paint(focusRow) {
-          if (closed) return;
           const board = host.doc();
-          if (!board || board.kind !== "pcb") return;
+          if (!closed && board?.kind === "pcb") K.redraw(body, () => show(board, focusRow), () => [[board.id, current?.source, current?.name].join(), host.project(), board]);
+        }
+        function show(board, focusRow) {
           const rows = list(board, host.project()), boardParts = parts(board);
           say(rows.length + " class" + (rows.length === 1 ? "" : "es") + " · " + boardParts.length + " part" + (boardParts.length === 1 ? "" : "s"));
           const hadSideFocus = focusRow || sideList.contains(tDoc().activeElement);
@@ -282,7 +283,7 @@ globalThis.WaffleComponentClassesUI = (() => {
           const cadWell = cel("div", null, "ui-cad-well");
           mapCanvas = cel("canvas", null, "cc-canvas");
           mapCanvas.setAttribute("role", "img");
-          mapCanvas.setAttribute("aria-label", c.members.length + " highlighted components on PCB");
+          mapCanvas.setAttribute("aria-label", WaffleI18n.plural(c.members.length, "highlighted component") + " on PCB");
           cadWell.append(mapCanvas); mapBand.append(cadWell);
 
           // Filter and add toolbar
@@ -434,13 +435,7 @@ globalThis.WaffleComponentClassesUI = (() => {
   }
 
   // ------------------------------------------------------------------ install
-  let installed = false;
-  function install(host) {
-    host.registerAction("component-classes", () => open(host));
-    if (installed) return;
-    installed = true;
-    globalThis.WaffleNavCommon?.menuItem?.("design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"});
-  }
+  function install(host) { host.registerAction("component-classes", () => open(host)); }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 

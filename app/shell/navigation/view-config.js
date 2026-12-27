@@ -154,8 +154,8 @@ globalThis.WaffleViewConfig=(()=>{
       layerModeShortcuts();
     }
     const doc=value(ctx?.doc);
-    body.append(K.section("Object visibility",{quiet:true},...[["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons","Source pours"]]
-      .map(([key,label,layer])=>opacityRow(K,key,label,layer&&doc?.pcbDrawing?.pours?.length?eye([layer],label.toLowerCase()):null))));
+    body.append(K.section("Object visibility",{quiet:true},...[["track","Tracks"],["pad","Pads"],["via","Vias"],["pour","Polygons",doc?.pcbDrawing?.pours?.length&&"Source pours"],...globalThis.WaffleRigidFlex?.outlined(doc)?[["flex","Regions and bends","Flex outlines"]]:[]]
+      .map(([key,label,layer])=>opacityRow(K,key,label,layer?eye([layer],label.toLowerCase()):null))));
     themeSection(K,body);
   }
   // Canvas colours and the UI theme: the theme can supply system colours (a black
@@ -171,14 +171,16 @@ globalThis.WaffleViewConfig=(()=>{
   function themeSection(K,body){
     const T=globalThis.WaffleTheme;if(!T?.get)return;
     const seg=K.segmented([["follow","Follow theme"],["standard","Standard"]],{value:T.get().canvas.follow?"follow":"standard",label:"Canvas colours",
-      onChange:v=>{try{T.set({canvas:{follow:v==="follow"}});}catch{}notify("theme");render();}});
+      onChange:v=>{try{T.set({canvas:{follow:v==="follow"}});}catch{}notify("theme");}});
     const tips={follow:"System colours follow the UI theme",standard:"Keep the standard canvas palette in every theme"};
     for(const b of seg.querySelectorAll(".ui-segment"))b.title=tips[b.value];
     body.append(K.section("Theme",{quiet:true},K.propRow("Canvas colours",seg),
       K.propRow("",K.button("Appearance preferences",{variant:"quiet",size:"sm",run:()=>T.open?.()}))));
   }
-  // Theme changes move system colours under an open panel; show them.
-  PCB.onChange?.(kind=>{if(kind==="theme"&&panel&&!panel.hidden)render();});
+  // What changes under the open panel shows in it: the theme's colours, and what another window changed ("reset").
+  const follow=()=>{if(api.isOpen())render();};
+  PCB.onChange?.(kind=>{if(kind==="reset")follow();});
+  globalThis.WaffleTheme.onChange(follow);
   let lastSignature="";
   function signature(){
     const layers=value(ctx?.layers),doc=value(ctx?.doc);
@@ -190,8 +192,10 @@ globalThis.WaffleViewConfig=(()=>{
     if(!panel||!K)return;
     lastSignature=signature();
     const body=panel.querySelector(".vc-body"),scroll=body.scrollTop;
-    body.replaceChildren();
-    if(tab==="layers")layersTab(K,body);else optionsTab(K,body);
+    K.keepFocus(body,()=>{
+      body.replaceChildren();
+      if(tab==="layers")layersTab(K,body);else optionsTab(K,body);
+    });
     body.scrollTop=scroll;
   }
   // A canvas card with two views: the popover head (title and ×), plain tabs that switch only its body, and the
@@ -200,7 +204,7 @@ globalThis.WaffleViewConfig=(()=>{
     const body=el("div","vc-body");
     const tabs=K.tabs([["layers","Layers and colours"],["options","View options"]],{value:tab,label:"View configuration",panel:body,onChange:v=>{tab=v;render();}});
     const reset=K.button("Reset to Altium®-style defaults",{title:"Restore the Altium-style default layer colours and transparency, and the theme's system colours",
-      run:()=>{PCB.reset();notify("reset");render();}});
+      run:()=>{PCB.reset();notify("reset");}});
     // The reset is a utility; the popover's footer has no start slot for one, so it takes the end group.
     panel=K.popover({title:"View configuration",body:[tabs,body],actions:[reset],onClose:()=>api.close()});
     panel.classList.add("vc-panel");panel.dataset.anchor="right";
@@ -241,7 +245,7 @@ globalThis.WaffleViewConfig=(()=>{
       if(!focusMoved())panel.querySelector(".ui-tab[aria-selected=true]")?.focus({preventScroll:true});
       return panel;
     },
-    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();try{ctx?.closed?.();}catch{}}},
+    close(){if(panel){const inside=panel.contains(document.activeElement);showPanel(false);if(inside)globalThis.WaffleNavHost?.canvas?.()?.focus();}},
     toggle(next){return api.isOpen()?api.close():api.open(next);},
     isOpen:()=>!!panel && panel.isConnected && !panel.hidden, // a card whose pane went away is closed
     // Re-read visibility, layers and colors, e.g. after the active document,

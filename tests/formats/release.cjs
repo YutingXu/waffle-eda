@@ -1,15 +1,13 @@
 "use strict";
 // Release (app/shell/project-io-staging/release.js): package names, pre-flight gates and overrides, versioned packages with
-// release.json and RELEASE.md, vendor bundles, zip packages, per-variant releases, the input-hash
-// cache, release records and compare, v1 job-set migration, the worker's module list and the
-// Gerber thumbnail renderer (app/shell/project-io-staging/release-preview.js, DOM-free part).
+// release.json and RELEASE.md, vendor bundles, zip packages, per-variant releases, release records and compare,
+// v1 job-set migration and the Gerber thumbnail renderer (app/shell/project-io-staging/release-preview.js, DOM-free part).
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
-const assert = require("node:assert/strict");
-const fs = require("node:fs"), path = require("node:path");
+const assert = require("node:assert/strict"), {release, preview: generate} = require("../support/release-here.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
   "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
-  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release-worker-modules", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "resolved-geometry", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
 const project = () => WaffleParts.example();
@@ -64,7 +62,7 @@ require("../support/async-suite.cjs")(async () => {
     const job = J.resolve(p, "Assembly");
     assert.equal(R.targets(p, {})[0].name, "Full");
     assert.equal(R.targets(p, job)[0].ref, lite.id);
-    const preview = await R.generate(p, job, {date});
+    const preview = await generate(p, job, {date});
     const pkg = R.releaseSync(p, job, {date}).packages[0];
     assert.deepEqual(pkg.manifest.variant, {id: lite.id, name: "Lite"});
     assert.match(pkg.manifest.outputs[0].summary, /6 parts/);
@@ -85,20 +83,18 @@ require("../support/async-suite.cjs")(async () => {
     }
   }
 
-  // A cold preview must never seed the cache with a base board under a variant key.
+  // Without the variants module a pinned variant must never come out as the base board.
   {
     const p = project(), V = WaffleVariants, lite = V.create(p, {name:"Lite"});
     const part = p.documents[0].items.find(i => i.ref === "U1");
     V.setParts(p, lite.id, [V.keyOf(part)], {fitted:false});
     const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
-    const cache = R.createCache();
     try {
       delete globalThis.WaffleVariants;
-      await assert.rejects(R.generate(p, set, {date, cache}), /load assembly variants/i);
+      await assert.rejects(generate(p, set, {date}), /load assembly variants/i);
       assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
-      assert.equal(cache.size, 0);
     } finally { globalThis.WaffleVariants = V; }
-    const run = await R.release(p, set, {date, cache});
+    const run = await release(p, set, {date});
     assert.ok(run.ok);
     for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {
       assert.doesNotMatch(text(output(run, file).data), /\bU1\b/);
@@ -244,9 +240,9 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(repeated.manifest.rulesHash, both.manifest.rulesHash);
     assert.deepEqual(repeated.manifest.waivers.map(w => w.board), [primary.name, other.name]);
 
-    const opts = {date, panel:single.id}, preview = await R.generate(p, mixedJob, opts);
+    const opts = {date, panel:single.id}, preview = await generate(p, mixedJob, opts);
     assert.equal(preview.report.board, other.name);
-    for (const run of [R.releaseSync(p, mixedJob, opts), await R.release(p, mixedJob, opts)]) {
+    for (const run of [R.releaseSync(p, mixedJob, opts), await release(p, mixedJob, opts)]) {
       assert.equal(run.record.rulesHash, clean.manifest.rulesHash);
       assert.equal(sha(run, /\.GTL$/), sha(preview, /\.GTL$/));
     }
@@ -268,7 +264,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.throws(() => R.releaseSync(p, set, {date}), /DRC/);
     }
     const overrides = [{check:"drc", reason:"Engineering sample"}];
-    const released = await R.release(p, job, {date, overrides});
+    const released = await release(p, job, {date, overrides});
     assert.equal(released.packages[0].manifest.gates.find(drc).status, "fail");
     assert.deepEqual(released.record.overrides, overrides);
   }
@@ -291,14 +287,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(R.preflight(p, job.name, {panel:other.id}).panel, other.id);
   }
 
-  // History follows the rendered rows, including panel indices, saved filters and cache hits.
+  // History follows the rendered rows, including panel indices, and saved filters.
   {
     const p = project(), board = p.documents.find(d => d.kind === "pcb");
     const panel = WafflePanel.create(p, {board:board.id, rows:1, cols:2});
     p.documents.push(panel);
     p.bomViews = [{name:"One", source:"schematic", query:"R1"}];
     const set = {name:"Panel BOM", panel:panel.id, outputs:[{kind:"bom", options:{view:"One"}}]};
-    const cache = R.createCache();
     // Multiple formats of one view share preparation, but each output is checked.
     const owner = WafflePanel;
     let layouts = 0;
@@ -314,15 +309,12 @@ require("../support/async-suite.cjs")(async () => {
       R.preflight(p, {...set, outputs:outputs.slice(0, 2)});
       assert.equal(layouts, 2, "a source override needs a different report");
     } finally { globalThis.WafflePanel = owner; }
-    const first = await R.release(p, set, {date, cache});
+    const first = await release(p, set, {date});
     const csv = text(output(first, /\.csv$/).data);
     assert.match(csv, /Source,Schematic/);
     assert.match(csv, /R1_1, R1_2/);
     assert.deepEqual(first.record.packages[0].bom.map(row => row[0]), ["R1_1,R1_2"]);
     assert.match(first.record.gates.find(c => c.id === "bom").summary, /1 fitted line/);
-    const warm = await R.release(p, set, {date, cache});
-    assert.equal(warm.stats.cached, 1);
-    assert.deepEqual(warm.record.packages[0].bom, first.record.packages[0].bom);
     panel.panel.cols++;
     const next = R.releaseSync(p, set, {date});
     assert.deepEqual(R.compare(first.record, next.record).bom.added.map(row => row.ref), ["R1_3"]);
@@ -382,10 +374,10 @@ require("../support/async-suite.cjs")(async () => {
     const preflight = await R.preflightAsync(p, set, {date});
     assert.throws(() => { preflight.checks.length = 0; }, TypeError);
     const opts = {date, preflight:{...preflight}};
-    assert.ok((await R.release(p, set, opts)).ok);
+    assert.ok((await release(p, set, opts)).ok);
     assert.throws(() => R.releaseSync(Waffle.clone(p), set, opts), /changed since pre-flight/);
     assert.throws(() => R.releaseSync(p, {...set, panel:panel.id}, opts), /changed since pre-flight/);
-    await assert.rejects(R.release(p, set, {...opts, variants:[lite.id]}), /changed since pre-flight/);
+    await assert.rejects(release(p, set, {...opts, variants:[lite.id]}), /changed since pre-flight/);
     board.name = "Edited";
     assert.throws(() => R.releaseSync(p, set, opts), /changed since pre-flight/);
     assert.ok(R.releaseSync(p, set, {...opts, preflight:R.preflight(p, set)}).ok);
@@ -404,9 +396,9 @@ require("../support/async-suite.cjs")(async () => {
   let first;
   {
     const p = flawed(), frozen = JSON.stringify(p);
-    await assert.rejects(R.release(p, "JLCPCB order", {date}), /Pre-flight failed: Design rules \(DRC\)/);
+    await assert.rejects(release(p, "JLCPCB order", {date}), /Pre-flight failed: Design rules \(DRC\)/);
     const overrides = [{check: "drc", reason: "Fab accepts the pin-1 dot"}, {check: "bom", reason: "unused"}];
-    const out = await R.release(p, "JLCPCB order", {date, overrides, notes: "First build", git: {available: true, commit: "c".repeat(40), branch: "main", dirty: false}, force: true});
+    const out = await release(p, "JLCPCB order", {date, overrides, notes: "First build", git: {available: true, commit: "c".repeat(40), branch: "main", dirty: false}, force: true});
     assert.equal(JSON.stringify(p), frozen, "releasing never modifies the project");
     const name = "Sensor interface-1-2026-11-19";
     assert.equal(out.name, name);
@@ -438,121 +430,31 @@ require("../support/async-suite.cjs")(async () => {
     first = {p, rec};
   }
 
-  // Every warm output must agree with an independent uncached release. Mutate one
-  // dependency at a time, always starting with the same project and the same cache.
+  // ---- Zip package, cancelled runs -------------------------------------------------
   {
-    const p = project(), [, board] = p.documents, other = Waffle.clone(board);
-    other.id = Waffle.id(); other.name = "Other";
-    for (const part of other.items) part.id = Waffle.id();
-    p.documents.push(other);
-    const V = WaffleVariants, lite = V.create(p, {name: "Lite"});
-    V.setParts(p, lite.id, V.rows(p).find(r => r.ref === "R1").keys, {fitted: false});
-    WaffleBOM.saveView(p, {name: "Build", variant: lite.id});
-    p.documents.push(WafflePanel.create(p, {board: board.id, rows: 1, cols: 2}));
-    // The fixture has no drawing or PDF renderer. The readme is assembled after the cached outputs.
-    const kinds = J.ORDER.filter(k => !["drawing", "pdf", "readme"].includes(k));
-    const set = {name: "Cache", board: board.id, outputs: kinds.map(kind =>
-      ({kind, id: kind, folder: kind, options: kind === "bom" ? {view: "Build"} : {}}))};
-    const opts = {date, force: true, odbEnabled: true, worker: false}, seed = R.createCache();
-    const cache = {get: key => seed.get(key), set() {}};
-    const rows = result => result.packages[0].report.outputs.map(({kind, status, summary, message, warnings, files}) =>
-      ({kind, status, summary, message, warnings, files: files.map(f => [f.name, f.sha256])}));
-    const baseline = rows(await R.release(p, set, {...opts, cache: seed}));
-    assert.equal(baseline.length, kinds.length);
-    assert.ok(baseline.every(r => r.files.length && r.files.every(([, sha]) => sha)));
-    const r1 = doc => doc.items.find(i => i.ref === "R1");
-    const changes = {
-      unchanged() {},
-      boardScope: ({board, sheet}) => board.sync = {scope: [sheet.id]},
-      siblingScope: ({other, sheet}) => other.sync = {scope: [sheet.id]},
-      boardMove: ({board}) => r1(board).x++,
-      siblingLink: ({other}) => r1(other).link = "other",
-      siblingRemoval: ({other}) => other.items = other.items.filter(i => i.ref !== "R1"),
-      boardDNP: ({board}) => r1(board).dnp = true,
-      sheetDNP: ({sheet}) => r1(sheet).dnp = true,
-      sheetValue: ({sheet}) => r1(sheet).value = "999",
-      sheetWires: ({sheet}) => sheet.items = sheet.items.filter(i => i.kind !== "wire"),
-      active: ({p}) => V.setActive(p, lite.id),
-      byName: ({set}) => set.variants = [lite.name],
-      pinnedBase: ({p, set}) => { V.setActive(p, lite.id); for (const out of set.outputs) out.options.variant = null; },
-      target: ({set, other}) => set.board = other.id,
-      panel: ({set, panel}) => set.panel = panel.id,
-      order: ({p}) => p.documents.reverse()
-    };
-    for (const [name, change] of Object.entries(changes)) {
-      const design = Waffle.clone(p), job = Waffle.clone(set), [sheet, board, other, panel] = design.documents;
-      change({p: design, set: job, sheet, board, other, panel});
-      Waffle.validate(design);
-      const fresh = rows(R.releaseSync(design, job, opts));
-      const warm = await R.release(design, job, {...opts, cache});
-      if (name === "unchanged") assert.equal(warm.stats.cached, kinds.length);
-      // The job's board loses its sheet to the other board's scope. A scope of its own changes only the other board's findings.
-      if (name === "siblingScope") assert.notDeepEqual(fresh.find(r => r.kind === "erc"), baseline.find(r => r.kind === "erc"));
-      assert.deepEqual(rows(warm), fresh, "cached release disagrees after " + name);
-    }
-  }
-
-  // ---- Zip package, the cache, preview runs ----------------------------------------
-  {
-    const p = project(), cache = R.createCache();
-    const out = await R.release(p, "Generic fab + assembly", {date, cache});
+    const p = project();
+    const out = await release(p, "Generic fab + assembly", {date});
     assert.deepEqual(out.files.map(f => f.name), ["Sensor interface-1-2026-11-19.zip"]);
     const inside = unzip(out.files[0].data).map(e => e.name);
     assert.ok(inside.includes("Sensor interface-1-2026-11-19/release.json") && inside.includes("Sensor interface-1-2026-11-19/Gerber/Sensor-interface.GTL"), inside.join());
-    assert.equal(out.stats.cached, 0);
-    // Same design and options: every output comes from the cache, with identical bytes.
-    const again = await R.release(p, "Generic fab + assembly", {date, cache});
-    assert.equal(again.stats.page, 0); assert.ok(again.stats.cached >= 6);
-    assert.equal(J.sha256(again.files[0].data), J.sha256(out.files[0].data), "cached outputs are byte-identical");
-    // A BOM option change regenerates only the BOM.
-    const set = J.resolve(p, "Generic fab + assembly");
-    set.outputs.find(o => o.kind === "bom").options.format = "html";
-    const events = [];
-    const prev = await R.generate(p, set, {date, cache, progress: e => e.phase === "done" && events.push(e.kind + (e.row.cached ? ":cached" : ""))});
-    assert.equal(prev.stats.page, 1, JSON.stringify(prev.stats));
-    assert.ok(events.includes("bom") && events.includes("gerber:cached"), events.join());
-    // A board edit regenerates the board outputs but not the ERC.
-    p.documents.find(d => d.kind === "pcb").items.push({id: "v-new", kind: "via", x: 5, y: 5, diameter: .6, drill: .3, layer: "Multi", net: "GND"});
-    const edited = await R.generate(p, set, {date, cache, progress: () => {}});
-    assert.ok(edited.stats.page >= 3 && edited.stats.cached >= 1, JSON.stringify(edited.stats));
-    // A cancelled preview reports its skipped work. A cancelled release cannot publish a package.
+    // A cancelled run prepares nothing and publishes nothing.
     const ac = new AbortController();
     ac.abort();
     const erc = globalThis.WaffleERC;
-    let cancelled;
     try {
       globalThis.WaffleERC = {...erc, prepareCalculations() { assert.fail("A cancelled preview must not prepare ERC calculations."); }};
-      cancelled = await R.generate(project(), "Everything", {date, signal: ac.signal});
+      await assert.rejects(generate(project(), "Everything", {date, signal: ac.signal, making() { assert.fail("A cancelled preview must not start."); }}), {name:"AbortError"});
     } finally { globalThis.WaffleERC = erc; }
-    assert.equal(cancelled.report.ok, false);
-    assert.ok(cancelled.report.outputs.length > 0);
-    assert.ok(cancelled.report.outputs.every(o => o.status === "skipped" && /Cancelled/.test(o.message)));
-    assert.deepEqual(cancelled.files, []);
-    assert.deepEqual(cancelled.stats, {cached: 0, worker: 0, page: 0});
-    await assert.rejects(R.release(project(), "Everything", {date, signal: ac.signal}), {name:"AbortError",message:"Cancelled."});
+    await assert.rejects(release(project(), "Everything", {date, signal: ac.signal}), {name:"AbortError",message:"Cancelled."});
   }
 
-  // ---- A worker that cannot start or fails an output: the page makes it, same bytes --
+  // ---- The ODB++ preference, and the retained sources of an imported board ------------
   {
-    const p = project(), page = await R.release(p, "Generic fab + assembly", {date});
-    const fake = (run, reason = "") => ({for: () => ({reason, run, setProject() {}}), cancel() {}, close() {}});
-    // A worker that never started (release.js run() throws "No worker.") leaves every output to the page.
-    const noStart = await R.release(p, "Generic fab + assembly", {date, worker: fake(async () => { throw Error("No worker."); }, "no file:// workers here")});
-    assert.equal(noStart.stats.worker, 0); assert.match(noStart.stats.workerError, /could not start: no file:\/\/ workers here/);
-    assert.equal(J.sha256(noStart.files[0].data), J.sha256(page.files[0].data), "the page fallback makes the same package");
-    // An output the worker answers with an error is made again on the page, and the release is complete.
-    const failing = await R.release(p, "Generic fab + assembly", {date, worker: fake(async (set, out) => ({status: "error", message: "boom in " + out.kind, files: [], warnings: []}))});
-    assert.equal(failing.stats.worker, 0); assert.ok(failing.ok, "no output is left in error"); assert.match(failing.stats.workerError, /boom in/);
-    assert.equal(J.sha256(failing.files[0].data), J.sha256(page.files[0].data));
-    const odb = {name: "ODB++ release", folder: "", outputs: [{kind: "odb"}]};
-    let called = false;
-    const legacy = fake(async () => { called = true; return {status: "skipped", files: []}; });
-    const cache = R.createCache(), opts = {date, worker: legacy, cache, force: true};
-    const preview = odbEnabled => R.generate(p, odb, odbEnabled === undefined ? opts : {...opts, odbEnabled});
+    const p = project(), odb = {name: "ODB++ release", folder: "", outputs: [{kind: "odb"}]}, opts = {date, force: true};
+    const preview = odbEnabled => generate(p, odb, odbEnabled === undefined ? opts : {...opts, odbEnabled});
     function disabled(run, report = run.report) {
       assert.equal(report.outputs[0].status, "skipped");
       assert.match(report.outputs[0].message, /ODB\+\+ output is disabled/);
-      assert.equal(run.stats.cached, 0);
       assert.equal(output(run, /\.tgz$/), undefined);
     }
     let labs;
@@ -566,23 +468,14 @@ require("../support/async-suite.cjs")(async () => {
       // Explicit preference opt-out or odbEnabled:false still skips cleanly.
       labs = false;
       disabled(await preview());
-      const enabled = await preview(true);
-      assert.equal(enabled.report.outputs[0].status, "ok");
-      assert.equal(enabled.stats.cached, 1);
-      assert.equal(sha(enabled, /\.tgz$/), sha(defaultOn, /\.tgz$/));
+      assert.equal(sha(await preview(true), /\.tgz$/), sha(defaultOn, /\.tgz$/));
       disabled(await preview(false));
-      labs = true;
-      const labsEnabled = await preview();
-      assert.equal(labsEnabled.stats.cached, 1);
-      assert.equal(sha(labsEnabled, /\.tgz$/), sha(enabled, /\.tgz$/));
-      labs = false;
-      const releasedOff = await R.release(p, odb, opts);
+      const releasedOff = await release(p, odb, opts);
       disabled(releasedOff, releasedOff.packages[0].report);
+      labs = true;
+      assert.equal(sha(await preview(), /\.tgz$/), sha(defaultOn, /\.tgz$/));
       labs = undefined;
-      const releasedOn = await R.release(p, odb, opts);
-      assert.equal(releasedOn.stats.cached, 1);
-      assert.equal(sha(releasedOn, /\.tgz$/), sha(R.releaseSync(p, odb, opts), /\.tgz$/));
-      assert.equal(called, false, "the file worker has no ODB++ writer");
+      assert.equal(sha(await release(p, odb, opts), /\.tgz$/), sha(R.releaseSync(p, odb, opts), /\.tgz$/));
     } finally { globalThis.WafflePrefs = prefs; }
 
     const sourced = {name:"Imported board",folder:"",outputs:[{kind:"gerber"},{kind:"kicad"}]};
@@ -593,17 +486,12 @@ require("../support/async-suite.cjs")(async () => {
       return F.analyse(project, board, options);
     }};
     try {
-      const generated = await R.generate(p, sourced, {...opts, provenance});
-      assert.ok(generated.report.ok);
-      assert.equal(received, provenance, "local Gerber receives the sidecar");
-      assert.equal(generated.stats.worker, 0, "the file worker cannot receive the sidecar");
-      assert.equal(generated.stats.page, 2);
-      assert.equal(called, false);
-      assert.equal(sha(generated, /\.GTL$/), sha(J.run(p, sourced, {date, provenance}), /\.GTL$/));
+      assert.ok((await generate(p, sourced, {...opts, provenance})).report.ok);
+      assert.deepEqual(received, provenance, "Gerber receives the retained sources");
     } finally { globalThis.WaffleFabOutputs = F; }
   }
 
-  // A cached release of unchanged native geometry must see changed retained drill artwork.
+  // A release of unchanged native geometry must see changed retained drill artwork.
   {
     const p = Waffle.project("Retained drill drawing"), board = p.documents.find(d => d.kind === "pcb");
     board.outline = [[0,0],[20,0],[20,15],[0,15]];
@@ -618,100 +506,44 @@ require("../support/async-suite.cjs")(async () => {
     const provenance = [{files:[{name:"original.PcbDoc",bytes:input}],
       drillDrawings:[{documentId:board.id,size:1.27,marks:[mark]}]}];
     const drill = out => sha(out,/\.GD1$/);
-    const generate = opts => R.generate(p,set,opts);
-    const release = opts => R.release(p,set,{...opts,preflight:{checks:[]},force:true});
-    for (const run of [generate,release]) {
-      const opts = {date,provenance}, cache = R.createCache();
-      const first = await run({...opts,cache});
+    for (const run of [opts => generate(p,set,opts), opts => release(p,set,{...opts,preflight:{checks:[]},force:true})]) {
+      const first = await run({date,provenance});
       mark[1] = 1;
       input[0] = 91;
-      const changed = await run({...opts,cache}), fresh = await run(opts);
-      assert.notEqual(drill(first),drill(fresh),"the changed tool symbol must affect the film");
-      assert.equal(drill(changed),drill(fresh),"the same release cache must see the updated source");
+      const changed = await run({date,provenance});
+      assert.notEqual(drill(first),drill(changed),"the changed tool symbol must affect the film");
       assert.deepEqual([...input],[91,46,77],"the original source bytes stay with the caller");
       mark[1] = 0;
     }
-    const ordinary = {date,provenance:[],cache:R.createCache()};
-    await generate(ordinary);
-    assert.equal((await generate(ordinary)).stats.cached,1,"empty provenance keeps the ordinary output cache");
-
-    const restoreWorker = require("../support/import-worker.cjs")({client:true});
-    const {document,WaffleNavHost,WaffleImportReports} = globalThis;
-    let hasIndexes = false, loaded = [], reads = 0;
-    try {
-      const folder = {hasImportIndexes:() => hasIndexes, async ensureImportReports() {
-        if (hasIndexes) { loaded = provenance; reads++; }
-      }};
-      globalThis.document = {baseURI:"file:///application/index.html"};
-      globalThis.WaffleNavHost = {project:() => p,folderProject:() => folder};
-      globalThis.WaffleImportReports = {provenance:() => loaded};
-      const opts = {date,provenance:[],cache:R.createCache()};
-      assert.equal((await generate(opts)).stats.worker,1,"the folder runs through the translator client");
-      assert.equal((await generate(opts)).stats.cached,1,"a folder without retained sources still uses the cache");
-      hasIndexes = true;
-      const first = await generate(opts);
-      mark[1] = 1;
-      const changed = await generate(opts), fresh = await generate({...opts,cache:R.createCache()});
-      assert.equal(reads,3,"each indexed preview reads the retained input through the folder session");
-      assert.notEqual(drill(first),drill(fresh));
-      assert.equal(drill(changed),drill(fresh),"a translated release discovers current folder sources even with empty options");
-      // Parameter overrides make an applied copy. The folder still belongs to
-      // the authored project, even when the film writer receives that copy.
-      const variant = WaffleVariants.create(p,{name:"Assembly"});
-      variant.parts.unplaced = {params:{Manufacturer:"Other"}};
-      const applied = await generate({...opts,variant:variant.id});
-      assert.equal(reads,4);
-      assert.equal(drill(applied),drill(fresh));
-      const unrelated = {name:"Order notes",panel:panel.id,outputs:[{kind:"notes"}]};
-      await R.generate(p,unrelated,opts);
-      assert.equal((await R.generate(p,unrelated,opts)).stats.cached,1,"an output that does not use retained sources still uses the cache");
-    } finally {
-      Object.assign(globalThis,{document,WaffleNavHost,WaffleImportReports});
-      restoreWorker();
-    }
   }
 
-  // ---- Preview keys sign only the output's inputs, and include the effective selection --
+  // ---- An output reads the board, the panel and the job that were selected --
   {
-    const p = project(), board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
+    const p = project(), board = p.documents.find(d => d.kind === "pcb");
     const other = Waffle.clone(board);
     other.id = "other-board";
     for (const item of other.items) if (item.kind === "part") item.value = "Secondary placement";
     p.documents.push(other);
-    const cache = R.createCache(), outputJob = (kind,options,fields) => ({name:"Cache proof",folder:"",outputs:[{kind,options}],...fields});
+    const outputJob = (kind,options,fields) => ({name:"Selection",folder:"",outputs:[{kind,options}],...fields});
     const job = d => outputJob("bom",{source:"pcb",format:"csv"},{board:d.id});
-    const a = await R.generate(p,job(board),{date,cache}), b = await R.generate(p,job(other),{date,cache});
+    const a = await generate(p,job(board),{date}), b = await generate(p,job(other),{date});
     assert.notEqual(sha(a,/BOM\.csv$/),sha(b,/BOM\.csv$/),"same board names do not identify the BOM");
     assert.match(text(output(b,/BOM\.csv$/).data),/Secondary placement/);
     const panel = WafflePanel.create(p,{board:board.id,rows:1,cols:2,spacing:3,cells:{"0,1":{board:other.id}}});
     p.documents.push(panel);
     const panelJob = outputJob("gerber",{readme:false},{panel:panel.id});
-    const oldPanel = await R.generate(p,panelJob,{date,cache});
+    const oldPanel = await generate(p,panelJob,{date});
     other.items.push({id:"second-board-trace",kind:"track",width:.2,layer:"Top",points:[[2,3],[7,3]],net:"EXTRA"});
-    const changedPanel = await R.generate(p,panelJob,{date,cache});
+    const changedPanel = await generate(p,panelJob,{date});
     assert.notEqual(sha(oldPanel,/\.GTL$/),sha(changedPanel,/\.GTL$/),"the second board contributes panel copper");
-    assert.equal(sha(changedPanel,/\.GTL$/),sha(await R.generate(p,panelJob,{date}),/\.GTL$/));
     const single = outputJob("gerber",{drill:false,readme:false},{board:board.id});
     const later = new Date(+date + 5000);
-    const initial = await R.generate(p,single,{date,cache}), next = await R.generate(p,single,{date:later,cache});
+    const initial = await generate(p,single,{date}), next = await generate(p,single,{date:later});
     assert.notEqual(sha(initial,/\.GTL$/),sha(next,/\.GTL$/),"Gerber creation time includes seconds");
-    assert.equal(sha(next,/\.GTL$/),sha(await R.generate(p,single,{date:later}),/\.GTL$/));
     const namedJob = name => ({...single,name,outputs:[{kind:"gerber",options:{profileOnly:true,pack:"{job}-{folder}.zip"}}]});
-    const named = await R.generate(p,namedJob("One"),{date,cache}), renamed = await R.generate(p,namedJob("Two"),{date,cache});
+    const named = await generate(p,namedJob("One"),{date}), renamed = await generate(p,namedJob("Two"),{date});
     assert.notEqual(named.files[0].name,renamed.files[0].name,"file templates read the job even when the output folder does not");
     assert.match(renamed.files[0].name,/Two-\.zip$/);
-
-    sheet.items.push({kind:"netlabel", id:"tagged", x:0, y:1, text:"Tagged", tags:["Wide"]});
-    let fieldsRead = 0;
-    for (let n=0;n<1000;n++) sheet.items.push({kind:"netlabel",id:"unrelated-" + n,x:n,y:0,
-      get text() { fieldsRead++; return "Unrelated geometry"; }});
-    const notes = outputJob("notes",{}, {board:board.id});
-    const first = await R.generate(p,notes,{date,cache});
-    fieldsRead = 0;
-    const warmed = await R.generate(p,notes,{date,cache,worker:{for() {throw Error("A cache hit started a worker.");}}});
-    assert.equal(fieldsRead,0,"a board-only cache hit leaves schematic row bodies unread");
-    assert.equal(warmed.stats.cached,1);
-    assert.equal(sha(warmed,/Notes\.txt$/),sha(first,/Notes\.txt$/));
   }
 
   // A schematic edit alone can move a tagged clearance rule onto a via.
@@ -734,20 +566,19 @@ require("../support/async-suite.cjs")(async () => {
     const label = {id:"label", kind:"netlabel", x:0, y:0, text:"OTHER"};
     sheet.items = [label, {id:"wire", kind:"wire", tags:["Wide"], points:[[0,0],[12,0]]}];
     const set = {name:"Copper", outputs:[{kind:"gerber", options:{readme:false}}]};
-    const cache = R.createCache(), top = run => sha(run, /\.GTL$/);
+    const top = run => sha(run, /\.GTL$/);
     const airwires = () => WaffleConnectivity.inspectFull(board, defs, {project:p}).airwires.length;
     P.apply(board, defs, {project:p});
     assert.equal(airwires(), 0);
-    const original = top(await R.generate(p, set, {date, cache}));
+    const original = top(await generate(p, set, {date}));
     label.text = "FOREIGN";
     assert.equal(airwires(), 1);
     const fresh = top(R.releaseSync(p, set, {date, force:true}));
     assert.notEqual(fresh, original);
-    assert.equal(top(await R.release(p, set, {date, force:true, cache})), fresh, "release invalidates cached copper");
-    assert.equal(top(await R.generate(p, set, {date})), fresh, "preview retains the tagged wire and net label");
-    assert.equal(top(await R.generate(p, set, {date, cache})), fresh);
+    assert.equal(top(await release(p, set, {date, force:true})), fresh, "the release rebuilds the copper");
+    assert.equal(top(await generate(p, set, {date})), fresh, "preview retains the tagged wire and net label");
     sheet.items = [{...label, tags:["Wide"]}];
-    assert.equal(top(await R.generate(p, set, {date, cache})), fresh, "a tagged label supplies its own net");
+    assert.equal(top(await generate(p, set, {date})), fresh, "a tagged label supplies its own net");
   }
 
   // Output pins select a design inside a package. They participate in the
@@ -765,7 +596,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(gate.items.length, 1, "the same alternate is checked once across outputs");
     assert.match(gate.items[0].text, /Alternate.*not in the library/);
     assert.throws(() => R.releaseSync(p, set.name, {date}), /Assembly variants/);
-    await assert.rejects(R.release(p, set.name, {date}), /Assembly variants/);
+    await assert.rejects(release(p, set.name, {date}), /Assembly variants/);
     const disabled = {...set, outputs:[{kind:"pnp"}, {kind:"bom", enabled:false, options:{variant:v.id}}]};
     assert.equal(R.preflight(p, disabled).checks.find(c => c.id === "variants").status, "pass");
     delete v.parts[r.link].alternate.def;
@@ -775,24 +606,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(text(output(run, /RELEASE\.md$/).data), /Pick and place \(Alternate\)/);
   }
 
-  // ---- A pinned variant is part of every assembly and ODB++ cache entry --
+  // ---- A pinned variant is part of every assembly and ODB++ output --
   {
     const p = project(), pnp = p.documents.find(d => d.kind === "pcb").items.find(i => i.kind === "part" && i.ref === "R1");
     const lite = WaffleVariants.create(p,{name:"Lite"});
     WaffleVariants.setParts(p,lite.id,[pnp.link || pnp.id],{fitted:false});
     const set = {name:"Pinned variants",folder:"",outputs:[null,lite.id].flatMap((variant,i) =>
       ["pnp","assembly","odb"].map(kind => ({id:kind+"-"+i,kind,folder:i ? "Lite" : "Base",options:{variant}})))};
-    const prefs = globalThis.WafflePrefs, cache = R.createCache(), opts = {date,cache,force:true};
+    const prefs = globalThis.WafflePrefs, opts = {date,force:true};
     globalThis.WafflePrefs = {get:k => k === "butter.odb" ? true : prefs?.get(k)};
     try {
-      const pair = await R.generate(p,set,opts);
+      const pair = await generate(p,set,opts);
       assert.match(text(output(pair,/Base\/Pick Place/).data),/"R1"/);
       assert.doesNotMatch(text(output(pair,/Lite\/Pick Place/).data),/"R1"/);
       assert.match(text(output(pair,/Lite\/.*Assembly-Top\.svg$/).data),/Variant Lite/);
       assert.notEqual(sha(pair,/Base\/.*\.tgz$/),sha(pair,/Lite\/.*\.tgz$/));
-      assert.equal(pair.stats.cached,0);
-      const released = await R.release(p,set,opts);
-      assert.equal(released.stats.cached,6,"release reuses all six correct pinned outputs from its preview");
+      const released = await release(p,set,opts);
       for (const file of pair.files) {
         const packaged = released.files.find(f => f.name.endsWith("/" + file.name));
         assert.equal(J.sha256(packaged.data),J.sha256(file.data),file.name);
@@ -802,74 +631,25 @@ require("../support/async-suite.cjs")(async () => {
     } finally { globalThis.WafflePrefs = prefs; }
   }
 
-  // ---- Writes during an asynchronous output cannot enter the release cache --
+  // ---- An edit or a switch of project while the worker runs refuses its files --
   {
-    const p = project(), cache = R.createCache(), previous = globalThis.WaffleNavHost;
+    const p = project(), previous = globalThis.WaffleNavHost, set = {name:"Guarded output",outputs:[{kind:"pnp"}]};
     let stamp = 0, epoch = 1;
     globalThis.WaffleNavHost = {project:()=>p,authoredRevision:()=>stamp,projectEpoch:()=>epoch};
     try {
-      const set = {name:"Guarded output",outputs:[{kind:"pnp"}]};
-      const worker = {for:() => ({async run() {
-        stamp++;
-        return {files:[{name:"Stale.csv",data:"do not publish"}]};
-      }, stop() { assert.fail("Release must leave the supplied worker running."); }})};
-      await assert.rejects(R.generate(p,set,{date,cache,worker}),/design changed/);
-      assert.equal(cache.size,0);
-      const reopened = {for:() => ({async run() { epoch++; return {files:[]}; }})};
-      await assert.rejects(R.generate(p,set,{date,cache,worker:reopened}),/design changed/);
-      assert.equal(cache.size,0);
+      for (const run of [generate, release]) for (const making of [() => { stamp++; }, () => { epoch++; }])
+        await assert.rejects(run(p,set,{date,making}),/design changed/);
     } finally { globalThis.WaffleNavHost = previous; }
   }
 
-  // Callers without a session can edit while awaiting a release. Never publish
-  // their later placements under the original approval, even if they undo the edit.
+  // Assembly variants are a list of choices, never one bare name or record.
   {
-    const p = project(), set = {name:"Approved placements",outputs:[{kind:"pnp"}]};
-    const r = p.documents.find(d => d.kind === "pcb").items.find(i => i.ref === "R1"), x = r.x;
-    const preflight = R.preflight(p,set,{date}), cache = R.createCache();
-    const original = R.releaseSync(p,set,{date,preflight});
-    const restored = await R.release(p,set,{date,preflight,cache,progress({phase}) {
-      if (phase === "start") r.x++;
-      if (phase === "done") r.x = x;
-    }});
-    assert.equal(r.x,x);
-    const placement = /Pick Place.*\.csv$/;
-    assert.equal(sha(restored,placement),sha(original,placement));
-    const warm = await R.generate(p,set,{date,cache});
-    assert.equal(warm.stats.cached,1);
-    assert.equal(sha(warm,placement),sha(original,placement));
-    await assert.rejects(R.release(p,set,{date,preflight,progress({phase}) {
-      if (phase === "start") { r.x++; p.library = flawed().library; }
-    }}),/design changed/);
-    assert.equal(R.preflight(p,set,{date}).checks.find(c => c.id === "drc").status,"fail");
+    const p = project(), set = {name:"Placements",outputs:[{kind:"pnp"}]};
+    for (const variants of ["x", {id:"x"}])
+      assert.throws(() => R.releaseSync(p,{...set,variants},{date}),/choose assembly variants/);
   }
 
-  // A cached preview cannot pass a borrowed file buffer or a transient variant
-  // context to an approved release.
-  {
-    const p = project(), cache = R.createCache(), v = WaffleVariants.create(p,{name:"Lite"});
-    const job = {name:"Preview",variants:[v.id],outputs:[{kind:"notes"},{kind:"pnp"},{kind:"gerber",options:{pack:"Fab.zip"}}]};
-    for (const variants of [v.id, {id:v.id}])
-      assert.throws(() => R.releaseSync(p,{...job,variants},{date}),/choose assembly variants/);
-    const preflight = R.preflight(p,job,{date}), original = R.releaseSync(p,job,{date,preflight});
-    const r = p.documents.find(d => d.kind === "schematic").items.find(i => i.ref === "R1");
-    const preview = await R.generate(p,job,{date,cache,progress({phase,kind,files}) {
-      if (kind === "gerber" && phase === "done") files[0].data[0] = 0;
-      if (kind !== "notes") return;
-      if (phase === "start") r.dnp = true;
-      if (phase === "done") delete r.dnp;
-    }});
-    assert.equal(sha(preview,/Fab\.zip$/),sha(original,/Fab\.zip$/));
-    output(preview,/Fab\.zip$/).data[0] = 0;
-    for (let n = 0; n < 2; n++) {
-      const warm = await R.release(p,job,{date,cache,preflight});
-      assert.equal(warm.stats.cached,3);
-      for (const file of [/Pick Place.*\.csv$/, /Fab\.zip$/]) assert.equal(sha(warm,file),sha(original,file));
-      output(warm,/Fab\.zip$/).data[0] = 0;
-    }
-  }
-
-  // A save can reorder parameter spellings without changing the input hash.
+  // A save can reorder parameter spellings.
   // Neither the selected supplier part nor population may depend on insertion order.
   {
     const p = project(), V = WaffleVariants, lite = V.create(p, {name: "Lite"});
@@ -879,12 +659,11 @@ require("../support/async-suite.cjs")(async () => {
       {kind: "pnp"}, {kind: "bom", options: {source: "pcb", style: "pcbway"}}
     ]};
     V.setParts(p, lite.id, [part.link], {params: {Manufacturer: "Acme"}});
-    const cache = R.createCache(), opts = {date, cache, force: true};
+    const opts = {date, force: true};
     for (const reverse of [false, true]) {
       part.parameters = reverse ? {MPN: "AAA", "Manufacturer Part Number": "BBB"} : {"Manufacturer Part Number": "BBB", MPN: "AAA"};
       V.setParts(p, lite.id, [key], {params: reverse ? {dnp: "no", DNP: "yes"} : {DNP: "yes", dnp: "no"}});
-      const warm = await R.release(p, set, opts), fresh = R.releaseSync(p, set, {date, force: true});
-      assert.equal(warm.stats.cached, reverse ? 2 : 0);
+      const warm = await release(p, set, opts), fresh = R.releaseSync(p, set, {date, force: true});
       for (const file of [/Pick Place.*\.csv$/, /BOM.*\.csv$/]) assert.equal(sha(warm, file), sha(fresh, file));
       assert.match(text(output(fresh, /BOM.*\.csv$/).data), /Acme,AAA/);
       assert.doesNotMatch(text(output(fresh, /Pick Place.*\.csv$/).data), /"R2"/);
@@ -897,39 +676,39 @@ require("../support/async-suite.cjs")(async () => {
     sibling.id = "other";
     for (const item of sibling.items) item.id = "other-" + item.id;
     p.documents.push(sibling);
-    const set = {name:"Placements",board:board.id,outputs:[{kind:"pnp"}]}, cache = R.createCache();
+    const set = {name:"Placements",board:board.id,outputs:[{kind:"pnp"}]};
     const csv = run => text(output(run,/Pick Place.*\.csv$/).data);
-    assert.match(csv(await R.generate(p,set,{date,cache})),/"R1"/);
+    assert.match(csv(await generate(p,set,{date})),/"R1"/);
     const r = sibling.items.find(i => i.ref === "R1");
     r.dnp = true;
-    assert.doesNotMatch(csv(await R.release(p,set,{date,cache})),/"R1"/);
+    assert.doesNotMatch(csv(await release(p,set,{date})),/"R1"/);
     delete r.dnp;
     const lite = WaffleVariants.create(p,{name:"Lite"});
     WaffleVariants.setParts(p,lite.id,[r.link],{fitted:false});
     J.save(p,{...set,variants:[lite.id]});
-    assert.doesNotMatch(csv(await R.generate(p,set.name,{date,cache})),/"R1"/);
-    assert.match(csv(await R.generate(p,set.name,{date,variant:null,cache})),/"R1"/);
+    assert.doesNotMatch(csv(await generate(p,set.name,{date})),/"R1"/);
+    assert.match(csv(await generate(p,set.name,{date,variant:null})),/"R1"/);
   }
 
   // Sheet exclusions, masks and schematic DNP all reach the same fabrication
-  // model in standalone previews and in a release made from a warm cache.
+  // model in previews and in a release.
   {
     const p = project(), sheet = p.documents.find(d => d.kind === "schematic");
-    const r = sheet.items.find(i => i.ref === "R1"), cache = R.createCache();
+    const r = sheet.items.find(i => i.ref === "R1");
     const set = {name:"Placement counts",outputs:[{kind:"notes"},{kind:"pnp",options:{style:"jlc"}}]};
     const notes = run => text(output(run,/Notes\.txt$/).data);
     const placement = run => text(output(run,/\.csv$/).data);
-    const first = await R.generate(p,set,{date,cache});
+    const first = await generate(p,set,{date});
     r.dnp = true;
-    assert.notEqual(notes(await R.generate(p,set,{date,cache})),notes(first));
+    assert.notEqual(notes(await generate(p,set,{date})),notes(first));
     delete r.dnp;
     r.parameters = {"EXCLUDE FROM BOM":"yes"};
-    assert.doesNotMatch(placement(await R.generate(p,set,{date,cache})),/"R1"/);
+    assert.doesNotMatch(placement(await generate(p,set,{date})),/"R1"/);
     sheet.items.push({id:"mask",kind:"compilemask",x:-500,y:-500,w:1000,h:1000});
     Waffle.validate(p);
-    const masked = await R.generate(p,set,{date,cache});
+    const masked = await generate(p,set,{date});
     assert.match(placement(masked),/"R1"/);
-    assert.equal(placement(masked),placement(await R.release(p,set,{date,cache,force:true})));
+    assert.equal(placement(masked),placement(await release(p,set,{date,force:true})));
     assert.equal(placement(masked),placement(R.releaseSync(p,set,{date,force:true})));
   }
 
@@ -946,8 +725,8 @@ require("../support/async-suite.cjs")(async () => {
     const csv = run => text(output(run,/Pick Place.*\.csv$/).data);
     assert.doesNotMatch(csv(R.releaseSync(p,set,{date})),/"R1"/);
     J.save(p,set);
-    assert.doesNotMatch(csv(await R.generate(p,set.name,{date})),/"R1"/);
-    assert.match(csv(await R.generate(p,set.name,{date,variant:null})),/"R1"/);
+    assert.doesNotMatch(csv(await generate(p,set.name,{date})),/"R1"/);
+    assert.match(csv(await generate(p,set.name,{date,variant:null})),/"R1"/);
     assert.match(csv(R.releaseSync(p,set.name,{date,variants:"base"})),/"R1"/);
   }
 
@@ -968,60 +747,47 @@ require("../support/async-suite.cjs")(async () => {
       return file.data;
     };
     try {
-      for (const run of [R.generate,R.release]) {
+      for (const run of [generate,release]) {
         const p = Waffle.project("Synthetic proof");
         const board = p.documents.find(d => d.kind === "pcb");
         board.outline = [[-2,-1],[21,-1],[21,22],[-2,22]];
         p.revision = "early"; active = p; starts = 0;
-        const cache = R.createCache(), opts = {date,cache,preflight:{checks:[]},
-          progress:e => { if (e.phase === "start") starts++; }};
+        const opts = {date,preflight:{checks:[]},making() { starts++; }};
         const current = run(p,set,opts);
         view++;
         settled();
-        const original = verify(await current,"early",21.05);
+        verify(await current,"early",21.05);
         assert.equal(starts,1);
-        assert.equal(cache.size,1);
-        const warm = run(p,set,opts);
-        settled();
-        const cached = await warm;
-        assert.deepEqual(verify(cached,"early",21.05),original);
-        assert.equal(cached.stats.cached,1);
 
-        starts = 0;
         const edited = run(p,set,opts);
         board.outline[1][0] = board.outline[2][0] = 25;
         p.revision = "newest";
         authored++;
         settled();
         await assert.rejects(edited,/design changed/);
-        assert.equal(starts,0);
-        assert.equal(cache.size,1);
+        assert.equal(starts,1);
 
         const retried = run(p,set,opts);
         settled();
         verify(await retried,"newest",25.05);
-        assert.equal(starts,1);
-        assert.equal(cache.size,2);
+        assert.equal(starts,2);
 
-        cache.clear(); starts = 0;
         const stale = run(p,set,opts);
         active = Waffle.project("Replacement");
         settled();
         await assert.rejects(stale,/design changed/);
-        assert.equal(starts,0);
-        assert.equal(cache.size,0);
+        assert.equal(starts,2);
       }
       globalThis.WafflePolygonPour = {...pour, settle(_board, _defs, {signal}) {
         return new Promise((_resolve, reject) => signal.addEventListener("abort",
           () => reject(Object.assign(Error("Cancelled."), {name:"AbortError"})), {once:true}));
       }};
-      for (const run of [R.generate,R.release]) {
-        const ac = new AbortController(), cache = R.createCache();
-        const pending = run(active,set,{date,cache,signal:ac.signal,preflight:{checks:[]},
-          progress() { assert.fail("Cancelled settlement must not start an output."); }});
+      for (const run of [generate,release]) {
+        const ac = new AbortController();
+        const pending = run(active,set,{date,signal:ac.signal,preflight:{checks:[]},
+          making() { assert.fail("Cancelled settlement must not start an output."); }});
         ac.abort();
         await assert.rejects(pending,{name:"AbortError",message:"Cancelled."});
-        assert.equal(cache.size,0);
       }
     } finally { globalThis.WaffleNavHost = host; globalThis.WafflePolygonPour = pour; }
   }
@@ -1038,7 +804,7 @@ require("../support/async-suite.cjs")(async () => {
       const collision = /package|destination|duplicate|same path/i;
       assert.throws(() => R.releaseSync(p, job, opts), collision);
       let starts = 0;
-      await assert.rejects(R.release(p, job, {...opts, progress(e) { if (e.phase === "start") starts++; }}), collision);
+      await assert.rejects(release(p, job, {...opts, making() { starts++; }}), collision);
       assert.equal(starts, 0);
     }
   }
@@ -1050,8 +816,7 @@ require("../support/async-suite.cjs")(async () => {
     const job = {name: "Assy", outputs: [{kind: "gerber"}, {kind: "bom", options: {format: "csv"}}, {kind: "pnp"}]};
     const before = R.releaseSync(p, job, {date, variants:"all"}).record;
     WaffleVariants.setParts(p, lite.id, [r1.link || r1.id], {fitted: false});
-    const cache = R.createCache();
-    const out = await R.release(p, job, {date, variants: "all", cache});
+    const out = await release(p, job, {date, variants: "all"});
     const base = R.compare(before, out.record, {variant:"Base"});
     assert.deepEqual(base.bom.removed, []);
     assert.ok(!base.files.changed.some(f => /Pick Place/.test(f.path)));
@@ -1065,9 +830,8 @@ require("../support/async-suite.cjs")(async () => {
     const pick = (pkg, re) => out.files.find(f => f.name.startsWith(pkg + "/") && re.test(f.name));
     const [b, l] = out.packages.map(x => x.name);
     assert.equal(J.sha256(pick(b, /\.GTL$/).data), J.sha256(pick(l, /\.GTL$/).data), "copper is the same in every variant");
-    assert.ok(out.stats.cached >= 1, "the Lite package reuses the base Gerbers");
     const onlyGerber = {name:"Fabrication",folder:"",outputs:[{kind:"gerber"}]};
-    const baseFab = await R.generate(p,onlyGerber,{date,variant:null}), liteFab = await R.generate(p,onlyGerber,{date,variant:lite.id});
+    const baseFab = await generate(p,onlyGerber,{date,variant:null}), liteFab = await generate(p,onlyGerber,{date,variant:lite.id});
     const fingerprints = run => run.files.map(f => [f.name,J.sha256(f.data)]);
     assert.deepEqual(fingerprints(baseFab),fingerprints(liteFab),"fit-only variants do not alter even uncached fabrication notes");
     assert.ok(!text(pick(l, /Pick Place/).data).includes('"' + r1.ref + '"'), "the not-fitted part leaves the Lite pick and place");
@@ -1109,7 +873,7 @@ require("../support/async-suite.cjs")(async () => {
     c1.value = "22uF";
     for (const d of p.documents) for (const i of d.items) if (i.kind === "part" && i.ref === c1.ref) i.value = "22uF";
     p.revision = "2";
-    const second = await R.release(p, "JLCPCB order", {date: new Date(Date.UTC(2026, 10, 20)), overrides: [{check: "drc", reason: "Still fine"}], force: true});
+    const second = await release(p, "JLCPCB order", {date: new Date(Date.UTC(2026, 10, 20)), overrides: [{check: "drc", reason: "Still fine"}], force: true});
     const cmp = R.compare(rec, second.record, {before, after: p});
     assert.ok(cmp.files.changed.some(f => /BOM-/.test(f.path)), JSON.stringify(cmp.files));
     assert.ok([...cmp.files.same, ...cmp.files.datesOnly].some(f => /Gerber\.zip$/.test(f)), "the Gerber zip only differs in its dates: " + JSON.stringify(cmp.files));
@@ -1124,7 +888,7 @@ require("../support/async-suite.cjs")(async () => {
   // ---- Synchronous release (MCP) makes the same package; groups; BOM cost ---------------
   {
     const p = project(), opts = {date, overrides: [{check: "bom", reason: "starter parts"}]};
-    const a = await R.release(p, "Generic fab + assembly", opts), b = R.releaseSync(p, "Generic fab + assembly", opts);
+    const a = await release(p, "Generic fab + assembly", opts), b = R.releaseSync(p, "Generic fab + assembly", opts);
     assert.deepEqual(b.files.map(f => f.name), a.files.map(f => f.name));
     assert.deepEqual(b.files.map(f => J.sha256(f.data)), a.files.map(f => J.sha256(f.data)), "release and releaseSync write the same bytes");
     for (const k of J.ORDER) assert.equal(J.GROUPS.filter(g => g.kinds.includes(k)).length, 1, k + " is in exactly one group");
@@ -1136,60 +900,6 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(row.summary, /^total 0\.1200 USD for 10 boards, 1\/\d+ lines priced$/, row.summary);
     assert.ok(row.warnings.some(w => /no unit price/.test(w)));
     assert.match(csv, /^Designators,Comment,MPN,Per board,Quantity,Unit price \(USD\),Extended \(USD\)\r\n/);
-  }
-
-  // ---- The Release client and worker share one ordered module inventory ------------
-  {
-    assert.equal(R.WORKER_GLOBALS, globalThis.WaffleReleaseWorkerModules);
-    const workerDir = path.dirname(require.resolve("../../app/packages/fab-outputs/release-worker.js"));
-    const manifest = new Map(R.WORKER_GLOBALS);
-    assert.equal(manifest.size, R.WORKER_GLOBALS.length);
-    assert.equal(new Set(manifest.values()).size, manifest.size);
-    assert.equal(manifest.get("WaffleFabPresetsJLCPCB"), "./presets/jlcpcb.js");
-    const profiles = [...manifest.keys()].filter(name => /^WaffleFabPresets/.test(name) || name === "WaffleFabProfiles");
-    assert.deepEqual(profiles, ["WaffleFabPresets", "WaffleFabPresetsJLCPCB", "WaffleFabProfiles"]);
-    for (const [, f] of R.WORKER_GLOBALS) assert.ok(fs.existsSync(path.resolve(workerDir, f)), f);
-  }
-
-  // A pooled file worker retains the project across job renames.
-  {
-    const vm = require("node:vm"), p = project(), cache = R.createCache();
-    const scope = vm.createContext({WaffleOutputJobs:J, self:{}, importScripts() {}});
-    vm.runInContext(fs.readFileSync(require.resolve("../../app/packages/fab-outputs/release-worker.js"), "utf8"), scope);
-    await scope.self.onmessage({data:{type:"project", project:p}});
-    const worker = {for:() => ({run:(set, out, opts) => scope.WaffleReleaseWorker.run({set, out, opts})})};
-    for (const name of ["Before", "After"]) {
-      const set = {name, folder:"Test", outputs:[{kind:"pnp", options:{name:"{job}-Pick.csv"}}]};
-      const preview = await R.generate(p, set, {date, worker, cache});
-      assert.equal(preview.stats.worker, 1);
-      assert.equal(preview.files[0].name, "Test/Assembly/" + name + "-Pick.csv");
-    }
-  }
-
-  // The worker as a browser starts it, with nothing but the modules of its own list: two pours of a net,
-  // each with holes over the other's copper. The round hole is the one joined to its outline.
-  {
-    const vm = require("node:vm"), p = Waffle.project("Overlapping pours"), board = p.documents.find(d => d.kind === "pcb");
-    const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
-    const circle = Array.from({length: 16}, (_, i) => [12 + Math.cos(i * Math.PI / 8), 12 - Math.sin(i * Math.PI / 8)]);
-    board.outline = rect(0, 0, 30, 30);
-    board.pcbDrawing = {annotations: {}, pours: [
-      WafflePCBPours.region([rect(2, 2, 20, 20), circle], "Top", "GND", {arcs: [1, 0, 8, 12, 12, 1, 8, 16, 12, 12]}),
-      WafflePCBPours.region([rect(10, 10, 28, 28), rect(16, 16, 18, 18).reverse(), rect(11, 17, 12, 18).reverse()], "Top", "GND")]};
-    const scope = vm.createContext({ArrayBuffer, Uint8Array, DataView, TextEncoder, TextDecoder, atob, btoa, crypto: globalThis.crypto, performance});
-    const entry = require.resolve("../../app/packages/fab-outputs/release-worker.js"), posted = [];
-    const load = file => vm.runInContext(fs.readFileSync(file, "utf8"), scope, {filename: file});
-    Object.assign(scope, {self: scope, postMessage: m => posted.push(m), importScripts: (...names) => names.forEach(name => load(path.resolve(path.dirname(entry), name)))});
-    load(entry);
-    const send = async data => { await scope.onmessage({data}); return posted.pop(); };
-    const names = R.WORKER_GLOBALS.map(([name]) => name);
-    assert.deepEqual([...(await send({type: "init", globals: names})).globals], names);
-    await send({type: "project", project: p});
-    const {result, error} = await send({type: "run", id: 1, set: {name: "Films", board: board.id}, out: {kind: "gerber", enabled: true, options: {origin: "absolute"}}, opts: {date: date.toISOString()}});
-    assert.equal(error, undefined);
-    const {parseGerber, rasterize} = require("./gerber-compare.cjs"), {shapes} = parseGerber(text(output(result, /\.GTL$/).data));
-    const lit = (x, y) => rasterize(shapes, {x0: x - .005, y0: -y - .005, w: 1, h: 1, s: .01})[0];
-    assert.deepEqual([lit(12, 12), lit(17, 17), lit(11.5, 17.5), lit(5, 5), lit(25, 5)], [1, 1, 1, 1, 0], "neither pour's hole erases the other's copper");
   }
 
   // ---- The DFM gate uses the selected Gerber outputs' mask openings ------------------
@@ -1328,14 +1038,13 @@ require("../support/async-suite.cjs")(async () => {
     WaffleRevisions.freeze(p, {letter:"A"});
     const store = p.revisionStore;
     delete p.revisionStore;
-    const opts = {date, cache:R.createCache(), preflight:R.preflight(p, set, {date})};
-    const cold = await R.release(p, set, opts);
-    const warm = await R.release(p, set, {...opts, progress() { p.revisionStore = store; }});
+    const opts = {date, preflight:R.preflight(p, set, {date})};
+    const cold = await release(p, set, opts);
+    const warm = await release(p, set, {...opts, making() { p.revisionStore = store; }});
     assert.equal(p.revisionStore, store);
     assert.equal(R.designHash(p), cold.record.designHash);
     assert.equal(warm.record.id, cold.record.id);
-    assert.equal((await R.release(p, set, opts)).stats.cached, 2);
   }
 
-  console.log("PASS release: names, migration, vendor bundles, pre-flight + overrides, manifest, zip, cache, variants, compare, worker list, thumbnails");
+  console.log("PASS release: names, migration, vendor bundles, pre-flight + overrides, manifest, zip, variants, compare, thumbnails");
 });

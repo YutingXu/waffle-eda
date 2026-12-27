@@ -1,12 +1,12 @@
 "use strict";
 // Vendor SPICE model import & visual pin mapper dialog (Item 17, docs/design/spice-models.md §7, §8).
-// Reuses WaffleSpiceVendor and WaffleLibraryStore; every control uses the UI library (app/shell/ui/).
+// The SPICE extension reads the model, in its own worker (extensions/spice/vendor.js); every control uses the UI library (app/shell/ui/).
 globalThis.WaffleSpiceImportUI = (() => {
   const el = (tag, text, cls, attrs) => WaffleNavCommon.elWithAttributes(tag, text, cls, attrs);
   const SVG_NS = "http://www.w3.org/2000/svg";
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const MODEL_PORTS = {D: ["A", "K"], NPN: ["C", "B", "E"], PNP: ["C", "B", "E"], NMOS: ["D", "G", "S", "B"], PMOS: ["D", "G", "S", "B"], VDMOS: ["D", "G", "S", "B"], NJF: ["D", "G", "S"], PJF: ["D", "G", "S"]};
-  const uniqueSymbolPins = def => (globalThis.WaffleLibraryStore || globalThis.WaffleSpiceVendor).uniqueSymbolPins(def?.symbol?.pins || []);
+  const uniqueSymbolPins = def => globalThis.WaffleLibraryStore.uniqueSymbolPins(def?.symbol?.pins || []);
   const cleanMap = obj => Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [String(k ?? "").trim(), String(v ?? "").trim()]).filter(([k, v]) => k && v));
   const svgEl = (doc, tag, attrs, text) => {
     const n = doc.createElementNS(SVG_NS, tag);
@@ -80,9 +80,9 @@ globalThis.WaffleSpiceImportUI = (() => {
   }
 
   function open(ctx = {}) {
-    const doc = ctx.doc || document, host = globalThis.WaffleNavHost, project = ctx.project || host?.project?.();
-    if (!project) throw Error("Open a project before importing a SPICE model.");
-    const defs = (project.library || []).filter(d => d?.symbol);
+    const doc = ctx.doc || document, host = globalThis.WaffleNavHost, project = () => ctx.project || host?.project?.();
+    if (!project()) throw Error("Open a project before importing a SPICE model.");
+    const defs = (project().library || []).filter(d => d?.symbol);
     if (!defs.length) throw Error("The project library has no schematic symbols.");
     const selectedItem = ctx.part || host?.selectedItems?.()?.find(i => i?.kind === "part");
     const allowEmbed = ctx.allowEmbed !== false;
@@ -98,23 +98,17 @@ globalThis.WaffleSpiceImportUI = (() => {
     const activePorts = () => state.kind === "subckt" ? (activeSubckt()?.ports || [])
       : (MODEL_PORTS[(state.parsed?.models?.find(x => x.name === state.selectedModel) || state.parsed?.firstModel)?.type] || []);
 
-    const runVendor = async (method, cmd, ...args) => {
-      if (globalThis.WaffleSpiceVendor?.[method]) return WaffleSpiceVendor[method](...args);
-      if (!globalThis.WaffleExtensions && globalThis.WaffleLazy) await WaffleLazy.need("WaffleExtensions").catch(() => null);
-      try { return await globalThis.WaffleExtensions?.execute?.(cmd, ...args); } catch { return null; }
-    };
     const parseVendorText = async (text, file) => {
-      const res = await runVendor("importText", "spice.parseVendor", text, {file});
-      if (!res) return {ok: false, error: "Enable the SPICE Simulation extension to import vendor models."};
-      if (res.ok && !res.sha256 && globalThis.WaffleSHA256?.text) res.sha256 = WaffleSHA256.text(text);
-      return res;
+      const X = globalThis.WaffleExtensions;
+      if (X.safeMode || !X.list().some(e => e.id === "waffle.spice" && e.enabled)) return {ok: false, error: "Enable the SPICE Simulation extension to import vendor models."};
+      try { return {...await X.execute("spice.parseVendor", text, {file}), sha256: WaffleSHA256.text(text)}; }
+      catch (e) { return {ok: false, error: e.message}; }
     };
     const autoMapNow = async () => {
       const pins = uniqueSymbolPins(state.def), ports = activePorts(), hints = state.kind === "subckt" ? (activeSubckt()?.commentHints || {}) : {};
       if (!ports.length) return;
-      const res = await runVendor("suggestPinMap", "spice.suggestPins", pins, ports, hints);
-      if (res?.pinMap) state.pinMap = res.pinMap;
-      else if (globalThis.WaffleLibraryStore?.autoMapSpicePins) state.pinMap = WaffleLibraryStore.autoMapSpicePins(pins, ports, hints);
+      // (A failure has been said in the status line.)
+      state.pinMap = (await WaffleExtensions.execute("spice.suggestPins", pins, ports, hints).catch(() => state)).pinMap;
     };
     const parseCurrent = async (autoMap = true) => {
       if (!state.rawText.trim()) { state.parsed = null; return; }
@@ -126,13 +120,16 @@ globalThis.WaffleSpiceImportUI = (() => {
       else if (mods.length) { state.kind = "model"; if (!mods.some(m => m.name === state.selectedModel)) state.selectedModel = mods[0].name; }
       if (autoMap) await autoMapNow();
     };
+    // Save writes the component of the project shown then, which must still be as it was loaded here.
+    let unchanged;
+    const component = () => project().library.find(d => d.id === state.def.id);
     const loadFromDef = async def => {
-      state.def = def;
+      state.def = def; unchanged = WaffleProjectSession.holdValue(component);
       const existing = globalThis.WaffleLibraryStore?.readSpiceModel?.(def) || def?.spiceModel;
       state.file = existing?.file || "";
       state.kind = existing?.kind === "model" ? "model" : "subckt";
       state.selectedModel = existing?.subckt || existing?.name || "";
-      state.rawText = existing?.modelText || (existing?.modelRef ? project.simulation?.models?.[existing.modelRef]?.text || "" : "");
+      state.rawText = existing?.modelText || (existing?.modelRef ? project().simulation?.models?.[existing.modelRef]?.text || "" : "");
       state.pinMap = {...(existing?.pinMap || {})}; state.pinTies = {...(existing?.pinTies || {})};
       state.units = existing?.units === "whole-part" ? "whole-part" : "per-unit";
       state.embedInProject = state.shareAck = allowEmbed && !!existing?.modelRef;
@@ -143,24 +140,27 @@ globalThis.WaffleSpiceImportUI = (() => {
     const makeNotice = (tone, text, actions = []) => K.notice({tone, text, actions, doc});
     const badge = (text, tone) => { const b = el("span", text, "ui-badge"); if (tone) b.dataset.tone = tone; return b; };
 
-    const compSel = makeSelect(defs.map(x => [x.name || x.id, x.id]), state.def.id, {"aria-label": "Target library component"}, async () => {
-      const next = defs.find(x => x.id === compSel.value);
-      if (next) { await loadFromDef(next); textarea.value = state.rawText; render(); }
-    });
+    // The model is read in the extension's worker: Save waits for what is shown now.
+    let reading, ready = false;
+    const read = load => {
+      reportArea.setAttribute("aria-busy", "true");
+      reading = load().then(() => { reportArea.removeAttribute("aria-busy"); render(); });
+    };
+    const readText = () => read(() => { state.rawText = textarea.value; return parseCurrent(true); });
+    const readDef = def => read(async () => { await loadFromDef(def); textarea.value = state.rawText; });
+    const compSel = makeSelect(defs.map(x => [x.name || x.id, x.id]), state.def.id, {"aria-label": "Target library component"}, () => readDef(defs.find(x => x.id === compSel.value)));
     const fileInput = el("input", null, null, {type: "file", accept: ".lib,.mod,.sub,.cir,.ckt,.mdl,.sp,.txt", hidden: "true"});
     fileInput.onchange = async () => {
       const f = fileInput.files?.[0]; fileInput.value = "";
       if (!f) return;
-      const maxBytes = globalThis.WaffleSpiceVendor?.LIMITS?.bytes || 4 * 1024 * 1024;
-      if (f.size > maxBytes) { state.file = f.name; state.parsed = {ok: false, error: "SPICE model file exceeds the 4 MB limit."}; render(); return; }
-      state.file = f.name; state.rawText = await f.text(); textarea.value = state.rawText;
-      await parseCurrent(true); render();
+      if (f.size > 4 * 1024 * 1024) { state.file = f.name; state.parsed = {ok: false, error: "SPICE model file exceeds the 4 MB limit."}; render(); return; }
+      state.file = f.name; textarea.value = await f.text(); readText();
     };
     const textarea = el("textarea", null, "ui-field spice-import-source", {
       placeholder: "Paste .SUBCKT or .MODEL vendor SPICE text, or open a .lib / .mod / .sub / .ckt file",
       spellcheck: "false", "aria-label": "Vendor SPICE model text", rows: "6"
     });
-    textarea.onchange = async () => { state.rawText = textarea.value; await parseCurrent(true); render(); };
+    textarea.onchange = readText;
     const quiet = (label, run) => K.button(label, {variant: "quiet", size: "sm", run});
     const source = K.section("Source", {quiet: true, actions: [quiet("Open file…", () => fileInput.click()), quiet("Auto-map pins", async () => { await autoMapNow(); render(); }), fileInput]}, textarea);
 
@@ -168,18 +168,22 @@ globalThis.WaffleSpiceImportUI = (() => {
     // The footer's status: a save that failed, else the file the model came from.
     let failure = "";
     const say = text => { failure = text; statusText.textContent = failure || state.file || (state.rawText.trim() ? "Pasted text" : "No file loaded"); };
-    const save = {label: "Save SPICE model", role: "primary", disabled: true, run: () => {
+    const save = {label: "Save SPICE model", role: "primary", disabled: true, run: async () => {
       try {
-        const touched = [];
-        const doSave = () => applyImport(project, state.def, {
+        await reading;
+        if (!ready) return false;
+        if (!unchanged()) throw Error("The component changed. Reopen the SPICE importer.");
+        const touched = [], def = component();
+        const doSave = () => applyImport(project(), def, {
           parsed: state.parsed, kind: state.kind, name: state.selectedModel, subckt: state.kind === "subckt" ? state.selectedModel : "",
           file: state.file, pinMap: state.pinMap, pinTies: state.pinTies, units: state.units,
           embedInProject: allowEmbed && state.embedInProject, allowEmbed, shareAck: state.shareAck
         }, touched);
         const edit = typeof ctx.edit === "function" ? ctx.edit : host?.edit;
-        if (edit) edit(doSave, "Import vendor SPICE model", () => touched); else doSave();
-        ctx.onSaved?.(state.def);
-        (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (state.def.name || state.def.id) + ".");
+        if (!edit) doSave();
+        else if (edit(doSave, "Import vendor SPICE model", () => touched) === false) return false;
+        ctx.onSaved?.(def);
+        (ctx.info || host?.info)?.("Saved SPICE model " + state.selectedModel + " to " + (def.name || def.id) + ".");
       } catch (e) { say(e.message || String(e)); return false; }
     }};
     const d = WaffleShell.dialog({title: "Import vendor SPICE model", size: "large", frame: "banded", labelWidth: 120, className: "spice-import-dialog", doc,
@@ -192,7 +196,7 @@ globalThis.WaffleSpiceImportUI = (() => {
       const prevScrollTop = mapperArea.querySelector?.(".spice-import-map-wrap")?.scrollTop || 0;
       say("");
       reportArea.replaceChildren(); mapperArea.replaceChildren(); storageArea.replaceChildren();
-      applyBtn.disabled = true;
+      ready = false; applyBtn.disabled = true;
 
       if (!state.parsed) { mapperArea.append(K.empty({text: "Open or paste a vendor SPICE file to detect its dialect, ports, and pin mapping."})); return; }
       if (state.parsed.encrypted) {
@@ -277,16 +281,18 @@ globalThis.WaffleSpiceImportUI = (() => {
         addCheck("embedInProject", "embed", "Embed model in this project file");
         if (state.embedInProject) addCheck("shareAck", "ack", "I may share this vendor SPICE model with everyone who receives this project.");
       }
-      applyBtn.disabled = !validOk || (allowEmbed && state.embedInProject && !state.shareAck);
+      ready = validOk && !(allowEmbed && state.embedInProject && !state.shareAck);
+      applyBtn.disabled = !ready;
       if (restoreKey) for (const node of d.querySelectorAll?.("[data-focus-key]") || []) if (node.dataset?.focusKey === restoreKey) { node.focus?.(); break; }
     }
 
-    loadFromDef(state.def).then(() => { textarea.value = state.rawText; render(); });
+    readDef(state.def);
     return d;
   }
 
   globalThis.WaffleNavCommon?.ready?.(h => h.registerAction?.("import-spice-model", () => {
-    try { open({project: h.project?.(), edit: h.edit, info: h.info}); } catch (e) { h.info?.(e.message); }
+    const cmd = WaffleProjectSession.command(h, {document: false});
+    try { open({get project() { return cmd.project; }, edit: cmd.edit, info: h.info}); } catch (e) { h.info?.(e.message); }
   }));
 
   return Object.freeze({open, applyImport, uniqueSymbolPins});

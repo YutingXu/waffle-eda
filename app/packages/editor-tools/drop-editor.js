@@ -72,9 +72,9 @@ globalThis.WaffleDropEditor = (() => {
   function place(host,doc,point,definition,library) {
     const A = G.Waffle, project = host.project();
     if (!isPlaceableDef(definition, project)) throw Error(obsoleteMessage(definition, project));
-    let instance, def, wired = [];
+    let instance, def, said = "", wired = [];
     const accepted = host.edit(()=>{
-      def = library ? G.WaffleLibrary.addFromLibrary(library,definition,project) : definition;
+      ({def,said} = library ? G.WaffleLibrary.addComponent(library,definition,project) : {def:definition,said:""});
       if (!isPlaceableDef(def, project)) throw Error(obsoleteMessage(def, project));
       if (!A.geometries(def,doc.kind)) throw Error("This component has no symbol or footprint for this editor.");
       instance = A.instantiate(project,def,point.map(value=>A.snap(value,A.snapStep(doc))));
@@ -84,6 +84,7 @@ globalThis.WaffleDropEditor = (() => {
     // The placed part and, for a component taken from a library source, its definition and what comes with it.
     },"Place library component",()=>library?[{doc,items:[instance,...wired]},{library:[def]},{fields:["blobs","componentFamilies"]}]:[{doc,items:[instance,...wired]}],{documents:[doc.id],items:[]});
     if (accepted && host.doc()===doc && doc.items.includes(instance)) host.select([instance.id]);
+    if (accepted && said) host.info(def.name + " placed. " + said);
     return !!accepted;
   }
 
@@ -134,10 +135,11 @@ globalThis.WaffleDropEditor = (() => {
     catch (error) {report(host,error); return false;}
   }
 
-  async function prepareModel(host, hit, input, signal) {
+  // file: what was dropped, when it can be read again.
+  async function prepareModel(host, hit, input, signal, file) {
     const def = host.defs().get(hit.item.def);
     const client = await L.need("WaffleTranslatorClient");
-    const result = await client.import([input],{translator:"step",transferInput:true,signal});
+    const result = await client.import([file ? await client.open(file, input.bytes) : input],{translator:"step",signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
     const data = G.WaffleDropData || await L.need("WaffleDropData");
@@ -261,7 +263,7 @@ globalThis.WaffleDropEditor = (() => {
       "open-pdf":openDatasheet,
       "insert-image":media,
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
-      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),
+      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal,!load && files[0]),
       "import-table":async ({inputs})=>{
         const data = G.WaffleDropData || await L.need("WaffleDropData");
         const item = hit.item, prepared = data.table(item,inputs[0].bytes);

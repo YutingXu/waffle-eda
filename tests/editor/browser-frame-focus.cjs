@@ -12,7 +12,7 @@ const DEF = {id: "r", name: "R", prefix: "R", value: "", symbol: {pins: PADS.map
 const FRAME = {board: ".appbar,.editor-tabbar,.dock-tabs,.active-bar,.layer-bar,.statusbar", sheet: ".active-bar,.statusbar", split: ".editor-tabbar,.pane-tabs,.active-bar", "3d": ".editor-tabbar,.v3d-bar,.layer-bar"};
 
 (async () => {
-  const browser = await require("../support/playwright.cjs").chromium.launch({channel: "chrome"}), failures = [], errors = [];
+  const browser = await require("../support/playwright.cjs").chromium.launch(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"}), failures = [], errors = [];
   let checks = 0, clicked = 0;
   try {
     const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});

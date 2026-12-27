@@ -125,6 +125,34 @@ async function run() {
   } finally {
     await S.removeFolder?.(dblibFolder.id);
   }
+
+  // What a folder component leaves out shows on every route that adds it: the Library panel, the command palette
+  // and a drop on the canvas. Each component here takes its footprint by filter.
+  const amplifier = kicadSym.slice(kicadSym.indexOf('(symbol "OPA_DUAL"'), kicadSym.indexOf('(symbol "OPA_DUAL_DFN"')).replace("Lab_Package:SOIC-8_Test", "").replace("SOIC*3.9x4.9mm*", "SOIC*");
+  const routes = {id: "f-routes", name: "Routes", kind: "memory", root: "Routes"}, names = ["PANEL", "PALETTE", "DROP"];
+  S.addFolder(routes);
+  await S.scan(routes, {provider: S.providers.memory(new Map([
+    ["Lab.kicad_sym", {data: "(kicad_symbol_lib (version 20231120) (generator \"test\")" + names.map(n => amplifier.replaceAll("OPA_DUAL", n)).join("") + ")", mtime: 1}],
+    ["Lab_Package.pretty/SOIC-8_Test.kicad_mod", {data: kicadMod, mtime: 1}]]))});
+  const butter = WafflePrefs.get("butter.drop");
+  try {
+    const source = () => S.library("f-routes"), sheet = H.project().documents.find(d => d.kind === "schematic");
+    await H.selectDocument(sheet.id);
+    const load = name => S.load(source(), source().defs.find(d => d.name === name).id), said = () => document.getElementById("status").textContent;
+    const shows = name => assert.match(said(), new RegExp(name + ".*\\. Its footprint .* was chosen by the symbol's footprint filter"));
+    const actions = (await WaffleLazy.need("WaffleLibraryDockUI")).createActions({getCtx: () => H, api: WaffleLibrary, project: () => H.project(), currentKind: () => "schematic", getLib: source, getLibs: () => [source()], getDef: () => null, setSelected() {}, guard: () => () => true, render() {}});
+    actions.ensureFromSource(source(), await load("PANEL"));
+    shows("PANEL added to the project");
+    await (await WaffleLazy.need("WafflePaletteActions")).placeLibrary(await load("PALETTE"), {library: source(), context: {host: H, kind: "schematic", docId: sheet.id, point: [100, 100], current: () => true}});
+    shows("PALETTE placed");
+    WafflePrefs.set("butter.drop", true);
+    await WaffleLazy.need("WaffleDropEditor");
+    let token;
+    const dropped = await load("DROP");
+    WaffleDropEditor.offer({isTrusted: true, type: "dragstart", target: document, dataTransfer: {setData(_, id) { token = id; }}}, {kind: "library-part", id: dropped.id}, async () => ({def: dropped, lib: source()}));
+    await WaffleDropEditor.reference({isTrusted: true, token}, H, {kind: "sheet", id: sheet.id, point: [120, 120]});
+    shows("DROP placed");
+  } finally { WafflePrefs.set("butter.drop", butter); await S.removeFolder?.(routes.id); }
   console.log("PASS library dialogs in the editor: Place Placeholder, Resolve, the visual update review, Check and Import Altium DbLib");
 }
 require("../support/async-suite.cjs")(run, {exit: true});

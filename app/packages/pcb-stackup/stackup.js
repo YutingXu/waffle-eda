@@ -199,9 +199,10 @@ globalThis.WaffleStackup = (() => {
   }
   // Problems with the order of layers, as sentences. Empty when valid.
   // A substack (minCopper 1) may be a single-sided flex.
+  const ONE_LAYER = "A board needs at least two copper layers. For a one-layer flex, give its board region a flex substack with one copper layer.";
   function problems(layers, minCopper = 2) {
     const out = [], idx = layers.map((l, i) => isCopper(l) ? i : -1).filter(i => i >= 0);
-    if (idx.length < minCopper) out.push(minCopper > 1 ? "A board needs at least two copper layers." : "A substack needs at least one copper layer.");
+    if (idx.length < minCopper) out.push(minCopper > 1 ? ONE_LAYER : "A substack needs at least one copper layer.");
     if (idx.length > MAX_COPPER) out.push("Waffle supports at most " + MAX_COPPER + " copper layers.");
     if (!idx.length) return out;
     const first = idx[0], last = idx.at(-1);
@@ -388,6 +389,11 @@ globalThis.WaffleStackup = (() => {
     return rows;
   }
   const cleanFlex = (key, raw) => flexRows(key, [raw])[0];
+  // rows, to be stored in place of saved, with the saved rows this version cannot read, each in its place.
+  function keepUnread(key, saved, rows) {
+    flexRows(key, saved).forEach((r, i) => {if (!r && saved[i] != null) rows.splice(i, 0, JSON.parse(JSON.stringify(saved[i])));});
+    return rows;
+  }
   function cleanRegion(r, i) {
     if (!Array.isArray(r.points) || r.points.length < 3 || !r.points.every(pt)) return null;
     return keepUnknown({id:str(r.id, 64) || "region-" + (i + 1), name:str(r.name) || "", stack:str(r.stack, 64) || "main", ...(r.fixed ? {fixed:true} : null), points:r.points.map(q => [+q[0], +q[1]])},
@@ -435,6 +441,20 @@ globalThis.WaffleStackup = (() => {
     }
     return out;
   }
+  // Puts back into stack, planned for a board whose saved stack is raw, what a reader leaves out of it: the rows this version
+  // cannot read, and the substack a region or profile names although the board does not have it (rigid-flex.js unplaced).
+  function keepSaved(stack, raw) {
+    const named = [raw, stack].flatMap(s => ["main", ...(Array.isArray(s?.substacks) ? s.substacks : []).map(x => x?.id)]);
+    for (const key of ["regions", "impedanceProfiles"]) for (const r of Array.isArray(raw?.[key]) ? raw[key] : []) {
+      const row = r?.stack && !named.includes(r.stack) && stack[key]?.find(x => x.id === r.id);
+      if (row && (row.stack || "main") === "main") row.stack = r.stack;
+    }
+    for (const key of Object.keys(FLEX_ROWS)) {
+      const rows = keepUnread(key, raw?.[key], stack[key] || []);
+      if (rows.length) stack[key] = rows;
+    }
+    return stack;
+  }
   const EXTRAS = ["main", "substacks", "regions", "bends", "stiffeners", "impedanceProfiles", "materials"];
   const STACK_KEYS = ["version", "layers", "drillPairs", "backdrillPairs", "source", "derived", ...EXTRAS];
   // Copy of the extras with copper keys renamed by `target` (null drops a key).
@@ -465,6 +485,9 @@ globalThis.WaffleStackup = (() => {
     return [{id:"main", name:stack.main?.name || (stack.substacks?.length ? "Rigid" : "Main"), flex:!!stack.main?.flex, layers:stack.layers, main:true},
       ...(stack.substacks || []).map(s => ({...s, layers:s.layers.map(l => isCopper(l) ? {...stack.layers.find(m => m.key === l.key), key:l.key} : l)}))];
   }
+  // The copper a flex substack shares unless told otherwise: the two neighbouring layers in the middle of the stack,
+  // so that the rigid parts have the same layers on both sides of the flex.
+  const flexCopper = cu => cu.slice(Math.max(0, (cu.length >> 1) - 1), (cu.length >> 1) + 1);
   // A flex substack sharing the given master copper keys: coverlay, adhesive,
   // copper, polyimide core, ... mirrored at the bottom.
   function flexLayers(keys, master) {
@@ -491,8 +514,8 @@ globalThis.WaffleStackup = (() => {
   // most of its length still takes it as its own: WaffleSI.nominalRefs). With no outline, any area counts.
   // references(layers, key, copper): [above, below], on each side of copper layer key the first copper
   // layer outward that is a Plane layer or in copper, null for none.
-  const copperFill = i => Array.isArray(i.points) && i.points.length >= 3 &&
-    (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout);
+  const copperFill = i => (i.kind === "polygon" ? !(i.cutout || i.shelved || i.keepout) : (i.kind === "track" || i.kind === "graphic") && !!i.fill && i.closed !== false && !i.keepout) &&
+    globalThis.WafflePackedBoard.pointCount(i) >= 3;
   function referenceCopper(pours, items, isNet, outline) {
     const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
     for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
@@ -687,7 +710,7 @@ globalThis.WaffleStackup = (() => {
       const [from, to] = copperIndex(a) <= copperIndex(b) ? [a, b] : [b, a];
       const id = from + "|" + to;
       if (!pairs.has(id)) {
-        const i = keys.indexOf(from), j = keys.indexOf(to), valid = i >= 0 && j >= 0 && i !== j;
+        const i = keys.indexOf(from), j = keys.indexOf(to), valid = i >= 0 && j >= 0 && (i !== j || keys.length === 1);
         const kind = from === top && to === bottom ? "through" : from === top || to === bottom ? "blind" : "buried";
         pairs.set(id, {from, to, kind, name:pairName(stack, from, to), vias:0, pads:0, npth:0, defined:kind === "through", valid,
           fileFunction:valid ? "Plated," + (i + 1) + "," + (j + 1) + "," + (kind === "through" ? "PTH" : kind === "blind" ? "Blind" : "Buried") : "",
@@ -872,6 +895,7 @@ globalThis.WaffleStackup = (() => {
     try {Object.assign(stack, cleanExtras(opts.extras ?? remapExtras(before, target), stack));}
     catch (error) {issues.push(error.message);}
     keepUnknown(stack, before, STACK_KEYS);
+    keepSaved(stack, doc?.stackup);
     for (const [k, v] of map) if (v === null) map.delete(k);
     return issues.length ? {ok:false, problems:issues} : {ok:true, problems:[], stackup:stack, map};
   }
@@ -1178,7 +1202,7 @@ globalThis.WaffleStackup = (() => {
         window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step,
         solver:"field-solver", solverQuality:fResult.quality, stale:false, fieldSig:fSig, closedForm:cf.ok ? cf : null, deltaPct};
       if (fab) out.limits = L;
-      if (!out.within) out.warning = "Width " + r4(fWidth) + " mm gives " + fResult.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
+      if (!out.within) Waffle.units.record(Object.assign(out, {warning:["Width ", fWidth, " gives " + fResult.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %."]}), "warning");
       if (diff) {
         const a = tol > 0 ? sGap(target * (1 - tol)) : {s:fGap}, b = tol > 0 ? sGap(target * (1 + tol)) : {s:fGap};
         out.minGap = r4(Math.min(a.s, b.s)); out.maxGap = r4(Math.max(a.s, b.s));
@@ -1197,12 +1221,12 @@ globalThis.WaffleStackup = (() => {
         // widen the gap (Zdiff rises with the gap) up to maxGapPerH * h.
         const sMax = Math.max(geom.s * 1.001, SOLVER_POLICY.maxGapPerH * hRef), q = I.synthesize({...geom, w:lim.min}, {target, vary:"s", min:geom.s, max:sMax});
         if (q.ok) {geom.s = q.s; step = "pin-width";}
-        else return {error:"The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.", unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base, ...meta};
+        else return Waffle.units.record({error:["The target needs a width below the fab minimum ", lim.min, " even at gap ", sMax, "."], unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base, ...meta}, "error");
       } else if (!r.ok) {
         if (!fab) return {error:r.error, width:r4(width), geometry:g, solved, stack:sub.id, ...meta};
         const need = I.synthesize(geom, {target, min:0.001, max:100}).w, low = r.w === lim.min;
-        return {error:low ? "The target needs " + r4(need) + " mm, below the fab minimum width " + r4(lim.min) + " mm." : "The target needs " + r4(need) + " mm, above the " + lim.max + " mm width limit.",
-          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base, ...meta};
+        return Waffle.units.record({error:low ? ["The target needs ", need, ", below the fab minimum width ", lim.min, "."] : ["The target needs ", need, ", above the ", lim.max, " width limit."],
+          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base, ...meta}, "error");
       }
     }
     const result = I.solve({...geom, w:width});
@@ -1218,7 +1242,7 @@ globalThis.WaffleStackup = (() => {
       minWidth:r4(Math.min(lo.w, hi.w)), maxWidth:r4(Math.max(lo.w, hi.w)), within:Math.abs(fixedZ - target) <= target * tol * (1 + 1e-9) + 1e-9, result, geometry:g, geom:{...geom, w:width},
       window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step, ...meta};
     if (fab) out.limits = L;
-    if (!out.within) out.warning = "Width " + r4(width) + " mm gives " + result.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
+    if (!out.within) Waffle.units.record(Object.assign(out, {warning:["Width ", width, " gives " + result.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %."]}), "warning");
     if (diff) {
       const a = tol > 0 ? sGap(target * (1 - tol)) : {s:geom.s}, b = tol > 0 ? sGap(target * (1 + tol)) : {s:geom.s};
       out.minGap = r4(Math.min(a.s, b.s)); out.maxGap = r4(Math.max(a.s, b.s));
@@ -1363,10 +1387,9 @@ globalThis.WaffleStackup = (() => {
       lines.push("(layer " + q(name(l)) + " (type \"copper\") (thickness " + num(l.thickness) + "))");
       if (i === n - 1) return;
       const between = list.slice(list.indexOf(l) + 1, list.indexOf(cu[i + 1])).filter(v => INSULATING.has(v.type));
-      const h = sum(between.map(v => v.thickness)), main = between.find(v => v.type === "Dielectric") || between[0];
-      const dk = sum(between.map(v => v.thickness * (v.dk || CORE.dk))) / h, df = sum(between.map(v => v.thickness * (v.df ?? CORE.df))) / h;
-      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + (main.color ? "(color " + q(main.color) + ") " : "") + "(thickness " + num(h) + ") (material " + q(main.material || "FR4") +
-        ") (epsilon_r " + num(dk) + ") (loss_tangent " + num(df) + "))");
+      const main = between.find(v => v.type === "Dielectric") || between[0];
+      const sheet = v => (v.color ? "(color " + q(v.color) + ") " : "") + "(thickness " + num(v.thickness) + ") (material " + q(v.material || "FR4") + ") (epsilon_r " + num(v.dk || CORE.dk) + ") (loss_tangent " + num(v.df ?? CORE.df) + ")";
+      lines.push("(layer " + q("dielectric " + ++d) + " (type " + q(main.dielectric === "Prepreg" ? "prepreg" : "core") + ") " + between.map(sheet).join(" addsublayer ") + ")");
     });
     if (bottom.mask) lines.push(bottom.mask);
     if (bottom.silk) lines.push(bottom.silk);
@@ -1377,7 +1400,7 @@ globalThis.WaffleStackup = (() => {
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
     stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
-    substacks, flexLayers, flexRows, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
+    substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
     MAX_COPPER, DIELECTRICS, INSULATING:Object.freeze({has:type => INSULATING.has(type)}), SOLVER_QUALITIES, hasDkType, hasDfType, round, sum, total, copperOf, r4,

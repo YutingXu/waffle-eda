@@ -149,7 +149,8 @@ globalThis.WaffleLivePourClient = (() => {
             known,
             failed,
             variant: payload?.variant ?? globalThis.WaffleEngine?.variant,
-            length: payload?.length != null ? !!payload.length : !!globalThis.WaffleLength
+            length: payload?.length != null ? !!payload.length : !!globalThis.WaffleLength,
+            negation: WaffleSchAppearance.singleNegation()
           });
         } catch (error) {
           finishSpec(request, error);
@@ -413,7 +414,7 @@ globalThis.WaffleLivePourClient = (() => {
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
       const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
-        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength}, still, async id => {
+        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, still, async id => {
         let item;
         do {
           if (!still() || active?.id !== id) throw moved();

@@ -228,6 +228,17 @@ class IndependentReader(unittest.TestCase):
                          [("Up", 270 * 10**9, None), ("Down", 90 * 10**9, None), ("Half turn up", 180 * 10**9, None),
                           ("Half turn down", 180 * 10**9, -180 * 10**9)])
 
+    def test_pour_minimum_clearance(self):
+        # clearanceMode "minimum" on a polygon: its clearance is the least it keeps. Without it the clearance replaces the rules'.
+        folder = ROOT / "pour-minimum-clearance"
+        _, _, project, issues = read_file(folder / "Pour Minimum Clearance.waffle")
+        self.assertFalse(issues)
+        ref = next(record for record, _ in project.values() if record["kind"] == "document")
+        header, _, records, diagnostics = read_file(folder / ref["path"])
+        self.assertEqual((header["formatVersion"], header["requires"], diagnostics), ("2.0", [], {}))
+        self.assertEqual([(record["clearance"], record.get("clearanceMode")) for record, _ in records.values() if record["kind"] == "polygon"],
+                         [(200000, "minimum"), (200000, None)])
+
     def test_board_revisions(self):
         # Board revisions: each revision is its own setting, boardRevision.<id>, a value {format: "waffle-revision-2",
         # order, entry, packs}: the entry with its snapshot's root and the assets it names, and the chunk packs it reads.

@@ -51,39 +51,45 @@ globalThis.WaffleParameterManager = (() => {
 
   function createSession(project, opts = {}) {
     const scope = ["parts", "selected", "documents", "project"].includes(opts.scope) ? opts.scope : "parts";
-    const defs = opts.defs || new Map((project?.library || []).map(d => [d.id, d]));
     const selectedSet = opts.selectedIds ? new Set(opts.selectedIds) : null, activeDocId = opts.docId || null;
-    const sheets = (project?.documents || []).filter(d => d.kind === "schematic");
-    const rows = [], colSet = new Set();
+    const colSet = new Set();
+    let rows, byKey;
+    follow(project, opts.defs);
 
-    if (scope === "parts" || scope === "selected") {
-      colSet.add(COMMENT);
-      for (const doc of sheets) {
-        if (scope === "selected" && activeDocId && doc.id !== activeDocId) continue;
-        const masked = globalThis.WaffleSchObjects?.maskedIds?.(doc, defs);
-        for (const item of doc.items) {
-          if (item.kind !== "part" || masked?.has(item.id) || (scope === "selected" && selectedSet && !selectedSet.has(item.id))) continue;
-          const def = defs.get(item.def), params = readPartParams(item, def);
-          for (const k of params.keys()) colSet.add(k);
-          rows.push({key: doc.id + ":" + item.id, kind: "part", doc, docId: doc.id, sheet: doc.name || "", item, def, target: item.ref || item.id, symbol: def?.name || "", baseComment: String(item.value ?? ""), params});
-        }
-      }
-      rows.sort((a, b) => natural(a.sheet, b.sheet) || natural(a.target, b.target));
-    } else {
-      for (const k of SHEET_DEFAULTS) colSet.add(k);
-      const fillBag = (params, bag) => { for (const [k, v] of bagEntries(bag)) { colSet.add(k); params.set(k, {value: rawVal(v), own: true, inherited: false, show: false}); } };
-      if (scope === "documents") {
+    // Reads the rows of the project as it is now; the staged changes stay, by row and parameter.
+    function follow(next, defs = new Map((next?.library || []).map(d => [d.id, d]))) {
+      project = next; rows = [];
+      const sheets = (project?.documents || []).filter(d => d.kind === "schematic");
+      if (scope === "parts" || scope === "selected") {
+        colSet.add(COMMENT);
         for (const doc of sheets) {
-          const params = new Map(); fillBag(params, doc.parameters); fillBag(params, doc.sheet?.params);
-          rows.push({key: doc.id, kind: "document", doc, docId: doc.id, sheet: doc.name || "", target: doc.name || doc.id, symbol: "", params});
+          if (scope === "selected" && activeDocId && doc.id !== activeDocId) continue;
+          const masked = globalThis.WaffleSchObjects?.maskedIds?.(doc, defs);
+          for (const item of doc.items) {
+            if (item.kind !== "part" || masked?.has(item.id) || (scope === "selected" && selectedSet && !selectedSet.has(item.id))) continue;
+            const def = defs.get(item.def), params = readPartParams(item, def);
+            for (const k of params.keys()) colSet.add(k);
+            rows.push({key: doc.id + ":" + item.id, kind: "part", doc, docId: doc.id, sheet: doc.name || "", item, def, target: item.ref || item.id, symbol: def?.name || "", baseComment: String(item.value ?? ""), params});
+          }
         }
+        rows.sort((a, b) => natural(a.sheet, b.sheet) || natural(a.target, b.target));
       } else {
-        const params = new Map(); fillBag(params, project?.parameters);
-        rows.push({key: "project", kind: "project", doc: null, docId: null, sheet: "Project", target: project?.name || "Project", symbol: "", params});
+        for (const k of SHEET_DEFAULTS) colSet.add(k);
+        const fillBag = (params, bag) => { for (const [k, v] of bagEntries(bag)) { colSet.add(k); params.set(k, {value: rawVal(v), own: true, inherited: false, show: false}); } };
+        if (scope === "documents") {
+          for (const doc of sheets) {
+            const params = new Map(); fillBag(params, doc.parameters); fillBag(params, doc.sheet?.params);
+            rows.push({key: doc.id, kind: "document", doc, docId: doc.id, sheet: doc.name || "", target: doc.name || doc.id, symbol: "", params});
+          }
+        } else {
+          const params = new Map(); fillBag(params, project?.parameters);
+          rows.push({key: "project", kind: "project", doc: null, docId: null, sheet: "Project", target: project?.name || "Project", symbol: "", params});
+        }
       }
+      byKey = new Map(rows.map(r => [r.key, r]));
     }
 
-    const byKey = new Map(rows.map(r => [r.key, r])), staged = new Map(), declined = new Set();
+    const staged = new Map(), declined = new Set();
     const changeId = (rowKey, param, kind) => rowKey + "\0" + param + "\0" + kind;
     const ensureRowMap = rowKey => { let m = staged.get(rowKey); if (!m) staged.set(rowKey, m = new Map()); return m; };
     const pickRows = rowKeys => !rowKeys ? rows : (() => { const s = rowKeys instanceof Set ? rowKeys : new Set(rowKeys); return rows.filter(r => s.has(r.key)); })();
@@ -268,7 +274,7 @@ globalThis.WaffleParameterManager = (() => {
       return {applied, touchedScopes};
     }
 
-    return {scope, rows, columns, currentCell, set, remove, setShow, addColumn, removeColumn, renameColumn, fillColumn, findReplace, preview, setAccepted, setAllAccepted, revertAll, apply};
+    return {scope, get rows() { return rows; }, follow, columns, currentCell, set, remove, setShow, addColumn, removeColumn, renameColumn, fillColumn, findReplace, preview, setAccepted, setAllAccepted, revertAll, apply};
   }
 
   // ------------------------------------------------------------------ UI
@@ -278,10 +284,10 @@ globalThis.WaffleParameterManager = (() => {
   async function open(host, opts = {}) {
     if (!host?.project?.()) return null;
     // The staged changes apply to the project, draft and sheet the manager opened on, or not at all.
-    const cmd = WaffleProjectSession.command(host), project = cmd.project;
+    const cmd = WaffleProjectSession.command(host);
     const K = WaffleUIKit;
     let scope = opts.scope || "parts", view = "edit", filterText = "";
-    const makeSession = () => createSession(project, {scope, defs: host.defs?.(), docId: host.doc?.()?.id, selectedIds: host.selection?.()});
+    const makeSession = () => createSession(cmd.project, {scope, defs: cmd.defs, docId: host.doc?.()?.id, selectedIds: host.selection?.()});
     let session = makeSession(), visibleRows = [], previewRows = [], curCols = [], curColsSig = "", searchTimer = 0, selAll = null, editEmpty = null;
     const pickedRows = new Set();
     const isPartScope = () => scope === "parts" || scope === "selected";
@@ -348,6 +354,10 @@ globalThis.WaffleParameterManager = (() => {
 
     const applyChanges = {label: "Apply changes", role: "primary", run: () => {
       if (!session.preview().summary.accepted) return;
+      // What is applied is what was on show: a design that changed underneath is shown first.
+      const shown = JSON.stringify(session.preview().changes);
+      session.follow(cmd.project, cmd.defs);
+      if (JSON.stringify(session.preview().changes) !== shown) { render(); dlg.update({status: K.statusLine("The project changed. Review the changes again.", {tone: "danger"})}); return false; }
       let res = null;
       if (cmd.edit(() => { res = session.apply({acceptedOnly: true}); }, "Parameter manager", () => res?.touchedScopes || []) === false) {
         dlg.update({status: K.statusLine(host.lastInfo(), {tone: "danger"})});

@@ -249,7 +249,7 @@ globalThis.WaffleXSignals = (() => {
     const topologies = acc && to.length > 1 ? {[acc.name]: {source: from, order: [...to]}} : {};
     return {preset: o.preset || "ddr4", from, to, xSignals: found, classes: Object.fromEntries(clsList.map(g => [g.name, g.members])), kinds: Object.fromEntries(clsList.map(g => [g.name, g.kind])),
       pairs, rules, topologies, unmatched,
-      summary: found.length + " xSignals in " + clsList.length + " classes (" + clsList.map(g => g.name + " " + g.members.length).join(", ") + ")" + (unmatched.length ? "; " + unmatched.length + " not classified" : "")};
+      summary: found.length + (found.length === 1 ? " xSignal" : " xSignals") + " in " + clsList.length + (clsList.length === 1 ? " class" : " classes") + " (" + clsList.map(g => g.name + " " + g.members.length).join(", ") + ")" + (unmatched.length ? "; " + unmatched.length + " not classified" : "")};
   }
   // What apply() writes, as the undo journal's hints: the signal model and the rule book (what a rule edit
   // writes) and the board's topology orders. No object's content.
@@ -343,7 +343,7 @@ globalThis.WaffleXSignals = (() => {
         const nets = netsOf(doc, x, parts), r = rules.find(q => q.m1({kind:"signal",name:x.name,net:nets[0] || "",xSignal:x.name}));
         if (!r || filterNets && !nets.some(n => filterNets.has(n))) continue;
         const m = run(x); if (m.unrouted) continue;
-        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < min, high = max != null && v - 1e-6 > max;
+        const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < (ps ? min : R.least(min, 1e-6)), high = max != null && v - 1e-6 > (ps ? max : R.most(max, 1e-6));
         if (!low && !high) continue;
         const at = firstAt(doc, m.nets);
         const base = {id: at?.id ?? null, title: "xSignal " + x.name + " (" + m.nets.join(" → ") + ")", what: ps ? "Delay" : "Length", at: at?.at ?? null, xSignal: x.name};
@@ -362,7 +362,7 @@ globalThis.WaffleXSignals = (() => {
         const at = m.at ? {id: m.id, at: m.at} : firstAt(doc, m.nets);
         const what = m.status === "skew" ? (ps ? "Phase skew" : "Intra-pair skew") : ps ? "Delay" : "Length";
         const v = {id: at?.id ?? null, title: "xSignal " + m.name + (m.nets?.length ? " (" + m.nets.join(" → ") + ")" : ""), what, at: at?.at ?? null, xSignal: m.name,
-          detail: m.note + (ps ? " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : " (target " + ev.target.toFixed(3) + " mm ±" + g.tolerance + " mm)")};
+          detail: ps ? m.note + " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : [...m.said, " (target ", ev.target, " ±", g.tolerance, ")"]};
         if (ps) { v.unit = "ps"; v.delay = {actual: m.status === "skew" ? Math.abs(m.skewDelay || 0) : m.delay, required: m.status === "skew" ? g.pairDelayTolerance : ev.targetDelay, limit: m.status === "long" || m.status === "skew" ? "max" : "min"}; }
         else { v.actual = m.status === "skew" ? Math.abs(m.skew || 0) : m.length; v.required = m.status === "skew" ? g.pairTolerance : m.status === "long" ? ev.target + g.tolerance : ev.target - g.tolerance; v.target = ev.target; v.limit = m.status === "long" || m.status === "skew" ? "max" : "min"; }
         flag(r, v);
@@ -501,18 +501,24 @@ globalThis.WaffleXSignals = (() => {
     return svg;
   }
   let dlg = null;
+  const val = v => typeof v === "function" ? v() : v;
+  // The board as it is now: the project can come back as new objects while the dialog is open.
+  function boardNow(host, id) {
+    const project = val(host.project), board = project.documents.find(d => d.id === id);
+    return board && {project, board, defs: val(host.defs)};
+  }
   async function open(host) {
     if (dlg?.open) { dlg.focus?.(); return dlg; }
-    const val = v => typeof v === "function" ? v() : v;
-    const project = val(host.project), cur = val(host.doc);
-    const board = Waffle.currentBoard(project, cur);
+    let project = val(host.project), board = Waffle.currentBoard(project, val(host.doc)), defs = val(host.defs);
     if (!board) { host.info?.("Open a board layout first."); return null; }
-    const capture = () => typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, revision: true}) : host.isCurrent;
-    let owner = capture();
+    const owner = typeof host.project === "function" ? WaffleProjectSession.capture(host, {document: true, object: false}) : host.isCurrent;
     const K = await WaffleLazy.need("WaffleUIKit");
     if (owner?.() === false || dlg?.open) return dlg;
-    const active = () => dialog.open && owner?.() !== false && project.documents.includes(board);
-    const defs = val(host.defs);
+    const active = () => {
+      const now = dialog.open && owner?.() !== false && boardNow(host, board.id);
+      if (now) ({project, board, defs} = now);
+      return !!now;
+    };
     const parts = [...partsByRef(board).values()].sort((a, b) => natural(a.ref, b.ref));
     const ics = parts.filter(p => Object.keys(p.pinNets || {}).length >= 8);
     const pool = ics.length ? ics : parts;
@@ -564,26 +570,27 @@ globalThis.WaffleXSignals = (() => {
     let current = null;
     const create = {label: "Create xSignals", role: "primary", title: "Write the xSignals, classes and rules to the board", run: () => {
       if (!current?.xSignals.length || !active()) return false;
+      const shown = JSON.stringify(current);
+      preview();
+      if (JSON.stringify(current) !== shown) { statusSr.textContent = "The board changed. Review the changes again."; host.info?.(statusSr.textContent); return false; }
       let res = null;
       try {
         if (host.edit(() => { res = apply(board, current, {rules: rulesBox.checked, project}); }, undefined, applyHint(board)) === false) return false;
       } catch (e) { statusSr.textContent = e.message; return false; }
-      host.info?.("Created " + res.added + " xSignals (" + res.updated + " updated) in " + res.classes + " classes" + (res.rules ? ", " + res.rules + " rules" : "") + ".");
+      host.info?.("Created " + res.added + (res.added === 1 ? " xSignal" : " xSignals") + " (" + res.updated + " updated) in " + res.classes + (res.classes === 1 ? " class" : " classes") + (res.rules ? ", " + res.rules + (res.rules === 1 ? " rule" : " rules") : "") + ".");
       host.invalidate?.();
     }};
     const importDelays = {label: "Import pin delays…", role: "utility", title: "Package pin delays (CSV: Designator, Pin, Delay ps or Length mm)", run: async () => {
       try {
         if (!active()) return false;
-        const start = owner;
         const f = await (host.pickFile || globalThis.WaffleIO?.pickFile)?.([".csv", ".tsv", ".txt"]);
         const text = typeof f === "string" ? f : await f?.text?.();
-        if (!text || start !== owner || !active()) return false;
+        if (!text || !active()) return false;
         const touched = [];
         let r;
         if (host.edit(() => { r = importPinDelays(board, text, {touched}); }, undefined, () => [{doc: board, items: touched}]) === false) return false;
-        owner = capture();
         preview();
-        const msg = "Imported " + r.pins + " pin delays for " + r.parts.length + " parts" + Waffle.locks.kept(r.locked.length) + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
+        const msg = "Imported " + r.pins + (r.pins === 1 ? " pin delay" : " pin delays") + " for " + r.parts.length + (r.parts.length === 1 ? " part" : " parts") + Waffle.locks.kept(r.locked.length) + (r.unknown.length ? "; unknown: " + r.unknown.join(", ") : "") + ".";
         statusSr.textContent = msg; host.info?.(msg);
       } catch (e) { if (active()) { statusSr.textContent = e.message; host.info?.(e.message); } }
       return false;
@@ -593,7 +600,7 @@ globalThis.WaffleXSignals = (() => {
       text: text ? undefined : "Check that the selected source and load components share nets or series passives from the schematic.", centred: true});
     function preview() {
       const p = PRESETS[preset.value] || PRESETS.ddr4;
-      tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + +(p.lane * 0.15).toFixed(2) + " mm match";
+      tolBadge.textContent = p.basis === "delay" ? "±" + p.lane + " ps match" : "±" + Waffle.units.format(p.lane * 0.15, project.units, project.units === "mil" ? 1 : 2) + " match";
       prefix.placeholder = p.label.replace(/\W/g, "") + "_";
       const sel = selectedLoads();
       loadsCount.textContent = String(sel.length);
@@ -610,7 +617,7 @@ globalThis.WaffleXSignals = (() => {
         else delete xsBadge.dataset.tone;
         clsBadge.textContent = clsCount + " class" + (clsCount === 1 ? "" : "es");
         statusSr.textContent = current.summary;
-        if (button) { button.disabled = !current.xSignals.length; button.textContent = current.xSignals.length ? "Create " + current.xSignals.length + " xSignals" : "Create xSignals"; }
+        if (button) { button.disabled = !current.xSignals.length; button.textContent = current.xSignals.length ? "Create " + current.xSignals.length + (current.xSignals.length === 1 ? " xSignal" : " xSignals") : "Create xSignals"; }
         if (!current.xSignals.length) out.replaceChildren(noPaths());
         else {
           const table = el("table", null, "ui-table"), thead = el("thead"), tr = el("tr");
@@ -628,7 +635,7 @@ globalThis.WaffleXSignals = (() => {
         }
         if (current.rules.length && rulesBox.checked) {
           const ul = el("ul", null, "xs-rules");
-          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + r.tolerance + " mm" : "Routing Topology " + r.topology + ", max stub " + r.maxStub + " mm")));
+          for (const r of current.rules) ul.append(el("li", r.name + ": " + (r.type === "matchedDelays" ? "Matched Delays ±" + r.tolerance + " ps" + (r.withinPair ? ", pairs ±" + r.pairTolerance + " ps" : "") : r.type === "relativeDelay" ? "Relative Delay " + r.minOffset + " to " + r.maxOffset + " ps" : r.type === "matchedLengths" ? "Matched Lengths ±" + Waffle.units.format(r.tolerance, project.units) : "Routing Topology " + r.topology + ", max stub " + Waffle.units.format(r.maxStub, project.units))));
           rulesSummary.append(K.section("Rules to create", {}, ul));
           rulesSummary.hidden = false;
         }

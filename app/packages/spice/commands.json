@@ -1,0 +1,12 @@
+{
+  "commands": [
+    {"command": "simulate", "title": "Mixed sim (SPICE simulation panel)", "category": "Design", "when": "schematic", "short": "Mixed sim", "order": 2920},
+    {"command": "simulate-op", "title": "Simulate: operating point", "category": "Design", "when": "schematic"},
+    {"command": "simulate-dc", "title": "Simulate: DC sweep", "category": "Design", "when": "schematic"},
+    {"command": "simulate-ac", "title": "Simulate: AC analysis", "category": "Design", "when": "schematic"},
+    {"command": "simulate-tran", "title": "Simulate: transient analysis", "category": "Design", "when": "schematic"}
+  ],
+  "keybindings": [
+    {"command": "simulate", "key": "F9", "when": "schematic", "was": "", "order": 2950}
+  ]
+}

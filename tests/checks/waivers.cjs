@@ -9,7 +9,7 @@
 //   - diffs: added, removed, changed and stale waivers in the "waivers" category.
 // Run: scripts/test-jsc.sh waivers   (or node tests/checks/waivers.cjs)
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "eco", "insights", "erc-findings", "checks", "waivers", "drc-waivers", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "messages", "erc", "eco", "insights", "erc-findings", "dfm-findings", "insights-findings", "checks", "waivers", "drc-waivers", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const W = WaffleWaivers, K = WaffleChecks, A = Waffle, DW = WaffleDRCWaivers;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -114,7 +114,7 @@ test("waivers survive validation and save; malformed records are ignored", () =>
 test("merged problems are waived as the engine's own finding", () => {
   const {p, board} = fixture();
   const drc = WaffleDRCFindings.fromDRC({type: "annularRing", ruleName: "Ring", id: "v1", actual: .05, required: .1, limit: "min", title: "Via"}, board);
-  const dfm = K.fromDFM({check: "ring", level: "error", title: "Annular ring", text: "below 0.13", id: "v1", actual: .05, required: .13}, board, "jlc");
+  const dfm = WaffleDFMFindings.fromDFM({check: "ring", level: "error", title: "Annular ring", text: "below 0.13", id: "v1", actual: .05, required: .13}, board, "jlc");
   const [merged] = WaffleFindings.merge([drc, dfm]);
   const w = W.waive(p, merged, {note: "fab ok"});
   assert.deepEqual([w.check, w.key], ["layout.fab.ring", dfm.key], "the fab's finding won: it is waived as the fab's own finding");
