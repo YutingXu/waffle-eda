@@ -62,14 +62,16 @@ globalThis.WaffleGerberComponents = (() => {
   }
 
   // The Gerber job file (Ucamco, Gerber Job File Format): which file is which layer, and the board's size and thickness.
+  // The revision is the output job's (option `revision`), else the project's working revision.
   function jobFile(model, plan) {
     const board = model.panel ? model.panel.instances[0]?.board ?? model.doc : model.doc, b = model.extents || [0, 0, 0, 0], round = v => +v.toFixed(4);
+    const revision = plan.options.revision ?? WaffleRevisionRecord.working(model.project)?.letter.trim() ?? "";
     const gerbers = plan.files.flatMap(f => f.layer ? [[f.name, f.layer.fileFunction, f.layer.polarity]]
       : f.kind === "drillmap" ? [[f.name, "Drillmap", "Positive"]]
       : f.kind === "components" && f.side ? [[f.name, fileFunction(model, f.side), "Positive"]] : []);
     return JSON.stringify({
       Header: {GenerationSoftware: {Vendor: "Waffle", Application: "Waffle", Version: F.VERSION}, CreationDate: F.isoDate(plan.options.date)},
-      GeneralSpecs: {ProjectId: {Name: model.doc.name, GUID: WaffleKiCadRecords.uid(model.doc.id), Revision: String(model.project.revision ?? "")},
+      GeneralSpecs: {ProjectId: {Name: model.doc.name, GUID: WaffleKiCadRecords.uid(model.doc.id), Revision: revision},
         Size: {X: round(b[2] - b[0]), Y: round(b[3] - b[1])}, LayerNumber: model.stack.length, BoardThickness: round(WaffleStackup.thickness(board, model.defs))},
       FilesAttributes: gerbers.map(([Path, FileFunction, FilePolarity]) => ({Path, FileFunction, FilePolarity}))}, null, 2) + "\n";
   }

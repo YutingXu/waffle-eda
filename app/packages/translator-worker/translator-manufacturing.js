@@ -163,10 +163,12 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     for (const [kind, key] of [["ipc356", "ipc356"], ["components", "x3"]]) if (requested?.has(kind) && settings[key] !== false) planSettings[key] = true;
     if (planSettings.x3) globalThis.WaffleLoadExportModules?.(["gerber-components"]);
     const catalogue = writers?.catalogue(fm) ?? F.gerberLayers(fm), plan = F.plan(fm,{...planSettings,date,fileStem},catalogue,writers);
-    const selected = plan.files.filter(f => (!fileName || f.name === fileName) &&
-      (id !== "gerber" || f.kind === "gerber" || f.kind === "drillmap") &&
+    // The readme and the Gerber job file list the plan's files, so the plan keeps only the set that was asked for.
+    // fileName takes one file of that set.
+    plan.files = plan.files.filter(f => (id !== "gerber" || f.kind === "gerber" || f.kind === "drillmap") &&
       (id !== "excellon" || f.kind === "drill") && (!requested || requested.has(f.kind)) &&
       (!profileOnly || f.layer?.key === "outline"));
+    const selected = fileName ? plan.files.filter(f => f.name === fileName) : plan.files;
     if (fileName && !selected.length) throw Error("The requested output is absent from the current fabrication plan.");
     const files = [], descriptors = [], extraWarnings = [];
     const baseWarnings = new Set(F.warnings(fm));

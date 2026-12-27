@@ -1481,7 +1481,7 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("%TF.FileFunction,Component,L1,Top*%", top)
         self.assertRegex(top, r"%TO\.C,\w+\*%\n%TO\.CRot,[\d.]+\*%")
         job = json.loads(next(body for name, body in x3.items() if name.endswith(".gbrjob")))
-        self.assertLessEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
+        self.assertEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
         packed = self.tool("generate_fabrication", {"zip": True, "output_dir": "release", "date": "2026-01-02T03:04:05Z", "units": "in",
                                                     "include": ["gerber", "drill", "pnp"]})
         import zipfile

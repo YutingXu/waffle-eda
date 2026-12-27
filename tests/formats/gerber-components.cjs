@@ -169,9 +169,39 @@ function onPads(components, {p, d}, per = 1) {
   const b = board(), run = options => J.run(b.p, {name: "Set", folder: "", outputs: [{kind: "gerber", options}]}, {date}), names = r => r.files.map(f => f.name).filter(n => /Components|gbrjob/.test(n));
   assert.equal(J.KINDS.gerber.fields.find(f => f[0] === "x3")[3], false);
   assert.deepEqual(names(run({})), []);
+  const summary = options => run(options).report.outputs[0].summary;
+  assert.match(summary({}), /^\d+ Gerber layers, 1 drill file$/); assert.equal(summary({x3: true}), summary({}), "component files and the job file are no Gerber layers");
   assert.equal(names(run({x3: true})).length, 3); assert.deepEqual(names(run({x3: true, profileOnly: true})), []);
   const bare = run({x3: true, x2: false});
   assert.deepEqual(names(bare), [], "RS-274X without attributes has nothing to say of a component"); assert.match(JSON.stringify(bare.steps ?? bare), /component files were left out/i);
+}
+
+// ---- the job file and the readme name the files that were written, and no others ------
+{
+  const b = board(), set = options => J.run(b.p, {name: "Set", folder: "", outputs: [{kind: "gerber", options: {x3: true, ...options}}]}, {date}).files.map(f => ({...f, name: f.name.replace("Gerber/", "")}));
+  const make = more => WaffleTranslators.export("fabrication", b.p, {documentId: b.d.id, date: date.toISOString(), ...more}).files.map(f => ({name: f.name, data: f.text}));
+  const find = (files, end) => text(files.find(f => f.name.endsWith(end)).data);
+  for (const [why, files] of [["a job", set({})], ["a job without drill files", set({drill: false})], ["component files alone", make({include: ["components"]})],
+    ["films and component files", make({include: ["gerber", "components"]})], ["everything", make({x3: true})]]) {
+    const names = files.map(f => f.name), films = names.filter(n => /\.(G[A-Z0-9]+|gbr)$/.test(n));
+    assert.deepEqual(JSON.parse(find(files, ".gbrjob")).FilesAttributes.map(f => f.Path).sort(), films.sort(), why);
+    if (names.some(n => n.endsWith("Readme.txt"))) assert.deepEqual([...find(files, "Readme.txt").split("Files:\r\n")[1].split("\r\n\r\n")[0].matchAll(/^  (.+?\.\w+) /gm)].map(m => m[1]),
+      names.filter(n => !n.endsWith("Readme.txt")), why + ": the readme");
+  }
+  // One file of a set, as the dialog exports it, still names the whole set.
+  assert.equal(make({x3: true, fileName: "Kit.gbrjob"})[0].data, find(make({x3: true}), ".gbrjob"));
+}
+
+// ---- the revision -------------------------------------------------------------------
+{
+  const b = board(), of = data => JSON.parse(text(data)).GeneralSpecs.ProjectId.Revision, set = {name: "Set", folder: "", outputs: [{kind: "gerber", options: {x3: true}}]};
+  const made = () => of(WaffleTranslators.export("fabrication", b.p, {documentId: b.d.id, date: date.toISOString(), include: ["components"]}).files.at(-1).text);
+  const run = (job, more) => { const r = J.run(b.p, job, {date, ...more}); assert.equal(of(r.files.find(f => f.name.endsWith(".gbrjob")).data), r.report.revision, "the job's own report says the same"); return r.report.revision; };
+  assert.equal(made(), "", "a project without a revision");
+  b.p.revision = {id: "rev-b", letter: "B", status: "draft"};
+  assert.equal(made(), "B"); assert.equal(run(set), "B");
+  assert.equal(run({...set, revision: "C2"}), "C2", "a job's own revision");
+  assert.equal(run(set, {translate: (id, p, o) => WaffleTranslators.export(id, p, o), revision: "D"}), "D", "through the translator, as the app runs a job");
 }
 
 // ---- a panel, with one board turned over -------------------------------------------

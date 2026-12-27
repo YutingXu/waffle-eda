@@ -526,8 +526,8 @@ globalThis.WaffleOutputJobs = (() => {
       finish({files:jobFiles(r), warnings:r.details.warnings, parts:r.details.files.find(f => f.kind === "pnp")?.stats.components}));
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
     const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
-    const files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
+    plan.files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
+    return finish({files:plan.files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";
@@ -564,10 +564,10 @@ globalThis.WaffleOutputJobs = (() => {
       // Component files are nothing but attributes, so a set without them (RS-274X alone) cannot have them.
       const x3 = opt.x3 === true && opt.x2 !== false && opt.profileOnly !== true;
       if (x3) kinds.push("components");
-      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme"), x3}, r => {
+      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme"), x3, revision:ctx.vars.rev}, r => {
         if (opt.x3 === true && opt.x2 === false) r.warnings = [...r.warnings, "The component files were left out: this output writes Gerber without attributes, and they hold nothing else."];
         if (opt.x2 === false) r.files = r.files.map(f => /\.G[A-Z0-9]+$/i.test(f.name) ? {...f, data:stripX2(f.data)} : f);
-        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.GD1$/i.test(f.name)).length;
+        const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.(GD1|GBR|GBRJOB)$/i.test(f.name)).length;
         const drills = r.files.filter(f => /\.TXT$/.test(f.name)).length;
         if (opt.pack) {
           const zipName = expand(opt.pack, ctx.vars) || "Gerber.zip";
