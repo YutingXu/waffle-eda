@@ -424,7 +424,9 @@ globalThis.WafflePCBAppearance = (() => {
       Object.values(p.padStack||{}).some(row=>row&&noWider(row.w??row.diameter??w,row.h??row.diameter??h));
   }
   function bareOn(p,parent,layer,board){
-    if(!mayBeBare(p)||p.kind!=="via"&&!padPlated(p,parent)||!WaffleLayers.holeOn(p,parent,layer,board))return false;
+    return mayBeBare(p)&&(p.kind==="via"||padPlated(p,parent))&&WaffleLayers.holeOn(p,parent,layer,board)&&landless(p,parent,layer);
+  }
+  function landless(p,parent,layer){
     const land=WaffleLayers.onLayer(padLayer(parent,p),layer,p)?landGeometry(p,layer):null;
     return !land||land.holeOnly;
   }
@@ -433,6 +435,22 @@ globalThis.WafflePCBAppearance = (() => {
     WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null&&WaffleLayers.holeLayers(via,null,board)?.includes(layer)!==false;
   // The layers of a board's copper (`copper` lists them) where it is bare.
   const bareLayers=(p,parent,copper,board)=>mayBeBare(p)?copper().filter(layer=>bareOn(p,parent,layer,board)):empty;
+  // A bore is a hole with neither barrel nor land round it: where a back-drill took a via's barrel, and where an unplated
+  // hole has no land wider than it. It drills away the copper of every net that crosses it, the pad's or via's own too.
+  const mayBore=(p,parent)=>p.kind==="via"?!!p.backdrill:p.drill>0&&!padPlated(p,parent);
+  // The bores of a pad or via as runs of a board's copper layers (`copper` lists them), each {span: [first, last], r}.
+  // here: the layers its board region has (WaffleLayers.holeLayers), or null for all.
+  function bores(p,parent,copper,here=null){
+    if(!mayBore(p,parent))return empty;
+    const via=p.kind==="via",runs=[];let run=null;
+    for(const layer of copper()){
+      const drill=via?WaffleLayers.backdrillOn(p,layer)?.drill:here?.includes(layer)===false||landless(p,parent,layer)?p.drill:0,i=WaffleLayers.index(layer);
+      if(!(drill>0))run=null;
+      else if(run?.r===drill/2)run.span[1]=i;
+      else runs.push(run={span:[i,i],r:drill/2});
+    }
+    return runs;
+  }
   const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
   function filmLand(p,layer,copperLayers){
     const land=landGeometry(p,layer,copperLayers);
@@ -446,7 +464,7 @@ globalThis.WafflePCBAppearance = (() => {
     const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
     return {axis:[core[0],core.at(-1)],r};
   }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,viaOn,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,mayBore,bores,viaOn,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);

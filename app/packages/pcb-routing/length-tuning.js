@@ -1016,7 +1016,13 @@ globalThis.WaffleLength = (() => {
       const p = points || t.points, r = (t.width || 0) / 2;
       for (let k = 1; k < p.length; k++) capsule(t.net || "", t.id, k - 1, l, l, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], r, subjectOf(t));
     }
+    // Where a back-drill took a via's barrel, its bore can be wider than the land the via is held as.
+    function addBores(via,parent,net,id){
+      const [x,y]=WafflePCBAppearance.padCenter(via,parent),subject=via.backdrill&&subjectOf(via,parent);
+      for(const {span,r} of WaffleResolvedLand.bores(via,parent,copper))capsule(net,id,-1,...span,x,y,x,y,r,subject&&{...subject,ck:"hole",mechanical:true});
+    }
     function addPad(rec,pad,parent){
+      if(pad.kind==="via")addBores(pad,parent,rec.net,rec.id);
       const subject=subjectOf({...pad,kind:"pad"},parent), {holeOnly}=rec, hole=WafflePCBAppearance.padHole(pad,parent);
       const bore=more=>capsule(rec.net,rec.id,-1,...hole.span,...hole.from,...hole.to,hole.r,subject&&{...subject,span:hole.span,...more});
       if(hole&&(holeOnly||rules?.holeClearance))bore({ck:"hole",mechanical:holeOnly});
@@ -1051,6 +1057,7 @@ globalThis.WaffleLength = (() => {
         if (here) for (const l of here.map(layerIndex)) copperOn(land, l, l);
         else copperOn(land, lo, hi);
         for (const l of WaffleLayers.holeBeyond(i, null, copper(), here).map(layerIndex)) copperOn(i.drill / 2, l, l);
+        addBores(i,null,i.net||"",i.id);
         if(rules?.holeClearance && i.drill>0)capsule(i.net||"",i.id,-1,lo,hi,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"});
       } else if (i.kind === "pad") {
         const rec = padRecord(board, i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);

@@ -37,8 +37,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // Units are mm, Y down.
 globalThis.WaffleViaFence = (() => {
   const TOL = 1e-7, C_MM_PS = 0.299792458;
-  // Special net ids used by WaffleRouter worlds (router.js: HOLE, OUTLINE, KEEPOUT).
-  const HOLE = -4, OUTLINE = -3, KEEPOUT = -2;
+  // Special net ids used by WaffleRouter worlds (router.js: BORE, HOLE, OUTLINE, KEEPOUT).
+  const BORE = -5, HOLE = -4, OUTLINE = -3, KEEPOUT = -2;
   const KINDS = ["path", "edge", "area", "return"];
   const KIND_NAMES = {path:"Fence", edge:"Board edge", area:"Area stitching", return:"Return path vias"};
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
@@ -430,7 +430,7 @@ globalThis.WaffleViaFence = (() => {
         if (core.fdist(W, f, x, y, x, y) < req - TOL) {
           if (n === OUTLINE) return "edge";
           if (n === KEEPOUT) return "keepout";
-          if (n === HOLE) return "hole";
+          if (n === HOLE || n === BORE) return "hole";
           return W.owners[W.own[f]]?.kind || "copper";
         }
       }

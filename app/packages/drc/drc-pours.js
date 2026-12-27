@@ -33,8 +33,8 @@ if (typeof require === "function") {
 //   - Clearance ("pourClearance"): copper of another net closer to a region than the rule asks, or in it, another region
 //     included; a polygon whose own clearance is below the rule (the pour engine keeps the polygon's own, so its fill is
 //     then wrong wherever it is tight); a drilled object's barrel closer than the rule's hole cell (Poly-Hole), where one
-//     is authored; a drill the pour clears as a hole (unplated, or with no land) closer than the rule's Poly-Hole gap,
-//     from poured copper of any net but a plated hole's own. An internal plane (powerPlane) holds a drilled object of
+//     is authored; a drill the pour clears as a hole (unplated, with no land, or a back-drill) closer than the rule's
+//     Poly-Hole gap, from poured copper of any net but a plated hole's own. An internal plane (powerPlane) holds a drilled object of
 //     another net to its own clearance (the source's Plane Clearance) from the barrel, and the copper filled before it
 //     to the same, not to the rule;
 //   - Clearance ("clearance"): poured copper in a keep-out for copper on its layer;
@@ -412,14 +412,18 @@ globalThis.WaffleDRCPours = (() => {
   }
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
-  // unplated hole, or one that may have no land on a layer to carry it), each after its object's copper, in board order.
+  // unplated hole, one that may have no land on a layer to carry it, or a back-drill), each after its object's copper, in
+  // board order.
   // A hole has the spans of its lands wider than the drill (LANDS), whose own finding covers it. A via's other lands, which
   // extract keeps, are covered by the hole's and have null.
   const LANDS = new WeakMap();
-  function ordered(K, copper, all) {
+  function ordered(K, copper, all, bores) {
     if (!all.length) return copper;
     const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
     for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
+    // (an unplated hole's bores are the hole that is listed)
+    const drilled = bores.filter(b => b.backdrill);
+    if (drilled.length) { for (const b of drilled) LANDS.set(b, []); holes.push(...drilled); holes.sort((a, b) => a.obj - b.obj); }
     for (const f of copper) {
       const l = lands.get(f.obj); if (!l) continue;
       if (f.kind === "via" && !f.wall && Math.min(f.box[2] - f.box[0], f.box[3] - f.box[1]) <= 2 * f.bore + K.EPS) LANDS.set(f, null); else l.push(f.span);
@@ -431,7 +435,7 @@ globalThis.WaffleDRCPours = (() => {
   }
   function cleared(K, doc, defs, items) {
     const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})});
-    return ordered(K, g.copper, g.holes);
+    return ordered(K, g.copper, g.holes, g.bores);
   }
   // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (this
   // check does not measure poured copper against it); kept as long as the table's entry.
@@ -439,7 +443,7 @@ globalThis.WaffleDRCPours = (() => {
   function clearedOf(K, doc, defs, item, features, project) {
     const e = features.of(doc, defs, item, project);
     let list = CLEARED.get(e);
-    if (!list) CLEARED.set(e, list = ordered(K, e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes));
+    if (!list) CLEARED.set(e, list = ordered(K, e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes, e.bores));
     return list;
   }
 
@@ -699,18 +703,18 @@ globalThis.WaffleDRCPours = (() => {
     function against(r, idx, rings, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
       if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
-      // (a hole of another net with a land on this layer: the land's finding covers it)
+      // (a hole of another net with a land on this layer: the land's finding covers it; a back-drill is a hole of no net to a pour)
       const land = hole && LANDS.get(f).find(s => s[0] <= idx && idx <= s[1]), landless = hole && !land;
       if (hole && !landless && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
-      const rule = on.clearance && rec.net !== net && LANDS.get(f) !== null ? C.clearanceRule(pour, land ? {...f, span: land} : f) : null, touches = on.short && !hole;
+      const rule = on.clearance && rec.net !== net && LANDS.get(f) !== null ? C.clearanceRule(pour, land ? {...f, span: land} : f.backdrill ? {...f, net: ""} : f) : null, touches = on.short && !hole;
       if (!rule && !touches) return false;
       // A drilled object passing through an internal plane has no land there: the plane keeps its own
       // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
       // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
       const plane = f.planeHole ? planeOf(r) : null;
       const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : pourGap(K, C, rule, r, f, landless && !plane);
-      const violation = (g, need, what) => tooNear(K, C, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
+      const violation = (g, need, what) => tooNear(K, C, r, rule, f, label(r) + " ↔ " + f.label + (what !== "Hole clearance" ? "" : f.backdrill ? " back-drill" : " hole"), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
       const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");

@@ -111,7 +111,8 @@ globalThis.WaffleRules = (() => {
   // Clearance object-kind matrix, as Altium's Clearance rule: an optional sparse map of
   // "kindA-kindB" (kinds in this order, A not after B) to a gap in mm. A missing cell, or
   // no matrix at all (the default "single value for all" mode), uses the rule's gap.
-  // Hole cells are checked only where set: a plated hole lies inside its own pad copper.
+  // Hole cells are checked only where set: a plated hole lies inside its own pad copper. (Copper across a bore is a
+  // finding without one: WaffleResolvedLand.bores.)
   const CLEAR_KINDS=Object.freeze([["track","Track"],["arc","Arc"],["smd","SMD Pad"],["th","TH Pad"],["via","Via"],["fill","Fill"],["poly","Polygon"],["region","Region"],["text","Text"],["hole","Hole"]]);
   const CK_INDEX=new Map(CLEAR_KINDS.map(([k],i)=>[k,i]));
   const clearKey=(a,b)=>CK_INDEX.get(a)<=CK_INDEX.get(b)?a+"-"+b:b+"-"+a;
@@ -172,7 +173,7 @@ globalThis.WaffleRules = (() => {
   const B=(key,label,def)=>({key,label,kind:"bool",def});
   const TYPES={
     clearance:{pourCheck:true,reads:["*"],category:"Electrical",title:"Clearance",altium:"Clearance",two:true,
-      help:"Minimum edge-to-edge gap between copper objects of different nets on a shared copper layer. The object-kind matrix sets a different gap for each pair of object kinds (track, SMD pad, via, hole and so on); cells left empty use the minimum clearance.",
+      help:"Minimum edge-to-edge gap between copper objects of different nets on a shared copper layer. The object-kind matrix sets a different gap for each pair of object kinds (track, SMD pad, via, hole and so on); cells left empty use the minimum clearance. Copper of any net across a back-drill or an unplated hole without a land is always reported.",
       fields:[L("gap","Minimum clearance",.2),{...B("ignoreFootprintPadPairs","Ignore pad-to-pad clearance within a footprint",false),optional:true,omitNull:true,def:null},{key:"objects",label:"Object clearances",kind:"clearanceMatrix",def:null,optional:true,omitNull:true}]},
     // Same-net clearance (same-net-clearance.js): non-touching copper on the same net.
     sameNetClearance:{category:"Electrical",title:"Same-Net Clearance",altium:"SameNetClearance",two:true,reads:["track","arc","via","pad","part","graphic"],
@@ -2228,7 +2229,7 @@ globalThis.WaffleRules = (() => {
   // options.lists: false: without the lists of tracks, vias, pads and testpoints; copper text is kept.
   // options.project: the project text resolves its fields in (copper text).
   function extract(doc,defs,options={}){
-    const geo={copper:[],tracks:[],vias:[],holes:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
+    const geo={copper:[],tracks:[],vias:[],holes:[],bores:[],pads:[],testpoints:[],silk:[],unassigned:0,excluded:0,silkText:0,overlay:0,objects:0};
     const physical=options.physical===true, copperOnly=options.copperOnly===true, holesOnly=options.holesOnly===true, noSilk=copperOnly||options.silk===false, lists=!copperOnly&&options.lists!==false;
     // options.stackKeys: {layers, regions}, the board's copper layers and regions (WaffleLayers.regionsOf), which the caller
     // keeps until the board's own fields change (doc may be a part of its board).
@@ -2274,6 +2275,11 @@ globalThis.WaffleRules = (() => {
         if(here&&drill>0)for(const layer of WaffleLayers.holeBeyond(via??i,parent,stackLayers(),here))
           geo.copper.push(feature({...base,item:i,parent,...(parent&&{row}),wall:true,layer,span:sideSpan(layer)},axis,drill/2));
       };
+      // Where the hole has no copper round it (WaffleResolvedLand.bores), other copper across it is drilled away.
+      const bore=(axis,p)=>{
+        for(const {span,r} of WaffleResolvedLand.bores(p,parent,stackLayers,here||null))
+          geo.bores.push(feature({...base,ck:"hole",plated:false,item:i,span,backdrill:p.kind==="via",...(parent&&{row}),...(options.planeHoles&&{planeHole:feature({},axis,r)})},axis,r));
+      };
       if(kind==="via"){
         const {diameter}=i;
         if(lists&&!parent&&!holesOnly)geo.vias.push({...base,span:here?.length?[copperIndex(here[0]),copperIndex(here.at(-1))]:sp,item:i});
@@ -2281,6 +2287,7 @@ globalThis.WaffleRules = (() => {
         const land=here&&!here.length?0:i.stackMode&&VS?VS.minDiameter(i,here??stackLayers()):diameter;
         if(drill>0)geo.holes.push(feature({...base,ck:"hole",item:i,ring:land>0?(land-drill)/2:null,what:"Via"},[center],drill/2));
         if(holesOnly)return;
+        bore([center],i);
         if(!net)geo.unassigned++;
         const copperVia=drill>0?{...base,bore:drill/2}:base;
         if((here||VS)&&WaffleLayers.landsApart(i,here)){
@@ -2307,6 +2314,7 @@ globalThis.WaffleRules = (() => {
       if(drill>0){
         const axis=PCB.padDrillCore(i,parent,center),{plated}=base;
         if(plated&&!holesOnly)wall(axis);
+        if(!holesOnly)bore(axis,via??i);
         // A component's via has a ring when its own size or one of its lands is wider than the hole: that of its smallest
         // land, 0 or less where a land is no wider than the hole or there is none. An ordinary pad with such a land has none,
         // nor has a via whose region has none of its layers (Layer Availability reports it).
@@ -3031,24 +3039,36 @@ globalThis.WaffleRules = (() => {
           if(need>0&&!beyond(a.box,b.box,need))visit(a,b,i,j,r,need);
         },split);
       };
+      const F=geo.copper,found=new Map(),holeOf=h=>(h.backdrill?"Back-drill of ":"Hole of ")+h.label;
       if(pairedClearance){
-        const F=geo.copper,found=new Map();
         within(F,clearanceGap,(a,b)=>!(a.net===b.net||(netSet&&!netSet.has(a.net)&&!netSet.has(b.net))||a.span[1]<b.span[0]||b.span[1]<a.span[0]||ties&&ties.skip(a,b)),(a,b,i,j,r,need)=>{
           const least=R.least(need),g=pairGap(a,b,least);if(g.d+EPS>=least)return;
           best(found,pairKey(a.obj,b.obj),{r,...A.about(a,b),title:a.label+" ↔ "+b.label,actual:g.d,required:need,limit:"min",at:g.at,otherAt:g.at,subject:subjectNets(a,b),...((r.base??r).objects?{kinds:[a.ck,b.ck]}:null)},a,b,i,j);
         });
         // Hole cells of the matrix: drilled holes against copper of other nets (the hole's
-        // own pad or via is skipped). Only rules that set a hole cell check holes.
+        // own pad or via is skipped), and bores against copper of every net. Only rules that set a hole cell check holes.
         if(geo.holes.length&&CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>k.endsWith("-hole")))){
-          within(F.concat(geo.holes),(r,a,b)=>(a==="hole")!==(b==="hole")&&clearanceLimit(r,a,b)||0,
-            (c,h)=>!(h.obj===c.obj||h.net===c.net||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c)),(c,h,i,j,r,need)=>{
+          within(F.concat(geo.holes,geo.bores),(r,a,b)=>(a==="hole")!==(b==="hole")&&clearanceLimit(r,a,b)||0,
+            (c,h)=>!(h.obj===c.obj||h.net===c.net&&h.backdrill===undefined||h.span[1]<c.span[0]||c.span[1]<h.span[0]||ties&&h.net&&ties.skip(h,c)),(c,h,i,j,r,need)=>{
             const least=R.least(need),g=pieceGap(h,c,least);if(g.d+EPS>=least)return;
-            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},c,h,i,j);
+            best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:holeOf(h)+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
         }
-        // In board order, as the certificate store lists them.
-        flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
       }
+      // Copper across a bore is drilled away: a finding whatever its net, and without a hole cell as well.
+      if(geo.bores.length){
+        const crossed=new Map();
+        stats.candidates+=pairs(geo.bores.concat(F),0,(h,c,i,j)=>{
+          const key=pairKey(h.obj,c.obj)+.5;
+          if(h.obj===c.obj||h.span[1]<c.span[0]||c.span[1]<h.span[0]||found.has(key))return;
+          const g=pieceGap({...h,radius:h.radius-EPS},c,EPS);if(g.d>0)return;
+          const r=R.clearanceRule(h,c)||CR[0];
+          best(crossed,key,{r,...A.about(h,c,"hole"),title:holeOf(h)+" ↔ "+c.label,what:"Hole clearance",actual:0,required:clearanceGap(r,"hole",c.ck),limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},h,c,i,j);
+        },geo.bores.length);
+        for(const [key,v] of crossed)found.set(key,v);
+      }
+      // In board order, as the certificate store lists them.
+      flagBest([...found].sort((x,y)=>x[0]-y[0]).map(x=>x[1]));
       if(CR.some(r=>r.objects&&Object.keys(r.objects).some(k=>/(^|-)poly(-|$)/.test(k))))notes.push("Clearance matrix cells for polygons are kept for Altium round trips; polygon pours use their own clearance.");
       // Keep-outs (pcb-draw.js): copper touching a keep-out on a shared layer (poured copper: drc-pours.js).
       if(globalThis.WafflePCBDraw?.keepoutViolations)for(const v of WafflePCBDraw.keepoutViolations(doc,defs,{limit:Infinity}))flag(R.byType.clearance[0],{...v,limit:"min"});
@@ -3990,7 +4010,7 @@ globalThis.WaffleRules = (() => {
     return {update,touches,digest};
   }
   // A thread's copper features of a board, for its consumers (the certificate store, the pour clearance
-  // session): extract()'s copper and holes of one item, with {project, planeHoles: true}, made when they are
+  // session): extract()'s copper, holes and bores of one item, with {project, planeHoles: true}, made when they are
   // read. A consumer keeps the item's row (an edit gives a board mirror a new row) and what it needs of each
   // feature between checks, its box above all, and asks for the feature again: the same row under the same
   // inputs gives the same features. At most FEATURE_ITEMS items' are held, so a pass over the
@@ -4010,7 +4030,7 @@ globalThis.WaffleRules = (() => {
         let e=held.get(item);
         if(e)return e;
         const g=extract(doc,defs,{items:[item],project,planeHoles:true,silk:false,lists:false,stackKeys});
-        e={copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE};
+        e={copper:g.copper.length?g.copper:NONE,holes:g.holes.length?g.holes:NONE,bores:g.bores.length?g.bores:NONE};
         if(held.size>=FEATURE_ITEMS)held.clear();
         held.set(item,e);
         return e;
