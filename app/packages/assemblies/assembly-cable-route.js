@@ -177,8 +177,9 @@ globalThis.WaffleCableRoute = (() => {
   // something touches it, at a corner in some direction or along a side at some place. So the way is looked for from one such touch to the
   // next, among many, and then those on it are made exact. null: none is found.
   function round(g, h, by, solids, most) {
-    const shapes = solids.flatMap(tris => shadows(tris, g, h)), r = g.r, end = trace(g).at(-1), v = sub(end.p, g.p), last = [dot(v, g.t), dot(v, g.n), Math.atan2(dot(end.t, g.n), dot(end.t, g.t))];
+    const shapes = solids.flatMap(tris => shadows(tris, g, h)), r = g.r, end = trace(g).at(-1), v = sub(end.p, g.p), start = [0, 0, 0], last = [dot(v, g.t), dot(v, g.n), Math.atan2(dot(end.t, g.n), dot(end.t, g.t))];
     const sides = shapes.flatMap(s => s.map((a, i) => [a, s[(i + 1) % s.length]])), clear = (a, b) => sides.every(([c, d]) => segmentDistance(a, b, c, d) > by - CLEAR / 2);
+    if (!clear(start, start) || !clear(last, last)) return null;
     const free = ([x, y, a], {turns, by: pieces}) => turns.every((k, i) => {
       const l = pieces[i] * r, m = k ? Math.ceil(pieces[i] / Math.acos(1 - CLEAR / 4 / r) / 2) : 1;
       for (let j = 0; j < m && l > 1e-9; j++) {
@@ -190,14 +191,16 @@ globalThis.WaffleCableRoute = (() => {
     });
     // The shortest free path from one place to another that is shorter than most, or null.
     const leg = (A, B, most = Infinity) => Math.hypot(A[0] - B[0], A[1] - B[1]) >= most ? null : words(...seen(A, B), r).filter(p => p.length * r < most).sort((a, b) => a.length - b.length).find(p => free(A, p)) ?? null;
+    const direct = leg(start, last, most);
+    if (direct && direct.length * r <= g.length + 1e-4) { const m = made(direct, r); return [m.parts.length ? {...g, ...m} : g]; }
     // A touch: {at(u), u, most, step}, with the solid on the left of the cable and on its right. u goes from 0 to most, round a corner or along a side.
     const touches = sides.flatMap(([c, d], i) => {
       const a = Math.atan2(d[1] - c[1], d[0] - c[0]), [e, f] = sides.find(([e]) => e === d), turn = mod(Math.atan2(f[1] - e[1], f[0] - e[0]) - a), size = Math.hypot(d[0] - c[0], d[1] - c[1]);
       const off = (p, g, l, k) => [p[0] + l * Math.cos(g) + by * Math.sin(g), p[1] + l * Math.sin(g) - by * Math.cos(g), k > 0 ? g : g + PI];
       const some = (most, about, at) => { const m = Math.ceil(most / about); return Array.from({length: m + 1}, (_, j) => ({at, u: most * j / m, most, step: about / 2})); };
-      return [1, -1].flatMap(k => [...some(turn, PI / 12, u => off(d, a + u, 0, k)), ...some(size, r, u => off(c, a, u, k)).slice(1, -1)]);
+      return [1, -1].flatMap(k => [...some(turn, PI / 12, u => off(d, a + u, 0, k)), ...some(size, Math.max(r, size / 8), u => off(c, a, u, k)).slice(1, -1)]);
     });
-    const start = [0, 0, 0], places = [start, ...touches.map(c => c.at(c.u)), last], N = places.length - 1, rest = places.map(p => far(p, last, r));
+    const places = [start, ...touches.map(c => c.at(c.u)), last], N = places.length - 1, rest = places.map(p => far(p, last, r));
     const cost = places.map((_, i) => i === N ? most : i ? Infinity : 0), before = [], done = new Set();
     for (;;) {
       let i = -1;

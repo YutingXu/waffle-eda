@@ -255,8 +255,8 @@ globalThis.WaffleAssemblyFit = (() => {
   function shapeOf(stage, a, b, stock, way, has) {
     const slabs = slabsOf(stage, a, b), up = a.up.map((v, k) => v + b.up[k]), clear = way => way && Way.shaped(way, has, up, freeOf(slabs, stock));
     let shape = way.free ? clear(way) : null;
-    for (const away of way.free ? [8, 4, 2, 1] : []) shape ??= clear(Way.past(way.direct ?? way, stock, slabs.map(v => v.tree().tris), has, away));
-    return shape ?? Way.shaped(way, has, up);
+    for (const away of way.free ? [8, 4, 2, 1, .5] : []) shape ??= clear(Way.past(way.direct ?? way, stock, slabs.map(v => v.tree().tris), has, away));
+    return shape ?? (way.free ? null : Way.shaped(way, has, up));
   }
   // How far of the way to the edge a cable goes straight on, to find a way past it that is not much too long.
   const PARTS = [0, .3, .6, 1];
