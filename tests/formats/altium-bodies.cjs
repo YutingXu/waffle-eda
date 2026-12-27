@@ -159,7 +159,7 @@ function carriedModels(project, doc) {
   assert.equal(board.bodyModels.length, 1 + clip.bodyModels.length, "each model once");
   const block = WaffleBlocks.capture(doc, defsOf(project), [-1e4, -1e4], [1e4, 1e4], "All"), empty = A.project("Block", []), at = empty.documents.find(d => d.kind === "pcb") || (empty.documents.push(A.sheet("pcb", "B")), empty.documents.at(-1));
   const plan = WaffleBlocks.prepare(empty, block, [0, 0]);
-  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, block); at.items.push(...plan.items); at.outline = doc.outline;
+  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, plan.models); at.items.push(...plan.items); at.outline = doc.outline;
   assert.equal(modelsOf(empty, at).length, modelsOf(project, doc).length, "a block brings the models of its parts");
   // A panel of two boards that name different models with one id, turned over and rotated: each body where its board has it.
   const own = A.clone(project), left = own.documents.find(d => d.id === doc.id);

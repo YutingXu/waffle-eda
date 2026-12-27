@@ -96,7 +96,7 @@ globalThis.WaffleBlocks = (() => {
   function prepare(project,block,point,mapping=new Map()) {
     validate(block);
     if(!finitePoint(point))throw Error("Invalid block insertion point.");
-    const existing=boardNets(project), sources=netNames(block);
+    const {source,left}=WaffleBodyModels.arriving(block,project),existing=boardNets(project), sources=netNames(block);
     const specified=new Set();
     for(const [from,to] of mapping){
       if(!sources.includes(from)||!existing.has(to))throw Error("Choose a net that exists in the destination project.");
@@ -107,7 +107,7 @@ globalThis.WaffleBlocks = (() => {
     let instance=1;
     while(local.some(s=>existing.has("B"+instance+"/"+s)))instance++;
     for(const name of local)nets.set(name,"B"+instance+"/"+name);
-    const copies=A.clone({items:block.items,library:block.library});
+    const copies=A.clone({items:source.items,library:source.library});
     remapEntities(netObjects(copies),nets);
     // A block's definition reuses the project's when it is the same footprint (placement.js matchingDefinition).
     const newDefs=[],defIds=new Map(),known=[...project.library];
@@ -126,7 +126,7 @@ globalThis.WaffleBlocks = (() => {
       }
       A.moveItem(item,point[0],point[1]);
     }
-    return {items:copies.items,library:newDefs,nets,left:WaffleBodyModels.leftBehind([...newDefs,...copies.items,block],project)};
+    return {items:copies.items,library:newDefs,nets,left,models:source};
   }
 
   function sizeLabel(size) {return size.map(n=>Number(n.toFixed(2))).join(" × ")+" mm";}
@@ -179,16 +179,17 @@ globalThis.WaffleBlocks = (() => {
     return at>=0;
   }
   function addBlock(ctx,block) {
-    const copy=A.clone(validate(block));
+    const {source,left}=WaffleBodyModels.arriving(validate(block),ctx.project),copy=A.clone(source);
     if(ctx.edit(()=>store(ctx.project,copy),undefined,[{fields:["layoutBlocks"]}])===false)return null;
+    if(left)ctx.info(left);
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
   function placement(project,doc,defs,block,mapping) {
-    const {items,library,left}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+    const {items,library,left,models}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
     return {items,library,left,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
       project.library.push(...library);
-      WaffleBodyModels.add(doc,items,block);
+      WaffleBodyModels.add(doc,items,models);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
     }};

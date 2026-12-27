@@ -1010,7 +1010,12 @@ globalThis.WaffleHeadless = (() => {
     } else {
       block = JSON.parse(body || "null");
     }
-    const result = LT.transplant(working, block, a);
+    // The host has put in the 3D models that it could read (layout_transplant.py): the rest is named, not referred to.
+    const {source, left} = WaffleBodyModels.arriving(LT.validateBlock(block), working), result = LT.transplant(working, source, a);
+    if (left) {
+      result.warnings.push("3D models of the parts did not come along (untrusted_design_text.models_left_behind).");
+      result.untrusted_design_text.models_left_behind = left;
+    }
     if (apply) {
       S.work = working;
       touched();

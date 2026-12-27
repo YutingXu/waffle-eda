@@ -639,6 +639,50 @@ class FolderTests(unittest.TestCase):
             finally:
                 service.close()
 
+    def test_transplant_brings_saved_models_along(self):
+        root, vendor, utf8, _ = self.encoded_step_folder()
+        source = {"source_project": str(root / "Instrument.waffle"), "components": ["U1"]}
+        place = {"at": [20, 20], "verify": False, "mode": "write"}
+
+        def target(name):
+            return shutil.copytree(ROOT / "tests/fixtures/mcad/native", self.temp / name) / "Board.waffle"
+
+        def models(manifest):  # what the saved project holds, read back in full
+            self.cli(manifest, "project_summary", access="--read-only")
+            return sorted(gzip.decompress(p.read_bytes()) for p in (manifest.parent / "models").glob("*"))
+
+        def session(manifest):
+            return MCP(manifest, self.env, "--allow-write", ("--workspace-root", str(self.temp)))
+
+        # From another saved project, by the block's id, from its file, or in one call.
+        with session(target("by id")) as client:
+            taken = client.tool("extract_layout_block", {**source, "save_file": True, "inline": True})
+            made = client.tool("transplant_layout_block", {"block_id": taken["block_id"], **place})
+            self.assertNotIn("models_left_behind", made["untrusted_design_text"])
+            self.assertNotIn("stepText", json.dumps(taken["block"]))
+        self.assertEqual(models(self.temp / "by id/Board.waffle"), sorted([vendor, utf8]))
+        with session(target("in one call")) as client:
+            client.tool("transplant_layout_block", {"source": source, **place})
+        self.assertEqual(models(self.temp / "in one call/Board.waffle"), sorted([vendor, utf8]))
+        # A file that is gone from there is named, and the project that takes the part does not refer to it.
+        gone = next(p for p in (root / "models").glob("*") if gzip.decompress(p.read_bytes()) == utf8)
+        with session(target("one gone")) as client:
+            block = client.tool("extract_layout_block", source)["block_id"]
+            gone.unlink()
+            made = client.tool("transplant_layout_block", {"block_id": block, **place})
+            self.assertRegex(made["untrusted_design_text"]["models_left_behind"], "^3D models left behind in the folder")
+            self.assertTrue(any("models_left_behind" in text for text in made["warnings"]))
+        self.assertEqual(models(self.temp / "one gone/Board.waffle"), [vendor])
+        with session(target("by file")) as client:
+            client.tool("transplant_layout_block", {"block_file": taken["saved_file"]["path"], **place})
+        self.assertEqual(models(self.temp / "by file/Board.waffle"), sorted([vendor, utf8]))
+        # In its own project the part keeps the reference, and no file is read.
+        own = shutil.copytree(self.temp / "by id", self.temp / "own") / "Board.waffle"
+        with session(own) as client:
+            block = client.tool("extract_layout_block", {"components": ["U2"]})["block_id"]
+            client.tool("transplant_layout_block", {"block_id": block, **place, "at": [30, 20]})
+        self.assertEqual(models(own), sorted([vendor, utf8]))
+
     def test_malformed_current_sibling_of_additive_manifest(self):
         fixture = ROOT / "tests/fixtures/format-2/future"
         p = shutil.copytree(fixture, self.temp / "locked-malformed")

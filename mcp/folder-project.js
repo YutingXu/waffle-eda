@@ -8,7 +8,7 @@ globalThis.WaffleMCPFolder = (() => {
   const DOCS = new Set(Object.keys(F.documentSuffix));
   const utf8 = new TextDecoder("utf-8", {fatal: true});
   const stepUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
-  let opened, writing; // writing: the steps of a new project (initial).
+  let opened, writing, aside; // writing: the steps of a new project (initial). aside: the session's project, while another is read.
 
   const {encode: base64, decode: bytes} = globalThis.WaffleBase64;
 
@@ -312,6 +312,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{missing: path}];
   }
   const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
+    aside:({back}) => { [opened, aside] = back ? [aside] : [undefined, opened]; return {}; },
     read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, initial_stop:initialStop, template};
   function run(args, body) {
     const action = actions[args.action];

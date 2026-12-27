@@ -240,9 +240,12 @@ async function moved({project, open, save, host}) {
   assert.deepEqual((await save(s.page))[0], true, "raised after a save");
   // Only this project's folder has the file: the paste into another says so.
   await copy(s.page);
-  const said = await paste(s.page, project("onward"), [33, 33]);
+  const onward = project("onward"), said = await paste(s.page, onward, [33, 33]);
   assert.match(said, /^1 placed\. 3D models left behind in the folder of the project the parts come from: \S.*\.$/);
   assert.deepEqual((await save(s.page))[0], true);
+  // Nor does that project refer to the file: one that names a file it lacks is refused by every reader that wants it whole.
+  const board = fs.readFileSync(path.join(path.dirname(onward), "Board.wpcb"), "utf8");
+  assert.match(board, /"kind":"modelAlias"/); assert.doesNotMatch(board, /"mediaType":"model\/step"/);
   assert.deepEqual(s.errors, []); await s.close();
 }
 if (require.main === module) main().then(() => console.log("mechanical data of saved projects: ok"), error => { console.error(error); process.exit(1); });

@@ -66,6 +66,29 @@ def _model_slots(project):
                     yield (sha, length), slot
 
 
+def carry_models(files, block):
+    """Give a layout block the STEP files that its parts refer to in the folder they come from, so that it stands without
+    it. One that cannot be read stays a reference."""
+    missing = [(ref, slot) for ref, slot in _model_slots({"documents": [block, *(block.get("items") or [])], "library": block.get("library") or []})
+               if "zlib" not in slot and "stepText" not in slot]
+    if not missing:
+        return False
+    payloads = {}
+    with files.snapshot() as (read, _):
+        for ref, slot in missing:
+            if ref not in payloads:
+                try:
+                    proof, material, encoding = verified_model(read("models/" + ref[0] + ".step.gz"), True)
+                except FolderError:
+                    proof = None
+                payloads[ref] = None if proof != {"length": ref[1], "sha256": ref[0]} or material is None else \
+                    {"stepText": material.decode("utf-8")} if encoding == "utf-8" else {"zlib": base64.b64encode(material).decode("ascii")}
+            if payloads[ref]:
+                del slot["model"]
+                slot.update(payloads[ref])
+    return True
+
+
 class ReadOnlyFormat(ValueError):
     code = "read_only_format"
 
