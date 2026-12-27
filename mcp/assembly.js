@@ -1,7 +1,8 @@
 "use strict";
 // Product assemblies for the MCP server (mcp/assembly.py), over app/packages/assemblies/.
 //   op assembly_sources  {edits, attempt}          -> the projects a call needs: {sources: [{key, path, revisions, working}]}
-//   op assembly_child    {keys, working}           takes the project folder-project.js read beside the bound one
+//   op assembly_child    {keys, working, manufacturing, notes}  takes the project folder-project.js read beside the bound
+//                                                  one, for a release with the import data its files are made with
 //   op assembly_missing  {keys, reason, text}      or why it could not be read
 //   op assembly_report   {section, uses, trace, attempt, build, offset, limit}
 //   op assembly_edit     {edits}                   on the working copy
@@ -65,7 +66,6 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {id: found.id, root: found.root, letter: found.letter};
   }
   const loaded = (key, arg) => { const child = children.get(key); return child?.owner ? child : fail(arg + ": The project cannot be read. " + (child?.text || "")); };
-  const designAt = ({owner}, revision) => revision === "working" ? owner : G.WaffleRevisionStore.designOf(owner, G.WaffleRevisionStore.find(owner, revision.id));
   function variantOf(design, ref, arg) {
     const all = G.Waffle.variants.list(design), have = all.length ? "It has " + all.map(v => v.name).join(", ") + ", or null for the base design." : "It has no variants: give null for the base design.";
     if (ref === undefined && all.length) fail(arg + ": Choose the variant that is installed. " + have);
@@ -74,24 +74,28 @@ globalThis.WaffleAssemblyHeadless = (() => {
 
   // ------------------------------------------------------------------ the projects to read
   // key: the ID of a source row, or the path an add_board edit gives. revisions: the ones to read, by ID or letter.
+  // Names and paths are followed through the edits, since a later one may use what an earlier one gave.
   function sources({edits = [], attempt}, ctx) {
-    const p = ctx.project(), model = S.read(p), rows = new Map();
+    const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
     children = new Map();
     const ask = (row, revision) => { if (revision === "working") row.working = true; else if (revision !== undefined) row.revisions.push(revision.id ?? revision); };
-    if (!edits.length || edits.some(e => !["add_board", "remove"].includes(e.op))) for (const s of model.sources.values()) if (s.project.id !== p.id) {
+    const named = ref => [...names].filter(([id, {name}]) => id === ref || name.toLowerCase() === String(ref).trim().toLowerCase()).map(([, entry]) => entry);
+    if (edits.some(e => e.op !== "remove") || !edits.length) for (const s of model.sources.values()) if (s.project.id !== p.id) {
       const row = {key: s.id, path: s.project.path || "", revisions: [], working: false};
       ask(row, s.revision);
       rows.set(s.id, row);
     }
-    for (const {op, id, project, revision} of [...edits, ...(attempt ? [attempt] : [])]) {
+    for (const {op, id, name, path, project, revision} of [...edits, ...(attempt ? [attempt] : [])]) {
       if (op === "add_board") {
         const key = added(project), row = rows.get(key) || {key, path: project, revisions: [], working: false};
         rows.set(key, row);
         ask(row, revision);
-      } else if (revision !== undefined) { // A name nothing has is refused by the edit itself.
-        const named = [...model.sources.values(), ...model.instances.values()].filter(r => r.id === id || r.name.toLowerCase() === String(id).trim().toLowerCase());
-        for (const r of named) { const row = rows.get(r.source ?? r.id); if (row) ask(row, revision); }
+        continue;
       }
+      if (revision !== undefined) // A name nothing has is refused by the edit itself. The source of an added board has its project's name, known only once it is read.
+        for (const key of new Set([...named(id).map(e => e.row), ...[...rows.keys()].filter(k => k.startsWith("add:"))])) { const row = rows.get(key); if (row) ask(row, revision); }
+      if (path !== undefined) for (const {row} of named(id)) { const at = rows.get(row); if (at) at.path = path; }
+      if (op === "set" && name !== undefined) for (const entry of named(id)) entry.name = name;
     }
     return {sources: [...rows.values()]};
   }
@@ -142,15 +146,15 @@ globalThis.WaffleAssemblyHeadless = (() => {
     }
     if (a.trace) {
       const at = contactOf(p, a.trace, "trace"), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
-      return {...head, ...at, untrusted_design_text: {...design, net: path.group?.members ?? null, rows: path.rows, through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
+      return {...head, untrusted_design_text: {...design, ...at, net: path.group?.members ?? null, rows: path.rows, through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
     }
     let items = r.findings;
     if (section === "quantities" || section === "outputs") {
-      const D = G.WaffleAssemblyRelease, out = section === "outputs" ? D.plan(p, children, a.build ?? 1) : D.quantities(p, children, a.build ?? 1);
+      const D = G.WaffleAssemblyRelease, out = section === "outputs" ? D.plan(p, children, a.build ?? 1, a) : D.quantities(p, children, a.build ?? 1);
       head.complete &&= out.complete;
       head.build = a.build ?? 1;
       items = section === "outputs" ? out.jobs : out.parts;
-      if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness});
+      if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, unplaced: out.unplaced});
     } else if (section !== "findings") items = table(p, model, r, section, a.uses);
     const shown = ctx.page(items, a);
     return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};
@@ -161,19 +165,19 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const EDITS = {
     add_board(p, {name, project, board, revision, variant}, at) {
       const child = loaded(added(project), at + ".project"), {owner} = child, pin = revisionOf(child, revision, at + ".revision");
-      const design = designAt(child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".";
+      const design = S.designAt(children, child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".";
       if (board === undefined && boards.length !== 1) fail(at + ".board: " + (boards.length ? "Choose one board of " + owner.name + ". " + have : owner.name + " has no board."));
       const {id: pcb} = board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
-      const before = new Set(S.read(p).sources.keys());
-      const out = S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant")});
-      for (const id of S.read(p).sources.keys()) if (!before.has(id)) children.set(id, child);
+      const out = S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant")}, children);
+      // The row it uses is the one with this path, new or not.
+      for (const s of S.read(p).sources.values()) if (s.project.id === owner.id && s.project.path === project) children.set(s.id, child);
       return out;
     },
     set(p, {id, name, variant, path}, at) {
       const model = S.read(p), row = (variant !== undefined ? instance : path !== undefined ? source : anyRow)(model, id, at + ".id"), values = {...(name !== undefined && {name})};
       if (variant !== undefined) {
         if (path !== undefined) fail(at + ".path: Only a board source has a path, and " + quote(id) + " is an installed board, which has the variant. Use two edits.");
-        values.variant = variant && variantOf(designAt(loaded(row.source, at + ".variant"), model.sources.get(row.source).revision), variant, at + ".variant");
+        values.variant = variant && variantOf(S.designAt(children, loaded(row.source, at + ".variant"), model.sources.get(row.source).revision), variant, at + ".variant");
       }
       if (path !== undefined) values.project = {...row.project, path};
       return S.edit(p, {op: "set", id: row.id, values});
@@ -220,9 +224,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // ------------------------------------------------------------------ quantities, board orders and release
   // The checks and board orders of a release, which is not made.
   function plan(a, ctx) {
-    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build), checks = D.gate(p, children, a);
+    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build, a), checks = D.gate(p, children, a);
     const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blocking = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]).map(c => c.id);
-    return {complete, ready: complete && !blocking.length, blocking, untrusted_design_text: {jobs, checks}};
+    // The ID of a check has that of a child's variant in it, which is the child's own text.
+    return {complete, ready: complete && !blocking.length, blocking: blocking.length, untrusted_design_text: {blocking, jobs, checks}};
   }
   // The files wait in ctx.state for release_file, as those of a board's release do.
   function release(a, ctx) {
@@ -240,7 +245,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   const OPS = {
     assembly_sources: sources,
-    assembly_child: ({keys, working}) => keep(keys, {owner: G.WaffleMCPFolder.child(working)}),
+    assembly_child: ({keys, working, manufacturing, notes = []}) => {
+      const child = G.WaffleMCPFolder.child({working, manufacturing});
+      keep(keys, {...child, notes: [...(child.notes || []), ...notes]});
+      return {imported: !!child.provenance?.length};
+    },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
   };

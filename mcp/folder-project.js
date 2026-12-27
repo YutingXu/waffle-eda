@@ -183,9 +183,10 @@ globalThis.WaffleMCPFolder = (() => {
     const packs = new Map(entries.flatMap(r => manifest.revisionPacksOf[r.id] || []).map(ref => [ref.sha256, {sha256: ref.sha256, path: M.assetPath(ref)}]));
     return {packs: [...packs.values()], assets: M.revisionAssetPaths(entries).sort()};
   }
-  // The project read beside the bound one, as a product's child (assembly.js): the revisions whose packs were read and,
-  // with working, the saved design. Its reader is let go.
-  function child(working) {
+  // The project read beside the bound one, as a product's child (assembly.js): owner has the revisions whose packs were
+  // read and, with working, the saved design. manufacturing: also the import data its fabrication files need, as
+  // {provenance, notes}, once every member was read. Its reader is let go.
+  function child({working, manufacturing}) {
     const reader = beside, own = opened;
     beside = undefined;
     opened = reader;
@@ -193,7 +194,9 @@ globalThis.WaffleMCPFolder = (() => {
       const owner = working ? projectModel()[1] : {...reader.manifest.project};
       owner.revisionStore = reader.revisionStore || {};
       globalThis.WaffleRevisionStore.checkSnapshots(owner, owner.revisionStore, {packsOf: reader.manifest.revisionPacksOf, failed: reader.failedPacks, missingAssets: reader.missingAssets});
-      return owner;
+      if (!manufacturing) return {owner};
+      const [{import_notes: notes = []}, provenance] = exportProvenance({manufacturing});
+      return {owner, provenance: JSON.parse(provenance), notes};
     } finally { opened = own; }
   }
 

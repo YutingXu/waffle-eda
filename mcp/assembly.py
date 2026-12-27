@@ -11,6 +11,7 @@ The tools are a beta feature: --enable-butter assemblies.
 """
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import time
 
@@ -97,10 +98,11 @@ def tools(T, edit, page):
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
     T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
               "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
-              "or have an override with a reason. dry_run returns the board orders and the checks and writes nothing. With --allow-write the release is also recorded in the product. "
-              "The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
+              "or have an override with a reason. dry_run returns the board orders, each with the output job set its files are made with, and the checks, and writes nothing. A release is recorded "
+              "in the product, so without dry_run the server must run with --allow-write. A release never replaces an earlier one. The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product, for the package name."),
-                   notes=S(4000), date=AU.DATE, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
+                   notes=S(4000), date=AU.DATE,
+                   jobs={"type": "object", "maxProperties": 1000, "additionalProperties": S(256, minLength=1), "description": "Output job set to make a board with, by the key of its order in dry_run. Default: the board's first job set with fabrication files, or else a fabrication preset."}, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
                    overrides={"type": "array", "maxItems": 1000, "description": "Failed checks to accept, each with a recorded reason. dry_run lists the check IDs.", "items": {
                        "type": "object", "additionalProperties": False, "required": ["check", "reason"], "properties": {
                            "check": S(512, minLength=1), "reason": S(500, minLength=3, pattern=r"\S")}}}), ["build"], "output"))
@@ -118,8 +120,10 @@ def locate(au, path):
     roots = server.effective_workspace_roots()
     if not any(target == root or root in target.parents for root in roots):
         raise Unread("no-access", "Start the server with --workspace-root for the folder that holds " + path[:200] + ".")
-    if not target.exists():
-        raise Unread("not-found", "There is nothing at " + path[:200] + ".")
+    try:
+        target.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        raise Unread("not-found", "There is nothing at " + path[:200] + ".") from None
     try:
         real = resolve_workspace_path(str(target), roots)
     except ValueError as error:
@@ -129,10 +133,11 @@ def locate(au, path):
     return real
 
 
-def read_children(au, **ask):
+def read_children(au, release=False, **ask):
     """Read every child the call needs into the engine, beside the bound project. One that cannot be read is kept as
-    missing with the reason, so the answer is incomplete, not refused. Returns {manifest path: its SHA-256}."""
-    groups, versions = {}, {}
+    missing with the reason, so the answer is incomplete, not refused. release: with the import data its files are made
+    with. Returns ({manifest path: {member: SHA-256} of what must stay as it was read}, whether a child has import data)."""
+    groups, versions, imported = {}, {}, False
 
     def miss(rows, reason, text):
         au.js("assembly_missing", {"keys": [r["key"] for r in rows], "reason": reason, "text": text}, modules=ENGINE)
@@ -141,49 +146,70 @@ def read_children(au, **ask):
             groups.setdefault(locate(au, row["path"]), []).append(row)
         except Unread as error:
             miss([row], error.reason, str(error))
+        except OSError as error:
+            miss([row], "no-access", unreadable(row["path"], error))
     for path, rows in groups.items():
         try:
-            manifest, digest = read_child(au, path, rows)
-            versions[manifest] = digest
+            manifest, versions[manifest], data = read_child(au, path, rows, release)
+            imported = imported or data
         except ToolLimit:
             raise
+        except OSError as error:
+            miss(rows, "no-access", unreadable(rows[0]["path"], error))
         except ValueError as error:
             if isinstance(error, FolderError) and error.state == "conflict":
                 raise  # The child is being saved: read again.
             text = str(error)
             miss(rows, "newer-format" if re.search(r"newer Waffle|Unsupported required feature|unsupported.*format", text, re.I) else "damaged", text)
-    return versions
+    return versions, imported
 
 
-def read_child(au, path, rows):
+def unreadable(path, error):
+    return "The project at " + path[:200] + " cannot be read: " + (error.strerror or type(error).__name__) + "."
+
+
+def read_child(au, path, rows, release):
     files = FolderFiles(path)
     try:
         child = FolderProject(files, au.runner, beside=True)
         with files.snapshot() as (read, seen):
-            manifest = read(files.path.name)
-            child.run("start", manifest)
+            manifest, notes = read(files.path.name), []
+            imports = child.run("start", manifest, sourceRules=release)[0].get("imports") or []
             working = any(r["working"] for r in rows)
-            if working:
-                child.read_members(manifest, lambda ref: child.member(read, ref))
+            if working or imports:
+                try:
+                    child.read_members(manifest, lambda ref: child.member(read, ref))
+                except ToolLimit:
+                    raise
+                except (OSError, ValueError) as error:
+                    if working:
+                        raise
+                    # A released revision has all it needs in its packs, and its files can be made without the import data.
+                    notes, imports = ["Its import data cannot be read, so its files are made without it. " + str(error)], []
+                    child.run("start", manifest)
             need = child.run("revision_needs", revisions=[ref for r in rows for ref in r["revisions"]])[0]
             child.read_packs(read, need["packs"], need["assets"])
-            au.js("assembly_child", {"keys": [r["key"] for r in rows], "working": working}, modules=ENGINE)
-        return files.path, seen[files.path.name]
+            made = au.js("assembly_child", {"keys": [r["key"] for r in rows], "working": working, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
+        return files.path, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"]
     finally:
         files.close()
 
 
-def unchanged(au, path, digest):
-    files = FolderFiles(path)
+def unchanged(au, path, read_set):
     try:
-        return FolderProject(files, au.runner, beside=True).same({path.name: digest})
-    finally:
-        files.close()
+        files = FolderFiles(path)
+        try:
+            return FolderProject(files, au.runner, beside=True).same(read_set)
+        finally:
+            files.close()
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- the tools' calls
 def assembly_report(au, a):
     args = {("attempt" if k == "try" else k): v for k, v in a.items()}
+    args["odbEnabled"] = "odb" in au.butter_enabled
     read_children(au, **({"attempt": a["try"]} if "try" in a else {}))
     modules = release_engine(au) if a.get("section") in ("quantities", "outputs") else ENGINE
     return dict(au.js("assembly_report", args, modules=modules)[0], file_revision=au.server.digest)
@@ -196,8 +222,10 @@ def edit_assembly(au, a):
         extra = sorted(entry.keys() - {"op", *required, *optional})
         if extra:
             raise ToolError("edits[%d].%s: %s does not take it. It takes %s." % (i, extra[0], entry["op"], ", ".join((*required, *optional))), "invalid_arguments")
-    read_children(au, edits=a["edits"])
-    result = au.js("assembly_edit", {"edits": a["edits"]}, modules=ENGINE)[0]
+    # One spelling for one folder, since its path tells two copies of a project apart.
+    edits = [{k: posixpath.normpath(v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
+    read_children(au, edits=edits)
+    result = au.js("assembly_edit", {"edits": edits}, modules=ENGINE)[0]
     return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
 
 
@@ -205,21 +233,26 @@ def release_assembly(au, a):
     from automation import ToolError
     args = {k: v for k, v in a.items() if k not in ("dry_run", "output_dir", "source_sha256")}
     args.update(odbEnabled="odb" in au.butter_enabled, toolVersion=au.app_version())
-    versions, modules = read_children(au), release_engine(au)
-    if a.get("dry_run"):
+    dry = a.get("dry_run", False)
+    if not dry and not au.allow_write:
+        raise ToolError("A release is recorded in the product, so making one needs the server to run with --allow-write. dry_run shows the board orders and the checks without it.", "write_not_allowed")
+    (versions, imported), modules = read_children(au, release=not dry), release_engine(au)
+    if imported:
+        modules = (*modules, "translator-precision", "translator-provenance")
+    if dry:
         return dict(au.js("assembly_plan", args, modules=modules)[0], written=False, output_dir=str(au.output_base() / "releases"), file_revision=au.server.digest)
     started = time.perf_counter()
-    made = au.js("assembly_release", args, modules=modules)[0]
+    made = au.js("assembly_release", dict(args, taken=au.output_names(a, "releases")), modules=modules)[0]
     try:
         contents = [(head["name"], au.payload(head, body)) for head, body in (au.js("release_file", {"index": i}) for i in range(made.pop("files")))]
         product = au.server.folder
-        if not product.same(product.last["read_set"]) or not all(unchanged(au, path, digest) for path, digest in versions.items()):
+        if not product.same(product.last["read_set"]) or not all(unchanged(au, path, read_set) for path, read_set in versions.items()):
             raise ToolError("The product or one of its boards changed while the release was made. Nothing was written. Release it again.", "stale_source")
         folder = au.output_dir(a, "releases")
+        if not au.new_folder(folder, made["name"]):
+            raise ToolError("Another release was written as " + made["name"] + " while this one was made. Nothing was written. Release it again.", "stale_source")
         files = [au.save_tree(folder, name, data) for name, data in contents]
         out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
-        if not au.allow_write:
-            return dict(out, recorded=False, note="The files are written. The product has no record of this release, because the server runs without --allow-write.", file_revision=au.server.digest)
         result = au.js("assembly_record", {}, modules=modules)[0]
         saved = au.finish("release_assembly", {"mode": "write"}, result)
         return dict(saved, **out, recorded=True, release=result["release"])

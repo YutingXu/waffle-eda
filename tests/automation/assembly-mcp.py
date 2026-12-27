@@ -9,12 +9,15 @@ Run: python3 -B tests/automation/assembly-mcp.py
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
 from mcp_stdio import Client, SERVER  # noqa: E402
@@ -132,6 +135,8 @@ class Assembly(Client, unittest.TestCase):
             wire, = wires["items"]
             self.assertEqual((wire["connection"], wire["state"], wire["from"]["ref"], wire["from"]["net"], wire["to"]["net"]), ("Bay 1", "through", "X3", "ID1", "ID"))
             path = self.report(trace=["Left", "P3"])
+            self.assertLessEqual({"instance", "contact"}, path["untrusted_design_text"].keys())
+            self.assertFalse({"instance", "contact"} & (path.keys() - path["untrusted_design_text"].keys()), "a contact ID is a child's own text")
             self.assertEqual(([r["from"]["ref"] for r in path["rows"]], [t["comment"] for t in path["through"]]), (["X3"], ["1k"]))
             self.assertEqual([r["from"]["ref"] for r in self.report(trace=["Host", "Bay 2", "P1"])["rows"]], ["X4"])
             for args, why in (({"trace": ["Host", "P1"]}, "trace: Name the interface of the board"), ({"trace": ["Left", "P9"]}, 'There is no contact "P9". Edge has P1, P2, P3'),
@@ -186,6 +191,50 @@ class Assembly(Client, unittest.TestCase):
             rows = [r for k, r in read_design(self.path).items() if k.startswith("assembly.")]
             self.assertEqual(sorted((r["type"], r["name"]) for r in rows), [("instance", "Host"), ("instance", "Right"), ("mate", "Bay 2"), ("source", "Card"), ("source", "Host")])
 
+    def test_later_edits_use_what_earlier_ones_named(self):
+        with self.server(self.root / "Card/Card.waffle", "--allow-write"):
+            self.command("new_revision", {"letter": "B"})
+            self.command("release_revision", {"letter": "B"})
+        shutil.copytree(self.root / "Card", self.root / "Copy")
+        with self.product("--allow-write"):
+            # Revision B is read for a source that has its name and its path only since the edits before.
+            self.edit([{"op": "set", "id": "Card", "name": "Port"}, {"op": "set", "id": "Port", "path": "../Copy/Card.waffle"}, {"op": "update_revision", "id": "Port", "revision": "B"}], "write")
+            card, = [s for s in self.report()["sources"] if s["name"] == "Port"]
+            self.assertEqual((card["letter"], card["status"]), ("B", "released"))
+            # The saved designs of two folders are two sources, one of them however its path is written.
+            add = [{"op": "add_board", "name": name, "project": path, "revision": "working"} for name, path in (("One", CARD), ("Two", "../Copy/Card.waffle"), ("Three", "../Copy/./Card.waffle"))]
+            self.edit([*add, {"op": "add_board", "name": "Four", "project": CARD, "revision": "A"}, {"op": "update_revision", "id": "Card", "revision": "B", "instances": ["One"]}], "write", error=True)
+            self.edit(add, "write")
+            boards = {b["name"]: b["source"] for b in self.report(section="instances")["items"]}
+            self.assertEqual((boards["Two"], len({boards[n] for n in ("One", "Two", "Left")})), (boards["Three"], 3))
+            # A revision is one source in both folders. It takes the new path once its own cannot be read.
+            revised = {"op": "add_board", "name": "Five", "project": CARD, "revision": "B"}
+            self.edit([revised], "write")
+            path = lambda: next(r for r in read_design(self.path).values() if isinstance(r, dict) and r.get("name") == "Port")["project"]["path"]  # noqa: E731
+            self.assertEqual(path(), "../Copy/Card.waffle")
+            shutil.rmtree(self.root / "Copy")
+            self.edit([dict(revised, name="Six"), {"op": "remove", "id": "Two"}, {"op": "remove", "id": "Three"}], "write")
+            self.assertEqual(path(), CARD)
+            self.assertTrue(self.report()["complete"])
+
+    @unittest.skipIf(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a file this user cannot read")
+    def test_a_child_without_read_permission_is_one_unread_board(self):
+        manifest = self.root / "Card/Card.waffle"
+        for locked in (manifest, manifest.parent):
+            mode = locked.stat().st_mode
+            locked.chmod(0)
+            try:
+                with self.server(self.path, "--allow-write", "--workspace-root", str(self.root)):
+                    out = self.report()
+                    self.assertEqual((out["complete"], {s["name"]: s.get("reason") for s in out["sources"]}), (False, {"Host": None, "Card": "no-access"}))
+                    said = " ".join(f["text"] for f in out["items"])
+                    self.assertIn(CARD, said)
+                    self.assertNotIn(str(self.root), said)
+                    self.assertFalse(self.call("release_assembly", {"build": 1, "dry_run": True})["ready"])
+                    self.assertIn("proposal_file", self.edit([{"op": "set", "id": "Left", "name": "Port"}]))
+            finally:
+                locked.chmod(mode)
+
     def test_edits_refused(self):
         connect = {"op": "connect", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}
         with self.product("--allow-write"):
@@ -226,7 +275,7 @@ class Assembly(Client, unittest.TestCase):
                 self.assertFalse(out["complete"])
                 self.assertGreater(out["blocking"], 0)
                 self.assertFalse(self.report(section="quantities")["complete"])
-                self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
+                self.assertFalse(self.call("release_assembly", {"build": 1, "dry_run": True})["ready"])
                 return {s["name"]: s.get("reason") for s in out["sources"]}, " ".join(f["text"] for f in out["items"])
         why, text = reasons(roots=False)
         self.assertEqual(why, {"Host": "no-access", "Card": "no-access"})
@@ -270,7 +319,7 @@ class Assembly(Client, unittest.TestCase):
     def test_release(self):
         with self.product():
             plan = self.call("release_assembly", {"build": 5, "dry_run": True})
-            self.assertEqual((plan["complete"], plan["ready"], plan["blocking"], plan["written"]), (True, True, [], False))
+            self.assertEqual((plan["complete"], plan["ready"], plan["blocking"], plan["written"]), (True, True, 0, False))
             self.assertEqual({j["folder"]: j["quantity"] for j in plan["untrusted_design_text"]["jobs"]}, {"Host-A": 5, "Card-A": 10})
             carried, = [c["carried"] for c in plan["untrusted_design_text"]["checks"] if "carried" in c]
             self.assertEqual(carried["reason"], "Nets are joined on the bench", "a reason recorded with the revision still holds")
@@ -278,9 +327,13 @@ class Assembly(Client, unittest.TestCase):
             out = self.report(section="quantities", build=5)
             self.assertEqual(({p["comment"]: p["quantity"] for p in out["items"]}, {b["name"]: b["quantity"] for b in out["boards"]}), ({"1k": 10, "Spring": 30}, {"Host": 5, "Card": 10}))
             self.assertEqual([j["folder"] for j in self.report(section="outputs", build=5, offset=1)["items"]], [j["folder"] for j in plan["untrusted_design_text"]["jobs"]][1:])
-            made = self.call("release_assembly", {"build": 5, "date": "2026-12-26T12:00:00Z"})
-            self.assertEqual((made["written"], made["recorded"]), (True, False))
-            self.assertIn("without --allow-write", made["note"])
+            key, = [j["key"] for j in plan["untrusted_design_text"]["jobs"] if j["name"] == "Card"]
+            self.assertEqual({j["jobSet"] for j in plan["untrusted_design_text"]["jobs"]}, {"Generic fab + assembly"})
+            chosen = self.call("release_assembly", {"build": 5, "dry_run": True, "jobs": {key: "JLCPCB order"}})
+            self.assertEqual({j["name"]: j["jobSet"] for j in chosen["untrusted_design_text"]["jobs"]}, {"Host": "Generic fab + assembly", "Card": "JLCPCB order"})
+            self.assertIn("orders no board", self.call("release_assembly", {"build": 5, "dry_run": True, "jobs": {"Card": "JLCPCB order"}}, error=True))
+            self.assertIn("--allow-write", self.call("release_assembly", {"build": 5}, error=True))
+            self.assertFalse((self.root / "Product/Instrument-outputs").exists())
         with self.product("--allow-write"):
             made = self.call("release_assembly", {"build": 5, "date": "2026-12-26T12:00:00Z", "output_dir": "builds"})
             self.assertEqual((made["ok"], made["recorded"]), (True, True))
@@ -295,15 +348,64 @@ class Assembly(Client, unittest.TestCase):
             self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
             stopped = self.call("release_assembly", {"build": 1}, error=True)
             self.assertIn("Not released", stopped)
-            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["blocking"], ["contact-open"])
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"], ["contact-open"])
             overrides = [{"check": "contact-open", "reason": "The card has no ID here"}]
-            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})["blocking"], [])
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})["blocking"], 0)
             self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
             self.edit([{"op": "update_revision", "id": "Card", "revision": "working"}], "write")
             plan = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": [*overrides, {"check": "child-unreleased", "reason": "Not asked"}]})
-            self.assertEqual((plan["ready"], plan["blocking"]), (False, ["child-unreleased"]))
+            self.assertEqual((plan["ready"], plan["blocking"], plan["untrusted_design_text"]["blocking"]), (False, 1, ["child-unreleased"]))
             self.assertIn("Not released", self.call("release_assembly", {"build": 1, "overrides": overrides}, error=True))
             self.assertEqual(len(read_design(self.path)["releases"]), 2)
+
+    def test_a_second_release_of_a_day_has_a_folder_of_its_own(self):
+        day = {"build": 1, "date": "2026-12-26T12:00:00Z"}
+        with self.server(self.root / "Card/Card.waffle", "--allow-write"):
+            self.command("new_revision", {"letter": "B"})
+            self.command("release_revision", {"letter": "B"})
+        with self.product("--allow-write"):
+            first = self.call("release_assembly", day)
+            folder = Path(first["output_dir"]) / first["name"]
+            before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+            self.edit([{"op": "update_revision", "id": "Card", "revision": "B"}], "write")
+            second = self.call("release_assembly", day)
+            self.assertEqual(second["name"], first["name"] + "-2")
+            orders = {p.name for p in (Path(second["output_dir"]) / second["name"]).iterdir() if p.is_dir()}
+            self.assertEqual(orders, {"Host-A", "Card-B"}, "no order of the first release")
+            self.assertEqual({p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}, before)
+
+    def test_an_imported_board_is_released_with_the_files_of_its_own_release(self):
+        source, board = Path(__file__).resolve().parents[1] / "fixtures/altium/pidp11-io-expander", self.root / "Imported"
+        names = ["PCB-PiDP11IOExpander.PrjPcb", "PiDP11IOExpander.SchDoc", "PiDP11IOExpander.PcbDoc"]
+        write_design(board / "Board/Board.waffle", model("Board", []))
+        for name in names:
+            shutil.copy(source / name, board / "Board" / name)
+        accept = lambda out: [{"check": c, "reason": "Only a test"} for c in out.get("untrusted_design_text", out)["blocking"]]  # noqa: E731
+        date = "2026-12-26T12:00:00Z"
+        with self.server(board / "Board/Board.waffle", "--allow-write"):
+            child = Path(self.call("import_design", {"paths": names, "name": "Panel", "mode": "save-as"})["path"])
+        with self.server(child, "--allow-write"):
+            plan = self.call("release", {"job": "Generic fab + assembly"})
+            self.command("release_revision", {"letter": "A", "overrides": accept(plan)})
+            own = self.call("release", {"job": "Generic fab + assembly", "mode": "write", "date": date, "overrides": accept(plan)})
+        with self.product("--allow-write"):
+            self.edit([*({"op": "remove", "id": name} for name in ("Left", "Right")), {"op": "add_board", "name": "Panel", "project": os.path.relpath(child, self.path.parent), "revision": "A", "variant": None}], "write")
+            plan = self.call("release_assembly", {"build": 1, "dry_run": True})
+            made = self.call("release_assembly", {"build": 1, "date": date, "overrides": accept(plan)})
+        def files(out, order):
+            """The files of one board's package, without those that hold the reasons and the notes of the release."""
+            package, = [f["path"] for f in out["files"] if f["path"].endswith(".zip") and order in f["path"]]
+            with zipfile.ZipFile(package) as z:
+                return {n.split("/", 1)[1]: z.read(n) for n in z.namelist() if not re.search(r"/(RELEASE\.md|release\.json|SHA256SUMS)$", n)}
+        mine, theirs = files(made, "/Panel-A/"), files(own, "Panel")
+        self.assertEqual(mine.keys(), theirs.keys())
+        self.assertEqual([n for n in mine if mine[n] != theirs[n]], [])
+        # Without the import data the board can still be made, and the release says so.
+        index, = (p for p in child.parent.rglob("*") if p.is_file() and p.suffix == ".json" and "import" in str(p.relative_to(child.parent)))
+        index.write_bytes(b"{}")
+        with self.product("--allow-write"):
+            made = self.call("release_assembly", {"build": 1, "date": date, "overrides": accept(plan)})
+            self.assertTrue(any("import" in note for note in made["untrusted_design_text"]["notes"]), made["untrusted_design_text"]["notes"])
 
     def test_nothing_is_written_when_a_board_changes_during_the_release(self):
         from server import Server

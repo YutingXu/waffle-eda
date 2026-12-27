@@ -2105,15 +2105,30 @@ class Automation:
         relative = folder.relative_to(self.output_base())
         return confined_files.directory(self.output_root, [self.output_base().name, *relative.parts])
 
-    def output_dir(self, args, kind):
+    def output_parts(self, args, kind):
         chosen = args.get("output_dir")
         if chosen:
             if Path(chosen).is_absolute() or any(p == ".." for p in re.split(r"[\\/]+", chosen)):
                 raise ValueError("Choose an output directory inside " + str(self.output_base()) + ".")
-            parts = [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
-        else:
-            parts = [kind]
-        return self.subdir(parts)
+            return [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
+        return [kind]
+
+    def output_dir(self, args, kind):
+        return self.subdir(self.output_parts(args, kind))
+
+    def output_names(self, args, kind):
+        """What the output folder of a call holds already. It is not created."""
+        folder = self.output_base().joinpath(*map(self.segment, self.output_parts(args, kind)))
+        return os.listdir(folder) if folder.is_dir() else []
+
+    def new_folder(self, folder, name):
+        """Create one folder in an output folder. False when the name is taken."""
+        with self.pinned_output(folder) as parent:
+            try:
+                os.mkdir(parent.name(self.segment(name)), dir_fd=parent.fd)
+            except FileExistsError:
+                return False
+        return True
 
     def ownership(self, folder, name):
         """Read output ownership while the caller holds the destination directory lock."""

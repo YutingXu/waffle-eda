@@ -256,6 +256,120 @@ const direct = D.build({harness: false});
   assert.deepEqual([child.complete, only(child, "row-unreadable").text, [...new Set(child.rows.map(x => x.state))]], [false, "Card: The interface Edge has a damaged list of contacts.", ["unknown"]]);
 }
 
+// ---- damage of every field of every row, and of a child's interface: always a report, and a problem where the row cannot be read
+{
+  const BAD = [undefined, null, "", "x", 7, true, [], {}, [null], [{}], ["x", null], {id: null}];
+  const paths = (v, at = []) => v && typeof v === "object" ? [...(Array.isArray(v) ? [[...at, v.length]] : []), ...Object.entries(v).flatMap(([k, x]) => [[...at, k], ...paths(x, [...at, k])])] : [];
+  // Every copy of a row with one field replaced or taken away, or with one more entry in a list.
+  const damages = v => paths(v).flatMap(path => BAD.map(bad => {
+    const out = copy(v), at = path.slice(0, -1).reduce((x, k) => x[k], out);
+    if (bad === undefined && !Array.isArray(at)) delete at[path.at(-1)]; else at[path.at(-1)] = bad ?? null;
+    return {out, path, bad};
+  }));
+  const d = D.build(), p = d.product, cards = d.instances.cards, {pins} = row(p, d.mates[0]), edge = D.faceOf(d.card, "Edge");
+  S.edit(p, {op: "place", instance: cards[0], pose: {datum: null, on: {instance: d.instances.host, contact: pins[0].from}, at: [0, 0, 3], turn: [180, 0, 0]}});
+  D.publish(p, "Kept", edge.contacts, {pcb: edge.pcb, project: d.card.id});
+  const one = new Set();
+  const rows = Object.keys(p).filter(k => /^(assembly|interface)\./.test(k)).filter(k => { const kind = p[k].type ?? "interface"; return !one.has(kind) && one.add(kind); });
+  assert.equal(rows.length, 4, "one row of every kind");
+  const unread = new Set(["type", "format", "from", "to", "pins", "contacts", "pcb", "project", "revision", "source"]);
+  for (const key of rows) for (const {out, path, bad} of damages(p[key])) {
+    const what = key + " " + path.join(".") + " = " + JSON.stringify(bad), q = {...p, [key]: out}, r = S.report(q, d.children);
+    // A list with an entry that is no row, or without a field that is needed, is a damaged row.
+    if (bad === null && path.length > 1 && typeof path.at(-1) === "number" || bad === null && unread.has(path[0]) && path.length === 1) assert.ok(r.findings.some(f => f.kind === "row-unreadable") && !r.complete, what);
+  }
+  // The same in a child's interface, of its working design: only the child is read again.
+  const face = "interface." + edge.id, live = copy(p);
+  S.edit(live, {op: "update_revision", source: sourceOf(d, "Card"), revision: "working"});
+  for (const {out, path, bad} of damages(d.card[face])) {
+    const r = S.report(live, new Map(d.children).set(sourceOf(d, "Card"), {owner: {...d.card, [face]: out}}));
+    if (bad === null && ["contacts", "pcb"].includes(path[0]) && (path.length === 1 || path.length === 2)) assert.ok(r.findings.some(f => f.kind === "row-unreadable") && !r.complete, "child " + path.join("."));
+  }
+}
+
+// ---- a source no installed board uses is said, and holds nothing up
+{
+  const spare = uuid(), p = copy(demo.product), card = sourceOf(demo, "Card");
+  p["assembly." + spare] = {...row(p, card), name: "Spare", revision: {id: "gone", root: "0".repeat(32), letter: "Z"}};
+  const r = S.report(p, new Map(demo.children).set(spare, {missing: "not-found"}));
+  assert.deepEqual([r.complete, only(r, "source-unused").severity, only(r, "source-unused").text, kinds(r).includes("child-unavailable"), r.sources.find(s => s.source === spare).status],
+    [true, "Hint", "Spare is not installed anywhere in this product.", false, "unused"]);
+  assert.deepEqual(S.select(p, demo.children).missing, []);
+  // Its board may be the row that cannot be read.
+  p["assembly." + uuid()] = {format: S.ROW, type: "instance", name: 7};
+  assert.deepEqual(kinds(S.report(p, demo.children)).filter(k => k !== "child-newer"), ["row-unreadable"]);
+}
+
+// ---- a pad is one contact, whichever interface names it
+{
+  const d = D.build({harness: false}), {instances, mates} = d, edge = D.faceOf(d.card, "Edge");
+  R.newFrom(d.card, d.revisions.card.id, {});
+  D.publish(d.card, "All", edge.contacts.map(({id, ...c}) => c));
+  const all = D.faceOf(d.card, "All"), revision = D.release(d.card, "B"), next = edited(d, {op: "update_revision", source: sourceOf(d, "Card"), revision});
+  assert.deepEqual(kinds(S.report(next, d.children)), [], "the pads of the second interface are connected through the first");
+  // A second spring on one land, by its other name.
+  const twice = copy(next), mate = row(next, mates[1]);
+  S.edit(twice, {op: "set", id: mates[1], values: {to: [instances.cards[0], all.id], pins: mate.pins.map((w, k) => ({...w, to: all.contacts[k].id}))}});
+  assert.deepEqual(S.report(twice, d.children).findings.filter(f => f.kind === "contact-twice").map(f => f.text), ["P1", "P2", "P3"].map(n => "Left Edge " + n + " touches 2 contacts at once."));
+  // A pad with no wire is said once, although two interfaces require it.
+  const loose = copy(next);
+  S.edit(loose, {op: "remove", id: mates[0]});
+  assert.equal(S.report(loose, d.children).findings.filter(f => f.text.startsWith("Left ")).length, 3);
+}
+
+// ---- one lead made twice
+{
+  const {mates, product, children} = demo, bay = row(product, mates[1]), before = JSON.stringify(product), again = {op: "copy_pairing", mate: mates[0], to: [{name: "Again", from: bay.from, to: bay.to}]};
+  assert.throws(() => S.edit(product, again, children), /^Error: The contacts of Again are already connected by Bay 2\.$/);
+  assert.throws(() => S.edit(product, {op: "connect", name: "Again", from: bay.to, to: bay.from, pins: [{from: bay.pins[0].to, to: bay.pins[0].from}]}), /already connected by Bay 2/, "from the other side");
+  assert.throws(() => S.edit(edited(demo, {op: "remove", id: mates[1]}), {...again, to: [...again.to, {...again.to[0], name: "Third"}]}, children), /The contacts of Third are already connected by Again/);
+  assert.equal(JSON.stringify(product), before);
+  // Two branches that both made it.
+  const p = copy(product), twin = uuid();
+  p["assembly." + twin] = {...copy(bay), name: "Bay two"};
+  const found = S.report(p, children).findings.filter(f => f.kind === "contact-twice");
+  assert.deepEqual([found.length, found[0].severity, found[0].overridable, found[0].ends.length], [3, "Error", true, 2]);
+  assert.match(found[0].text, /^Host Bay 2 P1 and Centre left P1 are connected 2 times, by Bay (2 and Bay two|two and Bay 2)\.$/);
+}
+
+// ---- the source an added board uses
+{
+  const card = demo.card, saved = {name: "Two", pcb: boardOf(card).id, variant: null}, at = path => ({id: card.id, name: card.name, path}), paths = p => [...S.read(p).sources.values()].map(s => s.project.path);
+  const add = (p, path, revision, children) => S.edit(p, {op: "add_board", ...saved, project: at(path), revision}, children);
+  const live = A.project("Live");
+  for (const path of ["a/Card.waffle", "b/Card.waffle", "a/Card.waffle"]) add(live, path, "working");
+  assert.deepEqual([paths(live), S.read(live).instances.size], [["a/Card.waffle", "b/Card.waffle"], 3], "the saved designs of two folders are two sources");
+  // A revision is the same in both folders. Its row stays with a path that reads, and takes the new one otherwise.
+  const pinned = () => { const p = A.project("Pinned"); add(p, "a/Card.waffle", demo.revisions.card); return p; }, source = p => [...S.read(p).sources.keys()][0];
+  for (const [child, path] of [[{owner: card}, "a/Card.waffle"], [{missing: "not-found"}, "b/Card.waffle"], [{owner: {...card, revisions: []}}, "b/Card.waffle"]]) {
+    const p = pinned();
+    add(p, "b/Card.waffle", demo.revisions.card, new Map([[source(p), child]]));
+    assert.deepEqual(paths(p), [path]);
+  }
+}
+
+// ---- one call of edits on the server decodes a revision once, and asks for what later edits name
+{
+  require("../../mcp/assembly.js");
+  const d = D.build(), H = globalThis.WaffleAssemblyHeadless.headless, Store = globalThis.WaffleRevisionStore, folder = globalThis.WaffleMCPFolder, p = d.product, path = "../Card/Card.waffle", key = "add:" + path;
+  const ctx = {project: () => p, mutable: () => p, touched() {}}, ask = edits => H("assembly_sources", {edits}, ctx).sources, board = {op: "add_board", project: path, revision: "A", variant: null};
+  let decoded = 0;
+  globalThis.WaffleRevisionStore = {...Store, designOf: (...a) => { decoded++; return Store.designOf(...a); }};
+  globalThis.WaffleMCPFolder = {child: () => ({owner: d.card})};
+  try {
+    const edits = Array.from({length: 5}, (_, k) => ({...board, name: "Card " + k}));
+    ask(edits);
+    H("assembly_child", {keys: [key]}, ctx);
+    H("assembly_edit", {edits}, ctx);
+    assert.equal(decoded, 1);
+  } finally { globalThis.WaffleRevisionStore = Store; globalThis.WaffleMCPFolder = folder; }
+  const find = (edits, id) => ask(edits).find(s => s.key === id), source = [...S.read(p).sources.values()].find(s => s.name === "Card").id;
+  const renamed = find([{op: "set", id: "Card", name: "Port"}, {op: "set", id: "port", path: "../New/Card.waffle"}, {op: "update_revision", id: "Port", revision: "B"}], source);
+  assert.deepEqual([renamed.path, renamed.revisions], ["../New/Card.waffle", [d.revisions.card.id, "B"]], "by the name an earlier edit gave");
+  assert.deepEqual(find([{...board, name: "One"}, {op: "update_revision", id: "Card", revision: "B"}], key).revisions, ["A", "B"], "the source an earlier edit added");
+  assert.deepEqual(ask([{op: "remove", id: "Left"}]), [], "removing reads nothing");
+}
+
 // ---- edits check first and change nothing when refused
 {
   const p = copy(demo.product), before = JSON.stringify(p), {instances, mates} = demo, m = row(p, mates[0]);
