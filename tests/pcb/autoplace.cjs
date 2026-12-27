@@ -20,7 +20,7 @@ require("../../app/packages/pcb-pours/plane-planner.js");
 require("../../app/packages/thermal/ipc2152.js");
 require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (the editor loads them in WafflePlanePlanner.ready)
 require("../../app/kernel/transactions/proposal.js");
-require("../../app/kernel/transactions/commit.js");require("../../app/kernel/runtime/atrium-api.js");
+require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
 const {checkThroughput} = require("../analysis/timing-check.js");
 

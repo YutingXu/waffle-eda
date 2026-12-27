@@ -179,7 +179,7 @@ globalThis.WaffleHeadless = (() => {
   const design = () => S.work || S.base || fail("Load the saved project first.");
   const project = () => opened ? design() : reading(design());
   const scratch = () => {
-    const copy = WaffleCommit.copyOf(design());
+    const copy = WaffleHeadlessKeeper.copyOf(design());
     globalThis.WaffleSignals?.attach?.(copy);
     return copy;
   };

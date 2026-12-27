@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "commit", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
+for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "commit", "headless-keeper", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
   "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap", "project-session"]) require(appFile(name + ".js"));
 const A = Waffle, U = WaffleUndoStore, L = A.locks;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";

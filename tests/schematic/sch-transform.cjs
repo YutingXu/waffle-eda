@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "sch-objects", "sch-harness", "hierarchy", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
-  "smart-guides", "legacy-command-contract", "proposal", "commit", "commands-headless"]);
+  "smart-guides", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless"]);
 const A = Waffle, S = WaffleSchObjects, G = 2.54, run = WaffleCommandsHeadless.run;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const IC = {id:"ic", name:"IC", prefix:"U", value:"", symbol:{shapes:[{kind:"path", points:[[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed:true}],

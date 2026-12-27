@@ -40,7 +40,7 @@ MODULES.update({
     "route-planner": _mod("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router"),
     "plane-planner": _mod("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
-    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", optional=False),
+    "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)

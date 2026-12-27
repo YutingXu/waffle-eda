@@ -995,7 +995,7 @@ globalThis.WaffleCommandsHeadless = (() => {
   // of its own makes it; change takes the design to edit. Else the project given is changed where it stands.
   // (A released design is judged by what the command did: a revision command may change it.)
   const committed = project => change => {
-    const keeper = {...WaffleCommit.inPlace(project, WaffleProposal.changedDocuments),
+    const keeper = {...WaffleHeadlessKeeper.inPlace(project, WaffleProposal.changedDocuments),
       released: ({was}) => WaffleProposal.editsRelease(was, project) ? WaffleRevisionRecord.message(was) : ""};
     const {refused} = WaffleCommit.run(keeper, () => change(project));
     if (refused) fail(refused.code === "locked" ? A().locks.headlessMessage(refused.items) : refused.reason);

@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of ["uuid-v7", "model", "source-file", "format-2-codec", "format-2-units", "format-2-values",
-  "design-query-record", "format-2-model", "link-record", "sch-objects", "saved-views", "slides", "proposal", "commit", "atrium-api"])
+  "design-query-record", "format-2-model", "link-record", "sch-objects", "saved-views", "slides", "proposal", "commit", "headless-keeper", "atrium-api"])
   require(appFile(mod + ".js"));
 const {WaffleFormat2Model: M, WaffleAPI} = globalThis;
 

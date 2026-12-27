@@ -11,7 +11,7 @@ load([
   "wire-edit", "auto-wire", "sch-place", "edit-selection", "sch-author",
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
-  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "commit", "atrium-api", "proposal", "ai",
+  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "commit", "headless-keeper", "atrium-api", "proposal", "ai",
   "paste-plan", "sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "collab-crdt"
 ]);
 

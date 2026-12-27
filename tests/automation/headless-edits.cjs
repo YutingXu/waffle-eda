@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
-  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "proposal", "commit", "sheet-followers", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
+  "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "proposal", "commit", "headless-keeper", "sheet-followers", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",
   "wire-edit", "edit-selection", "channels", "sch-place", "eco", "rules", "pcb-edit", "teardrops", "smart-guides", "query-fields", "sch-author", "sch-appearance", "erc", "panel", "drawing"])
   require(appFile(name + ".js"));
 const A = Waffle, H = WaffleCommandsHeadless;

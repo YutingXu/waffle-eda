@@ -7,7 +7,7 @@ require("../../app/packages/drc/rules.js");require("../../app/packages/connectiv
 require("../../app/packages/schematic-authoring/sch-appearance.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-stackup/stackup.js");
 for(const m of ["sch-objects","wire-edit","auto-wire"])require("../../app/packages/schematic-authoring/"+m+".js");
 require("../../app/shell/workbench/edit-selection.js");require("../../app/packages/schematic-authoring/sch-place.js");require("../../app/packages/pcb-editing/pcb-edit.js");
-require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/kernel/runtime/project-session.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");

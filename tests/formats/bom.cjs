@@ -409,7 +409,7 @@ for(const f of B.xlsxFiles(B.report(A.project("Empty",[]))))assert.ok(wellFormed
 // Saved views hold IDs. A removed ID refuses, as an output pinned to it does, even when it matches a variant's name.
 {
   require("../../app/packages/editor-tools/variants.js");
-  require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js"); require("../../mcp/headless.js");
+  require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
   const q = WaffleParts.example(), u1 = q.documents[0].items.find(i => i.ref === "U1");
   q.variants = [{id:"one", name:"Lite", parts:{[u1.link]:{fitted:false}}}, {id:"two", name:"Pro"}];
   q.activeVariant = "two";

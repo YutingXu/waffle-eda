@@ -130,7 +130,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
 {
   const {appFile} = require("../support/app-source-paths.cjs");
   require(appFile("legacy-command-contract.js"));
-  require(appFile("kernel/transactions/proposal.js"));require(appFile("kernel/transactions/commit.js"));
+  require(appFile("kernel/transactions/proposal.js"));require(appFile("kernel/transactions/commit.js"));require(appFile("headless-keeper.js"));
   require(appFile("shell/commands-keymap/commands-headless.js"));
   const project = A.project("Find Similar");
   const doc = board(project);
@@ -258,7 +258,7 @@ const padWorld = (part, defs) => (defs.get(part.def).footprint.pads).map(p => ({
   {
     const cut = A.clone(d), project = {library: [], documents: [cut]};
     cut.lengthTuning = {version: 1, meanders: [{id: "m1", source: {trackId: "t1"}}, {id: "m2", source: {trackId: "t2"}}]};
-    WaffleCommit.run(WaffleCommit.inPlace(project, WaffleProposal.changedDocuments), () => WaffleSchAuthor.deleteItems(project, {document: cut.id, ids: ["t1"]}));
+    WaffleCommit.run(WaffleHeadlessKeeper.inPlace(project, WaffleProposal.changedDocuments), () => WaffleSchAuthor.deleteItems(project, {document: cut.id, ids: ["t1"]}));
     assert.ok(!cut.items.some(i => i.id === "t1" || i.teardropTrack === "t1"));
     assert.deepEqual(cut.lengthTuning.meanders.map(m => m.id), ["m2"]);
   }

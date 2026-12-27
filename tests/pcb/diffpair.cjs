@@ -1005,7 +1005,7 @@ test("commands-headless diffpair_retrace and diffpair_gloss invalidate router wo
     if (!globalThis.WaffleLegacyCommandContract) globalThis.WaffleLegacyCommandContract = {read:[]};
   }
   try {
-    require(appFile("proposal.js"));require(appFile("commit.js"));
+    require(appFile("proposal.js"));require(appFile("commit.js"));require(appFile("headless-keeper.js"));
     require(appFile("commands-headless.js"));
     const H = globalThis.WaffleCommandsHeadless;
     const doc = {id:"pcb1", kind:"pcb", items:[

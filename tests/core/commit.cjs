@@ -5,12 +5,12 @@
 // tests/automation/browser-commit-hosts.cjs compares the editor, scripts, MCP and proposals.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "sch-objects", "hierarchy", "net-intent", "signals", "rules", "router",
-  "edit-selection", "pcb-edit", "pcb-draw", "proposal", "commit", "board-followers", "sheet-followers", "generic-definitions", "channels", "edit-summary", "sch-author", "teardrops"]) require(appFile(m + ".js"));
+  "edit-selection", "pcb-edit", "pcb-draw", "proposal", "commit", "headless-keeper", "board-followers", "sheet-followers", "generic-definitions", "channels", "edit-summary", "sch-author", "teardrops"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
 const A = Waffle, C = WaffleCommit, T = WaffleTeardrops, clone = v => JSON.parse(JSON.stringify(v)), json = JSON.stringify;
 let passed = 0;
 const test = (name, fn) => { try { fn(); } catch (e) { e.message = name + ": " + e.message; throw e; } passed++; console.log("ok - " + name); };
-const keeper = p => C.inPlace(p, WaffleProposal.changedDocuments), run = (p, fn, o) => C.run(keeper(p), fn, o);
+const keeper = p => WaffleHeadlessKeeper.inPlace(p, WaffleProposal.changedDocuments), run = (p, fn, o) => C.run(keeper(p), fn, o);
 // The example board with teardrops, and the id of a track that has some.
 function sample() {
   const p = A.validate(WaffleParts.example()), board = p.documents.find(d => d.kind === "pcb");

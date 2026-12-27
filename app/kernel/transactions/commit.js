@@ -186,35 +186,6 @@ globalThis.WaffleCommit = (() => {
    *  project shown). It is part of that change, and no edit of this person. Returns the hints of what moved. */
   const arrived = (project, touched) => followers.flatMap(f => f.arrived && !lacks(f).length ? f.arrived(project, touched, ...code(f)) : []);
 
-  // ------------------------------------------------------------------ keepers without a journal
-  /** A copy of plain data, as saving and reading it gives. (Many times faster than by way of its text.) kept: gets each
-   *  object followed by its copy. */
-  function copyOf(v, kept) {
-    if (v === null || typeof v !== "object") return v;
-    const out = Array.isArray(v) ? [] : {};
-    kept?.push(v, out);
-    if (Array.isArray(v)) for (const x of v) out.push(x === undefined ? null : copyOf(x, kept));
-    else for (const k of Object.keys(v)) if (v[k] !== undefined) out[k] = copyOf(v[k], kept);
-    return out;
-  }
-  /** The keeper of a design that is changed where it stands, on a host with no journal. Work bound to an object of the
-   *  design stays bound when a change is taken back: each object gets back what it held. differ(was, now): the documents
-   *  that differ between two states (WaffleProposal.changedDocuments). */
-  const inPlace = (project, differ) => ({
-    project: () => project,
-    mark() { const kept = []; return {was: copyOf(project, kept), kept}; },
-    putBack({kept}) {
-      const own = new Map();
-      for (let k = 0; k < kept.length; k += 2) own.set(kept[k + 1], kept[k]);
-      for (const [copy, o] of own) {
-        if (Array.isArray(o)) o.length = 0; else for (const key of Object.keys(o)) delete o[key];
-        for (const key of Object.keys(copy)) o[key] = own.get(copy[key]) ?? copy[key];
-      }
-    },
-    lockedChanges: ({was}) => L().changes(L().held(was), project),
-    documents: ({was}) => differ(was, project)
-  });
-
   // ------------------------------------------------------------------ the board
   // Its settle belongs to the kernel (board-edit.js); what it settles with is declared by the packages that own it.
   const boards = docs => docs.filter(d => d.kind === "pcb");
@@ -232,5 +203,5 @@ globalThis.WaffleCommit = (() => {
     },
     arrived: (project, touched, B) => B.followDimensions(project, touched)});
 
-  return Object.freeze({follower, needs, follows, hintOf, unready, begin, finish, run, abandon, judge, arrived, copyOf, inPlace});
+  return Object.freeze({follower, needs, follows, hintOf, unready, begin, finish, run, abandon, judge, arrived});
 })();

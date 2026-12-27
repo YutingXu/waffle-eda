@@ -11,7 +11,7 @@ for (const name of [
   "sch-place", "wire-edit", "auto-wire", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
   "smart-guides", "pcb-list", "query", "palette-actions", "legacy-command-contract", "commands-headless",
   "component-swap", "footprint-wizard", "library-panel", "generic-parts",
-  "rules", "pcb-edit", "eco", "pin-swap", "proposal", "commit", "atrium-api"
+  "rules", "pcb-edit", "eco", "pin-swap", "proposal", "commit", "headless-keeper", "atrium-api"
 ]) require(appFile(name + ".js"));
 
 const A = Waffle, U = WaffleUndoStore, ES = WaffleEditSelection, PS = WafflePasteSpecial, SC = WaffleSelectionClipboard;

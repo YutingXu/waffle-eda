@@ -9,7 +9,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 globalThis.performance ||= {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "net-intent", "signals", "geometry", "connectivity",
   "pcb-draw", "component-classes", "query", "rules", "more-rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
-  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "proposal", "commit", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
+  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
 const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
 const clone = v => JSON.parse(JSON.stringify(v)), GRID = .5;
 let passed = 0;

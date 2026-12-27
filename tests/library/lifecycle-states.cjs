@@ -9,7 +9,7 @@ for (const m of [
   "model", "connectivity", "parts", "component-families", "library-store", "library-panel",
   "footprint-wizard", "starter-library", "catalogue", "sexpr", "import-kicad", "library-sources",
   "library-import-altium", "library-import-kicad", "library-import-dblib", "import-eagle",
-  "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
+  "symbol-wizard", "sch-objects", "sch-author", "query-fields", "proposal", "commit", "headless-keeper", "atrium-api", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "erc", "stackup", "viastack", "polygon-pour",
   "rules", "drc-fixes", "bom", "group-library", "library-editor", "component-swap",
   "legacy-command-contract", "edit-selection", "commands-headless", "palette-actions"
 ]) {

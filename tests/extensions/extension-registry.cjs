@@ -9,7 +9,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js"); require("../../app/packages/library/parts.js"); require("../../app/kernel/model/spatial.js"); require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js"); require("../../app/packages/connectivity/connectivity.js"); require("../../app/shared/encoding-crypto/zip.js"); require("../../app/shell/commands-keymap/keymap.js"); require("../../app/kernel/transactions/proposal.js");
-require("../../app/kernel/transactions/commit.js");require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/shell/extension-host/extensions.js"); require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js"); require("../../app/kernel/runtime/extension-host-worker.js"); require("../../app/shell/extension-host/extensions.js"); require("../../app/shell/commands-keymap/scripting.js");
 require("../../app/extensions/manifests.js");
 
 // Every request anyone makes is recorded; the registry must make none until configured.

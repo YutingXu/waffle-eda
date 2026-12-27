@@ -272,7 +272,7 @@ p.library.push(real);
   const had = globalThis.WaffleUndoStore;
   delete globalThis.WaffleUndoStore;
   require("../../app/kernel/transactions/proposal.js");
-  require("../../app/kernel/transactions/commit.js"); require("../../mcp/headless.js");
+  require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
   const H = (op, args = {}, body) => { const r = WaffleHeadless(JSON.stringify({op, args}), body), head = JSON.parse(r.split("\n")[0]); if (head.error) throw Error(op + ": " + head.error); return [head, r.slice(r.indexOf("\n") + 1)]; };
   try {
     const q = A.project("Gates", []), s = q.documents.find(d => d.kind === "schematic");

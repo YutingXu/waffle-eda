@@ -1909,7 +1909,7 @@ globalThis.WaffleAPI = (() => {
     let readOnly = false; // an edit was refused because the open revision is read-only
     // One commit as in the editor (WaffleCommit): whole, or not at all on an error or (false, with the reason) for a
     // locked object or a locked revision.
-    const keeper = globalThis.WaffleCommit.inPlace(p, globalThis.WaffleProposal.changedDocuments);
+    const keeper = globalThis.WaffleHeadlessKeeper.inPlace(p, globalThis.WaffleProposal.changedDocuments);
     function step(fn, touched, scope, done) {
       A.locks.begin();
       const {refused} = globalThis.WaffleCommit.run(keeper, fn, {touched, doc: documentById(p, current), documents: scope?.documents?.length ? scope.documents : [current],
