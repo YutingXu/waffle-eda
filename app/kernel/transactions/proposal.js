@@ -51,6 +51,12 @@ globalThis.WaffleProposal = (() => {
     return true;
   }
 
+  /** The documents that differ between two states of a design. */
+  function changedDocuments(was, now) {
+    const before = new Map(was.documents.map(d => [d.id, d]));
+    return now.documents.filter(d => !equal(before.get(d.id) ?? null, d));
+  }
+
   // ------------------------------------------------------------------ diff
   function fields(ops, base, x, y, path, depth, skip) {
     const keys = new Set(Object.keys(x));
@@ -899,5 +905,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

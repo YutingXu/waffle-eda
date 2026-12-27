@@ -999,7 +999,6 @@ globalThis.WaffleLazy = (() => {
     if (documents.some(d=>d?.items?.some?.(i=>i?.widget?.state?.tableVersion===1))) out.push("WaffleTableData","WaffleNotebook");
     if (project?.bomViews != null) out.push("WaffleBOM");
     if (project?.layoutBlocks != null) out.push("WaffleBlocks");
-    if (project?.library?.some?.(d => d?.dynamic)) out.push("WaffleDynamicSymbol");
     if (project?.ruleSets != null) out.push("WaffleRuleSets");
     if (documents.some(d => d?.kind === "panel")) out.push("WafflePanel");
     if (documents.some(d => d?.kind === "drawing")) out.push("WaffleDrawingUI");
@@ -1008,7 +1007,6 @@ globalThis.WaffleLazy = (() => {
         d.items?.some?.(i => i?.kind === "calculation" || i?.kind === "textframe" && i.calculation != null))) out.push("WaffleCalculationRecords");
     if (project?.revision != null || project?.revisions != null || project?.revisionStore != null) out.push("WaffleRevisions");
     if (project?.multichannel != null || hierarchical(project)) out.push("WaffleMultichannel");
-    if (documents.some(d => d?.kind === "schematic" && d.channelGroups?.length)) out.push("WaffleSchChannels");
     if (documents.some(d => d?.kind === "schematic" && d.items?.some?.(i => i?.kind === "harnessconnector" || i?.kind === "signalharness" || i?.harnessType || i?.entries?.some?.(e => e?.harnessType)))) out.push("WaffleSchHarness");
     // A restored Altium appearance paints a symbol only while its fingerprint (a SHA-256) still matches.
     if (documents.some(d => d?.kind === "schematic" && Object.keys(d.schRestored?.definitions || {}).length)) out.push("WaffleSourceFile");
@@ -1021,6 +1019,8 @@ globalThis.WaffleLazy = (() => {
     if (documents.some(d => d.items?.some(i => i.richText))) out.push("WaffleNotebook");
     if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("WaffleSchNoteMarkup", "WaffleNotebookImages");
     else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("WaffleNotebookImages");
+    // What follows an edit comes with the design: WaffleCommit refuses an edit it cannot bring along.
+    if (documents.length && Array.isArray(project.library)) out.push(...WaffleCommit.needs(project).filter(name => !globalThis[name]));
     return out.concat(boardRenderers(project));
   }
   function register(name, spec, actions = []) {

@@ -88,8 +88,8 @@ globalThis.WaffleEditorDemand = (() => {
       if (!view || !p) return;
       prepareCanvasGeometry(p);
       if (p.multichannel) demand("WaffleMultichannel");
-      // A sheet's channel groups settle on every edit, however the project arrived.
-      if (p.documents.some(x => x.kind === "schematic" && x.channelGroups?.length)) demand("WaffleSchChannels");
+      // What follows an edit is there before the edit, however the project arrived (WaffleCommit refuses it otherwise).
+      if (p !== lastProject) for (const name of globalThis.WaffleCommit.needs(p)) if (!globalThis[name]) demand(name);
       if (!requested.has("WaffleSyncStatus") && p.documents.some(x => x.kind === "pcb") && p.documents.some(x => x.kind === "schematic"))
         demand("WaffleSyncStatus");
       const visibleKind = kind => view.kind === kind || host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === kind);
