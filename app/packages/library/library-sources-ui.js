@@ -193,7 +193,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
 
   async function modelFolders() {
     const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
-    const K = WaffleUIKit, variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
+    const K = WaffleUIKit, project = WaffleNavHost.project(), variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
     variable.spellcheck = false;
     // A folder that works until Waffle closes but could not be stored shows, with the reason.
     const change = async (work, focus) => {
@@ -204,7 +204,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     // A removed folder leaves the focus in the list: on the first row left, or on the variable when none is left.
     const render = focus => {
       const rows = [...M.list()].map(([key, f]) => {
-        const name = key === "*" ? "All versions" : key;
+        const [first, owner] = key.split(":"), name = key === "*" ? "All versions" : !owner ? key : first + (owner === project?.id ? " (this project)" : " (another project)");
         return K.row({title: name, meta: f.name, role: "listitem", reveal: false, actions: [K.iconButton("delete", "Remove " + name, {size: "sm", run: () => change(() => M.remove(key), true)})]});
       });
       folders.hidden = !rows.length;
@@ -213,10 +213,10 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       if (focus) (folders.querySelector(".ui-row-actions button") || variable).focus();
     };
     const d = quiet(WaffleShell.dialog({scope: "app", title: "KiCad 3D model folders", labelWidth: 120,
-      body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions."),
-        K.propRow("Path variable", variable, {help: "For example, KICAD10_3DMODEL_DIR"}), folders],
+      body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions. The 3D view and the exports read the models of KiCad parts from it."),
+        K.propRow("Path variable", variable, {help: "For example, KICAD10_3DMODEL_DIR. Enter KIPRJMOD to choose the folder of this project's KiCad files."}), folders],
       actions: [{label: "Close", role: "dismiss"}, {label: "Choose folder…", role: "primary", run: async () => {
-        await change(() => M.choose(variable.value.trim().toUpperCase() || "*")); return false;
+        await change(() => M.choose(variable.value.trim().toUpperCase() || "*", project?.id)); return false;
       }}]}));
     render();
     return d;

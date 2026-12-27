@@ -484,7 +484,25 @@ globalThis.WaffleGeometry = (() => {
       }
       return box;
     }
-    return {point, direction, bounds};
+    // A pose: scaled (a number each way, or none), turned about X, then Y, then Z (degrees), then moved. matrix is all of it
+    // and rigid all but the scale; origin, axis and refDir are its place, Z and X. scale: only when it is not 1.
+    function pose(offset = [0, 0, 0], rotation = [0, 0, 0], scale = null) {
+      const [a, b, c] = rotation.map(v => (+v || 0) * (Math.PI / 180)), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cc = Math.cos(c), sc = Math.sin(c);
+      // R = Rz(c) Ry(b) Rx(a)
+      const R = [[cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa], [sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa], [-sb, cb * sa, cb * ca]];
+      const origin = offset.map(v => +v || 0), axis = [R[0][2], R[1][2], R[2][2]], ref = [R[0][0], R[1][0], R[2][0]];
+      const y = [axis[1] * ref[2] - axis[2] * ref[1], axis[2] * ref[0] - axis[0] * ref[2], axis[0] * ref[1] - axis[1] * ref[0]];
+      const rigid = [ref[0], ref[1], ref[2], 0, y[0], y[1], y[2], 0, axis[0], axis[1], axis[2], 0, origin[0], origin[1], origin[2], 1];
+      const by = [0, 1, 2].map(k => { const s = +(Array.isArray(scale) ? scale[k] : scale); return s > 0 && Number.isFinite(s) ? s : 1; });
+      if (by.every(s => Math.abs(s - 1) <= 1e-9)) return {origin, axis, refDir: ref, matrix: rigid, rigid};
+      return {origin, axis, refDir: ref, matrix: rigid.map((v, i) => i < 12 ? v * by[i >> 2] : v), rigid, scale: by};
+    }
+    // The angles of pose() that give a rigid matrix.
+    function angles(M) {
+      const deg = v => Math.round(v * 180 / Math.PI * 1e9) / 1e9 + 0, level = Math.abs(M[2]) > 1 - 1e-12;
+      return level ? [deg(Math.atan2(-M[9], M[5])), M[2] < 0 ? 90 : -90, 0] : [deg(Math.atan2(M[6], M[10])), deg(Math.asin(-M[2])), deg(Math.atan2(M[1], M[0]))];
+    }
+    return {point, direction, bounds, pose, angles};
   }
   const base = create();
   function simplifyPolyline(pts, eps = 1e-9) {

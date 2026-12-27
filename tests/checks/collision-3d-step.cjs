@@ -1187,9 +1187,11 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.deepEqual(told(bare("jumper", {componentKind: "jumper"})), all);
   assert.deepEqual(told({...bare("high", out), height: 2}), ["componentClearance"]);
   assert.deepEqual(told({id: "gone", name: "gone", prefix: "U", ...out}), all);
-  // A model is measured at its own size: a scale is named.
+  // A model is measured at the size its footprint gives it, so a scale leaves nothing to tell.
   const scaled = scale => { const d = stepDef("scaled", cubeStep(2, 2, 1)); d.footprint.model3d.scale = scale; return d; };
-  assert.deepEqual([told(scaled([1, 1, 1])), told(scaled([1, 1, 2]))], [[], all]);
+  assert.deepEqual([told(scaled([1, 1, 1])), told(scaled([1, 1, 2]))], [[], []]);
+  const high = scale => { const b = flat([{def: "scaled", x: 10, y: 10}], [scaled(scale)]); return [WafflePartBody.heights(b.project, b.doc, b.defs)(b.doc.items[0]).height, C.bodies(b.doc, b.defs, {project: b.project}).list[0].z1]; };
+  assert.deepEqual([high([1, 1, 1]), high([1, 1, 2])], [[1, 1], [2, 2]]);
 }
 // Bodies and the board anywhere in space, for a board that is part of an assembly.
 {

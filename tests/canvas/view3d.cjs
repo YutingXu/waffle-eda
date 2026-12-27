@@ -3,7 +3,7 @@
 // compaction, the build cache, GL resource lifetime against a recording mock
 // context, the WebGL fallback decision, and the editor's lazy loading.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","part-models","part-files","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../support/3d-geometry.cjs");
 const A=Waffle,S=WaffleSTEP,V=Waffle3D,M=V.math;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
@@ -895,6 +895,29 @@ async function viewerLifetime(){
         assert.deepEqual([read,b.drawn()],[["c.step"],["u0","u2"]],"there is room for it now");assert.doesNotMatch(hud(),/omitted/);
         read=[];b.view.close();run(timers);
       }
+    }
+    {
+      // Models that KiCad finds in folders of its own. Without a chosen folder nothing is read and one line tells; then a body from the footprint
+      // stands in for the file that is not there, through edits, and only for that one.
+      let chosen=false,read=[];const heard={};install("addEventListener",(type,fn)=>{(heard[type]||=[]).push(fn);});const link=k=>"${KICAD10_3DMODEL_DIR}/A.3dshapes/"+k+".step";
+      install("WaffleKiCadModels",{known:()=>chosen,read:async l=>{read.push(l);if(!chosen)throw Error("No folder is chosen for KICAD10_3DMODEL_DIR under KiCad 3D model folders.");if(l===link("b"))throw Error("The KiCad 3D model "+l+" was not found.");return new Uint8Array(1);}});
+      let sent=[];install("WaffleSTEPJobs",{async readAssets(assets,o,receive){for(const a of assets){sent.push(a.link);let r=mesh();try{await o.readModel(a);}catch(e){r={parts:[],stats:{},notes:[],error:e.message};}receive(a,r);}}});
+      const b=boardOf(["a","b","b"].map(k=>({footprint:{model3d:{file:link(k),offset:[0,0,0],rotation:[0,0,0]}}}))),hud=()=>b.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      const seen=()=>b.view.scene().parts.filter(x=>x.id&&!x.boundsOnly).length;
+      await settle();
+      assert.deepEqual([sent,seen()],[[],3],"nothing is sent to the STEP reader, and every part has a body");assert.match(hud(),/2 KiCad 3D models were not found\. No folder is chosen for KICAD10_3DMODEL_DIR/);
+      chosen=true;read=[];for(const fn of heard["atrium-kicad-models-change"])fn();await settle();
+      assert.deepEqual([read.sort(),seen()],[[link("a"),link("b")],3]);
+      assert.match(hud(),/The KiCad 3D model .*b\.step was not found\. A body drawn from the footprint stands in for it\./);assert.doesNotMatch(hud(),/2 KiCad 3D models/);
+      read=[];await b.edit(()=>{b.d.items[0].x+=1;});
+      assert.deepEqual([read,seen()],[[],3],"an edit reads neither again");assert.match(hud(),/b\.step was not found/);
+      b.view.close();run(timers);
+      // A part with one model there and one lost shows the one, without a box round it, whichever of them is first and after an edit too.
+      const pose={offset:[0,0,0],rotation:[0,0,0]},two=boardOf([["a","b"],["b","a"]].map(([x,y])=>({footprint:{model3d:{file:"x.step",link:link(x),...pose,more:[{modelId:"m2",...pose}]},bodyModels:[{id:"m2",file:"y.step",link:link(y)}]}})));
+      const bodiesOf=()=>["u0","u1"].map(id=>two.view.scene().parts.filter(x=>x.id===id&&!x.boundsOnly).length),line=()=>two.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      await settle();assert.deepEqual(bodiesOf(),[1,1]);assert.match(line(),/b\.step was not found/);assert.doesNotMatch(line(),/stands? in for/);
+      await two.edit(()=>{two.d.items[0].x+=1;});assert.deepEqual(bodiesOf(),[1,1]);
+      two.view.close();run(timers);
     }
     {
       // A lost WebGL context: nothing is drawn, also when the part under the pointer changes colour, until the context is back.

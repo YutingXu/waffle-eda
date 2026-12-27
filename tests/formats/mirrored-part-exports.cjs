@@ -787,9 +787,10 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   const mul = (m, p) => [0, 1, 2].map(k => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]), spots = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const shown = S3.model(project, doc, {}), X = WaffleSexpr, numbers = (node, key) => X.one(X.one(node, key), "xyz").slice(1).map(Number);
   const prints = X.all(tree, "footprint"); assert.equal(prints.length, doc.items.length);
+  assert.equal(new TextDecoder().decode(kicad.files.find(f => f.name === "Models.3dshapes/NAMED.step").bytes), stepText);
   for (const [k, print] of prints.entries()) {
     const part = shown.parts.find(p => p.id === doc.items[k].id), bottom = X.val(print, "layer") === "B.Cu", [x, y, turned = 0] = X.one(print, "at").slice(1).map(Number), [m, more] = X.all(print, "model");
-    assert.equal(more, undefined); assert.equal(m[1], k > 3 && k < 8 ? "BODY.step" : "NAMED.step");
+    assert.equal(more, undefined); assert.equal(m[1], "${KIPRJMOD}/Models.3dshapes/NAMED.step", "models with the same content are one file");
     const inner = S3.eulerPlacement(numbers(m, "offset"), numbers(m, "rotate").map(v => -v)).matrix, c = Math.cos(turned * Math.PI / 180), s = Math.sin(turned * Math.PI / 180);
     for (const spot of spots) {
       const [u, v, w] = mul(inner, spot), [a, b, z] = bottom ? [u, -v, -w] : [u, v, w], at = mul(part.matrix, mul(part.model.placement.matrix, spot));
@@ -798,7 +799,7 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   }
   put("drawn", 6, 0); doc.bodies3d = [{...body, type: "extruded", rings: [[[-1, -1], [1, -1], [1, 1]]]}];
   const said = id => Object.fromEntries(WaffleTranslators.export(id, project, {scope: "document", documentId: doc.id}).report.kinds.filter(k => /^3D/.test(k.kind)).map(k => [k.kind, [k.kept, k.approximated, k.dropped]]));
-  assert.deepEqual(said("kicad"), {"3D model": [0, 9, 0], "3D body": [0, 0, 2]});
+  assert.deepEqual(said("kicad"), {"3D model": [9, 0, 0], "3D body": [0, 0, 2]});
   for (const id of ["eagle", "easyeda"]) { const {"3D model": models, "3D body": bodies} = said(id); assert.ok(models[2] > 0 && bodies[2] > 2, id); assert.equal(models[0] + bodies[0], 0); }
 }
 console.log("mirrored-part-exports: ok");

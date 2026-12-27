@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Graphical footprint editor. It opens as a large modal work surface over the design
 // rather than as a document tab: a footprint is a library def, not a project document,
@@ -883,7 +884,7 @@ globalThis.WaffleFootprintEditor = (() => {
       identifier: String(spec.identifier || file.replace(/\.[^.]+$/, "") || "STEP body"),
       modelId: spec.stepText ? modelId : (spec.modelId || ""), w: spec.w || 2, h: spec.h || 2, defaultHex: "#5b6572"
     });
-    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : null;
+    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : undefined;
     return {body, model};
   }
   function bodyAssetOf(fp, body) {
@@ -893,55 +894,37 @@ globalThis.WaffleFootprintEditor = (() => {
     if (!direct) return null;
     return direct.assetId ? (list.find(m => m.id === direct.assetId) || direct) : direct;
   }
+  // What a slot (model3d, or a row of bodyModels) holds of its file.
+  const FILE_KEYS = ["stepText", "zlib", "sha256", "model", "link"];
+  const fileOf = slot => Object.fromEntries(FILE_KEYS.filter(k => slot?.[k]).map(k => [k, slot[k]]));
+  // The models of a footprint without bodies (part-body.js modelsOf), each as the body it becomes with the first edit. model: the
+  // row for its file where it has none yet; one that KiCad finds in a folder of its own keeps its path.
+  function modelBodies(fp) {
+    return WafflePartBody.modelsOf(null, fp?.model3d, fp?.model3d, fp).map(({holder, ...m3}) => {
+      const file = m3.file || "model.step", id = holder?.id || (Object.keys(fileOf(m3)).length || WafflePartBody.linkOf(m3) ? A.id() : "");
+      const {body} = createStepBody({...m3, stepText: "", modelId: id, file, identifier: file.split("/").at(-1).replace(/\.[^.]+$/, ""), height: fp.height || 2, rings: [defaultEnvelopeRing(fp)], sourceRecord: "waffle/model3d"});
+      return {body: {...body, ...(m3.scale && {scale: m3.scale}), ...(m3.hidden && {hidden: true})}, model: !holder && id ? {id, file, ...fileOf(m3)} : null};
+    });
+  }
   function listBodies3d(fp) {
-    if (Array.isArray(fp?.bodies3d) && fp.bodies3d.length) {
-      return fp.bodies3d.map((b, index) => {
-        const asset = bodyAssetOf(fp, b);
-        const box = b.rings?.[0] ? A.bounds(b.rings[0]) : null;
-        return {
-          index, body: b, asset, legacy: false,
-          file: asset?.file || (index === 0 ? fp.model3d?.file : "") || "",
-          stepText: asset?.stepText || (index === 0 ? fp.model3d?.stepText : null) || null,
-          w: box ? r6(box[2] - box[0]) : 2,
-          h: box ? r6(box[3] - box[1]) : 2
-        };
-      });
-    }
-    if (fp?.model3d) {
-      const m3 = fp.model3d;
-      const rings = [defaultEnvelopeRing(fp)];
-      const box = A.bounds(rings[0]);
-      const virtual = {
-        type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
-        sourceRecord: "waffle/model3d", identifier: (m3.file || "STEP model").replace(/\.[^.]+$/, ""),
-        modelId: "", at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))], angle: 0,
-        dz: r6(m3.offset?.[2] ?? 0), minZ: r6(m3.offset?.[2] ?? 0),
-        maxZ: r6((m3.offset?.[2] ?? 0) + (fp.height || 2)),
-        rotation: [r6(m3.rotation?.[0] ?? 0), r6(m3.rotation?.[1] ?? 0), r6(m3.rotation?.[2] ?? 0)],
-        rings, color: hexToBgr("#5b6572"), opacity: 1
+    const legacy = !fp?.bodies3d?.length, rows = legacy ? modelBodies(fp) : fp.bodies3d.map(body => ({body}));
+    return rows.map(({body, model}, index) => {
+      const asset = model || bodyAssetOf(fp, body), box = body.rings?.[0] ? A.bounds(body.rings[0]) : null;
+      return {
+        index, body, asset, legacy,
+        file: asset?.file || (index === 0 ? fp.model3d?.file : "") || "",
+        stepText: asset?.stepText || (index === 0 ? fp.model3d?.stepText : null) || null,
+        w: box ? r6(box[2] - box[0]) : 2,
+        h: box ? r6(box[3] - box[1]) : 2
       };
-      return [{index: 0, body: virtual, asset: null, legacy: true, file: m3.file || "embedded.step", stepText: m3.stepText || null, w: box ? r6(box[2] - box[0]) : 2, h: box ? r6(box[3] - box[1]) : 2}];
-    }
-    return [];
+    });
   }
   function ensureBodiesArray(fp) {
-    if (Array.isArray(fp.bodies3d)) return fp.bodies3d;
-    fp.bodies3d = [];
-    if (fp.model3d) {
-      const m3 = fp.model3d;
-      const {body, model} = createStepBody({
-        file: m3.file || "model.step",
-        stepText: m3.stepText,
-        at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))],
-        dz: r6(m3.offset?.[2] ?? 0),
-        rotation: m3.rotation || [0, 0, 0],
-        height: fp.height || 2,
-        rings: [defaultEnvelopeRing(fp)],
-        sourceRecord: "waffle/model3d"
-      });
-      fp.bodies3d.push(body);
-      if (model) { fp.bodyModels = fp.bodyModels || []; fp.bodyModels.push(model); }
-    }
+    if (fp.bodies3d?.length) return fp.bodies3d;
+    const rows = modelBodies(fp), models = rows.map(r => r.model).filter(Boolean);
+    fp.bodies3d = rows.map(r => r.body);
+    if (models.length) fp.bodyModels = [...(fp.bodyModels || []), ...models];
+    delete fp.model3d?.more;
     return fp.bodies3d;
   }
   function pruneBodyModels(fp) {
@@ -958,10 +941,12 @@ globalThis.WaffleFootprintEditor = (() => {
     if (!firstStep) return;
     const asset = bodyAssetOf(fp, firstStep);
     if (asset?.stepText || fp.model3d) {
+      const {scale, hidden, ...old} = fp.model3d || {};
+      if (asset) for (const k of FILE_KEYS) delete old[k];   // the file of another body, once the first one is gone
       fp.model3d = {
-        ...(fp.model3d || {}),
-        file: asset?.file || fp.model3d?.file || (firstStep.identifier + ".step"),
-        ...(asset?.stepText ? {stepText: asset.stepText} : {}),
+        ...old,
+        file: asset?.file || old.file || (firstStep.identifier + ".step"),
+        ...fileOf(asset), ...(firstStep.scale && {scale: firstStep.scale}), ...(firstStep.hidden && {hidden: true}),
         offset: [r6(firstStep.at[0]), r6(-firstStep.at[1]), r6(firstStep.dz)],
         rotation: [r6(firstStep.rotation[0]), r6(firstStep.rotation[1]), r6(firstStep.rotation[2])]
       };
@@ -1040,11 +1025,8 @@ globalThis.WaffleFootprintEditor = (() => {
     return b;
   }
   function removeBody3d(fp, index) {
-    if (!Array.isArray(fp.bodies3d)) {
-      if (index === 0 && fp.model3d) { delete fp.model3d; return true; }
-      return false;
-    }
-    if (index < 0 || index >= fp.bodies3d.length) return false;
+    if (!(index >= 0 && index < listBodies3d(fp).length)) return false;
+    ensureBodiesArray(fp);
     const [removed] = fp.bodies3d.splice(index, 1);
     pruneBodyModels(fp);
     if (!fp.bodies3d.length) {

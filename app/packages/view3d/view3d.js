@@ -629,7 +629,7 @@ void main(){
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
-  const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
+  const bodyKey = asset => asset.zlib || asset.stepText || asset.link || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
   const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
   // The shapes this view has read, as WaffleSTEP.mesh takes them.
   const shapesOf = doc => (asset, text) => {
@@ -715,20 +715,26 @@ void main(){
     c.geometryRevision = next;
     return c;
   }
+  // Puts the bodies that stand in for the lost parts in the model, and gives them. standIn: that of WaffleSTEP.
+  function standIns(standIn, model, lost) {
+    const had = new Set(model.parts);
+    model.parts = standIn(model.parts, lost);
+    return model.parts.filter(p => !had.has(p));
+  }
+  // The files of KiCad's folders that a board still names and that were not found: the bodies that stand in for them are drawn at once.
+  function stillMissing(standIn, model, lost) {
+    const linkOf = p => p.model?.asset?.link, still = new Map();
+    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) still.set(linkOf(p), lost.get(linkOf(p)));
+    return {missingLinks: still, standing: still.size ? standIns(standIn, model, p => still.has(linkOf(p))).length : 0};
+  }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
     const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
-    const external = new Set(), M = globalThis.WaffleKiCadModels;
-    const resolveModel = m3 => {
-      if (!/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file)) return null;
-      const text = M?.cached(m3.file);
-      if (text === undefined) external.add(m3.file);
-      return text;
-    };
-    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i), resolveModel,
-      deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
+    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i),
+      deferBodyModels: true, deferNativeModels: true, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
+    const {missingLinks, standing} = stillMissing(S.standIn, model, same && old.missingLinks);
     // What this board uses stays with it, whatever the importer's shared cache drops.
     // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
     const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
@@ -781,8 +787,9 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
+    tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -816,32 +823,51 @@ void main(){
         const parts = c.pendingBodies.get(asset);
         c.pendingBodies.delete(asset);
         const bytes = r.parts.reduce((n, g) => n + g.positions.byteLength + g.normals.byteLength + g.indices.byteLength, 0);
-        const key = bodyKey(asset);
-        if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
+        const key = bodyKey(asset), draw = (parts, modelMesh) => {
+          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh});
+          for (const p of more.parts) c.meshed.parts.push(p);
+          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles;
+        };
+        if (asset.link && !r.parts.length) {
+          c.missingLinks.set(asset.link, r.error || "No readable faces.");
+          const left = new Set(parts), stands = standIns(c.standIn, c.model, p => left.has(p));
+          c.standing += stands.length;
+          draw(stands);
+          tellMissing(c);
+        } else if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
           const warning = "STEP body " + (asset.file || asset.id) + " was omitted. " + (r.error || (bytes ? "The view exceeds its 128 MB component mesh limit." : "No readable faces."));
           c.model.notes.push(warning);
           c.bodyWarnings.push(warning);
           if (bytes) c.leftOut.set(key, {bytes, warning});
           else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
-          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
-          for (const p of more.parts) c.meshed.parts.push(p);
-          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
+          draw(parts, () => r); c.bodyBytes += bytes;
           c.nativeBodies.set(key, {mesh: r, bytes});
         }
         c.bodyRevision++;
         update?.();
       };
-      const assets = [...first].map(([asset]) => asset);
-      await importer.readAssets(assets, {
+      const assets = [...first].map(([asset]) => asset), M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
+      const linked = assets.filter(a => a.link), K = linked.length && (globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels"));
+      const open = asset => M.open({ownerId: asset.ownerId, slot: asset}, c.project, c.folder, signal);
+      // Without a folder for them there is nothing to give the STEP reader.
+      const lost = new Set(linked.filter(a => !K.known(a.link, c.project.id)));
+      for (const asset of lost) accept(asset, {parts: [], error: await open(asset).catch(e => e.message)});
+      await importer.readAssets(lost.size ? assets.filter(a => !lost.has(a)) : assets, {
         signal,
         readModel: asset => {
-          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
+          return open(asset).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // One line for all the files of KiCad's folders that are not there: a board can name hundreds.
+  function tellMissing(c) {
+    const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
+    const fate = !c.standing ? "" : more.length ? " Bodies drawn from the footprints stand in for them." : " A body drawn from the footprint stands in for it.";
+    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found. " : "") + why + fate;
+    for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.
   function readAgain(c) {
@@ -1469,28 +1495,9 @@ void main(){
           for (const view of views()) view.refresh();
         }});
     }
-    async function externalModelsSoon(c, d, project) {
-      if (!c.external.size || c.loadingExternal) return;
-      const L = globalThis.WaffleLazy, current = () => visible() && cache.get(d) === c && docOf() === d && projectOf() === project;
-      c.loadingExternal = true;
-      let loaded = false;
-      try {
-        const M = globalThis.WaffleKiCadModels || await L?.need("WaffleKiCadModels");
-        if (!M?.list().length) { c.external.clear(); return; }
-        for (const file of c.external) {
-          if (!current()) break;
-          if (await M.load(file)) loaded = true;
-          c.external.delete(file);
-        }
-        if (loaded && cache.get(d) === c) {
-          c.invalid = true;
-          for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
-        }
-      } finally { c.loadingExternal = false; }
-    }
     const modelsChanged = () => {
       const c = cache.get(docOf());
-      if (c) c.invalid = true;
+      if (c) { c.invalid = true; c.missingLinks.clear(); for (const {model} of c.model.parts) if (model?.asset?.link) c.nativeBodies.delete(model.asset.link); }
       rebuild();
     };
     globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
@@ -1617,7 +1624,6 @@ void main(){
         }
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
-        externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
         if (d.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(d)) enclosureSoon(d, ctx);
         const curUnit = displayUnit();
         if (curUnit !== lastUnit) {

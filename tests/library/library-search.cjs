@@ -102,11 +102,31 @@ async function tables() {
   try {
     await WaffleKiCadModels.choose();
     const ref = full.footprint.model3d.file;
-    assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
-    assert.equal(await WaffleKiCadModels.load(ref), "ISO-10303-21;");
+    assert.equal(new TextDecoder().decode(await WaffleKiCadModels.read(ref)), "ISO-10303-21;");
     assert.deepEqual(asked, [["test-models", ["Package_SO.3dshapes/SOIC-8_Test.step"]]]);
     await WaffleKiCadModels.remove("*");
-    assert.equal(await WaffleKiCadModels.load(ref), null);
+    await assert.rejects(WaffleKiCadModels.read(ref), /^Error: No folder is chosen for KICAD8_3DMODEL_DIR .*SOIC-8_Test\.step was not found\./);
+    // KiCad's models of any version are found in the folder of one; the folder of a KiCad project is that project's own.
+    const legacy = "${KISYS3DMOD}/A.3dshapes/a.step", own = "${KIPRJMOD}/3d/a.step", known = () => [WaffleKiCadModels.known(ref), WaffleKiCadModels.known(legacy), WaffleKiCadModels.known(own, "p1"), WaffleKiCadModels.known(own, "p2")];
+    await WaffleKiCadModels.choose("KICAD10_3DMODEL_DIR");
+    assert.deepEqual(known(), [true, true, false, false]);
+    await assert.rejects(WaffleKiCadModels.choose("KIPRJMOD"), /Open the project/);
+    await WaffleKiCadModels.choose("KIPRJMOD", "p1");
+    assert.deepEqual(known(), [true, true, true, false]);
+    await assert.rejects(WaffleKiCadModels.read(own, "p2"), /No folder is chosen for KIPRJMOD/);
+    // What tells a file from another at its path: it is looked for again, and a change is counted once and told.
+    let data = "SVNP", told = 0; const K = WaffleKiCadModels, dispatch = globalThis.dispatchEvent, stamp = async () => (await K.find(own, "p1")).stamp;
+    globalThis.WaffleHost.libraryFolderRead = async () => [{data}]; globalThis.CustomEvent ||= class { constructor(type) { this.type = type; } }; // the shell of JavaScriptCore has none
+    globalThis.dispatchEvent = e => { told += e.type === "atrium-kicad-models-change"; return true; };
+    try {
+      const first = await stamp(), at = K.changes(); await K.look(); assert.deepEqual([await stamp(), K.changes(), told], [first, at, 0]);
+      data = "SVNQ"; await K.look(); assert.deepEqual([K.changes(), told], [at + 1, 1], "another file of the same size"); const second = await stamp(); assert.notEqual(second, first);
+      data = ""; await K.look(); await K.look(); assert.deepEqual([K.changes(), told], [at + 2, 2], "it is gone"); await assert.rejects(stamp(), /There is no such file/);
+      data = "SVNQ"; await K.look(); assert.deepEqual([K.changes(), told, await stamp()], [at + 3, 3, second], "it is back");
+      await K.choose("KIPRJMOD", "p1"); assert.equal(K.changes(), at + 4); assert.notEqual(await stamp(), second, "the same content in another folder is asked for again");
+    } finally { globalThis.dispatchEvent = dispatch; }
+    for (const [key] of WaffleKiCadModels.list()) await WaffleKiCadModels.remove(key);
+    assert.deepEqual(known(), [false, false, false, false]);
   } finally { globalThis.WaffleHost = original; }
 }
 

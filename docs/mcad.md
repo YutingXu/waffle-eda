@@ -117,6 +117,8 @@ Files are named after the board. Two boards of one name get their id in the name
 - **What is read from STEP.** B-rep solids and shells on planes, cylinders, cones, spheres, tori, B-spline surfaces and surfaces of revolution and linear extrusion. Faces on other surfaces are drawn flat or left out, tessellated solids are left out, and a scaled or mirrored placement is drawn without its scale; the import report counts them. Compressed files (`.stpz`) are not opened.
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
   - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part. The board's placement has the ID of the board document.
+  - A 3D model that a KiCad part only names is read from the KiCad 3D model folders you chose (see [importing](importing.md#kicad)). The preview names a file that was not found, and a body drawn from the footprint stands in for it.
+  - A STEP file holds a model at any size, but not stretched by a different amount in each direction. A box of the stretched size stands in for such a model, and the preview says so. The 3D view and GLB show it stretched.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 
 ## MCP
