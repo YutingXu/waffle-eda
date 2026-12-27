@@ -6,7 +6,8 @@ globalThis.WaffleViewsPanel = (() => {
   const G = globalThis, F = () => G.WaffleDocsFamily;
   const enabled = feature => G.WaffleButter?.state(feature)?.enabled === true;
   const read = (id, args = {}) => G.WaffleButter.run(id, args, {mode: "read"}).then(r => r.result);
-  const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.result);
+  // (Nothing when the save of its file was cancelled.)
+  const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.saved === false ? null : r.result);
   const PAGE = 50, KIND_ICON = {schematic: "schematic", pcb: "board", drawing: "drawing", panel: "board"};
   let K, host, panel, tabs, frame = 0, tab = "views", closing = false;
   const ui = {};
@@ -292,19 +293,25 @@ globalThis.WaffleViewsPanel = (() => {
     if (host.handOver("butter.savedViews.export-pdf", chosen && {ids: chosen})) return;
     const ids = chosen || views.rows.map(v => v.id);
     if (!ids.length) return;
-    views.notice = null; ui.views.notice();
-    const bar = busyLine(ui.views.pane, views, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"));
-    ui.views.exportPdf.disabled = true;
-    try {
+    await exporting(views, ui.views, ui.views.exportPdf, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"), async bar => {
       const plan = (await G.WaffleButter.run("butter.savedViews.export-pdf", {ids}, {mode: "plan"})).result;
       bar.set(null, "Preparing " + plan.pageCount + (plan.pageCount === 1 ? " page" : " pages"));
       const r = await write("butter.savedViews.export-pdf", {ids});
-      const notes = r.notes || [];
-      toast("Exported " + (r.name || plan.name) + " · " + WaffleI18n.plural(r.pageCount ?? plan.pageCount, "page"), "ok");
-      views.notice = notes.length ? {tone: "warning", title: "Exported with gaps.", text: notes.join(" ")} : null;
-    } catch (error) {
-      views.notice = {tone: "danger", title: "Not exported.", text: error.message};
-    } finally { bar.remove(); views.busy = null; ui.views.exportPdf.disabled = false; schedule(); }
+      return r && {name: r.name, notes: r.notes, size: WaffleI18n.plural(r.pageCount, "page")};
+    });
+  }
+  // An export of a tab's list. run(bar) resolves with what it wrote ({name, size, notes}), or nothing when it was cancelled.
+  async function exporting(model, pane, button, label, run) {
+    model.notice = null; pane.notice();
+    const bar = busyLine(pane.pane, model, label);
+    button.disabled = true;
+    await G.WaffleProjectSession.attempt(host, async () => {
+      const file = await run(bar);
+      if (!file) return;
+      toast("Exported " + file.name + " · " + file.size, "ok");
+      model.notice = file.notes?.length ? {tone: "warning", title: "Exported with gaps.", text: file.notes.join(" ")} : null;
+    }, error => { model.notice = {tone: "danger", title: "Not exported.", text: error.message}; });
+    bar.remove(); model.busy = null; button.disabled = !model.total; schedule();
   }
 
   // ------------------------------------------------------------------ slides
@@ -582,32 +589,20 @@ globalThis.WaffleViewsPanel = (() => {
     if (host.handOver("butter.slides.export-pdf")) return;
     const total = slides.total;
     if (!total) return;
-    slides.notice = null; ui.slides.notice();
-    const bar = busyLine(ui.slides.pane, slides, "Exporting " + total + (total === 1 ? " slide" : " slides"));
-    ui.slides.exportBtn.disabled = true;
-    try {
-      const r = await write("butter.slides.export-pdf", {});
-      toast("Exported " + r.name + " · " + r.pageCount + (r.pageCount === 1 ? " page" : " pages"), "ok");
-      slides.notice = r.notes?.length ? {tone: "warning", title: "Exported with gaps.", text: r.notes.join(" ")} : null;
-    } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
-    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
+    await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting " + total + (total === 1 ? " slide" : " slides"), async () => {
+      const r = await write("butter.slides.export-pdf");
+      return r && {name: r.name, notes: r.notes, size: r.pageCount + (r.pageCount === 1 ? " page" : " pages")};
+    });
   }
   async function exportSlidesPptx() {
     if (host.handOver("pptx.exportSlides")) return;
-    const total = slides.total;
-    if (!total) return;
-    slides.notice = null; ui.slides.notice();
-    const bar = busyLine(ui.slides.pane, slides, "Exporting PowerPoint");
-    ui.slides.exportBtn.disabled = true;
-    try {
+    if (!slides.total) return;
+    await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting PowerPoint", async () => {
       const X = G.WaffleExtensions || await G.WaffleLazy.need("WaffleExtensions");
       if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
       const r = await X.execute("pptx.exportSlides");
-      if (!r || r.cancelled || r.exported === false) return;
-      toast("Exported " + r.name + " · " + r.count + (r.count === 1 ? " slide" : " slides"), "ok");
-      slides.notice = r.warnings?.length ? {tone: "warning", title: "Exported with gaps.", text: r.warnings.join(" ")} : null;
-    } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
-    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
+      return r && !r.cancelled && r.exported !== false && {name: r.name, notes: r.warnings, size: r.count + (r.count === 1 ? " slide" : " slides")};
+    });
   }
   // Drag a slide along the strip to reorder (mouse and pen). On touch, a long press opens Move earlier and Move later.
   function dragStart(e) {

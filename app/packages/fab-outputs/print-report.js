@@ -236,7 +236,7 @@ globalThis.WafflePrintReport = (() => {
       choice("Orientation", [["auto", "Automatic (fits the table)"], ["landscape", "Landscape"], ["portrait", "Portrait"]], o.orientation, v => { o.orientation = v; }),
       choice("Margins", [[8, "8 mm"], [12, "12 mm"], [15, "15 mm"], [20, "20 mm"]], o.margin, v => { o.margin = +v; }));
     function changed() {
-      clearTimeout(timer); timer = setTimeout(refresh, 120);
+      output.changed(); clearTimeout(timer); timer = setTimeout(refresh, 120);
       try { localStorage.setItem(STORE, JSON.stringify({paper: o.paper, margin: o.margin})); } catch {}
     }
     function build() { result = layout(report, o); return result; }
@@ -247,12 +247,12 @@ globalThis.WafflePrintReport = (() => {
         if (mine !== ticket || !d.open) return;
         const r = build(), PD = PDF();
         paintPages(r.pages, p => PD.svg(p.w, p.h, p.list), (_p, n) => "Page " + n);
-        d.update({status: r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + " · " + r.orientation});
+        output.rest(d, r.pages.length + " page" + (r.pages.length === 1 ? "" : "s") + " · " + r.orientation);
       } catch (e) {
-        if (mine === ticket && d.open) { clearPages(); d.update({status: e.message || String(e)}); }
+        if (mine === ticket && d.open) { clearPages(); output.rest(d, e.message || String(e)); }
       }
     }
-    const actions = P.outputActions(how.mode, async which => {
+    const output = P.outputActions(how.mode, async which => {
       report ??= await resolve(how.report);
       if (!d.open) return "";
       const r = result && result.options.paper === o.paper && result.options.margin === o.margin && result.options.orientation === o.orientation ? result : build();
@@ -265,8 +265,8 @@ globalThis.WafflePrintReport = (() => {
       return "Exported " + r.name + " · " + Math.max(1, Math.round(bytes.length / 1024)) + " KB";
     });
     d = G.WaffleShell.dialog({title: how.title ? heading + " · " + how.title : heading, size: "large", height: 760, labelWidth: 120, className: "print-dialog print-report-dialog",
-      body: [body], actions, initialFocus: () => actions.at(-1).button, onClose() { clearTimeout(timer); releasePages(); }});
-    P.printTarget(d, actions);
+      body: [body], actions: output.actions, initialFocus: () => output.actions.at(-1).button, onClose() { clearTimeout(timer); releasePages(); }});
+    P.printTarget(d, output.actions);
     refresh();
     return d;
   }

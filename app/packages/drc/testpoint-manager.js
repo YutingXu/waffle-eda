@@ -315,6 +315,7 @@ globalThis.WaffleTestpointManager = (() => {
       return false;
     }};
     const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
+      paint();
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
         if (await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()}))) !== false) setStatus("Exported " + name);

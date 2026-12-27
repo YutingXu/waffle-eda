@@ -193,6 +193,7 @@ globalThis.WaffleThemeEditor = (() => {
   }
   function cancel() { T.revert(); }
   async function exportTheme() {
+    status("");
     try {
       const text = JSON.stringify(Lib().flatten(tidy(state.doc)), null, 2) + "\n", name = (state.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
       const H = host();

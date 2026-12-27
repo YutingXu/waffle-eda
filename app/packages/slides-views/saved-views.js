@@ -167,7 +167,7 @@ globalThis.WaffleSavedViews = (() => {
     }
     const query = context.mode === "write" ? queryResolver(context) : undefined, pages = [];
     const guard = () => {
-      if (context.signal?.aborted || context.isCurrent?.() === false) unavailable(stale.code, stale.message);
+      if (context.signal?.aborted || context.isCurrent?.() === false) unavailable(stale, "The design changed. Export again.");
     };
     for (const entry of entries) {
       guard();
@@ -205,8 +205,8 @@ globalThis.WaffleSavedViews = (() => {
       if (context.signal?.aborted) controller.abort();
     };
     const dispose = ["change","document","replace","selection"].map(event => host.on(event, stop));
-    const feature = options.feature, check = G.WaffleProjectSession.exportCheck(() => !controller.signal.aborted);
-    if (feature) dispose.push(G.WafflePrefs.on("butter." + feature, stop));
+    const off = {aborted: false}, check = G.WaffleProjectSession.exportCheck(() => !controller.signal.aborted, {signal: off});
+    if (options.feature) dispose.push(G.WafflePrefs.on("butter." + options.feature, ({value}) => { off.aborted = value !== true; stop(); }));
     try {
       stop();
       return await G.WafflePrint.prepareDocument(host.project(),{...options, signal:controller.signal}, {}, consume);

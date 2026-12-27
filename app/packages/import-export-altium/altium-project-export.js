@@ -104,9 +104,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
     }
     return result;
   }
-  const runLibraryAction = (h, scope) => exportLibrary(h, scope).catch(error => {
-    if (error?.name !== "AbortError") (h.error || h.info)?.(error?.message || "Library export failed.");
-  });
+  const runLibraryAction = (h, scope) => globalThis.WaffleProjectSession.attempt(h, () => exportLibrary(h, scope));
   globalThis.WaffleNavCommon?.ready?.(h => {
     h.registerAction("export-altium", () => open(h));
     h.registerAction("export-schlib", () => runLibraryAction(h, "schlib"));

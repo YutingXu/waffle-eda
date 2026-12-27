@@ -992,42 +992,40 @@ globalThis.WaffleIPC356 = (() => {
   }
 
   // ---------------------------------------------------------------- editor direct action
-  async function exportAction(host) {
-    const PS = WaffleProjectSession, guard = PS.exportCheck(PS.capture(host, {revision:true})), here = PS.capture(host, {object:false});
-    try {
-      const p = host.project(), d = host.doc?.();
-      const doc = Waffle.currentBoard(p, d);
-      if (!doc) { host.info("Open a board layout first."); return; }
-      const FO = F();
-      let file, stats, exportWarnings = [];
-      if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
-        const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-        guard();
-        const r = await client.export("ipc356", p, {
-          documentId: doc.id,
-          date: new Date().toISOString(),
-          fileStem: FO.defaultStem(p, doc),
-          provenance: globalThis.WaffleImportReports?.provenance()
-        });
-        guard();
-        file = r.files[0];
-        stats = r.details.stats;
-        exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
-      } else {
-        const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
-        const c = check(r.content);
-        if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
-        file = {name: r.name, text: r.content};
-        stats = r.stats;
-        exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
-      }
-      if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false || !here()) return;
-      const warnNote = exportWarnings.length
-        ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
-        : "";
-      host.info("Exported " + file.name + " (" + stats.records + (stats.records === 1 ? " test point" : " test points") + ", " + stats.nets + (stats.nets === 1 ? " net" : " nets") + ")." + warnNote);
-    } catch (e) { if (here() && e?.name !== "AbortError") host.info(e.message); }
-  }
+  const exportAction = host => WaffleProjectSession.attempt(host, async here => {
+    const PS = WaffleProjectSession, guard = PS.exportCheck(PS.capture(host, {revision:true}));
+    const p = host.project(), d = host.doc?.();
+    const doc = Waffle.currentBoard(p, d);
+    if (!doc) { host.info("Open a board layout first."); return; }
+    const FO = F();
+    let file, stats, exportWarnings = [];
+    if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
+      const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+      guard();
+      const r = await client.export("ipc356", p, {
+        documentId: doc.id,
+        date: new Date().toISOString(),
+        fileStem: FO.defaultStem(p, doc),
+        provenance: globalThis.WaffleImportReports?.provenance()
+      });
+      guard();
+      file = r.files[0];
+      stats = r.details.stats;
+      exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
+    } else {
+      const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
+      const c = check(r.content);
+      if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
+      file = {name: r.name, text: r.content};
+      stats = r.stats;
+      exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
+    }
+    if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false || !here()) return;
+    const warnNote = exportWarnings.length
+      ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
+      : "";
+    host.info("Exported " + file.name + " (" + stats.records + (stats.records === 1 ? " test point" : " test points") + ", " + stats.nets + (stats.nets === 1 ? " net" : " nets") + ")." + warnNote);
+  });
   function attach(h) {
     h.registerAction("export-ipc356", () => exportAction(h));
   }

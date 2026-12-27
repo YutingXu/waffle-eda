@@ -249,6 +249,7 @@ globalThis.WaffleThemePicker = (() => {
     f.click();
   }
   async function exportFile(id = T.effectivePreset()) {
+    status("");
     try {
       const name = (Lib().get(id)?.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
       const text = Lib().exportJSON(id), H = host();

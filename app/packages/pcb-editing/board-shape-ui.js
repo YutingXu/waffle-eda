@@ -1026,22 +1026,25 @@ globalThis.WaffleBoardShapeUI = (() => {
             syncPrimary();
           }
           draw();
+          // On the tool's message line, or the editor's while the tool is closed or hidden.
+          const answer = (text, kind) => { if (closed || !tabs.getClientRects().length) ctx.info?.(text); else say(text, kind); };
           return {
             show: draw,
             disabled: () => !st.outline && !st.holes && !st.layers.size,
-            async run(isCurrent) {
-              const project = ctx.currentProject?.() || ctx.project, options = {documentId:live().id,
+            // The file is of this board whichever tab or document is in front when it is ready.
+            run: () => WaffleProjectSession.attempt(host, async () => {
+              const PS = WaffleProjectSession, check = PS.exportCheck(PS.capture(host, {revision: true}));
+              const project = host.project(), options = {documentId:live().id,
                 units:st.units, origin:st.origin, mode:st.mode, outline:st.outline, holes:st.holes, layers:[...st.layers],
                 provenance:globalThis.WaffleImportReports?.provenance()};
-              const check = WaffleProjectSession.exportCheck(isCurrent);
               const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
               check();
               const r = await client.export("dxf", project, options);
               check();
               if (!r.details.entities) throw Error("Nothing to export.");
               const {name, text} = r.files[0], ok = await ctx.exportFile(name, text);
-              if (ok !== false) say("Exported " + r.details.entities + " entit" + (r.details.entities === 1 ? "y" : "ies") + " to " + name + ".");
-            }
+              if (ok !== false) answer("Exported " + r.details.entities + " entit" + (r.details.entities === 1 ? "y" : "ies") + " to " + name + ".");
+            }, e => answer(e.message, "error"))
           };
         });
 

@@ -175,6 +175,14 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
+  // A command that waits, such as an export: run(here) does the work, and say(error) tells why it failed. Nothing is
+  // said of a cancelled one, or once its project or draft is no longer in front (here): the message line is another's.
+  async function attempt(host, run, say = e => host.info?.(e.message)) {
+    const here = capture(host, {object: false});
+    try { return await run(here); }
+    catch (e) { if (here() && e?.name !== "AbortError") say(e); } // silent: cancelled
+  }
+
   // Whether what an editor replaces as a whole is still what it was opened on: read() gives it from the project as it
   // is now. A command's edit lands on that project, so an editor that writes back all it read asks this first.
   function holdValue(read) {
@@ -346,5 +354,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, exportCheck, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, exportCheck, attempt, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

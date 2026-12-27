@@ -501,24 +501,22 @@ globalThis.WaffleNetlist = (() => {
   async function client() {
     return globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
   }
-  async function exportAction(format) {
-    if (!host) return;
-    try {
-      const PS = WaffleProjectSession, p = host.project(), d = host.doc?.(), check = PS.exportCheck(PS.capture(host, {revision:true}));
-      // The File menu lists the whole compiled schematic or the active board's pad nets.
-      const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
-      const r = await (await client()).export("netlist-" + format,p,{...target,
-        date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
-      check();
-      const {components,nets} = r.details.counts;
-      if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
-      const file = r.files[0];
-      if (await host.exportFile(file.name,file.text) === false) return;
-      const issues = r.details.diagnostics;
-      host.info("Exported " + components + (components === 1 ? " component" : " components") + " and " + nets + (nets === 1 ? " net" : " nets") + " from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
-        (issues.length ? " · " + issues.length + " note" + (issues.length === 1 ? "" : "s") + ": " + issues[0] : "") + ".");
-      return r;
-    } catch (e) { host.info(e.message); }
+  const exportAction = format => host && WaffleProjectSession.attempt(host, () => exportFile(format));
+  async function exportFile(format) {
+    const PS = WaffleProjectSession, p = host.project(), d = host.doc?.(), check = PS.exportCheck(PS.capture(host, {revision:true}));
+    // The File menu lists the whole compiled schematic or the active board's pad nets.
+    const target = d?.kind === "pcb" ? {source:"pcb",documentId:d.id} : {source:"schematic"};
+    const r = await (await client()).export("netlist-" + format,p,{...target,
+      date:new Date().toISOString(),provenance:globalThis.WaffleImportReports?.provenance()});
+    check();
+    const {components,nets} = r.details.counts;
+    if (!components) { host.info(r.details.diagnostics[0] || "There are no annotated components to list. Annotate the schematics first."); return; }
+    const file = r.files[0];
+    if (await host.exportFile(file.name,file.text) === false) return;
+    const issues = r.details.diagnostics;
+    host.info("Exported " + components + (components === 1 ? " component" : " components") + " and " + nets + (nets === 1 ? " net" : " nets") + " from the " + (r.details.source === "pcb" ? "board" : "schematics") + " to " + file.name +
+      (issues.length ? " · " + issues.length + " note" + (issues.length === 1 ? "" : "s") + ": " + issues[0] : "") + ".");
+    return r;
   }
   function checkImportTarget(current) {
     if (!current()) throw Error("The project or document changed. Import the netlist again.");

@@ -472,11 +472,7 @@ globalThis.WaffleMCADPanel = (() => {
     } else { hover = null; host?.invalidate?.(); }
     return on;
   }
-  async function run(fn) {
-    const here = G.WaffleProjectSession.capture(host, {object: false});
-    try { await fn(); }
-    catch (e) { if (here() && e?.name !== "AbortError") say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message); }
-  }
+  const run = fn => G.WaffleProjectSession.attempt(host, fn, e => say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message));
 
   function attach(h) {
     host = h;

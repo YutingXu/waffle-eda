@@ -2523,15 +2523,15 @@ globalThis.WaffleFabOutputs = (() => {
         await ready();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
-        if (!file) say("Generating…");
+        say("Generating…");
         const {files, details} = await translated(file?.name, check);
         check();
+        say("");
         if (file) {
           if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true}) && ctx.isCurrent?.() !== false) ctx.info?.("Exported " + files[0].name);
           return;
         }
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
-        say("");
         if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + (files.length === 1 ? " file" : " files") + ")"); return; }
       } catch (e) { if (e?.name !== "AbortError") say(e.message); else if (d.open && choice === selected) say(); }
       finally { busy = false; }

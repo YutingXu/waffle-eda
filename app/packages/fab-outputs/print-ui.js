@@ -91,21 +91,25 @@ globalThis.WafflePrintUI = (() => {
   // The other output beside the one that opened the dialog, Cancel, and the opening command as the primary. Enter in a
   // field presses nothing; Mod+P in the dialog runs Print… or Export PDF… (editor.js printTarget). work(button, signal)
   // returns the status it ends with; a cancelled one has none, and the preview's status is back. The dialog stays open.
+  // rest(d, text) is the preview's status. It waits behind that of an output, which stands until the next output or, once
+  // it has ended, a changed choice: changed().
   function outputActions(mode, work) {
-    let rest = null, said = null;
+    let resting = null, said = null, busy = false;
     const act = (label, which) => ({label, async run(d, signal) {
-      const K = globalThis.WaffleUIKit, now = d.querySelector(".ui-dialog-status"), working = K.statusLine("Working…", {busy: true});
-      let end;
-      if (now !== said) rest = now;
-      d.update({status: working});
-      try { const text = await work(which, signal); end = text && K.statusLine(text); }
-      catch (e) { if (!signal.aborted && e?.name !== "AbortError") end = K.statusLine(e.message || String(e), {tone: "danger"}); } // silent: cancelled
-      if (end || d.open && working.isConnected) d.update({status: said = end || rest});
+      const K = globalThis.WaffleUIKit;
+      busy = true;
+      d.update({status: said = K.statusLine("Working…", {busy: true})});
+      try { const text = await work(which, signal); said = text && K.statusLine(text); }
+      catch (e) { said = !signal.aborted && e?.name !== "AbortError" && K.statusLine(e.message || String(e), {tone: "danger"}); } // silent: cancelled
+      busy = false;
+      if (said || d.open) d.update({status: said || resting});
       return false;
     }});
     const print = act("Print…", "print"), pdf = act("Export PDF…", "pdf"), primary = mode === "pdf" ? pdf : print;
     Object.assign(primary, {role: "primary", default: false});
-    return [mode === "pdf" ? print : pdf, {label: "Cancel", role: "dismiss"}, primary];
+    return {actions: [mode === "pdf" ? print : pdf, {label: "Cancel", role: "dismiss"}, primary],
+      rest(d, text) { resting = text; if (!said) d.update({status: text}); },
+      changed() { if (!busy) said = null; }};
   }
   // A dialog of these actions runs one of them for Mod+P.
   function printTarget(d, actions) {
@@ -200,7 +204,7 @@ globalThis.WafflePrintUI = (() => {
     const options = () => ({...o, documents: docs.filter(x => chosen.has(x.id)).map(x => x.id), layerSets: LAYER_SETS.filter(s => sets.has(s.id)).map(s => s.id)});
     function changed() {
       showPreset();
-      revision++; preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
+      revision++; output.changed(); preview?.abort(); clearTimeout(timer); timer = setTimeout(refresh, 160);
       try { const {documents, variant, ...keep} = options(); void documents; void variant; localStorage.setItem("atrium.print.v1", JSON.stringify(keep)); remembered = keep; } catch {}
     }
     async function refresh() {
@@ -215,7 +219,7 @@ globalThis.WafflePrintUI = (() => {
       };
       try {
         if (folder) {
-          d.update({status: "Reading the chosen documents…"});
+          output.rest(d, "Reading the chosen documents…");
           await readFor(folder,{...selected,attachments:false,signal:opened.signal});
           if (!current()) return;
           showInfinite();
@@ -229,15 +233,15 @@ globalThis.WafflePrintUI = (() => {
           pages=record(build(project,selected));
         }
       } catch (e) {
-        if (current()) { clearPages(); d.update({status: e.message || String(e)}); }
+        if (current()) { clearPages(); output.rest(d, e.message || String(e)); }
         return;
       }
       if (!current()) return;
       paintPages(pages, p => p.svg, (p, n) => n + ". " + p.title);
-      d.update({status: result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + WaffleI18n.plural(result.links, "cross-reference link") +
-        (result.notes.length ? " · " + result.notes.join(" ") : "")});
+      output.rest(d, result.pages.length + " page" + (result.pages.length === 1 ? "" : "s") + " · " + WaffleI18n.plural(result.links, "cross-reference link") +
+        (result.notes.length ? " · " + result.notes.join(" ") : ""));
     }
-    const actions = outputActions(how.mode, async (which, signal) => {
+    const output = outputActions(how.mode, async (which, signal) => {
       project = ctx.project; const ticket = revision;
       const unchanged = host?.project?.() === project && WaffleProjectSession.capture(host, {revision:true});
       const check = WaffleProjectSession.exportCheck(() => ctx.isCurrent?.() !== false && (!unchanged || unchanged()), {signal, settings: () => ticket === revision});
@@ -250,9 +254,9 @@ globalThis.WafflePrintUI = (() => {
       return "Exported " + name + " · " + Math.round(bytes.length / 1024) + " KB";
     });
     d = globalThis.WaffleShell.dialog({title: (how.mode === "pdf" ? "Export PDF" : "Print") + " · " + (project.name || "Project"), size: "large", height: 760, labelWidth: 120,
-      className: "print-dialog", body: [body], actions, initialFocus: () => quick.querySelector("button"),
+      className: "print-dialog", body: [body], actions: output.actions, initialFocus: () => quick.querySelector("button"),
       onClose() { clearTimeout(timer); preview?.abort(); releasePages(); }});
-    printTarget(d, actions);
+    printTarget(d, output.actions);
     showPreset();
     refresh();
     return d;

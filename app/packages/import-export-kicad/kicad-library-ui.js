@@ -27,9 +27,7 @@ globalThis.WaffleKiCadLibraryUI = (() => {
     }
     return result;
   }
-  const runLibraryAction = (h, scope) => exportLibrary(h, scope).catch(error => {
-    if (error?.name !== "AbortError") (h.error || h.info)?.(error?.message || "KiCad library export failed.");
-  });
+  const runLibraryAction = (h, scope) => globalThis.WaffleProjectSession.attempt(h, () => exportLibrary(h, scope));
   globalThis.WaffleNavCommon?.ready?.(h => {
     h.registerAction("export-kicad-sym", () => runLibraryAction(h, "kicad-sym"));
     h.registerAction("export-kicad-mod", () => runLibraryAction(h, "kicad-mod"));

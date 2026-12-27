@@ -796,6 +796,7 @@ globalThis.WaffleConstraintsView = (() => {
     }
     // -------- CSV
     async function exportCsv() {
+      say("");
       try {
         const Mo = getModel(), text = state.tab === "dfa" ? "" : csv(Mo, state.tab, {keys: cols.map(c => c.key), rows});
         const name = (board()?.name || project().name || "Project").replace(/[\\/:*?"<>|]/g, "-") + "-constraints-" + state.tab + ".csv";
