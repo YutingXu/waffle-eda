@@ -10242,7 +10242,7 @@ globalThis.WafflePolygonPour=(()=>{
     const H = live.host, defs = H?.project?.() === project && H.defs?.() || new Map(project.library.map(d => [d.id, d])), {stale} = inspectCopper(doc, defs, {project});
     if (before.some(p => stale.includes(p.id)) && !misled.has(stale)) {
       const open = earlierPours(doc).filter(p => stoodFor(p) && stale.includes(p.id)).map(p => [p.id, p.copperBasis.inputs]);
-      misled.set(stale, new Set([...runSync(heldSteps(doc, defs, {project}, open))].map(([id]) => id)));
+      misled.set(stale, new Set([...runSync(heldSteps(doc, defs, {project, earlier: keptSigning5(doc, defs, project)}, open))].map(([id]) => id)));
     }
     return before.map(p => [p.id, misled.get(stale)?.has(p.id) ? {...p.copperBasis, inputs: stoodFor(p)} : p.copperBasis]);
   });
@@ -10467,7 +10467,8 @@ globalThis.WafflePolygonPour=(()=>{
     keep.done();
     return {signatures,stats:{...keep.area.stats}};
   }
-  // old: for version 5, which has what it keeps for itself.
+  // The same for version 5, which keeps its own (heldSteps): for copper of an earlier build that stays stale over the edits.
+  const keptSigning5=(doc,defs,project)=>()=>keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleUndoStore),true);
   function keptSigning(doc,defs,project,rules,environment,old=false){
     const J=journalOf();
     if(!J?.recordedChanges||!J.projectDocumentVersions||!Array.isArray(project?.documents)||!journalCovers(doc))return null;
@@ -10586,8 +10587,8 @@ globalThis.WafflePolygonPour=(()=>{
         else{
           const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
           const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null),
-            // (Copper of an earlier build that is stale is asked again at every edit. The first look keeps nothing: most copper holds.)
-            ...(keep&&m?{earlier:()=>keptSigning(doc,defs,project,rules,environment,true)}:null)};
+            // (The first look at copper of an earlier build keeps nothing: most of it holds.)
+            ...(keep&&m?{earlier:keptSigning5(doc,defs,project)}:null)};
           all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing));
           keep?.done();
         }
