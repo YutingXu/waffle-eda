@@ -203,4 +203,30 @@ assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
   assert.deepEqual([...actualByNet.values()].map(list => list.sort()).sort(), expected);
   assert.equal(cadPts.filter(p => p.net === "GND" && p.end === "m" && p.via).length, 2, "Both footprint vias appear as CADNET via points");
 }
+// Issue #917 systemic sibling: ODB++ CADNET exposes tented vias inside another pad's mask opening.
+{
+  const mp = A.project("Issue917ODB", []);
+  const mb = mp.documents.find(d => d.kind === "pcb");
+  mb.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  mp.library.push({
+    id: "ep", name: "EP", prefix: "U",
+    symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+    footprint: {name: "EP", pads: [{number: "1", x: 0, y: 0, w: 2.75, h: 2.75, shape: "rect", layer: "Top"}], shapes: []}
+  });
+  mb.items.push(
+    {id: "u1", kind: "part", def: "ep", ref: "U1", value: "EP", x: 10, y: 10, layer: "Top", showRef: false, pinNets: {"1": "GND"}},
+    {id: "v-in", kind: "via", x: 9.39, y: 9.40, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}},
+    {id: "v-out", kind: "via", x: 20, y: 10, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}}
+  );
+  G.WaffleODB.build(mp, mb.id, {origin: "absolute"});
+  const cadRows = records("netlists/cadnet/netlist");
+  const pts = cadRows.slice(cadRows.indexOf("# Netlist points") + 1).map(r => {
+    const [, , x, y, side, end, exposure, ...flags] = r.split(" ");
+    return {x: Number(x), y: Number(y), side, end, exposure, via: flags.includes("v")};
+  });
+  const vIn = pts.find(p => p.via && Math.abs(p.x - 9.39) < 1e-4 && Math.abs(p.y + 9.40) < 1e-4);
+  const vOut = pts.find(p => p.via && Math.abs(p.x - 20) < 1e-4 && Math.abs(p.y + 10) < 1e-4);
+  assert.equal(vIn?.exposure, "s", "tented via inside top SMD pad opening has secondary-only cover (s) in ODB++ CADNET");
+  assert.equal(vOut?.exposure, "c", "tented via outside mask openings remains covered (c) in ODB++ CADNET");
+}
 console.log("ODB++ CAD netlist and variant BOM conformance checks passed.");
