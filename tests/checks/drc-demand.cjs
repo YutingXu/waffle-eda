@@ -281,8 +281,9 @@ async function stagedColdShorts() {
   board.ruleCheckSelection = {online:["netAntennae", "courtyard"]};
   panes = [board]; install(board); emit("document");
   let starts = 0, cancelled = 0;
-  const original = R.drc;
+  const original = R.drc, {drcSteps} = R;
   let rulesPasses = 0;
+  R.drcSteps = (...args) => {rulesPasses++; return drcSteps(...args);};
   R.drc = (...args) => {rulesPasses++; return original(...args);};
   globalThis.WaffleConnectivityLive = {...live, *stages(...args) {
     starts++;
@@ -357,7 +358,7 @@ async function stagedColdShorts() {
   } finally {
     inspector.close();
     delete globalThis.document;
-    globalThis.WaffleConnectivityLive = live; R.drc = original;
+    globalThis.WaffleConnectivityLive = live; Object.assign(R, {drc:original, drcSteps});
   }
   console.log("PASS cold Online DRC yields during connectivity, cancels stale work and publishes the complete findings");
 }

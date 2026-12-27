@@ -148,10 +148,11 @@ async function client() {
     // A reply arms the idle timer; an owner that keeps the worker survives it.
     let p = check("online");
     await flush();
-    // Its hung-worker limit starts when the worker starts it, after any Manual DRC ahead of it.
-    assert.ok(has(90000 + 180000) && !has(90000), "a queued online check may wait behind a Manual DRC");
+    // Its hung-worker limit starts anew when the worker starts it, after the cancelled check ahead of it has ended.
+    const [queued] = [...timers.keys()].filter(k => timers.get(k).ms === 90000);
+    assert.ok(queued != null, "a queued online check has its limit");
     started(workers[0]);
-    assert.ok(has(90000) && !has(90000 + 180000), "a started online check has its own limit");
+    assert.ok(has(90000) && !timers.has(queued), "and all of it again once it started");
     reply(workers[0]); await p;
     assert.ok(fire(30000)); assert.equal(workers[0].terminated, 0, "a kept worker is not retired when idle");
     assert.ok(has(30000), "a kept worker is asked again after another idle period");
@@ -261,7 +262,7 @@ async function enclosureCancelEndToEnd() {
     postMessage: G.postMessage, onmessage: G.onmessage,
     WaffleDRCWorker: G.WaffleDRCWorker, WaffleSignals: G.WaffleSignals,
     WaffleDRCOnline: G.WaffleDRCOnline, WaffleDRCFixes: G.WaffleDRCFixes,
-    WaffleRules: G.WaffleRules, WaffleDRC: G.WaffleDRC, WafflePref: G.WafflePref
+    WaffleRules: G.WaffleRules, WafflePref: G.WafflePref
   };
   const seenEnc = [];
   let holdResolve = null, holdCalls = 0;
@@ -270,9 +271,8 @@ async function enclosureCancelEndToEnd() {
     G.WaffleDRCOnline = {create: () => ({update: () => ({complete:true, violations:[]}), seed: () => [], seeded: () => true, wantsStore: () => false})};
     G.WaffleDRCFixes = {EXTRA:{}, extras: () => ({}), checks: () => [], augment() {}};
     G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false,
-      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})}};
-    G.WaffleDRC = {
-      batch(doc, defs, rules, opts) {
+      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})},
+      *checkBoardSteps(doc, defs, rules, opts) {
         seenEnc.push({op: opts.enclosure ? "enc" : "none", tris: opts.enclosure?.tris?.length || 0, name: opts.enclosure?.name || null});
         return {violations:[], rules:[], total:0, stats:{}, notes:[]};
       }

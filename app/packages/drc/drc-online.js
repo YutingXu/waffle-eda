@@ -660,15 +660,15 @@ globalThis.WaffleDRCOnline = (() => {
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
     // (Current Capacity's PDN currents).
     let journal = null;
-    const runDrc = (doc, defs, rules, compiled, project, types, extra) =>
-      R().drc(doc, defs, rules, {compiled, project, types, checkMode: "online", limit: LIMIT, journal, stackKeys: state?.stackKeys, ...extra});
-    function full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
+    const drcOptions = (compiled, project, types, extra) => ({compiled, project, types, checkMode: "online", limit: LIMIT, journal, stackKeys: state?.stackKeys, ...extra});
+    const runDrc = (doc, defs, rules, ...how) => R().drc(doc, defs, rules, drcOptions(...how));
+    function* full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, bounds) {
       const {reader, compiled} = started(doc, defs, rules, hint?.project, storeOf(hint), outsideKey(rulesSig, deps), hint?.compiled);
       const c = hint?.connections ?? connections(doc, defs, hint);
       let cachedConn;
       const lazyConn = c ? () => (cachedConn ??= typeof c === "function" ? c() : c) : undefined;
       const netIndex = R().itemNetIndex?.(doc) ?? null, thermals = new Map(), copperLayers = layersOf(doc, defs), {stackKeys} = copperLayers;
-      const r = runDrc(doc, defs, rules, compiled, hint?.project, types(doc), {stackKeys, ...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals});
+      const r = yield* R().drcSteps(doc, defs, rules, drcOptions(compiled, hint?.project, types(doc), {stackKeys, ...(lazyConn ? {connections: lazyConn} : null), ...(netIndex ? {netIndex} : null), thermalsBy: thermals}));
       const nwTypes = activeNetScoped(doc).filter(t => compiled.byType[t]?.length > 0);
       const nw = hint?.netWide !== false && nwTypes.length
         ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {stackKeys, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
@@ -741,7 +741,14 @@ globalThis.WaffleDRCOnline = (() => {
     // opts.timeRemaining (optional, an idle deadline's): a large edit is re-checked in parts until it
     // runs low (at least one part); the result is then mode "partial" with `pending` parts left, and the
     // next update continues. Without it every part runs.
-    function update(doc, defs, rules, hint, opts) {
+    const update = (...args) => R().drain(updateSteps(...args));
+    // The same in steps. An incremental pass has none: it changes the engine's state as it goes. A whole-board one,
+    // which has let go of the state before it, can be left at any step; the next pass is then whole again.
+    function* updateSteps(...args) {
+      const r = pass(...args);
+      return r.whole ? yield* r.whole : r;
+    }
+    function pass(doc, defs, rules, hint, opts) {
       const t0 = now(), rulesSig = JSON.stringify(rules), at = hint?.to;
       const deps = dependencies(doc, defs, rules, hint), geometry = hint?.geometry;
       let bounds;
@@ -750,7 +757,7 @@ globalThis.WaffleDRCOnline = (() => {
       const physical = () => bounds === undefined ? (bounds = boundsOf(doc,defs,hint?.project,geometry,scanKey)) : bounds;
       // A whole-board pass ends in a new state. The old one (its findings, item extents, the spatial index
       // over them and the certificate store) is let go first, so the pass never holds two boards' worth.
-      const rebuild = why => {const extents = physical(); state = null; return full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, extents);};
+      const rebuild = why => {const extents = physical(); state = null; return {whole: full(doc, defs, rules, rulesSig, t0, why, at, deps, hint, extents)};};
       const known = !!hint?.ids && hint.from != null && state?.at === hint.from;
       // A first check made before the journal knew the project (a board just opened) signed the board's
       // content; when the content is still the same, the journal's versions take over (the first edit
@@ -1178,7 +1185,7 @@ globalThis.WaffleDRCOnline = (() => {
       }
       return {...r, ...(sameDoc ? {netWide: state.netWide || []} : null)};
     }
-    return {update, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;},
+    return {update, updateSteps, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;},
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
       wantsStore, buildStore, store:() => state?.certs || null,

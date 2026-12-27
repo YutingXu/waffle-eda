@@ -1626,14 +1626,16 @@ globalThis.WaffleRules = (() => {
   // The whole check of a board: drc()'s, and that of poured copper (drc-pours.js), which drc() leaves out. For all who ask
   // what breaks a board's rules; it throws where that of poured copper is not loaded with what it needs. options as
   // drc()'s, and onPours(list): the findings of poured copper listed.
-  function checkBoard(doc, defs, rules, options = {}) {
+  const checkBoard = (doc, defs, rules, options) => drain(checkBoardSteps(doc, defs, rules, options));
+  // The same in steps: an iterator that may be paused, or left for good, wherever it yields.
+  function* checkBoardSteps(doc, defs, rules, options = {}) {
     // @ts-ignore CommonJS entry point. Browser and worker loaders declare the check. Before drc(), so that every run has the same modules.
     if (!globalThis.WaffleDRCPours && typeof module !== "undefined" && typeof require === "function") require("./drc-pours.js");
     const types = pourChecks(doc, options);
     // (options.tell hears of this check as the last step, after drc()'s rule types.)
     let steps = 0;
     const tell = options.tell && types.length ? step => { steps = step.total; options.tell({...step, total: steps + 1}); } : options.tell;
-    const result = drc(doc, defs, rules, {...options, tell});
+    const result = yield* drcSteps(doc, defs, rules, {...options, tell});
     if (!types.length) {
       options.onPours?.([]);
       return result;
@@ -1643,7 +1645,7 @@ globalThis.WaffleRules = (() => {
     const netSet = result.checkedNets ? new Set(result.checkedNets) : null;
     const cap = options.limit ?? 2000, pours = options.onPours ? [] : null;
     let netIdx = options.netIndex ?? null, byId, count = 0;
-    const checked = globalThis.WaffleDRCPours.verify(doc, defs, rules, {...options, types, onViolation(v) {
+    const checked = yield* globalThis.WaffleDRCPours.steps(doc, defs, rules, {...options, types, onViolation(v) {
       if (netSet && !violationNets(v, netIdx ??= itemNetIndex(doc)).some(n => netSet.has(n))) return;
       byId ??= new Map(result.rules.map(rule => [rule.id, rule]));
       const rule = byId.get(v.ruleId);
@@ -2936,7 +2938,10 @@ globalThis.WaffleRules = (() => {
   // types: rule types to run (default all). limit: violations kept per rule.
   // connections: a WaffleConnectivity.inspect result, or a function returning one.
   // stats.copperPending: the state of poured copper still waiting for verification: the same board can give another result later.
-  function drc(doc,defs,rules,options={}){
+  // It yields between groups of rule types and nowhere else; who runs the steps decides whether to pause or stop there.
+  const drc=(doc,defs,rules,options)=>drain(drcSteps(doc,defs,rules,options));
+  function drain(steps){let step;do step=steps.next();while(!step.done);return step.value;}
+  function* drcSteps(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
     validate(rules??=options.compiled?.set??source??defaults(),{allowFuture:true,allowUnknown:true});
@@ -2983,6 +2988,7 @@ globalThis.WaffleRules = (() => {
     const coverage=!(options.scopes===false||(options.types||netSet)&&options.scopes!==true);
     const silk=coverage||ORDER.some(t=>active(t)&&readsFeature(t,"silk"));
     const geo=options.geo??extract(extractDoc,defs,{project:options.project,stackKeys:options.stackKeys,...((options.padSlots||active("sameNetClearance"))&&{padSlots:true}),...(!silk&&{silk:false})});
+    yield;
     // hs-xsignals: Length, Propagation Delay and Matched Lengths/Delays rules scoped to xSignals
     // (InxSignal / InxSignalClass) are checked per xSignal by xsignals.js, not per net.
     // Relative Delay evaluates net- and xSignal-scoped rules together in timing-vision.js so priority claiming holds across both.
@@ -3059,6 +3065,7 @@ globalThis.WaffleRules = (() => {
         flag(r,{id:t.id,title:"Stale teardrop ("+layerLabel(t.layer)+")"+(t.net?" "+t.net:""),what:"Stale teardrop",detail:"Stale teardrop: "+t.reason+". Add teardrops again (Tools → Teardrops) or delete it.",at:t.at,stale:true});
       }
     }
+    yield;
     // Said outright: a board whose objects have no Clearance rule looks clean.
     const loose=!options.legacyLabels&&!netSet&&(!only||only.has("clearance"))?looseObjects(R,geo.copper):null;
     if(loose)notes.push("No Clearance rule holds some "+looseText(loose.kinds)+" apart, for example "+loose.example.map(t=>t.label).join(" and ")+". Their spacing is not checked. Add a Clearance rule for all objects to check it.");
@@ -3182,6 +3189,7 @@ globalThis.WaffleRules = (() => {
       if(unknown)notes.push(unknown+(unknown===1?" component has no authored height":" components have no authored height")+" for the Height rule.");
     }
     let copperReport;
+    yield;
     if(begin("modifiedPolygon")&&doc.items.some(i=>i.kind==="polygon"&&!i.cutout)){
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
@@ -3259,6 +3267,7 @@ globalThis.WaffleRules = (() => {
         if(active("unrouted"))unroutedFlags(R,conn,flag,netSet);
       }
     }
+    yield;
     // Return path vias (via-fence.js): layer-changing signal vias need a reference via nearby.
     if(begin("returnPathVia")){
       const F=globalThis.WaffleViaFence;
@@ -3284,6 +3293,7 @@ globalThis.WaffleRules = (() => {
     if(begin("componentClearance")){const C3=globalThis.WaffleCollision3D;if(C3)C3.drc(doc,defs,{rules:R.byType.componentClearance,least:R.least,flag,notes,stats,project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress});else notes.push("Component clearance checks need the 3D collision module (collision-3d.js).");}
     if(begin("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,off("clearance")?null:pairNeed);
     if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */
+    yield;
     // Rigid-flex: regions, bends, stiffeners (rigid-flex.js).
     const flexFrom=notes.length,flexModel=boardRegions(scopeDoc,defs,notes);
     if(flexModel?.unreadable)notes.push(flexModel.unreadable+" The board was checked with a stack derived from its objects.");
@@ -3332,6 +3342,7 @@ globalThis.WaffleRules = (() => {
         if(options.thermalsBy)options.thermalsBy.state=checked.state;
       }
     }
+    yield;
     // All matched paths in this pass use the same per-net copper and pad graphs.
     const xsActive=Object.entries(xsBy).some(([type,rules])=>(!only||only.has(type))&&rules.length);
     const L=globalThis.WaffleLength;
@@ -4024,7 +4035,7 @@ globalThis.WaffleRules = (() => {
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,
-    compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
+    compiled:compiledRules,outsideReads,sameOutsideReads,checkBoard,checkBoardSteps,drcSteps,drain,reportInput,surroundings,unrecorded,readModules:READ_MODULES,modulesFor,/* hs-xsignals */isXsScope:XS_SCOPE,topologyChecked:[...TOPO_CHECKED],
     expansion,expansionResolver,maskRuleResolver,checkSelected,checkOff,defaultsLeft,WHILE_DEFAULT,stockRule,checkMode,OPT_IN,NET_WIDE,NET_SCOPED_TYPES,BATCH_ONLY,itemNetIndex,updateNetIndex,violationNets,flexModel:boardRegions,expandNetClosure,netSubDocument,describe,constraintText,constraintLabel,sentence,scopeQuery,layerLabel,scopeCoverage,
     clearanceKinds:CLEAR_KINDS.map(([k,label])=>({key:k,label})),clearanceKey:clearKey,clearanceGap,clearanceMax,clearanceRoute,
     types:TYPES,categories:CATEGORIES,scopeKinds:SCOPE_KINDS,checkedTypes:[...CHECKED],RULE_READS,rulesReadingKinds,rulesReadingPours,pourChecks,featuresOf,DEFAULT_RULE_SET,ruleSetOf,ruleActive,
