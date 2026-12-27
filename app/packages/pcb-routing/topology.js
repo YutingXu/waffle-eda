@@ -35,9 +35,9 @@ globalThis.WaffleTopology = (() => {
 
   // ------------------------------------------------------------------ graph
   function padsOf(board, defs, net) {
-    const out = [];
+    const out = [], regions = WaffleLayers.regionsOf(board), on = (p, part) => { const here = WaffleLayers.holeLayers(p, part, board, regions); return here && {on: here}; };
     for (const i of board.items || []) {
-      if (i.kind === "pad" && i.net === net && Number.isFinite(i.x)) out.push({ref: "", pin: String(i.number ?? i.id), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2 || .3, layer: i.drill > 0 ? "Multi" : i.layer || "Top", id: i.id, pins: 1});
+      if (i.kind === "pad" && i.net === net && Number.isFinite(i.x)) out.push({...on(i, null), ref: "", pin: String(i.number ?? i.id), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2 || .3, layer: i.drill > 0 ? "Multi" : i.layer || "Top", id: i.id, pins: 1});
       else if (i.kind === "part" && i.pinNets) {
         const hit = Object.entries(i.pinNets).filter(([, n]) => n === net); if (!hit.length) continue;
         const def = defs?.get ? defs.get(i.def) : defs?.[i.def]; let pins = [];
@@ -46,7 +46,7 @@ globalThis.WaffleTopology = (() => {
         for (const [num] of hit) {
           const p = pins.find(q => String(q.number) === String(num));
           if (!p) continue;
-          out.push({ref: i.ref || "", pin: String(num), at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3, layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", id: i.id, pins: count, part: i});
+          out.push({...on(p, i), ref: i.ref || "", pin: String(num), at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3, layer: p.drill > 0 ? "Multi" : p.layer || i.layer || "Top", id: i.id, pins: count, part: i});
         }
       }
     }
@@ -95,11 +95,12 @@ globalThis.WaffleTopology = (() => {
       const n = node(v.x, v.y, "via:" + v.id, {via: v.id});
       near([v.x, v.y], (+v.diameter || .6) / 2 + SNAP, "Multi", i => { if (WaffleResolvedLand.viaOn(v, nodes[i].layer, board)) edge(n, i, dist(nodes[i].at, [v.x, v.y]), v.id); });
     }
-    // Pads: one node per pad joining track vertices inside it (on its layer, or any for through-hole).
+    // Pads: one node per pad joining track vertices inside it (on its layer, or any for through-hole; `on`: those a
+    // drilled one meets in its board region).
     const pads = padsOf(board, defs, net);
     for (const p of pads) {
       p.node = node(p.at[0], p.at[1], "pad:" + p.ref + "." + p.pin + ":" + p.id, {pad: p});
-      near(p.at, p.r + SNAP, p.layer, i => { if (i !== p.node && !nodes[i].pad) edge(p.node, i, dist(nodes[i].at, p.at), null); });
+      near(p.at, p.r + SNAP, p.layer, i => { if (i !== p.node && !nodes[i].pad && p.on?.includes(nodes[i].layer) !== false) edge(p.node, i, dist(nodes[i].at, p.at), null); });
     }
     return {nodes, adj, pads, tracks};
   }

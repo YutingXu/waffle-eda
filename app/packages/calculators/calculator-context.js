@@ -38,11 +38,8 @@ globalThis.WaffleCalculatorContext = (() => {
   function viaInputs(view, item) {
     const {board,defs} = view;
     if (!positive(item.drill) || item.plated === false) return null;
-    const S = G.WaffleStackup, V = G.WaffleViaStack;
-    const sub = board.stackup?.regions?.length && S.stackAt(board,[item.x,item.y],defs);
-    const stack = sub ? S.substacks(board,defs).find(s => s.id === sub) : S.get(board,defs);
-    if (!stack) return null;
-    const measure = V.measure(item,stack,defs), [first,last] = V.spanOf(item);
+    const V = G.WaffleViaStack;
+    const measure = V.measure(item,board,defs), {here} = measure, [first,last] = here ? [here[0],here.at(-1)] : V.spanOf(item);
     if (!measure.physical.copper.has(first) || !measure.physical.copper.has(last) || first === last) return null;
     const bds = measure.backdrills;
     const topBd = bds.find(b => b.side === "top"), botBd = bds.find(b => b.side === "bottom");
@@ -54,7 +51,7 @@ globalThis.WaffleCalculatorContext = (() => {
     if (positive(rule?.plating)) fields.plating = rule.plating; // rule stores µm
     else if (positive(board.thermal?.plating)) fields.plating = round(board.thermal.plating * 1000);
     if (positive(rule?.maxRise)) fields.rise = rule.maxRise;
-    return {fields, diameter:V.minDiameter(item,measure.physical.keys)};
+    return {fields, diameter:V.minDiameter(item,here ?? measure.physical.keys)};
   }
   function profileFor(view, net, layer, source, track) {
     const {project,board,defs} = view;
