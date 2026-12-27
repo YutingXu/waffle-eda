@@ -443,6 +443,14 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
       assert(p.length > 2 && WaffleBoardShape.polyArea(p) > 1e-6 && !(WaffleGeometry.selfCrossing(p) > 1e-7), "a rim of " + r + " with a hole of " + hole);
     }
   }
+  // Two circles that nearly touch have no crossing for the arcs to meet at: every contour that stays is closed all the same.
+  const end = (e, last) => e.kind === "line" ? last ? e.b : e.a : WaffleBoardShape.pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
+  for (const [r, ...holes] of [[.124, [3.1983, 3.8575, .367], [3.0001, 3.9956, .125]], [.208, [2.8885, 4.0286, .32], [3.0177, 3.9864, .187]]]) {
+    const left = M.carve([{outer: circle(3, 4, r), holes: []}], holes.map(h => circle(...h)));
+    assert(left.length);
+    for (const loop of left.flatMap(i => [i.outer, ...i.holes])) loop.forEach((e, i) =>
+      assert(Math.hypot(...end(loop.at(i - 1), true).map((v, k) => v - end(e)[k])) < 2e-6, "the contour is closed"));
+  }
   // A notch leaves the board's round corners round.
   const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
   const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];

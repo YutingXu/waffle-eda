@@ -404,15 +404,17 @@ globalThis.WaffleGeometryMaterial = (() => {
         return arc(c, own.radius, angle(c, a), points.slice(1).reduce((sum, v, k) => sum + turn(c, points[k], v), turn(c, a, p) + turn(c, q, b)));
       });
     }
-    // The arcs count only where they draw the same contour: as large as its chords, turning the same way and not crossing
-    // itself, exact or as the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
-    const {polyArea} = G.WaffleBoardShape, drawn = (loop, tol) => curves().project(loop, tol, {closed: true}).slice(0, -1);
+    // The arcs count only where they draw the same contour: closed, as large as its chords, turning the same way and not
+    // crossing itself, exact or as the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
+    const {polyArea, pointAt} = G.WaffleBoardShape, end = (e, last) => e.kind === "line" ? last ? e.b : e.a : pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
     function sound(edges) {
       const loop = restored(edges), chords = polygon(edges), size = polyArea(chords);
-      if (loop === edges || !size) return edges;
+      if (loop === edges || loop.some((e, i) => gap(end(loop.at(i - 1), true), end(e)) > slack)) return edges;
       const slip = TOL * chords.reduce((sum, p, i) => sum + gap(p, chords.at(i - 1)), 0), whole = loop.length === 2 && sameCircle(...loop);
-      const same = p => { const a = polyArea(p) * Math.sign(size); return (whole || a > 0) && Math.abs(Math.abs(a) - Math.abs(size)) <= slip && !(selfCrossing(p) > 1e-7); };
-      return [TOL / 10, TOL / 2].every(tol => same(drawn(loop, tol))) ? loop : edges;
+      return [TOL / 10, TOL / 2].every(tol => {
+        const points = curves().project(loop, tol, {closed: true}).slice(0, -1), area = polyArea(points) * Math.sign(size);
+        return (whole || area > 0) && Math.abs(Math.abs(area) - Math.abs(size)) <= slip && !(selfCrossing(points) > 1e-7);
+      }) ? loop : edges;
     }
     // What the rounding of the boolean leaves between two contours is no shape and no opening.
     return area.filter(solid).map(({outer, holes}) => ({outer: sound(outer), holes: holes.filter(h => solid({outer: h, holes: []})).map(sound)}));
