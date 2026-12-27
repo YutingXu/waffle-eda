@@ -2297,9 +2297,9 @@ globalThis.WaffleRules = (() => {
         });
       }
       const widths=lands.filter(p=>!p.holeOnly&&p.w>0&&p.h>0).map(p=>Math.min(p.w,p.h));
-      const size=widths.length?Math.min(...widths):0;
+      const size=widths.length?Math.min(...widths):0,{plated}=base;
       if(drill>0){
-        const axis=PCB.padDrillCore(i,parent,center),{plated}=base;
+        const axis=PCB.padDrillCore(i,parent,center);
         // A component's via has a ring when its own size or one of its lands is wider than the hole: that of its smallest
         // land, 0 or less where a land is no wider than the hole or there is none. An ordinary pad with such a land has none,
         // nor has a via whose region has none of its layers (Layer Availability reports it).
@@ -2342,7 +2342,7 @@ globalThis.WaffleRules = (() => {
       }
       // (The other layers of the drill: those a pad's one land is not on.)
       const landed=lands.map(land=>land===i?sp:sideSpan(land.layer));
-      for(const layer of [...bare.filter((_,n)=>!landed.some(([from,to])=>from<=bareAt[n]&&bareAt[n]<=to)),...base.plated?beyond:[]])bareWall({...base,layer,span:sideSpan(layer)});
+      for(const layer of [...bare.filter((_,n)=>!landed.some(([from,to])=>from<=bareAt[n]&&bareAt[n]<=to)),...plated?beyond:[]])bareWall({...base,layer,span:sideSpan(layer)});
     }
     // A component's via is a pad of the component. To the scopes of Clearance rules it is a via, as to a pour, and each of
     // its features holds itself as one (asVia: clearanceSubject), on the layer `via` itself names, as a free one's do.
