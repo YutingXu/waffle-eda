@@ -223,12 +223,12 @@ globalThis.WaffleMCAD = (() => {
   // The one body IDX and IDF have for a component, as the board shows it from its own side: {outline (its own frame, Y down), height
   // (over the board), source ("body", "model" or "generated")}. Several 3D bodies give the outline around them all. Their stored
   // outlines and heights stand for STEP bodies, so that the status of a board does not wait for every model file; one with the
-  // 10 mil Altium stores for a height nobody measured is read. stored: what the board has of a component with such a body, for the
-  // record of what was sent, as the file may not be loaded; unread: one was not.
-  // own: the board item; item, mDef, records, owners, m3: its bodySource, files: the catalogues of the board (part-body.js).
+  // 10 mil Altium stores for a height nobody measured is read. stored: what the board has of a component whose shape is in a file,
+  // for the record of what was sent, as the file may not be loaded; unread: it was not.
+  // own: the board item; source: its bodySource, files: the catalogues of the board (part-body.js).
   // generated(): the outline of a body made from the footprint.
-  function partBody(own, {item, mDef, records, owners, m3}, project, files, generated) {
-    const S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
+  function partBody(own, source, project, files, generated) {
+    const {item, mDef, records, owners, m3} = source, S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
     const measured = id => { const a = P.bodyAsset(owners.map(files), id)?.asset; return a?.zlib || a?.stepText ? P.extent(a).box : null; };
     const bodies = [], stored = [];
     let unread = false;
@@ -243,9 +243,10 @@ globalThis.WaffleMCAD = (() => {
     }
     if (stored.length) for (const b of bodies) if (!b.guess) stored.push([round(b.ring), r4(b.top)]);
     if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body", ...(stored.length && {stored, unread})};
-    const text = P.modelText(project, m3), box = text != null ? S.extentOf(text) : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
-    if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model"};
-    return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated"};
+    const file = m3 && P.fileHolder(project, source), box = file ? P.extent(file).box : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
+    const sent = (file || m3?.model) && {stored: ["model", ...round([m3.offset || [0, 0, 0], m3.rotation || [0, 0, 0]])], unread: !file};
+    if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model", ...sent};
+    return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated", ...sent};
   }
   const modelName = (item, def) => { const m = G.Waffle.pcbMirror.modelHolder(item, footprintModel(def)); return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
   function outlineOf(doc) {
@@ -771,7 +772,7 @@ globalThis.WaffleMCAD = (() => {
   const fileThickness = (doc, design, snap) => design.board?.thickness || design.source === "idx" && peek(doc)?.baseline?.thickness || snap.board.thickness;
   // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied. Returns component key -> its proposal.
   function compareParts(doc, design, snap, {seen, add}) {
-    const byRef = nearestByRef(snap.parts, seen), heights = new Set(), seats = new Set(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
+    const byRef = nearestByRef(snap.parts, seen), heights = new Set(), unread = new Set(), seats = new Set(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
     // MCAD has a component's outline as it was sent last, from the side the component was on then.
     const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
     const drawnOn = p => !below || !Object.hasOwn(base.objects, p.key) ? p.side : below.has(p.key) ? "Bottom" : "Top";
@@ -783,7 +784,7 @@ globalThis.WaffleMCAD = (() => {
       const cur = key && snap.index.get(key);
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
-      if (c.height > 0 && !cur.body.unread && Math.abs(c.height - cur.height) > 0.01) heights.add(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
+      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) if (cur.body.unread) unread.add(cur.ref); else heights.add(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
       const side = c.side || "Top", flipped = side !== cur.side;
       // An IDX matrix turns the outline MCAD has over top to bottom, a flip here left to right: half a turn apart.
       const angle = norm(c.angle + (design.source === "idx" && side !== drawnOn(cur) ? 180 : 0));
@@ -799,6 +800,7 @@ globalThis.WaffleMCAD = (() => {
         {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"}), ...(c.instance && {instance: c.instance}), ...(several && {choice: true})}, moves);
     }
     if (heights.size) add("info", null, null, "MCAD has another component height: " + few([...heights]) + " (not applied; edit it in Waffle if intended).", null, null);
+    if (unread.size) add("info", null, null, "The heights of these components were not compared, because their 3D models are not loaded: " + few([...unread]) + ".", null, null);
     if (seats.size) add("info", null, null, "MCAD has another mounting height over the board: " + few([...seats]) + " (not applied).", null, null);
     // Parts left out by a full file that has others. One the file lists as unplaced is named in its notes.
     if (design.full && design.parts?.length) {

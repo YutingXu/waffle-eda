@@ -248,11 +248,10 @@ globalThis.WaffleView3DEdit = (() => {
     const bodies = ensureOwnBodies3d(doc, part, def, opts.state);
     if (bodies?.length) {
       for (const b of bodies) {
-        const bDz = dzWorld * bodySideSign(part, b);
-        if (b.type === "step") {
-          b.dz = opts.absolute ? nm(dzWorld) : nm((b.dz || 0) + bDz);
-        } else if (typeof b.minZ === "number" && typeof b.maxZ === "number") {
-          const shift = opts.absolute ? nm(dzWorld - b.minZ) : nm(bDz);
+        const step = b.type === "step", shift = opts.absolute ? nm(dzWorld - ((step ? b.dz : b.minZ) || 0)) : nm(dzWorld * bodySideSign(part, b));
+        if (step) b.dz = nm((b.dz || 0) + shift);
+        // The stored heights go with it: the exchanges and the Altium file read them.
+        if (typeof b.minZ === "number" && typeof b.maxZ === "number") {
           b.minZ = nm(b.minZ + shift);
           b.maxZ = nm(b.maxZ + shift);
         }

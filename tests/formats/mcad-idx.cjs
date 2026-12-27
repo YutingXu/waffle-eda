@@ -6,6 +6,7 @@
 // response; incremental SendChanges; the identity map surviving save and load.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../support/app-source-paths.cjs").need("WaffleMCAD", "WafflePCBEdit");
+if (!globalThis.WaffleView3DEdit) require(require("../support/app-source-paths.cjs").appFile("view3d-edit.js"));
 require("./mcad-board.js");
 const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 // An instant, not local wall time: the header writes UTC, so a zone-less string would move with the host's TZ.
@@ -1098,13 +1099,40 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   const text = I.baseline(p, d, {date: DATE}).text;
   delete asset.stepText; asset.model = {sha256: "0".repeat(64), byteLength: 1};
   assert.deepEqual([part().height, part().body.unread], [.254, true]);
-  assert.equal(offers(p, d, I.read(text)), "");
+  const unread = /^The heights of these components were not compared, because their 3D models are not loaded: R1\.$/;
+  assert.match(offers(p, d, I.read(text)), unread);
   assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
   // Beside it, a body with a height of its own is still compared.
   const own = {type: "extruded", sourceRecord: "e", side: "Top", rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], minZ: 0, maxZ: 3};
   p.library[0].footprint.bodies3d.push(own);
   I.baseline(p, d, {date: DATE});
   own.maxZ = 8;
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"]);
+  // The same for a part that names its model instead: read, from its text or its packed bytes, and then only a reference.
+  Object.assign(p.library[0].footprint, {bodyModels: [], bodies3d: []});
+  const slot = p.library[0].model3d = {file: "cube.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  assert.deepEqual([part().height, part().body.source, part().body.unread], [Math.round(top * 1e4) / 1e4, "model", false]);
+  const read = I.baseline(p, d, {date: DATE}).text;
+  assert.equal(offers(p, d, I.read(read)), "");
+  delete slot.stepText; Object.assign(slot, {zlib: WaffleImportFormats.stepZlib(new TextEncoder().encode(stepText)), model: {sha256: "0".repeat(64), byteLength: 1}});
+  assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);
+  delete slot.zlib;
+  assert.deepEqual([part().body.source, part().body.unread], ["generated", true]);
+  assert.match(offers(p, d, I.read(read)), unread);
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
+  slot.offset = [0, 0, 1];
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"], "moved, whether it is loaded or not");
+}
+// Raised in 3D, a STEP body stands higher in the exchange too, on either side of the board.
+for (const layer of ["Top", "Bottom"]) {
+  const p = mcadBoard(), d = p.documents[0], r1 = d.items.find(i => i.id === "pR1");
+  p.library[0].footprint.bodies3d = [{type: "step", modelId: "m", sourceRecord: "s", side: "Top", rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], minZ: 0, maxZ: 3, at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]}];
+  r1.layer = layer;
+  I.baseline(p, d, {date: DATE});
+  const height = () => MC.snapshot(p, d).index.get("pR1").height, raise = (z, absolute) => assert.ok(WaffleView3DEdit.setPartStandoff({doc: d, project: p}, new Set(["pR1"]), z, {absolute}).ok);
+  assert.equal(height(), 3);
+  raise(5, true); assert.equal(height(), 8);
+  raise(layer === "Bottom" ? 1 : -1, false); assert.equal(height(), 7);
   assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"]);
 }
 // The nets a proposed place touches: its own, and those whose copper is too close there.
