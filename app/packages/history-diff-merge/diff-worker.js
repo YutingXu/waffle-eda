@@ -11,7 +11,7 @@ globalThis.WaffleDiffWorker = (() => {
       importScripts("../query/design-query-worker-modules.js");
       importScripts(...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
         "../../kernel/model/net-ties.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../pcb-editing/rooms.js",
-        "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../schematic-authoring/sch-appearance.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../pcb-pours/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js");
+        "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../../shared/geometry-graphics/stroke-font.js", "../../shared/geometry-graphics/vectorize.js", "../pcb-editing/pcb-text.js", "../pcb-editing/pcb-text-rich.js", "../schematic-authoring/sch-appearance.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../pcb-pours/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js");
     }
   }
   // The rule check of a board with several stacks needs their readers.

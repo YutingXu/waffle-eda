@@ -46,7 +46,15 @@ const boards = {
     room: WaffleRooms.make({name: "Quiet", points: rect(1, 1, 12, 12)}), classes: {Noisy: ["U1"]},
     items: [track("in", "N", [[4, 5], [8, 5]]), track("out", "N", [[24, 5], [28, 5]]),
       {id: "u1", kind: "part", def: part.id, ref: "U1", value: "", x: 8, y: 20, angle: 0, layer: "Top", pinNets: {1: "P"}}, {id: "u2", kind: "part", def: part.id, ref: "X2", value: "", x: 28, y: 20, angle: 0, layer: "Top", pinNets: {1: "P"}}],
-    pours: [region("M", [4, 5.4, 8, 8]), region("M", [24, 5.4, 28, 8]), region("Q", [8.8, 18, 11, 22]), region("Q", [28.8, 18, 31, 22])]})
+    pours: [region("M", [4, 5.4, 8, 8]), region("M", [24, 5.4, 28, 8]), region("Q", [8.8, 18, 11, 22]), region("Q", [28.8, 18, 31, 22])]}),
+  // Copper text on Top: a stroke label showing a part's field, a knockout label, and silk text (ignored).
+  "Copper text": ({part}) => ({
+    items: [
+      {id: "tu1", kind: "part", def: part.id, ref: "TU1", value: "10k", x: 35, y: 20, angle: 0, layer: "Top", pinNets: {1: "GND"}},
+      {id: "t1", kind: "label", layer: "Top", x: 5, y: 8, angle: 0, size: 2, text: "{TU1.Value}"},
+      {id: "t2", kind: "label", layer: "Top", x: 5, y: 16, angle: 0, size: 2, text: "REV", inverted: true, margin: .5},
+      {id: "silk", kind: "label", layer: "Silk", x: 5, y: 22, angle: 0, size: 2, text: "SILK"}],
+    pours: [region("GND", [1, 1, 30, 26])]})
 };
 
 // before: every board without poured copper; after: with it.
@@ -132,7 +140,7 @@ function page(...names) {
 require("../support/async-suite.cjs")(async () => {
   await test("Manual DRC reports the copper of each board and no other", () => {
     assert.deepEqual(Object.fromEntries(Object.entries(manual).map(([name, rows]) => [name, rows.length])),
-      {"Split planes": 1, "Net tie": 1, "Imported copper": 4, "Board edge": 3, Scopes: 2}, JSON.stringify(manual, null, 1));
+      {"Split planes": 1, "Net tie": 1, "Imported copper": 4, "Board edge": 3, Scopes: 2, "Copper text": 2}, JSON.stringify(manual, null, 1));
     assert.deepEqual(Object.values(found(before, globalThis)).flat(), []);
   });
   await test("the page has what the check needs with the rules, and finds the same", () => {
@@ -196,7 +204,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(others.length > 9, others.join());
     for (const name of others) assert.deepEqual(without(name, () => found(JSON.parse(JSON.stringify(after)), globalThis)), manual, "without " + name);
     const result = without("WaffleNetTies", () => WaffleDiff.compare(before, after, {drc: true})), {changes, stats} = result;
-    const failed = ["The design rule check failed for 5 boards: their violations are not compared."];
+    const failed = ["The design rule check failed for 6 boards: their violations are not compared."];
     assert.equal(changes.filter(c => c.category === "drc").length, 0);
     assert.deepEqual(stats.warnings, failed);
     assert.ok(WaffleDiff.toMarkdown(result).includes("\n\n" + failed[0] + "\n\n") && WaffleDiff.toHTML(result).includes("<p>" + failed[0] + "</p>"), "and so do its reports");
