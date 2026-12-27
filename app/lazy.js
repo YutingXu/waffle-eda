@@ -982,6 +982,8 @@ globalThis.WaffleLazy = (() => {
     if (!globalThis.WaffleDesignators && project?.documents?.some?.(d => d.kind === "pcb" && d.items?.some(i => i.designator)))
       out.push("WaffleDesignators");
     const boards = project?.documents?.filter?.(d => d?.kind === "pcb") || [];
+    // Which lands a hole has on a board of several stacks: every reader of its copper asks, the first frame included.
+    if (!globalThis.WaffleRigidFlex && boards.some(d => WaffleLayers.splitStack(d))) out.push("WaffleRigidFlex");
     if (!globalThis.WaffleLengthUI && boards.some(d => d.lengthTuning?.meanders?.length)) out.push("WaffleLengthUI");
     else if (!globalThis.WaffleLength && boards.length && timingVision().always) out.push("WaffleLength");
     if (!globalThis.WaffleCanvasBoardBatches && project?.documents?.some?.(d => globalThis.WaffleCanvas?.needsBoardBatches?.(d)))
@@ -1011,8 +1013,6 @@ globalThis.WaffleLazy = (() => {
     if (documents.some(d => d?.kind === "schematic" && Object.keys(d.schRestored?.definitions || {}).length)) out.push("WaffleSourceFile");
     // Rule sets are validated by WaffleRules; boards also want the rest of the board core.
     if (project?.rules != null || documents.some(d => d?.kind === "pcb" || d?.rules != null)) out.push("WaffleRules");
-    // Which lands a hole has on a board of several stacks: every reader of its copper asks, an edit included.
-    if (documents.some(d => d?.kind === "pcb" && WaffleLayers.splitStack(d))) out.push("WaffleRigidFlex");
     if (WaffleRuleScopeDemand(project?.rules) || documents.some(d=>WaffleRuleScopeDemand(d?.rules))) out.push("WaffleDesignQuery");
     if (project?.signals != null) out.push("WaffleSignals");
     if (documents.some(d => d?.items?.some?.(i => i?.url))) out.push("WaffleSchObjectInspector");

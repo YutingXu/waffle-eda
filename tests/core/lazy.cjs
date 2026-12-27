@@ -136,6 +136,8 @@ assert.deepEqual(L.forAction("eco", "schematic"), ["WaffleECOView", "WaffleRooms
 assert.equal(L.forAction("save", "pcb"), null, "a save waits for no code in the editor's gate, where Escape or a tool could withdraw it");
 assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb"}]}), ["WaffleRules"]);
 assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb", stackup: {substacks: [{id: "flex"}], regions: [{id: "a"}]}}]}), ["WaffleRules", "WaffleRigidFlex"], "a board of several stacks says which lands a hole has");
+assert.ok(L.boardRenderers({documents: [{kind: "pcb", stackup: {substacks: [{id: "flex"}], regions: [{id: "a"}]}}]}).includes("WaffleRigidFlex"), "before its first frame, which counts the open connections");
+assert.ok(!L.boardRenderers({documents: [{kind: "pcb", stackup: {substacks: [], regions: [{id: "a"}]}}]}).includes("WaffleRigidFlex"), "a board of one stack leaves the regions' reader cold");
 assert.deepEqual(L.validatorsFor({rules: {}, documents: [{kind: "schematic"}]}), ["WaffleRules"]);
 const scopeBook=(scope,extra={})=>({version:3,list:[{id:"rule",type:"ercUnconnectedPins",enabled:true,scope,...extra}]});
 const all={languageVersion:1,source:"object"}, scoped={languageVersion:1,source:'object where component.designator = "J1"'};
