@@ -2239,7 +2239,11 @@ globalThis.WaffleRules = (() => {
       const subject=copperSubject(i,parent,kind==="track"?undefined:kind,undefined,true,sp),{id,net}=subject;
       const what=kind==="track"?"Track":kind==="via"?"Via":"Pad "+(parent?parent.ref+"-":"")+(i.number||"?");
       const label=what+" ("+spanName(sp)+")"+(net?" "+net:"");
-      const base={...subject,obj,label,...(partVia&&{ck:"via"})};
+      // The lands are on the layers the hole meets in its board region (here; null for all of them). The hole itself is
+      // drilled through all of its span and can reach over the region's edge, so copper keeps clear of its wall on the
+      // other layers (beyond).
+      const here=regions&&kind!=="track"?WaffleLayers.holeLayers(via??i,parent,doc,regions):null;
+      const base={...subject,obj,label,...(partVia&&{ck:"via"}),...(here&&{here})};
       if((physical||options.padSlots)&&kind==="pad"&&Number.isSafeInteger(slot))base.padIndex=slot;
       if(kind==="track"){
         const width=subject.width??i.width,points=WaffleGeometryCurves.pathPoints(i,CHORD),pts=parent?points.map(p=>A.world(p,parent)):points;
@@ -2255,10 +2259,6 @@ globalThis.WaffleRules = (() => {
       if(!holesOnly&&options.planeHoles&&drill>0){
         base.planeHole=feature({at:center},PCB.padDrillCore(i,parent,center),drill/2);
       }
-      // The lands are on the layers the hole meets in its board region. The hole itself is drilled through all of its
-      // span and can reach over the region's edge, so copper keeps clear of its wall on the other layers (beyond).
-      const here=regions&&WaffleLayers.holeLayers(via??i,parent,doc,regions);
-      if(here)base.here=here;
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
       if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
       // The layers where a part of the wall of its drill is past its land, or all of it: that wall is copper of its net

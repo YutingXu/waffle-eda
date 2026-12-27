@@ -733,8 +733,7 @@ globalThis.WaffleDRCPours = (() => {
     function against(r, idx, rings, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
       if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
-      // landed: with a land on this layer, or drawn with one where its region lacks the layer. (A hole of another net with
-      // one: the land's finding covers it.)
+      // (landed: here, or drawn here where the region lacks the layer. The land's finding covers a hole of another net.)
       const landed = hole ? LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]) : !f.wall || absent(f, r.layer);
       if (hole && landed && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
