@@ -115,7 +115,7 @@ globalThis.WaffleRegionLimits = (() => {
           if (banned && r.flex) zones.push({points, r:0, hole:false, why:"The Flex Via Keepout rule allows no vias in flex region " + r.name + "."});
         });
         // GAP more than the rule asks: a stored position is rounded.
-        if (keep != null) for (const b of bends) zones.push({points:[b.a, b.b], r:b.width / 2 + keep + GAP, hole:true, why:"The Flex Via Keepout rule keeps vias " + keep + " mm from bend " + b.name + "."});
+        if (keep != null) for (const b of bends) zones.push({points:[b.a, b.b], r:b.width / 2 + keep + GAP, hole:true, why:["The Flex Via Keepout rule keeps vias ", keep, " from bend " + b.name + "."]});
         sets.set(key, zones);
       }
       return sets.get(key);
@@ -123,7 +123,7 @@ globalThis.WaffleRegionLimits = (() => {
     function stops(zone, reach, x, y) {
       return distance(zone.points, x, y) < reach && !zone.free?.some(points => distance(points, x, y) === 0);
     }
-    // Why such a via may not stand at a point: a sentence, or "".
+    // Why such a via may not stand at a point: a sentence or its parts (Waffle.units), or "".
     function viaDenial(zones, at, landRadius, holeRadius) {
       return zones.find(z => stops(z, z.r + (z.hole ? holeRadius : landRadius) - CLEAR, at[0], at[1]))?.why || "";
     }

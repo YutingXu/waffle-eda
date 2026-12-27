@@ -33,6 +33,7 @@ globalThis.WaffleLength = (() => {
     return s;
   }
   const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
+  const {readout, reading} = globalThis.Waffle.units; // lengths in the texts are in the caller's unit (options.unit, mm)
   const {index: layerIndex} = WaffleLayers;
   const layerName = i => i === 0 ? "Top" : i === 127 ? "Bottom" : "Inner " + i;
   const defOf = (defs, id) => defs?.get ? defs.get(id) : defs?.[id];
@@ -2144,7 +2145,7 @@ globalThis.WaffleLength = (() => {
     }
     const reached = Math.abs(need - progress) <= Math.max(tol, 1e-5);
     return {net, ok: reached, need, added, length: r.length + added, target, plan: {add: [], remove: [], modify, meanders: {set: createdMeanders, remove: []}},
-      reason: reached ? "" : added > 0 ? "Not enough clear space: " + (need - progress).toFixed(3) + (byDelay ? " ps" : " mm") + " short" : "No straight segment with room for a pattern",
+      reason: reached ? "" : added > 0 ? "Not enough clear space: " + (byDelay ? (need - progress).toFixed(3) + " ps" : readout(need - progress, opts.unit)) + " short" : "No straight segment with room for a pattern",
       shortfall: Math.max(0, need - progress), ms: (now()) - t0, style: last?.style};
   }
 
@@ -2419,8 +2420,8 @@ globalThis.WaffleLength = (() => {
       const hi = Math.max(3 * tolerance, maxE, Math.abs(err)) * 1.1;
       const gauge = {kind: "phase", at: [...p], length: err, target: 0, tolerance, min: -tolerance, max: tolerance, ratio: 1, status,
         fraction: Math.max(0, Math.min(1, (err + hi) / (2 * hi))), windowFrom: (hi - tolerance) / (2 * hi), windowTo: (hi + tolerance) / (2 * hi),
-        text: "Phase " + (err >= 0 ? "+" : "") + err.toFixed(3) + " mm · max " + maxE.toFixed(3) + " (±" + tolerance.toFixed(3) + ")" + (ph.bumps ? " · " + ph.bumps + " bump" + (ph.bumps > 1 ? "s" : "") : "") + (ph.leads ? " · " + ph.leads + " on " + partner : ""),
-        delta: err, style: "Phase", amplitude: null, gap: null, miter: null, rounding: params.rounding, maxError: maxE, bumps: ph.bumps, leads: ph.leads};
+        text: "Phase " + (err >= 0 ? "+" : "") + readout(err, o.unit) + " · max " + reading(maxE, o.unit) + " (±" + reading(tolerance, o.unit) + ")" + (ph.bumps ? " · " + ph.bumps + " bump" + (ph.bumps > 1 ? "s" : "") : "") + (ph.leads ? " · " + ph.leads + " on " + partner : ""),
+        delta: err, unit: o.unit, style: "Phase", amplitude: null, gap: null, miter: null, rounding: params.rounding, maxError: maxE, bumps: ph.bumps, leads: ph.leads};
       const plan = {add: [], remove: [], modify: ph.modify};
       last = {preview, length: err, target: 0, tolerance, progressRatio: 1, gauge, plan, result: ph, window: [], mode: "phase",
         sites: prof.map(s => ({at: s.at, error: s.error * (net === P ? 1 : -1), ok: Math.abs(s.error) <= tolerance + 1e-9, done: s.s <= upTo + 1e-9}))};
@@ -2429,6 +2430,7 @@ globalThis.WaffleLength = (() => {
     const session = {
       net, mode: "phase", partner, track: track0?.id || null, target: 0, tolerance,
       move(p) { if(last && p[0]===cursor[0] && p[1]===cursor[1])return last; cursor = p.slice(); return compute(cursor); },
+      readIn(unit) { o.unit = unit; return compute(cursor); },
       set(next) { if (Number.isFinite(next.tolerance) && next.tolerance > 0) tolerance = next.tolerance; if (Number.isFinite(next.distance) && next.distance > 0) distance = next.distance; if ("rounding" in next) params.rounding = roundingOf(next.rounding); return compute(cursor); },
       key(k) {
         if (k === "1" || k === "2") distance = Math.max(0.5, distance + (k === "2" ? 0.5 : -0.5));
@@ -2624,7 +2626,7 @@ globalThis.WaffleLength = (() => {
       const delay = timed ? timed.startDelay + (length - startLength) * timed.delayPerMm : null;
       const gauge = {at: [...p], length: length + off, target: target + off, tolerance, min: target + off - tolerance, max: target + off + tolerance, ratio, status,
         fraction: Math.min(1, length / hi), windowFrom: (target - tolerance) / hi, windowTo: Math.min(1, (target + tolerance) / hi), xSignal: rules.xSignal || null,
-        text: (length + off).toFixed(3) + " / " + (target + off).toFixed(3) + " mm" + (rules.xSignal ? " (xSignal)" : "") + (o.targetDelay != null ? " · target " + o.targetDelay.toFixed(1) + " ps" : ""), delta: length - target, style: STYLE_NAMES[params.style] || params.style,
+        text: reading(length + off, o.unit) + " / " + readout(target + off, o.unit) + (rules.xSignal ? " (xSignal)" : "") + (o.targetDelay != null ? " · target " + o.targetDelay.toFixed(1) + " ps" : ""), delta: length - target, unit: o.unit, style: STYLE_NAMES[params.style] || params.style,
         amplitude: result.amplitude, gap: result.gap ?? params.gap ?? gapGuess, miter: params.miter, rounding: params.rounding, delay};
       // Tuning sleeve: the band along the segment the pattern may grow into (its current and largest
       // amplitude), and the part of it already used, coloured by the target status as it is dragged.
@@ -2637,6 +2639,7 @@ globalThis.WaffleLength = (() => {
       net, mode, track: track.id, segment: k, partner: partner?.id || null,
       get target() { return target; }, get tolerance() { return tolerance; },
       move(p) { if(last && p[0]===cursor[0] && p[1]===cursor[1])return last; cursor = p.slice(); return compute(cursor); },
+      readIn(unit) { o.unit = unit; return compute(cursor); },
       set(next) {
         Object.assign(params, next);
         if ("rounding" in next) params.rounding = roundingOf(next.rounding);
@@ -2754,7 +2757,7 @@ globalThis.WaffleLength = (() => {
     g.fillStyle = "rgba(127,209,143,.35)"; g.fillRect(x + W * ga.windowFrom, y - 2, Math.max(2, W * (ga.windowTo - ga.windowFrom)), H + 4);
     g.fillStyle = ga.status === "within" ? "#7fd18f" : ga.status === "long" ? "#e8956e" : "#f0a32e"; g.fillRect(x, y, W * ga.fraction, H);
     g.font = "500 11px ui-monospace, Menlo, monospace"; g.fillStyle = "#e2e2e2"; g.textBaseline = "alphabetic";
-    g.fillText(ga.text + "  " + (ga.delta >= 0 ? "+" : "") + ga.delta.toFixed(3), x, y - 5);
+    g.fillText(ga.text + "  " + (ga.delta >= 0 ? "+" : "") + reading(ga.delta, ga.unit), x, y - 5);
     g.restore();
   }
   // Post-placement editable meander geometry: bounding sleeve + start/end/amplitude handles.
@@ -2864,7 +2867,7 @@ globalThis.WaffleLength = (() => {
           modify: [...trackers.modify.values()],
           meanders: {set: [...trackers.meanderSet.values()], remove: [...trackers.meanderRemove]},
           fixed: [{id: def.id, name: def.name, net: def.net, added: r.added, collapsed: !!r.collapsed}],
-          failed: isShort ? [{id: def.id, name: def.name, net: def.net, reason: "Shortfall " + r.shortfall.toFixed(3) + " mm", shortfall: r.shortfall}] : []
+          failed: isShort ? [{id: def.id, name: def.name, net: def.net, reason: "Shortfall " + readout(r.shortfall, opts.unit), shortfall: r.shortfall}] : []
         };
         for (const m of plan.modify) {
           const it = workById.get(m.id);
@@ -2879,10 +2882,10 @@ globalThis.WaffleLength = (() => {
         status = "short";
       }
       lastPlan = plan;
-      const shortNote = !r.ok ? " · no room" : isShort ? " (" + r.shortfall.toFixed(3) + " mm short)" : "";
+      const shortNote = !r.ok ? " · no room" : isShort ? " (" + readout(r.shortfall, opts.unit) + " short)" : "";
       const gauge = {
-        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, delta: -(r.shortfall || 0), ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
-        text: (handle === "amplitude" ? "Amplitude " + curAmp.toFixed(2) + " mm" : "Span " + (curWin[1] - curWin[0]).toFixed(2) + " mm") + " · +" + added.toFixed(3) + " mm" + shortNote
+        at: [...p], length: added, target: added + (r.shortfall || 0), tolerance: 0.05, delta: -(r.shortfall || 0), unit: opts.unit, ratio: 1, status, fraction: 1, windowFrom: 0.85, windowTo: 1,
+        text: (handle === "amplitude" ? "Amplitude " + readout(curAmp, opts.unit, 2) : "Span " + readout(curWin[1] - curWin[0], opts.unit, 2)) + " · +" + readout(added, opts.unit) + shortNote
       };
       lastOverlay = {
         preview,
@@ -3030,16 +3033,16 @@ globalThis.WaffleLength = (() => {
     let fails = 0;
     const members = rows.map(({member, r}) => {
       const delta = Math.abs(r.length - target) < 5e-7 ? 0 : r.length - target, lr = member.kind === "net" ? lengthRule(board, member.nets[0]) : null;
-      let status = "pass", note = "";
-      if (r.unrouted) { status = "unrouted"; note = r.reason || "Not fully routed"; }
-      else if (lr && (r.length < least(lr.min, slack) - slack || lr.max != null && r.length > most(lr.max, slack) + slack)) { status = "length"; note = "Length rule " + lr.min.toFixed(2) + "–" + (lr.max ?? "∞") + " mm"; }
-      else if (delta < -over) { status = "short"; note = (-delta).toFixed(3) + " mm short"; }
-      else if (delta > over) { status = "long"; note = delta.toFixed(3) + " mm long"; }
+      let status = "pass", said = [];
+      if (r.unrouted) { status = "unrouted"; said = [r.reason || "Not fully routed"]; }
+      else if (lr && (r.length < least(lr.min, slack) - slack || lr.max != null && r.length > most(lr.max, slack) + slack)) { status = "length"; said = ["Length rule ", lr.min, " to ", lr.max ?? "∞"]; }
+      else if (delta < -over) { status = "short"; said = [-delta, " short"]; }
+      else if (delta > over) { status = "long"; said = [delta, " long"]; }
       const skew = pairSkew.get(member.nets[0]);
-      if (status === "pass" && skew != null && Math.abs(skew) > most(g.pairTolerance ?? 0.127, slack) + slack) { status = "skew"; note = "Pair skew " + skew.toFixed(3) + " mm"; }
+      if (status === "pass" && skew != null && Math.abs(skew) > most(g.pairTolerance ?? 0.127, slack) + slack) { status = "skew"; said = ["Pair skew ", skew]; }
       if (status !== "pass") fails++;
       return {name: member.name, kind: member.kind, nets: member.nets, pair: member.pair, length: r.length, delta, delay: r.delay || 0,
-        vias: r.vias ?? 0, transitions: r.transitions ?? 0, layers: r.layers || {}, mode: r.mode || "xsignal", status, note, skew, id: r.id, at: r.at, unrouted: !!r.unrouted};
+        vias: r.vias ?? 0, transitions: r.transitions ?? 0, layers: r.layers || {}, mode: r.mode || "xsignal", status, note: Waffle.units.sentence(said, o.unit), said, skew, id: r.id, at: r.at, unrouted: !!r.unrouted};
     });
     const ev = {...g, target, longest, members, fails, spread: routed.length ? longest - routed.reduce((a, x) => Math.min(a, x.r.length), Infinity) : 0};
     return globalThis.WaffleTiming?.groupInDelay?.(board, defs, g, ev) || ev; // delay-based groups
@@ -3271,7 +3274,7 @@ globalThis.WaffleLength = (() => {
       if (r.ok) fixed.push({id: curDef.id, name: curDef.name, net: curDef.net, added: r.added, collapsed: !!r.collapsed});
       else {
         restoreShadow(shadow, byId, index, trackers, snap, [curDef.net, curDef.partner].filter(Boolean));
-        failed.push({id: curDef.id, name: curDef.name, net: curDef.net, reason: r.reason || "Shortfall " + (r.shortfall ?? 0).toFixed(3) + " mm", shortfall: r.shortfall});
+        failed.push({id: curDef.id, name: curDef.name, net: curDef.net, reason: r.reason || "Shortfall " + readout(r.shortfall ?? 0, opts.unit), shortfall: r.shortfall});
       }
     }
     const set = finalizeMeanderSigs(shadow, defs, [...trackers.meanderSet.values()]);
@@ -3407,7 +3410,7 @@ globalThis.WaffleLength = (() => {
           if (pairSnap && added <= 1e-6 && !existingPair.every(m => trackers.meanderRemove.has(m.id) && Math.min(vp, vn) >= want - groupTol)) {
             restoreShadow(shadow, byId, index, trackers, pairSnap, [p.positive, p.negative]);
           }
-          failed.push({group: g.name, name: p.name, reason: "Pair target error " + worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + (byDelay ? " ps" : " mm") + " after tuning"});
+          failed.push({group: g.name, name: p.name, reason: "Pair target error " + (byDelay ? worst.toFixed(3) + ", skew " + Math.abs(vp - vn).toFixed(3) + " ps" : reading(worst, o.unit) + ", skew " + readout(Math.abs(vp - vn), o.unit)) + " after tuning"});
         }
       }
       const inXs = new Map();

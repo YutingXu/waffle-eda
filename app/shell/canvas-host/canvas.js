@@ -420,10 +420,10 @@ globalThis.WaffleCanvas = (() => {
     const net = i.kind === "netlabel", size=i.size || (pcb ? .75 : net ? 1.45 : 2.0);
     return {size,dx:0,dy:net ? (i.at==="below" ? 1.4*size : -.52*size) : 0,align:net ? "center" : "left"};
   }
-  const textProjects=new WeakMap(),textRevisions=new WeakMap();
+  const page=()=>globalThis.WaffleNavHost, textProjects=new WeakMap(),textRevisions=new WeakMap();
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
-    const active=globalThis.WaffleNavHost?.project?.();return active?.documents?.includes(doc)?active:null;
+    const active=page()?.project?.();return active?.documents?.includes(doc)?active:null;
   }
   function boardText(i,doc){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
@@ -2451,7 +2451,7 @@ globalThis.WaffleCanvas = (() => {
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.
       // Board Planning mode (key 1): regions as tinted areas, bend lines dashed with labels.
-      if(pcb&&globalThis.WaffleStackup?.isPlanning?.()&&globalThis.WaffleRigidFlex)WaffleRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.selected},defs);
+      if(pcb&&globalThis.WaffleStackup?.isPlanning?.()&&globalThis.WaffleRigidFlex)WaffleRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.selected},defs,page()?.units?.());
       if(doc.kind==="pcb" && opts.showUnrouted && !opts.transientGeometry && hasAirwireSource(sync(doc,defs))){F&&F.under(I,doc,opts,candidates.length);drawAirwires(doc,defs,viewport,opts.highlight,substrate,opts.netColors);}
       return candidates.length;
     }

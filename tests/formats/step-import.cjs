@@ -256,7 +256,7 @@ function cylinderModel(r=2,h=5){
     for(const [name,bad] of [["an arc there and back",there],["a bound that is none",f=>f.face(f.plane(),[f.add("EDGE_LOOP('',5)")])]]){
       const f=new StepModel(),kinds=[];f.shape([f.sheet([bad(f)]),f.cube()]);const r=SI.tessellate(f.text(),{faceResult:(id,kind)=>kinds.push(kind)});
       near(area(r)>10?area(r)-4*P:area(r),6,.3,name);assert.equal(r.stats.faces,7,name);
-      if(name!=="an arc there and back"){assert.equal(kinds.filter(k=>k==="skipped").length,1,name);assert.match(r.notes.join(" "),/^1 faces could not be read or drawn/,name);}
+      if(name!=="an arc there and back"){assert.equal(kinds.filter(k=>k==="skipped").length,1,name);assert.match(r.notes.join(" "),/^1 face could not be read or drawn/,name);}
     }
     // Balls with holes in their sides, up to one of 200 mm: no triangle folds over, and the ends join the middle without a crack.
     for(const r of [2,100,200]){

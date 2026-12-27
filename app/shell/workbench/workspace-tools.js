@@ -128,7 +128,7 @@ globalThis.WaffleIntelUI = (() => {
   // from and against which revision, and applies the reviewed operations as one Undo step.
   const short = value => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
     typeof value === "number" ? String(Math.round(value * 1e4) / 1e4) :
-    Array.isArray(value) ? (value.length && value.every(Array.isArray) ? value.length + " points" : JSON.stringify(value).slice(0, 48)) :
+    Array.isArray(value) ? (value.length && value.every(Array.isArray) ? WaffleI18n.plural(value.length, "point") : JSON.stringify(value).slice(0, 48)) :
     value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
   function changeRows(rows) {
     return rows.map(row => {

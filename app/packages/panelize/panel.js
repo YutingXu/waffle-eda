@@ -477,7 +477,7 @@ globalThis.WafflePanel = (() => {
       const transform = A().boardTransform(bc, center, rot, mirror, inner), at = transform.at;
       return {index:k+1, row:x.r, col:x.c, instancePath:[x.r+","+x.c], board:x.b.board, info:x.b, rotation:rot, mirror, box, T:at, transform, poly:x.b.poly.map(at)};
     });
-    const blocking = (code, message) => errors.push({code, message});
+    const blocking = (code, message) => errors.push(Waffle.units.record({code, message}, "message"));
     // Boards beside a V-score gap, with the gaps.
     const scoredBy = new Map();
     for (const i of instances) for (const side of SIDES) if (vEdge(i, side)) { if (!scoredBy.has(i.info)) scoredBy.set(i.info, new Set()); scoredBy.get(i.info).add(face(i, side)); }
@@ -488,7 +488,7 @@ globalThis.WafflePanel = (() => {
     }
     const usedCols = new Set(instances.map(i => i.col)), usedRows = new Set(instances.map(i => i.row));
     const routedSplit = (used, axis) => [...used].some(c => [...used].some(d => d > c && Array.from({length: d - c}, (_, k) => axis + ":" + (c + k)).some(key => !scored(key))));
-    if (anyRouted && ((gx <= 0 && routedSplit(usedCols, "x")) || (gy <= 0 && routedSplit(usedRows, "y")))) blocking("route-gap-zero", "Tab routing needs space between the boards for the router; set a spacing (1.6 mm or more) or use V-score.");
+    if (anyRouted && ((gx <= 0 && routedSplit(usedCols, "x")) || (gy <= 0 && routedSplit(usedRows, "y")))) blocking("route-gap-zero", ["Tab routing needs space between the boards for the router; set a spacing (", 1.6, " or more) or use V-score."]);
     const rails = [];
     if (has("top")) rails.push({side: "top", rect: [0, 0, W, rw]});
     if (has("bottom")) rails.push({side: "bottom", rect: [0, r6(H - rw), W, H]});
@@ -512,7 +512,7 @@ globalThis.WafflePanel = (() => {
         else {
           const n = P.tabs.perEdge;
           if (!n) continue;
-          if (tw * n > len * .9) { skipped.push({index: inst.index, side, reason: "edge too short for " + n + " tabs of " + tw + " mm"}); continue; }
+          if (tw * n > len * .9) { skipped.push({index: inst.index, side, reason: ["edge too short for " + n + (n === 1 ? " tab" : " tabs") + " of ", tw]}); continue; }
           fracs = Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
         }
         for (let t = 0; t < fracs.length; t++) {
@@ -762,7 +762,7 @@ globalThis.WafflePanel = (() => {
     const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs), um = v => r4(v * 1000) + " um";
     const rows = x => { const list = stackOf(x).layers.filter(l => l.thickness > 0 && l.type !== "Surface Finish"); return x.mirror ? list.reverse() : list; };
     const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? l.name + " " + (l.material ? l.material + " " : "") + um(l.thickness) : "nothing";
-    if (Math.abs(total(a) - total(b)) > 5e-4) return r4(total(a)) + " mm against " + r4(total(b)) + " mm thick";
+    if (Math.abs(total(a) - total(b)) > 5e-4) return [total(a), " against ", total(b), " thick"];
     if (!S.stored(base.board) || !S.stored(other.board)) return "";
     const same = (p, q) => p && q && p.type === q.type && String(p.material || "").trim().toLowerCase() === String(q.material || "").trim().toLowerCase() && Math.abs(p.thickness - q.thickness) <= 5e-4;
     for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return text(a[i]) + " against " + text(b[i]);
@@ -798,7 +798,7 @@ globalThis.WafflePanel = (() => {
       seen.add(key);
       const difference = seen.size > 1 && stackDifference(from, {board:i.board, defs:modelOf(i.board).defs, mirror:i.mirror});
       const label = x => x.board.name + (x.mirror ? " (mirrored)" : "");
-      if (difference) warnings.push({code: "stack-difference", message: label(from) + " and " + label(i) + " have different layer stacks: " + difference + ". A panel is made with one build-up."});
+      if (difference) warnings.push(Waffle.units.record({code: "stack-difference", message: [label(from) + " and " + label(i) + " have different layer stacks: ", difference, ". A panel is made with one build-up."]}, "message"));
     }
     return {modelOf, problems, warnings};
   }
@@ -918,7 +918,7 @@ globalThis.WafflePanel = (() => {
         for (const at of th.dots) list.push({t: "flash", at, pad: dot, fn: "NonConductor", net: ""});
         for (const h of th.hatch) list.push({t: "stroke", points: h, width: th.size, fn: "NonConductor", net: ""});
       }
-      note("Panel: copper thieving on the rails (" + (th.dots.length ? th.dots.length + " dots" : th.hatch.length + " hatch lines") + " on every copper layer).");
+      note("Panel: copper thieving on the rails (" + (th.dots.length ? th.dots.length + (th.dots.length === 1 ? " dot" : " dots") : th.hatch.length + (th.hatch.length === 1 ? " hatch line" : " hatch lines")) + " on every copper layer).");
     }
     if (flex?.notes.length && !options.odbRepeat) {
       const labels = G.instances.flatMap(i => modelOf(i.board).flex?.notes.length ? WaffleRigidFlex.drawingLabels(modelOf(i.board).flex.resolved, {mirror: i.mirror, place: i.T, board: "_" + i.index}) : []);
@@ -967,8 +967,8 @@ globalThis.WafflePanel = (() => {
   }
   const tabText = P => P.tabs.hole > 0 ? "tab routing with mouse bites" : "tab routing, tabs without holes";
   function describe(G, name) {
-    const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",
-      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : tabText(P) + " (" + G.tabs.length + " tabs" + (P.tabs.hole > 0 ? ", " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
+    const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + (P.rows === 1 ? " row" : " rows") + " x " + P.cols + (P.cols === 1 ? " column" : " columns") + ", " + G.instances.length + (G.instances.length === 1 ? " board" : " boards"),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
       ...(G.mixed ? ["  V-score (lines on Mechanical 2 / GM2): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
@@ -1192,7 +1192,7 @@ globalThis.WafflePanel = (() => {
       const add = (list, row, fields) => list.push({id: index + "-" + list.length, name: row.name + "_" + index, ...fields});
       if (!stacks.has(key)) {
         const mains = !R.regions.length || R.regions.some(r => r.stack === "main");
-        const difference = mains && stackDifference({board: base, defs}, {board, defs, mirror}) || S.unreadable(board).replace(/\.$/, "");
+        const difference = mains && Waffle.units.sentence(stackDifference({board: base, defs}, {board, defs, mirror})) || S.unreadable(board).replace(/\.$/, "");
         const lost = mirror && mirrorProblem(board, copper(board), {layer});
         if (lost) notes.push(lost);
         // A mirrored board made with substacks alone is turned over in its own place, its copper in the planes that copper
@@ -1457,16 +1457,15 @@ globalThis.WafflePanel = (() => {
         if (part) { close++; first ??= {t, x, part}; }
       }
     }
-    if (close) add("warning", "tab-component", close + " tab" + (close === 1 ? " is" : "s are") + " within " + rules.tabPartClearance + " mm of a component (first: " + label(first.x, first.part.ref) +
-      "); breaking the tab stresses it. Drag the tab along the edge.", [(first.t.rect[0] + first.t.rect[2]) / 2, (first.t.rect[1] + first.t.rect[3]) / 2]);
+    if (close) add("warning", "tab-component", [close + " tab" + (close === 1 ? " is" : "s are") + " within ", rules.tabPartClearance, " of a component (first: " + label(first.x, first.part.ref) + "); breaking the tab stresses it. Drag the tab along the edge."], [(first.t.rect[0] + first.t.rect[2]) / 2, (first.t.rect[1] + first.t.rect[3]) / 2]);
     // V-score through or near components.
     for (const l of G.vlines) {
       const k = l.axis === "x" ? 0 : 1;
       for (const x of list) for (const p of x.parts) {
         const lo = p.box[k], hi = p.box[k + 2], d = l.at < lo ? lo - l.at : l.at > hi ? l.at - hi : -1;
         const at = l.axis === "x" ? [l.at, (p.box[1] + p.box[3]) / 2] : [(p.box[0] + p.box[2]) / 2, l.at];
-        if (d < 0) add("error", "vscore-component", "The V-score line at " + (l.axis === "x" ? "X " + r4(l.at) : "Y " + r4(G.H - l.at)) + " mm runs through " + label(x, p.ref) + ".", at);
-        else if (d < rules.vScorePartClearance - 1e-6) add("warning", "vscore-component", label(x, p.ref) + " is " + r4(d) + " mm from the V-score line at " + (l.axis === "x" ? "X " + r4(l.at) : "Y " + r4(G.H - l.at)) + " mm; keep " + rules.vScorePartClearance + " mm (" + name + ").", at);
+        if (d < 0) add("error", "vscore-component", ["The V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, " runs through " + label(x, p.ref) + "."], at);
+        else if (d < rules.vScorePartClearance - 1e-6) add("warning", "vscore-component", [label(x, p.ref) + " is ", d, " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScorePartClearance, " (" + name + ")."], at);
       }
     }
     // Components overhanging their board into a neighbour or a rail.
@@ -1475,8 +1474,8 @@ globalThis.WafflePanel = (() => {
       if (p.box[0] >= b[0] - .01 && p.box[1] >= b[1] - .01 && p.box[2] <= b[2] + .01 && p.box[3] <= b[3] + .01) continue;
       const hit = G.instances.find(o => o !== x.inst && overlaps(o.box, p.box)) || G.rails.find(r => overlaps(r.rect, p.box));
       const over = r4(Math.max(b[0] - p.box[0], b[1] - p.box[1], p.box[2] - b[2], p.box[3] - b[3]));
-      if (hit) add("error", "part-overhang", label(x, p.ref) + " overhangs its board by " + over + " mm into " + (hit.index ? "board " + hit.index : "the " + hit.side + " rail") + ". Increase the spacing or rotate the board.", [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);
-      else add("info", "part-overhang", label(x, p.ref) + " overhangs its board edge by " + over + " mm into the routing gap.", [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);
+      if (hit) add("error", "part-overhang", [label(x, p.ref) + " overhangs its board by ", over, " into " + (hit.index ? "board " + hit.index : "the " + hit.side + " rail") + ". Increase the spacing or rotate the board."], [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);
+      else add("info", "part-overhang", [label(x, p.ref) + " overhangs its board edge by ", over, " into the routing gap."], [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);
     }
     for (const [b, f] of per) if (!f.fiducials && f.parts.length) add("info", "local-fiducials", b.name + " has no fiducials of its own (FID1…); the panel's global fiducials are on the rails. Add 2–3 per board for fine-pitch parts.");
   }
@@ -1484,11 +1483,11 @@ globalThis.WafflePanel = (() => {
   // What a panel of flexible boards needs besides: its frame, its tabs and the room between the boards.
   function flexChecks(G, modelOf, rules, name, add) {
     const P = G.params, [lo, hi] = rules.tabWidth, [mw, mh] = rules.minPanel;
-    if (Math.min(G.W, G.H) < Math.min(mw, mh) - 1e-6 || Math.max(G.W, G.H) < Math.max(mw, mh) - 1e-6) add("warning", "panel-size", "The panel is " + r4(G.W) + " x " + r4(G.H) + " mm, smaller than " + mw + " x " + mh + " mm for " + name + ".");
-    if (G.tabs.length && (P.tabs.width < lo - 1e-6 || P.tabs.width > hi + 1e-6)) add("warning", "flex-tab", "Tabs are " + P.tabs.width + " mm wide; " + name + " wants " + lo + " to " + hi + " mm.");
+    if (Math.min(G.W, G.H) < Math.min(mw, mh) - 1e-6 || Math.max(G.W, G.H) < Math.max(mw, mh) - 1e-6) add("warning", "panel-size", ["The panel is ", G.W, " x ", G.H, ", smaller than ", mw, " x ", mh, " for " + name + "."]);
+    if (G.tabs.length && (P.tabs.width < lo - 1e-6 || P.tabs.width > hi + 1e-6)) add("warning", "flex-tab", ["Tabs are ", P.tabs.width, " wide; " + name + " wants ", lo, " to ", hi, "."]);
     const steel = G.instances.some(i => modelOf(i.board).flex?.resolved.stiffeners.some(s => /steel/i.test(s.material || ""))), need = steel ? rules.routeGapSteel : rules.routeGap;
     const gap = Math.min(...(G.mixed ? G.gaps.filter(g => g.cut !== "vscore").map(g => g.width) : [G.spacingX, G.spacingY]));
-    if (G.routed && gap < need - 1e-6) add("warning", "route-gap", "Board spacing " + r4(gap) + " mm is below the " + need + " mm " + (steel ? "that boards with steel stiffeners need" : "gap") + " for " + name + ".");
+    if (G.routed && gap < need - 1e-6) add("warning", "route-gap", ["Board spacing ", gap, " is below the ", need, " " + (steel ? "that boards with steel stiffeners need" : "gap") + " for " + name + "."]);
     if (G.rails.length < 4) add("warning", "flex-frame", "Flexible boards need a stiff panel: turn on the rails of all four sides (" + name + ").");
   }
 
@@ -1496,49 +1495,49 @@ globalThis.WafflePanel = (() => {
   function check(project, ref, options = {}) {
     const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
     const G = layout(project, doc, defs, options), P = G.params, out = [];
-    const add = (level, code, message, at) => out.push({level, code, message, ...(at ? {at: at.map(r4)} : {})});
+    const add = (level, code, message, at) => out.push(Waffle.units.record({level, code, message, ...(at ? {at: at.map(r4)} : {})}, "message")), said = x => x.said?.message || x.message;
     for (const w of G.warnings) add("warning", "board", w);
-    for (const e of G.errors) add("error", e.code, e.message);
+    for (const e of G.errors) add("error", e.code, said(e));
     if (!G.instances.length) return {items: out, profile: profileFor(project, doc, options.fabProfile, G).id, approximate: true, note: APPROX, size: [G.W, G.H]};
     let blocked = G.errors.length > 0, modelOf = null;
-    try { const r = boardProblems(project, G, options); modelOf = r.modelOf; for (const e of r.problems) add("error", e.code, e.message); for (const w of r.warnings) add("warning", w.code, w.message); blocked ||= r.problems.length > 0; }
+    try { const r = boardProblems(project, G, options); modelOf = r.modelOf; for (const e of r.problems) add("error", e.code, said(e)); for (const w of r.warnings) add("warning", w.code, said(w)); blocked ||= r.problems.length > 0; }
     catch (e) { add("warning", "analyse", "The boards could not be analysed: " + e.message); blocked = true; }
     const flex = !!modelOf?.(G.instances[0].board).physicalStack?.main?.flex, {rules, id: profileId, profile} = profileFor(project, doc, options.fabProfile, G, flex);
     const name = (profile?.short || rules.short || profileId) + " (approximate)";
     const [mw, mh] = rules.maxPanel || [Infinity, Infinity];
     if (Math.max(G.W, G.H) > Math.max(mw, mh) + 1e-6 || Math.min(G.W, G.H) > Math.min(mw, mh) + 1e-6)
-      add("error", "panel-size", "The panel is " + r4(G.W) + " x " + r4(G.H) + " mm, larger than " + mw + " x " + mh + " mm for " + name + ".");
+      add("error", "panel-size", ["The panel is ", G.W, " x ", G.H, ", larger than ", mw, " x ", mh, " for " + name + "."]);
     if (flex) flexChecks(G, modelOf, rules, name, add);
     if (G.scored) {
       const [vw, vh] = rules.vScoreMinPanel || [0, 0];
       if (Math.min(G.W, G.H) < Math.min(vw, vh) - 1e-6 || Math.max(G.W, G.H) < Math.max(vw, vh) - 1e-6)
-        add("error", "vscore-panel-size", "V-score panels need at least " + vw + " x " + vh + " mm (" + name + "); this panel is " + r4(G.W) + " x " + r4(G.H) + " mm. Add rails or boards, or use tab routing.");
+        add("error", "vscore-panel-size", ["V-score panels need at least ", vw, " x ", vh, " (" + name + "); this panel is ", G.W, " x ", G.H, ". Add rails or boards, or use tab routing."]);
       const sorted = {x: G.vlines.filter(l => l.axis === "x").map(l => l.at), y: G.vlines.filter(l => l.axis === "y").map(l => l.at)};
       for (const k of ["x", "y"]) for (let i = 1; i < sorted[k].length; i++) if (sorted[k][i] - sorted[k][i - 1] < rules.vScoreLineGap - 1e-6)
-        add("warning", "vscore-gap", "Parallel V-score lines " + r4(sorted[k][i] - sorted[k][i - 1]) + " mm apart; " + name + " wants at least " + rules.vScoreLineGap + " mm. Use 0 spacing or at least " + rules.vScoreLineGap + " mm.");
+        add("warning", "vscore-gap", ["Parallel V-score lines ", sorted[k][i] - sorted[k][i - 1], " apart; " + name + " wants at least ", rules.vScoreLineGap, ". Use 0 spacing or at least ", rules.vScoreLineGap, "."]);
     }
     // Routed gaps: all of them, or (with V-score gaps beside them) the ones that are routed.
     const routedWidths = G.mixed ? [...new Set(G.gaps.filter(g => g.cut !== "vscore").map(g => g.width))] : [G.spacing];
     if (G.routed) {
-      if (!flex && Math.min(...routedWidths) < rules.routeGap - 1e-6) add("warning", "route-gap", "Board spacing " + Math.min(...routedWidths) + " mm is below the " + rules.routeGap + " mm routing gap for " + name + ".");
+      if (!flex && Math.min(...routedWidths) < rules.routeGap - 1e-6) add("warning", "route-gap", ["Board spacing ", Math.min(...routedWidths), " is below the ", rules.routeGap, " routing gap for " + name + "."]);
       if ((P.tabs.perEdge > 0 || P.tabs.manual) && !G.tabs.length) add("error", "no-tabs", "No tab could be placed: check the spacing and the rails.");
       if (P.tabs.hole > 0) {
         const web = P.tabs.pitch - P.tabs.hole;
-        if (web < rules.minWeb - 1e-6) add("error", "bite-web", "Mouse-bite holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch leave " + r4(web) + " mm between holes; " + name + " wants at least " + rules.minWeb + " mm.");
-        if (P.tabs.hole < rules.minHole - 1e-6) add("error", "bite-hole", "Mouse-bite holes of " + P.tabs.hole + " mm are below the " + rules.minHole + " mm minimum hole for " + name + ".");
+        if (web < rules.minWeb - 1e-6) add("error", "bite-web", ["Mouse-bite holes ", P.tabs.hole, " at ", P.tabs.pitch, " pitch leave ", web, " between holes; " + name + " wants at least ", rules.minWeb, "."]);
+        if (P.tabs.hole < rules.minHole - 1e-6) add("error", "bite-hole", ["Mouse-bite holes of ", P.tabs.hole, " are below the ", rules.minHole, " minimum hole for " + name + "."]);
         if (P.tabs.hole >= P.tabs.width) add("error", "bite-tab", "Mouse-bite holes are as wide as the tab.");
       } else if (!flex && G.tabs.length) add("info", "solid-tabs", "Tabs have no mouse-bite holes: boards must be cut out.");
-      for (const s of G.skipped) add("warning", "tab-fit", "Board " + s.index + " " + s.side + " edge: " + s.reason + ".");
+      for (const s of G.skipped) add("warning", "tab-fit", ["Board " + s.index + " " + s.side + " edge: ", s.reason, "."]);
     }
     if (P.mill && G.routed) {
       const gaps = (G.mixed ? routedWidths : [G.spacingX, G.spacingY]).filter(v => v > 0), min = gaps.length ? Math.min(...gaps) : 0;
-      if (min && P.mill.radius * 2 > min + 1e-6) add("error", "mill-gap", "A " + r4(P.mill.radius * 2) + " mm routing bit does not fit the " + r4(min) + " mm gap between boards. Widen the spacing or lower the mill radius.");
+      if (min && P.mill.radius * 2 > min + 1e-6) add("error", "mill-gap", ["A ", P.mill.radius * 2, " routing bit does not fit the ", min, " gap between boards. Widen the spacing or lower the mill radius."]);
     }
     partChecks(project, G, defs, rules, name, add);
     if ((P.fiducials.enabled || P.tooling.enabled || P.text.enabled) && !G.rails.length) add("warning", "no-rails", "Fiducials, tooling holes and text need rails.");
     if (G.rails.length && P.rails.width < Math.max(P.fiducials.enabled ? P.fiducials.opening + 1 : 0, P.tooling.enabled ? P.tooling.diameter + 1.5 : 0, 3))
-      add("warning", "rail-width", "Rails of " + P.rails.width + " mm are narrow for the fiducials and tooling holes; 5 mm is usual.");
-    if (G.texts.length && G.texts[0].size < rules.silkHeight - 1e-6) add("warning", "text-height", "Rail text " + r4(G.texts[0].size) + " mm is below the " + rules.silkHeight + " mm silkscreen height for " + name + ".");
+      add("warning", "rail-width", ["Rails of ", P.rails.width, " are narrow for the fiducials and tooling holes; ", 5, " is usual."]);
+    if (G.texts.length && G.texts[0].size < rules.silkHeight - 1e-6) add("warning", "text-height", ["Rail text ", G.texts[0].size, " is below the ", rules.silkHeight, " silkscreen height for " + name + "."]);
     // Copper against V-score lines and mouse-bite holes.
     if (!blocked && (G.vlines.length || G.bites.length)) {
       let model = null;
@@ -1555,7 +1554,7 @@ globalThis.WafflePanel = (() => {
             const d = WaffleGeometry.segmentDistance(s.a, s.b, l.a, l.b) - s.r;
             if (d < min) { min = d; at = l.axis === "x" ? [l.at, s.a[1]] : [s.a[0], l.at]; }
           }
-          if (min < rules.vScoreClearance - 1e-6) add("error", "vscore-copper", "Copper " + r4(Math.max(0, min)) + " mm from the V-score line at " + (l.axis === "x" ? "X " : "Y ") + r4(l.axis === "x" ? l.at : G.H - l.at) + " mm; keep " + rules.vScoreClearance + " mm (" + name + ").", at);
+          if (min < rules.vScoreClearance - 1e-6) add("error", "vscore-copper", ["Copper ", Math.max(0, min), " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScoreClearance, " (" + name + ")."], at);
         }
         let near = 0, worst = Infinity, where = null;
         for (const b of G.bites) {
@@ -1564,7 +1563,7 @@ globalThis.WafflePanel = (() => {
             if (d < rules.edgeClearance - 1e-6) { near++; if (d < worst) { worst = d; where = b.at; } break; }
           }
         }
-        if (near) add("warning", "bite-copper", near + " mouse-bite hole" + (near === 1 ? " is" : "s are") + " closer than " + rules.edgeClearance + " mm to copper (closest " + r4(Math.max(0, worst)) + " mm). Move the tabs or the copper.", where);
+        if (near) add("warning", "bite-copper", [near + " mouse-bite hole" + (near === 1 ? " is" : "s are") + " closer than ", rules.edgeClearance, " to copper (closest ", Math.max(0, worst), "). Move the tabs or the copper."], where);
       }
     }
     return {items: out, profile: profileId, approximate: true, note: APPROX, size: [G.W, G.H], boards: G.instances.length, tabs: G.tabs.length, bites: G.bites.length, vlines: G.vlines.length};
@@ -1673,7 +1672,7 @@ globalThis.WafflePanel = (() => {
     L.push("Board size:          " + f.size[0] + " x " + f.size[1] + " mm");
     if (panel) {
       const G = layout(project, panel, model.defs, options), P = G.params;
-      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
+      L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + (G.instances.length === 1 ? " board" : " boards") + "), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + (P.tabs.hole > 0 ? " (tabs with mouse bites)" : " (tabs without holes)"));
       if (flex) L.push(...boardProblems(project, G, options).warnings.filter(w => w.code.startsWith("flex-")).map(w => "Note:                " + w.message));
@@ -1682,11 +1681,11 @@ globalThis.WafflePanel = (() => {
     else L.push("Thickness:           " + (f.thickness ? f.thickness + " mm (stack-up)" : "1.6 mm assumed (no stored stack-up)"));
     L.push("Outer copper:        " + (f.outerCopperOz ? f.outerCopperOz + " oz (stack-up)" : "1 oz assumed (no stored stack-up)"));
     L.push("Min track:           " + mm(f.minTrack));
-    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + " pair(s) of different nets touch: run DRC" : ""));
+    L.push("Min space:           " + mm(f.minSpace) + " (copper of different nets: pads, tracks, vias, regions and pours)" + (f.touching ? "; " + f.touching + (f.touching === 1 ? " pair of different nets touches" : " pairs of different nets touch") + ": run DRC" : ""));
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
-    L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + " plated holes on the board edge)" : "no"));
+    L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + " placements" : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");
@@ -1763,8 +1762,8 @@ globalThis.WafflePanel = (() => {
   }
   function open(host, options = {}) {
     if (panelUI()) return panelUI().open(host, options);
-    const current = WaffleProjectSession.capture(host, {document:true});
-    return ui().then(U => current() ? U.open(host, options) : null, e => current() && host.info?.(e.message));
+    const focusMoved = host.watchFocus(), current = WaffleProjectSession.capture(host, {document:true});
+    return ui().then(U => current() ? host.afterWait(focusMoved, () => U.open(host, options)) : null, e => current() && host.info?.(e.message));
   }
   // Properties panel while a panel is the active document (editor.js calls this synchronously).
   function inspect(node, host) {

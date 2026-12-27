@@ -29,7 +29,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
 // for by type or with Preferences › Design Checks › Report footprints without a courtyard
 // (checks.courtyard; WaffleRules.checkSelected).
 //
-// Pure API (tests): checks(doc, defs), fixesFor(doc, defs, rules, v, {project}) → [{id, label,
+// Pure API (tests): checks(doc, defs), fixesFor(doc, defs, rules, v, unit) → [{id, label,
 // detail, run(doc, lib), items: ids of the objects it changes, lib: the definition it edits}], preview(doc, defs, rules, v, fix, {project}) → {doc, defs, clears,
 // remaining, introduced}, apply(doc, project, fix), augment(result, doc, defs), online(doc, defs, list).
 globalThis.WaffleDRCFixes = (() => {
@@ -513,7 +513,7 @@ globalThis.WaffleDRCFixes = (() => {
     }
     return {at: Number.isFinite(o.x) ? [o.x, o.y] : v.at, size: Math.max(o.w || 0, o.h || 0, o.diameter || 0) / 2 || .3};
   }
-  function clearanceFixes(doc, defs, v) {
+  function clearanceFixes(doc, defs, v, len) {
     const out = [];
     for (const id of [v.id, v.otherId]) {
       const t = id && item(doc, id);
@@ -530,11 +530,11 @@ globalThis.WaffleDRCFixes = (() => {
       for (const mult of [1, 1.6, 2.5]) {
         const delta = r4(deficit * mult), plan = bump(t, on, n, delta, F);
         if (!plan) break;
-        out.push({id: "nudge-" + id + "-" + mult, track: id, label: "Nudge track " + delta.toFixed(3) + " mm", detail: "Moves the track away from the other object with a short 45° jog.", items: [id],
+        out.push({id: "nudge-" + id + "-" + mult, track: id, label: "Nudge track " + len(delta), detail: "Moves the track away from the other object with a short 45° jog.", items: [id],
           run: d => { const x = item(d, id); if (x) x.points = plan.points; }});
       }
       const w = t.width || 0, w2 = r4(w - 2 * deficit);
-      if (w2 > 0) out.push({id: "width-" + id, track: id, label: "Reduce width to " + w2.toFixed(3) + " mm", detail: "Narrows this track; the width rule must allow it.", items: [id],
+      if (w2 > 0) out.push({id: "width-" + id, track: id, label: "Reduce width to " + len(w2), detail: "Narrows this track; the width rule must allow it.", items: [id],
         run: d => { const x = item(d, id); if (x) x.width = w2; }});
     }
     return out;
@@ -606,20 +606,20 @@ globalThis.WaffleDRCFixes = (() => {
   }
   // Every land of a via or pad on the board that is smaller than `size`, on any layer, grows to it.
   const raise = (doc, id, size, defs) => E().applyField(doc, null, [id], "minLand", size, defs);
-  function ringFixes(doc, defs, v) {
+  function ringFixes(doc, defs, v, len) {
     const o = item(doc, v.id), need = (v.required ?? .1) + .001; if (!o) return [];
-    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + d.toFixed(3) + " mm", detail: "Keeps the drill, grows every land that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
-    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + d.toFixed(3) + " mm", detail: "Grows every side that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
+    if (o.kind === "via") { const d = r4((o.drill || 0) + 2 * need); return [{id: "via-" + o.id, label: "Enlarge the via to " + len(d), detail: "Keeps the drill, grows every land that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
+    if (o.kind === "pad") { const d = r4((o.drill || 0) + 2 * need); return [{id: "pad-" + o.id, label: "Enlarge the pad to " + len(d), detail: "Grows every side that is smaller.", items: [o.id], run: x => raise(x, o.id, d, defs)}]; }
     if (o.kind === "part") {
       const pads = padsOf({items: [o]}, defs); let pad = null; for (const p of pads) if (p.drill > 0 && (!pad || dist(p.at, v.at) < dist(pad.at, v.at))) pad = p;
       if (!pad) return [];
       const {def} = libFor(doc, defs, o), d = r4(pad.drill + 2 * need);
-      return [{id: "fppad-" + def.id + "-" + pad.number, lib: def.id, label: "Enlarge pad " + pad.number + " to " + d.toFixed(3) + " mm", detail: "Edits footprint " + (def.footprint?.name || def.name) + ": every instance changes.",
+      return [{id: "fppad-" + def.id + "-" + pad.number, lib: def.id, label: "Enlarge pad " + pad.number + " to " + len(d), detail: "Edits footprint " + (def.footprint?.name || def.name) + ": every instance changes.",
         run: (x, lib) => { for (const p of lib.get(def.id).footprint.pads || []) if (String(p.number) === pad.number) E().raiseLands(p, d); }}];
     }
     return [];
   }
-  function courtyardFixes(doc, defs, v) {
+  function courtyardFixes(doc, defs, v, len) {
     const o = item(doc, v.id); if (!o || o.kind !== "part") return [];
     const {def} = libFor(doc, defs, o); const fp = def?.footprint; if (!fp) return [];
     let b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -629,18 +629,19 @@ globalThis.WaffleDRCFixes = (() => {
     if (!Number.isFinite(b[0])) return [];
     const up = x => Math.ceil(x * 20 - 1e-9) / 20, dn = x => Math.floor(x * 20 + 1e-9) / 20, e = .25;
     const c = [r4(dn(b[0] - e)), r4(dn(b[1] - e)), r4(up(b[2] + e)), r4(up(b[3] + e))];
-    return [{id: "court-" + def.id, lib: def.id, label: "Add a courtyard (" + (c[2] - c[0]).toFixed(2) + " × " + (c[3] - c[1]).toFixed(2) + " mm)", detail: "Adds the courtyard to footprint " + (fp.name || def.name) + " (pads and body + 0.25 mm).",
+    return [{id: "court-" + def.id, lib: def.id, label: "Add a courtyard (" + len(c[2] - c[0]) + " × " + len(c[3] - c[1]) + ")", detail: "Adds the courtyard to footprint " + (fp.name || def.name) + " (pads and body + " + len(.25) + ").",
       run: (x, lib) => { const f = lib.get(def.id).footprint; f.courtyard = c; f.shapes = [...(f.shapes || []), {kind: "path", points: [[c[0], c[1]], [c[2], c[1]], [c[2], c[3]], [c[0], c[3]]], closed: true, layer: "Mechanical 15", style: "courtyard", width: .05}]; }}];
   }
-  function fixesFor(doc, defs, rules, v) {
+  function fixesFor(doc, defs, rules, v, unit) {
     if (!v || !FIXABLE.has(v.type)) return [];
+    const len = mm => Waffle.units.format(mm, unit, 3);
     try {
-      if (v.type === "clearance") return v.stale ? [] : clearanceFixes(doc, defs, v);
-      if (v.type === "width") { const t = item(doc, v.id); return t?.kind === "track" && v.limit === "min" && v.required > 0 ? [{id: "minw-" + t.id, label: "Set width to " + v.required.toFixed(3) + " mm (minimum)", detail: "Widens the track to the rule's minimum.", items: [t.id], run: d => { const x = item(d, t.id); if (x) x.width = v.required; }}] : []; }
+      if (v.type === "clearance") return v.stale ? [] : clearanceFixes(doc, defs, v, len);
+      if (v.type === "width") { const t = item(doc, v.id); return t?.kind === "track" && v.limit === "min" && v.required > 0 ? [{id: "minw-" + t.id, label: "Set width to " + len(v.required) + " (minimum)", detail: "Widens the track to the rule's minimum.", items: [t.id], run: d => { const x = item(d, t.id); if (x) x.width = v.required; }}] : []; }
       if (v.type === "netAntennae") return stubFixes(doc, v);
       if (v.type === "silkToMask") return silkFixes(doc, defs, rules, v);
-      if (v.type === "annularRing") return ringFixes(doc, defs, v);
-      if (v.type === "courtyard") return courtyardFixes(doc, defs, v);
+      if (v.type === "annularRing") return ringFixes(doc, defs, v, len);
+      if (v.type === "courtyard") return courtyardFixes(doc, defs, v, len);
     } catch (e) { globalThis.console?.warn?.("DRC fix", e); }
     return [];
   }

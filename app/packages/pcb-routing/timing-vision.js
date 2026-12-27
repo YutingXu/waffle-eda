@@ -559,7 +559,7 @@ globalThis.WaffleTiming = (() => {
       const x = t(net);
       if (!(x.length > EPS)) continue;
       const low = num(r.min) && x.delay + EPS < r.min, high = num(r.max) && x.delay - EPS > r.max;
-      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: "Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (" + x.length.toFixed(3) + " mm)",
+      if (low || high) flag(r, {id: x.id, net, title: "Net " + net, what: "Delay", detail: ["Delay " + fmt(x.delay) + (low ? " < " + fmt(r.min) : " > " + fmt(r.max)) + " (", Waffle.units.length(x.length, 3, "0"), ")"],
         delay: {actual: x.delay, required: low ? r.min : r.max, limit: low ? "min" : "max"}, unit: "ps", at: x.at});
     }
     if (active("matchedDelays")) {
@@ -601,11 +601,8 @@ globalThis.WaffleTiming = (() => {
 
   // ------------------------------------------------------------------ UI
   let host = null, always = false, live = true, hud = null, lastPointer = null, hoverNet = null, raf = 0;
-  try {
-    const s = JSON.parse(globalThis.localStorage?.getItem("atrium-timing-vision") || "null");
-    if (s) { always = !!s.always; live = s.live !== false; }
-  } catch { /* storage unavailable */ }
-  const save = () => { try { globalThis.localStorage?.setItem("atrium-timing-vision", JSON.stringify({always, live})); } catch { /* storage unavailable */ } };
+  // Both settings are one copy for every window of the profile: the editor passes the store in (host.shared, theme.js).
+  let shared = null;
   const TOOLS = new Set(["route", "route-diffpair", "length-tune", "length-tune-pair", "length-tune-skew", "length-tune-phase"]);
   const busy = () => !!host && TOOLS.has(host.tool?.());
   const on = () => always || live && busy();
@@ -658,7 +655,7 @@ globalThis.WaffleTiming = (() => {
       if (tune.mode === "phase") {
         const ps = g.length * (speed || 6.8);
         return {net: tune.net, kind: "phase", value: g.length, rec: {basis: "length", unit: "mm", min: g.min, max: g.max, target: 0, tolerance: g.tolerance, source: "Phase"},
-          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + g.length.toFixed(3) + " mm · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
+          state: g.status === "within" ? "ok" : g.length < 0 ? "short" : "long", preview: pv, text: "Phase " + (g.length >= 0 ? "+" : "") + fmtV(g.length, "mm") + " · " + (ps >= 0 ? "+" : "") + ps.toFixed(2) + " ps"};
       }
       const base = netTiming(d, host.defs(), tune.net, rev), delay = g.delay ?? (base.delay + (g.length - base.length) * (speed || speedOf(d, host.defs(), tune.net, base)));
       const timeRec = rec?.basis === "delay" ? rec : null;
@@ -705,14 +702,14 @@ globalThis.WaffleTiming = (() => {
     };
   }
   // ------------------------------------------------------------------ HUD
-  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : v.toFixed(3) + " mm";
+  const fmtV = (v, unit) => !Number.isFinite(v) ? "∞" : unit === "ps" ? v.toFixed(1) + " ps" : Waffle.units.readout(v, host?.units?.());
   function hudModel(st) {
     if (!st) return null;
     const rec = st.rec, unit = rec?.unit || "mm";
     const lines = [];
     if (st.text) lines.push(st.text);
     else if (rec) {
-      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : ((rec.max - rec.min) / 2).toFixed(3)) : rec.max === Infinity ? " min" : "";
+      const tol = rec.max < Infinity && rec.min > -Infinity ? " ±" + (unit === "ps" ? ((rec.max - rec.min) / 2).toFixed(1) : Waffle.units.reading((rec.max - rec.min) / 2, host?.units?.())) : rec.max === Infinity ? " min" : "";
       lines.push(fmtV(st.value, unit) + " / " + fmtV(rec.max === Infinity ? rec.min : rec.target, unit) + tol);
     } else lines.push(fmtV(st.length, "mm"));
     const other = unit === "ps" ? (st.length != null ? fmtV(st.length, "mm") : "") : (st.delay != null ? fmtV(st.delay, "ps") : "");
@@ -767,11 +764,19 @@ globalThis.WaffleTiming = (() => {
   }
   const later = () => { if (!raf) raf = (globalThis.requestAnimationFrame || (f => setTimeout(f, 16)))(refreshHud); };
 
-  function setAlways(v) { always = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision", always); host?.invalidate(); later(); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
-  function setLive(v) { live = !!v; save(); globalThis.WaffleNavCommon?.setChecked("timing-vision-live", live); host?.invalidate(); later(); }
+  function showSettings() {
+    const C = globalThis.WaffleNavCommon;
+    C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live); host?.invalidate(); later();
+  }
+  function set(change) { if (shared) shared.change(change); else change(); showSettings(); }
+  function setAlways(v) { set(() => { always = !!v; }); host?.info?.(always ? "Timing Vision on: constrained tracks are coloured short (blue), OK (green) and long (red)." : "Timing Vision shows only while routing and tuning" + (live ? "." : " (off)."));}
+  function setLive(v) { set(() => { live = !!v; }); }
 
   function attach(h) {
     host = h;
+    shared = h.shared?.("atrium-timing-vision", {changed: showSettings, text: () => JSON.stringify({always, live}),
+      read(text) { const s = JSON.parse(text || "{}"); always = !!s.always; live = s.live !== false; }});
+    shared?.sync();
     host.registerAction("timing-vision", () => setAlways(!always));
     host.registerAction("timing-vision-live", () => setLive(!live));
     host.addRenderer((d, info) => {

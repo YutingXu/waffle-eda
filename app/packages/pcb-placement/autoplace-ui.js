@@ -45,15 +45,15 @@ globalThis.WaffleAutoplaceUI = (() => {
     return {body, well};
   }
   // The placer's notes are data (the AI tool reads them); the dialog states the rip-up note in the user's words.
-  const userNote = n => n.replace(/ kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, " stay in place; their copper is not moved.");
+  const userNote = n => n.replace(/(s?) kept in place \(constraints\.rip_up moves them; their copper is not moved\)\./, (_, s) => s ? "s stay in place; their copper is not moved." : " stays in place; its copper is not moved.");
   const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 
   // Both dialogs apply to the board they were opened on, in its project and draft, or not at all (cmd).
   async function openPlacement(h) {
-    const doc = h.doc(), defs = h.defs(), sel = new Set(h.selection?.() || []), cmd = WaffleProjectSession.command(h);
+    const sel = new Set(h.selection?.() || []), cmd = WaffleProjectSession.command(h);
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!cmd.isCurrent()) return null;
-    const selectedParts = doc.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
+    const selectedParts = cmd.doc.items.filter(i => i.kind === "part" && sel.has(i.id)).map(i => i.id);
     const scope = K.select([["auto", "Unplaced footprints (else all unlocked)"], ["selected", "Selected footprints (" + selectedParts.length + ")"], ["all", "All unlocked footprints"]]);
     if (selectedParts.length) scope.value = "selected"; else scope.options[1].disabled = true;
     const strategy = K.select(ORDER.map(k => [k, STRATEGIES[k].label]));
@@ -65,21 +65,20 @@ globalThis.WaffleAutoplaceUI = (() => {
       K.section("Alternatives", {}, alts), K.section("Moves", {}, moves)]);
     let result = null, chosen = 0, checks = [], d = null;
     const apply = {label: "Apply selected", role: "primary", default: false, run: () => {
-      const alt = result?.alternatives[chosen];
-      if (!alt) return false;
-      const ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
+      const alt = result.alternatives[chosen], ids = checks.filter(([c]) => c.checked).map(([, id]) => id);
       if (!ids.length) { d.update({status: "Choose at least one footprint."}); return false; }
-      const picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
+      const {project, doc, defs} = cmd, picked = alt.moves.filter(m => ids.includes(m.id)), gone = stale(doc, picked);
       if (gone.length) { d.update({status: "The board changed since this proposal was computed. Compute again."}); return false; }
-      if (cmd.edit(() => applyMoves(doc, h.project(), picked, defs), undefined, [{doc, items: picked.map(m => m.id)}]) === false) return false;
+      if (cmd.edit(() => applyMoves(doc, project, picked, defs), undefined, [{doc, items: picked.map(m => m.id)}]) === false) return false;
       h.info?.("Auto place · " + picked.length + " footprint" + (picked.length === 1 ? "" : "s") + " moved");
     }};
     function show() {
-      const alt = result?.alternatives[chosen];
+      const alt = result.alternatives[chosen];
       for (const [n, row] of [...alts.children].entries()) row.setAttribute("aria-checked", String(n === chosen));
       well.replaceChildren(); moves.replaceChildren(); checks = [];
-      if (apply.button) apply.button.disabled = !alt?.moves.length;
+      apply.button.disabled = !alt?.moves.length;
       if (!alt) return;
+      const {doc, defs} = cmd;
       well.append(diffSvg(doc, defs, alt.moves));
       preview.show(doc, defs, alt.moves);
       for (const m of alt.moves.slice(0, 2000)) {
@@ -89,26 +88,26 @@ globalThis.WaffleAutoplaceUI = (() => {
       if (!alt.moves.length) moves.append(K.empty({text: "No footprints move in this alternative."}));
       if (alt.moves.length > 2000) moves.append(el("p", "… and " + (alt.moves.length - 2000) + " more"));
       const u = alt.stats.unplaced.length;
-      d.update({status: alt.moves.length + " footprints move." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.map(userNote).join(" ") : "")});
+      d.update({status: WaffleI18n.plural(alt.moves.length, "footprint moves", "footprints move") + "." + (u ? " " + u + " could not be placed." : "") + (result.notes.length ? " " + result.notes.map(userNote).join(" ") : "")});
     }
     // Placing runs after the status has painted "Placing…".
     const compute = async () => {
-      d.update({status: "Placing…"});
+      d.update({status: "Placing…"}); apply.button.disabled = true; // (until there is a proposal to apply)
       await new Promise(resolve => setTimeout(resolve, 20));
       try {
         const o = {scope: scope.value === "auto" ? undefined : scope.value, strategy: strategy.value, seed: Math.max(1, Math.round(+seed.value || 1)), constraints: {rotate: rotate.checked}};
         if (scope.value === "selected") o.components = selectedParts;
-        result = propose(cmd.project, doc, defs, o); chosen = 0;
+        result = propose(cmd.project, cmd.doc, cmd.defs, o); chosen = 0;
         alts.replaceChildren(...result.alternatives.map((a, n) => {
           const s = a.score;
           return K.row({title: a.label, checked: n === 0, run: () => { chosen = n; show(); },
-            detail: "Airwires " + s.wirelength_mm + " mm · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")});
+            detail: "Airwires " + Waffle.units.format(s.wirelength_mm, h.units(), 1) + " · DFA " + s.dfa_violations + " · overlaps " + s.overlaps + " · density " + Math.round(s.density * 100) + "% (peak " + Math.round(s.peak_density * 100) + "%)" + (a.stats.unplaced.length ? " · " + a.stats.unplaced.length + " not placed" : "")});
         }));
         show();
       } catch (e) { d.update({status: e.message}); }
       return false;
     };
-    d = WaffleShell.dialog({title: "Auto place · " + doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
+    d = WaffleShell.dialog({title: "Auto place · " + cmd.doc.name, size: "large", height: 640, labelWidth: 120, className: "autoplace-dialog", body: [body], initialFocus: scope,
       toolbar: [K.toolbarField("Place", scope), K.toolbarField("Strategy", strategy), K.toolbarField("Seed", seed), rotation],
       actions: [{label: "Compute", run: compute}, {label: "Cancel", role: "dismiss"}, apply], onClose: () => preview.clear()});
     compute();
@@ -117,23 +116,23 @@ globalThis.WaffleAutoplaceUI = (() => {
 
   const LAYER_COLORS = ["#d4553a", "#3a7bd4", "#c9a227", "#4caf50", "#9c27b0", "#00897b", "#e91e63", "#795548"];
   async function openPlanes(h) {
-    const doc = h.doc(), defs = h.defs(), cmd = WaffleProjectSession.command(h);
+    const cmd = WaffleProjectSession.command(h);
     const PL = globalThis.WafflePlanePlanner;
     if (!PL) { h.info?.("Plane planning is unavailable in this build."); return null; }
     const K = await WaffleLazy.need("WaffleUIKit");
     let planned;
-    try { await PL.ready(); if (!cmd.isCurrent()) return null; planned = PL.plan(doc, defs, {project: cmd.project}); } catch (e) { h.info?.(e.message); return null; }
+    try { await PL.ready(); if (!cmd.isCurrent()) return null; planned = PL.plan(cmd.doc, cmd.defs, {project: cmd.project}); } catch (e) { h.info?.(e.message); return null; }
     const layers = [...new Set(planned.assignments.map(a => a.layer))], color = l => LAYER_COLORS[Math.max(0, layers.indexOf(l)) % LAYER_COLORS.length];
     const rows = planned.assignments.map(a => {
       const swatch = K.dot(); swatch.style.setProperty("--swatch", color(a.layer));
       return K.checkbox(a.layer + " · " + a.net + (a.region === "local" ? " (local)" : ""), {checked: !a.exists, disabled: !!a.exists, meta: swatch,
-        detail: capital(a.reason) + (a.current != null ? " · " + round(a.current, 2) + " A" : "") + (a.width != null ? " → " + round(a.width, 2) + " mm track" : "")});
+        detail: capital(a.reason) + (a.current != null ? " · " + round(a.current, 2) + " A" : "") + (a.width != null ? " → " + Waffle.units.format(a.width, h.units(), 2) + " track" : "")});
     });
     const checks = rows.map(row => row.querySelector("input"));
     const {body, well} = workspace(K, [K.section("Pours", {}, ...rows, ...planned.notes.map(n => el("p", n)))]);
     const redraw = () => {
       const on = planned.assignments.filter((a, n) => checks[n].checked && !a.exists);
-      well.replaceChildren(diffSvg(doc, defs, [], {regions: on.map(a => ({points: a.points, fill: color(a.layer), stroke: color(a.layer)})), label: "Proposed pours, coloured by layer."}));
+      well.replaceChildren(diffSvg(cmd.doc, cmd.defs, [], {regions: on.map(a => ({points: a.points, fill: color(a.layer), stroke: color(a.layer)})), label: "Proposed pours, coloured by layer."}));
     };
     for (const c of checks) c.addEventListener("change", redraw);
     redraw();
@@ -141,13 +140,14 @@ globalThis.WaffleAutoplaceUI = (() => {
     const create = () => {
       const pick = checks.flatMap((c, n) => c.checked && !c.disabled ? [n] : []);
       if (!pick.length) { d.update({status: "Choose at least one pour."}); return false; }
+      const {doc, defs} = cmd;
       let made = null;
       // The undo journal is told the pours made and the board's poured copper.
       try { if (cmd.edit(() => { made = PL.apply(doc, defs, planned, {select: pick}); }, undefined, () => [{doc, items: made?.polygons || [], fields: ["pcbDrawing", "sourcePourSignature"]}]) === false) return false; }
       catch (e) { d.update({status: e.message}); return false; }
       h.info?.("Power planes · " + (made?.polygons.length || 0) + " pour" + ((made?.polygons.length || 0) === 1 ? "" : "s") + " created" + (made?.pours?.why || ""));
     };
-    d = WaffleShell.dialog({title: "Plan power planes · " + doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
+    d = WaffleShell.dialog({title: "Plan power planes · " + cmd.doc.name, size: "large", labelWidth: 120, className: "autoplace-dialog", body: [body], status: planned.summary,
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Create pours", role: "primary", default: false, run: create}], onClose: () => preview.clear()});
     return d;
   }

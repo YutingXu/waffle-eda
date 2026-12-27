@@ -9,7 +9,7 @@ const {boot, run} = require("../support/butter-design.cjs");
 run("odb", async ({browser, profile, shot}) => {
   const {page, errors} = await boot(browser, profile, {"butter.odb":true});
   try {
-    const release = page.getByRole("dialog", {name:"Release", exact:true});
+    const release = page.getByRole("dialog", {name:/^Release · /});
     const file = page.locator('.menubar [data-menu="file"]');
     await file.locator(":scope > summary").click();
     await file.getByRole("menuitem", {name:"Release…", exact:true}).click();

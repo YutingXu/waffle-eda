@@ -376,14 +376,14 @@ globalThis.WaffleTeardrops = (() => {
     const remove = () => {
       const p = commit(true);
       if (!p) return false;
-      ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : ""));
+      ctx.info(p.remove.length + (p.remove.length === 1 ? " teardrop" : " teardrops") + " removed." + (p.skipped.length ? " " + p.skipped.length + (p.skipped.length === 1 ? " locked teardrop" : " locked teardrops") + " kept." : ""));
     };
     const add = () => {
       prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
       const p = commit(false);
       if (!p) return false;
       const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
-      ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
+      ctx.info(p.add.length + (p.add.length === 1 ? " teardrop" : " teardrops") + " added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
     };
     const rows = K.el("div");
     rows.append(K.propRow("Scope", scope), K.propRow("Style", style), K.propRow("Length", length), K.propRow("Width", width),

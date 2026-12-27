@@ -40,7 +40,7 @@ on Linux (`scripts/ci-linux.sh static`). A check takes about 3 seconds.
 | `types/globals.d.ts` | Every `globalThis.WaffleX` global, the native bridge `WaffleHostAPI`, the hand-typed core APIs (`WaffleModelAPI`, `WaffleLazyAPI`, `WaffleIOAPI`, `WaffleConnectivityAPI`) |
 | `types/model.d.ts` | The data model: `Project`, documents (schematic, pcb, panel, drawing), every item kind, library definitions, nets, `Rules`, `Stackup` |
 | `types/gen-globals.py` | Reads each module's exported member names; writes them to a temporary `.d.ts` on every check |
-| `types/typecheck.py` | Runs tsc over the checked modules and judges the output against the baseline, then runs it over every script for [undefined names](#undefined-names-in-every-script) |
+| `types/typecheck.py` | Runs tsc over the checked modules and judges the output against the baseline, then runs it over every script for [undefined names and missing members](#undefined-names-and-missing-members-in-every-script) |
 | `scripts/typecheck.sh` | Finds or installs Node and TypeScript, then runs `types/typecheck.py` |
 | `tests/maintenance/types-model.py` | `model.d.ts` agrees with `app/kernel/model/model.js` and `integrations/vscode/schema/waffle.schema.json` |
 | `tests/maintenance/typing-regressions.cjs` | Tests for the bugs the type check found |
@@ -101,7 +101,7 @@ depend on which file defines a global or when it loads. Each global is declared 
   when a file left `checked` or an `expected` count grew. Without git, or without the file at
   that ref, the comparison is skipped with a note.
 
-## Undefined names, in every script
+## Undefined names and missing members, in every script
 
 A name that is not declared in its scope, or is read before it is initialised, stops the code that
 reads it. So `types/typecheck.py` runs tsc a second time over every script in `app/` and `mcp/`,
@@ -120,8 +120,11 @@ own reports, and `--update` writes nothing.
   file pickers, Node in `mcp/`, the `jsc` helper's shell functions. Add a name there only when
   that host really has it. Do not declare it in `globals.d.ts`: a common word such as `load`
   would then pass in every file.
+- A read of a member that a module does not export (`WaffleX.typo`, also through a variable that holds
+  the module) fails in the same way. A module whose export `types/gen-globals.py` cannot read, a union and
+  the native bridge are left alone.
 - The pass cannot see a misspelt name that is also a browser global (`name`, `status`, `open`),
-  a missing member (`WaffleX.typo`), whether a module has loaded yet, or a function called before
+  a missing member of a value that is passed in (`host.typo`), whether a module has loaded yet, or a function called before
   the `const` it reads is initialised. `@ts-ignore` and `@ts-nocheck` hide a name from it.
 
 ## Adding types to a module

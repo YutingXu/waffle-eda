@@ -138,29 +138,17 @@ globalThis.WaffleGenericPartsUI = (() => {
   }
 
   // ------------------------------------------------------------------ placing
-  function needSheet(host) {
-    if (host.doc()?.kind === "schematic") return true;
-    const sheet = host.project().documents.find(d => d.kind === "schematic");
-    if (!sheet) { host.info("Add a schematic sheet first."); return false; }
-    host.selectDocument(sheet.id);
-    return true;
-  }
-  // Add the definition (no undo step of its own: an unused generic definition is pruned on the next
-  // generic edit) and start Place Component with the value and ratings as the placement template.
-  // A definition added here and still unused when placement ends (Escape) is taken out again.
+  // Start Place Component with the value and ratings as the placement template. A definition the library
+  // does not have yet comes with the first part placed (editor.js bringing).
   function startPlace(host, spec) {
-    if (!needSheet(host)) return;
-    let def, added = false;
-    const project = host.project(), unused = () => !project.documents.some(d => (d.items || []).some(i => i.kind === "part" && i.def === def.id));
-    const made = [];
-    const drop = () => { if (added && host.project() === project && unused()) host.derive(() => { project.library = project.library.filter(d => d !== def); }, {touched: [{library: [def]}]}); };
-    try { host.derive(() => { def = GP().ensure(project, spec, made); added = made.length > 0; }, {touched: [{library: made}]}); } catch (e) { host.info(e.message); return; }
+    let def;
+    try { def = GP().make(spec, host.project()); } catch (e) { host.info(e.message); return; }
+    def = host.defs().get(def.id) || def;
     const value = spec.value != null ? (GP().valueText(def.generic.family, spec.value) ?? def.value) : def.value;
     const params = {...GP().defaults(def.generic), ...(spec.parameters || {})};
     const probe = {parameters: {}, value};
     GP().applyValues(probe, def, value, params);
-    if (!host.placeDef(def, "schematic")) { drop(); return; }
-    if (added) { const watch = () => host.tool?.() === "place" ? setTimeout(watch, 400) : drop(); setTimeout(watch, 400); }
+    if (!host.placeDef(def, "schematic")) return;
     // Schematic placement (sch-place.js) carries the value and ratings onto each placed copy.
     const template = () => globalThis.WaffleSchPlace?.setTemplate?.({value, parameters: probe.parameters});
     if (globalThis.WaffleSchPlace) template();
@@ -262,7 +250,7 @@ globalThis.WaffleGenericPartsUI = (() => {
       try { spec = C.normalise(spec); def = GP().make(spec, host.project()); }
       catch (e) { def = null; d.update({status: statusOf(e.message, true)}); return; }
       const fp = def.footprint, n = def.symbol.pins.length;
-      const notes = [fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + fp.pads.length + " pads · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "")];
+      const notes = [fp.name + " · " + n + " pin" + (n === 1 ? "" : "s") + " · " + WaffleI18n.plural(fp.pads.length, "pad") + " · " + (fp.height > .1 ? fp.height + " mm tall" : "board edge") + (def.symbol.parts > 1 ? " · " + def.symbol.parts + " parts" : "")];
       let tone;
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
@@ -313,7 +301,7 @@ globalThis.WaffleGenericPartsUI = (() => {
         const touched = GP().touching(host.project(), o.part);
         try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
         host.select([o.part.id], o.part.id);
-        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
+        host.info(o.part.ref + " regenerated" + (r?.rewired ? ", " + WaffleI18n.plural(r.rewired, "wire end") + " followed" : "") + (r?.disconnected_pins?.length ? " · disconnected: " + compact(r.disconnected_pins) : "") + ".");
         return;
       }
       remember({connector: spec});
@@ -436,7 +424,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     ensureCss();
     const DS = globalThis.WaffleDynamicSymbol, def = host.project().library.find(x => x.id === part.def);
     const n = def.dynamic.pins.length, libs = L().sourceStore?.list?.() || [];
-    const name = K().field({value: def.name === "Dynamic Connector" ? "Connector " + n + " pins" : def.name, label: "Name"});
+    const name = K().field({value: def.name === "Dynamic Connector" ? "Connector " + n + (n === 1 ? " pin" : " pins") : def.name, label: "Name"});
     const save = K().checkbox("Also save it to a library"), saving = save.querySelector("input");
     const which = select([...libs.map(l => [l.id, l.name + " (" + l.defs.length + ")"]), ["@new", "New library"]], libs[0]?.id || "@new", "Library");
     const libName = K().field({value: "My parts", label: "Library name"});

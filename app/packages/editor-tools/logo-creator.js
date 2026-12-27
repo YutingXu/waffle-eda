@@ -79,9 +79,10 @@ globalThis.WaffleLogo = (() => {
     const inkPixels = mask.reduce((s, v) => s + v, 0);
     const warnings = [];
     if (empty) warnings.push("No artwork was found. Adjust the threshold or invert the image.");
-    if (feat.thinCount && o.minFeature) warnings.push(Math.round(100 * feat.thinCount / Math.max(1, inkPixels)) + "% of the artwork is thinner than " + o.minFeature + " mm" + (o.enforce ? " and was removed." : ". Enable \"Remove thin features\" or enlarge the logo."));
-    if (feat.gapCount && o.minFeature) warnings.push("Some gaps are narrower than " + o.minFeature + " mm and may fill in.");
+    if (feat.thinCount && o.minFeature) warnings.push([Math.round(100 * feat.thinCount / Math.max(1, inkPixels)) + "% of the artwork is thinner than ", o.minFeature, (o.enforce ? " and was removed." : ". Enable \"Remove thin features\" or enlarge the logo.")]);
+    if (feat.gapCount && o.minFeature) warnings.push(["Some gaps are narrower than ", o.minFeature, " and may fill in."]);
     if (stats.vertices > VERTEX_WARNING) warnings.push(stats.vertices.toLocaleString() + " vertices: increase Simplify or Smoothing to keep the board responsive.");
+    A().units.record(warnings, ...warnings.keys());
     return {trace, scale, bounds, thin: feat.thin || null, gaps: feat.gaps || null, thinCount: feat.thinCount, gapCount: feat.gapCount, stats,
       size: [inkW * sx, inkH * sy], warnings, empty};
   }
@@ -296,9 +297,9 @@ globalThis.WaffleLogo = (() => {
       widthIn.refresh(); heightIn.refresh();
       if (result.trace.layers) renderPalette();
       const s = result.stats, ms = performance.now() - t0;
-      say(s.polygons + " polygons · " + s.vertices.toLocaleString() + " vertices · " + U.format(result.size[0], unit, 3) + " × " + U.format(result.size[1], unit, 3) +
+      say(WaffleI18n.plural(s.polygons, "polygon") + " · " + s.vertices.toLocaleString() + " vertices · " + U.format(result.size[0], unit, 3) + " × " + U.format(result.size[1], unit, 3) +
         " · pixel " + U.format(Math.min(...result.scale), unit, unit === "mil" ? 2 : 4) + " · traced in " + Math.round(ms) + " ms");
-      warnings.replaceChildren(...result.warnings.map(w => K.statusLine(w, {tone: "warning"})));
+      warnings.replaceChildren(...result.warnings.map((_, i) => K.statusLine(U.told(result.warnings, i, unit), {tone: "warning"})));
       place.button.disabled = result.empty || !s.polygons;
       draw();
     }
@@ -367,11 +368,11 @@ globalThis.WaffleLogo = (() => {
       const t = target(state.layer);
       const out = build(result, {layer: state.layer, layers: keys, mirror: result.trace.layers ? undefined : state.mirror});
       if (!out.items.length) { say("Nothing to place: assign at least one colour to a layer."); return false; }
-      if (ctx.place) { ctx.place(out.items, "Click to place the logo (" + out.items.length + " regions, " + out.vertices.toLocaleString() + " vertices)."); return; }
+      if (ctx.place) { ctx.place(out.items, "Click to place the logo (" + WaffleI18n.plural(out.items.length, "region") + ", " + out.vertices.toLocaleString() + " vertices)."); return; }
       // Fallback: drop the group at the board centre.
-      const b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+      const {doc} = ctx, b = A().bounds(doc.outline) || [0, 0, 0, 0], cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
       ctx.edit(() => { for (const i of out.items) { i.points = i.points.map(p => [round(p[0] + cx), round(p[1] + cy)]); doc.items.push(i); } }, undefined, [{doc, items: out.items}]);
-      ctx.info?.("Logo placed on " + t.label + " (" + out.items.length + " regions).");
+      ctx.info?.("Logo placed on " + t.label + " (" + WaffleI18n.plural(out.items.length, "region") + ").");
     }
 
     requestAnimationFrame(draw);

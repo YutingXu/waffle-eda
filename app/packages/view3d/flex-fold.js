@@ -216,14 +216,15 @@ globalThis.WaffleFlexFold = (() => {
         P.bodies = [...R.regions.map(g => ({points:g.points, z:[top - g.zBottom, top - g.zTop]})), ...R.stiffeners.map(g => ({points:g.points, z:[top - g.z1, top - g.z0]}))]
           .filter(b => b.points.length > 2 && b.z[1] > b.z[0]).map(({points, z}) => ({rings:[directed(points)], box:RF().geometry.box(points), z}));
         const hits = through(P, 1).map(h => "The folded board passes through itself: " + h.names.join(" meets ") + ". Change a bend angle, its direction or the length between bends.");
-        return {...P, notes:[...said, ...P.notes, ...hits]};
+        const notes = [...said, ...P.notes, ...hits];
+        return {...P, notes:Waffle.units.record(notes, ...notes.keys())};
       }
       for (const [b, why] of P.torn) stays(b, why);
     }
   }
   // The strips, the pieces of the board between them and the bends each piece takes; or {torn}: bends that cannot fold.
   function tree(R, grid, board, bends, sides, flat) {
-    const {on, span, common, without} = grid, notes = [], mm = v => +v.toFixed(2) + " mm";
+    const {on, span, common, without} = grid, notes = [], mm = v => Waffle.units.length(v, 2);
     const strips = bends.filter(b => !flat.has(b.index)).map(b => ({b, ends:sides[b.index].map(s => ({...s}))}));
     strips.forEach((S, i) => strips.slice(i + 1).forEach(T => {
       for (const A of S.ends) for (const B of T.ends) {
@@ -236,8 +237,7 @@ globalThis.WaffleFlexFold = (() => {
     for (const {b, ends} of strips) {
       const [lo, hi] = ends, width = lo.h + hi.h, why = [...new Set([lo.why, hi.why])].filter(Boolean).join(" and ");
       if (!(width > 1e-3)) return {torn:[[b, " has no room to bend beside " + why + ", so it stays flat."]]};
-      if (width < b.width - 1e-3) notes.push(b.name + " needs " + mm(b.width) + " to bend but only " + mm(width) + " fits beside " + why + ", so it folds at an inside radius of " +
-        mm(Math.max(0, width / (Math.abs(b.angle) * DEG) - b.thickness / 2)) + " instead of " + mm(b.zoneRadius) + ". Move the bend line, or widen the flex around it.");
+      if (width < b.width - 1e-3) notes.push([b.name + " needs ", mm(b.width), " to bend but only ", mm(width), " fits beside " + why + ", so it folds at an inside radius of ", mm(Math.max(0, width / (Math.abs(b.angle) * DEG) - b.thickness / 2)), " instead of ", mm(b.zoneRadius), ". Move the bend line, or widen the flex around it."]);
       // The piece its line crosses is cut along both ends of the strip; what then hangs on the line is the strip.
       const crossed = island => ends.some(e => e.h > 0 && crossings([island], b, e.side, on).full.length), band = bandOf(b, span, -lo.h, hi.h);
       pieces = pieces.flatMap(p => {

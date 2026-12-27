@@ -107,7 +107,36 @@ globalThis.WaffleLayer = (() => {
       st.boxes.observe(owner);
     }
   }
-  onDoc(({type, doc: d}) => {
+  // A menu, popover or picker that its feature puts in the window (under a button, at the pointer). put() runs now, and
+  // again whenever the window itself changes size while node is shown: a window made smaller never leaves it outside,
+  // and one made larger gives it its own place back. put() finds the node without the place it had: beside the old one
+  // there may be less room than its content wants, and it would be measured too narrow.
+  const puts = new WeakMap();
+  function placed(node, put) {
+    puts.set(node, put);
+    node.dataset.placed = "";
+    place(node);
+  }
+  function place(node) {
+    node.style.left = node.style.top = node.style.maxHeight = "";
+    puts.get(node)?.();
+  }
+  // After everything else that hears the resize: what a popover hangs from may move with it (a floating panel, a marker
+  // on a canvas, a button of a header that folds). Observers report in the order they were made, so a new one is last.
+  // (The dock sends a resize event of its own after a sash step; the window is then as large as before.)
+  function sized(e) {
+    if (!e.isTrusted) return;
+    const d = this.document;
+    this.requestAnimationFrame(() => {
+      const last = new this.ResizeObserver(() => {
+        last.disconnect();
+        for (const node of d.querySelectorAll("[data-placed]")) if (node.checkVisibility() && !node.inert) place(node);
+      });
+      last.observe(d.documentElement);
+    });
+  }
+  onDoc(({type, doc: d, win}) => {
+    if (type === "attach") win?.addEventListener?.("resize", sized);
     if (type !== "detach" || !d) return;
     const st = docs.get(d);
     if (!st) return;
@@ -189,5 +218,5 @@ globalThis.WaffleLayer = (() => {
     node.style.clipPath = i.some(n => n > 0) ? `inset(${i.map(n => n + "px").join(" ")})` : "";
     return true;
   }
-  return Object.freeze({stacks, layer, attach, watch, origin, at, visible, clip});
+  return Object.freeze({stacks, layer, attach, watch, placed, origin, at, visible, clip});
 })();

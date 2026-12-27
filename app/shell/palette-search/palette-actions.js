@@ -6,7 +6,8 @@ globalThis.WafflePaletteActions = (() => {
   const need = name => G[name] ? Promise.resolve(G[name]) : G.WaffleLazy.need(name);
   const named = (id, label, value) => ({id, label, type:"text", value});
   const choices = (id, label, value, choices) => ({id, label, type:"select", value, choices});
-  const widths = (w, h) => [{id:"w", label:"Width (mm)", type:"number", value:w}, {id:"h", label:"Height (mm)", type:"number", value:h}];
+  // A size asked for in the editor's unit, and read back in mm.
+  const sizes = (w, h, unit) => [["w", "Width", w], ["h", "Height", h]].map(([id, label, mm]) => ({id, label:label + " (" + unit + ")", type:"number", value:model().units.value(mm, unit)}));
   const realPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   function surface(target) { return target?.closest?.("dialog[open]")?.paletteSurface || null; }
 
@@ -264,12 +265,13 @@ globalThis.WafflePaletteActions = (() => {
         item.entries = S.layoutEntries(S.portsOf(child)); S.fitSymbol(item, {snug:true}); return item;
       });
     }, {options:[choices("sheet", "Child sheet", initial, [...sheets.map(d => ({value:d.id, label:d.name})), {value:"*new", label:"New sheet"}]), named("name", "Designator", ""), named("newName", "New sheet name", "")]}));
+    const unit = model().units.normal(ctx.host.units?.()), size = v => v == null || v === "" ? v : model().units.toMm(+v, unit);
     for (const [kind, title, text, w, h] of [["text", "Text", "Text", 0, 0], ["note", "Note", "Note", 30.48, 15.24], ...(S.isFrame ? [["frame", "Frame", "Frame", 60.96, 40.64]] : [])]) {
       out.push(row("sch-" + kind, title, kind === "frame" ? "Group and move items · slides and export" : "Schematic notes", "annotation notebook " + kind, ({context:c, values:v}) => {
         const p = anchor(c), body = nonempty(v?.text, text);
         return add(c, "Place " + title, () => kind === "text" ? {kind:"label", id:model().id(), x:p[0], y:p[1], text:body} :
-          S.make(kind === "frame" ? "frame" : "textframe", p, {w:characteristic(v?.w, w), h:characteristic(v?.h, h), text:kind === "frame" ? body.slice(0,300) : body, note:true}));
-      }, {group:"Notes", boost:note, options:[named("text", kind === "frame" ? "Title" : "Text", text), ...(w ? widths(w,h) : [])]}));
+          S.make(kind === "frame" ? "frame" : "textframe", p, {w:characteristic(size(v?.w), w), h:characteristic(size(v?.h), h), text:kind === "frame" ? body.slice(0,300) : body, note:true}));
+      }, {group:"Notes", boost:note, options:[named("text", kind === "frame" ? "Title" : "Text", text), ...(w ? sizes(w,h,unit) : [])]}));
     }
     for (const [kind,title,detail,words] of [
       ["sticky","Sticky note","Coloured note card","annotation rich text"],

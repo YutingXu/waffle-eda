@@ -2797,7 +2797,7 @@ globalThis.WaffleRouter = (() => {
         if (!placed.ok) {
           restoreState(saved);
           return {ok:false, message:!legalSize ? "The via diameter and drill do not meet this span's design rules."
-            : denied ? denied
+            : denied ? Waffle.units.sentence(denied, o.unit)
             : tooClose ? (st.vias.length ? "Too close to another via of this route." : "Too close to another via.")
             : "No room for a via here."};
         }
@@ -2822,7 +2822,7 @@ globalThis.WaffleRouter = (() => {
         st.last = null; ctx = null;
         if (st.cursor) st.last = compute(st.cursor);
         return {ok:true, via:{x:placed.pos[0], y:placed.pos[1], diameter:spanDia(span, v.diameter), drill:spanDrill(span, v.drill)}, layer:next,
-          ...moved > 1e-6 ? {moved, message:"Via moved back " + moved.toFixed(2) + " mm to clear; now on " + next + "."} : {}};
+          ...moved > 1e-6 ? {moved, message:"Via moved back " + Waffle.units.readout(moved, o.unit, 2) + " to clear; now on " + next + "."} : {}};
       },
       // Altium "2": anchors the head and drops a via, staying on the current layer. Nothing changes
       // when the via does not fit.
@@ -2834,7 +2834,7 @@ globalThis.WaffleRouter = (() => {
         const requested = style && finite(style.diameter) ? style : st.viaOverride ? st.via : undefined;
         const vr = rules.via(net, requested, at, [0, 127]), v = {diameter:vr.diameter, drill:vr.drill};
         if (!viaFitsSpan(rules, net, vr, at, addSpan)) { restoreState(saved); return {ok:false, message:"The via diameter and drill do not meet this span's design rules."}; }
-        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:viaDenial(W, rules, net, at, v.diameter / 2, v.drill / 2, 0, 127) || "No room for a via here."}; }
+        if (!viaSpanClear(W, rules, netId, net, at, v, addSpan, st.mode === "ignore")) { restoreState(saved); return {ok:false, message:Waffle.units.sentence(viaDenial(W, rules, net, at, v.diameter / 2, v.drill / 2, 0, 127), o.unit) || "No room for a via here."}; }
         if (!viaClearsOwnVias(board, defs, rules, net, at, v, addSpan, st.vias) || viaTooClose(st.vias, [{x:at[0], y:at[1]}], v.diameter)) { restoreState(saved); return {ok:false, message:"There is already a via here."}; }
         st.undo.push({legs:st.legs.length, points:leg.points.slice(), anchors:(leg.anchors || []).slice(), vias:st.vias.length, base:new Map(st.base), width:leg.width, layer:leg.layer, bend:st.bend, hasArc:!!leg.hasArc, followed:!!leg.followed});
         st.vias.push(makeViaRecord(at, v, addSpan, net));
@@ -2976,7 +2976,7 @@ globalThis.WaffleRouter = (() => {
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i][0] - pts[i - 1][0]) > 1e-6 && Math.abs(pts[i][1] - pts[i - 1][1]) > 1e-6) return false;
     return true;
   }
-  // Why board regions or bends allow no via of `net` at q (land radius r, hole radius `hole`, copper indices lo..hi): a sentence, or "".
+  // Why board regions or bends allow no via of `net` at q (land radius r, hole radius `hole`, copper indices lo..hi): a sentence or its parts, or "".
   // it: the via of the board that is moved there, for its back-drills.
   function viaDenial(W, rules, net, q, r, hole, lo, hi, it) {
     return W.limits ? W.limits.viaDenial(regionVias(W, rules, net, lo, hi, it), q, r, hole) : "";
@@ -3779,7 +3779,7 @@ globalThis.WaffleRouter = (() => {
           const prevP = cur.points.length >= 2 ? cur.points[cur.points.length - 2] : (legs.length === 1 && dist(q, from) > 1e-6 ? from : null);
           const dirHint = nextP && dist(nextP, q) > 1e-6 ? [nextP[0] - q[0], nextP[1] - q[1]] : prevP ? [q[0] - prevP[0], q[1] - prevP[1]] : [1, 0];
           const placed = placeSpan(W, rules, netId, net, via, q, sp, dirHint, {ignore:false, width, widthOverride:finite(o.width), existingVias:vias, corner:o.corner || "45", nextLayer:layers[l]});
-          if (!placed.ok) return {ok:false, status:placed.denial || (placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change.")};
+          if (!placed.ok) return {ok:false, status:Waffle.units.sentence(placed.denial, o.unit) || (placed.legalSize ? "No room for via placement." : "No legal via dimensions at this layer change.")};
           vias.push({x:placed.pos[0], y:placed.pos[1], diameter:via.diameter, drill:via.drill, lo:sp.lo, hi:sp.hi, net, ...sp.fromLayer ? {fromLayer:sp.fromLayer, toLayer:sp.toLayer} : {}, ...(placed.parts ? {parts:placed.parts} : sp.parts ? {parts:sp.parts} : {}), ...sp.extra ? {extra:sp.extra} : {}});
           for (const lk of placed.links) legs.push(lk);
           cur = {l, points:[placed.end], ...(sp.staggered && dist(placed.end, q) > 1e-6 ? {staggerFrom:q, staggerDist:dist(placed.end, q)} : {})}; legs.push(cur);
@@ -3923,7 +3923,7 @@ globalThis.WaffleRouter = (() => {
   // shoved copper (ids also in `pushed`); `failed` lists the tracks left as they were.
   function retrace(board, defs, o = {}) {
     const rules = rulesFor(board, o.rules, o.project, defs), W = worldFor(board, defs, o.holes !== undefined ? o : {...o, holes:rules.holes}), sc = W.scene;
-    const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map();
+    const ids = new Set(o.ids || []), failed = [], refused = [], done = new Map(), base = new Map(), mm = v => Waffle.units.format(v, o.unit);
     const pushing = o.mode === "push" || o.mode === "hug";
     const budget = {ms:finite(o.pushBudgetMs) ? o.pushBudgetMs : 40, shoves:o.maxShoves || 48, locked:new Set(o.locked || []), pushVias:o.pushVias !== false};
     // The scene holds the shoves and retraced tracks so far; `own` is hidden while it is rerouted.
@@ -3936,7 +3936,7 @@ globalThis.WaffleRouter = (() => {
       const own = W.ownerById.get(t.id), pts0 = own != null && base.has(own) ? base.get(own).points : t.points;
       const rw = rules.width(t.net || "", t.layer, t.points[0]), width = finite(o.width) ? o.width : rw.preferred;
       if (width < rw.min - 1e-9 || width > rw.max + 1e-9) {
-        failed.push(t.id); refused.push({id:t.id, reason:"Width " + round6(width) + " mm is outside the rule's " + round6(rw.min) + "–" + round6(rw.max) + " mm."});
+        failed.push(t.id); refused.push({id:t.id, reason:"Width " + mm(width) + " is outside the rule's " + Waffle.units.value(rw.min, Waffle.units.normal(o.unit)) + "–" + mm(rw.max) + "."});
         continue;
       }
       const nid = W.netIds.has(t.net) ? W.netIds.get(t.net) : t.net ? 1e9 : NONET;
@@ -4594,7 +4594,7 @@ globalThis.WaffleRouter = (() => {
         if (g.kind === "track") pushed.push({id:rec.id, kind:"track", points:g.points, width:g.width, layer:g.layer, net:W.netName(g.net)});
         else pushed.push({id:rec.id, kind:"via", x:g.x, y:g.y, diameter:g.diameter, drill:rec.item.drill, net:W.netName(g.net)});
       }
-      const mm = v => (Math.round(v * 1000) / 1000) + " mm";
+      const mm = v => Waffle.units.readout(v, o.unit);
       const text = "Slide · " + MODE_NAMES[mode] + " · " + (r.held ? "held at " + mm(r.d) + " by " + r.why : status === "pushed" ? mm(r.d) + " · " + r.mods.size + " shoved" : mm(r.d) + (bad ? " · violates clearance to " + bad.why : ""));
       const out = {preview, pushed, hidden, vias:[], status, statusName:SLIDE_STATUS[status], statusText:text, mode:"slide", modeName:MODE_NAMES[mode], conflictMode:mode,
         offset:r.d, wanted:want, held:!!r.held, blocker:r.held ? r.why : bad ? bad.why : null, shoved:[...(r.mods || new Map()).keys()].map(ow => W.owners[ow].id), segment:k, ms:now() - t1,

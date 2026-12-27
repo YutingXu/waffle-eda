@@ -237,17 +237,21 @@ globalThis.WaffleSchObjectTools = (() => {
       }
       case "text": push({id:A.id(), kind:"label", x:p[0], y:p[1], text:o.text, ...(s.angle ? {angle:s.angle} : {})}); break;
       case "sheetsymbol": {
-        const child = A.childSheet(ctx.project(), doc, {sheet:o.sheet});
+        const project = ctx.project(), child = o.created || A.childSheet(project, doc, o);
         if (!child) {ctx.info("Target sheet is no longer a valid child schematic."); ctx.setTool("select"); break;}
         const item = make("sheetsymbol", p, {name:o.name, sheet:child.id});
         item.entries = layoutEntries(portsOf(child)); fitSymbol(item, {snug:true});
-        push(item); ctx.setTool("select"); ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + item.entries.length + " entries" : "") + ".");
+        const placed = ctx.edit(() => { if (o.created) project.documents.push(child); doc.items.push(item); }, undefined,
+          [{doc, items:[item]}, ...(o.created ? [{doc:child, items:[], fields:true}] : [])]);
+        ctx.setTool("select");
+        if (placed === false) break;
+        ctx.choose?.(item.id); ctx.info(item.name + " placed" + (item.entries.length ? " with " + WaffleI18n.plural(item.entries.length, "entry", "entries") : "") + ".");
         break;
       }
       case "harnessconnector": {
         const item = make("harnessconnector", p, o);
         push(item); ctx.setTool("select"); ctx.choose?.(item.id);
-        ctx.info("Harness connector " + item.harnessType + " placed with " + item.entries.length + " entries.");
+        ctx.info("Harness connector " + item.harnessType + " placed with " + WaffleI18n.plural(item.entries.length, "entry", "entries") + ".");
         break;
       }
       case "entry": case "harnessentry": return withForms((forms, host) => forms[s.mode === "entry" ? "sheetEntry" : "harnessEntry"](host, p));
@@ -266,9 +270,9 @@ globalThis.WaffleSchObjectTools = (() => {
         }
         if (s.mode === "frame") {
           const answer = await ask("Place frame", [{key:"name", label:"Name", value:"Frame", required:true, maxLength:300}]);
-          if (!answer?.name || ctx.doc() !== doc || state !== s) return;
+          if (!answer?.name || state !== s) return;
           const item = make("frame", [r.x, r.y], {...r, text:answer.name});
-          ctx.edit(() => doc.items.push(item), "Place frame", [item]);
+          ctx.edit(() => ctx.doc().items.push(item), "Place frame", [item]);
           ctx.setTool("select"); ctx.choose?.(item.id); break;
         }
         if (s.mode === "rect") {push({id:A.id(), kind:"graphic", points:[[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h], [r.x, r.y]], closed:true}); break;}

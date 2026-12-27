@@ -26,7 +26,7 @@ globalThis.WaffleViaFenceUI = (() => {
     let doc = ctx.doc, defs = ctx.defs;
     if (!doc || doc.kind !== "pcb") { ctx.info?.("Open a board layout first."); return null; }
     ensureCss();
-    const K = await WaffleLazy.need("WaffleUIKit");
+    const focusMoved = WaffleNavHost.watchFocus(), K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
 
     let closed = false, timer = 0, reuseFn = null, repaintFn = null, winFn = () => globalThis.window, offs = [];
@@ -36,6 +36,7 @@ globalThis.WaffleViaFenceUI = (() => {
     // or draft is no longer in front there is no board to find, and the tool closes.
     const NH = () => globalThis.WaffleNavHost;
     const proj = () => ctx.isCurrent() ? NH().project() : null;
+    const len = (mm, digits) => Waffle.units.readout(mm, NH().units(), digits);
     const rebind = () => {
       const live = proj()?.documents?.find(x => x.id === doc.id);
       if (!live) return false;
@@ -47,6 +48,7 @@ globalThis.WaffleViaFenceUI = (() => {
     return globalThis.WaffleShell.openTool({
       id: "via-fence",
       isCurrent: ctx.isCurrent,
+      focusMoved,
       title: "Via fencing",
       labelWidth: 120,
       scope: "pcb",
@@ -180,9 +182,16 @@ globalThis.WaffleViaFenceUI = (() => {
           return vel("label", {class:"ui-prop-row"}, vel("span", {text:label}), unit ? vel("span", {class:"ui-field-measure"}, control, vel("span", {class:"ui-field-unit", text:unit})) : control);
         };
         const num = (key, step = "0.05", min = "0", placeholder = "", onChange) => {
-          const i = vel("input", {type:"number", step, min, placeholder, "data-numeric-unit":key==="frequency"?"GHz":key==="fraction"?"":key==="rows"?"ea":"mm", value:state.P[key] ?? ""});
+          const i = vel("input", {type:"number", step, min, placeholder, "data-numeric-unit":key==="frequency"?"GHz":key==="fraction"?"":"ea", value:state.P[key] ?? ""});
           i.oninput = () => { state.P[key] = i.value === "" ? null : +i.value; onChange?.(); schedule(); };
           return i;
+        };
+        // A length is kept in mm, and shown and typed in the project's unit.
+        const lengthRow = (label, key, step, min, placeholder = "") => {
+          const U = Waffle.units, unit = U.normal(NH().units()), shown = v => v == null || v === "" || !Number.isFinite(+v) ? v ?? "" : String(U.value(+v, unit));
+          const i = vel("input", {type:"number", step:unit === "mil" ? "any" : step, min:shown(min), placeholder:shown(placeholder), "data-numeric-unit":unit, value:shown(state.P[key])});
+          i.oninput = () => { state.P[key] = i.value === "" ? null : U.toMm(+i.value, unit); schedule(); };
+          return propRow(label, i, unit);
         };
         const choice = (key, options, onChange, ariaLabel) => {
           const s = vel("select", {class:"ui-field"});
@@ -232,8 +241,8 @@ globalThis.WaffleViaFenceUI = (() => {
           return section("Via",
             propRow("Stitch net", netSelect(state.P.net, v => { state.P.net = v; }, "Auto (GND / pour net)", "Stitch net")),
             propRow("Template", t),
-            propRow("Diameter", num("diameter", "0.01", "0.05", "0.60"), "mm"),
-            propRow("Hole", num("drill", "0.01", "0.05", "0.30"), "mm"));
+            lengthRow("Diameter", "diameter", "0.01", "0.05", "0.60"),
+            lengthRow("Hole", "drill", "0.01", "0.05", "0.30"));
         }
         function pitchRows() {
           const lam = note("");
@@ -243,7 +252,7 @@ globalThis.WaffleViaFenceUI = (() => {
             const items = doc.items || [];
             const t = items.find(i => i.kind === "track" && (state.source?.trackIds?.includes(i.id) || i.net === state.source?.net)) || {};
             const s = suggestPitch(doc, defs, {layer:t.layer, width:t.width, frequency:state.P.frequency, fraction:state.P.fraction});
-            lam.textContent = "Dk " + s.dk + " (εeff " + s.eeff + ", " + s.source + ") · λ " + s.lambda.toFixed(2) + " mm · pitch λ/" + s.fraction + " = " + s.pitch.toFixed(3) + " mm";
+            lam.textContent = "Dk " + s.dk + " (εeff " + s.eeff + ", " + s.source + ") · λ " + len(s.lambda, 2) + " · pitch λ/" + s.fraction + " = " + len(s.pitch);
           };
           const freq = num("frequency", "0.5", "0.01", "", upd);
           const fr = num("fraction", "1", "4", "", upd);
@@ -257,7 +266,7 @@ globalThis.WaffleViaFenceUI = (() => {
               lam
             ];
           }
-          return [propRow("Pitch", mode), propRow("Spacing", num("pitch", "0.05", "0.1", "1.0"), "mm")];
+          return [propRow("Pitch", mode), lengthRow("Spacing", "pitch", "0.05", "0.1", "1.0")];
         }
         function pourSection() {
           const selEl = vel("select", {class:"ui-field", "aria-label":"Stitch copper"});
@@ -288,8 +297,8 @@ globalThis.WaffleViaFenceUI = (() => {
                 ...pitchRows(),
                 propRow("Layout", choice("sides", [["both", "Both sides"], ["left", "Left"], ["right", "Right"], ["outer", "Outer (pairs)"]], null, "Layout")),
                 rowsRow(rowsInput),
-                multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
-                propRow("Extra offset", num("offset", "0.05", "0"), "mm"),
+                multiRows ? lengthRow("Row spacing", "rowSpacing", "0.05", "0") : null,
+                lengthRow("Extra offset", "offset", "0.05", "0"),
                 propRow("Track ends", choice("ends", [["cap", "Cap around the end"], ["terminate", "Stop abreast of the end"]], null, "Track ends")),
                 check("useRuleClearance", "Start at rule clearance"),
                 multiRows ? check("stagger", "Stagger rows") : null,
@@ -310,9 +319,9 @@ globalThis.WaffleViaFenceUI = (() => {
               viaSection(),
               section("Pitch and edge",
                 ...pitchRows(),
-                propRow("Inset", num("inset", "0.05", "0", "auto"), "mm"),
+                lengthRow("Inset", "inset", "0.05", "0", "auto"),
                 rowsRow(rowsInput),
-                multiRows ? propRow("Row spacing", num("rowSpacing", "0.05", "0"), "mm") : null,
+                multiRows ? lengthRow("Row spacing", "rowSpacing", "0.05", "0") : null,
                 multiRows ? check("stagger", "Stagger rows") : null,
                 check("cutouts", "Also around cutouts"),
                 check("cornerVias", "Via at every corner")),
@@ -325,8 +334,8 @@ globalThis.WaffleViaFenceUI = (() => {
               section("Region",
                 propRow("Polygon", p),
                 propRow("Grid", choice("pattern", [["hex", "Hexagonal"], ["grid", "Grid"]], null, "Grid")),
-                propRow("Pitch", num("pitch", "0.1", "0.2", "2.0"), "mm"),
-                propRow("Edge margin", num("margin", "0.05", "0"), "mm")),
+                lengthRow("Pitch", "pitch", "0.1", "0.2", "2.0"),
+                lengthRow("Edge margin", "margin", "0.05", "0")),
               viaSection(),
               pourSection());
           } else {
@@ -336,7 +345,7 @@ globalThis.WaffleViaFenceUI = (() => {
             formPane.append(
               section("Signal vias",
                 propRow("Check", scope),
-                propRow("Distance", num("distance", "0.1", "0.1", "2.0"), "mm"),
+                lengthRow("Distance", "distance", "0.1", "0.1", "2.0"),
                 propRow("Count", choice("count", [["1", "1 via"], ["2", "2 (both sides)"]], () => { state.P.count = +state.P.count; }, "Count")),
                 note("Signal vias that change reference planes need a reference via within D. Missing ones are proposed at the nearest legal spot.")),
               viaSection(),
@@ -458,7 +467,7 @@ globalThis.WaffleViaFenceUI = (() => {
 
           // Subtle HUD pill
           const s = current?.stats;
-          const hud = "Live PCB" + (targetNet ? " · " + targetNet : " · " + MODE_TITLES[state.mode]) + (s?.pitch ? " · " + (+s.pitch).toFixed(2) + " mm pitch" : "");
+          const hud = "Live PCB" + (targetNet ? " · " + targetNet : " · " + MODE_TITLES[state.mode]) + (s?.pitch ? " · " + len(+s.pitch, 2) + " pitch" : "");
           g.font = "500 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
           const tw = g.measureText(hud).width + 22;
           g.fillStyle = "rgba(19,23,29,0.86)";
@@ -491,13 +500,13 @@ globalThis.WaffleViaFenceUI = (() => {
             if (s.placed) stPlaced.dataset.tone = "success"; else delete stPlaced.dataset.tone;
             stSkipped.textContent = String(s.skipped) + (s.nudged ? " (" + s.nudged + " nudged)" : "");
             if (s.skipped) stSkipped.dataset.tone = "warning"; else delete stSkipped.dataset.tone;
-            stGap.textContent = (+s.largestGap || 0).toFixed(2) + " mm";
+            stGap.textContent = len(+s.largestGap || 0, 2);
             stNet.textContent = s.net || "—";
-            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + (+s.pitch).toFixed(3) + " mm" : "");
-            reason.textContent = rs ? "Skipped: " + rs : state.mode === "return" ? (s.checked || 0) + " signal vias checked for return via within D." : "Preview updates live with mode and geometry. Vias also preview directly on the active board canvas.";
+            footMeta.textContent = "Net " + (s.net || "—") + (s.pitch ? " · pitch " + len(+s.pitch) : "");
+            reason.textContent = rs ? "Skipped: " + rs : state.mode === "return" ? WaffleI18n.plural(s.checked || 0, "signal via") + " checked for return via within D." : "Preview updates live with mode and geometry. Vias also preview directly on the active board canvas.";
             delete reason.dataset.state;
             place.disabled = !s.placed && !(editing && current.remove.length);
-            place.textContent = editing ? "Regenerate" : (s.placed ? "Place " + s.placed + " vias" : "Place");
+            place.textContent = editing ? "Regenerate" : (s.placed ? "Place " + WaffleI18n.plural(s.placed, "via") : "Place");
             ctx.preview?.(current.preview);
             paintPreview();
           } catch (e) {
@@ -525,7 +534,7 @@ globalThis.WaffleViaFenceUI = (() => {
           if (closed || !current || !rebind()) return;
           const p = current;
           if (ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)) === false) return;
-          ctx.info?.((editing ? "Fence regenerated" : "Placed " + p.stats.placed + " fence vias") + (p.stats.skipped ? " · " + p.stats.skipped + " positions skipped" : "") + unfilled(p));
+          ctx.info?.((editing ? "Fence regenerated" : "Placed " + WaffleI18n.plural(p.stats.placed, "fence via")) + (p.stats.skipped ? " · " + WaffleI18n.plural(p.stats.skipped, "position") + " skipped" : "") + unfilled(p));
           ctx.preview?.(null);
           sctx.close();
         }
@@ -541,7 +550,7 @@ globalThis.WaffleViaFenceUI = (() => {
             vel("td", {}, f.stale ? vel("span", {class:"ui-badge", "data-tone":"warning", text:"stale"}) : null),
             vel("td", {}, vel("span", {class:"ui-row-actions", "data-reveal":""},
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Select", onclick:() => ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === f.id).map(i => i.id))}),
-              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias" + unfilled(p)); paintList(); run(); }}),
+              vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Regenerate", onclick:() => { if (!rebind()) return; const p = regenerate(doc, defs, [f.id], {project:proj(), revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); ctx.info?.("Fence regenerated · " + WaffleI18n.plural(p.stats.placed, "via") + unfilled(p)); paintList(); run(); }}),
               vel("button", {type:"button", class:"ui-button", "data-size":"sm", text:"Remove", onclick:() => { if (!rebind()) return; const p = removePlan(doc, [f.id]); ctx.edit(() => applyPlan(doc, p, {defs, repour:true, project:proj()}), undefined, touchedBy(doc, p)); if (editing?.id === f.id) editing = null; ctx.info?.("Fence removed" + unfilled(p)); paintList(); run(); }})))));
           list.append(K.section("Fences on this board", {collapsible:true, actions:[K.count(st.length)]}, vel("div", {class:"vf-table-wrap"}, t)));
         }
@@ -624,11 +633,11 @@ globalThis.WaffleViaFenceUI = (() => {
     const s = ui.section(panel, f ? f.name : "Via fence"), row = (k, v) => ui.row(s, k, v);
     s.classList.add("vf-inspect");
     row("Kind", KIND_NAMES[f?.kind] || "Fence"); row("Net", f?.net || vias[0]?.net || ""); row("Vias", String(vias.length));
-    if (f?.params?.pitch) row("Pitch", f.params.pitch + " mm");
+    if (f?.params?.pitch) row("Pitch", Waffle.units.format(f.params.pitch, ctx.project?.units));
     if (st) row("Source", st.stale ? "Changed — regenerate" : "Up to date");
     const acts = el("div", {class:"inspect-actions"});
     if (f) acts.append(ui.button("Edit…", () => open(ctx, {fenceId:id})),
-      ui.button("Regenerate", () => { const p = regenerate(doc, ctx.defs, [id], {project:ctx.project, revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p)); ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === id).map(i => i.id)); ctx.info?.("Fence regenerated · " + p.stats.placed + " vias" + unfilled(p)); }));
+      ui.button("Regenerate", () => { const p = regenerate(doc, ctx.defs, [id], {project:ctx.project, revision:ctx.revision?.()}); ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p)); ctx.select?.((doc.items || []).filter(i => fenceOfItem(i) === id).map(i => i.id)); ctx.info?.("Fence regenerated · " + WaffleI18n.plural(p.stats.placed, "via") + unfilled(p)); }));
     acts.append(ui.button("Remove fence", () => { const p = f ? removePlan(doc, [id]) : {remove:vias.map(v => v.id)}; ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p)); ctx.select?.([]); ctx.info?.("Fence removed" + unfilled(p)); }));
     s.append(acts);
     return s;
@@ -642,7 +651,7 @@ globalThis.WaffleViaFenceUI = (() => {
       if (!fences(doc).length) { ctx.info?.("This board has no via fences."); return; }
       const p = regenerate(doc, ctx.defs, null, {project:ctx.project, revision:ctx.revision?.()});
       ctx.edit(() => applyPlan(doc, p, {defs:ctx.defs, repour:true, project:ctx.project}), undefined, touchedBy(doc, p));
-      ctx.info?.("Regenerated " + p.fences.set.length + " fence" + (p.fences.set.length === 1 ? "" : "s") + " · " + p.stats.placed + " vias" + unfilled(p)); return;
+      ctx.info?.("Regenerated " + p.fences.set.length + " fence" + (p.fences.set.length === 1 ? "" : "s") + " · " + WaffleI18n.plural(p.stats.placed, "via") + unfilled(p)); return;
     }
     if (a === "fence-remove") {
       const ids = [...new Set((doc.items || []).filter(i => sel.has(i.id)).map(fenceOfItem).filter(Boolean))];

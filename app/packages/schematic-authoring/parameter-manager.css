@@ -2,7 +2,7 @@
 .pm-dialog .ui-sheet-body,.pm-grid-wrap,.pm-preview-wrap {block-size:100%}
 .pm-table {width:100%;min-width:640px}
 .pm-table th,.pm-table td {padding:var(--s-2) var(--s-6)}
-/* The band's fields at the widths the proposal draws, so every button keeps its place on one line. */
+/* The band's fields at the widths the proposal draws, so the band is one line in a large window. */
 .pm-dialog .ui-sheet-toolbar .ui-search {inline-size:112px;flex:none}
 .pm-dialog .ui-sheet-toolbar > input.ui-field {inline-size:92px}
 .pm-dialog .ui-sheet-toolbar > input.ui-field:first-of-type {inline-size:112px}

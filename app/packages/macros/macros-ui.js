@@ -7,7 +7,7 @@ globalThis.WaffleMacrosUI = (() => {
   const G = globalThis, B = G.WaffleButter, U = G.WaffleIntelUI, K = G.WaffleUIKit;
   const host = () => G.WaffleNavHost;
   const ownerOfPanel = () => {
-    const current = G.WaffleProjectSession.capture(host()), workspace = host().fileSession?.();
+    const current = G.WaffleProjectSession.capture(host(), {object:false}), workspace = host().fileSession?.();
     return () => current() && host().fileSession?.() === workspace && B.state("macros").enabled;
   };
   const P = "butter.macros.";
@@ -310,7 +310,7 @@ globalThis.WaffleMacrosUI = (() => {
       steps:stepItems(m, r.steps),
       rows:() => { if (failed) throw Object.assign(Error("Stopped at step " + (r.stoppedAt + 1) + ". Nothing would change."), {code:"failed"});
         return proposal ? G.WaffleProposal.inspect(proposal, project) : []; },
-      note:r.selected ? "Ends with " + r.selection.length + " objects selected." : undefined,
+      note:r.selected ? "Ends with " + WaffleI18n.plural(r.selection.length, "object") + " selected." : undefined,
       applyLabel:proposal ? undefined : r.selected ? "Select" : "Done",
       apply:async () => {
         if (!owner() || !current()) throw Object.assign(Error("The design changed after this preview. Run the macro again."), {code:"stale_source"});
@@ -371,9 +371,9 @@ globalThis.WaffleMacrosUI = (() => {
   async function render() {
     if (!panel?.open) return;
     const version = ++render.version;
-    const nodes = editing ? renderEditor() : await renderCatalogue();
+    const catalogue = editing ? null : await renderCatalogue();
     if (!panel?.open || version !== render.version) return;
-    panel.body.replaceChildren(...nodes);
+    if (editing || catalogue) K.redraw(panel.body, () => panel.body.replaceChildren(...(editing ? renderEditor() : catalogue)), () => [editing?.macro.id, editing?.macro]);
   }
   render.version = 0;
   function build() {
@@ -382,7 +382,11 @@ globalThis.WaffleMacrosUI = (() => {
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     recordButton = K.button(recording.status === "recording" ? "Stop" : "Record", {variant:"quiet", size:"sm", run:toggleRecording, pressed:recording.status === "recording"});
     panel.actions.append(recordButton);
-    host().on?.("replace", () => { editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); workspaceName = host().project().name; render(); });
+    host().on?.("replace", kept => {
+      // (The same project again, as after an edit in another window, leaves the macro being edited.)
+      if (!kept?.sameProject) { editing = null; lastDraft = null; outcome = K.statusLine("Showing the macros of this workspace."); }
+      workspaceName = host().project().name; render();
+    });
   }
   async function open() {
     if (!panel) build();

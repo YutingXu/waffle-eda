@@ -580,9 +580,9 @@ globalThis.WaffleRigidFlex = (() => {
     if (own(fields, "name")) setRegions(doc, regions(doc).map(r => r.id === id ? {...r, name:fields.name} : r), defs);
   }
   // A refusal the user is told about; the editor does not count it as a failure (quiet).
-  const refusal = text => Object.assign(Error(text), {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
+  const refusal = text => Waffle.units.refusal(text, {quiet:true}), THICK = [1e-3, 10]; // mm, as stackup.js cleanStiffener
   // What a bend's numbers may be, as stackup.js cleanBend reads them.
-  const RANGE = {angle:"the angle must be from -180° to 180°", radius:"the inside radius must be more than 0 and at most 1000 mm", width:"the zone width must be from 0 to 1000 mm", order:"the fold order must be a whole number from 1 to 99"};
+  const RANGE = {angle:"the angle must be from -180° to 180°", radius:["the inside radius must be more than 0 and at most ", 1000], width:["the zone width must be from ", 0, " to ", 1000], order:"the fold order must be a whole number from 1 to 99"};
   // Why a bend line or stiffener of this shape does not belong on the board, or "".
   const misplaced = ({a, b, points}, o) => indexed(() => points && selfCrossing(points) ? "its outline crosses itself" : o && !(points ? areaOverlap(points, o) : segInside(a, b, o)) ? "it lies off the board" : "");
   // One object of doc.stackup[list], added or changed, checked by the stack's own schema (stackup.js).
@@ -594,11 +594,11 @@ globalThis.WaffleRigidFlex = (() => {
     let n = rows.length + 1;
     while (rows.some(r => r.name === name + " " + n)) n++;
     const raw = {name:name + " " + n, ...old, ...fields, id:fields.id || newId()}, clean = S().cleanFlex(list, raw);
-    if (list === "stiffeners" && !(raw.thickness >= THICK[0] && raw.thickness <= THICK[1])) throw refusal(raw.name + ": the thickness must be from " + THICK[0] + " to " + THICK[1] + " mm.");
+    if (list === "stiffeners" && !(raw.thickness >= THICK[0] && raw.thickness <= THICK[1])) throw refusal([raw.name + ": the thickness must be from ", THICK[0], " to ", THICK[1], "."]);
     if (!clean || clean.points && !(Math.abs(area(clean.points)) > EPS)) throw refusal(raw.name + " needs " + (list === "bends" ? "two different end points." : "a side and an outline that encloses an area."));
     // The schema replaces a number out of its range when it reads a file; an edit is refused instead.
     const off = Object.keys(fields).find(k => typeof fields[k] === "number" && !(Math.abs(clean[k] - fields[k]) < 1e-4));
-    if (off) throw refusal(raw.name + ": " + (RANGE[off] || off + " " + fields[off] + " is out of range") + ".");
+    if (off) throw refusal([raw.name + ": ", RANGE[off] || off + " " + fields[off] + " is out of range", "."]);
     if (!old && !outline(doc)) throw refusal("Define the board shape before adding a " + (list === "bends" ? "bend line" : "stiffener") + ".");
     const why = (fields.a || fields.b || fields.points) && misplaced(clean, outline(doc));
     if (why) throw refusal(raw.name + ": " + why + ".");
@@ -1041,7 +1041,7 @@ globalThis.WaffleRigidFlex = (() => {
           if (!boxesMeet(e.box, zones[i], Math.max(k, pad))) continue;
           const b = R.bends[i], body = e.body ??= bodyOf(e.pads), whole = body.meets(b.zone) || body.gap(b.zone) < least(k, EPS) - EPS;
           if (whole || body.padGap(b.zone) < least(pad, EPS) - EPS) flag(r, {id:e.id, check:whole ? "part" : "pad", also:[b.id], title:e.label + " in bend zone " + b.name,
-            measured:{actual:!whole ? body.padGap(b.zone) : body.meets(b.zone) ? 0 : body.gap(b.zone), required:whole ? k : pad, limit:"min"}, detail:(e.part && whole ? "Component" : "Pad") + " within " + (whole ? k : pad) + " mm of the " + b.width.toFixed(2) + " mm bend zone", at:center(e.box)});
+            measured:{actual:!whole ? body.padGap(b.zone) : body.meets(b.zone) ? 0 : body.gap(b.zone), required:whole ? k : pad, limit:"min"}, detail:[(e.part && whole ? "Component" : "Pad") + " within ", whole ? k : pad, " of the ", Waffle.units.length(b.width, 2, "0"), " bend zone"], at:center(e.box)});
         }
       }
     }
@@ -1083,7 +1083,7 @@ globalThis.WaffleRigidFlex = (() => {
         const n = g.copper.length, need = minBendRadius(g.thickness, n, b.dynamic, r), turn = Math.abs(b.angle) * DEG;
         // A bend zone narrower than the radius needs bends the board tighter than the radius entered.
         const held = turn ? Math.max(0, b.width / turn - g.thickness / 2) : Infinity, tight = g === reg && held + 1e-6 < b.radius, actual = g === reg ? Math.min(b.radius, held) : b.radius;
-        if (actual + 1e-6 < least(need.radius, 1e-6)) say(g, "radius", {title:bendLabel(b.name) + (tight ? " (" + b.width.toFixed(2) + " mm zone)" : "") + " in " + g.name + " (" + (b.dynamic ? "dynamic" : "static") + ", " + n + " layer" + (n === 1 ? "" : "s") + ", " + need.ratio + "x " + g.thickness.toFixed(3) + " mm)", what:"Inside bend radius", actual, required:need.radius, limit:"min", at});
+        if (actual + 1e-6 < least(need.radius, 1e-6)) say(g, "radius", {title:[bendLabel(b.name), tight ? [" (", Waffle.units.length(b.width, 2, "0"), " zone)"] : "", " in " + g.name + " (" + (b.dynamic ? "dynamic" : "static") + ", " + n + " layer" + (n === 1 ? "" : "s") + ", " + need.ratio + "x ", Waffle.units.length(g.thickness, 3, "0"), ")"], what:"Inside bend radius", actual, required:need.radius, limit:"min", at});
         if (b.dynamic && n > 2) say(g, "dynamic", {title:bendLabel(b.name) + " in " + g.name, detail:"Warning: dynamic flexing of " + n + " copper layers is not recommended (IPC-2223)", at, measured:{actual:n, required:2, limit:"max", unit:"layers"}, severity:"warning", warning:true});
       }
     }
@@ -1315,9 +1315,7 @@ globalThis.WaffleRigidFlex = (() => {
   // What is wrong with the regions as a cover of the board, "" when every part of it has one region.
   function coverageProblem(R) {
     const c = R.coverage;
-    return c.ok ? "" : "Board regions cover " + c.regionArea.toFixed(2) + " mm² of a " + c.boardArea.toFixed(2) + " mm² outline" +
-      (c.overlaps ? ", " + c.overlaps + " overlapping pair" + (c.overlaps === 1 ? "" : "s") : "") + (c.outside ? ", " + c.outside + " outside the outline" : "") +
-      "; split the outline so every area has one region.";
+    return c.ok ? "" : ["Board regions cover ", Waffle.units.area(c.regionArea), " of a ", Waffle.units.area(c.boardArea), " outline" + (c.overlaps ? ", " + c.overlaps + " overlapping pair" + (c.overlaps === 1 ? "" : "s") : "") + (c.outside ? ", " + c.outside + " outside the outline" : "") + "; split the outline so every area has one region."];
   }
   // Gerber layers for coverlay, stiffeners and the region drawing. Returns
   // null for a board without flex data. Features use the fab-outputs feature
@@ -1352,7 +1350,7 @@ globalThis.WaffleRigidFlex = (() => {
     if (R.skipped) warnings.push("Saved without a usable shape and not plotted: " + R.skipped + ".");
     if (!R.flexBoard) return out.length || warnings.length ? {layers:out, regionAt:R.regionAt, notes:[], warnings, coverOpenings, exposed, resolved:R} : null;
     const uncovered = coverageProblem(R), gone = R.coverage.gone;
-    if (uncovered) warnings.push(uncovered);
+    if (uncovered) warnings.push(Waffle.units.sentence(uncovered));
     if (gone.length) warnings.push("Outside the board outline and not plotted: board region" + (gone.length === 1 ? " " : "s ") + gone.join(", ") + ".");
     const lines = [];
     for (const g of R.regions) lines.push({t:"stroke", points:[...g.points, g.points[0]], width:0.1, fn:null});
@@ -1432,7 +1430,7 @@ globalThis.WaffleRigidFlex = (() => {
   }
   // Draws regions as tinted areas and bends as dashed lines with labels.
   // ctx is in world transform; view = {scale, dpr, worldToScreen, selected}: selected has the ids of the selected objects.
-  function drawPlanning(ctx, doc, view, defs) {
+  function drawPlanning(ctx, doc, view, defs, unit) {
     const R = drawable(doc, defs);
     if (!R) return;
     const tints = new Map(), used = {rigid:0, flex:0}, chosen = new Set([view.selected ?? []].flat());
@@ -1476,11 +1474,11 @@ globalThis.WaffleRigidFlex = (() => {
     for (const b of first(R.bends)) {
       const L = b.axis.length, d = b.axis.direction, n = b.axis.normal, off = b.width / 2 + 16 / view.scale, near = Math.min(L * 0.15, 40 / view.scale);
       const places = [near, L - near, L / 2].flatMap(t => [off, -off].map(o => [b.a[0] + d[0] * t + n[0] * o, b.a[1] + d[1] * t + n[1] * o]));
-      tag(b.id, [b.name + " · " + b.angle + "° · R " + b.radius + " mm", b.name], places, L * view.scale + 160, "#f2cc60");
+      tag(b.id, [b.name + " · " + b.angle + "° · R " + Waffle.units.format(b.radius, unit), b.name], places, L * view.scale + 160, "#f2cc60");
     }
     for (const s of first(R.stiffeners)) if (s.region == null) {
       const [x, y] = middle(s.box), h = 14 / view.scale;
-      tag(s.id, [s.name + " · " + s.side + " · " + number3(s.thickness) + " mm", s.name + " · " + s.side, s.side], [[x, s.box[3] - h], [x, s.box[1] + h], [x, y], [x, s.box[3] + h], [x, s.box[1] - h]], wide(s.box) + 160, "#d4d4d4");
+      tag(s.id, [s.name + " · " + s.side + " · " + Waffle.units.format(s.thickness, unit), s.name + " · " + s.side, s.side], [[x, s.box[3] - h], [x, s.box[1] + h], [x, y], [x, s.box[3] + h], [x, s.box[1] - h]], wide(s.box) + 160, "#d4d4d4");
     }
     ctx.restore();
   }

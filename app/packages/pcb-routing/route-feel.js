@@ -531,7 +531,7 @@ globalThis.WaffleRouteFeel = (() => {
     return setSnap(p.slice(), "free", "", "free");
   }
   const same = (a, b) => a && b && Math.abs(a[0] - b[0]) < 1e-9 && Math.abs(a[1] - b[1]) < 1e-9;
-  const fmt = mm => { try { const u = host()?.units?.(); if (u === "mil") return Math.round(mm / .0254 * 100) / 100 + " mil"; } catch {} return +mm.toFixed(4) + " mm"; };
+  const fmt = mm => globalThis.Waffle.units.format(mm, host()?.units?.());
 
   // ---------------------------------------------------------------- route start (editor.js routeStart)
   // Altium starts a route from the pad or track under the cursor, not only an exact pad centre: take that
@@ -665,7 +665,7 @@ globalThis.WaffleRouteFeel = (() => {
   const sameSuggestedVia = (a, b) => (!a && !b) || (!!a && !!b && a.net === b.net && a.at?.[0] === b.at?.[0] && a.at?.[1] === b.at?.[1] && a.from === b.from && a.to === b.to && a.diameter === b.diameter);
   const returnPathTipKey = r => r?.summary && (r.tone === "warn" || r.tone === "fail") ? r.tone + "\u0001" + r.summary : "";
   function returnPath(rep) {
-    const next = rep ? {summary: rep.summary || "", chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
+    const next = rep ? {summary: globalThis.Waffle.units.told(rep, "summary", host()?.units?.()), chip: rep.chip || "", tone: rep.tone || "ok", suggestedVia: rep.suggestedVia || null} : null;
     const prev = S.returnPath;
     if (!prev && !next) return;
     if (prev && next && prev.summary === next.summary && prev.chip === next.chip && prev.tone === next.tone && sameSuggestedVia(prev.suggestedVia, next.suggestedVia)) return;
@@ -1021,7 +1021,7 @@ globalThis.WaffleRouteFeel = (() => {
 
   // Post-route commands share the same first-use gate as the interactive router.
   function trackOptions(host) {
-    return {ids: host.selection(), project: host.project(), revision: host.revision()};
+    return {ids: host.selection(), project: host.project(), unit: host.units?.(), revision: host.revision()};
   }
 
   // Gloss and retrace leave locked copper as it is: how much of the selection that was.
@@ -1032,7 +1032,7 @@ globalThis.WaffleRouteFeel = (() => {
   function retraceTracks(host, ui, text) {
     const input = text.toLowerCase();
     const mode = ["min", "max", "preferred", "current"].find(value => input.startsWith(value));
-    const gap = mode ? undefined : Waffle.units.parse(text, host.units());
+    const gap = mode ? undefined : Waffle.units.parse(text, host.units?.());
     if (!mode && !(gap > 0)) {host.info("Enter min, max, preferred, current or a gap."); return;}
     try {
       const doc = host.doc();
@@ -1092,7 +1092,7 @@ globalThis.WaffleRouteFeel = (() => {
     }
     if (single) {singleTracks(action, host, ui, doc, selected); return;}
     if (retracing) {
-      const current = WaffleProjectSession.capture(host, {document: true, revision: true});
+      const current = WaffleProjectSession.capture(host, {document: true, object: false});
       ui.promptValue("Retrace gap: min, max, preferred, current, or a gap such as 0.12mm", "preferred", text => {
         if (!current()) return;
         const ids = host.selection();
@@ -1112,7 +1112,7 @@ globalThis.WaffleRouteFeel = (() => {
         const plan = WaffleRouter.tabs(doc, host.defs(), {...trackOptions(host), shape, side: "inner"});
         if (plan.add.length && !applied(host, doc, plan)) return;
         host.info(plan.tabs + " " + shape + " tab" + (plan.tabs === 1 ? "" : "s") + " added" +
-          (plan.skipped.length ? " · " + plan.skipped.length + " positions skipped" : "") +
+          (plan.skipped.length ? " · " + WaffleI18n.plural(plan.skipped.length, "position") + " skipped" : "") +
           (plan.uncoupledAdded > 0 ? " · +" + ui.len(plan.uncoupledAdded) + " uncoupled" : ""));
       }
     } catch (error) {host.info(error.message);}

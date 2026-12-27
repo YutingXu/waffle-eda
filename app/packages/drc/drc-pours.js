@@ -527,7 +527,7 @@ globalThis.WaffleDRCPours = (() => {
   // region lacks the layer (rules.js extract), keeps the gap the pour engine gives it (landlessGap), a footprint's via that
   // of a via.
   const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
-    (landless || f.wall) && WaffleLayers.holeOn(row, f.parent, r.layer, null) ? K.landlessGap(rule, C, row.kind) : K.clearanceGap(rule, "poly", f.ck);
+    (landless || f.wall) && WaffleLayers.holeOn(row, f.parent, r.layer, null) ? K.landlessGap(rule, C, row) : K.clearanceGap(rule, "poly", f.ck);
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -538,9 +538,9 @@ globalThis.WaffleDRCPours = (() => {
       const idx = K.copperIndex(p.layer); if (idx == null) continue;
       const r = C.clearanceRule(K.copperSubject(p, null, "polygon"), {imagined: true, net: "\u0000other", span: [idx, idx], kind: "track", ck: "track", layer: p.layer}); if (!r) continue;
       const need = K.clearanceGap(r, "poly", "track");
-      if (p.clearance + K.EPS < C.least(need)) out.push({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
-        title: "Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance " + p.clearance + " mm is below the rule", actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null,
-        poured: true, layer: p.layer, subject: {nets: [p.net].filter(Boolean)}});
+      if (p.clearance + K.EPS < C.least(need)) out.push(Waffle.units.record({type: TYPE, typeTitle: TITLE, ruleId: r.id, ruleName: r.name, id: p.id, what: "Polygon clearance",
+        title: ["Polygon " + (p.name || named(p.net)) + " (" + p.layer + ") clearance ", p.clearance, " is below the rule"], actual: p.clearance, required: need, limit: "min", at: p.points?.[0] || null,
+        poured: true, layer: p.layer, subject: {nets: [p.net].filter(Boolean)}}, "title"));
     }
     return out;
   }

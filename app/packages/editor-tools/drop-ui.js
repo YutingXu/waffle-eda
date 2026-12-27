@@ -15,7 +15,7 @@ globalThis.WaffleDropUI = (() => {
   const enabled = () => G.WafflePrefs?.get("butter.drop") === true;
   const host = () => G.WaffleNavHost;
   const size = bytes => bytes == null ? "" : bytes >= MiB ? (bytes / MiB).toFixed(bytes >= 100 * MiB ? 0 : 1) + " MB"
-    : bytes >= 1024 ? Math.round(bytes / 1024) + " KB" : bytes + " bytes";
+    : bytes >= 1024 ? Math.round(bytes / 1024) + " KB" : plural(bytes, "byte");
   const plural = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
 
   // ------------------------------------------------------------------ status bar line

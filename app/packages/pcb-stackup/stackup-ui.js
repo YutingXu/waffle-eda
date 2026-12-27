@@ -43,12 +43,14 @@ globalThis.WaffleStackupUI = (() => {
     return true;
   }
   async function open(ctx) {
-    const doc = ctx.doc;
+    let doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to edit its layer stack."); return;}
     const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const A = globalThis.Waffle, units = A?.units, project = ctx.project, defs = ctx.defs;
+    let {project, defs} = ctx;
+    const A = globalThis.Waffle, units = A?.units, unchanged = WaffleProjectSession.holdValue(() => [ctx.doc.stackup, ctx.doc.sourceRuleLayers, get(ctx.doc, ctx.defs)]);
     const unit = units ? units.normal(project?.units) : "mm";
+    const length = mm => A.units.format(mm, unit), areaText = mm2 => A.units.sentence(A.units.area(mm2, 1), unit);
     const show = mm => units ? String(units.value(mm, unit, unit === "mil" ? 3 : 5)) : String(round(mm, 5));
     const showShort = mm => {
       if (mm == null || !Number.isFinite(Number(mm))) return "—";
@@ -435,7 +437,7 @@ globalThis.WaffleStackupUI = (() => {
         svg("line", {x1:dimX - 3, x2:dimX + 3, y1:topY + 2, y2:topY + 2, stroke:"var(--muted)", "stroke-width":"1"}),
         svg("line", {x1:dimX - 3, x2:dimX + 3, y1:botY - 2, y2:botY - 2, stroke:"var(--muted)", "stroke-width":"1"}),
         svg("text", {x:dimX - 4, y:(topY + botY) / 2, "text-anchor":"middle", fill:"var(--muted)", "font-size":"9", "font-family":"var(--mono)",
-          transform:"rotate(-90 " + (dimX - 4) + " " + ((topY + botY) / 2) + ")"}, round(totalMm, 2).toFixed(2) + " mm")
+          transform:"rotate(-90 " + (dimX - 4) + " " + ((topY + botY) / 2) + ")"}, Waffle.units.readout(totalMm, unit, 2))
       );
 
       // Draw each layer band (clickable to select the layer!)
@@ -477,7 +479,7 @@ globalThis.WaffleStackupUI = (() => {
         const copperN = cu.indexOf(row.ref || row);
         let rightTxt = "";
         if (copperN >= 0) rightTxt = "L" + (copperN + 1) + " " + shortKey(keyAt(copperN, cu.length)) + " · " + (l.type === "Plane" ? "Plane" : weight(l.thickness) + " oz");
-        else if (l.type === "Dielectric") rightTxt = (l.dielectric === "Prepreg" ? "PP" : "Core") + " · " + round(l.thickness, 2).toFixed(2) + " mm";
+        else if (l.type === "Dielectric") rightTxt = (l.dielectric === "Prepreg" ? "PP" : "Core") + " · " + Waffle.units.readout(l.thickness, unit, 2);
         else if (l.type === "Solder Mask" || l.type === "Coverlay") rightTxt = (l.type === "Coverlay" ? "Coverlay" : "Mask") + " · " + Math.round(l.thickness * 1000) + " µm";
         else rightTxt = l.name;
         const shownTxt = rightTxt.length > 26 ? rightTxt.slice(0, 25) + "…" : rightTxt;
@@ -1004,7 +1006,7 @@ globalThis.WaffleStackupUI = (() => {
       for (let i = 1; i < n - 1 && i < old.length - 1; i++) keep.set(nextCu[i], old[i]);
       const dropped = old.filter(r => ![...keep.values()].includes(r));
       const busy = dropped.filter(r => objectsOn(r) > 0);
-      if (busy.length) {say("The " + PRESETS.find(v => v.id === id).label.split(" · ")[0] + " preset would remove " + busy.map(r => r.layer.name + " (" + objectsOn(r) + " objects)").join(", ") + ". Move those objects first or choose a larger preset.", "error"); return;}
+      if (busy.length) {say("The " + PRESETS.find(v => v.id === id).label.split(" · ")[0] + " preset would remove " + busy.map(r => r.layer.name + " (" + WaffleI18n.plural(objectsOn(r), "object") + ")").join(", ") + ". Move those objects first or choose a larger preset.", "error"); return;}
       for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
       for (const [k, t] of moves) if (!next.includes(t)) moves.delete(k);
       const into = new Map([...keep].map(([a, b]) => [b, a]));
@@ -1027,7 +1029,7 @@ globalThis.WaffleStackupUI = (() => {
       for (let i = 1; i < nextCu.length - 1 && i < old.length - 1; i++) keep.set(nextCu[i], old[i]);
       const dropped = old.filter(r => ![...keep.values()].includes(r)), busy = dropped.filter(r => objectsOn(r) > 0);
       if (busy.length) {
-        say("Importing this stackup would remove " + busy.map(r => r.layer.name + " (" + objectsOn(r) + " objects)").join(", ") + ". Move those objects first.", "error");
+        say("Importing this stackup would remove " + busy.map(r => r.layer.name + " (" + WaffleI18n.plural(objectsOn(r), "object") + ")").join(", ") + ". Move those objects first.", "error");
         return false;
       }
       for (const [r, was] of keep) {r.orig = was.orig; for (const [k, t] of moves) if (t === was) moves.set(k, r);}
@@ -1414,12 +1416,12 @@ globalThis.WaffleStackupUI = (() => {
                 packed = packFieldResult(item.fSig, quality, lim.min, q.s, cop ? geom.g : null, true, "pin-width", q.result);
                 totalMs += q.result.ms || 0;
               } else {
-                errMsg = "The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.";
+                errMsg = "The target needs a width below the fab minimum " + length(lim.min) + " even at gap " + length(sMax) + ".";
               }
             } else {
               if (fab && s?.clamped) {
                 const low = Math.abs((s.w ?? 0) - lim.min) <= 1e-9;
-                errMsg = low ? "The target needs a width below the fab minimum " + r4(lim.min) + " mm." : "The target needs a width above the " + lim.max + " mm width limit.";
+                errMsg = low ? "The target needs a width below the fab minimum " + length(lim.min) + "." : "The target needs a width above the " + length(lim.max) + " width limit.";
               } else errMsg = s?.error || "2D field solver could not reach the target impedance.";
             }
           }
@@ -1444,7 +1446,7 @@ globalThis.WaffleStackupUI = (() => {
         fieldRun = {
           epoch, profileId:p.id, mode, pendingSigs:new Set(), done:queue.length, total:queue.length,
           text:errCount
-            ? "2D field solved · " + okCount + "/" + queue.length + " layers (" + errCount + " failed)"
+            ? "2D field solved · " + okCount + "/" + WaffleI18n.plural(queue.length, "layer") + " (" + errCount + " failed)"
             : "2D field solved · " + okCount + " layer" + (okCount === 1 ? "" : "s") + (totalMs ? " · " + Math.round(totalMs) + " ms" : ""),
           tone:errCount ? "warning" : "success",
           notice:errCount === queue.length ? firstErr : null
@@ -1688,7 +1690,7 @@ globalThis.WaffleStackupUI = (() => {
         etch.onchange = () => {const x = Number(etch.value || 0); if (!(x >= 0 && x <= 100)) {say("Etch factor: enter 0 (rectangular) to 100.", "error"); return;} entry.etch = x; changed(); paintImpedance();};
         const te = el("td"); te.append(etch); tr.append(te);
 
-        const errText = fErr || v?.error || null;
+        const errText = fErr || v?.error && A.units.told(v, "error", unit) || null;
         const R = v?.result, ok = !fErr && v && !v.error && R;
         const cellState = errText && !isPending ? "error" : isPending || (isField && v?.stale) ? "stale" : null;
         const markCell = (td, state) => {if (state) td.dataset.state = state; return td;};
@@ -1780,29 +1782,14 @@ globalThis.WaffleStackupUI = (() => {
       try {
         const board = draftDoc();
         done = run(board);
-        if (done?.problem) throw Error(done.problem);
+        if (done?.problem) throw A.units.refusal(done.problem);
         flex = flexOf(board.stackup);
-      } catch (error) {say(error.message, "error"); return false;}
+      } catch (error) {say(A.units.told(error, "message", unit), "error"); return false;}
       changed(); say(said ? said(done) : "", "");
-      // Painted once the focus has moved on from the edited field, so Tab goes to the next one, and
-      // after a click under way has landed: the press that ends an edit may be on a control in here.
-      repaint = true; setTimeout(repaintRegions);
+      paintRegions();
     }
-    let repaint = false, pressed = false, typing = null;
-    function repaintRegions() {
-      // What is already typed in the next field stays: applying it, or leaving the field, paints.
-      if (!repaint || pressed || typing && typing === document.activeElement || [...regionsBody.querySelectorAll("input")].some(x => globalThis.WaffleNumericFields?.draft(x))) return;
-      repaint = false;
-      K.keepFocus(regionsBody, paintRegions);
-    }
-    regionsBody.addEventListener("input", e => {typing = e.target;}, true);
-    regionsBody.addEventListener("change", () => {typing = null;}, true);
-    regionsBody.addEventListener("focusout", () => {setTimeout(repaintRegions);});
-    regionsBody.addEventListener("pointerdown", () => {
-      pressed = true;
-      const over = new AbortController(), end = () => {over.abort(); setTimeout(() => {pressed = false; repaintRegions();});};
-      for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, end, {signal:over.signal, capture:true});
-    });
+    // (Its fields write to the draft, found again by id.)
+    const paintRegions = () => K.redraw(regionsBody, drawRegions, () => [doc.id]);
     // Whether a region can be made flexible by choosing another substack.
     const flexible = () => mainInfo.flex || subs.some(s => s.flex);
     function splitAt(axis, value) {
@@ -1829,7 +1816,7 @@ globalThis.WaffleStackupUI = (() => {
       return items.length ? items : [{label:"No region touches this one", disabled:true}];
     }
     const addRows = {};
-    function paintRegions() {
+    function drawRegions() {
       regionsBody.replaceChildren();
       let res, st;
       try {st = draft(); res = RF.regionsResolved(draftDoc(), defs);} catch (error) {regionsBody.append(el("p", "Fix the layer stack first: " + error.message, "stk-warn")); return;}
@@ -1874,7 +1861,7 @@ globalThis.WaffleStackupUI = (() => {
         const [tr, td] = regionRow(g.id), names = g.stiffeners.map(x => x.side + " stiffener " + show(x.thickness) + " " + unit);
         td(txt(g.name, "Region name", q => flexEdit(b => RF.setRegions(b, RF.regions(b).map(r => r.id === g.id ? {...r, name:q.slice(0, 80) || r.name} : r), defs))));
         td(K.select(subsList.map(x => [x.id, stackLabel(x)]), {value:g.stack, label:"Substack of " + g.name, onChange:v => flexEdit(b => {RF.assignStack(b, g.id, v, defs);})}));
-        tr.append(el("td", g.area.toFixed(1) + " mm²", "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"));
+        tr.append(el("td", areaText(g.area), "is-number"), el("td", g.copper.join(", ")), el("td", show(g.thickness) + " " + unit, "is-number"));
         // One region stays flat and the rest fold around it (flex-fold.js); without a choice it is the largest rigid one.
         const flat = K.checkbox("", {checked:g.fixed, onChange:v => flexEdit(b => RF.fixRegion(b, g.id, v, defs))}).querySelector("input");
         flat.setAttribute("aria-label", g.name + " stays flat when the board folds"); td(flat);
@@ -1884,7 +1871,7 @@ globalThis.WaffleStackupUI = (() => {
       }
       const regions = K.section("Regions", {actions:res.regions.length > 1 && !flexible() ? [button("New flex…", newSub, "", newFlexBtn.title, {ariaLabel:"New flex…", variant:"quiet", size:"sm"})] : []}, t);
       if (gone.length) regions.append(warn("Outside the board outline, and dropped when you save: " + gone.join(", ") + "."));
-      if (!res.coverage.ok) regions.append(warn("Regions cover " + res.coverage.regionArea.toFixed(1) + " of " + res.coverage.outlineArea.toFixed(1) + " mm². Redo the splits so every area has exactly one region."));
+      if (!res.coverage.ok) regions.append(warn("Regions cover " + areaText(res.coverage.regionArea) + " of " + areaText(res.coverage.outlineArea) + ". Redo the splits so every area has exactly one region."));
 
       const [bt, bendRow] = table("Bend lines", ["Name", "Region", "From", "To", "Angle", "Inside radius", "Zone width", "Fold order", "Dynamic", "Minimum radius", ""]);
       bt.classList.add("stk-bends");
@@ -1942,7 +1929,8 @@ globalThis.WaffleStackupUI = (() => {
     }
 
     function commit() {
-      if (ctx.isCurrent?.() === false) {say("The board changed. Reopen the layer stack manager.", "error"); return false;}
+      if (ctx.isCurrent?.() === false || !unchanged()) {say("The board changed. Reopen the layer stack manager.", "error"); return false;}
+      ({project, doc, defs} = ctx);
       const layers = rows.map(r => ({...r.layer, source:isCopper(r.layer) ? r.orig ?? undefined : undefined}));
       const cu = copperRows(), drill = pairs.map(p => ({from:keyAt(cu.indexOf(p.a), cu.length), to:keyAt(cu.indexOf(p.b), cu.length)}));
       const bdPairs = serializeBdPairs(cu);
@@ -1972,7 +1960,7 @@ globalThis.WaffleStackupUI = (() => {
         }, undefined, () => touched);
       }
       catch (error) {say(error.message, "error"); return false;}
-      ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + moved + " layer references updated" : ""));
+      ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + WaffleI18n.plural(moved, "layer reference") + " updated" : ""));
       dirty = false;
     }
     // Escape asks before it drops changes, as it did; Cancel closes at once.

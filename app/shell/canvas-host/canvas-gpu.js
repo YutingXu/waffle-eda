@@ -3022,7 +3022,7 @@ void main(){
   // A wide copy painted for another key is stale.
   function overlayKey(opts) {
     const ids = opts.selectedIds, planning = G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex ? opts.planning || {} : null;
-    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning" : "", planning?.selected ?? "",
+    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning " + displayUnits() : "", planning?.selected ?? "",
       opts.layer || "", opts.layerMode || "",
       opts.hidden?.size ? [...opts.hidden].join("\u0001") : ""].join("|");
   }
@@ -3068,7 +3068,7 @@ void main(){
     // connection lines, as canvas.js paints them.
     if (G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex && !fault("planning")) {
       drew = true;
-      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.selected}, defs);
+      G.WaffleRigidFlex.drawPlanning(ctx, doc, {scale, dpr: cam[6], worldToScreen: I.worldToScreen, selected: opts.planning?.selected}, defs, displayUnits());
     }
     // A zoom gesture scales this world-sized part; the screen-sized top layer is drawn again for each camera.
     if (strip) return;

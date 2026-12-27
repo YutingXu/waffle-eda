@@ -23,7 +23,6 @@ DISCOVERY = {"scripts/test-jsc.sh", "scripts/ci/node-suites.sh"}
 DATA_READERS = "tests/maintenance/"
 # Browser suites the Linux browser step (CHROME=/usr/local/bin/chromium-ci) cannot run as they are.
 CHANNEL = "launches Chrome by channel and ignores CHROME, which the Linux browser image sets; passes on macOS by hand"
-NO_RUNNER = "exports fn(browser) and no script or tests/integration-browser.cjs group calls it; passes on macOS by hand"
 # Suites (or folders of them) that no CI step runs, each with the reason.
 MANUAL = {
     "tests/altium-fidelity/body-models.cjs": "reads the Altium corpus that tests/altium-fidelity/fetch.py downloads",
@@ -47,12 +46,10 @@ MANUAL = {
     "tests/formats/odb-reference-kicad.py": "downloads the author's reference fabrication data",
     "tests/history/browser-review-notes.js": CHANNEL,
     "tests/history/mcp_review_performance.py": "measures cold and paged MCP review; budgets nothing",
-    "tests/library/browser-generic-unused.js": NO_RUNNER,
     "tests/motion/browser.cjs": CHANNEL,
     "tests/motion/clock-bench.cjs": "measures the frame dispatcher at 60 and 120 Hz; budgets nothing",
     "tests/motion/policy-browser.cjs": CHANNEL,
     "tests/notebook/browser-butter-slides-ui.js": "intermittent: the keyboard slide reorder timed out in 1 of 4 runs; wire it once that is fixed",
-    "tests/notebook/browser-calculation-bindings.js": NO_RUNNER,
     "tests/notebook/browser-calculation-sheet.js": CHANNEL,
     "tests/notebook/browser-datasheets.js": CHANNEL,
     "tests/notebook/browser-math.js": CHANNEL,

@@ -250,7 +250,7 @@ globalThis.WaffleLinksDesktop = (() => {
     if (!enabled() || !project) return false;
     const selected = objectId ?? editor.selection()[0] ?? editor.currentId();
     const [result] = resolveTargets(project, [{projectId:project.id, objectId:selected}]);
-    if (result.status !== "found") {editor.info("Choose an object with a saved identity."); return false;}
+    if (result.status !== "found") {editor.info(message("missing-identity")); return false;}
     return copyTarget(result.target);
   }
   async function copyTarget(target) {
@@ -281,6 +281,7 @@ globalThis.WaffleLinksDesktop = (() => {
       "missing-project":"The project for this link could not be found.",
       "project-mismatch":"The chosen project does not match this link.",
       "ambiguous-project":"More than one recent project has this identity. Open the intended project first.",
+      "missing-identity":"Choose an object with a saved identity.",
       "missing-object":"The object for this link is missing.",
       "missing-fragment":"This datasheet page is unavailable.",
       "missing-document":"The document for this link is unavailable.",

@@ -16,7 +16,7 @@ const BOARD = [part("j1", "J1", 10, 10), part("j2", "J2", 45, 10), ...[3, 4, 5].
 
 module.exports = async function liveTools(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:900}, reducedMotion:"reduce"});
-  const errors = [], failures = []; let checks = 0;
+  const errors = [], failures = []; let checks = 0, units = "mm";
   page.on("pageerror", e => { if (!/document is sandboxed/.test(e.message)) errors.push(e.message); });  // (a script's own frame)
   const only = process.env.LIVE_TOOLS_ONLY && new RegExp(process.env.LIVE_TOOLS_ONLY);
   const check = async (name, run) => {
@@ -43,7 +43,7 @@ module.exports = async function liveTools(browser) {
   const live = () => page.evaluate(() => !!WaffleNavHost.editInProgress());
   async function setup(items, select = [], kind = "pcb") {
     await page.evaluate(async a => {
-      const h = WaffleNavHost, p = Waffle.project("Live", [a.DEF]), d = p.documents.find(d => d.kind === a.kind);
+      const h = WaffleNavHost, p = Waffle.project("Live", [a.DEF]), d = p.documents.find(d => d.kind === a.kind); p.units = a.units;
       const board = p.documents.find(d => d.kind === "pcb");
       board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.grid = .5;
       d.items = a.items;
@@ -52,7 +52,7 @@ module.exports = async function liveTools(browser) {
       h.setLayer("Top"); h.act("select");
       if (a.kind === "pcb") h.view().fit(h.doc(), h.defs(), "board"); else h.view().restoreCamera({...h.view().camera(), cx:15, cy:15, scale:14});
       h.redraw();
-    }, {items, kind, DEF});
+    }, {items, kind, units, DEF});
     for (let k = 0; k < 20; k++) {
       await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), select); await wait(40);
       if (await page.evaluate(() => WaffleNavHost.selection().length) === select.length && k) break;
@@ -919,6 +919,17 @@ module.exports = async function liveTools(browser) {
     for (const [name, end] of Object.entries(ENDS)) { const was = await begin(8, ROUTES["the command"]); await end(); assert.equal(await live(), false, name); assert.notDeepEqual(await window(), was, name + " is followed"); }
     const was = await begin(15, ROUTES["the command"]); await click([10, 32], {button:"right"}); assert.equal(await live(), false); assert.deepEqual(await window(), was, "a right click cancels");
   });
+  await check("length tuning: the readout and the manager's typed lengths follow a change of the board's unit", async () => {
+    await meanderDrag(); await act("meander-retune"); await move([17, 30]);
+    const gauge = () => inPage(() => WaffleLengthUI.tuning().overlay.gauge.text), [mm, mil] = [await gauge(), (await act("toggle-units"), await gauge())];
+    assert.match(mm, /46\.\d+ mm/); assert.match(mil, /181\d(\.\d+)? mil/);
+    await key("Escape"); await setup([TUNED, VIA]);
+    await inPage(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.lengthTuning = {...d.lengthTuning, groups:[{name:"G", target:46, members:["A"]}]}; }); });
+    await act("length", 400); await act("toggle-units");
+    const d = page.getByRole("dialog", {name:"Length tuning", exact:true}); await d.getByRole("button", {name:"Auto-tune all"}).click(); await wait(300);
+    assert.deepEqual(await inPage(() => WaffleLength.meanders(WaffleNavHost.doc()).map(m => [m.params.amplitude, m.params.gap])), [[1, .3]], await d.innerText());
+    await key("Escape");
+  });
   await check("the meander commands leave a wire on a sheet alone", async () => {
     await OPS.wire.start(true); const before = await held(), depth = await steps(), said = await status();
     for (const a of ["meander-retune", "meander-regenerate", "meander-remove"]) { await act(a); assert.ok(await live(), a); assert.deepEqual([await held(), await steps(), await status()], [before, depth, said], a); }
@@ -1034,20 +1045,19 @@ module.exports = async function liveTools(browser) {
   const cornerTo = p => inPage(p => { const h = WaffleNavHost, i = h.doc().items.find(i => i.id === "g"); h.edit(() => { i.points[2] = p; }, undefined, [i]); }, p);
   const INK = {...REGION, layer:"Top Overlay"}, away = p => [p[0] + 4, p[1] + 3];
   const COVERS = {
-    "a comment pin":async () => { const p = await pinned([30, 25]); await cornerTo(p); return p; },
-    "a DRC marker":async () => {
+    "a comment pin":{over:false, cover:async () => { const p = await pinned([30, 25]); await cornerTo(p); return p; }},
+    "a DRC marker":{over:true, cover:async () => {
       await act("drc", 500); const p = await inPage(() => { const h = WaffleNavHost, v = h.view(), c = h.canvas(), b = c.getBoundingClientRect(), pane = h.panes().find(p => p.active), hits = [];
         for (let y = 0; y < b.height; y += 2) for (let x = 0; x < b.width; x += 2) if (WaffleDRCView.markerAt(pane, b.left + x, b.top + y)) hits.push([x, y]);
         return hits.length && v.screenToWorld(hits[hits.length >> 1]); });
       assert.ok(p, "control: the marker shows"); await cornerTo(p); await wait(500); return p;
-    }
+    }}
   };
-  // (A DRC marker leaves the press to the object it lies on, here the via: problem-marks.js.)
-  for (const [name, cover] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : name + (name === "a DRC marker" ? "'s object" : "") + " gets the press where the outline is not selected"), async () => {
+  for (const [name, {cover, over}] of Object.entries(COVERS)) for (const on of [true, false]) await check("press: " + (on ? "a handle under " + name + " gets the press" : "where the outline is not selected " + name + (over ? " leaves it to the via there" : " gets it")), async () => {
     await setup([INK, {...VIA, x:30, y:25}, {...VIA, id:"w", x:30.4, y:25, net:"VCC"}]); const p = await cover();
     await inPage(on => WaffleNavHost.select(on ? ["g"] : [], on ? "g" : undefined), on); await wait(120);
     const was = await point("g"); await press(p, away(p)); const begun = await live(); await page.mouse.up(); await wait(200);
-    assert.deepEqual([begun, await point("g") !== was], [on || name === "a DRC marker", on], await status()); if (!on && name === "a DRC marker") assert.notEqual(await selected(), "g"); await key("Escape");
+    assert.deepEqual([begun, await point("g") !== was], [on || over, on], await status()); if (!on && over) assert.notEqual(await selected(), "g"); await key("Escape");
   });
   await check("press: a comment pin over a room's tab keeps the press", async () => {
     const [from] = await roomDrag(), p = await pinned(from), before = await design(); await press(p, away(p)); assert.equal(await live(), false); await page.mouse.up(); await wait(120); assert.equal(await design(), before);
@@ -1119,6 +1129,31 @@ module.exports = async function liveTools(browser) {
     await setup([POUR, VIA], ["p"]); await move([20, 15]); await act("move-selection", 200); await click([20, 15]); await move([49, 29]); await move([50, 30]); assert.ok(await live(), "carried");
     await page.keyboard.down("Alt"); await click([50, 30]); await page.keyboard.up("Alt"); await wait(500);
     assert.equal(await inPage(() => WaffleNavHost.highlight()), "GND", await status()); assert.ok(await live(), "still carried"); await key("Escape", 100);
+  });
+  await check("press: a net asked for while objects are carried is the project's net, or none", async () => {
+    // Two sheets with a net OUT each: the child's is OUT_CH1 in the project and on the board.
+    const open = kind => inPage(async a => {
+      const h = WaffleNavHost, p = Waffle.project("Nets", [a.DEF]), root = p.documents.find(d => d.kind === "schematic"), board = p.documents.find(d => d.kind === "pcb"), child = Waffle.projectSheet(p, "Channel", root);
+      const net = id => [{id:id + "w", kind:"wire", points:[[5, 32], [25, 32]]}, {id:id + "l", kind:"netlabel", x:5, y:32, text:"OUT"}];
+      root.items = [...net("r"), {id:"s1", kind:"sheetsymbol", name:"CH1", sheet:child.id, x:40, y:0, w:20, h:15, entries:[]}]; child.items = [...net("c"), {...a.PART, pinNets:undefined}];
+      board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.items = [a.PART, {id:"bw", kind:"track", points:[[5, 32], [25, 32]], width:.5, layer:"Top", net:"OUT_CH1"}];
+      p.documents.push(child); p.rules = {version:1, list:[{id:"scope", type:"ercNetScope", name:"Scope", enabled:true, priority:1, scope:WaffleDesignQueryRecord.selector("all"), where:"schematic", netScope:"hierarchical"}]};
+      await h.replaceProject(p, {force:true, copy:true}); await h.selectDocument(a.kind === "pcb" ? board.id : child.id); h.act("select"); h.view().restoreCamera({...h.view().camera(), cx:20, cy:20, scale:14}); h.redraw();
+      await WaffleLazy.need("WaffleCrossProbe"); h.select(["j1"], "j1"); h.canvas().focus();
+    }, {DEF, PART:part("j1", "J1", 20, 10), kind});
+    const alt = async () => { await page.keyboard.down("Alt"); await click([15, 32]); await page.keyboard.up("Alt"); };
+    const probe = () => inPage(() => { const h = WaffleNavHost, d = h.doc(); WaffleCrossProbe.probe(WaffleCrossProbe.targetAt(d, h.defs(), d.items.find(i => /^[cb]w$/.test(i.id)), [15, 32])); });
+    // scoped: each sheet lights the net's objects on it that the project names, and none by its own names.
+    const answer = () => inPage(() => ({net:WaffleNavHost.highlight(), scoped:WaffleNavHost.project().documents.every(d => d.kind !== "schematic" || !!WaffleNavHost.highlightMembers(d))}));
+    for (const kind of ["schematic", "pcb"]) for (const ask of [alt, probe]) {
+      const what = kind + " " + (ask === alt ? "Alt+click" : "cross-probe");
+      await open(kind); await wait(150); await ask(); await wait(500);
+      assert.deepEqual(await answer(), {net:"OUT_CH1", scoped:true}, "control: " + what + "; " + await status());
+      await open(kind); await wait(50); await move([32, 20]); await act("move-selection", 200); await click([32, 20]); await move([33, 21]); await move([34, 21]); assert.ok(await live(), "carried");
+      await ask(); await wait(500); const got = await answer();
+      if (got.net || kind === "pcb" && ask === alt) assert.deepEqual(got, {net:"OUT_CH1", scoped:true}, what); else assert.match(await status(), /^The nets of several sheets cannot be read/, what);
+      await key("Escape", 100);
+    }
   });
   await check("press: the ring shows at what an outline's corner snaps to", async () => {
     await DRAGS["shape's corner"](); const seen = () => inPage(() => [...document.querySelectorAll("canvas")].reduce((n, c) => { const g = c !== WaffleNavHost.canvas() && c.width && getComputedStyle(c).pointerEvents === "none" && c.getContext("2d"); return n + (g ? g.getImageData(0, 0, c.width, c.height).data.reduce((k, v, i) => k + (i % 4 === 3 && v > 0), 0) : 0); }, 0));
@@ -1288,7 +1323,7 @@ module.exports = async function liveTools(browser) {
     await act("select"); await touch("touchStart", a); await wait(700); await touch("touchEnd"); await menu(); await key("Escape"); await cdp.detach(); // (control)
   });
   await check("press: a lasso can start on a clearance marker", async () => {
-    await setup([INK, ...CLASH, {...VIA, id:"far", x:50, y:10}]); const p = await COVERS["a DRC marker"](); await inPage(() => { WaffleNavHost.select([]); }); await act("lasso-select", 150);
+    await setup([INK, ...CLASH, {...VIA, id:"far", x:50, y:10}]); const p = await COVERS["a DRC marker"].cover(); await inPage(() => { WaffleNavHost.select([]); }); await act("lasso-select", 150);
     await click(p); assert.equal(await inPage(() => !!WaffleDRCView.focused()), false, "the violation is not opened"); await click([55, 5]); await click([55, 20]); await key("Enter", 120); assert.equal(await selected(), "far");
   });
   await check("press: Pin Swap takes a pad that has a violation", async () => {
@@ -1446,6 +1481,55 @@ module.exports = async function liveTools(browser) {
     await inPage(() => WaffleNavHost.canvas().focus()); await key("Escape"); assert.equal(await open(), 0, "the next press closes them");
   });
   await inPage(() => { WaffleAdaptive.setTestEnabled(false); });
+
+  // ------------------------------------------------------------ what an operation reads out, in the board's unit (last: undo history, which the checks above count, holds 500 steps)
+  const tune = (action, from, to, more = async () => {}) => async () => {
+    await setup([track("a", "D0", [[10, 5], [40, 5]]), track("p", "USB_P", [[10, 20], [40, 20]]), track("n", "USB_N", [[10, 20.4], [30, 20.4], [31, 21.4], [32, 20.4], [40, 20.4]])]);
+    await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.lengthTuning = {version:1, groups:[{name:"G", members:["D0", "USB_P", "USB_N"], tolerance:.1, target:45}], targets:{"group:G":45}}; }, undefined, [{doc:d, items:[], fields:true}]); });
+    await act(action, 200); await click(from); await move(to); await more();
+  };
+  // A placed meander, selected; its outline's handles are where meanderGrips says.
+  const meander = more => tune("length-tune", [12, 5], [30, 5.5], async () => {
+    await click([30, 5.5]); await act("select");
+    await page.evaluate(() => { const h = WaffleNavHost, L = WaffleLength, m = L.meanders(h.doc())[0], ids = L.meanderItems(h.doc(), m).map(i => i.id); h.select(ids, ids[0]); }); await wait(100);
+    await more();
+  });
+  const grip = (name, by) => meander(async () => {
+    const p = await page.evaluate(name => WaffleLength.meanderGrips(WaffleNavHost.doc(), WaffleLength.meanders(WaffleNavHost.doc())[0].id).handles.find(h => h.name === name).at, name);
+    await move(p); await page.mouse.down(); await move([p[0] + by[0], p[1] + by[1]]);
+  });
+  const READS = {
+    ...Object.fromEntries(Object.entries(OPS).filter(([op]) => !/wire|schematic/.test(op)).map(([op, o]) => [op, () => o.start(true)])),
+    "length tuning":tune("length-tune", [12, 5], [22, 5.5]), "pair tuning":tune("length-tune-pair", [12, 20], [20, 20.5]), "skew tuning":tune("length-tune-skew", [12, 20], [20, 20.5]),
+    "phase tuning":tune("length-tune-phase", [12, 20.4], [38, 20.4]), "meander span":grip("end", [-6, 0]), "meander amplitude":grip("amplitude", [0, .6]),
+    "meander regenerated with no room":meander(async () => {
+      await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(), walls = [5.7, 4.3].map(y => ({id:"w" + y, kind:"track", layer:"Top", width:.2, net:"X", points:[[9, y], [41, y]]})); h.edit(() => { d.items.push(...walls); }, undefined, walls); });
+      await act("meander-regenerate", 300);
+    }),
+    // Beside the last of a row: the smart guides give the gaps, then the assembly spacing rule what is left.
+    "a part moved":async () => {
+      await setup([part("j1", "J1", 8, 10), part("j2", "J2", 17, 10), part("j3", "J3", 34, 10)], ["j3"]);
+      await page.evaluate(async () => { await WaffleLazy.need(["WaffleDFA", "WaffleGuides", "WaffleRules"]); const h = WaffleNavHost, d = h.doc();
+        h.edit(() => WaffleRules.store(d, h.project(), {...WaffleRules.migrate(WaffleRules.defaults()), list:[WaffleDFA.defaultRule({defaultGap:3, matrix:[]})]}), undefined, h.touchedAll); });
+      await move([34, 10]); await page.mouse.down(); await move([26, 10]); await wait(60); await move([18.5, 10]);
+    }
+  };
+  await check("what is drawn and said during an operation has its lengths in the board's unit", async () => {
+    const said = {};
+    try {
+      for (units of ["mm", "mil"]) for (const [op, start] of Object.entries(READS)) {
+        await inPage(() => { const P = CanvasRenderingContext2D.prototype, draw = globalThis.__fillText ||= P.fillText; globalThis.__drawn = []; P.fillText = function (text, ...at) { __drawn.push(String(text)); return draw.call(this, text, ...at); }; });
+        await start(); await wait(120);
+        (said[op] ||= {})[units] = [...await inPage(() => __drawn), await status(), ...await page.locator(".timing-hud-line").filter({visible:true}).allTextContents()];
+        await page.mouse.up(); await key("Escape"); await key("Escape");
+      }
+    } finally { units = "mm"; await inPage(() => { if (globalThis.__fillText) CanvasRenderingContext2D.prototype.fillText = __fillText; }); }
+    // A fraction read on both boards was not converted. (Zero is the same in both; picoseconds, degrees and ohms are no lengths.)
+    const lengths = texts => new Set(texts.flatMap(t => t.match(/(?<![\w.])\d+\.\d+(?!\d| ?(?:ps|°|Ω))/g) || []).filter(Number));
+    const wrong = Object.entries(said).flatMap(([op, {mm, mil}]) => { const before = lengths(mm); return [...new Set(mil)].filter(t => /\d ?mm\b/.test(t) || [...lengths([t])].some(n => before.has(n))).map(t => op + ": " + t); });
+    assert.deepEqual(wrong, []);
+    for (const [op, {mil}] of Object.entries(said)) assert.ok(mil.some(t => /\d mil\b/.test(t)), "control: " + op + " reads out a length: " + [...new Set(mil)].join(" | "));
+  });
 
   await page.close();
   if (failures.length) { console.error(failures.join("\n")); throw Error(failures.length + " of " + checks + " live-tool checks failed"); }

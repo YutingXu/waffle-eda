@@ -926,7 +926,7 @@ globalThis.WaffleViaFence = (() => {
   // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {
     return returnPaths(board, defs, o).filter(c => !c.ok).map(c => ({id:c.id, title:"Via " + c.net + " (" + c.layers.join(" → ") + ")",
-      detail:"No return via of " + c.referenceNets.join("/") + " within " + c.required + " mm" + (c.nearest != null ? " (nearest " + c.nearest + " mm)" : ""),
+      detail:["No return via of " + c.referenceNets.join("/") + " within ", c.required, c.nearest != null ? [" (nearest ", c.nearest, ")"] : ""],
       what:"Return via distance", actual:c.nearest ?? Infinity, required:c.required, limit:"max", at:c.at}));
   }
   function planReturn(env, spec, P, fenceId, st, prev) {
@@ -1122,7 +1122,7 @@ globalThis.WaffleViaFence = (() => {
     const st = pv.stats;
     if (st && view.worldToScreen && pv.placed?.length) {
       const first = pv.placed[0], at = view.worldToScreen([first.x, first.y]), dpr = view.dpr || 1;
-      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + (+st.largestGap).toFixed(2) + " mm" : "");
+      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + Waffle.units.readout(+st.largestGap, pv.unit, 2) : "");
       g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.font = "500 11px ui-monospace, Menlo, monospace";
       const w = g.measureText(text).width + 12, x = at[0] + 14, y = at[1] - 26;
       g.fillStyle = "rgba(20,20,20,.86)"; g.fillRect(x, y, w, 18); g.fillStyle = st.skipped ? "#f0c040" : "#9fe0b0"; g.fillText(text, x + 6, y + 13); g.restore();

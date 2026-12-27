@@ -164,9 +164,9 @@ async function check(browser, origin) {
     console.log("  Rich checklist, To-do list widget and TeX editor with Undo");
     for (const [action,label] of [["Print","Print…"],["Export PDF","Export: PDF…"]]) {
       await open(">"+action); await choose(label);
-      const output=page.getByRole("dialog",{name:action,exact:true});
+      const output=page.getByRole("dialog",{name:new RegExp("^"+action+" · ")});
       await output.getByLabel("Attach portable project ZIP",{exact:true}).waitFor();
-      await output.getByRole("button",{name:"Close",exact:true}).click();
+      await output.getByRole("button",{name:"Cancel",exact:true}).click();
       assert.equal(await model(),before);
     }
     if (await page.evaluate(()=>WaffleLazy.modules().includes("WaffleReviewNotes"))) {
