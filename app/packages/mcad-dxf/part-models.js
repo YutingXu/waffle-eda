@@ -42,12 +42,11 @@ globalThis.WafflePartModels = (() => {
   }
 
   // ---------------------------------------------------------------- where a design is checked (drc-worker.js, headless.js)
-  // key -> the shape of a file (WaffleSTEPImport.shapeOf), without parts when it could not be read.
+  // key -> the shape of a file (shapeOf of SI, WaffleSTEPImport), without parts when it could not be read.
   const shapes = new Map();
   /** rows: {key, bytes}, or {key, text} with the text already read. Each is read to its shape, and is not kept itself. One
    *  without either could not be read, until it comes again. */
-  function learn(rows) {
-    const SI = G.WaffleSTEPImport;
+  function learn(rows, SI) {
     for (const {key, bytes, text = bytes && new TextDecoder().decode(bytes)} of rows) if (!shapes.has(key) || shapes.get(key).error && text != null)
       shapes.set(key, text == null ? SI.failure("The 3D model file could not be read.") : SI.shapeOf(text));
   }

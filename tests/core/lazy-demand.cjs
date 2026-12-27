@@ -36,7 +36,7 @@ const page = extra => {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  const {run, load} = page(["shell/workbench/edit-selection.js"]);
+  const {run, load} = page(["kernel/model/body-models.js", "shell/workbench/edit-selection.js"]);
   run(`globalThis.asked = [];
     globalThis.WaffleLazy = {...WaffleLazy, need: names => { asked.push(...[].concat(names)); return Promise.resolve(); }};
     globalThis.project = Waffle.project("Target");

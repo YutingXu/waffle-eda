@@ -317,7 +317,7 @@ globalThis.WaffleHeadless = (() => {
   }
   // body: the file's text. Without one, it could not be read, and the check says so of its parts.
   function modelShape({sha256, byteLength}, body) {
-    WafflePartModels.learn([{key: sha256 + "/" + byteLength, text: body}]);
+    WafflePartModels.learn([{key: sha256 + "/" + byteLength, text: body}], WaffleSTEPImport);
     return {};
   }
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
