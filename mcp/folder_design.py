@@ -81,16 +81,32 @@ def carry_models(files, block):
     with files.snapshot() as (read, _):
         for ref, slot in missing:
             if ref not in payloads:
-                try:
-                    proof, material, encoding = verified_model(read(model_path(ref[0])), True)
-                except FolderError:
-                    proof = None
-                payloads[ref] = None if proof != {"length": ref[1], "sha256": ref[0]} or material is None else \
+                material, encoding = saved_model(read, *ref)
+                payloads[ref] = None if material is None else \
                     {"stepText": material.decode("utf-8")} if encoding == "utf-8" else {"zlib": base64.b64encode(material).decode("ascii")}
             if payloads[ref]:
                 del slot["model"]
                 slot.update(payloads[ref])
     return True
+
+
+def being_saved(error, path):
+    """Whether a member could not be read because the project is being saved, so that all is to be read again. A host also
+    refuses a file whose bytes are not the ones its name gives, as a conflict on its path alone: that one is damaged."""
+    return isinstance(error, FolderError) and error.state == "conflict" and list(error.paths) != [path]
+
+
+def saved_model(read, sha256, length):
+    """(material, encoding) of a STEP file that a project refers to, as verified_model gives them. (None, None) when it is
+    missing, damaged or too long."""
+    path = model_path(sha256)
+    try:
+        proof, material, encoding = verified_model(read(path), True)
+    except FolderError as error:
+        if being_saved(error, path):
+            raise
+        return None, None
+    return (material, encoding) if material is not None and proof == {"length": length, "sha256": sha256} else (None, None)
 
 
 class ReadOnlyFormat(ValueError):
@@ -235,8 +251,7 @@ class FolderProject:
             try:
                 raw = read(ref["path"])
             except FolderError as error:
-                # A host refuses an asset whose bytes are not the ones its name gives (a conflict on that path).
-                if error.state == "conflict" and list(error.paths) != [ref["path"]]:
+                if being_saved(error, ref["path"]):
                     raise
                 self.run("revision_pack", sha256=ref["sha256"], missing="damaged" if error.state == "conflict" else "missing")
                 continue
@@ -245,7 +260,7 @@ class FolderProject:
             try:
                 read(path)
             except FolderError as error:
-                if error.state == "conflict" and list(error.paths) != [path]:
+                if being_saved(error, path):
                     raise
                 self.run("revision_asset", path=path)
 

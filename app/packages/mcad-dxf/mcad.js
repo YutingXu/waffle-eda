@@ -64,6 +64,8 @@ globalThis.WaffleMCAD = (() => {
   }
   const store = doc => { if (!obj(doc.mcad)) doc.mcad = {version: VERSION}; return doc.mcad; };
   const peek = doc => obj(doc?.mcad) ? doc.mcad : null;
+  /** The STEP file of the saved enclosure with this digest among the files of an import (its provenance), or undefined. */
+  const enclosureFile = ({enclosure, files}, digest) => enclosure?.digest === digest ? files?.find(f => (f.path || f.name) === enclosure.file) : undefined;
   function identOf(doc, key) { const m = peek(doc), v = m?.ids?.[key]; return v ? {scope: v.s, number: v.n} : {scope: SCOPE, number: key === "board" && m?.baseline?.board || key}; }
   const identKey = (scope, number) => scope + "\0" + number;
   function keyOf(doc, ident, snap) {
@@ -1452,6 +1454,6 @@ globalThis.WaffleMCAD = (() => {
     return WaffleGeometryCurves.project([{kind: "arc", center, radius, start: -start, sweep: -sweep}],
       0.005 * Math.min(1, radius / 0.01), {minSegments, maxSegments, maxStep: 360});
   }
-  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, unreadCutouts, changedHere, validate, store, peek, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, versionsFor, recordSent, changesSince,
+  return Object.freeze({VERSION, SCOPE, KINDS, projectArc, slotContour, contourOf, unreadCutouts, changedHere, validate, store, peek, enclosureFile, identOf, keyOf, remember, snapshot, baselineOptions, exportSnapshot, hashOf, hashes, versionsFor, recordSent, changesSince,
     compare, receive, find, pending, decisions, unanswered, answered, apply, accept, acceptAll, reject, preview, affected, status, pcbOf, fileBase, areasOf, samePoly, keepoutOf, norm, r4});
 })();

@@ -4,8 +4,11 @@
 //   op assembly_child    {keys, working, manufacturing, notes}  takes the project folder-project.js read beside the bound
 //                                                  one, for a release with the import data its files are made with
 //   op assembly_missing  {keys, reason, text}      or why it could not be read
-//   op assembly_models   {keys}                    -> {models: [{sha256, byteLength}]}, the STEP files the clearance of
-//                                                  these children needs; model_shape (headless.js) takes the text of each
+//   op assembly_models   {release, make, ...}      what the call needs of the STEP files the children only refer to:
+//                                                  {models: [{key, sha256, byteLength, shape, text}], enclosures: [{key, pcb, digest}]}
+//                                                  shape: its text goes to model_shape (headless.js). text: its bytes to assembly_model
+//   op assembly_enclosure_files {ref, digests}     body: an import record of a child -> {files}, the enclosures' files it keeps
+//   op assembly_enclosure {key, pcb, digest}       body: the bytes of that file. The board has its enclosure then
 //   op assembly_report   {section, uses, trace, attempt, build, gap, offset, limit}
 //   op assembly_edit     {edits}                   on the working copy
 //   op assembly_plan     {build, date, overrides, ...}  the checks and board orders of a release
@@ -19,10 +22,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
   let children = new Map();
-  // The decoded children go, and the shapes of their STEP files (part-models.js) with them.
+  // The decoded children go, and what was read of their STEP files (part-models.js) with them.
   function letGo(ctx) {
     children = new Map();
     G.WafflePartModels?.forget(ctx.project());
+    G.WafflePartModels?.clear();
   }
 
   // ------------------------------------------------------------------ names
@@ -108,11 +112,40 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   // The clearance of the boards that have a position.
   const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap});
-  function models({keys}, ctx) {
-    const p = ctx.project(), {instances} = S.read(p), need = new Map();
-    for (const {path, project, board} of S.select(p, children).selected) if (instances.get(path[0]).pose && keys.includes(instances.get(path[0]).source))
-      for (const ref of G.WafflePartModels.wanted(project, [project.documents.find(d => d.id === board)])) need.set(ref.sha256, ref);
-    return {models: [...need.values()]};
+  // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies.
+  function models({release, make, ...a}, ctx) {
+    const p = ctx.project(), PM = G.WafflePartModels, {instances} = S.read(p), files = new Map(), enclosures = new Map();
+    const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
+    for (const {path, project, board} of S.select(p, children).selected) {
+      const {source: key, pose} = instances.get(path[0]), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
+      if (!pose && !(release && PM.measured(project, doc))) continue;
+      for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
+      if (e?.digest && typeof e.text !== "string") enclosures.set(key, {key, pcb: board, digest: e.digest});
+    }
+    if (make) for (const {source, ...ref} of G.WaffleAssemblyRelease.models(p, children, a)) ask(source, ref, "text");
+    return {models: [...files.values()], enclosures: [...enclosures.values()]};
+  }
+  const bytes = body => G.WaffleBase64.decode(body);
+  function model({sha256, byteLength}, _, body) {
+    G.WafflePartModels.keep([{key: sha256 + "/" + byteLength, bytes: bytes(body)}]);
+    return {};
+  }
+  function enclosureFiles({ref, digests}, _, body) {
+    const I = G.WaffleImportSidecars;
+    let entry;
+    try { entry = I.restore(I.parse(bytes(body), ref)); } catch { return {files: []}; } // silent: probe. The clearance names an enclosure that was not read.
+    const {provenance: from, index: {inputs}} = entry;
+    return {files: digests.flatMap(digest => {
+      const file = G.WaffleMCAD.enclosureFile(from, digest), input = file && inputs[from.files.indexOf(file)];
+      return input ? [{digest, kind: "source", path: I.logical(input.sha256), sha256: input.sha256, byteLength: input.byteLength, bindingPath: ref.path, inputId: input.id}] : [];
+    })};
+  }
+  function enclosure({key, pcb, digest}, ctx, body) {
+    const p = ctx.project(), M = G.WaffleMCADStep, step = new TextDecoder().decode(bytes(body)), {instances} = S.read(p);
+    const doc = S.select(p, children).selected.find(s => s.board === pcb && instances.get(s.path[0]).source === key).project.documents.find(d => d.id === pcb);
+    if (M.digest(step) !== digest) return {};
+    try { M.attach(doc, M.enclosure(step, G.WaffleMCAD.peek(doc).enclosure)); } catch {} // silent: probe. The clearance names an enclosure that was not read.
+    return {};
   }
   const keep = (keys, child) => { for (const key of keys) children.set(key, child); return {}; };
 
@@ -283,11 +316,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return {imported: !!child.provenance?.length};
     },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
-    assembly_models: models,
+    assembly_models: models, assembly_model: model, assembly_enclosure_files: enclosureFiles, assembly_enclosure: enclosure,
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
   };
   // The children are let go once the call that read them has its answer.
-  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing", "assembly_models"]);
+  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure"]);
   return Object.freeze({headless(op, a, ctx, body) {
     const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
     try { return run(a, ctx, body); }

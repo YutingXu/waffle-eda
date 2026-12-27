@@ -8,6 +8,8 @@
 //   plan(product, children, build, options) -> {complete, jobs: [Job]}
 //   tables(product, children, {build, date}) -> {connections, quantities}, for WaffleBOM.csv, xlsx, html and printable
 //   gate(product, children, options)     -> [{id, label, status, summary, overridable, items, more, job?, carried?}], for WaffleRelease.blocking
+//   models(product, children, options)   -> [{source, sha256, byteLength}], the STEP files that the files of the release hold and a child
+//                                           only refers to. The host reads them (WafflePartModels.keep) before release
 //   release(product, children, options, tell) -> {name, ok, files, record, notes}
 //   finish(made, {unchanged, write, add})     what a host does with it, in the only safe order
 //
@@ -204,6 +206,10 @@ globalThis.WaffleAssemblyRelease = (() => {
   }
 
   // ------------------------------------------------------------------ the release
+  // Whether a file of the job shows the 3D models of parts.
+  const showsModels = (job, options) => J.translatorNeeds(job.set, options).some(id => G.WafflePartModels.writers.has(id));
+  const models = (product, children, options) => jobsOf(product, children, options.build, options).jobs.filter(job => showsModels(job, options))
+    .flatMap(({source, design}) => G.WafflePartModels.files(design).map(({slot: {model: {sha256, byteLength}}}) => ({source, sha256, byteLength})));
   // The release a child made of this revision itself: the newest one whose files are the ones made here.
   function ownRelease({owner, pcb, revision}, packages) {
     const found = R.list(owner).filter(r => r.revision === revision.letter && (r.board ?? pcb) === pcb && packages.every(p => {
@@ -212,6 +218,14 @@ globalThis.WaffleAssemblyRelease = (() => {
     }));
     return found.at(-1)?.id ?? null;
   }
+  // Puts the files that were read into the design, and says what it still lacks.
+  function fillModels({folder, design}) {
+    const PM = G.WafflePartModels;
+    PM.fill(design);
+    const lost = [...new Set(PM.files(design).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
+    return !lost.length ? [] : [folder + ": " + count(lost.length, "3D model") + " could not be read: " + lost.slice(0, 5).join(", ") + (lost.length > 5 ? " and " + (lost.length - 5) + " more" : "") +
+      ". The files show a body drawn from the footprint instead, or none."];
+  }
   function release(product, children, options, tell) {
     const {build, fit} = options, notes = String(options.notes ?? "").slice(0, 4000), date = dateOf(options.date), chosen = jobsOf(product, children, build, {...options, release: true}), {jobs} = chosen, {instances, mates} = S.read(product);
     const report = S.report(product, children), amounts = counted(product, build, chosen), rows = productRows(product, report, fit, amounts);
@@ -219,13 +233,14 @@ globalThis.WaffleAssemblyRelease = (() => {
     const reasons = () => [...given, ...rows.filter(r => r.carried && !given.some(o => o.check === r.id)).map(r => ({check: r.id, ...r.carried}))];
     const stop = () => { const blocked = R.blocking(rows, reasons()); if (blocked.length) throw Object.assign(Error("Not released. " + R.blockingMessage(blocked)), {gates: rows}); };
     stop();   // before the long checks of every board
+    const said = [REFERENCED, ...jobs.filter(job => showsModels(job, options)).flatMap(fillModels)];   // first: a release needs the design that was checked
     const step = (index, label) => tell?.({index, total: jobs.length * 2, label});
     const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
     stop();
 
     // A reason for a check that did not fail covers nothing, so the record does not have it.
     const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r])), overrides = reasons().filter(o => failed.has(o.check)), revision = R.revisionOf(product, {}, options), name = freeName(R.packageName(product, {}, {date, revision}), new Set((options.taken || []).map(nameKey)));
-    const files = [], packages = [], said = [REFERENCED], releases = new Map(), listed = [];
+    const files = [], packages = [], releases = new Map(), listed = [];
     let tool;
     jobs.forEach((job, i) => {
       const at = jobs.length + i;
@@ -269,6 +284,6 @@ globalThis.WaffleAssemblyRelease = (() => {
     await write(files);
     return add(record);
   }
-  return Object.freeze({LABEL, quantities, plan, tables, gate, release, finish});
+  return Object.freeze({LABEL, quantities, plan, tables, gate, models, release, finish});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRelease;

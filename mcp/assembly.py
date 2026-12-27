@@ -9,6 +9,8 @@ its row holds, resolved against the product's folder and confined to the workspa
 counts only when the project there has the ID and the revision the row names. It is read and never written.
 The tools are a beta feature: --enable-butter assemblies.
 """
+import base64
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -18,7 +20,7 @@ import zlib
 
 from board_runner import APP, HERE, MODULES, ToolLimit
 import commands
-from folder_design import FolderProject, model_path, verified_model
+from folder_design import FolderProject, being_saved, saved_model
 from folder_files import FolderError, FolderFiles, is_folder_selection
 from foreign_design import resolve_workspace_path
 
@@ -26,12 +28,12 @@ MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "folde
 MODULES["assembly-fit"] = (APP / "packages/assemblies/assembly-fit.js", ("assembly", "collision-3d", "geometry-material", "part-models"), False)
 MODULES["assembly-release"] = (APP / "packages/assemblies/assembly-release.js", ("assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom"), False)
 ENGINE = ("assembly-mcp",)
-FIT = (*ENGINE, "assembly-fit")
+FIT = (*ENGINE, "assembly-fit", "mcad-step")
 
 
 def release_engine(au):
     """What the release of a board needs, for each child."""
-    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", *(("odb",) if "odb" in au.butter_enabled else ()))
+    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", "mcad-step", *(("odb",) if "odb" in au.butter_enabled else ()))
 
 
 class Unread(ValueError):
@@ -141,11 +143,11 @@ def locate(au, path):
     return real
 
 
-def read_children(au, release=False, models=False, **ask):
+def read_children(au, release=False, models=None, **ask):
     """Read every child the call needs into the engine, beside the bound project. One that cannot be read is kept as
     missing with the reason, so the answer is incomplete, not refused. release: with the import data its files are made
-    with. models: with the STEP models of the boards that have a position. Returns ({manifest path: {member: SHA-256} of
-    what must stay as it was read}, whether a child has import data)."""
+    with. models: what read_models is asked, for a call that measures boards. Returns ({manifest path: {member: SHA-256}
+    of what must stay as it was read}, whether a child has import data)."""
     groups, versions, imported = {}, {}, False
 
     def miss(rows, reason, text):
@@ -159,7 +161,7 @@ def read_children(au, release=False, models=False, **ask):
             miss([row], "no-access", unreadable(row["path"], error))
     for path, rows in groups.items():
         try:
-            manifest, versions[manifest], data = read_child(au, path, rows, release, models)
+            manifest, versions[manifest], data = read_child(au, path, rows, release)
             imported = imported or data
         except ToolLimit:
             raise
@@ -170,6 +172,8 @@ def read_children(au, release=False, models=False, **ask):
                 raise  # The child is being saved: read again.
             text = str(error)
             miss(rows, "newer-format" if re.search(r"newer Waffle|Unsupported required feature|unsupported.*format", text, re.I) else "damaged", text)
+    if models is not None:
+        read_models(au, {r["key"]: path for path, rows in groups.items() for r in rows}, **models)
     return versions, imported
 
 
@@ -177,8 +181,8 @@ def unreadable(path, error):
     return "The project at " + path[:200] + " cannot be read: " + (error.strerror or type(error).__name__) + "."
 
 
-def read_child(au, path, rows, release, models):
-    files, packed, keys = FolderFiles(path), [], [r["key"] for r in rows]
+def read_child(au, path, rows, release):
+    files, keys = FolderFiles(path), [r["key"] for r in rows]
     try:
         child = FolderProject(files, au.runner, beside=True)
         with files.snapshot() as (read, seen):
@@ -199,32 +203,69 @@ def read_child(au, path, rows, release, models):
             need = child.run("revision_needs", revisions=[ref for r in rows for ref in r["revisions"]])[0]
             child.read_packs(read, need["packs"], need["assets"])
             made = au.js("assembly_child", {"keys": keys, "working": working, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
-            for ref in au.js("assembly_models", {"keys": keys}, modules=FIT)[0]["models"] if models else ():
-                path = model_path(ref["sha256"])
-                try:
-                    packed.append((ref, read(path)))
-                except FolderError as error:
-                    # The model is missing or not what its name says. The clearance names the part that has it.
-                    if error.state == "conflict" and list(error.paths) != [path]:
-                        raise
-        for ref, data in packed:
-            read_model(au, ref, data)
         return files.path, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"]
     finally:
         files.close()
 
 
-def read_model(au, ref, data):
-    """The shape of a STEP model a child keeps. One that is damaged stays unread, like one that is missing."""
+def read_models(au, folders, modules, **ask):
+    """The STEP files that the children only refer to: models that the call measures or puts into a file, and enclosures.
+    folders: {key of a child: its manifest}. Each is read and handed over on its own. What is missing or damaged stays
+    unread, and the answer names the part that has it."""
+    need, done = au.js("assembly_models", ask, modules=modules)[0], set()
+    for path in dict.fromkeys(folders[row["key"]] for row in (*need["models"], *need["enclosures"])):
+        files = FolderFiles(path)
+        try:
+            for ref in need["models"]:
+                uses = {(ref["sha256"], use) for use in ("shape", "text") if use in ref} - done
+                if folders[ref["key"]] != path or not uses:
+                    continue
+                with files.snapshot() as (read, _):
+                    material, encoding = saved_model(read, ref["sha256"], ref["byteLength"])
+                if material is None:
+                    continue
+                done |= uses
+                raw = zlib.decompress(material) if encoding == "zlib" else bytes(material)
+                at = {"sha256": ref["sha256"], "byteLength": ref["byteLength"]}
+                if (ref["sha256"], "shape") in uses:
+                    au.js("model_shape", at, raw.decode("utf-8-sig", "replace").replace("\0", " "), modules=modules)
+                if (ref["sha256"], "text") in uses:
+                    au.js("assembly_model", at, base64.b64encode(raw), modules=modules)
+            rows = [row for row in need["enclosures"] if folders[row["key"]] == path]
+            if rows:
+                read_enclosures(au, files, rows, modules)
+        finally:
+            files.close()
+
+
+def read_enclosures(au, files, rows, modules):
+    """The enclosures that boards of one child refer to: their STEP files are with its imports, the newest first."""
+    child, wanted = FolderProject(files, au.runner, beside=True), {row["digest"] for row in rows}
+
+    def held(ref):
+        """The bytes of a member, or None when it is missing or damaged."""
+        try:
+            return child.member(read, ref)
+        except (OSError, ValueError) as error:
+            if being_saved(error, ref["path"]):
+                raise
+            return None
     try:
-        proof, material, encoding = verified_model(data, True)
-    except FolderError:
-        return
-    if material is None or proof != {"sha256": ref["sha256"], "length": ref["byteLength"]}:
-        return
-    if encoding == "zlib":
-        material = zlib.decompress(material)
-    au.js("model_shape", ref, material.decode("utf-8", "replace").replace("\0", " "), modules=FIT)
+        with files.snapshot() as (read, _):
+            for ref in reversed(child.run("start", read(files.path.name), sourceRules=True)[0]["imports"]):
+                record = held(ref) if wanted else None
+                if record is None:
+                    continue
+                for file in au.js("assembly_enclosure_files", {"ref": ref, "digests": sorted(wanted)}, base64.b64encode(record), modules=modules)[0]["files"]:
+                    raw = held(file)
+                    if raw is None or len(raw) != file["byteLength"] or hashlib.sha256(raw).hexdigest() != file["sha256"]:
+                        continue
+                    wanted.discard(file["digest"])
+                    for row in rows:
+                        if row["digest"] == file["digest"]:
+                            au.js("assembly_enclosure", row, base64.b64encode(raw), modules=modules)
+    finally:
+        child.run("let_go")
 
 
 def unchanged(au, path, read_set):
@@ -243,7 +284,7 @@ def assembly_report(au, a):
     args = {("attempt" if k == "try" else k): v for k, v in a.items()}
     args["odbEnabled"] = "odb" in au.butter_enabled
     section = a.get("section")
-    read_children(au, models=section == "clearance", **({"attempt": a["try"]} if "try" in a else {}))
+    read_children(au, models={"modules": FIT} if section == "clearance" else None, **({"attempt": a["try"]} if "try" in a else {}))
     modules = release_engine(au) if section in ("quantities", "outputs") else FIT if section == "clearance" else ENGINE
     return dict(au.js("assembly_report", args, modules=modules)[0], file_revision=au.server.digest)
 
@@ -269,7 +310,8 @@ def release_assembly(au, a):
     dry = a.get("dry_run", False)
     if not dry and not au.allow_write:
         raise ToolError("A release is recorded in the product, so making one needs the server to run with --allow-write. dry_run shows the board orders and the checks without it.", "write_not_allowed")
-    (versions, imported), modules = read_children(au, release=not dry, models=True), release_engine(au)
+    modules = release_engine(au)
+    versions, imported = read_children(au, release=not dry, models=dict(args, modules=modules, release=True, make=not dry))
     if imported:
         modules = (*modules, "translator-precision", "translator-provenance")
     if dry:

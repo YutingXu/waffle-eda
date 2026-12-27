@@ -21,7 +21,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
 from mcp_stdio import Client, SERVER  # noqa: E402
-from native_sample import authored_files, ensure_native_host, read_design, write_design  # noqa: E402
+from native_sample import authored_files, ensure_native_host, evaluate, read_design, write_design  # noqa: E402
 
 PINS, ROLES = ("P1", "P2", "P3"), ("signal", "return", "identification")
 SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring", "height": 2,
@@ -50,6 +50,30 @@ def land(n, net):
 def model(name, items, library=()):
     board = {"id": name.lower() + "-pcb", "kind": "pcb", "name": name + " board", "grid": 0.1, "outline": [[0, 0], [40, 0], [40, 20], [0, 20]], "notes": [], "items": list(items)}
     return {"format": "atrium", "version": 1, "name": name, "library": list(library), "documents": [board]}
+
+
+def enclosure_digest(step):
+    """WaffleMCADStep.digest of an ASCII file."""
+    a, b, mask = 0x811c9dc5, 0x01000193 ^ len(step), 0xffffffff
+    for c in step.encode("ascii"):
+        a, b = (a ^ c) * 16777619 & mask, ((b ^ c) * 2246822519 & mask) + (b >> 13) & mask
+    return "%08x%08x" % (a, b)
+
+
+def keep_enclosure(manifest, board, step, digest):
+    """Put the STEP file of an enclosure with the imports of a project, as the MCAD panel does. Returns its path."""
+    files = json.loads(evaluate("""((text, board, step, digest) => {
+      const F = WaffleFormat2, I = WaffleImportSidecars, M = WaffleFormat2Model, bytes = new TextEncoder().encode(step), name = "lid.step";
+      const made = I.prepareSync([{documents: [board], names: [name], report: {translator: "step", kinds: []},
+        provenance: {files: [{name, bytes, sha256: F.sha256(bytes)}], enclosure: {documentId: board, digest, file: name}}}]);
+      const root = M.parse(new TextEncoder().encode(text), {kind: "project"}), read = data => new TextDecoder().decode(data);
+      return JSON.stringify([["", read(F.serialize(F.edit(root, {put: made.refs})))], ...[...made.files].map(([path, data]) => [path, read(data)])]);
+    })(""" + ",".join(json.dumps(v) for v in (manifest.read_text(encoding="utf-8"), board, step, digest)) + ")"))
+    for name, text in files:
+        path = manifest.parent / name if name else manifest
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+    return next(manifest.parent / name for name, text in files if text == step)
 
 
 class Assembly(Client, unittest.TestCase):
@@ -368,17 +392,26 @@ class Assembly(Client, unittest.TestCase):
             made = self.call("release_assembly", {"build": 1})
             self.assertEqual((made["ok"], made["complete"]), (True, False))
 
-    def test_the_clearance_reads_the_models_of_a_board(self):
-        # A board 4 mm by 12 mm is the 3D model of a post that stands 12 mm high.
+    def plate(self, width, height):
+        """The STEP file of a bare board of this size."""
         block = model("Block", [])
-        block["documents"][0]["outline"] = [[0, 0], [4, 0], [4, 12], [0, 12]]
+        block["documents"][0]["outline"] = [[0, 0], [width, 0], [width, height], [0, height]]
         with self.server(write_design(self.root / "Block/Block.waffle", block), "--allow-write"):
-            step = Path(self.call("export_step", {})["path"]).read_text(encoding="utf-8")
-        post = dict(SPRING, id="post", name="Post", footprint=dict(SPRING["footprint"], name="Post", model3d={"file": "post.step", "stepText": step, "offset": [0, 0, 0], "rotation": [-90, 0, 0]}))
+            return Path(self.call("export_step", {})["path"]).read_text(encoding="utf-8")
+
+    def tall(self, *steps):
+        """A board with a post that stands 12 mm high, as its 3D model says, released as A. Its footprint, manifest and saved model."""
+        post = dict(SPRING, id="post", name="Post", footprint=dict(SPRING["footprint"], name="Post", model3d={"file": "post.step", "stepText": self.plate(4, 12), "offset": [0, 0, 0], "rotation": [-90, 0, 0]}))
         tall = write_design(self.root / "Tall/Tall.waffle", model("Tall", [dict(spring(1, "SIG"), **{"def": "post", "ref": "H1", "x": 20})], [post]))
         packed, = (self.root / "Tall/models").iterdir()
         with self.server(tall, "--allow-write"):
+            for name, args in steps:
+                self.call(name, dict(args, mode="write"))
             self.command("release_revision", {"letter": "A", "overrides": [{"check": "drc", "reason": "The net has one end"}]})
+        return post, tall, packed
+
+    def test_the_clearance_reads_the_models_of_a_board(self):
+        post, tall, packed = self.tall()
         before = authored_files(tall.parent)
         with self.product("--allow-write"):
             for revision in ("A", "working"):
@@ -409,6 +442,62 @@ class Assembly(Client, unittest.TestCase):
             out, _ = self.clearance()
             self.assertIn("Odd is not checked in full: H1 (", " ".join(f["text"] for f in out["items"]))
             self.assertFalse(out["complete"])
+
+    def test_the_clearance_reads_the_enclosure_of_a_board(self):
+        # The board keeps where its enclosure stands and the digest of its STEP file, which is with the imports: here a lid 10 mm up.
+        step = self.plate(40, 20)
+        design = model("Boxed", [])
+        design["documents"][0]["mcad"] = {"enclosure": {"name": "lid.step", "digest": enclosure_digest(step), "bytes": len(step), "offset": [0, 0, 10], "rz": 0, "gap": 1}}
+        boxed = write_design(self.root / "Boxed/Boxed.waffle", design)
+        original = keep_enclosure(boxed, "boxed-pcb", step, enclosure_digest(step))
+        with self.server(boxed, "--allow-write"):
+            self.command("release_revision", {"letter": "A", "overrides": [{"check": "drc", "reason": "The enclosure is checked in the product"}]})
+        before = authored_files(boxed.parent)
+        with self.product("--allow-write"):
+            for revision in ("A", "working"):
+                self.edit([{"op": "add_board", "name": "Lidded", "project": "../Boxed/Boxed.waffle", "revision": revision}, {"op": "place", "id": "Lidded", "pose": {}},
+                           {"op": "place", "id": "Left", "pose": {"at": [0, 0, 10.5]}}], "write")
+                out, found = self.clearance()
+                self.assertEqual(found, [("boards-collide", None), ("fit-unchecked", "position")], revision)
+                self.assertRegex(out["items"][0]["text"], r"the enclosure lid\.step.* go into each other")
+                self.edit([{"op": "place", "id": "Left", "pose": {"at": [0, 0, 5]}}], "write")
+                self.assertEqual(self.clearance()[1], [("fit-unchecked", "position")], revision)
+                checks = {c["id"].split("/")[-1]: c for c in self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["checks"] if "Boxed" in c["label"]}
+                self.assertEqual(checks["drc"]["status"], "pass", checks["drc"]["summary"])
+                if revision == "A":
+                    # Without its file a frozen board can still be read, and the clearance says what it lacks.
+                    original.unlink()
+                    out, found = self.clearance()
+                    self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "position"), ("fit-unchecked", "model")]))
+                    self.assertIn("lid.step (enclosure not loaded)", out["items"][1]["text"])
+                    original.write_text(step, encoding="utf-8")
+                self.edit([{"op": "remove", "id": "Lidded"}], "write")
+        self.assertEqual(authored_files(boxed.parent), before)
+
+    def test_release_brings_the_models_of_a_board(self):
+        post, tall, packed = self.tall(("propose_rule_change", {"changes": [{"action": "add", "type": "componentHeight", "name": "Low", "set": {"max": 5}}]}))
+        order = {"build": 1, "date": "2026-12-26T12:00:00Z"}
+        with self.server(tall, "--allow-write"):
+            asked = {"job": "Everything", "date": order["date"], "revision": "A", "overrides": [{"check": "drc", "reason": "The post may stand out"}]}
+            own = self.call("release", dict(asked, mode="write"))
+            drc, = [c["summary"] for c in self.call("release", dict(asked, mode="plan"))["checks"] if c["id"] == "drc"]
+        models = lambda files: {Path(name).name: archive.read(name) for f in files if f["path"].endswith(".zip") for archive in [zipfile.ZipFile(f["path"])] for name in archive.namelist() if name.endswith(".step")}  # noqa: E731
+        with self.product("--allow-write"):
+            self.edit([{"op": "add_board", "name": "Tall", "project": "../Tall/Tall.waffle", "revision": "A"}], "write")
+            plan = self.call("release_assembly", dict(order, dry_run=True))["untrusted_design_text"]
+            key, = [j["key"] for j in plan["jobs"] if j["name"] == "Tall"]
+            # The board has no position in the product, but its own rules measure its parts.
+            self.assertEqual([c["summary"] for c in plan["checks"] if c["id"] == key + "/drc"], [drc])
+            order.update(jobs={key: "Everything"}, overrides=[{"check": key + "/drc", "reason": "The post may stand out"}])
+            made = self.call("release_assembly", order)
+            self.assertEqual(made["ok"], True)
+            step, = models(made["files"]).values()
+            self.assertEqual([step], list(models(own["files"]).values()), "the same 3D model as in a release of the board itself")
+            self.assertNotIn("post.step", " ".join(made["untrusted_design_text"]["notes"]))
+            packed.write_bytes(packed.read_bytes()[:-8] + bytes(8))
+            made = self.call("release_assembly", order)
+            self.assertIn("Tall-A: 1 3D model could not be read: post.step.", " ".join(made["untrusted_design_text"]["notes"]))
+            self.assertNotEqual(list(models(made["files"]).values()), [step])
 
     def test_release(self):
         with self.product():
