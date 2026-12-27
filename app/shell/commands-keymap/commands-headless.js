@@ -556,13 +556,15 @@ globalThis.WaffleCommandsHeadless = (() => {
     edit_components: {run(p, a) {
       if (!Array.isArray(a.changes) || !a.changes.length) fail("Give at least one component change.");
       const scopedDoc = a.document_id != null ? docOf(p, a) : null;
-      const defs = defsOf(p), updated = [], poses = new Map(), renamed = new Map();
+      const defs = defsOf(p), PA = globalThis.WafflePCBAppearance, D = globalThis.WaffleDesignators;
+      const updated = [], poses = new Map(), renamed = new Map(), fieldWarnings = [];
       const set = (doc, ids, key, value, o) => {
         const {skipped: [no, ...more], inserted} = WafflePCBEdit.applyField(doc, p, ids, key, value, defs, {includeLocked: true, ...o});
         if (no) fail((more.length ? "" : "Component " + (doc.items.find(i => i.id === no.id).ref || no.id) + ": ") + no.reason);
         return inserted;
       };
-      const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt", "designator_height", "show_ref"];
+      const editKeys = ["ref", "value", "x", "y", "angle", "mirror", "layer", "link", "dnp", "parameters", "refAt", "valueAt",
+        "designator_placement", "designator_height", "show_ref", "show_value"];
       // Every where is resolved against the design as it was read, before the first change applies (without document_id, the query refuses).
       const selected = a.changes.map(c => {
         if (c?.where == null) return c?.expect_count != null ? fail(UNUSED_COUNT) : null;
@@ -631,7 +633,39 @@ globalThis.WaffleCommandsHeadless = (() => {
             const lk = String(c.link).trim();
             if (lk) item.link = lk; else delete item.link;
           }
-          if (c.dnp != null) { if (c.dnp) item.dnp = true; else delete item.dnp; }
+          if (c.dnp != null) {
+            if (c.dnp) item.dnp = true;
+            else {
+              const def = defs.get(item.def);
+              const secondary = item.doNotPopulate === true || item.populate === false || item.fitted === false ||
+                /(^|[\s_/(\[,;-])(dnp|dni|dnf|no ?pop|not ?fitted|no ?fit|no ?stuff|do not (?:populate|fit|place|stuff|mount))($|[\s_/)\],;-])/i.test(String(item.value || "")) ||
+                (globalThis.WaffleBOM?.isDnp ? globalThis.WaffleBOM.isDnp({...item, dnp: undefined}, def)
+                  : Object.keys({...def?.parameters, ...item.parameters}).some(k => /^(dnp|dni|dnf|do not populate|donotpopulate|do not fit|not fitted|notfitted|no pop|nopop|no stuff|fitted|populate|populated|stuff|stuffed|fit|variant|assembly|bom status|status)$/i.test(k.trim())));
+              if (secondary) item.dnp = false; else delete item.dnp;
+            }
+          }
+          // Explicit PCB designator placement: {x, y, angle?, height?} (centre-anchored, part-local mm) or null to clear.
+          if (Object.hasOwn(c, "designator_placement")) {
+            if (targetDoc.kind !== "pcb") fail("changes[" + idx + "].designator_placement positions a PCB designator; " + (item.ref || item.id) + " is on schematic sheet " + targetDoc.name + ". Pass a PCB layout's document_id.");
+            if (c.designator_placement === null) {
+              if (c.designator_height != null) fail("changes[" + idx + "]: cannot combine designator_placement: null with designator_height.");
+              delete item.designator;
+            } else {
+              const dp = c.designator_placement;
+              if (!dp || typeof dp !== "object" || Array.isArray(dp)) fail("changes[" + idx + "].designator_placement must be an object or null.");
+              const cur = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator : null;
+              const seeded = !cur && (dp.x == null || dp.y == null) ? drawnDesignator(targetDoc, item, defs.get(item.def)) : null;
+              const base = cur || seeded;
+              const x = dp.x ?? base?.x, y = dp.y ?? base?.y;
+              if (!Number.isFinite(x) || !Number.isFinite(y)) fail("changes[" + idx + "].designator_placement requires finite x and y.");
+              const angle = dp.angle ?? base?.angle ?? 0;
+              if (!Number.isFinite(angle)) fail("changes[" + idx + "].designator_placement.angle must be finite.");
+              const height = dp.height ?? cur?.height ?? D?.defaults?.height ?? .8;
+              if (!Number.isFinite(height) || !(height > 0)) fail("changes[" + idx + "].designator_placement.height must be positive.");
+              item.designator = {x: Number(x), y: Number(y), angle: Number(angle), height: Number(height)};
+              if (seeded?.hidden && c.show_ref == null) item.showRef = false;
+            }
+          }
           // The board designator's text height (its stroke follows the height, WaffleDesignators.metrics) and whether it shows.
           // A part with no placed designator gets one where the board draws its reference now, so it stays drawn at the new height.
           if (c.designator_height != null) {
@@ -639,9 +673,20 @@ globalThis.WaffleCommandsHeadless = (() => {
             const {hidden, ...placed} = Number.isFinite(item.designator?.x) && Number.isFinite(item.designator?.y) ? item.designator :
               drawnDesignator(targetDoc, item, defs.get(item.def)) || fail("changes[" + idx + "].designator_height: the board draws no designator for " + (item.ref || item.id) + " to resize. Run place_designators first.");
             item.designator = {...placed, height: c.designator_height};
-            if (hidden) item.showRef = false;
+            if (hidden && c.show_ref == null) item.showRef = false;
           }
-          if (c.show_ref != null) { if (c.show_ref) delete item.showRef; else item.showRef = false; }
+          if (c.show_ref != null) {
+            if (c.show_ref) {
+              if (targetDoc.kind === "pcb" && Array.isArray(item.hiddenBoardLabels) && item.hiddenBoardLabels.some(r => r.field === "ref")) item.showRef = true;
+              else delete item.showRef;
+            } else item.showRef = false;
+          }
+          if (c.show_value != null) {
+            if (c.show_value) {
+              if (targetDoc.kind === "pcb" && Array.isArray(item.hiddenBoardLabels) && item.hiddenBoardLabels.some(r => r.field === "value")) item.showValue = true;
+              else delete item.showValue;
+            } else item.showValue = false;
+          }
           if (Object.hasOwn(c, "parameters")) {
             if (c.parameters === null) delete item.parameters;
             else {
@@ -657,6 +702,22 @@ globalThis.WaffleCommandsHeadless = (() => {
           }
           if (Object.hasOwn(c, "valueAt")) {
             if (c.valueAt === null) delete item.valueAt; else item.valueAt = [Number(c.valueAt[0]), Number(c.valueAt[1])];
+          }
+          if (targetDoc.kind === "pcb") {
+            const st = PA?.designatorState ? PA.designatorState(targetDoc, item)
+              : {hasDesignator: !!item.designator, hasBoardLabels: Array.isArray(item.boardLabels), hidden: item.showRef === false};
+            const who = item.ref || item.id;
+            if (Object.hasOwn(c, "refAt") && c.refAt !== null) {
+              if (st.hasDesignator) fieldWarnings.push(who + ": refAt (left-anchored fallback) is shadowed by the explicit centre-anchored designator and has no visible PCB effect. Use designator_placement to move it, or set designator_placement to null to fall back to refAt.");
+              else if (st.hasBoardLabels) fieldWarnings.push(who + ": refAt is shadowed by imported boardLabels and has no visible PCB effect. Use designator_placement to position the PCB designator.");
+              if (st.hidden) fieldWarnings.push(who + ": the PCB designator is hidden (show_ref is false). Pass show_ref: true to make it visible.");
+            }
+            if (Object.hasOwn(c, "designator_placement") && c.designator_placement !== null && st.hidden) {
+              fieldWarnings.push(who + ": the PCB designator is hidden (show_ref is false). Pass show_ref: true to make it visible.");
+            }
+            if (Object.hasOwn(c, "valueAt") && c.valueAt !== null) {
+              fieldWarnings.push(who + ": valueAt applies to schematic components only and has no visible PCB effect.");
+            }
           }
           updated.push({id: item.id, document_id: targetDoc.id, ref: item.ref, value: item.value});
         }
@@ -676,7 +737,7 @@ globalThis.WaffleCommandsHeadless = (() => {
         settleBoard(p, p.documents.find(x => x.id === docId));
       }
       A().validate(p, {normalize: false});
-      const warnings = [...poses].map(([sd, values]) => offGridWarning(sd, sd.items.filter(i => values.has(i.id)), defs)).filter(Boolean);
+      const warnings = [...fieldWarnings, ...[...poses].map(([sd, values]) => offGridWarning(sd, sd.items.filter(i => values.has(i.id)), defs)).filter(Boolean)];
       return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(split ? {split_wire: true} : {}),
         ...(warnings.length ? {warnings} : {})};
     }},

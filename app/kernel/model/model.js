@@ -2813,6 +2813,11 @@ globalThis.Waffle = (() => {
             if(i.boardLabels!=null)yield* boardLabels(i.boardLabels);
             if(i.hiddenBoardLabels!=null)yield* boardLabels(i.hiddenBoardLabels);
           }
+          if(i.designator!=null){
+            const dg=i.designator;
+            if(i.kind!=="part"||!obj(dg)||!xy(dg.x)||!xy(dg.y)||dg.angle!=null&&!xy(dg.angle)||dg.height!=null&&(!xy(dg.height)||!(dg.height>0)))invalid();
+          }
+          if(i.kind==="part"&&(i.showRef!=null&&typeof i.showRef!=="boolean"||i.showValue!=null&&typeof i.showValue!=="boolean"))invalid();
           if(i.kind==="label")sourceText(i);
           keepout(i);
         }

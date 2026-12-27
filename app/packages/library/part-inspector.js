@@ -94,11 +94,14 @@ globalThis.WafflePartInspector = (() => {
     const next = [];
     // Immediately applied settings are switches. On a board they sit under "Show on board"; the names stay.
     const shown = group("Show on board"), grouped = shown !== section && shown !== group();
-    const showRef = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Designator" : "Show designator", part.showRef !== false,
-      on => edit(p => { if (on) delete p.showRef; else p.showRef = false; }), "Show designator");
-    const showValue = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Comment" : "Show comment", part.showValue !== false,
-      on => edit(p => { if (on) delete p.showValue; else p.showValue = false; }), "Show comment");
-    next.push(() => { showRef.checked = part.showRef !== false; showValue.checked = part.showValue !== false; });
+    const hasHidden = (p, field) => pcb && Array.isArray(p.hiddenBoardLabels) && p.hiddenBoardLabels.some(a => a.field === field);
+    const refShown = p => hasHidden(p, "ref") && !p.designator ? p.showRef === true : p.showRef !== false;
+    const valShown = p => hasHidden(p, "value") ? p.showValue === true : p.showValue !== false;
+    const showRef = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Designator" : "Show designator", refShown(part),
+      on => edit(p => { if (on) { if (hasHidden(p, "ref")) p.showRef = true; else delete p.showRef; } else p.showRef = false; }), "Show designator");
+    const showValue = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Comment" : "Show comment", valShown(part),
+      on => edit(p => { if (on) { if (hasHidden(p, "value")) p.showValue = true; else delete p.showValue; } else p.showValue = false; }), "Show comment");
+    next.push(() => { showRef.checked = refShown(part); showValue.checked = valShown(part); });
     // The library component: where it comes from, its lifecycle state and the way to change it.
     const S = globalThis.WaffleLibraryStore;
     const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];

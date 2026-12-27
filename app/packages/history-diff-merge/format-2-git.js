@@ -115,12 +115,12 @@ globalThis.WaffleFormat2Git = (() => {
   const geometry = new Set([
     "at", "x", "y", "z", "a", "b", "c", "start", "end", "points", "outline", "poly", "rings",
     "controlPoints", "position", "origin", "centre", "center", "offset", "bounds", "box", "courtyard",
-    "path", "refAt", "valueAt", "angle", "rotation", "sweep", "ccw", "flipped", "mirror", "layer",
+    "path", "refAt", "valueAt", "designator", "boardLabels", "angle", "rotation", "sweep", "ccw", "flipped", "mirror", "layer",
     "r", "w", "h", "radius", "width", "height", "size", "diameter", "drill", "drillX", "drillY", "slot",
   ]);
   // These PCB part fields are independently authored. Each field's token is still atomic.
   // Keep the conservative geometry group when a change also touches other geometry fields.
-  const pcbPartPlacement = new Set(["at", "angle", "layer", "refAt", "valueAt"]);
+  const pcbPartPlacement = new Set(["at", "angle", "layer", "refAt", "valueAt", "designator", "boardLabels"]);
   const headerPolicy = new Set(["requires", "compatibleWith", "readerRequires"]);
   const documentPath = new Set(["docKind", "name", "path"]);
   const fieldPriority = key => key === "kind" ? 0 : key === "formatVersion" ? 1 : key === "id" ? 2 : 3;
