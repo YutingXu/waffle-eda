@@ -1811,11 +1811,14 @@ globalThis.WaffleCanvas = (() => {
       const stage=globalThis.WaffleNavHost&&WaffleFollow.stage;
       if(!repaint||!stage&&(!slow||typeof setTimeout!=="function"))return boardConnectivity(doc,defs);
       // The sliced pass (connectivity-live.js) is still loading: wait for it, as for the pours' contacts,
-      // rather than read the whole board in one task, and draw again once it is there.
-      const L=globalThis.WaffleLazy;
-      if(stage&&!globalThis.WaffleConnectivityLive&&!c.liveFailed&&L?.need&&L.modules?.().includes("WaffleConnectivityLive")){
-        if(!c.requestedLive){c.requestedLive=true;L.need("WaffleConnectivityLive").then(()=>repaint?.(),error=>{c.liveFailed=true;globalThis.WaffleDiagnostics?.failed?.(error);repaint?.();});}
-        return connectivity?.doc===doc?connectivity.result:null;
+      // rather than read the whole board in one task, and draw again once it is there. If it does not load, that is
+      // told, and there are no lines: those of the board as it was would say of nets now joined that they are open.
+      if(stage&&!globalThis.WaffleConnectivityLive){
+        if(!c.requestedLive){
+          c.requestedLive=true;
+          globalThis.WaffleLazy?.need?.("WaffleConnectivityLive").then(()=>repaint?.(),error=>{c.liveFailed=true;globalThis.WaffleDiagnostics?.failed?.(error);repaint?.();});
+        }
+        return !c.liveFailed&&connectivity?.doc===doc?connectivity.result:null;
       }
       if(deferred?.doc!==doc||deferred.rev!==rev||!deferred.job?.current()){
         cancelAirwires();
@@ -1828,8 +1831,8 @@ globalThis.WaffleCanvas = (() => {
           cancelAirwires();
           if(use){boardConnectivity(doc,cache.defs);repaint();}
         };
-        if(stage)request.job=globalThis.WaffleConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.WaffleUndoStore,stage,canvas,ready,
-          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc))||stage("view",canvas,run);
+        if(stage)request.job=WaffleConnectivityLive.deferAirwires(doc,cache.defs,globalThis.WaffleUndoStore,stage,canvas,ready,
+          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc));
         else{const timer=setTimeout(run,30);request.job={current:()=>deferred===request,cancel:()=>clearTimeout(timer)};}
       }
       return connectivity?.doc===doc?connectivity.result:null;
