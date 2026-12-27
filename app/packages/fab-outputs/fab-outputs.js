@@ -583,11 +583,13 @@ globalThis.WaffleFabOutputs = (() => {
       note("Drilled objects with an unresolved layer span were treated as through holes.");
       return [0, stack.length - 1];
     }
-    // `here`: the layers the hole meets, where they are not all of its span (hereOf). `stated`: the first and last of them.
-    function drillOperations(pad, parent, span, meta, here) {
+    // `stated`: the first and last layer its region has of those the hole is drilled through (`span`), where that is not all
+    // of them. The layers it was drawn on have no say: every hole of a drill file must give the same two.
+    function drillOperations(pad, parent, span, meta) {
       if (options?.collectDrills === false || !(pad.drill > 0)) return;
       boreCopper ??= material.datum(doc, defs).copper;
       let laser;
+      const here = hereOf({kind:"via",x:pad.x,y:pad.y,fromLayer:stack[span[0]],toLayer:stack[span[1]]}, parent);
       const stated = keys => keys?.length ? {stated: [stackIndex.get(keys[0]), stackIndex.get(keys.at(-1))]} : null;
       material.visitPad(pad, parent, stack, boreCopper, [], null, (_, bore, operation) => {
         const {at,endpoints,via} = operation, d = bore.cutter.diameter;
@@ -734,7 +736,7 @@ globalThis.WaffleFabOutputs = (() => {
         add(mask.face + " mask", {t: "flash", at, pad:land, mask, ruleDefault:maskRules?.defaultExpansion, use:"via", span:sp, sourceId:fid});
       const ipc = v.ipc4761 && v.ipc4761 !== "none" ? VS.ipcCode(v) : undefined;
       if (!(d > 0)) note("Vias without a drill size have no drill hit.");
-      const laser = drillOperations(v,parent,sp,{ipc,net:v.net || "",sourceId:fid},here);
+      const laser = drillOperations(v,parent,sp,{ipc,net:v.net || "",sourceId:fid});
       if (laser) note("Microvias are listed in separate laser-drill (-Microvia) files.");
       else if (sp[0] !== 0 || sp[1] !== stack.length - 1) note("Blind or buried vias are drilled from separate layer-pair files.");
       if (ipc && /^(III|IV|V|VI|VII)/.test(ipc)) note("Plugged or filled vias (IPC-4761) are tagged with their type in the drill files.");
@@ -779,8 +781,7 @@ globalThis.WaffleFabOutputs = (() => {
         add(layer + " paste",{t:"flash",...paste});
       if (d > 0) {
         if (d > Math.min(w, h) + 1e-6) note("Pads whose drill exceeds the pad size were drilled at the hole size.");
-        // (One on a layer that is no copper is drilled as one on Multi: through all the layers its region has.)
-        drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta,sp || copper(layer) ? here : hereOf({x:p.x,y:p.y,drill:d,layer:"Multi"},parent));
+        drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta);
       }
     }
 

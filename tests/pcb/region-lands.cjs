@@ -213,6 +213,18 @@ test("the layers a drill file names do not depend on which hole comes first, wit
     assert.deepEqual(drillRows(b).map(r => r.split(" | ").slice(1, 4).join(" ")), [`L${lo}-L${hi} ${kind === "Plated" ? "Plated" : "Non-plated"} ${items.length}`], said);
   }
 });
+test("a drill file names the layers its region has of the span that is drilled, whatever layers its first hole was drawn on", () => {
+  const three = allFlex(["Top", ...INNER]), odd = (fromLayer, toLayer) => via("odd", 45, 10, {fromLayer, toLayer});
+  for (const [said, holes, o, names] of [["one layer left", [odd("Top", "Inner 1"), via("t", 45, 20)], allFlex(), [1, 2]], ["one left at the other end", [odd("Inner 2", "Bottom"), via("t", 45, 20)], three, [1, 3]],
+    ["two layers left", [odd("Inner 1", "Bottom"), via("t", 45, 20)], three, [1, 3]], ["a pad with a span", [pad("odd", 45, 10, {fromLayer: "Top", toLayer: "Inner 1"}), {...odd("Top", "Inner 1"), id: "t", y: 20}], {}, [2, 2]]])
+    for (const items of [holes, [...holes].reverse(), [holes[0]]]) {
+      const b = board(items, o), files = build(b).files.filter(f => /\.TXT$/.test(f.name) && /TF\.FileFunction/.test(f.content)), order = said + ": " + items.map(i => i.id);
+      assert.deepEqual(files.map(f => [f.content.match(/FileFunction,\w+,(\d+),(\d+)/).slice(1).map(Number), f.content.match(/^X/gm).length]), [[names, items.length]], order);
+      const model = FO.analyse(b.p, b.d, {}), stack = (model.model || model).stack, [from, to] = names.map(n => stack[n - 1].toUpperCase().replace(" ", "_"));
+      assert.equal(WaffleIPC2581.build(b.p, b.d, {date}).content.match(/<Layer name="DRILL[^>]*>\s*<Span ([^>]*)\/>/)[1].trim(), `fromLayer="${from}" toLayer="${to}"`, order);
+      assert.ok(WaffleODB.build(b.p, b.d.id, {date: date.toISOString()}).bytes.length, order);
+    }
+});
 test("the drill table has one row for one drill", () => {
   const b = board([via("a", 10, 5), via("b", 45, 5), via("c", 10, 12, {fromLayer: "Inner 1", toLayer: "Inner 2"}), via("d", 45, 12, {fromLayer: "Inner 1", toLayer: "Inner 2"}), via("e", 10, 20, {fromLayer: "Top", toLayer: "Inner 2"}), via("f", 45, 20, {fromLayer: "Top", toLayer: "Inner 2"})]);
   assert.deepEqual(drillRows(b).map(r => r.split(" | ").slice(1, 4).join(" ")), ["L1-L4 Plated 1", "L2-L3 Plated 1", "L1-L3 Blind (PTH) 1", "L2-L3 Blind (PTH) 1", "L2-L3 Buried (PTH) 2"]);
