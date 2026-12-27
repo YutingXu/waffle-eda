@@ -392,6 +392,31 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   assert.throws(()=>W.deleteItems(p,{designators:["R1"]}),/Name the document/);
   assert.equal(W.deleteItems(p,{designators:["R1"],document:p.documents[0].id}).removed.length,1);
 }
+// A footprint drawn with its pads on the bottom for a part on the top (a contact, a socket) is used as drawn there, and
+// turned over for a part on the bottom.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const [bR,bC]=["R1","C1"].map(ref=>parts(pcb).find(i=>i.ref===ref)),std=p.library.find(d=>d.id==="std-r"),contact={...A.clone(std),id:"contact",name:"Contact"};
+  contact.footprint.name="CONTACT";for(const q of contact.footprint.pads){q.layer="Bottom";q.y=1;}
+  p.library.push(contact);WaffleBoardEdit.flip(pcb,p,[bC.id]);
+  for(const i of sch.items)if(["R1","C1"].includes(i.ref))i.def="contact";
+  E.execute(p,E.plan(p,{board:pcb.id}));
+  const lands=i=>[...new Set(p.library.find(d=>d.id===i.def).footprint.pads.map(q=>q.layer))];
+  assert.equal(bR.def,"contact");assert.deepEqual(lands(bR),["Bottom"]);
+  assert.equal(bC.layer,"Bottom");assert.equal(p.library.find(d=>d.id===bC.def).mirrorOf,"contact");assert.deepEqual(lands(bC),["Top"]);
+}
+// The other way, the component made for the schematic has the footprint as its library draws it, not as an imported bottom part lies.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const bR=parts(pcb).find(i=>i.ref==="R1"),std=p.library.find(d=>d.id==="std-r"),fp={...A.clone(std.footprint),name:"R_board"};for(const q of fp.pads){q.layer="Top";q.y=.25;}
+  const over=A.pcbMirror.footprint(fp);
+  p.library.push({id:"r-below",name:"R below",prefix:"R",category:"KiCad footprints",footprint:{...over,pads:over.pads.map(q=>({...q,x:0-q.x,y:0-q.y,angle:((q.angle||0)+180)%360}))}});
+  Object.assign(bR,{def:"r-below",layer:"Bottom"});
+  const plan=E.plan(p,{board:pcb.id,direction:"sch"}),change=plan.changes.find(c=>c.action==="footprint");assert.ok(change.cloneOf);
+  E.execute(p,plan,[change.id]);
+  const made=p.library.find(d=>d.id===sch.items.find(i=>i.ref==="R1").def);
+  assert.equal(made.footprint.name,"R_board");assert.deepEqual(made.footprint.pads.map(q=>[q.number,q.x,q.y,q.layer]),fp.pads.map(q=>[q.number,q.x,q.y,q.layer]));
+}
 // M4. A board with 2,000 parts and 20,000 tracks validates within the test budget.
 {
   const p=A.project("Big",WaffleParts.catalogue),[sch,pcb]=p.documents;

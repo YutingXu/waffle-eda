@@ -154,7 +154,7 @@ globalThis.WaffleEasyEDAProWriter = (() => {
       // Pro board components have no mirror flag: a mirrored part uses its reflected footprint.
       const chosen=item?Waffle.placedFootprint(c.defs,item,board):def?.footprint, alternate=item?.footprintName && chosen && chosen!==def.footprint ? "/"+chosen.name : "";
       // Pro turns a bottom footprint over top to bottom, and the rotation of its component goes with that drawing.
-      const fp=Waffle.pcbMirror.placed({mirror},Waffle.pcbMirror.framed({},chosen,def,c.defs).footprint).footprint;if(!fp)return null;
+      const fp=Waffle.pcbMirror.placed({mirror},Waffle.pcbMirror.framed({layer:bottom?"Bottom":"Top"},chosen,def,c.defs).footprint).footprint;if(!fp)return null;
       const name=(fp.name || def.name || def.id)+(mirror?" (mirrored)":""), key=def.id+alternate+"/"+bottom+(mirror?"/mirror":"");
       if(fpIds.has(key))return fpIds.get(key);
       const fid=uuid("footprint/"+content([name,terminals(fp,"pads"),bottom])), pads=new Map(), defaultNets=new Map();

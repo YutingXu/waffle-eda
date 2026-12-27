@@ -69,6 +69,19 @@ const clone=x=>JSON.parse(JSON.stringify(x));
     assert.equal(defsOf(p).get(byRef(d,ref).def).footprint.name,"M");assert.deepEqual(stands(p,ref),was,ref+" stands as it did with its new part");
     assert.deepEqual(label(),text,ref+" keeps its texts in place");
   }
+  // The offsets of the texts go with the place: turned with the drawing they count from.
+  {
+    const [p,d]=make(),at=ref=>{const i=byRef(d,ref);return A.world(i.refAt,i).map(v=>+v.toFixed(6));};byRef(d,"B1").refAt=[3,1];
+    const was=at("B2"),is=at("B1");S.apply(p,S.planSwap(d,defsOf(p),["B1","B2"],{anchor:"origin",text:true}));
+    assert.deepEqual([at("B1"),at("B2")],[was,is]);
+  }
+  // Label rows that the board keeps for a part of its source turn along, and Undo hears of them.
+  {
+    const [p,d]=make(),i=byRef(d,"B2"),row={field:"ref",text:"B2",at:[1,2],angle:10,layer:"Bottom silk",size:1},touched=[];
+    delete i.boardLabels;i.sourceRecord="r";d.pcbDrawing={annotations:{r:[row]}};
+    S.apply(p,S.planLibrary(d,defsOf(p),"B2","other"),touched);
+    assert.deepEqual(d.pcbDrawing.annotations.r,[{...row,at:[-1,-2],angle:190}]);assert.ok(touched.some(h=>h.doc===d&&h.fields?.includes("pcbDrawing")));
+  }
 }
 // ---------------------------------------------------------------- cycle swap
 {

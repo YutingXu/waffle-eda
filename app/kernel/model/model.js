@@ -1241,7 +1241,7 @@ globalThis.Waffle = (() => {
     function standalone(def,defs){
       const turn=m=>m&&turnedAtRead(def,m,defs)?halfTurn(m):m;
       const fp=f=>f?.model3d?{...f,model3d:turn(f.model3d)}:f,{mirrorOf,mirrorSig,modelTurned,turnedOver,...out}=def;
-      if(turned(def,defs))out.turnedOver=true;
+      if(turned(def,defs))out.turnedOver=true;else if(turnedOver!=null)out.turnedOver=false;
       if(out.model3d)out.model3d=turn(out.model3d);
       if(out.footprint)out.footprint=fp(out.footprint);
       if(Array.isArray(out.footprints))out.footprints=out.footprints.map(fp);
@@ -1253,21 +1253,24 @@ globalThis.Waffle = (() => {
     // (and Waffle's importers of them), or left to right, as a flip here, EAGLE and EasyEDA Standard have it. The angle of
     // a part goes with the drawing its definition holds, so it is a rotation only together with that: ask rotation(), and
     // angleAt() for the way back. A definition that is no mirror of another says when it is drawn left to right (turnedOver).
+    // These take the part (or its layer) too, as a footprint may also be drawn with its pads on the bottom for the top.
     const facing=def=>{
       const pads=def?.footprint?.pads||[],marks=(pads.some(p=>/^(Top|Bottom)$/.test(p.layer||""))?pads:def?.footprint?.shapes||[]).map(p=>p.layer||"");
       return marks.some(l=>/^Bottom/.test(l))&&!marks.some(l=>/^(Top|Silk)/.test(l))?"Bottom":"Top";
     };
-    // Waffle up to 0.8.7 read the bottom footprints of an EAGLE board without the mark. (Those of EasyEDA Standard too, but
-    // nothing in their definitions tells them from those of EasyEDA Pro.)
-    const unmarked=(def,side)=>def.category==="Eagle footprints"&&facing(def)===side;
-    function turned(def,defs,depth=0){
+    const sideOf=part=>part?.layer==="Bottom"?"Bottom":"Top";
+    // Waffle up to 0.8.8 read the bottom footprints of an EAGLE board without the mark: the part's side tells them, or
+    // without one the side they face. (Those of EasyEDA Standard too, but nothing in them tells them from those of Pro.)
+    const eagle=def=>def?.category==="Eagle footprints";
+    function turnedOn(def,defs,side,depth=0){
       const from=def?.mirrorOf&&depth<=8?definitionOf(defs,def.mirrorOf):null;
-      if(from)return !turned(from,defs,depth+1);
+      if(from)return !turnedOn(from,defs,side&&opposite[side],depth+1);
       const over=!!def?.mirrorOf&&def.modelTurned!==false; // a mirror whose original is not here
-      return !!def&&over!==(def.turnedOver??unmarked(def,over?"Top":"Bottom"));
+      return !!def&&over!==(def.turnedOver??(eagle(def)&&(side||facing(def))===(over?"Top":"Bottom")));
     }
-    const angleAt=(def,defs,rotation)=>angle((turned(def,defs)?180:0)-(rotation||0));
-    const rotation=(part,defs,def=definitionOf(defs,part.def))=>angleAt(def,defs,part.angle);
+    const turned=(def,defs,part)=>turnedOn(def,defs,part&&sideOf(part));
+    const angleAt=(def,defs,rotation,part)=>angle((turned(def,defs,part)?180:0)-(rotation||0));
+    const rotation=(part,defs,def=definitionOf(defs,part.def))=>angleAt(def,defs,part.angle,part);
     // The same drawing half a turn round. Lands, paste windows and slots go with their pad, whose angle turns.
     const spin=p=>[0-p[0],0-p[1]],spun=a=>angle((a||0)+180),HALF={at:spin,vector:spin,turn:180,mirror:false,layer:keep,angle:spun,inner:0};
     const spunContour=c=>c.map(g=>g.kind==="arc"?transformArc(g,spin,180):{kind:"line",a:spin(g.a),b:spin(g.b)});
@@ -1295,35 +1298,66 @@ globalThis.Waffle = (() => {
     // A placed part with its footprint in the drawing a format counts from: turned over left to right (over) or not.
     // {item, footprint, spun}: the part and footprint themselves when they are in that drawing already.
     function framed(part,fp,def,defs,over=false){
-      return fp&&turned(def,defs)!==over ? {item:halfTurnedPart(part,def?.model3d||fp.model3d),footprint:halfTurned(fp),spun:true} : {item:part,footprint:fp,spun:false};
+      return fp&&turned(def,defs,part)!==over ? {item:halfTurnedPart(part,def?.model3d||fp.model3d),footprint:halfTurned(fp),spun:true} : {item:part,footprint:fp,spun:false};
     }
     // The drawing in the library: seen from the top and lying there. bottom: the side fp is on now.
-    function drawing(fp,def,defs,bottom=facing(def)==="Bottom",inner=0){
-      const as=framed({},fp,def,defs,bottom).footprint;
+    function drawing(fp,def,defs,bottom,inner=0){
+      const as=framed({layer:bottom?"Bottom":"Top"},fp,def,defs,bottom).footprint;
       return bottom?{...footprint(as,inner),...bodiesDrawn(fp,def,defs,true)}:as;
     }
     // 3D bodies and a model as shown on the definition (its own, or a part's that was given a pose), on that drawing.
     /** @param {any} own */
     function bodiesDrawn(own,def,defs,bottom){
       const {bodies3d,model3d}=own;
-      const spin=turned(def,defs)!==bottom,model=m=>{const at=spin?turnedPose(m):m;return bottom?halfTurn(at):at;};
+      const spin=turned(def,defs,{layer:bottom?"Bottom":"Top"})!==bottom,model=m=>{const at=spin?turnedPose(m):m;return bottom?halfTurn(at):at;};
       return {...(bodies3d&&{bodies3d:bodies3d.map(b=>bodyOn(null,spin?spunBody(b):b))}),...(model3d&&{model3d:model(model3d)})};
     }
-    // def => the definition as a library holds it. A board from another program has the footprints of its bottom parts as
-    // they lie there: known by its parts, as a footprint may also be drawn with bottom pads for a part on the top.
-    function libraryDrawings(project){
-      const defs=new Map((project?.library||[]).map(d=>[d.id,d])),sides=new Map();
-      for(const d of project?.documents||[])if(d.kind==="pcb")for(const i of d.items||[]){
+    // Whether a footprint is drawn as it lies on the bottom. The footprints of another program's board are drawn as its parts
+    // lie, on either side; any other is drawn for the top, also one with its pads on the bottom (a contact, a socket).
+    // placed: the side its parts are on, "Top" when some are.
+    function drawnBelow(def,placed){
+      if(def?.turnedOver===true||placed==="Top")return !!def?.turnedOver;
+      // A component that came from a library has a state.
+      const read=!def?.state&&/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||""),faces=facing(def)==="Bottom";
+      return placed?read||faces:faces&&(!!def.mirrorOf||read&&def.turnedOver!==false);
+    }
+    // Where the parts of a project have its definitions: the side and board of each that is no mirror, and the way to it.
+    function placements(project){
+      const defs=new Map((project?.library||[]).map(d=>[d.id,d])),uses=new Map();
+      const root=def=>{let over=false;for(let k=0,from;k<9&&def?.mirrorOf&&(from=defs.get(def.mirrorOf));k++){def=from;over=!over;}return {def,over};};
+      for(const board of project?.documents||[])if(board.kind==="pcb")for(const i of board.items||[]){
         if(i.kind!=="part")continue;
-        let id=i.def,below=i.layer==="Bottom";
-        for(let k=0,from;k<9&&(from=defs.get(id)?.mirrorOf)&&defs.has(from);k++){id=from;below=!below;}
-        if(sides.get(id)!=="Top")sides.set(id,below?"Bottom":"Top");
+        const {def,over}=root(defs.get(i.def)),side=over?opposite[sideOf(i)]:sideOf(i);
+        if(def&&uses.get(def.id)?.side!=="Top")uses.set(def.id,{side,board});
       }
+      return {defs,uses,root};
+    }
+    // def => the side of the board it lies on as it is drawn. A library, which has no board, holds what is drawn for the top.
+    function lying(project,{uses,root}=placements(project)){
+      const unplaced=project?.documents?.some(d=>d.kind==="pcb")?undefined:"Top";
+      return of=>{const {def,over}=root(of);return drawnBelow(def,uses.get(def?.id)?.side??unplaced)!==over?"Bottom":"Top";};
+    }
+    // The mechanical layer of the same drawing on the other side. A flip here leaves these layers as they are. KiCad, EAGLE
+    // and EasyEDA have them in fixed places; an Altium board pairs any two, and its import keeps only their names.
+    const DRAWN={"Mechanical 13":"Mechanical 14","Mechanical 15":"Mechanical 16","Mechanical 17":"Mechanical 18"};
+    for(const [a,b] of Object.entries(DRAWN))DRAWN[b]=a;
+    function mechanicalTwin(def,names){
+      if(def.category!=="PCB footprints")return name=>DRAWN[name]||name;
+      const word=/bottom|bot(?![a-z])|top/i,plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
+      const sided=Object.entries(names||{}).filter(([,name])=>word.test(name)),at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
+      const twins=new Map(sided.map(([k,name])=>[k,at.get(plain(name,true))||k]));
+      return name=>twins.get(name)||name;
+    }
+    // def => the definition as a library holds it, drawn for the top. A board of another program has the footprints of its
+    // bottom parts as they lie there.
+    function libraryDrawings(project){
+      const at=placements(project),{defs,uses}=at,lies=lying(project,at);
       return def=>{
-        const over=!!def&&!def.mirrorOf&&turned(def,defs),bottom=sides.get(def?.id)==="Bottom"||over&&facing(def)==="Bottom";
-        if(!def?.footprint||!bottom&&!over)return def;
-        const {turnedOver,...out}=def,draw=fp=>drawing(fp,def,defs,bottom);
-        return {...out,...bodiesDrawn({model3d:def.model3d},def,defs,bottom),footprint:draw(def.footprint),...(def.footprints&&{footprints:def.footprints.map(draw)})};
+        if(!def?.footprint||def.mirrorOf||lies(def)!=="Bottom")return def;
+        const {turnedOver,...out}=def,twin=mechanicalTwin(def,uses.get(def.id)?.board.layerNames);
+        const moved=rows=>rows.map(o=>o.layer==null?o:{...o,layer:twin(o.layer)});
+        const draw=fp=>{const own=drawing(fp,def,defs,true);return {...own,shapes:moved(own.shapes),...(own.bodies3d&&{bodies3d:moved(own.bodies3d)})};};
+        return {...out,...bodiesDrawn({model3d:def.model3d},def,defs,true),footprint:draw(def.footprint),...(def.footprints&&{footprints:def.footprints.map(draw)})};
       };
     }
     // def turned over to the other side. modelTurned says that the model's half turn is added when it is read (modelOn).
@@ -1332,8 +1366,8 @@ globalThis.Waffle = (() => {
     // other as it lies in the place of a part of def: on the part's side, and in the drawing the part's angle counts from.
     function inPlaceOf(other,def,defs,bottom){
       if(!other?.footprint)return other;
-      const on=(facing(other)==="Bottom")===bottom?other:mirrored(other),over=turned(def,defs);
-      if(turned(on,defs)===over)return on;
+      const at={layer:bottom?"Bottom":"Top"},on=drawnBelow(other)===bottom?other:mirrored(other),over=turned(def,defs,at);
+      if(turned(on,defs,at)===over)return on;
       const out=standalone(on,defs),model=out.model3d&&{model3d:turnedPose(out.model3d)};
       return {...out,...model,turnedOver:over,footprint:halfTurned(out.footprint),...(out.footprints&&{footprints:out.footprints.map(halfTurned)})};
     }
@@ -1346,7 +1380,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,facing,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

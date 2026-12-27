@@ -1664,7 +1664,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     // 5. Bound ECO parts.
     const placing = [];   // steps 5 and 6: where each part goes
     const placeAs = (id, src) => placing.push({id, to: {side: (src.layer === "Bottom") !== flipSide ? "Bottom" : "Top", ...A().transformItem({x: src.x, y: src.y, angle: src.angle || 0}, xform),
-      over: A().pcbMirror.turned(srcDefs.get(src.def), srcDefs) !== flipSide}});
+      over: A().pcbMirror.turned(srcDefs.get(src.def), srcDefs, src) !== flipSide}});
     for (const {src, targetPart} of bound) {
       itemIdMap.set(src.id, targetPart.id);
       placeAs(targetPart.id, src);

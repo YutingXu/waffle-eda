@@ -961,7 +961,7 @@ globalThis.WaffleSourceCopy = (() => {
   // The copy as read, its parts in the drawings the board has. Altium has every bottom footprint turned over top to bottom, so one
   // turned over here, or added from another program's drawing, reads back half a turn round (Waffle.pcbMirror.turned).
   function inBoardDrawings(reopened,doc,defs,recordOf) {
-    const M=Waffle.pcbMirror,turned=new Set(doc.items.filter(i=>i.kind==="part"&&M.turned(defs.get(i.def),defs)).map(recordOf));
+    const M=Waffle.pcbMirror,turned=new Set(doc.items.filter(i=>i.kind==="part"&&M.turned(defs.get(i.def),defs,i)).map(recordOf));
     if(!turned.size)return reopened;
     const own=new Map(reopened.defs),annotations={...reopened.doc.pcbDrawing?.annotations},items=reopened.doc.items.map(i=>{
       if(!turned.has(i.sourceRecord))return i;

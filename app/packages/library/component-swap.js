@@ -120,7 +120,7 @@ globalThis.WaffleSwap = (() => {
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
     // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
-    const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs);
+    const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs,p);
     const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
@@ -340,14 +340,14 @@ globalThis.WaffleSwap = (() => {
     const find=(docId,id)=>{
       const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
       for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
-    const flips=new Map();
+    const flips=new Map();let lies;
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
     for(const [id,moves] of flips){const flipped=B().place(docs.get(id),project,moves);touched?.push(flipped);}
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
       if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],board=docs.get(op.doc),def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library);
+        const library=[],board=docs.get(op.doc),def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library,lies??=A().pcbMirror.lying(project));
         set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}

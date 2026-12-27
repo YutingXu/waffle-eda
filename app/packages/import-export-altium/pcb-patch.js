@@ -781,7 +781,7 @@ globalThis.WafflePCBPatch = (() => {
           turnDeg=((-(after.angle||0)-base)%360+360)%360;
           if(Math.abs(turnDeg-360)<1e-12||Math.abs(turnDeg)<1e-12)turnDeg=0;
           // Altium counts from a bottom footprint turned over top to bottom; a flip here holds one turned over left to right.
-          const over=Waffle.pcbMirror.turned(context.afterDefs?.get(after.def),context.afterDefs)?180:0;
+          const over=Waffle.pcbMirror.turned(context.afterDefs?.get(after.def),context.afterDefs,after)?180:0;
           let nextRot=((base+turnDeg+over)%360+360)%360;
           if(Math.abs(nextRot-360)<1e-12||Math.abs(nextRot)<1e-12)nextRot=0;
           output=setProp(output,"ROTATION",delphiFloat(nextRot),label);
@@ -2002,7 +2002,7 @@ globalThis.WafflePCBPatch = (() => {
       const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
       const compUid=nextUid("comp/"+item.id);
       const ownName=R.cleanField(fp.name||def.name||item.ref||"Footprint").trim(),pattern=R.plainName(ownName);
-      const rotAlt=R.mod((Waffle.pcbMirror.turned(def,context.afterDefs)?180:0)-(item.angle||0),360);
+      const rotAlt=R.mod((Waffle.pcbMirror.turned(def,context.afterDefs,item)?180:0)-(item.angle||0),360);
       const compFields=[
         ...(allExplicit?[["ID",owner]]:[]),
         ["SELECTION","FALSE"],["LAYER",side==="Bottom"?"BOTTOM":"TOP"],

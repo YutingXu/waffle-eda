@@ -98,6 +98,7 @@ parts half a turn off, as it always did.
 
 The immutable `turned-over-footprints` project carries the optional field `turnedOver: true` on a definition whose bottom
 footprint was turned over left to right and which mirrors no other definition, as EAGLE and EasyEDA Standard boards import.
+An EAGLE import also writes `false`, for a package that was not turned over: without the field, the side of its parts tells.
 A flip here turns a footprint over the same way and is known by `mirrorOf`. Altium, KiCad and EasyEDA Pro turn it over top
 to bottom, which is half a turn round from that, so the field decides the rotation that files for them, pick and place
 files and fabrication data state. The geometry is stored as drawn either way. Releases 0.8.0 to 0.8.8 open, draw and re-save

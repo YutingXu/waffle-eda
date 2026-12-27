@@ -228,14 +228,14 @@ interface WaffleModelAPI {
     modelOn(part: any, def: any, base: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
     /** The definition cut loose from the one it mirrors, its model turned as it was shown. */
     standalone(def: any, defs?: Map<string, Definition> | Record<string, Definition>): any;
-    /** The side a definition's footprint is drawn on. */
-    facing(def: any): "Top" | "Bottom";
-    /** Whether a definition's footprint is drawn half a turn round from the drawing part rotations count from: a bottom one turned over left to right. */
-    turned(def: any, defs?: Map<string, Definition> | Record<string, Definition>): boolean;
+    /** def => the side of the board its footprint lies on as it is drawn, told by the project's parts. */
+    lying(project: any): (def: any) => "Top" | "Bottom";
+    /** Whether a definition's footprint is drawn half a turn round from the drawing part rotations count from: a bottom one turned over left to right. part: the part that has it, or its layer. */
+    turned(def: any, defs?: Map<string, Definition> | Record<string, Definition>, part?: any): boolean;
     /** A part's rotation as Altium and KiCad count it: degrees counter-clockwise, seen from the top, for both sides. */
     rotation(part: any, defs?: Map<string, Definition> | Record<string, Definition>, def?: any): number;
     /** The angle a part of this definition has for a rotation, and the rotation for its angle. */
-    angleAt(def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, rotation: number | null | undefined): number;
+    angleAt(def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, rotation: number | null | undefined, part?: any): number;
     /** A part's source label rows once its footprint's drawing is half a turn round. */
     labelsTurned<R extends object>(rows: readonly R[]): R[];
     /** The part standing as it did, once its footprint's drawing is half a turn round. base: the model of its definition. */
@@ -243,9 +243,11 @@ interface WaffleModelAPI {
     /** The part and its footprint in the drawing a format counts from: turned over left to right (over) or top to bottom. */
     framed(part: any, footprint: any, def: any, defs?: Map<string, Definition> | Record<string, Definition>, over?: boolean): {item: any; footprint: any; spun: boolean};
     /** The footprint as the library draws it: on the top, seen from there. bottom: whether it is on the bottom now. */
-    drawing(footprint: any, def: any, defs?: Map<string, Definition> | Record<string, Definition>, bottom?: boolean, inner?: number): any;
+    drawing(footprint: any, def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, bottom: boolean, inner?: number): any;
     /** 3D bodies and a model, as shown on the definition, on that drawing. */
     bodiesDrawn(own: {bodies3d?: any[]; model3d?: any}, def: any, defs: Map<string, Definition> | Record<string, Definition> | undefined, bottom: boolean): {bodies3d?: any[]; model3d?: any};
+    /** layer => the mechanical layer that has the same drawing on the other side. names: the layerNames of the definition's board. */
+    mechanicalTwin(def: any, names?: Record<string, string>): (layer: string) => string;
     /** def => the definition as a library holds it, whichever side of an imported board its parts lie on. */
     libraryDrawings(project: any): (def: any) => any;
     /** The definition turned over to the other side. */

@@ -973,7 +973,7 @@ globalThis.WafflePickAndPlace = (() => {
       : (bottomConventionOf(opts.bottomConvention) ? defaultBottomOffsetSign(bottomConvention) : profile.bottomOffsetSign);
 
     // Counter-clockwise seen from the top, as Altium and KiCad state it for both sides.
-    const baseRotation = globalThis.Waffle.pcbMirror.angleAt(def, defs, item?.angle);
+    const baseRotation = globalThis.Waffle.pcbMirror.angleAt(def, defs, item?.angle, {layer: resolvedSide});
     let sideRotation = baseRotation;
     if (resolvedSide === "Bottom") {
       if (bottomConvention === "bottom-view-mirror") sideRotation = normalizeAngle(180 - baseRotation, "[0,360)");

@@ -77,19 +77,19 @@ globalThis.WaffleBoardEdit = (() => {
     return fresh;
   }
   // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
-  // what the library gained or changed.
-  function definitionOn(doc, project, def, side, library = []) {
-    return A().pcbMirror.facing(def) === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
+  // what the library gained or changed. lies: pcbMirror.lying(project), for a caller that asks for many.
+  function definitionOn(doc, project, def, side, library = [], lies = A().pcbMirror.lying(project)) {
+    return lies(def) === side ? def : counterpart(project, def, null, {inner: innerCount(doc, new Map(project.library.map(d => [d.id, d]))), library});
   }
   /**
    * Gives a board part another definition, on the side the part is on, and leaves it standing as it stood: its angle and
    * texts go with the drawing of the definition (pcbMirror.turned), and an imported bottom footprint is drawn the other
    * way round. library collects as in definitionOn. Returns the definition the part got.
    */
-  function redefine(doc, project, part, def, library = []) {
-    const M = A().pcbMirror, on = definitionOn(doc, project, def, isBottom(part) ? "Bottom" : "Top", library);
+  function redefine(doc, project, part, def, library, lies) {
+    const M = A().pcbMirror, on = definitionOn(doc, project, def, isBottom(part) ? "Bottom" : "Top", library, lies);
     const defs = new Map(project.library.map(d => [d.id, d])), was = defs.get(part.def), rows = doc.pcbDrawing?.annotations;
-    if (was && M.turned(was, defs) !== M.turned(on, defs)) {
+    if (was && M.turned(was, defs, part) !== M.turned(on, defs, part)) {
       Object.assign(part, M.halfTurnedPart(part, was.model3d || A().placedFootprint(defs, part, doc)?.model3d));
       if (Array.isArray(rows?.[part.sourceRecord])) rows[part.sourceRecord] = M.labelsTurned(rows[part.sourceRecord]);
     }
@@ -186,7 +186,7 @@ globalThis.WaffleBoardEdit = (() => {
     let inner;
     return {steps: moves.map(({id, to}) => {
       const item = byId.get(id), mirror = to.side != null && isBottom(item) !== (to.side === "Bottom"), angle = item.angle || 0;
-      const other = to.over != null && A().pcbMirror.turned(defs.get(item.def), defs) !== (to.over !== mirror);
+      const other = to.over != null && A().pcbMirror.turned(defs.get(item.def), defs, item) !== (to.over !== mirror);
       const turn = to.angle == null ? 0 : to.angle + (other ? 180 : 0) + (mirror ? angle : -angle);
       return {id, T: A().boardTransform([item.x, item.y], [to.x ?? item.x, to.y ?? item.y], turn, mirror, mirror ? inner ??= innerCount(doc, defs) : 0)};
     })};

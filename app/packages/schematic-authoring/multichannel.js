@@ -668,8 +668,8 @@ globalThis.WaffleMultichannel = (() => {
         // text positions and only changes side when a mirrored copy needs it to.
         const move = {id:tp.id, to, set, unset}, M = A().pcbMirror;
         // The reference's angle, turn and texts go with its footprint's drawing; an imported bottom one is drawn half a turn round.
-        if (same || turn.mirror || sideOf(tp) === sideOf(rp)) to.over = M.turned(defs.get(rp.def), defs) !== !!turn.mirror;
-        const from = to.over != null && !same && to.over !== M.turned(defs.get(tp.def), defs) ? M.halfTurnedPart(rp) : rp;
+        if (same || turn.mirror || sideOf(tp) === sideOf(rp)) to.over = M.turned(defs.get(rp.def), defs, rp) !== !!turn.mirror;
+        const from = to.over != null && !same && to.over !== M.turned(defs.get(tp.def), defs, tp) ? M.halfTurnedPart(rp) : rp;
         if (same) {
           set.def = rp.def; if (rp.layer != null) set.layer = rp.layer; else unset.push("layer");
           to.side = sideOf(rp);
