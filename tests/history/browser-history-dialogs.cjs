@@ -376,7 +376,7 @@ async function mergeEarlierCopper(page) {
     const words = P.polygonSignatures(doc, defs, {project: base, signatureVersion: 5}), rows = doc.items.filter(i => i.kind === "polygon" && words[i.id]);
     for (const row of rows) row.copperBasis = {...row.copperBasis, inputs: words[row.id]};
     delete doc.pcbDrawing.pourSignatures; delete doc.pcbDrawing.pourSignatureVersion;
-    const files = [0, 1, 2].map(k => { const p = structuredClone(base); if (k) board(p).items.push({id: "side" + k, kind: "label", layer: "Top Overlay", x: 300, y: 10 * k, text: "Side", size: 1, angle: 0}); return p; });
+    const files = [0, 1, 2].map(k => { const p = structuredClone(base); if (k) board(p).items.push({id: "side" + k, kind: "label", layer: "Top Overlay", x: 300, y: 10 * k, text: "Side", size: 1, angle: 0}); WaffleCopper.reads(board(p)); return p; }); // (as a saved design is read)
     globalThis.WaffleProjectArchiveUI = {...A, chooseReference: async () => ({name: "Board.zip", project: files.shift()})};
     try { await merge.openFiles(h); } finally { globalThis.WaffleProjectArchiveUI = A; }
     return [rows.length, doc.pcbDrawing.pours.length > 0];
