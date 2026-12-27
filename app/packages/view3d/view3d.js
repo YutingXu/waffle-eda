@@ -709,23 +709,16 @@ void main(){
       // A pending job held the old view. Keep its dirty layers for the new view.
       c.layerJob?.cancel();
     }
-    c.revision = revision;
-    c.versions = versions;
-    c.geometryView = geometry;
-    c.geometryRevision = next;
+    Object.assign(c, {revision, versions, geometryView: geometry, geometryRevision: next});
     return c;
   }
   // Puts the bodies that stand in for the lost parts in the model, and gives them. standIn: that of WaffleSTEP.
-  function standIns(standIn, model, lost) {
-    const had = new Set(model.parts);
-    model.parts = standIn(model.parts, lost);
-    return model.parts.filter(p => !had.has(p));
-  }
+  const standIns = (standIn, model, lost) => { const had = new Set(model.parts); model.parts = standIn(model.parts, lost); return model.parts.filter(p => !had.has(p)); };
   // The files of KiCad's folders that a board still names and that were not found: the bodies that stand in for them are drawn at once.
   function stillMissing(standIn, model, lost) {
-    const linkOf = p => p.model?.asset?.link, still = new Map();
-    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) still.set(linkOf(p), lost.get(linkOf(p)));
-    return {missingLinks: still, standing: still.size ? standIns(standIn, model, p => still.has(linkOf(p))).length : 0};
+    const linkOf = p => p.model?.asset?.link, missingLinks = new Map();
+    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) missingLinks.set(linkOf(p), lost.get(linkOf(p)));
+    return {missingLinks, standing: missingLinks.size ? standIns(standIn, model, p => missingLinks.has(linkOf(p))).length : 0};
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
