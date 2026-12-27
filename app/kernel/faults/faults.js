@@ -27,6 +27,7 @@
 //   note({service, kind, outcome, attempt, revision})   a failure of something that has its own limits (a pool's worker)
 //   on(fn) -> off   fn({row, stopped}) after each change; row when a failure was recorded, stopped when that ended something
 //   record()    [{service, kind, attempt, outcome, revision, time}], the last KEEP failures. No text of a project
+//   recall(rows)   the record as it was kept over a restart, or without what is too old
 globalThis.WaffleFaults = (() => {
   const KEEP = 64, RECOVERY = new Set(["rebuild", "replay", "discard"]), KINDS = new Set(["crash", "silent", "start"]);
   const OUTCOME = {restart: "restarted", drop: "dropped", fail: "failed"};
@@ -104,5 +105,6 @@ globalThis.WaffleFaults = (() => {
   return Object.freeze({service, lost, ok, calm, retry, close, refused, failed, state: key => services.get(key)?.state ?? "closed",
     suspect: (key, id) => !!services.get(key)?.suspects.has(id),
     note(failure) { tell(add(failure)); },
-    on(fn) { listeners.add(fn); return () => listeners.delete(fn); }, record: () => rows.slice()});
+    on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    record: () => rows.slice(), recall(list) { rows.splice(0, rows.length, ...list.slice(-KEEP)); }});
 })();

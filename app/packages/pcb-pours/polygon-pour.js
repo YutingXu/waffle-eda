@@ -9310,7 +9310,6 @@ globalThis.WafflePolygonPour=(()=>{
     }
     catch(e){
       const id=ctx.list[j].id,reason=failureText(e);
-      try{globalThis.WaffleDiagnostics?.record?.("pour-failed",reason);}catch{/* no log */}
       ctx.unavailable[j]=1;
       return {regions:ctx.copperOf(id),stats:{polygon:id,failed:reason},failed:reason};
     }
@@ -10788,7 +10787,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
       if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
-      globalThis.WaffleDiagnostics?.record?.("pour-failed",failureText(e));return false;
+      return false;
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;

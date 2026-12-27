@@ -91,9 +91,7 @@ require("../support/async-suite.cjs")(async () => {
   // Watchdog: a worker silent past watchdogMs is terminated, its job rejects as hung (never rerun on
   // this thread), the next job gets a fresh worker, and the hang is logged and told once.
   delete globalThis.WafflePower;
-  const logged = [], told = [];
-  globalThis.WaffleDiagnostics = {get performance() { return diagnostics.performance; },
-    record: ({time, ...row}) => logged.push(Object.values(row).join(" "))};
+  const told = [], logged = name => WaffleFaults.record().filter(row => row.service === name).map(({kind, attempt, outcome}) => [kind, attempt, outcome].join(" "));
   globalThis.WaffleNavHost = {info: m => told.push(m)};
   let localRuns = 0;
   const dog = W.create("hang-test", () => "", {size: 1, watchdogMs: 40, local: x => { localRuns++; return x; }});
@@ -117,14 +115,14 @@ require("../support/async-suite.cjs")(async () => {
   answer(busy); assert.equal(await slow, "slow but alive", "progress re-arms the watchdog");
   const second = dog.run("hang again"); inbox.splice(0);
   assert.equal((await second.then(() => null, e => e))?.hung, true);
-  assert.deepEqual(logged, ["hang-test silent 1 restarted ", "hang-test silent 1 restarted "], "each hang is logged with the pool name only");
+  assert.deepEqual(logged("hang-test"), ["silent 1 failed", "silent 1 failed"], "each hang is logged with the pool name only");
   assert.equal(told.length, 1, "the status bar tells a repeated hang once");
   // A crash (error or unreadable message) is logged, and the job is sent again.
   const crash = dog.run("crash"), [crashed] = inbox.splice(0);
   crashed.worker.onmessageerror({preventDefault() {}});
   answer(); assert.equal(await crash, "crash");
   assert.equal(told.length, 2); assert.equal(told[1], "A background task (hang-test) stopped. Waffle restarted it; the editor kept running.");
-  assert.ok(logged.includes("hang-test crash 1 restarted "));
+  assert.equal(logged("hang-test").at(-1), "crash 1 restarted");
   dog.close();
   // A crashed job is sent again, from its original, to a fresh worker;
   // a second crash rejects it (error.crashed). The local solver never runs it.
@@ -140,6 +138,7 @@ require("../support/async-suite.cjs")(async () => {
   c2.worker.onerror({preventDefault() {}});
   const [c3] = inbox.splice(0); c3.worker.onerror({preventDefault() {}});
   assert.equal((await twice.then(() => null, e => e))?.crashed, true, "a second crash rejects the job");
+  assert.deepEqual(logged("pour-solve-2"), ["crash 1 restarted", "crash 1 restarted", "crash 2 failed"]);
   assert.deepEqual(performanceRow("pours", "retry").counts,
     {queued:0,started:2,ready:1,visible:0,durable:0,completed:1,cancelled:0,failed:1});
   assert.equal(pourLocal, 0, "a crashed pour solve never runs on this thread");
@@ -175,6 +174,11 @@ require("../support/async-suite.cjs")(async () => {
   const lazyLocal = W.create("lazy-local", () => "", {local: x => x});
   globalThis.Worker = class { constructor() { throw Error("blocked"); } };
   assert.equal(await lazyLocal.run("transferred", [], undefined, () => "rebuilt locally"), "rebuilt locally", "the local fallback builds the original");
+  const lost = W.create("no-second", () => "", {size: 1, local: x => x});
+  globalThis.Worker = Started; const n2 = lost.run("x"), [only] = inbox.splice(0);
+  globalThis.Worker = class { constructor() { throw Error("blocked"); } }; only.worker.onerror({preventDefault() {}});
+  assert.equal((await n2.then(() => null, e => e))?.crashed, true); assert.deepEqual(logged("no-second"), ["crash 1 restarted", "start 2 failed"]);
+  lost.close();
   globalThis.Worker = Started;
   lazyLocal.close();
   // In the trace an attempt stands under its own request, also when it begins in the work of another.
