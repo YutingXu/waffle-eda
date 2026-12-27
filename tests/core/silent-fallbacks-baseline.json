@@ -412,7 +412,7 @@
   "packages/pcb-routing/route-planner.js|catch": 4,
   "packages/pcb-routing/route-suggest-engine.js|catch": 2,
   "packages/pcb-routing/route-suggest-worker.js|catch": 2,
-  "packages/pcb-routing/route-suggest.js|catch": 26,
+  "packages/pcb-routing/route-suggest.js|catch": 25,
   "packages/pcb-routing/route-suggest.js|dependency": 20,
   "packages/pcb-routing/router.js|catch": 13,
   "packages/pcb-routing/timing-vision.js|catch": 13,

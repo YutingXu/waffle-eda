@@ -2447,6 +2447,11 @@
     };
     return globalThis.WaffleEditorWorkflows?.open(a,{selectBoard,info,context:live=>workflowContext(a,live),retry:name=>lazyRetry(a,name,()=>workflow(a))});
   }
+  // The board's connections for a panel or a tool, which waits for the ratsnest's pass or one beside the editor's work.
+  function readConnections(){
+    const d=doc(),now=()=>defs;
+    return view.readConnections(d,now,async options=>(await WaffleLazy.need("WaffleConnectivityLive")).ask(d,now,globalThis.WaffleUndoStore,editPipeline.stage,options));
+  }
   function workflowContext(action,live=false){
     document.querySelectorAll(".project-tools[open]").forEach(e=>e.open=false);
     if(action!=="messages"&&action!=="library-panel")endTool();   // (they only show a panel)
@@ -2475,7 +2480,7 @@
           fileUI().then(ui=>target.isCurrent()&&imported.current?.()&&ui?.retireDraft?.(imported,navHost,at)).catch(()=>{});
         }
       },
-      connections:()=>view.boardConnectivity(doc(),defs),
+      readConnections,
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>dispatchAction("unrouted"),
       locate:front.whileCurrent(locatePoint),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,
@@ -4075,7 +4080,7 @@
       setWidth(w){const r=routeSession?.setWidth?.(w);sayWidth(r);routeWidth=r||routeWidth;routeWidthSet=true;routePointer=null;draw();return r;},
       setVia(v){const r=routeSession?.setVia?.(v);routePointer=null;draw();return r;}}:null,
     showUnrouted:()=>showUnrouted,
-    connections:()=>pcb()?view.boardConnectivity(doc(),defs):null,
+    connections:()=>pcb()?view.connections(doc(),defs):null,readConnections,
     allowsHover:c=>tool==="select"&&!drag&&!pan&&!panHeld()&&!in3D(panes.find(p=>p.canvas===c))&&!dialog?.open,
     hit(c,x,y,all){
       const p=panes.find(q=>q.canvas===c);if(!p?.view)return null;

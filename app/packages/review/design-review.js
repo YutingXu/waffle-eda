@@ -10,8 +10,10 @@ globalThis.WaffleDesignReview = (() => {
   // Board connectivity: the filter in the toolbar band, the connections (or the empty state) and the geometry notes as
   // the body, the unrouted filter first in the footer and the counts as its status. Each row's First and Second locate
   // its ends; Enter or a double-click on a row runs First.
-  function connectivity(ctx){
-    const K=globalThis.WaffleUIKit, result=ctx.connections();let d=null;
+  async function connectivity(ctx){
+    const K=globalThis.WaffleUIKit;let result,d=null;
+    try{result=await ctx.readConnections();}catch(error){ctx.info(error.message);return;}
+    if(!ctx.isCurrent())return;
     const search=el("input", null, "ui-field");search.type="search";search.placeholder="Filter nets or terminals";search.setAttribute("aria-label","Filter nets or terminals");
     const list=el("div");
     const coverage=K.section("Geometry checked",{collapsible:true,open:false},

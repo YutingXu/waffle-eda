@@ -579,7 +579,7 @@ globalThis.WaffleDRCView = (() => {
       const entry = U?.changed?.(d), defs = owner.defs();
       try {
         let pours;
-        const result = api.batch(d,defs,rules,{...options,connections:() => owner.connections(),onPours:rows => {pours=rows;}});
+        const result = api.batch(d,defs,rules,{...options,connections:() => globalThis.WaffleConnectivity?.inspect(d,defs,v ? U : undefined,{project}),onPours:rows => {pours=rows;}});
         globalThis.WaffleDRCFixes?.augment?.(result,d,defs,options);
         const local = state.engine.seed(d, defs, rules, result.violations, entry?.seq,
           boardOuter(v, entry && U.outer?.()), v?.library, v?.pours, project, {...options,seedOnline:enabled,journal:v ? U : null,summary:result.rules}, owner.boardGeometry?.(d), v?.floor);
@@ -829,17 +829,14 @@ globalThis.WaffleDRCView = (() => {
         do {
           while (dragging(d)) yield WAIT;
           revision = stamp(d); project = host.project(); defs = host.defs(); readers = copperReaders(); copper = copperRead(d);
-          // (the ratsnest can take the shared graph during a yield: then this board's own pass)
-          for (const own of [undefined, new WeakMap()]) {
-            const work = live.stages(d, defs, U, own, {project});
-            try {
-              for (r = work.next(); !r.done; r = work.next()) {
-                yield r.value ? WAIT : undefined;
-                if (dragging(d)) break;
-              }
-            } finally {work.return();}
-            if (r.value || dragging(d)) break;
-          }
+          // (the ratsnest's pass, when it runs already)
+          const work = live.stages(d, defs, U, undefined, {project});
+          try {
+            for (r = work.next(); !r.done; r = work.next()) {
+              yield r.value ? WAIT : undefined;
+              if (dragging(d)) break;
+            }
+          } finally {work.return();}
         } while (dragging(d) || copper === "pending" && copperRead(d) !== copper);
         if (revision !== stamp(d) || !r.value) return null;
         // (the result may be the one the ratsnest holds: it is read, and the findings keep nothing of it)
@@ -978,7 +975,7 @@ globalThis.WaffleDRCView = (() => {
         if (work.key == null) {
           work.key = key;
           work.compiled = R().compiled(d, {rules, defs, project:shared.project});
-          if (work.compiled.byType.short.length) work.connections = live.stages(d, defs, U);
+          if (work.compiled.byType.short.length) work.connections = live.stages(d, defs, U, undefined, {project:shared.project});
         }
         if (work.connections) {
           const step = work.connections.next();
@@ -986,13 +983,8 @@ globalThis.WaffleDRCView = (() => {
             work.yielded ||= !!step.value || deadline.expired();
             return {mode:"connectivity", wait:!!step.value};
           }
-          if (!step.value) {
-            // A visible ratsnest may have taken over the shared graph during a yield.
-            work.connections = live.stages(d, defs, U, new WeakMap());
-            work.yielded = true;
-            return {mode:"connectivity", wait:true};
-          }
           work.connections = null;
+          if (!step.value) return null;   // the board changed: the next check
           work.result = step.value;
           if (work.yielded || deadline.expired()) return {mode:"connectivity", wait:true};
         }

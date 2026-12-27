@@ -1466,12 +1466,60 @@ globalThis.WaffleConnectivityLive = (() => {
     return publish(joined,keeping,out);
   }
   function inspect(doc,defs,journal,options){const work=inspectStages(doc,defs,journal,undefined,options);let r=work.next();while(!r.done)r=work.next();return r.value;}
+  // What a pass is of: two readers that see the same here ask the same. null without a journal, or while an edit
+  // is not recorded yet.
+  function stateOf(doc,defs,journal,options){
+    const project=options?.project,v=journal?.documentVersions?.(doc,project,true)??journal?.verifiedDocumentVersions?.(doc,project);
+    return v?[doc.items,doc.items.length,defs,journal,project,options?.rules,v.floor,v.items,v.outer,v.pours,v.project,v.parameters,v.library,v.others]:null;
+  }
+  const sameState=(a,b)=>!!a&&!!b&&a.every((x,k)=>x===b[k]);
+  // The pass of a board, in stages: one for any number of readers (the ratsnest, the short check, the panels). A
+  // reader that comes while it runs joins it, each takes it a stage on in its own time, and all have its result;
+  // it ends with its last reader. undefined: the board changed meanwhile, and what is asked next is another pass.
   // (options: as inspect's, read by the stored pours' contacts: {project} reads them with the project's rules)
-  function* stages(doc,defs,journal,cache,options){
+  const passes=new WeakMap();
+  function* stages(doc,defs,journal,cache=caches,options){
+    const state=stateOf(doc,defs,journal,options);
+    if(!state)return yield* wholePass(doc,defs,journal,cache,options);
+    let running=passes.get(cache);if(!running)passes.set(cache,running=new WeakMap());
+    for(;;){
+      let pass=running.get(doc);
+      if(!pass||!sameState(pass.state,state))running.set(doc,pass={state,work:wholePass(doc,defs,journal,cache,options),readers:0,step:null});
+      pass.readers++;
+      try{
+        while(!pass.step?.done){pass.step=pass.work.next();if(!pass.step.done)yield pass.step.value;}
+      }finally{
+        pass.readers--;
+        if((!pass.readers||pass.step?.done)&&running.get(doc)===pass){running.delete(doc);if(!pass.step?.done)pass.work.return();}
+      }
+      if(!sameState(state,stateOf(doc,defs,journal,options)))return;
+      // (undefined: a caller with no journal, which can join no pass, read the board with the same graph)
+      if(pass.step.value!==undefined)return pass.step.value;
+    }
+  }
+  function* wholePass(doc,defs,journal,cache,options){
     const result=yield* inspectStages(doc,defs,journal,cache,options);
     if(result!==null)return result;
     yield NEXT_TASK;
     return WaffleConnectivity.inspectFull(doc,defs,options);
+  }
+  // The board's connections for a reader that can wait (a panel, a tool): the pass that runs already, or its own in
+  // slices after the edit's frame; again when the board changes meanwhile, until the answer is of the board as it is.
+  // stage: the editor's (WaffleNavHost.stageEdit).
+  function ask(doc,defs,journal,stage,options){
+    return new Promise((resolve,reject)=>{
+      const key={};let work=null;
+      const go=()=>stage("connectivity",key,()=>{
+        try{
+          work||=stages(doc,defs(),journal,undefined,options);
+          const at=performance.now();
+          let step=work.next();while(!step.done&&step.value!==NEXT_TASK&&performance.now()-at<4)step=work.next();
+          if(step.done){work=null;if(step.value){resolve(step.value);return;}}
+          go();
+        }catch(error){reject(error);}
+      },{short:true});
+      go();
+    });
   }
   // The pass run now for up to `budget` ms: {result,cost} when it finished, else {work,cost}. (options:
   // as stages')
@@ -1518,11 +1566,7 @@ globalThis.WaffleConnectivityLive = (() => {
       cost+=clock()-at;
       if(result.done){
         const use=usable();
-        if(use&&!result.value){
-          // Another consumer used the same board cache. A still-visible view
-          // can finish on its own graph without displacing the other pass.
-          work=stages(doc,defs,journal,new WeakMap(),options);job=continueProjection();return;
-        }
+        if(use&&!result.value){work=stages(doc,defs,journal,undefined,options);job=continueProjection();return;}
         if(!use){cancel();return;}
         span?.ready();
         stop();
@@ -1606,5 +1650,5 @@ globalThis.WaffleConnectivityLive = (() => {
   // anchors or null), W.links its airwires)
   // (for tests: a board's last result, the contact-only result it was made over, and how its passes were answered)
   const kept=(doc,cache=caches)=>{const c=cache.get(doc);return c?{result:c.result,base:c.last,passes:{...c.passes}}:null;};
-  return Object.freeze({inspect, stages, quick, deferAirwires, copperOf, kept, wires:Object.freeze({from:wiresFrom,change:rewired})});
+  return Object.freeze({inspect, stages, quick, ask, deferAirwires, copperOf, kept, wires:Object.freeze({from:wiresFrom,change:rewired})});
 })();

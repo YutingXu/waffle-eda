@@ -280,7 +280,7 @@ async function stagedColdShorts() {
   }
   board.ruleCheckSelection = {online:["netAntennae", "courtyard"]};
   panes = [board]; install(board); emit("document");
-  let starts = 0, cancelled = 0;
+  let starts = 0, cancelled = 0, read = false;
   const original = R.drc, {drcSteps} = R;
   let rulesPasses = 0;
   R.drcSteps = (...args) => {rulesPasses++; return drcSteps(...args);};
@@ -290,9 +290,10 @@ async function stagedColdShorts() {
     const work = live.stages(...args);
     let completed = false;
     try {
-      assert.equal(work.next().done, false, "the actual cold graph has more work");
+      const first = work.next();
+      assert.equal(first.done, !!read, read ? "the graph a Manual DRC of this board read stands" : "the actual cold graph has more work");
       yield Symbol("next task");
-      const result = yield* work;
+      const result = first.done ? first.value : yield* work;
       completed = true;
       return result;
     } finally {
@@ -338,6 +339,7 @@ async function stagedColdShorts() {
     globalThis.document = {getElementById:id => id === "status-problems" ? badge : null, addEventListener() {}, removeEventListener() {}};
     const manual = await V.run();
     assert.ok(manual.complete);
+    read = true;
     const held = visible(), manualShort = held.find(v => v.type === "short");
     assert.ok(inspector.open(host, manualShort));
     const status = badge.textContent;

@@ -1699,6 +1699,29 @@ globalThis.WaffleCanvas = (() => {
     // The board's project: the stored pours' contacts are read with its rules, as a batch check reads
     // them (without it, linked pours poured with the project's rules read as stale and join nothing).
     const connectivityOptions=doc=>{const project=textProject(doc);return project?{project}:undefined;};
+    // The board's connections for the editor's panels and tools: as the last pass read them, null when it was of
+    // another state of the board.
+    function connections(doc,defs){
+      if(doc.kind!=="pcb")return null;
+      const rev=sync(doc,defs).rev;
+      return connectivity?.doc===doc&&connectivity.rev===rev?connectivity.result:null;
+    }
+    // The same, waited for: ask(options) gives them (WaffleConnectivityLive.ask), and the ratsnest draws them.
+    // defs: a function, as the library can change meanwhile.
+    async function readConnections(doc,defs,ask){
+      if(doc.kind!=="pcb")return null;
+      for(;;){
+        const known=connections(doc,defs());
+        if(known)return known;
+        const rev=cache.rev,result=await ask(connectivityOptions(doc));
+        if(cache?.doc!==doc)return result;
+        if(sync(doc,defs()).rev!==rev)continue;
+        saveConnectivity(doc,rev,result,0);
+        if(showingAirwires())repaint?.();
+        return result;
+      }
+    }
+    // At once and whole, for a view without the editor (a preview, a test).
     function boardConnectivity(doc,defs) {
       if(doc.kind!=="pcb")return null;
       // The solver is lazy (lazy.js boardRenderers preloads it for a project's boards). A board added to an
@@ -1740,8 +1763,7 @@ globalThis.WaffleCanvas = (() => {
       waitForSave=false;
       return false;
     }
-    // Airwires update after the changed copper is painted. Explicit connectivity queries
-    // still use boardConnectivity() directly when the caller needs an immediate result.
+    // Airwires update after the changed copper is painted.
     const acquiredPourGraphs=new WeakMap();
     function waitingForInitialPourContacts(c) {
       const doc=c.doc;
@@ -2791,7 +2813,7 @@ globalThis.WaffleCanvas = (() => {
         if(gesture===true&&framePending)gesture="wheel-end";
         else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
       },
-      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,
+      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,connections,readConnections,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
       setFlipped(v){flipped=!!v;},flipped:()=>flipped,boardStep};
   }

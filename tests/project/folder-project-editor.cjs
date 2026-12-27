@@ -204,7 +204,7 @@ require("../support/async-suite.cjs")(async () => {
   // the dimension on the track, as one opened does, and that is no unsaved change.
   assert.deepEqual(H.doc().items.find(i=>i.id==="left-behind").points,[[1,0],[5,0]]);
   assert.deepEqual([session.modified(board.id),session.dirty,H.isDirty(),H.undoSteps().history.length],[false,false,false,0]);
-  const graph = H.connections();
+  const graph = H.view().boardConnectivity(H.doc(),H.defs());
   assert.deepEqual(graph,atMaterialization.solver.inspectFull(H.doc(),H.defs()));
   assert.equal(graph.airwires.length,1,"the first synchronous graph joins the two separate tracks");
   WafflePower.host({occluded:initialPower.occluded});
