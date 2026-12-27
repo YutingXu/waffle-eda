@@ -136,15 +136,16 @@ globalThis.WafflePartBody = (() => {
   const measured = r => ({box: r?.parts?.length && r.bbox ? [...r.bbox] : null, partly: partlyRead(r)});
   // holder: a catalogue's asset or a part's model, {zlib or stepText} or a reference to a file ({model}, part-models.js).
   function extent(holder, live) {
+    const learnt = ask => globalThis.WafflePartModels?.shape(holder, ask);
     if (!holder.zlib && !holder.stepText) {
-      const shape = globalThis.WafflePartModels?.shape(holder);
+      const shape = learnt(live);
       return shape || !live ? measured(shape) : null;
     }
     const key = digestOf(holder.zlib || holder.stepText, holder);
     if (!extents.has(key)) {
-      if (live) return null;
-      let r = null;
-      try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEP?.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
+      let r = learnt(live);
+      if (live && !r) return null;
+      if (!r) try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEP?.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
       if (extents.size >= 512) extents.delete(extents.keys().next().value);
       extents.set(key, measured(r));
     }
@@ -200,5 +201,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY});
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY});
 })();

@@ -45,6 +45,7 @@ globalThis.WaffleChecks = (() => {
   const t = WaffleI18n.define({
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
+    "checks.status.partly": "Not fully checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.pref.title": "Design checks"
   });
@@ -842,6 +843,7 @@ globalThis.WaffleChecks = (() => {
   //                  or for an engine that runs per document on each board, in the engines' order
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
   //   status()       why its findings are not today's ("Checking…", or what failed), else null; loading(): on its way
+  //   unchecked()    {text, busy} of what its findings leave out for now or for good, else null
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
   //   go(host, finding)    goes to a finding, camera and all; open(raw): opens it once the camera is there
   //   text(raw, unit)      a finding's line with its values in the user's unit; undefined until its module is loaded
@@ -852,6 +854,7 @@ globalThis.WaffleChecks = (() => {
     if (attachedTo) spec.attach?.(attachedTo);
   }
   const status = () => { for (const e of engines.values()) { const s = e.status?.(); if (s) return s; } return null; };
+  const unchecked = () => { for (const e of engines.values()) { const u = e.unchecked?.(); if (u) return u; } return null; };
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   function attach(h) {
@@ -871,9 +874,11 @@ globalThis.WaffleChecks = (() => {
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
           const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
-          const busy = told === "Checking…" || !told && !total && scheduler.pending("insights", h.doc?.());
-          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
-          const label = told || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
+          // What an engine has not looked at matters most when there is nothing else to tell.
+          const note = !told && !total && unchecked();
+          const busy = told === "Checking…" || !!note?.busy || !told && !total && scheduler.pending("insights", h.doc?.());
+          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : total || note ? "warning" : "ok";
+          const label = told || (busy ? "Checking…" : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -910,6 +915,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    scheduler, attach, engine, status, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
+    scheduler, attach, engine, status, unchecked, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

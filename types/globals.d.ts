@@ -1130,6 +1130,9 @@ declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
 declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
 declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
 declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/body-models.js
+declare var WaffleDRCBodies: WaffleGen<"WaffleDRCBodies">; // app/packages/drc/drc-bodies.js
+declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packages/drc/drc-bodies-live.js
+declare var WaffleFindingTable: WaffleGen<"WaffleFindingTable">; // app/packages/drc/finding-table.js
 declare var WaffleNetTies: WaffleGen<"WaffleNetTies">; // app/net-ties.js
 declare var WaffleNotebook: WaffleGen<"WaffleNotebook">; // app/notebook.js
 declare var WaffleNotebookCompat: WaffleGen<"WaffleNotebookCompat">; // app/notebook-compat.js

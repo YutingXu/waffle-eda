@@ -711,7 +711,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     };
     if (o.components !== false) {
       if (doc.bodies3d?.length) importedBodies(doc.bodies3d, null, {id: doc.id, ref: "Board body", name: "Board body", def: doc.id});
-      for (const i of doc.items || []) {
+      for (const i of o.items || doc.items || []) {
         if (i.kind !== "part") continue;
         const shown = bodySource(project, doc, i, defs, o.variant);
         if (typeof o.include === "function" && !o.include(i, shown ? shown.def : defs.get(i.def))) continue;

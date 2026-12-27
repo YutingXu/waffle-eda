@@ -378,7 +378,7 @@ globalThis.WaffleMessages = (() => {
         repaint = 0;
         // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        if (cleared || ui.drcStatus !== displayedStatus() || rows && rows !== ui.paintedList) render();
+        if (cleared || ui.drcStatus !== displayedStatus() || ui.drcNote !== (ui.drcStatus ? null : displayedNote()) || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -751,7 +751,7 @@ globalThis.WaffleMessages = (() => {
     const list = viewList(), problems = state.view === "problems", visible = visibleRows(list);
     if (ui.counted !== list) {ui.counted = list; ui.all = summarize(list);}
     const all = ui.all;
-    const status = ui.drcStatus = displayedStatus();
+    const status = ui.drcStatus = displayedStatus(), note = ui.drcNote = status ? null : displayedNote();
     const busy = status === "Checking…";
     ui.grid.setAttribute("aria-busy", String(busy));
     ui.exportMenu.hidden = busy || !!(state.detail && !problems && status);
@@ -792,7 +792,8 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || (list.length ? all.text + shown : "");
+    // (the note first: the counts are in the buttons above too)
+    ui.summary.textContent = ui.summary.title = status || [note, list.length ? all.text + shown : ""].filter(Boolean).join(" · ");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -852,6 +853,8 @@ globalThis.WaffleMessages = (() => {
     }
     return state.domain !== "schematic" && !state.fab ? K()?.status() || null : null;
   }
+  // What the online DRC has not looked at (yet), beside the problems that it found.
+  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? globalThis.WaffleDRCView?.unchecked?.()?.text || null : null;
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;
@@ -859,7 +862,7 @@ globalThis.WaffleMessages = (() => {
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
       // One empty state: a status or a filter that matched nothing is its line; an empty list is its title.
-      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : null);
+      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : ui.drcNote);
       const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", null, "ui-empty");
       box.append(line ? el("p", line) : el("p", state.view === "problems" ? "No problems" : "No messages", "ui-empty-title"));
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);

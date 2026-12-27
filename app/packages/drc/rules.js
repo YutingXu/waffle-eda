@@ -333,7 +333,7 @@ globalThis.WaffleRules = (() => {
   // Checks that measure from every piece of copper on the board.
   const COPPER_GAPS=["clearance","sameNetClearance","zClearance","creepage","boardOutlineClearance"];
   // Checks that only run in batch DRC (not online while editing).
-  const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition","componentArea"]);
+  const BATCH_ONLY=new Set([...[...NET_WIDE].filter(t=>t!=="componentClearance"),"routingTopology","roomDefinition","componentArea"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
   const BUILTIN_CHECKS=Object.freeze([
     {type:"netAntennae",title:"Net Antennae",category:"Built-in Checks",help:"Track ends that connect to nothing of their net (stubs)."},
@@ -3286,7 +3286,7 @@ globalThis.WaffleRules = (() => {
     if(begin("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,least:R.least,flag,notes,stats});else skip("dfaSpacing","DFA spacing checks need the DFA module (dfa.js)");}
     // Component clearance, and the enclosure round the board with or without a rule (collision-3d.js).
     const boxed=!netSet&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&(doc.mcad?.enclosure||options.enclosure||globalThis.WaffleMCADStep?.current?.(doc)),C3=globalThis.WaffleCollision3D;
-    const clears=begin("componentClearance"),enclosureRow=!clears&&!boxed?null:C3?C3.drc(doc,defs,{rules:clears?R.byType.componentClearance:[],least:R.least,flag,tallies,notes,stats,skip:(...a)=>skip("componentClearance",...a),project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress}):
+    const clears=begin("componentClearance"),enclosureRow=!clears&&!boxed?null:C3?C3.drc(doc,defs,{rules:clears?R.byType.componentClearance:[],least:R.least,flag,tallies,notes,stats,skip:(...a)=>skip("componentClearance",...a),project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress,kept:options.bodies}):
       skip("componentClearance","Component clearance checks need the 3D collision module (collision-3d.js)");
     if(begin("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,off("clearance")?null:pairNeed);
     if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */

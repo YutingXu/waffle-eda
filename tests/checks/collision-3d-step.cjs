@@ -947,7 +947,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
 }
 
 // ============================================================================
-// 8. STEP mesh BVHs are kept per tessellation and placement between checks
+// 8. STEP mesh BVHs are kept per tessellation and placement between checks, within a bound of bytes
 // ============================================================================
 {
   const lib = [stepDef("L", L_BRACKET_STEP), stepDef("c4", cubeStep(4, 4, 3, "C4"))];
@@ -957,6 +957,7 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   ], lib);
   const show = r => r.findings.map(f => [f.kind, f.a.ref, f.b.ref, f.actual, f.at, f.at3d].join(" ")).sort();
   const {doc, defs, project} = board(0), opts = {gap: 0.4, vertical: 0.3, project};
+  assert.equal(C.letGo(0), 0, "everything can be let go");
   const first = C.check(doc, defs, opts);
   assert.equal(first.stats.meshBuilds, 3, "the first check builds the three meshes it tests");
   const again = C.check(doc, defs, opts);
@@ -968,18 +969,19 @@ function makeRigidFlexBoard(angle, items, lib, bendX = 50, radius = 2) {
   assert.notDeepEqual(show(moved), show(first));
   doc.items[1].x -= 0.05;
   assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "the placement two checks back is still kept");
-  // A check keeps what the two checks before it used: one check elsewhere keeps the board's
-  // meshes, two drop them.
-  const elsewhere = k => {
+  // Meshes stay while they fit the bound; past it, the ones unused the longest go first.
+  for (const k of [1, 2, 3]) {
     const far = board(k);
     far.doc.items.forEach(i => { i.y += 10; });
     C.check(far.doc, far.defs, {...opts, project: far.project});
-  };
-  elsewhere(1);
-  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "kept across one other check");
-  elsewhere(2); elsewhere(3);
+  }
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "kept across other checks");
+  const held = C.letGo(Infinity);
+  assert.ok(C.letGo(held - 1) < held);
+  assert.equal(C.check(doc, defs, opts).stats.meshBuilds, 0, "the meshes just used are not the first to go");
+  C.letGo(0);
   const back = C.check(doc, defs, opts);
-  assert.equal(back.stats.meshBuilds, 3, "meshes no recent check used are dropped");
+  assert.equal(back.stats.meshBuilds, 3, "meshes let go are built again");
   assert.deepEqual(show(back), show(first));
   // Folded, a through-hole part's mesh against the board is clipped at its seat: it is kept
   // apart from the whole mesh its neighbour is tested against.
