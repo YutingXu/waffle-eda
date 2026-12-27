@@ -86,6 +86,7 @@ const shape = (p, children = demo.children, build = 5) => {
   two.library.push(only, both);
   second.items.push(D.placed(only, "S1", 3, 3, {}));
   first.items.push(D.placed(both, "L1", 9, 9, {}));
+  J.save(two, {name: "Any board", outputs: [{kind: "gerber"}]});
   const revision = D.release(two, "A"), p = A.project("Both");
   install(p, two, "Large", revision); install(p, two, "Small", revision, null, second.id);
   const small = A.project("Small only");
@@ -93,6 +94,7 @@ const shape = (p, children = demo.children, build = 5) => {
   assert.deepEqual(X.quantities(small, load(small, [two]), 3).parts.map(l => [l.comment, l.quantity]), [["Small part", 3]], "the parts of the installed board only");
   const {jobs} = X.plan(p, load(p, [two]), 3), {jobs: again} = X.plan(p, load(p, [two]), 3);
   assert.deepEqual(jobs, again);
+  assert.deepEqual(jobs.map(j => j.jobSet), ["Any board", "Any board"], "a set that names no board is for each of them");
   assert.deepEqual(jobs.map(j => [j.pcb, j.quantity, j.facts.size]), [[first.id, 3, [100, 40]], [second.id, 3, [12.5, 8]]]);
   assert.ok(jobs[0].facts.thickness.length === 1 && Math.abs(jobs[0].facts.thickness[0] - 1.6) < .01, JSON.stringify(jobs[0].facts));
   assert.equal(jobs[0].facts.finish, "ENIG");

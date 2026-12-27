@@ -31,6 +31,14 @@ const kinds = r => r.findings.map(f => f.kind).filter(k => k !== "child-unreleas
   assert.deepEqual(touch(p), [["J1", "1", "Top"], ["J1", "2", "Multi"], ["land", null, "Bottom"]], "no via, no thermal via and no hole without copper");
 }
 
+// ---- contacts by designator: one that two components have is refused
+{
+  const def = D.component("Plug", ["1", "2"]), p = D.project("Named", [D.placed(def, "J1", 5, 5, {}), D.placed(def, "j1 ", 15, 5, {}), D.placed(def, "J2", 25, 5, {})], [def]), {id, items} = boardOf(p);
+  const named = (object, more) => S.named(p, id, [{object, ...more}]).map(c => [c.name, c.ownerId]);
+  assert.throws(() => named("J1", {pad: "1"}), /contacts\[0\]\.object: Several components are called "J1"/);
+  assert.deepEqual([named(items[1].id, {pad: "2"}), named("j2")], [[["2", items[1].id]], [["1", items[2].id], ["2", items[2].id]]]);
+}
+
 // ---- a contact marked as a bare land stays when its part is not fitted, and only bare lands are covered by mask
 {
   const def = D.component("Header", ["1"]);
