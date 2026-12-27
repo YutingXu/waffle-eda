@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client", "edit-selection", "paste-plan", "blocks", "selection-clipboard", "panel"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client", "edit-selection", "paste-plan", "blocks", "selection-clipboard", "panel", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
@@ -202,6 +202,21 @@ function carriedModels(project, doc) {
   assert.equal(expected.length, whole.parts.filter(q => q.model).length + free.filter(q => !q.model).length);
   for (const [q, moved] of expected) assert.ok(whole.parts.some(o => !!o.model === !!q.model && (!q.model || o.model.text === q.model.text) && close(points(o), moved)),
     q.ref + " " + q.source + " stands where its board has it");
+}
+
+// A STEP file attached to a part is what every output shows, whatever bodies the import gave the part or its footprint.
+function attachedModel(given) {
+  const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def), routes = {}, saved = globalThis.WaffleButter;
+  globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
+  try { require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
+  const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}), users = doc.items.filter(i => i.def === def.id);
+  users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
+  def.footprint.bodies3d = A.clone(part.bodies3d);
+  const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
+  WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
+  A.validate(project);
+  const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
+  assert.deepEqual(shown.map(p => p.model?.text === text), users.map(() => true));
 }
 
 async function run() {
@@ -454,6 +469,7 @@ async function run() {
     assert.match(notes(later)[0], generated ? /^J901: the 3D model could not be read \(.*\)\. A body drawn from the footprint stands in for it\.$/ : /^J901: the 3D model could not be read \(.*\)\. The part is left out\.$/);
   }
   carriedModels(project, doc);
+  attachedModel(project);
   const cancelled = {aborted: true};
   await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
   await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);

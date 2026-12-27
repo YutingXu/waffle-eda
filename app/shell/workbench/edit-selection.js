@@ -2,6 +2,7 @@
 
 globalThis.WaffleEditSelection = (() => {
   const A=Waffle;
+  // @ts-ignore CommonJS loads it.
   if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   function originOf(item,doc){
     if(item.kind==="imageMarkup"){

@@ -4,6 +4,7 @@
 globalThis.WafflePastePlan = (() => {
   const A=Waffle;
   if(!globalThis.WafflePlacement && typeof require==="function")require("../pcb-placement/placement.js");
+  // @ts-ignore CommonJS loads it.
   if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
   function prepare(project,doc,clip,defs){
