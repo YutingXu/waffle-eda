@@ -152,7 +152,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {sources: [...out.values()].map(row => wanted(row, asked.work))};
   }
   // The clearance of the boards that have a position.
-  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, gap, variant = null) => G.WaffleAssemblyFit.clearance(p, children, {gap, variant});
+  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
   // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies. Those checks
   // also tell which models the files would lack, so a dry run reads the same as the release.
   function models({release, variant, ...a}, ctx) {
@@ -285,11 +285,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       items = section === "outputs" ? out.jobs : out.parts;
       if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, cables: out.cables, unplaced: out.unplaced, unlisted: out.unlisted});
     } else if (section === "clearance") {
-      const fit = clearance(p, a.gap, variant), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
+      const fit = clearance(p, {gap: a.gap, variant, propose: true}), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
       items = fit.findings;
       Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
       head.examined.not_checked = [];
-      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: G.WaffleAssemblyFit.cables(p, children, {propose: true, variant}).cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
+      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (LISTS.includes(section)) { const made = listed(p, section, variant, a); ({items} = made); Object.assign(design, made.head); }
     else if (section !== "findings") items = table(p, variant, r, section, a.uses);
     const shown = ctx.page(items, a);
@@ -397,7 +397,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
 
   // ------------------------------------------------------------------ quantities, board orders and release
   // What a release checks of the positions. A product without any has no such check, and its row says so.
-  const checked = (p, a, files) => { const build = buildOf(p, a.build); return {...a, build, ...(placed(p) && {fit: G.WaffleAssemblyRelease.builds(p, build).map(b => clearance(p, undefined, b.id))}), ...(a.freeze && {freeze: {...(a.freeze === true ? {} : a.freeze), notes: a.freeze.notes ?? a.notes, files}})}; };
+  const checked = (p, a, files) => { const build = buildOf(p, a.build); return {...a, build, ...(placed(p) && {fit: G.WaffleAssemblyRelease.builds(p, build).map(b => clearance(p, {variant: b.id}))}), ...(a.freeze && {freeze: {...(a.freeze === true ? {} : a.freeze), notes: a.freeze.notes ?? a.notes, files}})}; };
   const fitted = given => !given.fit?.some(f => !f.complete);
   // The checks and board orders of a release, which is not made. ready: nothing stops it. complete: every board could be read and
   // looked at, also for the clearance when a board has a position, and the files have everything that is on the boards.

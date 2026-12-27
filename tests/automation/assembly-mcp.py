@@ -401,6 +401,18 @@ class Assembly(Client, unittest.TestCase):
             dry = self.call("release_assembly", {"build": 1, "dry_run": True})
             self.assertFalse(dry["ready"])
             self.assertIn(("cable-length", "fail"), [(kind(c), c["status"]) for c in dry["untrusted_design_text"]["checks"]])
+            # A board at an angle for which no way is worked out: the check is not complete, and too short stays an error.
+            self.edit([{"op": "place", "id": "Panel", "pose": {"at": [100, 0, 0], "turn": [0, 0, 30]}}], "write")
+            out, found = self.clearance()
+            self.assertFalse(out["complete"])
+            self.assertEqual(out["cables"][0]["spans"][0]["reason"], "angle")
+            self.assertTrue({("fit-unchecked", "cable"), ("cable-length", "short")} <= set(found), found)
+            # Boards above each other: the proposed faces keep the cable out of both, as the same report says when they are taken.
+            self.edit([{"op": "place", "id": "Panel", "pose": {"at": [0, 0, 25]}}], "write")
+            best = self.clearance()[0]["cables"][0]["proposals"][0]
+            self.assertTrue(best["free"])
+            self.edit([{"op": "set_cable", "id": "RC10", "cable": {"ends": [dict(end, face=best["faces"][e["end"]], along=best["along"][e["end"]]) for end, e in zip(fixed, again["ends"])]}}], "write")
+            self.assertNotIn(("cable-route", "through"), self.clearance()[1])
             # An FFC on this header does not fit, and what is wrong with an edit is said at its place.
             for entry, why in ((dict(join, plugs=[{"on": ["Main"]}, {"on": ["Rear"]}]), "edits[0].plugs[1].on: There is no installed board \"Rear\""), ({"op": "set_cable", "id": "RC11", "cable": {"note": "x"}}, "edits[0].id: There is no cable \"RC11\""),
                                ({"op": "remove", "id": "RC10"}, "RC10 is used by W1"), (dict(join, plugs=[{"on": ["Main"], "end": 2}, {"on": ["Panel"]}]), "Leave end out"), ({"op": "connect_cable", "name": "W2", "like": "W1"}, "what the copy is plugged into"),
