@@ -221,7 +221,7 @@ async function editedMeanwhile() {
       edit(fn) { const mark = U.mark(project); fn(); U.checkpoint(past, future, mark); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
     c.undo = () => { U.jump(past, future, U.mark(project), -1); emit(); };
     PP.live.reset(); PP.live.useWorker(false); PP.live.setMode(mode); PP.tiles.useWorker(false); PP.tiles.enable(mode === "live");
-    G.WaffleNavHost = c.host; PP.live.attach(c.host);
+    G.WaffleNavHost = c.host; WaffleFollowHost.attach(c.host); PP.live.attach(c.host);
     c.host.edit(() => { doc.items.find(i => i.id === "v3").x -= 1; });
     slice = 0;
     return Object.assign(c, {said});

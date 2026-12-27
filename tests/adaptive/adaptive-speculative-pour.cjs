@@ -316,7 +316,7 @@ function makeTestHarness(title, board = makeBoard(title)) {
 
   Sensors.attach(host, {doc: fakeDoc, win: fakeWin});
   PP.live.setMode("live");
-  PP.live.attach(host);
+  WaffleFollowHost.attach(host); PP.live.attach(host);
   PP.tiles.enable(false);
 
   return {
@@ -1318,7 +1318,7 @@ async function main() {
       const {project, doc, defs} = makeBoard("LazyReady");
       const {canvas} = makeFakeEnv();
       const host = makeHost(project, doc, defs, canvas);
-      PP.live.attach(host);
+      WaffleFollowHost.attach(host); PP.live.attach(host);
       assert.equal(winListeners.get("waffle-adaptive-sensors-ready")?.size || 0, 1, "registered lazy waffle-adaptive-sensors-ready listener");
       assert.equal(lastOpts?.once, true, "registered with {once: true}");
 
@@ -1327,7 +1327,7 @@ async function main() {
       assert.equal(winListeners.get("waffle-adaptive-sensors-ready")?.size || 0, 0, "live.reset() removed unfired waffle-adaptive-sensors-ready listener");
 
       // Re-attach and fire waffle-adaptive-sensors-ready.
-      PP.live.attach(host);
+      WaffleFollowHost.attach(host); PP.live.attach(host);
       assert.equal(winListeners.get("waffle-adaptive-sensors-ready")?.size || 0, 1);
       globalThis.WaffleAdaptiveSensors = {
         onDragPause(fn, opts) {

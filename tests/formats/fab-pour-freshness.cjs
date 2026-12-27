@@ -10,6 +10,7 @@
 // Node: node tests/formats/fab-pour-freshness.cjs   JSC: scripts/test-jsc.sh fab-pour-freshness
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+require("../support/follow.cjs").page({runs: true});
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape",
   "polygon-pour", "zip", "fab-outputs", "step-export", "output-jobs", "resolved-geometry", "release"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, PP = WafflePolygonPour, F = WaffleFabOutputs, J = WaffleOutputJobs;
@@ -131,7 +132,7 @@ require("../support/async-suite.cjs")(() => (async () => {
   };
   {
     const p = project(), H = editor(p);
-    PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); PP.live.attach(H);
+    PP.live.reset(); PP.live.setMode("manual"); PP.speculation?.setMode?.("off"); WaffleFollowHost.attach(H); PP.live.attach(H);
     setClearance(p, 1.4);
     const ref = reference(p), progress = [];
     const run = opts => preview(p, gerberSet, {date, ...opts});
@@ -179,7 +180,7 @@ require("../support/async-suite.cjs")(() => (async () => {
   if (!dom) console.log("SKIP the Fabrication outputs dialog: linkedom is not installed");
   else try {
     const p = project(), H = editor(p);
-    PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(H);
+    PP.live.reset(); PP.live.setMode("manual"); WaffleFollowHost.attach(H); PP.live.attach(H);
     setClearance(p, 1.4);
     const ref = reference(p), saved = [];
     const ctx = {project: p, doc: pcb(p), revision: H.revision, currentProject: H.project, info() {}, exportFile: async (name, data) => { saved.push({name, data}); return true; }};

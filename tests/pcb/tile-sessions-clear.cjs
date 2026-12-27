@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"]) require(appFile(name + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+require("../support/follow.cjs").page({runs: true});
 const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -44,7 +45,7 @@ require("../support/async-suite.cjs")(async () => {
     registerAction() {}, selection:() => [], drag:() => null,
     on(type, f) { if (type === "change") listeners.add(f); return () => listeners.delete(f); }, onEdit(f) { return this.on("change", f); },
     edit(fn) { fn(); revision++; for (const f of listeners) f(); }, derive(fn) { fn(); revision++; for (const f of listeners) f(); }};
-  PP.tiles.enable(true); PP.live.setMode("live"); PP.live.attach(H); PP.tiles.schedule();
+  PP.tiles.enable(true); PP.live.setMode("live"); WaffleFollowHost.attach(H); PP.live.attach(H); PP.tiles.schedule();
   for (let k = 0; k < 2000 && !PP.tiles.state; k++) await wait(2);
   assert.ok(PP.tiles.state, "tile sessions built");
   assert.ok(ops.includes("init") && engines.length === 1 && engines[0].ids().length === 1, "the worker holds the pour's session: " + ops.join(","));

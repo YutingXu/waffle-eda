@@ -5,6 +5,7 @@
 // out. A board changed while not shown (its objects, a pour's settings, its copper, an Undo, its
 // rules) is never answered from the memo: each answer equals a fresh evaluation.
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 for (const f of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "stackup", "net-intent", "signals", "rules", "viastack",
   "board-shape", "undo-store", "polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
@@ -25,7 +26,7 @@ const host = {project: () => project, doc: () => a, defs: () => defs, revision: 
 const previous = globalThis.WaffleNavHost;
 globalThis.WaffleNavHost = host;
 try {
-  P.live.attach(host);
+  WaffleFollowHost.attach(host); P.live.attach(host);
   P.apply(a, defs, {project}); P.apply(b, defs, {project});
   U.record(project);
   const edit = change => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };

@@ -30,7 +30,7 @@ function fixture(name, prepare, fn) {
     ];
     prepare(project, board);
     for (const definition of project.library) defs.set(definition.id, definition);
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
     P.apply(board, defs, {project});
     assert.ok(board.pcbDrawing.pours.some(region => region.links.length > 1));
     U.record(project);
@@ -371,7 +371,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
     board.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
     board.items = [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}), via("a", 7, 7, "GND"), via("b", 12, 7, "GND")];
     tagged(project);
-    P.live.attach(globalThis.WaffleNavHost);
+    WaffleFollowHost.attach(globalThis.WaffleNavHost); P.live.attach(globalThis.WaffleNavHost);
     P.apply(board, defs, {project});
     U.record(project);
     loaded(false);
@@ -398,7 +398,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
       P.make([[32, 1], [58, 1], [58, 38], [32, 38]], {id: "fill2", net: "VCC", layer: "Bottom", removeDeadCopper: r() < .5})];
     for (let k = 0; k < 12; k++) board.items.push(via("v" + k, 2 + r() * 56, 2 + r() * 36, pick(["GND", "GND", "VCC", "SIG"])));
     tagged(project);
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
     loaded(true); P.apply(board, defs, {project}); U.record(project);
     const edit = (change) => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };
     const own = new WeakMap(), last = new Map();
@@ -456,7 +456,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
     for (let k = 0; k < 8; k++) { const x = 2 + r() * 50, y = 2 + r() * 34; board.items.push({id: "t" + k, kind: "track", net: pick(NETS), layer: pick(["Top", "Bottom"]), width: .3, points: [[x, y], [x + 2 + r() * 8, y + (r() - .5) * 5]]}); }
     R.edit(project, book => { const base = clearance(book); base.priority = 2; book.list.push({...base, id: "tag", name: "Tagged", priority: 1, gap: .3, scope: Q.selector("tag", "Wide"), scope2: Q.selector("all")}); });
     S.edit(project, store => { store.tags.push({name: "Wide"}); store.signals.push({id: "w", name: "W", kind: "single", tags: ["Wide"], legs: [{nets: ["OTHER"]}]}); });
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
     loaded(true); P.apply(board, defs, {project}); U.record(project);
     assert.ok(board.pcbDrawing.pours.some(x => x.links?.length > 1), "a pour joins copper");
     const edit = change => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };

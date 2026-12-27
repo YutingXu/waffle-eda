@@ -63,7 +63,7 @@ function editor(p) {
     derive(fn, detail) { fn(); changed(detail?.source); },
     jump(n) { U.jump(history, future, U.mark(p, {current: pcb(p).id}), n); p = U.root(); changed("undo"); }
   };
-  P.live.attach(h);
+  WaffleFollowHost.attach(h); P.live.attach(h);
   return h;
 }
 

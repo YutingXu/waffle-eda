@@ -52,6 +52,10 @@ function page({runs = false} = {}) {
   globalThis.WaffleFollow = {...F, drive: driver => F.drive({...driver, next: when => { p.asked = when; if (runs && when) setTimeout(() => p.turn(), 0); }})};
   require("../../app/shell/workbench/follow-host.js");
   globalThis.WaffleFollow = F;
+  // By themselves, what the driver hears with a frame also comes after the change, as in the editor, not inside it.
+  const {attach} = globalThis.WaffleFollowHost;
+  if (runs) globalThis.WaffleFollowHost = {...globalThis.WaffleFollowHost, attach: host => attach(Object.create(host, {
+    on: {value: (type, fn, o) => host.on?.(type, o?.frame ? detail => setTimeout(() => fn(detail), 0) : fn, o)}}))};
   return p;
 }
 // For a browser suite: page.addInitScript(watch). __work.runs: the clients whose work started, by id; __work.stages: what was
@@ -64,4 +68,10 @@ const watch = () => {
       stage(rank, key, ...rest) { log.stages.push(rank + " " + (typeof key === "string" ? key : "canvas")); return real.stage(rank, key, ...rest); }};
   }});
 };
-module.exports = {follow, page, watch};
+// The events of a host of the suite's own: on(name, fn), and get(name), which tells all that listen (undefined when none does).
+function listeners() {
+  const all = new Map();
+  return {on(name, fn) { all.set(name, [...all.get(name) || [], fn]); return () => all.set(name, all.get(name).filter(f => f !== fn)); },
+    get(name) { const list = all.get(name); return list?.length ? detail => { for (const fn of list) fn(detail); } : undefined; }};
+}
+module.exports = {follow, page, watch, listeners};

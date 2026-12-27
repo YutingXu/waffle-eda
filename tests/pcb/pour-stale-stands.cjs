@@ -34,7 +34,7 @@ function setup(extra, seed, imported = true) {
   let revision = 0;
   const host = {project: () => project, doc: () => doc, defs: () => defs, revision: () => revision, isDirty: () => true, info() {}, registerAction() {},
     invalidate() {}, redraw() {}, on: () => () => {}, selection: () => [], drag: () => null, derive(fn) { fn(); }};
-  P.live.reset(); globalThis.WaffleNavHost = host; P.live.attach(host); P.live.setMode("manual");
+  P.live.reset(); globalThis.WaffleNavHost = host; WaffleFollowHost.attach(host); P.live.attach(host); P.live.setMode("manual");
   U.reset(); U.touch(project); U.sync(project);
   const history = [], future = [], moved = [];
   const kinds = k => doc.items.filter(i => i.kind === k);
@@ -172,7 +172,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(S.fresh(), "source");
   assert.ok(S.doc.pcbDrawing.sourceFill && !S.doc.pcbDrawing.pourSignatures, "the board's copper is the source file's");
   P.live.setMode("live");
-  await P.live.run(S.doc);
+  P.live.schedule();
+  await P.live.pendingSave(S.doc);
   assert.ok(!S.doc.pcbDrawing.sourceFill && S.doc.pcbDrawing.pourSignatures, "the live refill adopted the copper");
   assert.equal(S.fresh(), "source");
   P.live.setMode("manual"); U.reset();
