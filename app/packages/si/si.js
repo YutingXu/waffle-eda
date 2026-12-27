@@ -159,8 +159,10 @@ globalThis.WaffleSI = (() => {
     }
     return out.join("\u0001") + "\u0001" + n + "\u0001" + (h >>> 0);
   }
-  const regionStamp = pours => (pours || []).map(r => ({r, c: r.count, n: r.net}));
-  const sameRegions = (stamp, pours) => { pours = pours || []; if (stamp.length !== pours.length) return false; for (let i = 0; i < pours.length; i++) { const x = stamp[i], r = pours[i]; if (x.r !== r || x.c !== r.count || x.n !== r.net) return false; } return true; };
+  const pourArcKey = r => globalThis.WafflePCBPours?.heldField?.(r, "arcs") || r.arcs;
+  const pourHasArcs = r => { const c = globalThis.WafflePCBPours?.heldField?.(r, "arcs"); return c ? !!c.arcs : !!r.arcs?.length; };
+  const regionStamp = pours => (pours || []).map(r => ({r, c: r.count, n: r.net, a: pourArcKey(r)}));
+  const sameRegions = (stamp, pours) => { pours = pours || []; if (stamp.length !== pours.length) return false; for (let i = 0; i < pours.length; i++) { const x = stamp[i], r = pours[i]; if (x.r !== r || x.c !== r.count || x.n !== r.net || x.a !== pourArcKey(r)) return false; } return true; };
   // The area of one opening of a hatched pour, 0 for solid copper. Return current flows round openings this small, so
   // the copper index reads the hatch as covered; a pad or via clearance joins the openings beside it and stays a void.
   function hatchOpening(region, fills) {
@@ -188,21 +190,22 @@ globalThis.WaffleSI = (() => {
     if (pours.length && Pours?.contours) for (const r of pours) {
       // (a region's part holds while the region holds the same rings: the same object, count, net and arcs, as sameRegions)
       let part = last?.parts.get(r);
-      if (!part || part.c !== r.count || part.n !== r.net || part.arcs !== r.arcs) {
+      const ak = pourArcKey(r);
+      if (!part || part.c !== r.count || part.n !== r.net || part.a !== ak) {
         // (copper held as runs is read where it is stored, and only the grid over it is kept; the count is the one
         // the rings were read at, so a region rewritten while its grid is built in slices is indexed again)
-        const c = r.count, arcs = r.arcs;
+        const c = r.count;
         let rings = null, grid = null;
         const mesh = hatchOpening(r, fills);
         try {
-          if (!mesh && arcs?.length && Pours.contourEdges) rings = arcRings(Pours.contourEdges(r));
-          else rings = mesh ? flatRings(Pours.contours(r).filter(q => ringArea(q) > mesh)) : Pours.storedRings(r) || flatRings(Pours.contours(r));
+          const base = mesh ? flatRings(Pours.contours(r).filter(q => ringArea(q) > mesh)) : Pours.storedRings(r) || flatRings(Pours.contours(r));
+          rings = !mesh && pourHasArcs(r) ? arcRings(base, r, Pours) : base;
         } catch { /* unreadable region */ }
         if (due()) { yield; pace.t = now(); }
         // (a run shorter than its offsets say is unreadable too, and is found when its vertices are read)
         try { grid = rings && (yield* ringGridSteps(rings, null, true)); } catch (error) { if (!(error instanceof RangeError)) throw error; }
         if (!grid) continue;
-        part = {c, n: r.net, arcs, net: r.net || "", index: ringQueries(grid, 1, 0)};
+        part = {c, n: r.net, a: ak, net: r.net || "", index: ringQueries(grid, 1, 0)};
       }
       made.set(r, part); parts.push(part);
     }
@@ -257,62 +260,108 @@ globalThis.WaffleSI = (() => {
     if (R) for (let z = 0; z < rings.count; z++) R.fill(tags[z], rings.start[z], rings.start[z + 1]);
     return ringQueries(yield* ringGridSteps(rings, R), regions.length, planeCutouts.length);
   }
-  // Mixed line/arc contours from WafflePCBPours.contourEdges, with each arc split at cardinal
-  // angles (0/90/180/270 deg) into X- and Y-monotone quadrant sub-arcs. That preserves bit-identical
-  // ring closure and half-open Jordan parity while matching Gerber/ODB++ arcs analytically.
-  function arcRings(edgeRings) {
-    const RAD = Math.PI / 180;
-    const arcPt = (cx, cy, r, deg) => [cx + r * Math.cos(deg * RAD), cy - r * Math.sin(deg * RAD)];
+  // Wrap a rings descriptor (zero-decode storedRings or flatRings) with exact quadrant-monotone arcs
+  // ONLY for rings that have entries in region.arcs; straight-only rings delegate straight to `base`
+  // with zero decoding and zero extra vertex memory.
+  function arcRings(base, region, Pours) {
+    const byRing = new Map();
+    const record = (ri, first, last, x, y) => {
+      if (!Number.isInteger(ri) || !Number.isInteger(first) || !Number.isInteger(last) ||
+          ri < 0 || ri >= base.count || first < 0 || last - first < 2 || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      let m = byRing.get(ri);
+      if (!m) byRing.set(ri, m = new Map());
+      m.set(first, {last, x, y});
+    };
+    const copper = Pours?.heldField?.(region, "arcs");
+    if (copper) {
+      let off = 0;
+      for (const run of Pours.copperRuns(copper)) {
+        if (run.arcs) for (let j = 0; j + 4 < run.arcs.length; j += 5) record(off + run.arcs[j], run.arcs[j + 1], run.arcs[j + 2], run.arcs[j + 3], run.arcs[j + 4]);
+        off += run.n;
+      }
+    } else if (region.arcs?.length) {
+      const a = region.arcs;
+      for (let j = 0; j + 4 < a.length; j += 5) record(a[j], a[j + 1], a[j + 2], a[j + 3], a[j + 4]);
+    }
+    if (!byRing.size) return base;
     const cardinalPt = (cx, cy, r, deg) => {
       const q = ((Math.round(deg / 90) % 4) + 4) % 4;
       return q === 0 ? [cx + r, cy] : q === 1 ? [cx, cy - r] : q === 2 ? [cx - r, cy] : [cx, cy + r];
     };
-    const perRing = [];
-    let hasArc = false;
-    for (const edges of edgeRings) {
-      const m = edges.length;
-      if (!m) continue;
-      const pts = new Array(m), list = [];
-      for (let i = 0; i < m; i++) {
-        const g = edges[i], prev = edges[(i + m - 1) % m];
-        pts[i] = g.kind === "line" ? g.a : prev.kind === "line" ? prev.b : arcPt(g.center[0], g.center[1], g.radius, g.start);
-      }
-      for (let i = 0; i < m; i++) {
-        const g = edges[i], pA = pts[i], pB = pts[(i + 1) % m];
-        if (g.kind !== "arc") { list.push({x1: pA[0], y1: pA[1], x2: pB[0], y2: pB[1], cx: 0, cy: 0, r: 0, as: 0}); continue; }
-        hasArc = true;
-        const [cx, cy] = g.center, r = g.radius, s0 = g.start, sw = g.sweep, s1 = s0 + sw;
-        const cuts = [s0];
-        if (sw > 0) for (let d = Math.floor(s0 / 90) * 90 + 90; d < s1; d += 90) cuts.push(d);
-        else for (let d = Math.ceil(s0 / 90) * 90 - 90; d > s1; d -= 90) cuts.push(d);
-        cuts.push(s1);
-        for (let j = 0; j + 1 < cuts.length; j++) {
-          const a0 = cuts[j], a1 = cuts[j + 1];
-          const pa = j === 0 ? pA : cardinalPt(cx, cy, r, a0);
-          const pb = j + 2 === cuts.length ? pB : cardinalPt(cx, cy, r, a1);
-          const mid = (a0 + a1) * 0.5 * RAD;
-          const as = 4 | (Math.cos(mid) >= 0 ? 1 : 0) | (-Math.sin(mid) >= 0 ? 2 : 0);
-          list.push({x1: pa[0], y1: pa[1], x2: pb[0], y2: pb[1], cx, cy, r, as});
+    const count = base.count, override = new Array(count), start = new Int32Array(count + 1);
+    const arcMap = new Map();
+    let maxVerts = 0;
+    for (const z of byRing.keys()) maxVerts = Math.max(maxVerts, base.start[z + 1] - base.start[z]);
+    const scratch = new Float64Array(2 * maxVerts);
+    for (let z = 0; z < count; z++) {
+      const marks = byRing.get(z);
+      if (!marks) { start[z + 1] = start[z] + (base.start[z + 1] - base.start[z]); continue; }
+      const len = base.ring(z, scratch), baseEdge = start[z];
+      const xy = [];
+      let edgeCount = 0;
+      for (let i = 0; i < len;) {
+        const ax = scratch[2 * i], ay = scratch[2 * i + 1], mark = marks.get(i);
+        if (mark && mark.last <= len) {
+          const bi = mark.last % len, bx = scratch[2 * bi], by = scratch[2 * bi + 1];
+          const dx = bx - ax, dy = by - ay, width = Math.hypot(dx, dy);
+          if (width > 0) {
+            const mx = (ax + bx) / 2, my = (ay + by) / 2, nx = -dy / width, ny = dx / width;
+            const offset = (mark.x - mx) * nx + (mark.y - my) * ny;
+            const cx = mx + offset * nx, cy = my + offset * ny;
+            const radius = Math.hypot(ax - cx, ay - cy);
+            const param = (px, py) => Math.atan2(cy - py, px - cx) * 180 / Math.PI;
+            const s0 = param(ax, ay), end = param(bx, by), mi = Math.floor((i + mark.last) / 2) % len;
+            const mid = param(scratch[2 * mi], scratch[2 * mi + 1]);
+            const rise = v => (v - s0 + 360) % 360, forward = rise(end), sw = rise(mid) <= forward ? forward : forward - 360;
+            if (sw && Math.abs(sw) < 360 && radius > 0) {
+              const s1 = s0 + sw, cuts = [s0];
+              if (sw > 0) for (let d = Math.floor(s0 / 90) * 90 + 90; d < s1; d += 90) cuts.push(d);
+              else for (let d = Math.ceil(s0 / 90) * 90 - 90; d > s1; d -= 90) cuts.push(d);
+              cuts.push(s1);
+              for (let j = 0; j + 1 < cuts.length; j++) {
+                const a0 = cuts[j], a1 = cuts[j + 1];
+                const pa = j === 0 ? [ax, ay] : cardinalPt(cx, cy, radius, a0);
+                const q = ((Math.floor(Math.min(a0, a1) / 90) % 4) + 4) % 4;
+                const as = 4 | (q === 0 || q === 3 ? 1 : 0) | (q >= 2 ? 2 : 0);
+                xy.push(pa[0], pa[1]);
+                arcMap.set(baseEdge + edgeCount, [cx, cy, radius, as]);
+                edgeCount++;
+              }
+              i = mark.last;
+              continue;
+            }
+          }
         }
+        xy.push(ax, ay);
+        edgeCount++;
+        i++;
       }
-      if (list.length) perRing.push(list);
-    }
-    const start = new Int32Array(perRing.length + 1);
-    for (let z = 0; z < perRing.length; z++) start[z + 1] = start[z] + perRing[z].length + 1;
-    const V = start[perRing.length], P = new Float64Array(2 * V);
-    const arcs = hasArc ? {cx: new Float64Array(V), cy: new Float64Array(V), r: new Float64Array(V), as: new Uint8Array(V)} : null;
-    for (let z = 0; z < perRing.length; z++) {
-      const list = perRing[z], base = start[z];
-      for (let i = 0; i < list.length; i++) {
-        const e = base + i, g = list[i];
-        P[2 * e] = g.x1; P[2 * e + 1] = g.y1;
-        if (arcs && g.as) { arcs.cx[e] = g.cx; arcs.cy[e] = g.cy; arcs.r[e] = g.r; arcs.as[e] = g.as; }
+      if (edgeCount > 0) {
+        const buf = new Float64Array(2 * edgeCount + 2);
+        buf.set(xy); buf[2 * edgeCount] = xy[0]; buf[2 * edgeCount + 1] = xy[1];
+        override[z] = buf;
+        start[z + 1] = start[z] + edgeCount + 1;
+      } else {
+        start[z + 1] = start[z] + (base.start[z + 1] - base.start[z]);
       }
-      P[2 * (base + list.length)] = list[0].x1; P[2 * (base + list.length) + 1] = list[0].y1;
     }
-    return {count: perRing.length, start, arcs,
-      ring(z, out) { out.set(P.subarray(2 * start[z], 2 * start[z + 1])); return start[z + 1] - start[z] - 1; },
-      edge(e, out) { out[0] = P[2 * e]; out[1] = P[2 * e + 1]; out[2] = P[2 * e + 2]; out[3] = P[2 * e + 3]; }};
+    if (!arcMap.size) return base;
+    const near = new (count <= 65536 ? Uint16Array : Int32Array)((start[count] >> 5) + 1);
+    for (let i = 0, k = 0; i < near.length; i++) { while (k + 1 < count && start[k + 1] <= i << 5) k++; near[i] = k; }
+    return {count, start, arcs: arcMap,
+      ring(z, out) {
+        const buf = override[z];
+        if (!buf) return base.ring(z, out);
+        out.set(buf);
+        return (buf.length >> 1) - 1;
+      },
+      edge(e, out) {
+        let z = near[e >> 5]; while (start[z + 1] <= e) z++;
+        const buf = override[z];
+        if (!buf) { base.edge(base.start[z] + (e - start[z]), out); return; }
+        const o = 2 * (e - start[z]);
+        out[0] = buf[o]; out[1] = buf[o + 1]; out[2] = buf[o + 2]; out[3] = buf[o + 3];
+      }};
   }
   // Rings given as flat lists, in the shape poured copper is read in (WafflePCBPours.storedRings), copied.
   function flatRings(rings) {
@@ -363,13 +412,13 @@ globalThis.WaffleSI = (() => {
     function* spans(visit) {
       for (let z = 0, e = 0; z < count; z++, e++) for (let last = e + rings.ring(z, Q), i = 0; e < last; e++, i += 2) {
         const ax = Q[i], ay = Q[i + 1], bx = Q[i + 2], by = Q[i + 3], dy = by - ay;
-        const as = arcs ? arcs.as[e] : 0;
-        if (as) {
-          const ymin = Math.min(ay, by), ymax = Math.max(ay, by), cx = arcs.cx[e], cy = arcs.cy[e], r2 = arcs.r[e] * arcs.r[e], sx = (as & 1) ? 1 : -1;
+        const arc = arcs ? arcs.get(e) : null;
+        if (arc) {
+          const loA = ay <= by, ymin = loA ? ay : by, ymax = loA ? by : ay, xLo = loA ? ax : bx, xHi = loA ? bx : ax;
+          const [cx, cy, r, as] = arc, sx = (as & 1) ? 1 : -1;
+          const xAt = y => y <= ymin ? xLo : y >= ymax ? xHi : cx + sx * Math.sqrt(Math.max(0, (r - Math.abs(y - cy)) * (r + Math.abs(y - cy))));
           for (let q = bandOf(ymin - PAD), qe = bandOf(ymax + PAD); q <= qe; q++) {
-            const ya = Math.max(ymin, Math.min(ymax, y0 + q * H - PAD)), yb = Math.max(ymin, Math.min(ymax, y0 + (q + 1) * H + PAD));
-            const da = ya - cy, db = yb - cy;
-            const xa = cx + sx * Math.sqrt(Math.max(0, r2 - da * da)), xb = cx + sx * Math.sqrt(Math.max(0, r2 - db * db));
+            const xa = xAt(y0 + q * H - PAD), xb = xAt(y0 + (q + 1) * H + PAD);
             visit(e, q, colOf(Math.min(xa, xb) - PAD), colOf(Math.max(xa, xb) + PAD));
           }
         } else {
@@ -415,15 +464,10 @@ globalThis.WaffleSI = (() => {
   const E = new Float64Array(4);
   function ringQueries({n, V, rings, R, list, base, bits, rank, from, nw, nb, nc, H, W, cx0, x0, y0, x1, y1, PAD}, regions, cutouts) {
     const arcs = rings.arcs;
-    const edgeX = (e, ax, ay, bx, by, y) => {
-      if (!arcs || !arcs.as[e]) return ax + (y - ay) * (bx - ax) / (by - ay);
-      const dy = y - arcs.cy[e], r = arcs.r[e];
-      return arcs.cx[e] + ((arcs.as[e] & 1) ? 1 : -1) * Math.sqrt(Math.max(0, r * r - dy * dy));
-    };
-    const edgeY = (e, ax, ay, bx, by, x) => {
-      if (!arcs || !arcs.as[e]) return ay + (x - ax) * (by - ay) / (bx - ax);
-      const dx = x - arcs.cx[e], r = arcs.r[e];
-      return arcs.cy[e] + ((arcs.as[e] & 2) ? 1 : -1) * Math.sqrt(Math.max(0, r * r - dx * dx));
+    const edgeX = (arc, ax, ay, bx, by, y) => {
+      if (!arc) return ax + (y - ay) * (bx - ax) / (by - ay);
+      const dy = Math.abs(y - arc[1]), r = arc[2];
+      return arc[0] + ((arc[3] & 1) ? 1 : -1) * Math.sqrt(Math.max(0, (r - dy) * (r + dy)));
     };
     const bandOf = y => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / H))), colOf = x => Math.min(nc - 1, Math.max(0, Math.floor((x - cx0) / W)));
     // (touched, cutTouched: the first nTouched and nCut of each count; emptied by the counts, so that a query makes nothing)
@@ -445,7 +489,7 @@ globalThis.WaffleSI = (() => {
         stamp[e] = tick;
         rings.edge(e, E);
         const ax = E[0], ay = E[1], bx = E[2], by = E[3];
-        if ((ay > y) !== (by > y)) cross.push({x: edgeX(e, ax, ay, bx, by, y), r: R ? R[e] : 0});
+        if ((ay > y) !== (by > y)) cross.push({x: edgeX(arcs?.get(e), ax, ay, bx, by, y), r: R ? R[e] : 0});
       }
       cross.sort((a, b) => b.x - a.x);
       const cur = [];
@@ -472,9 +516,22 @@ globalThis.WaffleSI = (() => {
       // (a cell without edges, the common case inside copper, needs no look)
       if (bits[w] >>> (c & 31) & 1) for (let f = place(bits, rank, q * nw, c), k2 = base[q] + from[f], end = base[q] + from[f + 1]; k2 < end; k2++) {
         const e = list[k2]; rings.edge(e, E);
-        const ax = E[0], ay = E[1], bx = E[2], by = E[3];
-        if ((ay > y) !== (by > y)) { const xc = edgeX(e, ax, ay, bx, by, y); if (x < xc && !(xr < xc)) toggle(R ? R[e] : 0); }
-        if ((ax > xr) !== (bx > xr)) { const yc = edgeY(e, ax, ay, bx, by, xr); if (yc > lo && !(yc > hi)) toggle(R ? R[e] : 0); }
+        const ax = E[0], ay = E[1], bx = E[2], by = E[3], arc = arcs ? arcs.get(e) : null;
+        const cyY = (ay > y) !== (by > y), xcY = cyY ? edgeX(arc, ax, ay, bx, by, y) : 0;
+        if (cyY && x < xcY && !(xr < xcY)) toggle(R ? R[e] : 0);
+        if ((ax > xr) !== (bx > xr)) {
+          if (arc) {
+            // Derive (yc > y) !== (yc > ym) from the exact same edgeX predicate corners(q) uses,
+            // preventing float64 ULP contradictions near horizontal/vertical arc tangents.
+            const inc = (ax < bx) === (ay < by);
+            const bY = cyY ? (inc ? !(xr < xcY) : (xr < xcY)) : ay > y;
+            const bM = (ay > ym) !== (by > ym) ? (inc ? !(xr < edgeX(arc, ax, ay, bx, by, ym)) : (xr < edgeX(arc, ax, ay, bx, by, ym))) : ay > ym;
+            if (bY !== bM) toggle(R ? R[e] : 0);
+          } else {
+            const yc = ay + (xr - ax) * (by - ay) / (bx - ax);
+            if (yc > lo && !(yc > hi)) toggle(R ? R[e] : 0);
+          }
+        }
       }
       let best = -1, inCut = false;
       for (let j = 0; j < nTouched; j++) { const r = touched[j]; if (parity[r] && (best < 0 || r < best)) best = r; parity[r] = 0; }
@@ -503,8 +560,9 @@ globalThis.WaffleSI = (() => {
           if (stamp[e] === tick) continue;
           stamp[e] = tick;
           rings.edge(e, E);
-          if (arcs && arcs.as[e]) {
-            const cx = arcs.cx[e], cy = arcs.cy[e], r = arcs.r[e];
+          const arc = arcs ? arcs.get(e) : null;
+          if (arc) {
+            const cx = arc[0], cy = arc[1], r = arc[2];
             const fx = ax - cx, fy = ay - cy, aa = dx * dx + dy * dy;
             if (aa < 1e-24) continue;
             const bb = fx * dx + fy * dy, cc = fx * fx + fy * fy - r * r, disc = bb * bb - aa * cc;

@@ -398,9 +398,37 @@ globalThis.WaffleInsightsPCB = (() => {
       if (!memo || memo.key !== key) {
         let rings;
         try {
-          if (reg.arcs?.length && P.contourEdges && G.WaffleGeometryCurves?.flatten) {
-            rings = P.contourEdges(reg).map(edges => Float64Array.from(G.WaffleGeometryCurves.flatten(edges, .002).slice(0, -1).flat()));
-          } else rings = P.contours(reg);
+          rings = P.contours(reg);
+          const c = P.heldField?.(reg, "arcs"), hasArcs = c ? !!c.arcs : !!reg.arcs?.length;
+          if (rings?.length && hasArcs && P.contourEdges) {
+            const tol = Math.min(.01, Math.max(.002, s.width / 24)), RAD = Math.PI / 180;
+            const edgeRings = P.contourEdges(reg, rings);
+            rings = rings.map((raw, ri) => {
+              const edges = edgeRings[ri];
+              if (!edges || !edges.some(e => e.kind === "arc")) return raw;
+              let pts = 0;
+              for (const e of edges) {
+                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
+                  const step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
+                  pts += Math.max(1, Math.min(256, Math.ceil(Math.abs(e.sweep * RAD) / Math.max(step, 1e-3))));
+                } else pts++;
+              }
+              const out = new Float64Array(2 * pts);
+              let k = 0;
+              for (const e of edges) {
+                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
+                  const sw = e.sweep * RAD, step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
+                  const segs = Math.max(1, Math.min(256, Math.ceil(Math.abs(sw) / Math.max(step, 1e-3))));
+                  const a0 = e.start * RAD, [cx, cy] = e.center, r = e.radius;
+                  for (let j = 0; j < segs; j++) {
+                    const a = a0 + sw * (j / segs);
+                    out[k++] = cx + r * Math.cos(a); out[k++] = cy - r * Math.sin(a);
+                  }
+                } else { out[k++] = e.a[0]; out[k++] = e.a[1]; }
+              }
+              return out;
+            });
+          }
         } catch { rings = null; }
         if (ctx.due()) yield;
         const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due, scratch}) : [];

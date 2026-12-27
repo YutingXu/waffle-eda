@@ -230,6 +230,22 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   const hits = R.drc(b, defs, rules).violations.filter(x => x.check === "missingReference");
   assert.equal(hits.length, 1, "arc-aware missingReference DRC catches the 0.206 mm void");
   assert.ok(Math.abs(hits[0].actual - 0.206) < 0.002, "reported uncovered run matches 0.206 mm (got " + hits[0].actual + ")");
+  // copperChange detects arc-only additions/removals on identical polyline rings.
+  const arcDiff = WafflePCBPours.copperChange([makePour(false)], [makePour(true)]);
+  assert.equal(arcDiff.same, false, "copperChange flags arc-only changes");
+  assert.ok(arcDiff.changes[0].boxes.length > 0, "copperChange emits arc change box");
+  // Adversarial cardinal tangent stress: north/south extrema near column/row walls keep exact parity.
+  const bigOuter = [[0, 0], [200, 0], [200, 200], [0, 200]];
+  const holeAt = (hcx, hcy, hr, n) => Array.from({length: n}, (_, i) => {
+    const a = i * (2 * Math.PI / n); return [hcx + hr * Math.cos(a), hcy - hr * Math.sin(a)];
+  });
+  const cardPour = WafflePCBPours.region([bigOuter, holeAt(100 - 3.7e-5 - 1e-7, 75.125 + 0.05, 0.05, 16)], "Inner 1", "GND",
+    {arcs: [1, 0, 8, 100 - 3.7e-5 - 1e-7, 75.125 + 0.05, 1, 8, 16, 100 - 3.7e-5 - 1e-7, 75.125 + 0.05]});
+  b.pcbDrawing = {pours: [cardPour]};
+  const idxCard = WaffleSI.copperIndex(b, defs, "Inner 1", "Plane");
+  assert.ok(idxCard.at(99.8, 75.05) >= 0, "solid copper above north cardinal tangent keeps copper parity");
+  assert.ok(idxCard.at(99.8, 75.20) >= 0, "solid copper below north cardinal tangent keeps copper parity");
+  assert.equal(idxCard.at(100 - 3.7e-5 - 1e-7, 75.125 + 0.05), -1, "center of circular hole is void");
 }
 
 console.log("PASS impedance checks: window, neck-down budget, missing reference, reference change, untargeted layer, DRC adapter.");

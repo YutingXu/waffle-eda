@@ -454,7 +454,8 @@ globalThis.WaffleDFM = (() => {
       try { rings = P.contours(g); } catch { continue; }
       if (!rings?.length) continue;
       let area = 0, per = 0, at = [rings[0][0], rings[0][1]];
-      if (g.arcs?.length && P.contourEdges) {
+      const cArc = P.heldField?.(g, "arcs");
+      if ((cArc ? !!cArc.arcs : !!g.arcs?.length) && P.contourEdges) {
         const RAD = Math.PI / 180;
         const pt = (c, r, deg) => [c[0] + r * Math.cos(deg * RAD), c[1] - r * Math.sin(deg * RAD)];
         P.contourEdges(g, rings).forEach((edges, k) => {
