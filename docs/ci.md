@@ -113,7 +113,7 @@ Compare the printed public key with the installed pin. Test signing a private co
 A build reads the feed only when its `update-check.js` has both a `PUBLIC_KEY` and a `RELEASE_REPOSITORY`. Until such a build is published, change the pin in an ordinary release and skip these steps.
 
 1. While the current key is trusted and available, set `old_pin` to the public pin of a verified installed build (the `PUBLIC_KEY` line of its `update-check.js`). Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
-2. Build a higher-version handover release with the **new pin** and the existing macOS identity. On the build Mac, check that each package embeds the new pin, because `compat-guard.py` also accepts the old one:
+2. Build a higher-version handover release with the **new pin** and the existing macOS identity. In the release folder on the build Mac, check that each package embeds the new pin, because `compat-guard.py` also accepts the old one:
 
    ```sh
    page=app/shell/workbench/update-check.js

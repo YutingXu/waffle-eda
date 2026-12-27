@@ -126,7 +126,7 @@ def platform_of(name):
 def versions():
     codec = (ROOT / "app" / "kernel/format2/format-2-codec.js").read_text(encoding="utf-8")
     fmt = re.search(r'^  const FORMAT = "(\d+\.\d+)";$', codec, re.M).group(1)
-    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text()).group(1))
+    api = int(re.search(r"VERSION\s*[:=]\s*(\d+)", (ROOT / "app" / "kernel/runtime/atrium-api.js").read_text(encoding="utf-8")).group(1))
     return fmt, api
 
 
@@ -196,7 +196,7 @@ def keygen(args):
 
 def checkout_pin():
     """The PUBLIC_KEY this checkout commits, or None."""
-    line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(), re.M)
+    line = re.search(r'^  const PUBLIC_KEY = "([0-9a-f]{64})";$', (ROOT / "app/shell/workbench/update-check.js").read_text(encoding="utf-8"), re.M)
     return line and line[1]
 
 
@@ -285,10 +285,10 @@ def main(argv):
         asset = ROOT / "app" / "shell/workbench/update-check.js"
         source, count = re.subn(r'^  const RELEASE_REPOSITORY = "[^"]*";$',
                                 "  const RELEASE_REPOSITORY = " + json.dumps(args.repository) + ";",
-                                asset.read_text(), flags=re.M)
+                                asset.read_text(encoding="utf-8"), flags=re.M)
         if count != 1:
             parser.error("release repository setting missing from update-check.js")
-        asset.write_text(source)
+        asset.write_text(source, encoding="utf-8")
         return 0
     if args.cmd in ("keygen", "sign") and (os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS")):
         sys.exit("Update keys must stay off CI. Use an isolated signing machine.")
