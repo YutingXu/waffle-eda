@@ -549,26 +549,30 @@ async function refillStarts() {
   };
   const paint = () => PP.displayState(board, defs);
   const ready = async () => {
-    await until(() => !PP.stale(board, defs).length, "the board is at rest", {attempts:500, advance:paint});
+    await until(() => !PP.stale(board, defs).length, "the board is at rest", {attempts:500});
     if (!PP.tiles.state) await PP.tiles.rebuild();
     await settle();
     assert.ok(PP.tiles.state, "with its tile sessions");
     ran = [];
   };
-  const refilled = why => until(() => !PP.stale(board, defs).length && !PP.live.pendingSave(board), why, {attempts:500, advance:paint});
+  const refilled = why => until(() => !PP.stale(board, defs).length && !PP.live.pendingSave(board), why, {attempts:500});
+
+  const show = doc => { shown = doc; H.emit("document"); };
 
   // The sheet is in view before the edit's frame: the tile pass finds no board.
   await ready();
   H.edit(() => { via.x += .3; });
-  shown = sheet;
+  show(sheet);
   await wait(30);
-  shown = board;
+  show(board);
   await refilled("a sheet shown before the tile pass");
 
   // The project is shown again: the pipeline drops the staged tile pass, and no edit follows.
   await ready();
   H.edit(() => { via.x += .3; });
   pipeline.supersede();
+  H.emit("change", {shown:true});
+  H.emit("reread");
   await refilled("a tile pass that was dropped");
 
   // More rows than the short stage takes: the tile pass is staged again, and still goes first.
@@ -626,9 +630,7 @@ async function refillStarts() {
   tiles.worker = worker;
   PP.tiles.reset();
 
-  // Another document comes into view. The canvas paints the board once when it is back, or not at all where
-  // it keeps the frame it had: nothing else asks for the refill.
-  const show = doc => { shown = doc; H.emit("document"); };
+  // Another document comes into view.
   const current = why => until(() => settled() && !PP.stale(board, defs).length, why, {attempts:500});
   const move = () => H.edit(() => { via.x += via.x < 8 ? .3 : -3; });
   const started = () => until(() => PP.live.running, "the refill is under way");
@@ -650,6 +652,7 @@ async function refillStarts() {
   shown = board;
   H.emit("replace");
   H.emit("change", {shown:true});
+  H.emit("reread");
   await current("the project is shown again at the board");
 
   await ready();
@@ -657,7 +660,6 @@ async function refillStarts() {
   await wait(20);
   move();
   show(board);
-  paint();
   await current("the board is shown before the refill staged under the sheet had its turn");
 
   // A drag that starts before the refill's turn and is then cancelled: no edit follows it.
@@ -666,8 +668,28 @@ async function refillStarts() {
   H.setDrag({kind:"move", before:"snapshot"}, [via.id]);
   pointerMoved();
   await until(() => ran.includes("exact-pour") && !PP.live.busy, "the refill's turn passes during the drag");
+  assert.equal(PP._internal.keptState().live.owed, board, "the refill is owed until the drag ends");
+  // Drawing the board asks for nothing, during the drag or after it.
+  ran = [];
+  paint();
   H.setDrag(null);
+  paint();
+  await wait(30);
+  assert.deepEqual([ran, PP.live.busy], [[], false], "painting starts no refill");
+  H.emit("move-end");
   await current("the drag is cancelled");
+
+  // The board is read again with no edit, as after a module that draws its text has loaded.
+  await ready();
+  shown = sheet;
+  move();
+  await wait(30);
+  shown = board;
+  paint();
+  await wait(30);
+  assert.ok(PP.stale(board, defs).length, "the board is stale and nothing asked");
+  H.emit("reread");
+  await current("the board is read again");
 
   // A Save asked for right after the board was left still gets its copper.
   await ready();
