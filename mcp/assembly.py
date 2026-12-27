@@ -120,7 +120,7 @@ def tools(T, edit, page):
               "connections (every wire with net, role and state), cables (installed ribbons and FFCs: which pads each end reaches, how the wiring was judged and what is not known), quantities (parts for a build), outputs (the PCB orders for it) or clearance (boards that go into each other or come nearer "
               "than gap, contacts that do not meet, and the way, least length and folds of each flat cable, for boards that have a position; the 3D bodies of parts are read). uses lists the installed boards of one child, trace follows "
               "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
-              "then no finding does not mean that all is well. For clearance it is also false when a board has no position, a contact could not be compared, or the size of a part is not known. try does not compare the clearance." + AU.UNTRUSTED_NOTE,
+              "then no finding does not mean that all is well. For clearance it is also false when a board has no position, a contact could not be compared, the way of a flat cable is not worked out, or the size of a part is not known. try does not compare the clearance." + AU.UNTRUSTED_NOTE,
               dict(section={"enum": ["findings", "instances", "interfaces", "connections", "cables", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
