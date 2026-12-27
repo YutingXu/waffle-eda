@@ -543,7 +543,7 @@ globalThis.WaffleConnectivity = (() => {
       const layers=shared(copperSpan(i,parent,declared));
       if(!layers){if(!drillOnly(i))b.excluded++;return;}
       const id=parent?.id||i.id,key=JSON.stringify([id,slot]);
-      const net=parent&&i.kind==="pad"&&Object.hasOwn(parent.pinNets||{},i.number)?parent.pinNets[i.number]:i.net||"";
+      const net=(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
       const label=parent ? parent.ref+(i.kind==="pad"?"."+String(i.number||"?"):" copper") : i.kind==="pad"?"Pad "+(i.number||"?"):i.kind==="track"?"Track":i.kind==="region"?(i.teardrop?"Teardrop":"Copper region"):"Via";
       const entities=b.entities,features=b.features,node=entities.length,shapes=[],points=[];
       if(i.kind==="region"){

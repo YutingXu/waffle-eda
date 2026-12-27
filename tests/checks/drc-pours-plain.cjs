@@ -72,8 +72,10 @@ function plain({doc, defs, rules, p}) {
     const near = features.filter(f => f.net !== r.net && idx >= f.span[0] && idx <= f.span[1] && !(f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach));
     for (const f of near) {
       const rule = C.clearanceRule(pour, f), need = K.clearanceGap(rule, "poly", f.ck), holeNeed = f.planeHole && K.clearanceLimit(rule, "poly", "hole") || 0;
-      const g = gap(f, rings, need, Math.max(.5, reach * 2)), less = g.d + K.EPS < need, h = !less && holeNeed > need + K.EPS ? gap(f.planeHole, rings, holeNeed, Math.max(.5, reach * 2)) : null;
-      const v = less ? {...g, need} : h && h.d + K.EPS < holeNeed ? {...h, need: holeNeed, hole: true} : null, key = r.polygon + "|" + f.obj + "|" + !!v?.hole;
+      // (a slot longer than its land: the wall past it, the last piece, keeps its own gap, and the nearer of the two is said)
+      const wall = f.exposed && f.pieces.at(-1), size = Math.max(.5, reach * 2), wide = wall ? Math.max(K.clearanceGap(rule, "poly", "hole"), need) : holeNeed;
+      const g = gap(wall ? {...f, pieces: f.pieces.slice(0, -1)} : f, rings, need, size), less = g.d + K.EPS < need, h = wall || !less && holeNeed > need + K.EPS ? gap(wall || f.planeHole, rings, wide, size) : null;
+      const past = h && h.d + K.EPS < wide, v = less && !(past && h.d < g.d - K.EPS) ? {...g, need} : past ? {...h, need: wide, hole: true} : null, key = r.polygon + "|" + f.obj + "|" + !!v?.hole;
       if (v && nearer(v, out.get(key))) out.set(key, {...v, id: r.polygon, otherId: f.id});
     }
   }

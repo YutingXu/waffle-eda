@@ -3314,7 +3314,7 @@
           else if(recordMove(d.before,hint,undoRecorded))info((d.t.key?SF().label(d.t.key):"Label")+" moved.");
         }
       }
-      navEmit("move-end");syncTools();inspect();draw();return;
+      navEmit("move-end",!!d.before);syncTools();inspect();draw();return;
     }
     if(d?.kind==="box" && d.moved && !cancel && pointer){
       assignSelection([...d.previous,...picked(view.enclosed(doc(),defs,{from:d.origin,to:pointer},lineOpts()))]);inspect();
@@ -3379,7 +3379,7 @@
     if(d?.reroute&&cancel)d.reroute.cancel();
     if(d)d.preview=null;
     const ended=d?.kind;drag=null;dragPreview=null;guideSession=null;guideResult=null;clearCursor("editor-gesture");pcbEdit?.reset(ended!=="copy"&&pcbEdit.state.held);
-    if(ended)navEmit("move-end");
+    if(ended)navEmit("move-end",!!d.before);   // (whether it changed the design as it went)
     if(d?.says)info(d.says);
     // A press that only selected (it moved nothing) leaves the tool controls to the frame, as the press did.
     if(ended==="move"&&!d.before&&!cancel){chromeTools=true;viewsLater();}else syncTools();

@@ -372,10 +372,10 @@ globalThis.WafflePCBAppearance = (() => {
   }
   const localToBoard=({at,angle,mirror})=>q=>Waffle.world(q,{x:at[0],y:at[1],angle,mirror});
   const ellipse=g=>({kind:"ellipseArc",center:[0,0],cosineAxis:[g.w/2,0],sineAxis:[0,-g.h/2],start:90,sweep:-360});
-  const localOutline=g=>g.shape==="ellipse"?WaffleGeometryCurves.flatten([ellipse(g)],.002).slice(0,-1):padPolygon(g);
-  function landCore(g,at,angle=g.angle,mirror=false){
+  const localOutline=(g,tolerance=.002)=>g.shape==="ellipse"?WaffleGeometryCurves.flatten([ellipse(g)],tolerance).slice(0,-1):padPolygon(g);
+  function landCore(g,at,angle=g.angle,mirror=false,tolerance){
     const map=localToBoard({at,angle,mirror});
-    if(g.shape==="ellipse"||g.shape==="custom")return {core:localOutline(g).map(map),r:0};
+    if(g.shape==="ellipse"||g.shape==="custom")return {core:localOutline(g,tolerance).map(map),r:0};
     const a=g.w/2-g.r,b=g.h/2-g.r,r=g.r;
     if(a<=1e-9||b<=1e-9)return {core:a<=1e-9&&b<=1e-9?[at]:[map([-a,-b]),map([a,b])],r};
     return {core:padPolygon({...g,w:2*a,h:2*b}).map(map),r};
@@ -412,21 +412,33 @@ globalThis.WafflePCBAppearance = (() => {
     }
     return inside?0:distance;
   }
-  // The barrel rule. The plated wall of a pad's or via's drill is bare on a copper layer where the drill has its wall
-  // (WaffleLayers.holeOn) and no land is wider than it: there the wall is all the copper its net has. Another net's
-  // copper keeps the hole's clearance to it, and what reaches it of its own net is joined to it.
-  // mayBeBare: a quick no, from the pad or via alone, for one with a land wider than its drill on every layer.
+  // The barrel rule. The plated wall of a pad's or via's drill is copper of its net on every copper layer where the drill
+  // has its wall (WaffleLayers.holeOn). It is bare there where no land covers all of it: no land is wider than the drill, or
+  // a part of the wall is past the land. Another net's copper keeps clear of it, and what reaches it of its own net is
+  // joined to it.
+  // mayBeBare: a quick no ("") from the pad or via alone, for one whose lands all hold its whole drill; else whether it may
+  // be without a land wider than its drill ("bare"), or have at most a part of its wall past one ("part").
   function mayBeBare(p){
-    if(!(p.drill>0))return false;
+    if(!(p.drill>0))return "";
     const via=p.kind==="via",w=p.w??p.diameter,h=p.h??p.diameter,noWider=(a,b)=>p.drill>=Math.min(a,b)-.00001;
-    if(p.holeOnly===true||!via&&p.layer!=null&&p.layer!=="Multi"||noWider(w,h))return true;
-    return (via?p.stackMode==="full"||p.stackMode==="tmb":hasPadRows(p))&&
-      Object.values(p.padStack||{}).some(row=>row&&noWider(row.w??row.diameter??w,row.h??row.diameter??h));
+    if(p.holeOnly===true||!via&&p.layer!=null&&p.layer!=="Multi"||noWider(w,h))return "bare";
+    const rows=(via?p.stackMode==="full"||p.stackMode==="tmb":hasPadRows(p))?Object.values(p.padStack||{}).filter(Boolean):empty;
+    if(rows.some(row=>noWider(row.w??row.diameter??w,row.h??row.diameter??h)))return "bare";
+    // (A land about the drill's middle, of any shape but a free one, holds a circle as wide as its narrow side.)
+    const past=(a,b,shape=p.shape,x=p.x,y=p.y)=>(+p.slotLength||0)>Math.min(a,b)-.00001||x!==p.x||y!==p.y||padShape(shape,a,b)==="custom";
+    return past(w,h)||rows.some(row=>past(row.w??row.diameter??w,row.h??row.diameter??h,row.shape,row.x,row.y))?"part":"";
   }
   function bareOn(p,parent,layer,board){
     if(!mayBeBare(p)||p.kind!=="via"&&!padPlated(p,parent)||!WaffleLayers.holeOn(p,parent,layer,board))return false;
     const land=WaffleLayers.onLayer(padLayer(parent,p),layer,p)?landGeometry(p,layer):null;
-    return !land||land.holeOnly;
+    return !land||land.holeOnly||wallRing(landCore(land,[land.x??p.x,land.y??p.y],land.angle,false,.000005),Waffle.drillCore(p,[p.x,p.y],p.angle||0),p.drill/2)<-.00001;
+  }
+  // The least width of a land around the wall of a drill, at any place along a slot: below 0 where the wall is past the
+  // land. {core, r}: the land (landCore); axis: the drill's, one point or two; radius: the drill's.
+  function wallRing({core,r},axis,radius){
+    const {inRing,segmentDistance}=WaffleGeometry,a=axis[0],b=axis.at(-1),sides=core.map((q,i)=>[core.at(i-1),q]);
+    const out=axis.filter(q=>core.length<3||!inRing(q,core)),least=of=>sides.reduce((d,side)=>Math.min(d,of(side)),Infinity);
+    return r+(out.length?-Math.max(...out.map(q=>least(([c,d])=>Waffle.nearSegment(q,c,d)))):least(([c,d])=>segmentDistance(a,b,c,d)))-radius;
   }
   // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
   const viaOn=(via,layer,board)=>via.drill>0?WaffleLayers.holeOn(via,null,layer,board):
@@ -446,21 +458,21 @@ globalThis.WafflePCBAppearance = (() => {
     const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
     return {axis:[core[0],core.at(-1)],r};
   }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,viaOn,
+  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,wallRing,bare:bareOn,bareLayers,viaOn,
     shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
   const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
   const footprintPlacement=part=>Waffle.placement(part,true);
   const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
   const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
   // The drilled hole of a pad, for a track to keep clear of: its axis `from` `to` (one point when round), its radius
-  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: it may be without a land on some of
-  // them, and the barrel of a plated one is copper of its net there. null without a drill.
+  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: a part of its wall may be past
+  // the land on some of them, or all of it, and the wall of a plated one is copper of its net there. null without a drill.
   function padHole(p,parent){
     if(!(p.drill>0))return null;
     const axis=padDrillCore(p,parent);
     return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||mayBeBare(p)};
   }
-  const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
+  const padNet=(p,parent)=>parent?.pinNets&&Object.hasOwn(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
     const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
     return !(p.plated===false || layer==="Mechanical" || hole && p.plated!==true && !p.number && !padNet(p,parent));
