@@ -4,7 +4,7 @@
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "assembly-release"]) require(appFile(name + ".js"));
+for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "assembly-fit", "assembly-release"]) require(appFile(name + ".js"));
 const S = globalThis.WaffleAssembly, X = globalThis.WaffleAssemblyRelease, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, A = globalThis.Waffle, B = globalThis.WaffleBOM,
   L = globalThis.WaffleRelease, J = globalThis.WaffleOutputJobs, uuid = globalThis.WaffleUUID.next;
 const {boardOf, idOf, load} = D, DATE = "2026-12-26T12:00:00Z";
@@ -203,9 +203,16 @@ const gate = X.gate(demo.product, demo.children, {build: 5}), drc = host + "/drc
   assert.deepEqual(fit([]), [["fit", "pass", true]]);
   assert.deepEqual(fit([{key: "x", kind: "boards-collide", severity: "Error", overridable: true, text: "Left overlaps Host.", ends: []}, {key: "y", kind: "boards-close", severity: "Warning", overridable: true, text: "Close.", ends: []}]),
     [["boards-collide", "fail", true], ["boards-close", "warn", true]]);
+  // Of boards that stand somewhere (assembly-fit.js): a collision stops the release, and what was not looked at does not pass.
+  const {host: base, cards: [one]} = demo.instances, put = (instance, at) => ({op: "place", instance, pose: {datum: null, on: null, at, turn: [0, 0, 0]}});
+  const rows = (p, children = demo.children) => X.gate(p, children, {build: 1, fit: globalThis.WaffleAssemblyFit.clearance(p, children)}).filter(r => /^(fit|boards-)/.test(r.id)).map(r => [r.id, r.status, r.overridable]);
+  assert.deepEqual(rows(demo.product), [["fit-unchecked", "warn", true]]);
+  assert.deepEqual(rows(edited(demo, put(base, [0, 0, 0]), put(one, [0, 0, 0.5]))), [["boards-collide", "fail", true], ["fit-unchecked", "warn", true]]);
   const alone = A.project("Alone");
   install(alone, demo.card, "Card", demo.revisions.card);
   assert.equal(X.gate(alone, load(alone, [demo.card]), {build: 1}).find(r => r.id === "connections").status, "skip", "nothing checked is not a pass");
+  S.edit(alone, put(idOf(alone, "instance", "Card"), [0, 0, 0]));
+  assert.deepEqual(rows(alone, load(alone, [demo.card])), [["fit", "pass", true]]);
   assert.ok(Object.keys(X.LABEL).length >= 16);
 }
 
