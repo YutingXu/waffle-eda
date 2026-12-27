@@ -191,19 +191,37 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
 }
 {
   // A contact with several pads on one face is taken where the other contacts put it, whichever is nearest the origin.
-  const names = ["1", "2", "S"], make = (name, side, angle) => {
-    const def = D.component(name, names), [a, b, c] = def.footprint.pads;
-    def.footprint.pads = [{...a, x: 0}, {...b, x: 3, y: 1}, {...c, x: -4}, {...c, x: 9, y: 2}].map(p => ({...p, x: side * p.x}));
+  const single = {1: [[0, 0]], 2: [[3, 1]], S: [[-4, 0], [9, 2]]}, poles = {1: [[0, 0], [0, 10]], 2: [[5, 0], [5, 14]]}, make = (name, side, angle, pattern) => {
+    const names = Object.keys(pattern), def = D.component(name, names);
+    def.footprint.pads = def.footprint.pads.flatMap(pad => pattern[pad.number].map(([x, y]) => ({...pad, x: side * x, y})));
     const p = board(name, [part(def, "J1", 20, 15, {angle})], [def]);
     publish(p, "All", names.map(n => contact(n, "", boardOf(p).items[0].id, n)));
     return p;
   };
-  // The card is turned over, so its pads are drawn as a mirror image.
-  for (const angle of [0, 90, 180, -37.5]) {
-    const q = product(["Host", make("Host", 1, 0)], ["Card", make("Card", -1, angle)]).place("Host", [0, 0, 0]);
+  // The card is turned over, so its pads are drawn as a mirror image. No contact of the poles has one pad only.
+  for (const pattern of [single, poles]) for (const angle of [0, 90, 180, -37.5]) {
+    const q = product(["Host", make("Host", 1, 0, pattern)], ["Card", make("Card", -1, angle, pattern)]).place("Host", [0, 0, 0]);
     q.seat(q.connect("Bay", ["Host", "All"], ["Card", "All"]), {height: 5});
     assert.deepEqual(q.fit().findings.filter(f => f.kind === "contact-apart").map(f => f.text), [], "at " + angle);
   }
+  // Two rows of the same poles: every pad meets, not one row with the other one of the card.
+  const rows = {1: [[0, 0], [0, 12]], 2: [[4, 0], [4, 12]]};
+  for (const angle of [0, 180]) {
+    const q = product(["Host", make("Host", 1, 0, rows)], ["Card", make("Card", -1, angle, rows)]).place("Host", [0, 0, 0]);
+    q.seat(q.connect("Bay", ["Host", "All"], ["Card", "All"]), {height: 5});
+    near(through(q.poses().matrices.get(q.id("Card")), [20, -15, 0]).slice(0, 2), [20, -15], 1e-6, "part over part at " + angle);
+  }
+}
+{
+  // Two boards that are tilted against each other: the same answer whichever of them the connection starts from.
+  const plate = (name, layer) => { const p = board(name, [{...D.land("1", 10, 10, "N"), layer, w: 4, h: 4}], [], [20, 20]); publish(p, "Face", [contact("P", "", boardOf(p).items[0].id)]); return p; };
+  const low = plate("Low", "Top"), high = plate("High", "Bottom"), [on, own] = [low, high].map(p => D.faceOf(p, "Face").contacts[0].id);
+  const [there, back] = [["Low", "High"], ["High", "Low"]].map(names => {
+    const q = product(["Low", low], ["High", high]).place("Low", [0, 0, 0]).place("High", [-1.5, -0.22, 0.01], [-0.67, 5.44, 0], ["Low", on], own);
+    q.connect("Bay", ...names.map(n => [n, "Face"]));
+    return q.fit({gap: 0});
+  });
+  assert.deepEqual([kinds(there), there.mates[0].height], [kinds(back), back.mates[0].height]);
 }
 
 // ------------------------------------------------------------------ clearance
@@ -231,6 +249,17 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
     assert.match(texts(on.fit())[0], / touch\. The clearance is 1 mm\.$/);
   }
   assert.deepEqual(kinds(spacer.place("Lid", [-5, 15, top - 0.1]).fit({gap: 0})), ["boards-collide"]);
+  // A part with a mark 0.01 mm deep printed in its top, from a STEP file, under a lid with more triangles than the part has.
+  const line = points => points.map((a, i) => ({a, b: points[(i + 1) % points.length]})), body = rect(4, 2), print = [[-1.5, -0.5], [-1, -0.5], [-1, 0], [-1.5, 0]];
+  const cube = {id: "s", kind: "pcb", name: "Cube", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []}, model = STEP.model({name: "Cube", documents: [cube], library: []}, "s", {components: false});
+  Object.assign(model, {parts: [], layers: []});
+  model.board.bodies = [[[body, [...print].reverse()], 0, 3], [[print], 2.99, 3]].map(([loops, z0, z1], i) => ({name: "S" + i, prism: {loops: loops.map(line), z0, z1}}));
+  const marked = D.component("Marked", ["1"]);
+  marked.footprint.model3d = {stepText: STEP.step(model, {deterministic: true}), offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const chip = board("Chip", [part(marked, "U1", 10, 10)], [marked]), lid = board("Lid", Array.from({length: 40}, (_, i) => drill(25 + i % 8, 3 + Math.floor(i / 8) * 2, 0.5)));
+  const face = globalThis.WaffleCollision3D.bodies(boardOf(chip), new Map([[marked.id, marked]]), {project: chip}).list[0].box[5];
+  for (const names of [["Chip", "Lid"], ["Lid", "Chip"]]) for (const [z, found] of [[face, "boards-close"], [face - 0.05, "boards-collide"]])
+    assert.deepEqual(kinds(product(...names.map(n => [n, n === "Chip" ? chip : lid])).place("Chip", [0, 0, 0]).place("Lid", [0, 0, z]).fit()), [found], names + " " + z);
   assert.equal(F.GAP, 1);
   assert.throws(() => spacer.fit({gap: -1}), /0 or more/);
 }

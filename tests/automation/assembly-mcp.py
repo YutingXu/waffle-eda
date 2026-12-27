@@ -173,7 +173,7 @@ class Assembly(Client, unittest.TestCase):
         with self.product("--allow-write"):
             before = authored_files(self.root / "Product")
             out = self.report(**{"try": {"id": "Host", "variant": "No ID"}})
-            self.assertEqual((out["complete"], out["blocking"]), (True, 0))
+            self.assertEqual((out["complete"], out["blocking"]), (True, 1), "the counts are those of the changed product")
             self.assertEqual([f["kind"] for f in out["findings"]["new"]], ["contact-open"])
             self.assertEqual(out["total"], len(out["changes"]))
             self.assertGreater(out["total"], 0)
@@ -209,7 +209,7 @@ class Assembly(Client, unittest.TestCase):
             mate = self.report(section="connections")["items"][0]["mate"]
             self.edit([{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Port", "Edge"]}], "write")
             wires = [w for w in self.report(section="connections")["items"] if w["mate"] == mate]
-            self.assertEqual([(w["state"], w["from"]["name"], w["to"]["name"]) for w in wires], [("joined", p, p) for p in PINS])
+            self.assertEqual([(w["connection"], w["state"], w["from"]["name"], w["to"]["name"]) for w in wires], [("Bay 1", "joined", p, p) for p in PINS])
             self.edit([{"op": "remove", "id": "Port"}], "write")
             self.assertEqual({w["connection"] for w in self.report(section="connections")["items"]}, {"Bay 2"})
             rows = [r for k, r in read_design(self.path).items() if k.startswith("assembly.")]
@@ -225,8 +225,8 @@ class Assembly(Client, unittest.TestCase):
             self.edit([{"op": "set", "id": "Card", "name": "Port"}, {"op": "set", "id": "Port", "path": "../Copy/Card.waffle"}, {"op": "update_revision", "id": "Port", "revision": "B"}], "write")
             card, = [s for s in self.report()["sources"] if s["name"] == "Port"]
             self.assertEqual((card["letter"], card["status"]), ("B", "released"))
-            # The saved designs of two folders are two sources, one of them however its path is written.
-            add = [{"op": "add_board", "name": name, "project": path, "revision": "working"} for name, path in (("One", CARD), ("Two", "../Copy/Card.waffle"), ("Three", "../Copy/./Card.waffle"))]
+            # The saved designs of two folders are two sources, one of them however its path is written, also as its folder.
+            add = [{"op": "add_board", "name": name, "project": path, "revision": "working"} for name, path in (("One", CARD), ("Two", "../Copy/Card.waffle"), ("Three", "../Copy/./"))]
             self.edit([*add, {"op": "add_board", "name": "Four", "project": CARD, "revision": "A"}, {"op": "update_revision", "id": "Card", "revision": "B", "instances": ["One"]}], "write", error=True)
             self.edit(add, "write")
             boards = {b["name"]: b["source"] for b in self.report(section="instances")["items"]}
@@ -346,7 +346,7 @@ class Assembly(Client, unittest.TestCase):
         return out, [(f["kind"], f.get("reason")) for f in out["items"]]
 
     def test_positions_and_clearance(self):
-        touch = [{"op": "connect", "id": "Bay 1", "name": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}]
+        touch = [{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}]
         with self.product("--allow-write"):
             out, found = self.clearance()
             self.assertEqual((out["complete"], out["blocking"], found, out["examined"]["not_checked"]), (False, 0, [("fit-unchecked", "position")], []))
@@ -490,12 +490,16 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual([c["summary"] for c in plan["checks"] if c["id"] == key + "/drc"], [drc])
             order.update(jobs={key: "Everything"}, overrides=[{"check": key + "/drc", "reason": "The post may stand out"}])
             made = self.call("release_assembly", order)
-            self.assertEqual(made["ok"], True)
+            self.assertEqual((made["ok"], made["complete"], self.call("release_assembly", dict(order, dry_run=True))["complete"]), (True, True, True))
             step, = models(made["files"]).values()
             self.assertEqual([step], list(models(own["files"]).values()), "the same 3D model as in a release of the board itself")
             self.assertNotIn("post.step", " ".join(made["untrusted_design_text"]["notes"]))
             packed.write_bytes(packed.read_bytes()[:-8] + bytes(8))
+            dry = self.call("release_assembly", dict(order, dry_run=True))
+            self.assertEqual((dry["ready"], dry["complete"]), (True, False))
+            self.assertIn("1 3D model could not be read: post.step.", next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if c["id"] == key + "/models"))
             made = self.call("release_assembly", order)
+            self.assertFalse(made["complete"])
             self.assertIn("Tall-A: 1 3D model could not be read: post.step.", " ".join(made["untrusted_design_text"]["notes"]))
             self.assertNotEqual(list(models(made["files"]).values()), [step])
 
@@ -590,6 +594,21 @@ class Assembly(Client, unittest.TestCase):
             made = self.call("release_assembly", {"build": 1, "date": date, "overrides": accept(plan)})
             self.assertTrue(any("import" in note for note in made["untrusted_design_text"]["notes"]), made["untrusted_design_text"]["notes"])
 
+    def test_a_product_at_a_released_revision_is_released(self):
+        with self.product("--allow-write"):
+            self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
+            frozen = self.command("release_revision", {"letter": "A"})["untrusted_design_text"]
+            self.assertIn("3 installed boards of other projects", next(c["summary"] for c in frozen["checks"] if c["id"] == "assembly"))
+            self.assertEqual(frozen["outputs"]["tool"], "release_assembly")
+            step = frozen["outputs"]["args"]
+            self.assertEqual(self.call(frozen["outputs"]["tool"], step)["untrusted_design_text"]["blocking"], ["contact-open"], "the step it names checks the boards")
+            made = self.call("release_assembly", dict(step, dry_run=False, overrides=[{"check": "contact-open", "reason": "The card has no ID here"}]))
+            self.assertRegex(made["name"], r"^Instrument-A-")
+            self.assertEqual([r["id"] for r in self.call("list_releases")["recorded"]], [made["release"]])
+            self.assertIn("released", self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write", error=True), "the design stays as it was released")
+        design = read_design(self.path)
+        self.assertEqual(([r["letter"] for r in design["revisions"]], design["revision"]["status"], len(design["releases"])), (["A"], "released", 1))
+
     def test_nothing_is_written_when_a_board_changes_during_the_release(self):
         from server import Server
         server = Server(self.path, allow_write=True, workspace_roots=[str(self.root)])
@@ -601,10 +620,15 @@ class Assembly(Client, unittest.TestCase):
             if op == "release_file" and args[0]["index"] == 0:
                 card.write_text(card.read_text(encoding="utf-8").replace('"name":"Edge"', '"name":"Rim"'), encoding="utf-8")
             return ask(op, *args, **options)
-        automation.js = js
-        with self.assertRaisesRegex(ValueError, "Nothing was written"):
-            automation.call("release_assembly", {"build": 1})
-        self.assertFalse((self.root / "Product/Instrument-outputs").exists())
+        def refused(op, *args, **options):
+            if op == "assembly_record":
+                raise ValueError("The product takes no record.")
+            return ask(op, *args, **options)
+        for answer, why in ((refused, "takes no record"), (js, "Nothing was written")):
+            automation.js = answer
+            with self.assertRaisesRegex(ValueError, why):
+                automation.call("release_assembly", {"build": 1})
+            self.assertFalse((self.root / "Product/Instrument-outputs").exists())
         self.assertEqual(authored_files(self.root / "Product"), before, "the product has no record of it")
 
     def test_a_product_with_revisions_is_still_saved_after_its_children_were_read(self):

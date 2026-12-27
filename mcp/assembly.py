@@ -89,7 +89,7 @@ def tools(T, edit, page):
         "contacts": CONTACTS}}
     T.append(("assembly_report", "Report on a product made of boards of other Waffle projects. section: findings (default), instances, interfaces, connections, quantities, outputs (PCB orders) "
               "or clearance (boards with a position). uses lists where a child is installed, trace follows one contact, try compares with another revision or variant. "
-              "complete: false means that something could not be read or compared, so no finding does not mean that all is well." + AU.UNTRUSTED_NOTE,
+              "complete: false means that something could not be read or compared, so no finding does not mean that all is well. With try, blocking and findings count those of the changed product." + AU.UNTRUSTED_NOTE,
               dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact]; the interface may be left out when the board has one."),
@@ -103,7 +103,7 @@ def tools(T, edit, page):
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
     T.append(("release_assembly", "Make the release packages of every board of a product, with its connections and quantities, in <project>-outputs/releases/. Boards must be at released revisions, "
               "and every check must pass or have an override. dry_run writes nothing and returns the board orders and checks: ready means that nothing stops the release, complete that "
-              "everything was checked. The release is recorded in the product, which needs --allow-write." + AU.UNTRUSTED_NOTE,
+              "everything was checked and is in the files. The release is recorded in the product, which needs --allow-write." + AU.UNTRUSTED_NOTE,
               dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product."),
                    notes=S(4000), date=AU.DATE,
                    jobs={"type": "object", "maxProperties": 1000, "additionalProperties": S(256, minLength=1), "description": "Output job set for a board order, by its key in dry_run."}, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
@@ -135,6 +135,23 @@ def locate(au, path):
     if not is_folder_selection(real):
         raise Unread("not-found", path[:200] + " is not a Waffle project. Import a design of another tool into one first (import_design).")
     return real
+
+
+def one_spelling(au, path):
+    """The path of a project's manifest, also when its folder was named: a path tells two copies of a project apart, so
+    one project has one."""
+    path = posixpath.normpath(path)
+    try:
+        found = locate(au, path)
+        if not found.is_dir():
+            return path
+        files = FolderFiles(found)
+    except (OSError, ValueError):
+        return path  # The edit that uses it says why it cannot be read.
+    try:
+        return posixpath.join(path, files.path.name)
+    finally:
+        files.close()
 
 
 def read_children(au, release=False, models=None, **ask):
@@ -290,8 +307,7 @@ def edit_assembly(au, a):
         extra = sorted(entry.keys() - {"op", *required, *optional})
         if extra:
             raise ToolError("edits[%d].%s: %s does not take it. It takes %s." % (i, extra[0], entry["op"], ", ".join((*required, *optional))), "invalid_arguments")
-    # One spelling for one folder, since its path tells two copies of a project apart.
-    edits = [{k: posixpath.normpath(v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
+    edits = [{k: one_spelling(au, v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
     read_children(au, edits=edits)
     result = au.js("assembly_edit", {"edits": edits}, modules=FIT if any(e["op"] == "seat" for e in edits) else ENGINE)[0]
     return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
@@ -305,7 +321,7 @@ def release_assembly(au, a):
     if not dry and not au.allow_write:
         raise ToolError("A release is recorded in the product, so making one needs the server to run with --allow-write. dry_run shows the board orders and the checks without it.", "write_not_allowed")
     modules = release_engine(au)
-    versions, imported = read_children(au, release=not dry, models=dict(args, modules=modules, release=True, make=not dry))
+    versions, imported = read_children(au, release=not dry, models=dict(args, modules=modules, release=True))
     if imported:
         modules = (*modules, "translator-precision", "translator-provenance")
     if dry:
@@ -317,12 +333,14 @@ def release_assembly(au, a):
         product = au.server.folder
         if not product.same(product.last["read_set"]) or not all(unchanged(au, path, read_set) for path, read_set in versions.items()):
             raise ToolError("The product or one of its boards changed while the release was made. Nothing was written. Release it again.", "stale_source")
+        # The record is added to the working copy first: what the product refuses is refused before a file is written.
+        product.require_editable_format()
+        result = au.js("assembly_record", {}, modules=modules)[0]
         folder = au.output_dir(a, "releases")
         if not au.new_folder(folder, made["name"]):
             raise ToolError("Another release was written as " + made["name"] + " while this one was made. Nothing was written. Release it again.", "stale_source")
         files = [au.save_tree(folder, name, data) for name, data in contents]
         out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
-        result = au.js("assembly_record", {}, modules=modules)[0]
         saved = au.finish("release_assembly", {"mode": "write"}, result)
         return dict(saved, **out, recorded=True, release=result["release"])
     finally:

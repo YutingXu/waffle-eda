@@ -391,6 +391,9 @@ const direct = D.build({harness: false});
   assert.throws(() => D.publish(c, "Edge", [...edge.contacts, edge.contacts[0]]), /same name/);
   assert.throws(() => D.publish(c, "Edge", [{...edge.contacts[0], ownerId: "gone"}]), /not on this board/);
 
+  const changed = copy(p);
+  S.edit(changed, {op: "connect", id: mates[0], from: m.from, to: m.to, pins: m.pins.slice(1), harness: m.harness});
+  assert.deepEqual([row(changed, mates[0]).name, row(changed, mates[0]).pins.length], [m.name, m.pins.length - 1], "a connection keeps its name when none is given");
   assert.deepEqual(S.edit(reopen(p), {op: "connect", id: mates[0], name: m.name, from: m.from, to: m.to, pins: m.pins, harness: m.harness}).keys, [], "the same connection again changes nothing");
 
   // Removing the host takes its connections, what stands on it stays, and its source goes with the last board.

@@ -103,7 +103,7 @@ globalThis.WaffleAssemblyFit = (() => {
       // The board lies as it is when its contacts look the other way than those under it, else turned over about X.
       const over = face === floor, on = (pads, side, of, flip) => pads.filter(pad => facesOf(of, pad).includes(side)).map(pad => ({pad, p: [pad.at[0], flip ? pad.at[1] : -pad.at[1]]}));
       const found = alignment(pairs.map(pair => [on(pair.own.pads, face, s, over), on(pair.on.pads, floor, under, false)]));
-      if (!best || found.off < best.off - EPS) best = {...found, face, floor, over};
+      if (!best || better(found, best)) best = {...found, face, floor, over};
     }
     const {over, floor, face, angle, shift, first: [mine, its]} = best, turn = [over ? 180 : 0, 0, round(angle * 180 / Math.PI, 9)];
     const rise = view.spot(under, its.pad, floor)[2] + (floor === "Top" ? height : -height) - (over ? -1 : 1) * view.spot(s, mine.pad, face)[2];
@@ -112,12 +112,14 @@ globalThis.WaffleAssemblyFit = (() => {
     return {datum: pairs[0].own.end.contact, on: {instance: base, contact: pairs[0].on.end.contact}, at: sub(own, on).map(v => round(v, 6)), turn};
   }
   // The turn and shift in the plane that lay one pad of each contact over one of its partner's: list is [pads, partner's pads] of
-  // each, a pad {p: [x, y]}. A contact with several is taken where the others put it. off: what is left between them, squared.
+  // each, a pad {p: [x, y]}. off: what is left between them, squared. rest: the same for every pad, which tells the place where
+  // all pads meet from one where some do.
+  const better = (a, b) => a.off < b.off - EPS || a.off < b.off + EPS && a.rest < b.rest - EPS;
   function alignment(list) {
-    const single = list.filter(([a, b]) => a.length === 1 && b.length === 1), least = (a, b, off) => a.flatMap(x => b.map(y => [x, y])).reduce((m, pair) => off(pair) < off(m) - EPS ? pair : m);
+    const least = (a, b, off) => a.flatMap(x => b.map(y => [x, y])).reduce((m, pair) => off(pair) < off(m) - EPS ? pair : m);
     let best = null;
-    for (const start of single.length > 1 && single.length < list.length ? [single, list] : [list]) {
-      let chosen = start.map(([[x], [y]]) => [x, y]), fit;
+    for (const start of startsOf(list)) {
+      let chosen = start, fit;
       for (let turn = 0, last = null; turn < 16 && !(last?.length === chosen.length && last.every(([x, y], i) => x === chosen[i][0] && y === chosen[i][1])); turn++) {
         const [p0, q0] = [0, 1].map(k => [0, 1].map(c => chosen.reduce((n, pair) => n + pair[k].p[c], 0) / chosen.length));
         let along = 0, across = 0;
@@ -128,16 +130,27 @@ globalThis.WaffleAssemblyFit = (() => {
         const angle = Math.hypot(along, across) > EPS ? Math.atan2(across, along) : 0, [cos, sin] = [Math.cos(angle), Math.sin(angle)], shift = [q0[0] - cos * p0[0] + sin * p0[1], q0[1] - sin * p0[0] - cos * p0[1]];
         const off = ([{p: [x, y]}, {p: [u, v]}]) => (cos * x - sin * y + shift[0] - u) ** 2 + (sin * x + cos * y + shift[1] - v) ** 2;
         last = chosen; chosen = list.map(([a, b]) => least(a, b, off));
-        fit = {angle, shift, first: chosen[0], off: chosen.reduce((n, pair) => n + off(pair), 0)};
+        fit = {angle, shift, first: chosen[0], off: chosen.reduce((n, pair) => n + off(pair), 0), rest: list.reduce((n, [a, b]) => n + a.reduce((m, x) => m + Math.min(...b.map(y => off([x, y]))), 0), 0)};
       }
-      if (!best || fit.off < best.off - EPS) best = fit;
+      if (!best || better(fit, best)) best = fit;
+      if (best.rest < EPS) break;   // every pad meets
     }
     return best;
+  }
+  // The pairs of pads that alignment starts from. Two contacts say how a board lies: those with one pad each, or else every choice of
+  // pads of the two with the fewest, those first whose pads are as far apart on both boards.
+  const STARTS = 500, PADS = 24;   // no more than these, of a contact with very many pads
+  function startsOf(list) {
+    const pairs = ([a, b]) => a.slice(0, PADS).flatMap(x => b.slice(0, PADS).map(y => [x, y])), size = ([a, b]) => a.length * b.length, single = list.filter(c => size(c) === 1);
+    if (single.length > 1 || list.length < 2) return [(list.length < 2 ? list : single).map(([[x], [y]]) => [x, y])];
+    const [one, two] = [...list].sort((a, b) => size(a) - size(b)).map(pairs), apart = (a, b) => Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]);
+    return one.flatMap(a => two.map(b => ({start: [a, b], off: Math.abs(apart(a[0], b[0]) - apart(a[1], b[1]))}))).sort((a, b) => a.off - b.off).slice(0, STARTS).map(s => s.start);
   }
 
   // ------------------------------------------------------------------ contacts that meet
   // How the lands of two contacts lie to each other: {height, off, meets, n} for the faces that look at each other, or null.
-  // off: how far their centres are beside each other. n: the way the land of a looks.
+  // height: the greater of the two that are measured square to either land, so that the order of a and b does not matter. off: how far
+  // their centres are beside each other. n: the way the land of a looks.
   function facing(view, matrices, a, b) {
     const [A, B] = [a, b].map(({end, pads}) => {
       const s = view.at.get(end.instance), M = matrices.get(end.instance);
@@ -147,7 +160,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const over = ({pad, M}, p) => { const d = sub(p, M.slice(12, 15)); return Land.distance(pad.land, [dot(M.slice(0, 3), d), -dot(M.slice(4, 7), d)], pad.at, pad.angle, pad.mirror) <= C.CONTACT; };
     let best = null;
     for (const x of A) for (const y of B) {
-      const d = sub(y.p, x.p), height = dot(d, x.n);
+      const d = sub(y.p, x.p), height = Math.max(dot(d, x.n), -dot(d, y.n));
       if (dot(x.n, y.n) > -EPS || height < -C.CONTACT) continue;
       const found = {height, off: Math.sqrt(Math.max(0, dot(d, d) - height * height)), meets: over(x, y.p) || over(y, x.p), n: x.n};
       if (!best || found.meets > best.meets || found.meets === best.meets && found.off < best.off) best = found;
@@ -194,8 +207,9 @@ globalThis.WaffleAssemblyFit = (() => {
     const r = C.bvhMeshDistance(a, b, gap, {collectHits: true, penetration: true});
     if (!r) return null;
     const at = r.pA.map(v => round(v, 4));
-    // The one with fewer triangles is drawn in: a board that a hundred parts touch is not.
-    const inside = () => (a.count <= b.count ? C.bvhMeshDistance(p.core(), b, 0) : C.bvhMeshDistance(a, q.core(), 0))?.hit;
+    // They go into each other when they still meet with either one drawn in: a mark in the top of a part, thinner than that, comes out
+    // of the part that is drawn in. The one with fewer triangles goes first, so a board that a hundred parts touch is seldom drawn in.
+    const mine = () => C.bvhMeshDistance(p.core(), b, 0)?.hit, its = () => C.bvhMeshDistance(a, q.core(), 0)?.hit, inside = () => a.count <= b.count ? mine() && its() : its() && mine();
     if (r.hit && (r.penetration > C.CONTACT || inside())) return {depth: round(r.penetration, 4), at};
     return r.d < gap - EPS ? {distance: round(r.d, 4), at} : null;
   }

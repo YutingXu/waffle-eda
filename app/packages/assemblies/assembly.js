@@ -473,11 +473,11 @@ globalThis.WaffleAssembly = (() => {
       if (instances.has(id) && ![...instances.values()].some(i => i.id !== id && i.source === row.source) && sources.has(row.source)) draft.drop("assembly." + row.source);
       return "remove " + row.name;
     },
-    // from, to: [instance, interface]. With id, the connection is replaced.
+    // from, to: [instance, interface]. With id, the connection is replaced, and keeps its name when none is given.
     connect(draft, {id, name, from, to, pins, harness}) {
-      if (id !== undefined) need(draft.rows.mates, id, "connection");
+      const old = id === undefined ? null : need(draft.rows.mates, id, "connection");
       const ends = [from, to].map(end => known(draft, end)), wires = pins.map(({from, to, via}) => ({from, to, ...(via != null && {via})}));
-      draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? ends.join(" to "), from, to, pins: wires, ...(harness && {harness})}), id);
+      draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? old?.name ?? ends.join(" to "), from, to, pins: wires, ...(harness && {harness})}), id);
       return id === undefined ? "connect boards" : "change connection";
     },
     // The wires of one connection made again between other interfaces, by contact name. to: [{name, from, to}]
