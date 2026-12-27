@@ -94,6 +94,7 @@ async function main() {
       out.panel = WaffleMCADPanel.clearance(d)?.findings.filter(f => f.ref === "R1").map(f => [f.kind, f.distance]);
       M.attach(d, null);
       // The design rule check, in its own worker.
+      await WaffleLazy.need("WaffleLivePourClient");
       const checked = await WaffleLivePourClient.check(d, H.defs(), P, () => true, {operation: "batch", folder: H.folderProject()});
       out.rules = checked.result.violations.filter(v => v.type === "componentClearance").map(v => [v.title, v.detail]);
       await WaffleDRCView.run();

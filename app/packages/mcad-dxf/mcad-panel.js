@@ -18,7 +18,7 @@ globalThis.WaffleMCADPanel = (() => {
   const G = globalThis, MC = () => G.WaffleMCAD, ST = () => G.WaffleMCADStep;
   const t = G.WaffleI18n?.define({ "mcad.export.closed_outline": "Define a closed board outline before exporting to MCAD." }); // i18n-ignore: explicit key
   const MAX_XML = 64 * 1048576, MAX_STEP = 32 * 1048576;
-  let host = null, panel = null, ui = null, hover = null, paintTimer = 0, read = null;
+  let host = null, panel = null, ui = null, hover = null, paintTimer = 0, read = null, given = null;
   const hasDOM = () => !!G.document?.createElement;
   G.WaffleI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
   const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
@@ -386,6 +386,11 @@ globalThis.WaffleMCADPanel = (() => {
     const encBox = el("div", "mcad-enclosure");
     panel.append(head, status, tools, list, bulk, decided, encBox);
     side.append(panel);
+    // As in Properties: after Enter the keys are the drawing's again, and Undo in a control that the keyboard moved on to
+    // is the design's until something is typed there.
+    encBox.addEventListener("focusin", () => { given = null; });
+    encBox.addEventListener("change", e => { given = e.target; }, true);
+    encBox.addEventListener("input", e => { if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
     ui = {status, list, bulk, decided, decidedList, encBox};
     const spec = {id: "mcad", title: "MCAD", element: panel, area: "right", action: "mcad-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
@@ -421,30 +426,38 @@ globalThis.WaffleMCADPanel = (() => {
     Mo.animate({duration: "fast", ease: "accelerate", step: k => { r.style.opacity = String(1 - k); }, done: go});
     setTimeout(go, Mo.duration("fast") + 40); // the decision never waits on a frame that does not come (hidden page)
   }
-  // What Derive is asked for is stored nowhere, so its controls stay the same ones over every redraw of an enclosure.
-  function deriveControls(enc, e) {
-    const lift = e.offset?.[2] || 0;
+  // Outline and keep-outs from a section or a horizontal face. What Derive is asked for is stored nowhere, so the row stays
+  // the same one over every redraw of an enclosure, with what Numeric fields shows beside its number.
+  function deriveRow(d, enc, e) {
     if (ui.derive?.digest !== e.digest || !ui.derive.current()) {
-      const mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field");
+      const row = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field"), {current} = ui;
       mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
       level.setAttribute("aria-label", "Height");
       inset.type = "number"; inset.dataset.numericUnit = "mm"; inset.step = "0.1"; inset.defaultValue = "0.5"; inset.setAttribute("aria-label", "Inset");
       inset.onchange = () => { inset.defaultValue = inset.value; };
-      ui.derive = {digest: e.digest, current: ui.current, mode, level, inset, lift};
+      row.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(async () => {
+        const fields = G.WaffleNumericFields;
+        if (fields && !await fields.flush(ui.encBox)) return; // the field says what is wrong with its text
+        const now = current() && MC().peek(d)?.enclosure, shape = now && ST().current(d);
+        if (!shape || now.digest !== e.digest) return schedule();
+        deriveRow(d, shape, now); // a height as it is now, when the enclosure was moved just before
+        const [zs, up] = level.value.split("|"), m = mode.value;
+        const des = ST().derive(host.project(), d, shape, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: +inset.value || 0});
+        receive(des, now.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
+      }), "Propose a board outline and keep-outs from the enclosure at that height"));
+      ui.derive = {digest: e.digest, current, row, level, lift: e.offset?.[2] || 0};
     }
     // The heights move with the enclosure, and the chosen face with them.
-    const {level} = ui.derive, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
+    const {level, row} = ui.derive, lift = e.offset?.[2] || 0, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
     level.replaceChildren();
     for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
     level.add(new Option("Section 0.5 mm above the board", "auto|1"));
     level.value = [...level.options].map(o => o.value).find(v => { const at = v.split("|"); return at[1] === up && Math.abs(at[0] - z - moved) < .002; }) || "auto|1";
     ui.derive.lift = lift;
-    return ui.derive;
+    return row;
   }
-  function paintEnclosure(d, field) {
+  function paintEnclosure(d) {
     const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
-    // Not under a value that is being typed for this enclosure: drawn when the field is left.
-    if (field && field.matches("input") && field.value !== field.defaultValue && ui.encShown.current() && ui.encShown.digest === e?.digest) return field.addEventListener("focusout", schedule, {once: true});
     ui.encShown = {current, digest: e?.digest};
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
@@ -490,18 +503,7 @@ globalThis.WaffleMCADPanel = (() => {
           box.append(l);
         }
       }
-      // Outline and keep-outs from a section or a horizontal face.
-      const row2 = el("div", "mcad-derive"), {mode, level, inset} = deriveControls(enc, e);
-      row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(async () => {
-        const fields = G.WaffleNumericFields;
-        if (fields && !await fields.flush(box)) return; // the field says what is wrong with its text
-        if (!current() || ST().current(d) !== enc) return schedule();
-        deriveControls(enc, MC().peek(d).enclosure); // a height as it is now, when the enclosure was moved just before
-        const [zs, up] = level.value.split("|"), m = mode.value;
-        const des = ST().derive(host.project(), d, enc, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: +inset.value || 0});
-        receive(des, e.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
-      }), "Propose a board outline and keep-outs from the enclosure at that height"));
-      box.append(row2);
+      box.append(deriveRow(d, enc, e));
     }
   }
   // The exchange status and the proposals under a later edit, measured over the whole board: once for each revision of it.
@@ -535,12 +537,12 @@ globalThis.WaffleMCADPanel = (() => {
     ui.decided.hidden = !done.length;
     ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";
     ui.decidedList.replaceChildren(...done.map(x => row(x, false)));
-    // The control with the focus keeps it, also when a new one takes its place.
-    const active = document.activeElement, field = ui.encBox.contains(active) && active, name = n => n.getAttribute("aria-label") || n.textContent;
-    paintEnclosure(d, field);
-    if (!field || document.activeElement === field) return;
-    const now = [...ui.encBox.querySelectorAll("input, select, button")].find(n => name(n) === name(field));
-    now?.focus({preventScroll: true});
+    const active = document.activeElement, field = ui.encBox.contains(active) && active, moved = field && field !== given;
+    // Not under a value that is being typed for this enclosure: drawn when the field is left.
+    if (field && field.matches("input") && field.value !== field.defaultValue && ui.encShown.current() && ui.encShown.digest === MC().peek(d)?.enclosure?.digest) return field.addEventListener("focusout", schedule, {once: true});
+    if (!moved) return paintEnclosure(d);
+    G.WaffleUIKit.keepFocus(ui.encBox, () => paintEnclosure(d));
+    if (ui.encBox.contains(document.activeElement)) document.activeElement.dataset.editorHistory = "field";
   }
   function schedule() { if (!panel || panel.hidden || paintTimer) return; paintTimer = setTimeout(paint, 60); }
   function toggle(show) {

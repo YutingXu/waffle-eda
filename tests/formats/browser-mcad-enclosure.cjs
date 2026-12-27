@@ -141,12 +141,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([await control("Derive from").inputValue(), await control("Height").inputValue(), await control("Inset").inputValue()], ["face", "4.75|0", "0.8"]);
     await redrawn(async () => { await type("Z", "0"); await press("Derive"); await pending(1); });
     assert.equal(await control("Height").inputValue(), "5|0"); await clear();
-    await redrawn(async () => { await type("Turn", "15"); await p.keyboard.press("Enter"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 15); });
+    // Undo from the keyboard right after a value is the design's, as in Properties, whether Enter gave it or Tab.
+    const turned = rz => p.waitForFunction(rz => (WaffleNavHost.doc().mcad.enclosure.rz || 0) === rz, rz, {timeout: 10000});
+    await redrawn(async () => { await type("Turn", "15"); await p.keyboard.press("Enter"); await turned(15); });
+    await redrawn(async () => { await p.keyboard.press("ControlOrMeta+z"); await turned(0); });
+    await redrawn(async () => { await type("Turn", "20"); await p.keyboard.press("Tab"); await turned(20); });
+    await redrawn(async () => { await p.keyboard.press("ControlOrMeta+z"); await turned(0); });
     await redrawn(async () => { await type("Z", "0.5"); await p.keyboard.press("Tab"); });
     await p.keyboard.type("7"); await p.keyboard.press("Tab"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 7, null, {timeout: 10000});
     // A text that is no number is refused, not taken as no inset.
     await control("Derive from").selectOption("section"); await type("Inset", "wide"); await press("Derive");
     await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Inset"); await pending(0);
+    // With Numeric fields on, the reason is there after a redraw too.
+    await p.evaluate(() => WafflePrefs.set("butter.numericFields", true)); await type("Inset", "0.6"); await p.keyboard.press("Tab");
+    await redrawn(() => type("Z", "0.25").then(() => p.keyboard.press("Enter")));
+    await type("Inset", "wide"); await press("Derive");
+    await box.locator(".mcad-derive").getByText("Choose a design field for wide.").waitFor({timeout: 10000}); await pending(0);
     assert.deepEqual(w.errors, []); await w.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }
