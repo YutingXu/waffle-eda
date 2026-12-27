@@ -83,7 +83,7 @@ globalThis.WaffleGerberViewer = (() => {
       return `${hits} hole${hits === 1 ? "" : "s"}${slots ? `, ${slots} slot${slots === 1 ? "" : "s"}` : ""} · ${b}`;
     }
     const f = entry.parsed?.flashCount || 0, d = entry.parsed?.drawCount || 0, r = entry.parsed?.regionCount || 0;
-    return `${f} flashes, ${d} draws, ${r} regions · ${b}`;
+    return `${WaffleI18n.plural(f, "flash", "flashes")}, ${WaffleI18n.plural(d, "draw")}, ${WaffleI18n.plural(r, "region")} · ${b}`;
   }
 
   let instance = null;
@@ -788,7 +788,7 @@ globalThis.WaffleGerberViewer = (() => {
       const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
       if (out.stale || isStale()) return [];
       state.lastLoadedCount = out.parsed.length;
-      if (out.parsed.length) setEntries(out.parsed, { source: opts.source || (out.parsed.length + " files"), append: !!opts.append });
+      if (out.parsed.length) setEntries(out.parsed, { source: opts.source || (WaffleI18n.plural(out.parsed.length, "file")), append: !!opts.append });
       U().reportLoadOutcome(out, !!opts.filterNonCam);
       return out.parsed;
     }

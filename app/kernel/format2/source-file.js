@@ -244,8 +244,8 @@ globalThis.WaffleSourceFile = (() => {
         else if (!a.zlib && !a.assetId) unresolved++;
       }
     }
-    const update = notes => notes.filter(n => !/^\d+ STEP body reference\(s\) need a matching project model\.$/.test(n))
-      .concat(count + " supplied STEP model(s) linked.", ...(unresolved ? [unresolved + " STEP model(s) unresolved."] : []));
+    const update = notes => notes.filter(n => !/^\d+ STEP body reference(?:\(s\)|s)? needs? a matching project model\.$/.test(n))
+      .concat(count + (count === 1 ? " supplied STEP model linked." : " supplied STEP models linked."), ...(unresolved ? [unresolved + (unresolved === 1 ? " STEP model unresolved." : " STEP models unresolved.")] : []));
     parsed.notes = update(parsed.notes);
     for (const d of parsed.documents || []) if (d.bodyModels) d.notes = update(d.notes);
   }

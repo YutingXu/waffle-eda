@@ -369,7 +369,7 @@ globalThis.WaffleQueryUI = (() => {
       if (r.duplicateName) meta.append(K.badge("Duplicate name", "warning"));
       if (code === "language" || code === "version") meta.append(K.badge("Newer language", "warning"));
       else if (code) meta.append(K.badge("Needs repair", "danger"));
-      if (r.columns?.length) meta.append(K.badge(r.columns.length + " columns"));
+      if (r.columns?.length) meta.append(K.badge(WaffleI18n.plural(r.columns.length, "column")));
       const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => current() && openSaved(r)})];
       if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => current() && saveDialog(r)}, {label:"Delete…", run:() => current() && deleteSaved(r)}]));
       const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
@@ -614,8 +614,9 @@ globalThis.WaffleQueryUI = (() => {
     actions = K.el("div", "intel-query-actions");
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
+    const changed = () => tab === "saved" ? render() : refreshSearch();
     subscriptions = [
-      h.on("change", () => tab === "saved" ? render() : refreshSearch()),
+      h.on("change", changed),
       h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
       h.on("folder-owner", () => {
         completeFolder = undefined;
@@ -624,7 +625,8 @@ globalThis.WaffleQueryUI = (() => {
           else refreshSearch();
         }
       }),
-      h.on("replace", () => {
+      h.on("replace", detail => {
+        if (detail?.sameProject) return changed();
         stopSearch(); dismissCompletion(); saved = null; scopedInstance = undefined;
         completeFolder = undefined; lastLint = null; pendingLint = null;
         clearMatches(); state = {kind:"empty"}; input.value = ""; syncBuilder(); render();

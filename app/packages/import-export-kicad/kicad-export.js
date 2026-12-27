@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionRings,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
   const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
@@ -313,7 +313,8 @@ globalThis.WaffleKiCad = (() => {
       if(!own.has(key)){c.name="Waffle net rules "+(own.size+1);c.nets=[];own.set(key,c);kicadClasses.push(c);}
       own.get(key).nets.push(net);patterns.push({netclass:own.get(key).name,pattern:net});assigned.add(net);
     }
-    if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+[...own.values()].reduce((s,c)=>s+c.nets.length,0)+" nets).");
+    const ownNets=[...own.values()].reduce((s,c)=>s+c.nets.length,0);
+    if(own.size)notes.push(own.size+" net class"+(own.size===1?"":"es")+" named “Waffle net rules …” carry net-specific routing sizes ("+ownNets+(ownNets===1?" net).":" nets)."));
     // KiCad holds the two nets of a pair to the pair's gap where it is the smaller: 0 would let their pours touch.
     for(const c of kicadClasses)c.diff_pair_gap??=c.clearance;
     // KiCad's board minimum holds every object: only a rule for all of them sets one, no higher than any other rule
@@ -585,9 +586,8 @@ globalThis.WaffleKiCad = (() => {
     // Net-assigned filled copper (fills, regions, teardrops) has no KiCad graphic with a net:
     // it becomes a top-priority solid zone whose stored fill is exactly the source copper.
     function copperZone(o,l,key,place){
-      const outline=openRing(o);
-      if(outline.length<3)return false;
-      const pts=place(outline),holes=regionHoles(o).map(place);
+      const [outline,...voids]=regionRings(o),pts=place(openRing({points:outline})),holes=voids.map(place);
+      if(pts.length<3)return false;
       const teardrop=o.teardrop===true||/^teardrop:/.test(o.groupId||"");
       boardObjects.push(zone({key,layers:[l],net:o.net,locked:o.locked,name:teardrop?"Teardrop":"",priority:topPriority,connect:"yes",clearance:rule("clearance",{net:o.net,layer:o.layer})?.gap??.2,
         minThickness:.01,outline:pts,holes,fills:[[l,fracture([pts,...holes])]],fill:{island:1}}));
@@ -835,7 +835,7 @@ globalThis.WaffleKiCad = (() => {
       const name=sheetFiles.get(sheet.id);
       if(sheet===top){
         files.push({name,content:S.exportSheet(placed,top,undefined,hierarchy.get(top.id),evaluated,shared).content});counts.sheets++;
-        diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+" top sheets.");
+        diagnostics.push("KiCad opens one root sheet, so "+name+" was added to hold the "+top.items.length+(top.items.length===1?" top sheet":" top sheets")+".");
         continue;
       }
       const r=S.exportSheet(project,sheet,observer,hierarchy.get(sheet.id),evaluated,shared);

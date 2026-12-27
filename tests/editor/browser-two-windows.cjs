@@ -22,6 +22,9 @@ const STORES = {
   "selection memory": {key: "atrium.selmem.v1", set: n => WaffleSelectionMemory.put("doc" + n % 2, n + 1, () => ["item" + n]), has: n => WaffleSelectionMemory.slot("doc" + n % 2, n + 1)[0] === "item" + n},
   "query favourites": {key: "atrium.query.favourites.v1", set: n => WaffleQueryView.toggleFavourite("Name = 'R" + n + "'"), has: n => WaffleQueryView.favourites().includes("Name = 'R" + n + "'")},
   "supplier keys": {key: "atrium.suppliers", set: n => WaffleBOMOptimiser.changeSettings(s => { (s.providers["test" + n] ||= {}).note = "own"; }), has: n => WaffleBOMOptimiser.loadSettings().providers["test" + n]?.note === "own"},
+  "selection filter": {key: "atrium.selectionFilter.v2", set: n => WafflePCBEdit.setFilter(...[["tracks", false], ["vias", false], ["pads", false], ["wires", false, "schematic"]][n]),
+    has: n => WafflePCBEdit.filters[n === 3 ? "schematic" : "pcb"][["tracks", "vias", "pads", "wires"][n]] === false},
+  "snap points": {key: "atrium.snap.v1", set: n => WafflePCBEdit.setSnap(["pads", "vias", "tracks", "outline"][n], false), has: n => WafflePCBEdit.snapPrefs[["pads", "vias", "tracks", "outline"][n]] === false},
   "clipboard pins": {key: "atrium.clipboard.v1", wait: 700, set: n => { const e = WaffleClipHistory.recordText("clip " + n); WaffleClipHistory.pin(e.id, true); }, has: n => WaffleClipHistory.list("", true).filter(e => e.name === "clip " + n).length === 1},
   "KiCad model folders": {key: "atrium.kicad-model-folders.v1", has: n => WaffleKiCadModels.list().some(([k, f]) => k === "KICAD" + (n + 6) + "_3DMODEL_DIR" && f.name === "models " + n),
     set: n => { const host = globalThis.WaffleHost; globalThis.WaffleHost = {chooseLibraryFolder: async () => ({name: "models " + n, grant: "g" + n})}; const done = WaffleKiCadModels.choose("KICAD" + (n + 6) + "_3DMODEL_DIR").catch(() => {}); globalThis.WaffleHost = host; return done; }}
@@ -38,7 +41,7 @@ const EXTENSIONS = {"atrium.extensions.v1": JSON.stringify([EXTENSION("x.store")
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     page.on("pageerror", e => errors.push(e.message)); if (before) await page.addInitScript(before);
     await page.goto(url); await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
-    await page.evaluate(async () => { for (const n of ["WaffleThemes", "WaffleSelectionMemory", "WaffleQueryView", "WaffleBOM", "WaffleClipHistory", "WaffleExtensions", "WaffleKiCadModels"]) if (!globalThis[n]) await WaffleLazy.need(n); });
+    await page.evaluate(async () => { for (const n of ["WaffleThemes", "WaffleSelectionMemory", "WaffleQueryView", "WaffleBOM", "WaffleClipHistory", "WaffleExtensions", "WaffleKiCadModels", "WafflePCBEdit"]) if (!globalThis[n]) await WaffleLazy.need(n); WaffleNavHost.act("select"); });
     return page;
   };
   const profile = async stored => {

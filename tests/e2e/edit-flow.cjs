@@ -417,7 +417,10 @@ function altiumSchMutation(name, bytes) {
 
 function kicadSchMutation(name, text) {
   if (name === "saved-sch-pin-electrical") {
-    const m = /\(pin (input|bidirectional|output|open_collector|passive|tri_state|open_emitter|power_in|power_out|unspecified) /.exec(text);
+    // A part's pin: a power symbol's has no say in the model.
+    const part = Math.max(0, text.search(/\(symbol "[^"]*:[^"]*"(?!\s*\(power)/)), pin = /\(pin (input|bidirectional|output|open_collector|passive|tri_state|open_emitter|power_in|power_out|unspecified) /g;
+    pin.lastIndex = part;
+    const m = pin.exec(text);
     if (!m) return null;
     const alt = m[1] === "passive" ? "output" : "passive";
     return text.slice(0, m.index + 5) + alt + text.slice(m.index + 5 + m[1].length);

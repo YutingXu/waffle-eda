@@ -159,6 +159,7 @@ const SAFE = {
   // Rules Editor's "Inspect in Query" runs only with Query on, and first awaits WaffleButterEditor, whose
   // editor-command-host.js registers WaffleIntelUI for each Butter feature that is on.
   "packages/query/query-view.js|WaffleIntelUI": "registered by editor-command-host.js, awaited first",
+  // The command that stops a recording first awaits WaffleIntelUI, whose workspace-tools.js registers each feature's surface.
 };
 
 // Whether a call's name loads. x is the caller's place on the page, for a page script. A page

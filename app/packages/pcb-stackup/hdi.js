@@ -123,12 +123,13 @@ globalThis.WaffleHDI = (() => {
   }
 
   async function open(ctx) {
-    const doc = ctx.doc;
+    let doc = ctx.doc;
     if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to set up HDI vias."); return null;}
     if (!VS()?.hdi) {ctx.info?.("The via stack module is not loaded."); return null;}
     const K = await WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const defs = ctx.defs, keys = VS().keysOf(doc, null, defs), n = keys.length;
+    let defs = ctx.defs;
+    const keys = VS().keysOf(doc, null, defs), n = keys.length, unchanged = WaffleProjectSession.holdValue(() => [ctx.doc.hdi, VS().keysOf(ctx.doc, null, ctx.defs)]);
     let state = {...(H().cleanConfig(doc.hdi) || {version:1, top:0, bottom:0})};
     let writePairs = true, writeRules = true, d = null;
     document.querySelectorAll("dialog.hdi-dialog").forEach(x => x.close());
@@ -137,8 +138,8 @@ globalThis.WaffleHDI = (() => {
     const config = () => H().config(draft(), defs, keys);
 
     const number = (value, unit) => {
-      const box = K.field({type:"number", value, unit:unit === "mm" ? "mm" : undefined}), input = box.querySelector?.("input") || box;
-      input.min = "0"; input.step = unit === "mm" ? ".005" : "1"; input.dataset.numericUnit = unit;
+      const box = K.field({type:"number", value, unit:unit === "ea" ? undefined : unit}), input = box.querySelector?.("input") || box;
+      input.min = "0"; input.step = unit === "mm" ? ".005" : unit === "mil" ? "any" : "1"; input.dataset.numericUnit = unit;
       return [box, input];
     };
     const checkbox = (label, checked) => { const row = K.checkbox(label, {checked}); return [row, row.querySelector("input")]; };
@@ -147,8 +148,8 @@ globalThis.WaffleHDI = (() => {
     for (const x of [top, bottom]) x.max = String(Math.max(0, n - 2));
     const [skipRow, skip] = checkbox("Laser vias over two dielectrics", state.skip !== false);
     const stacking = K.select([["stacked", "Stacked (copper filled)"], ["staggered", "Staggered"]], {value:state.stacking || "stacked"});
-    const mv = state.microvia || {};
-    const [mvDiaBox, mvDia] = number(mv.diameter ?? .25, "mm"), [mvDrillBox, mvDrill] = number(mv.drill ?? .1, "mm");
+    const mv = state.microvia || {}, U = Waffle.units, unit = U.normal(ctx.project?.units);
+    const [mvDiaBox, mvDia] = number(U.value(mv.diameter ?? .25, unit), unit), [mvDrillBox, mvDrill] = number(U.value(mv.drill ?? .1, unit), unit);
     const mvIpc = K.select(IPC_CHOICES, {value:mv.ipc4761 || "VII"});
     const [pairsRow, pairsBox] = checkbox("Write the build-up's drill pairs into the layer stack", writePairs);
     const [rulesRow, rulesBox] = checkbox("Add layer pairs and HDI vias rules if missing", writeRules);
@@ -174,7 +175,7 @@ globalThis.WaffleHDI = (() => {
       }
       if (skip.checked) delete state.skip; else state.skip = false;
       if (stacking.value === "staggered") state.stacking = "staggered"; else delete state.stacking;
-      const dia = Number(mvDia.value), drill = Number(mvDrill.value);
+      const dia = U.toMm(Number(mvDia.value), unit), drill = U.toMm(Number(mvDrill.value), unit);
       state.microvia = {...(dia > 0 ? {diameter:round(dia)} : {}), ...(drill > 0 ? {drill:round(drill)} : {}), ipc4761:mvIpc.value};
       writePairs = pairsBox.checked; writeRules = rulesBox.checked;
     }
@@ -226,6 +227,8 @@ globalThis.WaffleHDI = (() => {
     const save = () => {
       try {
         read();
+        if (!unchanged()) throw Error("The board's build-up or layers changed. Reopen HDI via setup.");
+        ({doc, defs} = ctx);
         let out;
         // The undo journal is told the build-up and the layer stack's drill pairs and, when rules were added, the
         // rule book: fields of the board and of the project, no object's content.
@@ -247,7 +250,7 @@ globalThis.WaffleHDI = (() => {
 
   // Design › HDI via setup… (registered with the editor host; lazy.js loads this file).
   function attach(host) {
-    host.registerAction("hdi-setup", () => open({...WaffleProjectSession.command(host), refresh:() => host.invalidate?.()}));
+    host.registerAction("hdi-setup", () => open(Object.assign(WaffleProjectSession.command(host), {refresh:() => host.invalidate?.()})));
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({open, apply, addRules, attach, PRESETS});

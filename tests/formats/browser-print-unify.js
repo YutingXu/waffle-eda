@@ -126,15 +126,17 @@ async function filePrint(page) {
   if (process.env.SHOTS) { await page.evaluate(() => document.fonts.ready); await page.screenshot({path: path.join(process.env.SHOTS, "print-dialog-file@2x.png")}); }
   await d.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, /\.pdf$/, "File › Print…", 20000);
+  const status = d.locator(".ui-dialog-status");
+  assert.equal(await status.textContent(), "Sent to the printer.");
   await page.evaluate(() => { window.__cancelPrint = true; });
   await page.keyboard.press("ControlOrMeta+Alt+KeyP");
-  await page.waitForFunction(() => document.querySelector(".print-dialog[open] .ui-dialog-status")?.textContent === "Printing cancelled.");
+  await status.filter({hasText: /^\d+ pages? · /}).waitFor();
   const cancelled = await jobs(page);
-  assert.equal(cancelled.length, 1, "a cancelled native print is reported after one job");
+  assert.equal(cancelled.length, 1, "a cancelled native print is one job");
   valid(cancelled[0], /\.pdf$/);
   await page.evaluate(() => { window.__cancelPrint = false; });
   await page.evaluate(() => { for (const x of document.querySelectorAll("dialog[open]")) x.close(); });
-  console.log("PASS File › Print… and Mod+P use printPDF and report cancellation");
+  console.log("PASS File › Print… and Mod+P use printPDF, and a cancelled one says nothing");
 }
 
 async function printVariants(page) {
@@ -431,7 +433,7 @@ async function delayedExports(page) {
         if (change) await host.selectDocument(sheet.id);
         resume();
         await pending;
-        if (pdf && !change && dialog.querySelector(".ui-dialog-status").textContent !== "Export cancelled.") {
+        if (pdf && !change && /Working|cancel/.test(dialog.querySelector(".ui-dialog-status")?.textContent)) {
           throw Error("Cancelled PDF export must leave the working state");
         }
       } finally {

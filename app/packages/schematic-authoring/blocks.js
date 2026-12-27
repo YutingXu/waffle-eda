@@ -125,7 +125,7 @@ globalThis.WaffleBlocks = (() => {
     return {items:copies.items,library:newDefs,nets};
   }
 
-  function sizeLabel(size) {return size.map(n=>Number(n.toFixed(2))).join(" × ")+" mm";}
+  function sizeLabel([w,h],unit) {return A.units.value(w,unit,2)+" × "+A.units.format(h,unit,2);}
   function element(tag,text,className) { return WaffleNavCommon.el(tag, text, className); }
   function button(parent,label,fn) {
     const b=element("button",label);b.type="button";b.onclick=fn;parent.append(b);return b;
@@ -180,9 +180,11 @@ globalThis.WaffleBlocks = (() => {
     return copy;
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
-  function placement(project,doc,defs,block,mapping) {
-    const {items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+  // It lands on the board as it is when it is placed.
+  function placement(ctx,block,mapping) {
+    const {project,doc,defs}=ctx,{items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
     return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+      const {project,doc}=ctx;
       project.library.push(...library);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
@@ -206,12 +208,12 @@ globalThis.WaffleBlocks = (() => {
         const file=await ctx.pickFile([".waffle-block"]);if(!file)return;
         const text=await file.text();
         if(!dlg.open || ctx.isCurrent?.()===false)return;
-        const block=addBlock(ctx,JSON.parse(text));if(!block)return;
+        const block=addBlock(ctx,A.readJSON(text,"block file"));if(!block)return;
         dlg.close();placeDialog(ctx,block);
       }catch(error){ctx.info(error.message);dlg.update({status:K.statusLine("Couldn’t import that block: "+error.message,{tone:"danger"})});}
     });
     const stored=ctx.project.layoutBlocks||[];
-    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+" objects · "+sizeLabel(block.size),actions:[
+    const rows=stored.map(block=>K.row({title:block.name,detail:block.items.length+(block.items.length===1?" object":" objects")+" · "+sizeLabel(block.size,ctx.project.units),actions:[
       K.button("Place",{size:"sm",run:()=>{dlg.close();placeDialog(ctx,block);}}),
       K.button("Export…",{size:"sm",run:async()=>{
         try {
@@ -225,7 +227,7 @@ globalThis.WaffleBlocks = (() => {
   }
   function captureDialog(ctx,block) {
     const dlg=dialog("Save layout block");
-    tip(dlg,block.items.length+" PCB objects · "+sizeLabel(block.size));
+    tip(dlg,block.items.length+(block.items.length===1?" PCB object":" PCB objects")+" · "+sizeLabel(block.size,ctx.project.units));
     const field=element("label",null,"work-form"),input=element("input");input.value=block.name;
     field.append(element("span","Block name"),input);dlg.append(field);
     const controls=footer(dlg);
@@ -259,7 +261,7 @@ globalThis.WaffleBlocks = (() => {
       if(ctx.isCurrent?.()===false)return;
       if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
       dlg.close();
-      try{ctx.placePlan(placement(ctx.project,ctx.doc,ctx.defs,block,mapping));}catch(error){ctx.info(error.message);return;}
+      try{ctx.placePlan(placement(ctx,block,mapping));}catch(error){ctx.info(error.message);return;}
       ctx.info("Click to place the block’s top-left corner. Escape cancels.");
     }));show(dlg);
   }

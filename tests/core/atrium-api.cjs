@@ -566,6 +566,7 @@ require("../support/async-suite.cjs")(async()=>{
   {
     // The JavaScriptCore shell has no Web Crypto; every host page has.
     globalThis.crypto??={randomUUID:WaffleUUID.next};
+    require("../../app/shell/project-io-staging/leave-project.js");
     require("../../app/shell/project-io-staging/project-window-client.js");
     const C=WaffleProjectWindowClient,copy=p=>JSON.parse(JSON.stringify(p)),saved=["WaffleNavHost","WaffleHost","WaffleLazy"].map(k=>[k,globalThis[k]]);
     const main={project:copy(base),revision:1},board=main.project.documents.find(d=>d.kind==="pcb"),messages=[];

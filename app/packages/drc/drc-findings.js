@@ -35,7 +35,7 @@ globalThis.WaffleDRCFindings = (() => {
   // own fields from then on, in their place among the others (a sort or a filter reads a row's fields many
   // times; the rows never read hold their finding alone). A row has the fields WaffleFindings.make() gives, in the same
   // order, with the same values; one written to becomes a plain field too.
-  const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias\)| missing | has |$)/;
+  const NET_TITLE = /^Net (.+?)(?: between | against | relative to | \(\d+ vias?\)| missing | has |$)/;
   // Net-wide checks (length, delay, unrouted) report on a representative track: their identity is the net.
   const drcNet = x => x.net || (NET_KEYED.has(x.type) ? NET_TITLE.exec(x.title || "")?.[1] : null);
   const drcSubject = (x, net = drcNet(x)) => net ? {...x.subject, net} : x.subject;
@@ -66,6 +66,7 @@ globalThis.WaffleDRCFindings = (() => {
     const shared = flex ? F.keyRaw(check, rule, idStr) : null;
     return {key, keys, shared};
   }
+  const titled = x => (x.ruleName || x.typeTitle || F.title(checkOf(x))) + ": ";
   const DRC_FIELDS = {
     key: v => drcKeys(v.raw).key,
     objects: v => { const x = v.raw, d = v.doc, out = [];
@@ -77,7 +78,7 @@ globalThis.WaffleDRCFindings = (() => {
       if (q0) out.push({doc: d, point: q0});
       if (q1 && (!q0 || q0[0] !== q1[0] || q0[1] !== q1[1])) out.push({doc: d, point: q1});
       return out; },
-    text: v => { const x = v.raw; return (x.ruleName || x.typeTitle || F.title(checkOf(x))) + ": " + (x.title || ""); },
+    text: v => titled(v.raw) + (v.raw.title || ""),
     subject: v => drcSubject(v.raw),
     measure: v => { const x = v.raw.measured ?? v.raw; return x.delay ? {actual: x.delay.actual, required: x.delay.required, limit: x.delay.limit, unit: "ps"} :
       {actual: x.actual, required: x.required ?? null, limit: x.limit || "min", unit: x.unit || "mm"}; },
@@ -109,6 +110,7 @@ globalThis.WaffleDRCFindings = (() => {
     // Other keys the same finding had (a waiver made under one of them still finds it).
     if (check === ANNULAR_RING ? !!drcSubject(x)?.padKey : x.type === "short" && Array.isArray(drcSubject(x)?.nets) || x.within || x.copper && !x.regions) Object.defineProperty(v, "keys", A.keys);
     if (x.check) Object.defineProperty(v, "shared", A.shared);
+    if (x.said?.title) Object.defineProperty(v, "said", {value: [titled(x), x.said.title], enumerable: false});
     Object.defineProperty(v, "raw", {value: x, enumerable: false});
     return v;
   }

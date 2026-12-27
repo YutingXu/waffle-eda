@@ -211,10 +211,11 @@ globalThis.WaffleStatusBar = (() => {
   }
 
   function customise() {
+    const H = G.WaffleNavHost, focusMoved = H.watchFocus();
     pendingTab = true;
     G.WaffleToolbarsPage?.selectTab?.("status");
     G.WaffleLazy.need("WafflePrefs").then(P => {
-      P.open("toolbars");
+      H.afterWait(focusMoved, () => P.open("toolbars"));
       G.WaffleToolbarsPage?.selectTab?.("status");
     }, e => G.WaffleNavHost?.info?.(e.message));
   }

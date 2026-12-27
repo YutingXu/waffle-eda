@@ -248,7 +248,7 @@ globalThis.WaffleQueryView = (() => {
       members ? members.flatMap(row=>row.subs) : r.subs,m,{text,scope:o.scope});
     if (!o.quiet) {
       remember(text);
-      host.info("Filter: " + r.count + " object" + (r.count === 1 ? "" : "s") + (r.subs.length ? " (" + r.subs.length + (doc.kind === "pcb" ? " pads)" : " pins)") : "") + " · " + (Date.now() - started) + " ms" + (r.unknown ? " · "+r.unknown+" unavailable" : "") + (r.truncated ? " · stopped early" : ""));
+      host.info("Filter: " + r.count + " object" + (r.count === 1 ? "" : "s") + (r.subs.length ? " (" + (doc.kind === "pcb" ? WaffleI18n.plural(r.subs.length, "pad") : WaffleI18n.plural(r.subs.length, "pin")) + ")" : "") + " · " + (Date.now() - started) + " ms" + (r.unknown ? " · "+r.unknown+" unavailable" : "") + (r.truncated ? " · stopped early" : ""));
     }
     return r;
   }

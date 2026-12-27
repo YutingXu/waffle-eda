@@ -362,7 +362,7 @@ globalThis.WaffleDFA = (() => {
         ctx.fillStyle = COLORS.fill; ctx.strokeStyle = COLORS.bad; ctx.lineWidth = 1.6 * px;
         drawPoly(ctx, v.poly); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(v.at[0], v.at[1]); ctx.lineTo(v.otherAt[0], v.otherAt[1]); ctx.stroke();
-        const m = [(v.at[0] + v.otherAt[0]) / 2, (v.at[1] + v.otherAt[1]) / 2], text = "DFA " + v.actual.toFixed(2) + " < " + v.required.toFixed(2) + " mm";
+        const m = [(v.at[0] + v.otherAt[0]) / 2, (v.at[1] + v.otherAt[1]) / 2], text = "DFA " + Waffle.units.reading(v.actual, H.units(), 2) + " < " + Waffle.units.readout(v.required, H.units(), 2);
         const w = ctx.measureText(text).width;
         ctx.fillStyle = "rgba(20,20,20,.78)"; ctx.fillRect(m[0] + 4 * px, m[1] - 15 * px, w + 6 * px, 14 * px);
         ctx.fillStyle = "#fff"; ctx.fillText(text, m[0] + 7 * px, m[1] - 2 * px);

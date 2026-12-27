@@ -62,7 +62,7 @@ async function nativeTrackCopy(page, original) {
   const dialog = await reviewCopy();
   await widthEdit(dialog);
   const fillRow = dialog.locator("li").filter({has: page.getByText(refill[0].row, {exact: true})});
-  assert.match(await fillRow.innerText(), new RegExp("stored → " + refill[0].islands + " island\\(s\\)"));
+  assert.match(await fillRow.innerText(), new RegExp("stored → " + refill[0].islands + " islands?$"));
   const downloading = page.waitForEvent("download");
   await dialog.getByRole("button", {name: "Export", exact: true}).click();
   const download = await downloading;

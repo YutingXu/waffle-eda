@@ -170,7 +170,7 @@ globalThis.WafflePlanePlanner = (() => {
       for (const n of needy) {
         if (n === skip) continue;
         const pts = localRegion(pads.get(n), ob);
-        if (pts) add(layer, n, "local", "split pour around the " + pads.get(n).length + " pads of this supply", pts, k++);
+        if (pts) add(layer, n, "local", "split pour around the " + pads.get(n).length + (pads.get(n).length === 1 ? " pad" : " pads") + " of this supply", pts, k++);
       }
     };
     const used = new Set();
@@ -196,7 +196,7 @@ globalThis.WafflePlanePlanner = (() => {
       const gl = orderInner[0], pl = orderInner.find(k => k !== gl && (orderInner.length < 3 || k !== orderInner[orderInner.length - 1])) || orderInner[1];
       if (g && gl) add(gl, g, "board", "ground plane next to the top layer (return path for Top signals)", null, 10);
       if (pl) {
-        if (mainSupply) add(pl, mainSupply, "board", "main supply plane (" + pads.get(mainSupply).length + " pads)", null, 10);
+        if (mainSupply) add(pl, mainSupply, "board", "main supply plane (" + pads.get(mainSupply).length + (pads.get(mainSupply).length === 1 ? " pad" : " pads") + ")", null, 10);
         localSupplies(pl, 1, mainSupply);
       }
       if (keys.length >= 6 && g) {

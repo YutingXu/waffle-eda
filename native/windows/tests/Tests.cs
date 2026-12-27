@@ -328,8 +328,8 @@ namespace Waffle.Windows.Tests
             Check(Policy.BaseName("C:\\x\\..\\evil.waffle") == "evil.waffle" && Policy.BaseName("a/b.csv") == "b.csv", "base names");
             Check(string.Join(",", Policy.Extensions(new List<object> { ".SchDoc", "atrium" })) == "schdoc,atrium", "normalised extension list");
             Check(Policy.Extensions(new List<object> { 3 }) == null && Policy.Extensions("x") == null, "malformed extension lists");
-            Check(Policy.ExchangeOutputs.Contains("g30") && !Policy.ExchangeOutputs.Contains("g31") && !Policy.ExchangeOutputs.Contains("atrium") && !Policy.ExchangeOutputs.Contains("exe"), "outputs");
-            Check(!Policy.ExchangeInputs.Contains("exe") && Policy.ExchangeInputs.Contains("atrlib"), "inputs");
+            Check(Policy.ExportTypes.Contains("g30") && Policy.ExportTypes.Contains("dxf") && !Policy.ExportTypes.Contains("atrium") && !Policy.ExportTypes.Contains("exe"), "outputs");
+            Check(!Policy.ImportTypes.Contains("exe") && Policy.ImportTypes.Contains("atrlib") && Policy.ImportTypes.Contains("net"), "inputs");
             Check(Policy.IsFullCommit(new string('a', 40)) && Policy.IsFullCommit(new string('0', 64)) && !Policy.IsFullCommit("HEAD") && !Policy.IsFullCommit(new string('A', 40)), "commits");
         }
 
@@ -561,7 +561,7 @@ namespace Waffle.Windows.Tests
             importHost.Receive(page, Msg("id", 7, "action", "open"));
             Check(importUi.OpenWindows.Count == 2 && ((List<object>)importUi.Last["result"]).Count == 1, "a library joins the active project");
 
-            // Exports: listed manufacturing types only, text or base64.
+            // Exports: the listed types only, text or base64.
             var csv = Path.Combine(work, "bom.csv");
             ui.Saves.Enqueue(csv);
             host.Receive(page, Msg("id", 12, "action", "export", "name", "bom.csv", "text", "A,B"));
@@ -584,7 +584,7 @@ namespace Waffle.Windows.Tests
             Check(facts.Count == 3 && (string)facts["platform"] == "windows" && failureCounts.Count == 3 &&
                 Equals(failureCounts["browserExited"], 1d) && Equals(failureCounts["unresponsive"], 1d) &&
                 Equals(failureCounts["exited"], 0d), "only coarse Windows host facts and supported failure counters");
-            foreach (var name in new[] { "x.exe", "x.atrium", "x.bat", "x.lnk", "x.json", "x" })
+            foreach (var name in new[] { "x.exe", "x.atrium", "x.bat", "x.lnk", "x.csv.ps1", "x" })
             {
                 host.Receive(page, Msg("id", 14, "action", "export", "name", name, "text", ""));
                 Check((string)ui.Last["error"] == "Unrecognised save type.", "export refuses " + name);
@@ -592,7 +592,7 @@ namespace Waffle.Windows.Tests
             host.Receive(page, Msg("id", 15, "action", "export", "name", "x.csv", "data", "!!notbase64"));
             Check((string)ui.Last["error"] == "Project data is missing.", "bad base64");
 
-            Check(Policy.ExchangeInputs.Contains("atrgroup") && Policy.ExchangeOutputs.Contains("atrgroup") && !Policy.LibraryTypes.Contains("atrgroup"),
+            Check(Policy.ImportTypes.Contains("atrgroup") && Policy.ExportTypes.Contains("atrgroup") && !Policy.LibraryTypes.Contains("atrgroup"),
                 "group bundles are chosen in a dialog and do not grant subsequent path access");
 
             // Pick: listed exchange types only; the chosen file must match.

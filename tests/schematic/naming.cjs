@@ -104,7 +104,9 @@ require("../support/async-suite.cjs")(async () => {
   require("../../app/shell/commands-keymap/keymap.js");
   require("../../app/shell/workbench/nav-common.js");
   require("../../app/shell/ui/dialog.js");
+  require("../../app/shell/ui/kit.js");
   require("../../app/shell/ui/shortcut.js");
+  require("../../app/shell/ui/kit.js");
   const key = (target, k, o = {}) => { const e = new window.Event("keydown", {bubbles: true, cancelable: true}); Object.assign(e, {key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...o}); target.dispatchEvent(e); return e; };
   const type = (input, value, inputType = "insertText") => { input.value = value; const e = new window.Event("input", {bubbles: true}); e.inputType = inputType; input.dispatchEvent(e); };
   const click = (root, text) => { const b = [...root.querySelectorAll("button")].find(x => x.textContent === text); assert.ok(b, "a button " + text); b.onclick({preventDefault() {}}); };

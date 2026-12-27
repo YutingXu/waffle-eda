@@ -125,7 +125,7 @@
 
   function parseLibBlocks(text, libText, userModels, userModelTypes, userSubckts, warnings) {
     if (!text?.trim()) return;
-    const rep = vendor().importText(text.replace(/\r\n?/g, "\n"), {hash: false});
+    const rep = vendor().importText(text.replace(/\r\n?/g, "\n"));
     if (!rep.ok) { warnings?.push("Skipped SPICE model library: " + (rep.error || "rejected by sanitizer")); return; }
     if (rep.text && !libText.includes(rep.text)) libText.push(rep.text);
     for (const m of rep.models) { const u = m.name.toUpperCase(); userModels.add(u); userModelTypes.set(u, m.type.toUpperCase()); }
@@ -402,7 +402,7 @@
     const lines = [
       "* " + (input.title || "Waffle design") + " (Waffle SPICE netlist)",
       "* Assembly variant: " + (input.variant || "base design"),
-      "* Coverage: " + cov.simulated + " of " + cov.total + " parts simulate · " + models().RUNGS.filter(r => cov.counts[r]).map(r => r + " " + cov.counts[r]).join(" · ")
+      "* Coverage: " + cov.simulated + " of " + cov.total + (cov.total === 1 ? " part" : " parts") + (cov.simulated === 1 ? " simulates" : " simulate") + " · " + models().RUNGS.filter(r => cov.counts[r]).map(r => r + " " + cov.counts[r]).join(" · ")
     ];
     const seenTpl = new Set();
     for (const e of elements) {
