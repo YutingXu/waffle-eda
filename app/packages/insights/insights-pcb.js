@@ -397,7 +397,11 @@ globalThis.WaffleInsightsPCB = (() => {
       let memo = memos.get(reg);
       if (!memo || memo.key !== key) {
         let rings;
-        try { rings = P.contours(reg); } catch { rings = null; }
+        try {
+          if (reg.arcs?.length && P.contourEdges && G.WaffleGeometryCurves?.flatten) {
+            rings = P.contourEdges(reg).map(edges => Float64Array.from(G.WaffleGeometryCurves.flatten(edges, .002).slice(0, -1).flat()));
+          } else rings = P.contours(reg);
+        } catch { rings = null; }
         if (ctx.due()) yield;
         const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due, scratch}) : [];
         memo = {key, necks, sig: null, raw: null};
