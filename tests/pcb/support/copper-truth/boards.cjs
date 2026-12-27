@@ -232,7 +232,7 @@ const SCENES = {
   // of another net in the rigid part, or at the end of one of its own. A pour lies over the seam, with vias on both sides.
   "two stacks"(c) {
     const what = c.turn(["via", "through pad", "part"]), side = c.turn(["Top", "Inner"]), beside = c.turn([true, false]), layer = c.on(side), low = c.y === 0 ? 0 : 1, land = what === "via" ? 5.9 : 5.7, net = c.net("A");
-    c.say(what + " in a flex part"); c.say((beside ? "beside" : "under") + " the land over a seam on " + side); c.flex(rect(6, low, 11, low + 11));
+    c.say(what + " in a flex part"); c.say((beside ? "next to" : "under") + " the land over a seam on " + side); c.flex(rect(6, low, 11, low + 11));
     if (what === "via") c.add({kind: "via", net, layer: "Multi", x: c.x + 6.3, y: c.y + 4, diameter: .8, drill: .4});
     else if (what === "through pad") pad(c, net, 6.5, 4, {layer: "Multi", drill: .8, w: 1.6, h: 1.6, shape: "round"});
     else c.add({kind: "part", def: "tht", ref: "J" + c.next(), value: "", x: c.x + 8, y: c.y + 4, angle: 0, layer: "Top", pinNets: {1: net, 2: net}});
@@ -247,7 +247,7 @@ const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap 
   "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
   ...["via", "narrow via", "pad", "hole-size pad", "part's via"].map(o => "bare barrel of a " + o), ...["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"].map(o => o + " on a bare barrel"),
-  "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", ...["via", "through pad", "part"].map(o => o + " in a flex part"), ...["beside", "under"].flatMap(o => ["Top", "Inner"].map(s => o + " the land over a seam on " + s)),
+  "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", ...["via", "through pad", "part"].map(o => o + " in a flex part"), ...["next to", "under"].flatMap(o => ["Top", "Inner"].map(s => o + " the land over a seam on " + s)),
   "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 
 // Edits that leave every scene's copper as it is, by each way in: they end up between the steps of the scenes.
