@@ -4187,11 +4187,13 @@ globalThis.WafflePolygonPour=(()=>{
     return pc.core.reduce((a,b)=>a[0]*dir[0]+a[1]*dir[1]>b[0]*dir[0]+b[1]*dir[1]?a:b);
   }
   // Whether a drill's clearance h reaches past its land's clearance c anywhere: by the least ring its land leaves around it.
-  const ringOf=(pc,drill)=>WaffleResolvedLand.wallRing({core:pc.core,r:pc.radius},drill.core,drill.radius);
-  const holeReach=(drill,h,pc,c)=>h>c+ringOf(pc,drill)+1e-9;
-  // Whether a land is all beside its drill (an offset one): it joins nothing at the wall, which a relief gives spokes of
-  // its own.
-  const besideDrill=(pc,drill)=>ringOf(pc,drill)<=-Math.max(drill.w,drill.h);
+  const holeReach=(drill,h,pc,c)=>h>c+WaffleResolvedLand.wallRing({core:pc.core,r:pc.radius},drill.core,drill.radius)+1e-9;
+  // Whether a land is all beside its drill (an offset one): the two meet nowhere, along a slot too. It joins nothing at the
+  // wall, which a relief gives spokes of its own.
+  function besideDrill({core,radius},drill){
+    const {inRing,segmentDistance}=WaffleGeometry,a=drill.core[0],b=drill.core.at(-1);
+    return !(core.length>2&&inRing(a,core))&&core.every((q,i)=>segmentDistance(core.at(i-1),q,a,b)>=radius+drill.radius);
+  }
   // A rectangle (four corners, either winding) grown by d with square corners (flat), or null for
   // any other quadrilateral.
   function mitred(core,d){

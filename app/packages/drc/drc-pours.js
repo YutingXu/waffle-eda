@@ -732,14 +732,15 @@ globalThis.WaffleDRCPours = (() => {
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
       const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
-      if (v) found({v});
-      if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
-      if (v || hole || f.wall || !rule) return true;
       // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well, where the rule has one
-      // and it reaches past the land (as the pour engine cuts it). A wall with a part past its land keeps more.
-      const by = drilled || rule, holeNeed = plane || !f.planeHole ? 0 : f.exposed ? wallNeed(K, C, by, f, true) : K.clearanceLimit(by, "poly", "hole") ?? 0;
+      // and it reaches past the land (as the pour engine cuts it). A wall with a part past its land keeps more, and where
+      // the copper is as near to that wall as to the land, the greater gap is the one asked.
+      const barrel = rule && !plane && !hole && !f.wall && f.planeHole && (!v || f.exposed), by = drilled || rule;
+      const holeNeed = !barrel ? 0 : f.exposed ? wallNeed(K, C, by, f, true) : K.clearanceLimit(by, "poly", "hole") ?? 0;
       const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance", by);
-      if (w) found({v: w});
+      const worst = w && !(v && v.actual < w.actual - K.EPS) ? w : v;
+      if (worst) found({v: worst});
+      if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
       return true;
     }
     // Poured copper in a keep-out (pcb-draw.js keepoutHit).

@@ -2990,7 +2990,7 @@ globalThis.WaffleRules = (() => {
     for(const e of empty)notes.push(coverageNote(e));
     // i, j: where a and b stand in the list searched.
     const best=(map,key,v,a,b,i,j)=>{
-      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j,wall:a.wall||b.wall};
+      const p=map.get(key),swap=!inOrder(a,b),place={d:v.actual,at:v.at,first:swap?j:i,second:swap?i:j,wall:a.wall||b.wall||a.exposed||b.exposed};
       if(!p||rank(place,p.place)<0)map.set(key,{...v,place});
     };
     const flagBest=found=>{for(const {r,place,...v} of found)flag(r,v);};
@@ -3035,10 +3035,11 @@ globalThis.WaffleRules = (() => {
             const least=R.least(need),g=pieceGap(h,c,least);if(g.d+EPS>=least)return;
             best(found,pairKey(h.obj,c.obj)+.5,{r,...A.about(h,c,"hole"),title:"Hole of "+h.label+" ↔ "+c.label,what:"Hole clearance",actual:g.d,required:need,limit:"min",at:g.at,otherAt:c.at||g.at,subject:subjectNets(h,c),kinds:["hole",c.ck]},c,h,i,j);
           },F.length);
-          // At a wall with no land its hole and its copper are one place: the greater of their two gaps is asked of it, once.
+          // At a wall that no land covers its hole and its copper are one place: the greater of their two gaps is asked of it,
+          // once, and the hole's where they are equal.
           for(const [key,v] of [...found]){
             const hole=found.get(key+.5);
-            if(v.place.wall&&hole&&Math.abs(v.actual-hole.actual)<=EPS)found.delete(hole.required>v.required?key:key+.5);
+            if(v.place.wall&&hole&&Math.abs(v.actual-hole.actual)<=EPS)found.delete(hole.required>=v.required?key:key+.5);
           }
         }
         // In board order, as the certificate store lists them.
