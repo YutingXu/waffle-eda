@@ -926,6 +926,48 @@ class Assembly(Client, unittest.TestCase):
             assembly.read_child = orig_read
             folder_files.FolderFiles.__init__ = orig_init
 
+    def test_seat_with_variants_choose_same_name_assembly_override_and_stale_also_path(self):
+        write = ("--allow-write", "--workspace-root", str(self.root))
+        # 1. seat works on a product with variants, choose resolves same-name board/source unambiguously,
+        #    and release_revision accepts check="assembly" in overrides when the product has a PCB of its own.
+        hybrid = self.root / "Hybrid/Hybrid.waffle"
+        write_design(hybrid, model("Hybrid", [spring(1, "SIG")], [SPRING]))
+        with self.server(hybrid, *write):
+            self.command("variant_edit", {"op": "create", "name": "Lite"})
+            self.edit([{"op": "add_board", "name": "Host", "project": HOST, "revision": "A", "variant": None},
+                       {"op": "add_board", "name": "Card", "project": CARD, "revision": "A"},
+                       {"op": "connect", "name": "Direct", "from": ["Host", "Bay 1"], "to": ["Card", "Edge"]},
+                       {"op": "place", "id": "Host", "pose": {}},
+                       {"op": "seat", "id": "Card", "connection": "Direct", "height": 2},
+                       {"op": "choose", "id": "Host", "in": "Lite", "variant": "No ID"}], "write")
+            self.assertEqual(self.report(variant="Lite", section="instances")["items"][1]["variant_name"], "No ID")
+            self.command("release_revision", {"letter": "A", "overrides": [{"check": "assembly", "reason": "Board-only release."}]})
+            self.assertEqual([r["letter"] for r in read_design(hybrid)["revisions"]], ["A"])
+
+        # 2. before_release and release_assembly(dry_run=True) succeed via `also` alternate path when first module's path is stale.
+        old_card = self.root / "OldCard"
+        shutil.copytree(self.root / "Card", old_card)
+        mod_a, mod_b, top = self.root / "ModAlsoA/ModAlsoA.waffle", self.root / "ModAlsoB/ModAlsoB.waffle", self.root / "TopAlso/TopAlso.waffle"
+        for p in (mod_a, mod_b, top):
+            write_design(p, model(p.stem, []))
+        with self.server(mod_a, *write):
+            self.edit([{"op": "add_board", "name": "Card", "project": "../OldCard/Card.waffle", "revision": "A"}], "write")
+            blocked = self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]
+            self.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}, "overrides": [{"check": c, "reason": "Test"} for c in blocked]})
+        with self.server(mod_b, *write):
+            self.edit([{"op": "add_board", "name": "Card", "project": CARD, "revision": "A"}], "write")
+            blocked = self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]
+            self.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}, "overrides": [{"check": c, "reason": "Test"} for c in blocked]})
+        shutil.rmtree(old_card)
+        with self.server(top, *write):
+            self.edit([{"op": "add_board", "name": "A", "project": "../ModAlsoA/ModAlsoA.waffle", "revision": "A"},
+                       {"op": "add_board", "name": "B", "project": "../ModAlsoB/ModAlsoB.waffle", "revision": "A"}], "write")
+            self.assertTrue(self.report(section="findings")["complete"])
+            br = self.report(section="before_release")
+            self.assertEqual((br["complete"], br["ready"]), (True, True))
+            dry = self.call("release_assembly", {"build": 1, "dry_run": True})
+            self.assertEqual((dry["complete"], dry["ready"]), (True, True))
+
     def test_command_line(self):
         def run(tool, args):
             return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],

@@ -304,7 +304,7 @@ def object_schema(props, required=()):
 
 def release_overrides(*, include_git):
     """Revision preflight omits the package's saved-and-committed check."""
-    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs"]
+    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs", "assembly"]
     if include_git:
         checks.append("git")
     item = object_schema({"check": {"enum": checks},

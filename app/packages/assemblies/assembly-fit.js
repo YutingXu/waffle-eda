@@ -101,7 +101,7 @@ globalThis.WaffleAssemblyFit = (() => {
   // The pose of one board of a direct connection (instance, default the one it goes to) on the other, so that their lands
   // face each other `height` apart and lie over each other as well as they can. One contact alone does not say how the board
   // is turned: it is not. Whether every contact then meets, clearance tells.
-  function seat(product, children, id, {instance, height = 0, variant} = {}) {
+  function seat(product, children, id, {instance, height = 0, variant = null} = {}) {
     const {stand: view} = open(product, children, {variant}), mate = view.mates.get(id) || fail("There is no connection " + id + " in this product."), raw = view.top.mates.get(id), sides = [raw.from[0], raw.to[0]], moving = instance ?? sides[1];
     if (mate.harness) fail(mate.name + " is a harness, so it does not say where the boards are.");
     if (!sides.includes(moving) || sides[0] === sides[1]) fail(view.nameOf(moving) + " cannot be placed by " + mate.name + ", which connects " + sides.map(view.nameOf).join(" and ") + ".");

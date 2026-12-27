@@ -399,7 +399,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
     // What one variant of the product has for a row. Nothing given: as in the base design again.
     choose(p, {id, in: which, clear, ...set}, at) {
       if (which === undefined) fail(at + ".in: Name the variant in which this counts, or null for the base design.");
-      const model = S.read(p), row = anyRow(model, id, at + ".id"), values = {...set}, own = row.type === "instance" && model.sources.get(row.source);
+      const model = S.read(p), boardOnly = set.variant !== undefined || set.revision !== undefined || clear?.some(k => k === "variant" || k === "revision");
+      const row = boardOnly ? instance(model, id, at + ".id") : one([model.instances, model.mates, model.runs, model.parts].flatMap(rows => [...rows.values()]), id, at + ".id", "row", LISTED);
+      const values = {...set}, own = row.type === "instance" && model.sources.get(row.source);
       if (set.revision !== undefined) values.revision = own ? revisionOf(loadedOf(own, at + ".revision"), set.revision, at + ".revision") : set.revision;
       if (set.variant !== undefined && own) values.variant = installedVariant(model, row, {...own, ...(values.revision && {revision: values.revision})}, set.variant, at);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
@@ -426,7 +428,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     // The position a direct connection gives, stored like any other: the connection does not hold the board there.
     seat(p, {id, connection, height}, at) {
       const model = S.read(p), row = instance(model, id, at + ".id");
-      return S.edit(p, {op: "place", instance: row.id, pose: G.WaffleAssemblyFit.seat(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height})});
+      return S.edit(p, {op: "place", instance: row.id, pose: G.WaffleAssemblyFit.seat(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height, variant: null})});
     },
     // The end of a cable is named by its number along it, or by its ID.
     connect_cable(p, {id, name, like, cable: which, plugs}, at) {
