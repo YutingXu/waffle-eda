@@ -227,9 +227,10 @@ test("one text at several of its strokes keeps a problem for each, and any of th
   K.publish("b", "drc", [silk("reference/pad:0"), silk("reference/pad:1")], v => WaffleDRCFindings.fromDRC(v, "b"));
   assert.equal(K.violations({merge: true}).length, 2);
   assert.ok(K.shadowed(hint), "the hint names the text, not a stroke of it");
-  // The fab's limit on the same text joins one of its strokes, and both strokes stay.
-  K.publish("b", "dfm", [{type: "silkPad", severity: "warning", at: [1, 1], id: "r1", actual: .05, required: .1, message: "Silk on a pad"}], v => WaffleDFMFindings.fromDFM(v, "b", null));
-  assert.equal(K.violations({merge: true}).filter(v => v.check === "layout.silkToMask").length, 2);
+  // The fab's limit on the text names no stroke, so it stays beside the one the rule reports.
+  K.publish("b", "drc", [silk("reference/pad:0")], v => WaffleDRCFindings.fromDRC(v, "b"));
+  K.publish("b", "dfm", [{check: "silkPad", level: "warning", title: "Silk to pad", text: "0.05 mm", id: "r1", actual: .05, required: .1, at: [1, 1]}], v => WaffleDFMFindings.fromDFM(v, "b", null));
+  assert.equal(K.violations({merge: true}).length, 2);
   K.clear();
   assert.ok(!K.shadowed(hint));
 });

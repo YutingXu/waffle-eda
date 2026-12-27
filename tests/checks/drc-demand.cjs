@@ -392,6 +392,6 @@ function checkRuleScopes() {
   console.log("PASS rule scopes: cold validators and detached pour retain version, disabled-set and severity policy");
 }
 require("../support/async-suite.cjs")(async () => {
-  await test().then(manualOnlineSelection).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes);
+  await test().then(manualOnlineSelection).then(waivedIsNoProblem).then(manualPublicationContinues).then(stagedColdShorts).then(checkRuleScopes);
   console.log("SHIM-OK");
 });
