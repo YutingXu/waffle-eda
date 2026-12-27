@@ -614,15 +614,19 @@ globalThis.WaffleRevisionStore = (() => {
     const entry = checkWorkingRecord(project);
     frozen ??= readDesign(entrySnapshot(project, entry), project.id);
     checkReleaseRecord(entry, working(frozen));
-    // Compare the editor projections first. A native folder can retain rows a first save cannot write.
-    // Generated IDs, defaults and display-only image URLs can differ until both designs are saved.
-    const live = designPart(project), saved = designPart(frozen);
     // The independently checked title blocks can differ by a later status change.
+    if (!matchesDesign(project, frozen)) releaseMismatch(entry);
+  }
+  // Whether the working design is the one a revision holds (designOf), apart from the revision record.
+  // Compares the editor projections first. A native folder can retain rows a first save cannot write.
+  // Generated IDs, defaults and display-only image URLs can differ until both designs are saved.
+  function matchesDesign(project, frozen) {
+    const live = designPart(project), saved = designPart(frozen);
     delete live.revision;
     delete saved.revision;
-    if (same(live, saved)) return;
+    if (same(live, saved)) return true;
     const files = model().revisionFiles;
-    if (!sameDesign(files(live), files(saved))) releaseMismatch(entry);
+    return sameDesign(files(live), files(saved));
   }
   function entrySnapshot(p, r) {
     const away = unavailable(p).find(x => x.id === r.id);
@@ -1071,6 +1075,6 @@ globalThis.WaffleRevisionStore = (() => {
     return {before, after, from: labelOf(p, a), to: labelOf(p, b)};
   }
   return Object.freeze({LIMIT, META, STATUS, sha256, chunkHash, canon, encode, decode, reach, markChunks, unsavedCopy, working, workingCopies, list, find, statusLabel, normalizeLetter, nextLetter, letterAt,
-    validate, start, setNotes, frozenDesign, freeze, prepareFreeze, applyFreeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, ownWork, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
+    validate, start, setNotes, frozenDesign, freeze, prepareFreeze, applyFreeze, newFrom, switchTo, remove, relabel, freezeEntry, isDraft, fromLabel, keepDraft, sameDesign, checkWorkingRecord, checkWorkingRelease, matchesDesign, reconcileWorking, reconcile, raiseMark, setStatus, gc, packPlan, snapshot, readSnapshot, snapshotReadable, backedRevisions, checkSnapshots, releasesAdded, checkHistory, recordsChecks, checkLabels, checkChunks, unavailable, ownWork, recover, storeStats, isWorkingRef, designOf, labelOf, compare, fields});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleRevisionStore;

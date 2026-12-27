@@ -24,7 +24,8 @@ globalThis.WaffleProjectSelection = (() => {
         if (!entry) throw Error("There is no revision " + (revision.id ?? revision) + " in " + owner.name + ".");
       }
       const pinned = release && path.length > 0;
-      if (pinned && (entry?.status !== "released" || entry.id !== (revision?.id ?? revision)))
+      // An obsolete revision is frozen as well. Whether it may still be built is for the caller to ask.
+      if (pinned && (!["released", "obsolete"].includes(entry?.status) || entry.id !== (revision?.id ?? revision)))
         throw Error("Release requires a released revision ID at " + path.join("/") + ".");
       let versions = sources.get(owner);
       if (!versions) sources.set(owner, versions = new Map());

@@ -670,13 +670,16 @@ declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAssembly: WaffleGen<"WaffleAssembly">; // app/packages/assemblies/assembly.js
 declare var WaffleAssembly3D: WaffleGen<"WaffleAssembly3D">; // app/packages/assemblies/assembly-3d.js
+declare var WaffleAssemblyBuild: WaffleGen<"WaffleAssemblyBuild">; // app/packages/assemblies/assembly-build.js
 declare var WaffleAssemblyCable: WaffleGen<"WaffleAssemblyCable">; // app/packages/assemblies/assembly-cable.js
 declare var WaffleAssemblyDialogs: WaffleGen<"WaffleAssemblyDialogs">; // app/packages/assemblies/assembly-dialogs.js
 declare var WaffleAssemblyFace: WaffleGen<"WaffleAssemblyFace">; // app/packages/assemblies/assembly-face.js
 declare var WaffleAssemblyFit: WaffleGen<"WaffleAssemblyFit">; // app/packages/assemblies/assembly-fit.js
 declare var WaffleAssemblyJobs: WaffleGen<"WaffleAssemblyJobs">; // app/packages/assemblies/assembly-jobs.js
 declare var WaffleAssemblyRelease: WaffleGen<"WaffleAssemblyRelease">; // app/packages/assemblies/assembly-release.js
+declare var WaffleAssemblyRows: WaffleGen<"WaffleAssemblyRows">; // app/packages/assemblies/assembly-rows.js
 declare var WaffleAssemblySource: WaffleGen<"WaffleAssemblySource">; // app/packages/assemblies/assembly-source.js
+declare var WaffleAssemblyTree: WaffleGen<"WaffleAssemblyTree">; // app/packages/assemblies/assembly-tree.js
 declare var WaffleAssemblyUI: WaffleGen<"WaffleAssemblyUI">; // app/packages/assemblies/assembly-ui.js
 declare var WaffleAssemblyView: WaffleGen<"WaffleAssemblyView">; // app/packages/assemblies/assembly-view.js
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js

@@ -12,9 +12,9 @@ const kinds = r => r.findings.map(f => f.kind);
 const only = (r, kind) => { const found = r.findings.filter(f => f.kind === kind); assert.equal(found.length, 1, kind + ": " + JSON.stringify(r.findings.map(f => f.text))); return found[0]; };
 const row = (p, id) => p["assembly." + id];
 // A copy of the product after some edits, and its report.
-const edited = (d, ...ops) => { const p = copy(d.product); for (const op of ops) S.edit(p, op, d.children); return p; };
-const reported = (d, ...ops) => S.report(edited(d, ...ops), d.children);
-const without = (d, id) => new Map([...d.children].filter(([source]) => source !== id));
+const edited = (d, ...ops) => { const p = copy(d.product); for (const op of ops) S.edit(p, op, D.load(p, d.owners)); return p; };
+const reported = (d, ...ops) => { const p = edited(d, ...ops); return S.report(p, D.load(p, d.owners)); };
+const without = (d, id) => new Map([...d.children].filter(([key]) => key !== D.keyOf(d.product, id)));
 const sourceOf = (d, name) => idOf(d.product, "source", name);
 const ref = p => ({id: p.id, root: p.root, letter: p.letter});
 
@@ -167,22 +167,22 @@ const direct = D.build({harness: false});
   assert.deepEqual([clash.complete, kinds(clash).filter(k => k === "child-unreleased").length, clash.sources[0].status], [true, 2, "working"]);
 }
 {
-  // child-unreleased (obsolete) and child-nested
+  // child-obsolete. A board of a project that has an assembly of its own is that board, and nothing else
   const d = D.build({harness: false});
   R.setStatus(d.card, d.revisions.card.id, "obsolete");
   R.newFrom(d.host, d.revisions.host.id, {});
   S.edit(d.host, {op: "add_board", name: "Inner", project: D.about(d.card), pcb: boardOf(d.card).id, revision: "working", variant: null});
   const r = reported(d, {op: "update_revision", source: sourceOf(d, "Host"), revision: D.release(d.host, "B")});
-  assert.deepEqual(r.findings.map(f => [f.kind, f.severity, f.text]), [["child-nested", "Hint", "Host has an assembly of its own. Its boards are not included here."], ["child-unreleased", "Hint", "Card Rev A is not released: Obsolete."]]);
-  assert.deepEqual([r.complete, S.select(d.product, d.children, {release: true}).missing.map(m => m.reason)], [true, ["unreleased"]], "a release refuses it");
+  assert.deepEqual(r.findings.map(f => [f.kind, f.severity, f.text]), [["child-obsolete", "Hint", "Card Rev A is obsolete."]]);
+  assert.deepEqual([r.complete, S.select(d.product, d.children, {release: true}).missing.map(m => m.reason)], [true, []], "it is frozen, so a release can use it when there is a reason");
 }
 
 // ---- a child that cannot be read: one finding for the child, and its connections are unknown
 {
-  const card = sourceOf(demo, "Card"), changed = change => { const owner = copy(demo.card); change(owner); return new Map(demo.children).set(card, {owner}); };
+  const card = sourceOf(demo, "Card"), changed = change => { const owner = copy(demo.card); change(owner); return new Map(demo.children).set(D.keyOf(demo.product, card), {owner}); };
   const damaged = changed(p => { for (const h of Object.keys(p.revisionStore)) if (h !== demo.revisions.card.root) delete p.revisionStore[h]; });
-  const cases = [["not-read", without(demo, card)], ["not-found", new Map(demo.children).set(card, {missing: "not-found", text: "Card/Card.waffle"})], ["no-access", new Map(demo.children).set(card, {missing: "no-access"})],
-    ["wrong-project", new Map(demo.children).set(card, {owner: demo.host})], ["revision-missing", changed(p => { p.revisions = p.revisions.filter(r => r.id !== demo.revisions.card.id); })],
+  const cases = [["not-read", without(demo, card)], ["not-found", new Map(demo.children).set(D.keyOf(demo.product, card), {missing: "not-found", text: "Card/Card.waffle"})], ["no-access", new Map(demo.children).set(D.keyOf(demo.product, card), {missing: "no-access"})],
+    ["wrong-project", new Map(demo.children).set(D.keyOf(demo.product, card), {owner: demo.host})], ["revision-missing", changed(p => { p.revisions = p.revisions.filter(r => r.id !== demo.revisions.card.id); })],
     ["revision-changed", changed(p => { p.revisions.find(r => r.id === demo.revisions.card.id).root = "0".repeat(32); })], ["damaged", damaged],
     ["newer-format", changed(p => { p.revisionsUnavailable = [{id: demo.revisions.card.id, letter: "A", reason: "Made by a newer Waffle (waffle-revision-9)."}]; })]];
   const check = (reason, r) => {
@@ -198,7 +198,7 @@ const direct = D.build({harness: false});
   row(half, demo.mates[0]).pins[0].from = "gone";
   assert.deepEqual(kinds(S.report(half, without(demo, card))), ["child-unavailable", "contact-missing", "contact-open"], "and that spring 1 of bay 1 has no wire now");
   check("pcb-missing", S.report((p => { row(p, card).pcb = "gone"; return p; })(copy(demo.product)), demo.children));
-  check("own-project", S.report((p => { row(p, card).project.id = p.id; return p; })(copy(demo.product)), demo.children));
+  check("circle", S.report((p => { row(p, card).project.id = p.id; return p; })(copy(demo.product)), demo.children));
   const host = reported(demo, {op: "set", id: demo.instances.host, values: {variant: "gone"}});
   check("variant-missing", host);
   assert.equal(host.sources[0].status, "released", "the board itself was read");
@@ -243,10 +243,11 @@ const direct = D.build({harness: false});
   full["assembly." + uuid()] = instance;
   assert.deepEqual(S.read(full).problems.map(p => p.reason), ["limit"]);
 
-  // Fields a later version adds stay on a row that is edited.
-  const later = broken(mate, {...demo.product[mate], torque: 3});
+  // A later version puts what may be ignored into info, which stays on a row that is edited. Another field may change what is ordered.
+  const later = broken(mate, {...demo.product[mate], info: {torque: 3}});
   S.edit(later, {op: "set", id: demo.mates[0], values: {name: "First"}});
-  assert.deepEqual([later[mate].name, later[mate].torque], ["First", 3]);
+  assert.deepEqual([later[mate].name, later[mate].info], ["First", {torque: 3}]);
+  unreadable(broken(mate, {...demo.product[mate], torque: 3}), "newer", /^The connection Bay 1 was made by a newer Waffle\.$/);
 
   // An interface of a child that cannot be read
   const d = D.build({harness: false}), edge = "interface." + D.faceOf(d.card, "Edge").id;
@@ -276,13 +277,14 @@ const direct = D.build({harness: false});
   for (const key of rows) for (const {out, path, bad} of damages(p[key])) {
     const what = key + " " + path.join(".") + " = " + JSON.stringify(bad), q = {...p, [key]: out}, r = S.report(q, d.children);
     // A list with an entry that is no row, or without a field that is needed, is a damaged row.
+    if (p[key].type === "source" && path[0] === "pcb") continue; // null is the whole product of that project
     if (bad === null && path.length > 1 && typeof path.at(-1) === "number" || bad === null && unread.has(path[0]) && path.length === 1) assert.ok(r.findings.some(f => f.kind === "row-unreadable") && !r.complete, what);
   }
   // The same in a child's interface, of its working design: only the child is read again.
   const face = "interface." + edge.id, live = copy(p);
   S.edit(live, {op: "update_revision", source: sourceOf(d, "Card"), revision: "working"});
   for (const {out, path, bad} of damages(d.card[face])) {
-    const r = S.report(live, new Map(d.children).set(sourceOf(d, "Card"), {owner: {...d.card, [face]: out}}));
+    const r = S.report(live, new Map(d.children).set(D.keyOf(live, sourceOf(d, "Card")), {owner: {...d.card, [face]: out}}));
     if (bad === null && ["contacts", "pcb"].includes(path[0]) && (path.length === 1 || path.length === 2)) assert.ok(r.findings.some(f => f.kind === "row-unreadable") && !r.complete, "child " + path.join("."));
   }
 }
@@ -291,9 +293,9 @@ const direct = D.build({harness: false});
 {
   const spare = uuid(), p = copy(demo.product), card = sourceOf(demo, "Card");
   p["assembly." + spare] = {...row(p, card), name: "Spare", revision: {id: "gone", root: "0".repeat(32), letter: "Z"}};
-  const r = S.report(p, new Map(demo.children).set(spare, {missing: "not-found"}));
+  const r = S.report(p, new Map(demo.children).set(D.keyOf(p, spare), {missing: "not-found"}));
   assert.deepEqual([r.complete, only(r, "source-unused").severity, only(r, "source-unused").text, kinds(r).includes("child-unavailable"), r.sources.find(s => s.source === spare).status],
-    [true, "Hint", "Spare is not installed anywhere in this product.", false, "unused"]);
+    [true, "Hint", "Spare Rev Z is not installed anywhere in this product.", false, "unused"]);
   assert.deepEqual(S.select(p, demo.children).missing, []);
   // Its board may be the row that cannot be read.
   p["assembly." + uuid()] = {format: S.ROW, type: "instance", name: 7};
@@ -415,9 +417,9 @@ const direct = D.build({harness: false});
   boardOf(fork).items[0].net = "FORKED";
   const revision = D.release(fork, "B"), p = copy(d.product);
   S.edit(p, {op: "update_revision", source: sourceOf(d, "Card"), revision, instances: [d.instances.cards[3]]});
-  const forked = S.read(p).instances.get(d.instances.cards[3]).source, r = S.report(p, new Map(d.children).set(forked, {owner: fork}));
+  const forked = S.read(p).instances.get(d.instances.cards[3]).source, r = S.report(p, new Map(d.children).set(D.keyOf(p, forked), {owner: fork}));
   assert.deepEqual([r.complete, r.rows.filter(x => x.from.name === "P1").map(x => x.to.net)], [true, ["SIG", "SIG", "SIG", "FORKED"]]);
-  assert.equal(only(S.report(p, new Map(d.children).set(forked, {owner: d.card})), "child-unavailable").reason, "revision-missing", "the other folder with that ID");
+  assert.equal(only(S.report(p, new Map(d.children).set(D.keyOf(p, forked), {owner: d.card})), "child-unavailable").reason, "revision-missing", "the other folder with that ID");
 
   // A child with two boards: each row installs the one it names.
   const two = D.project("Pair", [D.land("1", 5, 5, "FIRST")]), second = {...boardOf(two), id: uuid(), name: "Second", items: [D.land("1", 5, 5, "SECOND")]};

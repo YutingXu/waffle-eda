@@ -13,7 +13,8 @@
 //   changed the same way on both sides  -> that version
 //   changed differently on both sides   -> merged field by field; a field changed differently on both
 //                                          sides (or an edit against a delete) is a conflict
-// Other values (names, grids, rules, arrays without ids) merge as whole values. Import bookkeeping
+// Other values (names, grids, rules, arrays without ids) merge as whole values, and so does what one variant chose for one row
+// of a product. Import bookkeeping
 // (where an object sits in its source file, the file's hash) never conflicts: both sides re-importing
 // one Altium design move record indexes, so a field both changed keeps ours. So does a pour's copperBasis, always whole:
 // it says which copper was made from which inputs, and one side's inputs with the other's copper would vouch for a stale fill.
@@ -246,7 +247,9 @@ globalThis.WaffleMerge3 = (() => {
       if (same(b, o)) { if (record) note(path, "theirs", b, t); return clone(t); }
       if (same(b, t)) { if (record) note(path, "ours", b, o); return clone(o); }
       if (bookkeeping(path)) return clone(prefer === "theirs" ? t : o);
-      if (isObj(o) && isObj(t)) return (record && path.length === 3 && path[2] === "stackup" ? boardStack : object)(isObj(b) ? b : {}, o, t, path, prefer, record);
+      // What a variant of a product chose for one row (assembly-rows.js) is one answer: half of each would be nobody's.
+      const choice = path.length === 3 && path[1] === "choices" && String(path[0]).startsWith("assembly.");
+      if (!choice && isObj(o) && isObj(t)) return (record && path.length === 3 && path[2] === "stackup" ? boardStack : object)(isObj(b) ? b : {}, o, t, path, prefer, record);
       if ((Array.isArray(o) || o === undefined) && (Array.isArray(t) || t === undefined) && keyed(b) && keyed(o) && keyed(t) && (o || t))
         return collection(b || [], o || [], t || [], path, prefer, record);
       const set = boardSet(path[path.length - 1], b, o, t);

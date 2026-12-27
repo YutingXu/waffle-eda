@@ -409,7 +409,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
 // ---- the rows in a file
 {
   const q = pair(NET, NET), cable = q.row(q.run).cable, id = "assembly." + cable, run = "assembly." + q.run, base = copy(q.p);
-  q.edit({op: "set_cable", id: cable, values: {ribbon: {comment: "Grey", mpn: "R-10", manufacturer: "Maker", thickness: .9, radius: 9.5, colour: "grey"}, bought: {comment: "Ready", mpn: "C-10"}, tolerance: [2, 5], note: "Tie it.", info: {later: [1]},
+  q.edit({op: "set_cable", id: cable, values: {ribbon: {comment: "Grey", mpn: "R-10", manufacturer: "Maker", thickness: .9, radius: 9.5}, bought: {comment: "Ready", mpn: "C-10"}, tolerance: [2, 5], note: "Tie it.", info: {later: [1]},
     ends: q.row(cable).ends.map((e, k) => ({...e, along: k * 60.5, clamp: true, part: {comment: "Socket", mpn: "S-10", manufacturer: "Maker"}}))}});
   accept(q);
   // A bend tighter than the cable is thick has no shape.
@@ -424,9 +424,9 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.equal(globalThis.WaffleFormat2Model.createManifest(q.p).header.formatVersion, "2.0");
   const state = (key, change) => { const p = copy(q.p); change(p[key]); return S.read(p).problems.map(x => x.reason).join() || "read"; };
   // Unknown words and fields that may decide the wiring make the row one of a newer Waffle. The rest is kept.
-  for (const change of [r => { r.kind = "table"; }, r => { r.split = 3; }, r => { r.ends[0].twist = 1; }, r => { r.ends[0].face = "edge"; }, r => { r.ends[0].stripe = "middle"; }]) assert.equal(state(id, change), "newer");
+  for (const change of [r => { r.kind = "table"; }, r => { r.split = 3; }, r => { r.ends[0].twist = 1; }, r => { r.ends[0].face = "edge"; }, r => { r.ends[0].stripe = "middle"; }, r => { r.ribbon.weight = 3; }, r => { r.ends[0].part.colour = "black"; }]) assert.equal(state(id, change), "newer");
   for (const change of [r => { r.lefty = true; }, r => { r.plugs[0].on2 = 1; }, r => { r.plugs[0].contacts = "edge"; }]) assert.equal(state(run, change), "newer");
-  for (const change of [r => { delete r.ends[0].face; delete r.ends[0].stripe; delete r.ends[0].along; }, r => { r.ribbon.weight = 3; }, r => { r.info.more = {}; }, r => { r.ends[0].part.colour = "black"; }]) assert.equal(state(id, change), "read");
+  for (const change of [r => { delete r.ends[0].face; delete r.ends[0].stripe; delete r.ends[0].along; }, r => { r.info.more = {}; }]) assert.equal(state(id, change), "read");
   for (const change of [r => { r.ribbon = null; }, r => { r.bought = 3; }, r => { r.ways = 4; }, r => { r.ways = 9; }, r => { r.ends = r.ends.slice(1); }, r => { r.ends[1].id = r.ends[0].id; }, r => { r.kind = "ffc"; }]) assert.match(state(id, change), /damaged/);
   for (const change of [r => { r.want = []; }, r => { r.want = [null]; }, r => { r.plugs = null; }, r => { r.plugs[0].on = ["x"]; }]) assert.equal(state(run, change), "damaged");
   // Anything in any place of the rows: the reader and the report never throw.

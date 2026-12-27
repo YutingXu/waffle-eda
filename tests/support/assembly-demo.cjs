@@ -6,7 +6,7 @@
 const {appFile} = require("./app-source-paths.cjs");
 for (const name of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "multichannel", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
   "board-shape", "rigid-flex", "zip", "fab-outputs", "mask-openings", "variants", "bom", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revisions", "net-intent", "assembly-cable", "assembly"]) require(appFile(name + ".js"));
+  "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revisions", "net-intent", "assembly-cable", "assembly-rows", "assembly-tree", "assembly"]) require(appFile(name + ".js"));
 const {nativeRoundTrip: reopen} = require("./native-cad.cjs");
 const A = globalThis.Waffle, S = globalThis.WaffleAssembly, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, uuid = globalThis.WaffleUUID.next;
 const NETS = ["SIG", "GND", "ID"], ROLES = ["signal", "return", "identification"], BAYS = ["Left", "Centre left", "Centre right", "Right"];
@@ -30,8 +30,15 @@ const publish = (p, name, contacts, more = {}) => S.edit(p, {op: "publish", name
 const release = (p, wanted) => { const {id, root, letter} = R.freeze(p, {date: "2026-12-26", letter: wanted}); return {id, root, letter}; };
 const about = p => ({id: p.id, name: p.name, path: p.name + "/" + p.name + ".waffle"});
 const idOf = (p, type, name) => Object.keys(p).find(k => k.startsWith("assembly.") && p[k].type === type && p[k].name === name)?.slice("assembly.".length);
-// The loaded children of a product, by the source row that uses each: owners is a list of projects, matched by ID.
-const load = (product, owners) => new Map([...S.read(product).sources.values()].map(s => [s.id, {owner: owners.find(p => p.id === s.project.id)}]));
+// The loaded children of a product and of the products in it: owners is a list of projects, matched by ID.
+function load(product, owners) {
+  const T = globalThis.WaffleAssemblyTree, children = new Map();
+  for (let asked = T.needs(product, children); asked.length; asked = T.needs(product, children)) for (const {key, project} of asked) {
+    const owner = owners.find(p => p.id === project.id);
+    children.set(key, owner ? {owner} : {missing: "not-found"});
+  }
+  return children;
+}
 
 function boards() {
   const spring = component("Spring", ["1"]);
@@ -45,6 +52,8 @@ function boards() {
   host = reopen(host); card = reopen(card);
   return {host, card, revisions: {host: release(host, "A"), card: release(card, "A")}, noId: V.find(host, "No ID").id};
 }
+// Where the children have the project of a source row.
+const keyOf = (p, source) => globalThis.WaffleAssemblyTree.keyOf(p["assembly." + source]);
 const faceOf = (p, name) => [...S.read(p).interfaces.values()].find(f => f.name === name);
 function build({harness = true} = {}) {
   const made = boards(), {host, card, revisions} = made, product = A.project("Instrument"), owners = [host, card];
@@ -57,4 +66,4 @@ function build({harness = true} = {}) {
   S.edit(product, {op: "copy_pairing", mate: idOf(product, "mate", "Bay 1"), to: [1, 2, 3].map(b => ({name: "Bay " + (b + 1), ...ends(b)}))}, load(product, owners));
   return {...made, product, owners, instances, children: load(product, owners), mates: [1, 2, 3, 4].map(b => idOf(product, "mate", "Bay " + b))};
 }
-module.exports = {build, project, boardOf, component, placed, land, contact, publish, release, about, idOf, faceOf, load, reopen, NETS, ROLES, BAYS};
+module.exports = {build, project, boardOf, component, placed, land, contact, publish, release, about, idOf, faceOf, keyOf, load, reopen, NETS, ROLES, BAYS};

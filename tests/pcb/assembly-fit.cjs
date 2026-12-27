@@ -91,7 +91,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
     "Card has no position. The contact of Host it stands on is gone or is not one place on the board."]);
   // A board that could not be read is not a pose that is wrong, but is not checked either.
   q.place("Card", [0, 0, 3], [0, 0, 0], ["Host", top], edge).place("Below", [0, 0, -30]);
-  const sources = S.read(q.p).sources, unread = new Map([...q.children].map(([key, child]) => [key, sources.get(key).name === "Host" ? {missing: "not-found"} : child]));
+  const read = S.read(q.p).sources, gone = D.keyOf(q.p, [...read.values()].find(s => s.name === "Host").id), unread = new Map(q.children).set(gone, {missing: "not-found"});
   assert.deepEqual(F.poses(q.p, unread).findings, []);
   const partial = F.clearance(q.p, unread);
   assert.equal(partial.complete, false);

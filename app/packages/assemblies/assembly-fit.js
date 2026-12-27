@@ -2,16 +2,19 @@
 // Where the boards of a product assembly (assembly.js) stand, whether the contacts of boards that touch meet, and
 // whether the boards keep clear of each other. children is the Map of assembly.js. Children are only read.
 //
-//   poses(product, children)                          -> {matrices: Map(instance -> 16 numbers, column-major), findings}
-//   seat(product, children, mate, {instance, height}) -> the pose that puts one board of a direct connection on the other
-//   clearance(product, children, {gap, modelMesh})    -> {complete, gap, findings, mates, simplified, cables}
-//   cables(product, children, {propose, modelMesh})   -> {cables, findings}, the way and the length of the flat cables alone
-//   cableBodies(product, children, {modelMesh})       -> [{run, cable, name, parts}], the cables as they stand in the product
+//   poses(product, children, {variant})               -> {matrices: Map(instance -> 16 numbers, column-major), findings}
+//   seat(product, children, mate, {instance, height, variant}) -> the pose that puts one board of a direct connection on the other
+//   clearance(product, children, {variant, gap, modelMesh}) -> {complete, gap, findings, mates, simplified, cables}
+//   cables(product, children, {variant, propose, modelMesh}) -> {cables, findings}, the way and the length of the flat cables alone
+//   cableBodies(product, children, {variant, modelMesh}) -> [{run, cable, name, parts}], the cables as they stand in the product
 //   meshes(product, children, {source, variant})      -> {parts}, one board and its bodies as typed arrays, for the 3D view (assembly-3d.js)
+// variant: of the product, null for the base design (assembly-tree.js).
 //
 // The frame is that of a STEP file: mm, X right and Y up seen from the top, z = 0 at the underside of the board. A contact
 // lies in the middle of its land, on the outer face of the copper. A pose puts the board's own contact (datum, or its
 // origin) at `at` from a contact of another board (on, or the origin of the product), turned about X, then Y, then Z.
+// A product inside another has a position as a board has, by the contacts that it publishes, and takes what is in it along. Positions
+// come from everything that the product can have: a board stays where it is when the one it stands on is left out.
 // Flexible boards are placed and checked flat.
 globalThis.WaffleAssemblyFit = (() => {
   const G = globalThis, S = G.WaffleAssembly, C = G.WaffleCollision3D, Way = G.WaffleCableRoute, Land = G.WaffleResolvedLand, {EPS, dot, sub, inset, bvhDepthAlong} = G.WaffleMeshDistance;
@@ -35,46 +38,62 @@ globalThis.WaffleAssemblyFit = (() => {
     };
   }
   // One read of a product: its rows, the selection of each installed board, contact(instance, contact, interface?) of
-  // assembly.js, and where the lands of a board are.
-  function open(product, children) {
-    const {selected, missing, contact} = S.select(product, children), rows = S.read(product), heights = new Map();
-    return {...rows, missing, contact, at: new Map(selected.map(s => [s.path[0], s])), nameOf: id => rows.instances.get(id)?.name ?? "A removed board",
-      spot: (s, {at}, side) => [at[0], -at[1], add(heights, s.contacts, () => surface(s))(side, at)]};
+  // assembly.js, where the lands of a board are, and stand: the same with what is not installed, for the positions.
+  function open(product, children, {variant} = {}) {
+    const read = options => {
+      const {selected, missing, contact, flat} = S.select(product, children, options), rows = flat.model, heights = new Map();
+      return {...rows, flat, missing, contact, at: new Map(selected.map(s => [s.path[0], s])), nameOf: id => (rows.instances.get(id) ?? rows.places.get(id))?.name ?? "A removed board",
+        spot: (s, {at}, side) => [at[0], -at[1], add(heights, s.contacts, () => surface(s))(side, at)]};
+    }, view = read({variant});
+    return {...view, stand: view.left.length ? read({variant, all: true}) : view};
   }
   // The faces a pad of a contact can be touched on. A plated hole has two, that of its part first.
   const facesOf = (s, {ownerId, side}) => side !== "Multi" ? [side] : boardOf(s).items.find(i => i.id === ownerId)?.layer === "Bottom" ? ["Bottom", "Top"] : FACES;
   // The point a pose means by a contact: its first pad.
   const datumOf = (view, s, [pad]) => view.spot(s, pad, facesOf(s, pad)[0]);
 
-  function placed(view) {
-    const {instances, at, contact, nameOf} = view, matrices = new Map(), done = new Set(), findings = [];
-    // The place of a contact that a pose names: null for the origin, undefined when there is none. A board that could not be read is told elsewhere.
-    function named(id, instance, wanted) {
+  const IDENTITY = eulerPlacement().matrix;
+  // places(view).at(id, root): where a board or a product inside stands in the product, or in the product root that it is in.
+  function placesOf({stand: view}) {
+    const {instances, modules, at, contact, nameOf} = view, done = new Map(), findings = new Map(), row = id => instances.get(id) ?? modules.get(id);
+    const say = (ids, ...rest) => { const f = finding("pose-unresolved", "Warning", ids, ...rest); findings.set(f.key, f); };
+    // The place of a contact that a pose names, on its board, undefined when there is none. A board that could not be read is told elsewhere.
+    function named(id, {instance, contact: wanted}, own) {
       const c = contact(instance, wanted), s = at.get(instance);
       if (c.pads) return datumOf(view, s, c.pads);
-      if (c.found !== "unread") findings.push(finding("pose-unresolved", "Warning", [id, wanted], nameOf(id) + " has no position. " + (instance === id ? "Its own contact it is placed by" : "The contact of " + nameOf(instance) + " it stands on") +
-        " is gone or is not one place on the board.", [c.end], {reason: "contact"}));
+      if (c.found !== "unread") say([id, wanted], nameOf(id) + " has no position. " + (own ? "Its own contact it is placed by" : "The contact of " + nameOf(instance) + " it stands on") + " is gone or is not one place on the board.", [c.end], {reason: "contact"});
     }
-    function place(id, chain) {
-      const pose = instances.get(id)?.pose, loop = chain.indexOf(id);
+    function place(id, root = null, chain = []) {
+      const pose = row(id)?.pose, up = row(id)?.up ?? null, loop = chain.indexOf(id), key = root + " " + id;
+      if (id === root) return IDENTITY;
       if (loop >= 0) {
-        const round = chain.slice(loop).sort(order);
-        findings.push(finding("pose-unresolved", "Warning", round, round.map(nameOf).join(", ") + (round.length > 1 ? " stand on each other in a circle, so none of them has a position." : " stands on itself, so it has no position."),
-          round.map(instance => ({instance})), {reason: "circle"}));
-      } else if (!done.has(id) && pose && at.has(id)) {
-        const own = pose.datum === null ? [0, 0, 0] : named(id, id, pose.datum), base = pose.on && place(pose.on.instance, [...chain, id]), on = pose.on && named(id, pose.on.instance, pose.on.contact);
-        if (own && (!pose.on || base && on)) {
-          const local = C.mul4(eulerPlacement(pose.at, pose.turn).matrix, eulerPlacement(own.map(v => -v)).matrix);
-          matrices.set(id, pose.on ? C.mul4(C.mul4(base, eulerPlacement(on).matrix), local) : local);
-        }
+        const round = chain.slice(loop).filter(i => row(i).pose?.on).sort(order);
+        say(round, round.map(nameOf).join(", ") + (round.length > 1 ? " stand on each other in a circle, so none of them has a position." : " stands on itself, so it has no position."), round.map(instance => ({instance})), {reason: "circle"});
+        return undefined;
       }
-      done.add(id);
-      return matrices.get(id);
+      if (done.has(key) || !pose || !at.has(id) && !modules.has(id)) return done.get(key);
+      const {datum, on} = pose, next = [...chain, id], mine = datum ? named(id, datum, true) : [0, 0, 0], inner = datum && datum.instance !== id ? place(datum.instance, id) : IDENTITY;
+      const base = on ? place(on.instance, root, next) : up === root ? IDENTITY : up === null ? undefined : place(up, root, next), under = on && named(id, on);
+      if (mine && inner && base && (!on || under)) {
+        const local = C.mul4(eulerPlacement(pose.at, pose.turn).matrix, eulerPlacement(point(inner, mine).map(v => -v)).matrix);
+        done.set(key, C.mul4(base, on ? C.mul4(eulerPlacement(under).matrix, local) : local));
+      }
+      if (!done.has(key)) done.set(key, undefined);
+      return done.get(key);
     }
-    for (const id of instances.keys()) place(id, []);
-    return {matrices, findings};
+    return {at: place, findings};
   }
-  const poses = (product, children) => placed(open(product, children));
+  function placed(view) {
+    const places = placesOf(view), matrices = new Map();
+    for (const id of view.instances.keys()) { const M = places.at(id); if (M) matrices.set(id, M); }
+    return {matrices, findings: [...places.findings.values()]};
+  }
+  const poses = (product, children, options) => placed(open(product, children, options));
+  // The turns about X, then Y, then Z that a matrix makes, in degrees.
+  function turnOf(m) {
+    const flat = Math.hypot(m[0], m[1]) < EPS, deg = v => round(v * 180 / Math.PI, 9);
+    return [flat ? Math.atan2(-m[9], m[5]) : Math.atan2(m[6], m[10]), Math.atan2(-m[2], Math.hypot(m[0], m[1])), flat ? 0 : Math.atan2(m[1], m[0])].map(deg);
+  }
 
   // The contacts of a connection, in pairs of which both are there.
   const pairsOf = (view, mate) => mate.pins.map(p => ({pin: p, a: view.contact(mate.from[0], p.from, mate.from[1]), b: view.contact(mate.to[0], p.to, mate.to[1])})).filter(({a, b}) => a.pads && b.pads);
@@ -82,14 +101,15 @@ globalThis.WaffleAssemblyFit = (() => {
   // The pose of one board of a direct connection (instance, default the one it goes to) on the other, so that their lands
   // face each other `height` apart and lie over each other as well as they can. One contact alone does not say how the board
   // is turned: it is not. Whether every contact then meets, clearance tells.
-  function seat(product, children, id, {instance, height = 0} = {}) {
-    const view = open(product, children), mate = view.mates.get(id) || fail("There is no connection " + id + " in this product."), sides = [mate.from[0], mate.to[0]], moving = instance ?? sides[1];
+  function seat(product, children, id, {instance, height = 0, variant} = {}) {
+    const {stand: view} = open(product, children, {variant}), mate = view.mates.get(id) || fail("There is no connection " + id + " in this product."), raw = view.top.mates.get(id), sides = [raw.from[0], raw.to[0]], moving = instance ?? sides[1];
     if (mate.harness) fail(mate.name + " is a harness, so it does not say where the boards are.");
     if (!sides.includes(moving) || sides[0] === sides[1]) fail(view.nameOf(moving) + " cannot be placed by " + mate.name + ", which connects " + sides.map(view.nameOf).join(" and ") + ".");
     if (!Number.isFinite(height) || height < 0) fail("Give the height between the contacts in mm, 0 or more.");
     const base = sides.find(i => i !== moving);
-    for (let on = base, seen = new Set(); on && !seen.has(on); on = view.instances.get(on)?.pose?.on?.instance) {
-      if (on === moving) fail(view.nameOf(base) + " stands on " + view.nameOf(moving) + ". Place " + view.nameOf(base) + " instead, or take its position away first.");
+    const row = id => view.instances.get(id) ?? view.modules.get(id);
+    for (let on = base, seen = new Set(); on && !seen.has(on); on = row(on)?.pose?.on?.instance ?? row(on)?.up) {
+      if (on === moving || on.startsWith(moving + "/")) fail(view.nameOf(base) + " stands on " + view.nameOf(moving) + ". Place " + view.nameOf(base) + " instead, or take its position away first.");
       seen.add(on);
     }
     const pairs = pairsOf(view, mate).map(({a, b}) => moving === sides[0] ? {own: a, on: b} : {own: b, on: a});
@@ -109,9 +129,12 @@ globalThis.WaffleAssemblyFit = (() => {
     }
     const {over, floor, face, angle, shift, first: [mine, its]} = best, turn = [over ? 180 : 0, 0, round(angle * 180 / Math.PI, 9)];
     const rise = view.spot(under, its.pad, floor)[2] + (floor === "Top" ? height : -height) - (over ? -1 : 1) * view.spot(s, mine.pad, face)[2];
-    const own = point(eulerPlacement([...shift, rise], turn).matrix, datumOf(view, s, pairs[0].own.pads)), on = datumOf(view, under, pairs[0].on.pads);
+    const own = point(eulerPlacement([...shift, rise], turn).matrix, datumOf(view, s, pairs[0].own.pads)), on = datumOf(view, under, pairs[0].on.pads), [{own: {end}, on: {end: stood}}] = pairs;
+    // A product that is moved turns the other way from its board inside.
+    const inner = end.instance === moving ? IDENTITY : placesOf({stand: view}).at(end.instance, moving) ?? fail(view.nameOf(end.instance) + " has no position in " + view.places.get(moving).title + ". Place it there first.");
+    const back = [inner[0], inner[4], inner[8], 0, inner[1], inner[5], inner[9], 0, inner[2], inner[6], inner[10], 0, 0, 0, 0, 1];
     // As fine as a file keeps lengths (1 nm).
-    return {datum: pairs[0].own.end.contact, on: {instance: base, contact: pairs[0].on.end.contact}, at: sub(own, on).map(v => round(v, 6)), turn};
+    return {datum: end.as?.contact ?? end.contact, on: {instance: base, contact: stood.as?.contact ?? stood.contact}, at: sub(own, on).map(v => round(v, 6)), turn: end.instance === moving ? turn : turnOf(C.mul4(eulerPlacement([0, 0, 0], turn).matrix, back))};
   }
   // The turn and shift in the plane that lay one pad of each contact over one of its partner's: list is [pads, partner's pads] of
   // each, a pad {p: [x, y]}. off: what is left between them, squared. rest: the same for every pad, which tells the place where
@@ -240,7 +263,6 @@ globalThis.WaffleAssemblyFit = (() => {
     if (Math.hypot(...d) < .5 || q.some((v, i) => v < box[i] || v > box[i + 3])) return 0;
     return Math.min(...d.map((v, i) => Math.abs(v) < EPS ? Infinity : ((v > 0 ? box[i + 3] : box[i]) - q[i]) / v));
   }
-  const IDENTITY = eulerPlacement().matrix;
   // The solids of a way as the clearance check takes them.
   const piecesOf = (way, stock, more) => Way.solids(way, stock).map(({body: {loops: [loop], z0, z1}, matrix: M}) => {
     const flat = G.WaffleSTEP.flattenLoop(loop, C.CHORD), pts = Array.from({length: flat.length / 2}, (_, i) => [flat[2 * i], flat[2 * i + 1]]), [xs, ys] = [0, 1].map(i => pts.map(p => p[i]));
@@ -260,9 +282,9 @@ globalThis.WaffleAssemblyFit = (() => {
   const lengthFor = needs => Math.ceil(needs * 1.1 / 5 - EPS) * 5, UNKNOWN = {wires: "how it is plugged is not known", face: "the face of the cable at a socket is not told", entry: "the side a plug comes from is not told", clamp: "a strain relief on a middle socket is not worked out", position: "a board has no position"};
   // Every flat cable: [{run, cable, stock, plugs, spans, proposals?}], and findings. A span is the cable from one plug to the next:
   // {from, to, needs, has: its length as made | null, spare, creases, way, drawn} or {from, to, reason: why its way is not known}.
-  function cablesOf(stage, product, children, propose) {
+  function cablesOf(stage, propose) {
     const {view} = stage, findings = [], nameOf = p => view.nameOf(p.instance) + " " + (p.ref ?? "");
-    const rows = !view.runs.size ? [] : S.cables(product, children).map(({run, cable, plugs}) => {
+    const rows = !view.runs.size ? [] : S.cables(view.flat.product, view.flat.children).map(({run, cable, plugs}) => {
       const stock = stockOf(cable), on = plugs.filter(p => p.plug), at = (p, frame) => { const end = endAt(stage, cable.kind, p, frame); return end && {...end, instance: p.instance}; };
       const lacks = p => p.reason ? p.reason === "face" ? "face" : "wires" : p.end.clamp && p !== plugs[0] && p !== plugs.at(-1) ? "clamp" : !stage.matrices.has(p.instance) ? "position" : p.lacks ?? null;
       const say = (kind, severity, p, q, reason, text, values) => findings.push(finding(kind, severity, [run.id, p.id, q.id, reason], text, [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})})), {reason, ...(values && {values})}));
@@ -301,19 +323,19 @@ globalThis.WaffleAssemblyFit = (() => {
   }
   // What of a cable others may read: without the shapes.
   const toldOf = ({run, cable, stock: {width, thickness, radius, assumed}, spans, proposals}) => ({run: run.id, cable: cable.id, width, thickness, radius, assumed, spans: spans.map(({way, drawn, up, ...s}) => s), ...(proposals !== undefined && {proposals})});
-  function cables(product, children, {propose = false, modelMesh} = {}) {
-    const view = open(product, children);
+  function cables(product, children, {variant, propose = false, modelMesh} = {}) {
+    const view = open(product, children, {variant});
     if (!view.runs.size) return {cables: [], findings: []};
-    const {rows, findings} = cablesOf(stageOf(view, modelMesh), product, children, propose);
-    return {cables: rows.map(toldOf), findings};
+    const {rows, findings} = cablesOf(stageOf(view, modelMesh), propose);
+    return {cables: rows.map(toldOf), findings: S.folded(view, findings, false)};
   }
   // The cables as parts of a WaffleSTEP model, for the 3D view and a product file: parts have the ID and the name of the run, and one
   // ownerPlacement, so that a STEP file has one product for each installed cable. A span whose way is not known is not drawn.
-  function cableBodies(product, children, {modelMesh} = {}) {
-    const view = open(product, children);
+  function cableBodies(product, children, {variant, modelMesh} = {}) {
+    const view = open(product, children, {variant});
     if (!view.runs.size) return [];
     const stage = stageOf(view, modelMesh), whole = {origin: [0, 0, 0], axis: [0, 0, 1], refDir: [1, 0, 0], matrix: IDENTITY};
-    return cablesOf(stage, product, children).rows.map(({run, cable, stock, plugs, spans}) => {
+    return cablesOf(stage).rows.map(({run, cable, stock, plugs, spans}) => {
       const parts = [], add = (kind, body, M) => { const n = parts.length + 1; parts.push({id: run.id, ref: run.name, value: "", name: cable.name, source: "cable", side: "Top", kind, color: COLOR[kind], body, matrix: M,
         placement: {origin: M.slice(12, 15), axis: M.slice(8, 11), refDir: M.slice(0, 3), matrix: M}, ownerPlacement: whole, bodyName: {strip: "Cable", mark: "Conductor 1", socket: "Socket"}[kind] + " (" + n + ")", bodyRecord: "cable-" + n}); };
       for (const {drawn} of spans) if (drawn) for (const {body, matrix, mark} of Way.solids(drawn, stock)) add(mark ? "mark" : "strip", body, matrix);
@@ -339,7 +361,7 @@ globalThis.WaffleAssemblyFit = (() => {
         const other = p.instance === null ? q : p, key = JSON.stringify([other.instance, other.id]), found = meet(p, q, 0);
         if (found?.depth !== undefined && !(worst.get(key)?.depth >= found.depth)) worst.set(key, {...found, other});
       });
-      for (const [key, {depth, at, other}] of worst) out.push(finding("cable-route", "Warning", [run.id, key], run.name + " goes through " + view.nameOf(other.instance) + " (" + other.called + ") as it is drawn" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
+      for (const [key, {depth, at, other}] of worst) out.push(finding("cable-route", "Warning", [run.id, ...JSON.parse(key)], run.name + " goes through " + view.nameOf(other.instance) + " (" + other.called + ") as it is drawn" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
         [{instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}], {reason: "through", at, values: [depth], run: run.id}));
     }
     return out;
@@ -363,9 +385,9 @@ globalThis.WaffleAssemblyFit = (() => {
   // simplified: [{source, variant, object, ref, reason}], the parts that take part with less than their own body, or without one.
   // modelMesh: as WaffleCollision3D.bodies takes it, for STEP models a project only refers to.
   const UNCHECKED = ["position", "contact", "cable", "model", "size", "flexible", "estimate"];
-  function clearance(product, children, {gap = GAP, modelMesh} = {}) {
+  function clearance(product, children, {variant, gap = GAP, modelMesh} = {}) {
     if (!Number.isFinite(gap) || gap < 0) fail("Give the clearance between boards in mm, 0 or more.");
-    const view = open(product, children), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage, product, children);
+    const view = open(product, children, {variant}), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage);
 
     const unchecked = (reason, ids, text, ends = []) => findings.push(finding("fit-unchecked", "Hint", [reason, ...ids], text, ends, {reason}));
     // What a contact is touched on: its part, or the board when no body stands there. Of a part with a guessed size nobody knows.
@@ -430,7 +452,7 @@ globalThis.WaffleAssemblyFit = (() => {
     }
     const rank = {Error: 0, Warning: 1, Hint: 2};
     return {complete: !view.problems.length && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"), gap, mates, simplified, cables: flat.rows.map(toldOf),
-      findings: findings.sort((a, b) => rank[a.severity] - rank[b.severity] || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
+      findings: S.folded(view, findings, false).sort((a, b) => rank[a.severity] - rank[b.severity] || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
   function meshes() { fail("The 3D view of a product is not built yet."); }

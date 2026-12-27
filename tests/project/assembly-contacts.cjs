@@ -108,7 +108,7 @@ const kinds = r => r.findings.map(f => f.kind).filter(k => k !== "child-unreleas
   const bay = p["assembly." + d.mates[1]];
   S.edit(p, {op: "remove", id: d.mates[1]});
   const again = {op: "copy_pairing", mate: d.mates[0], to: [{from: bay.from, to: bay.to}]};
-  assert.throws(() => S.edit(p, again, new Map(d.children).set(source, {owner: twice})), /Edge has two contacts with one name/);
-  assert.equal(S.edit(p, again, d.children).keys.length, 1);
+  assert.throws(() => S.edit(p, again, new Map(d.children).set(D.keyOf(p, source), {owner: twice})), /Edge has two contacts with one name/);
+  assert.equal(S.edit(p, again, load(p, d.owners)).keys.length, 1);
 }
 console.log("assembly-contacts: ok");
