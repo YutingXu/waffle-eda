@@ -433,8 +433,11 @@ test("a new via is refused where its land would hang over a part without a layer
     for (const x of [28, 29.2, 29.5, 29.75, 29.95, 30.05]) if (limits.viaDenial(zones, [x, 15], .3, .15) === "") assert.equal(reported(left, x), false, left.join(" and ") + " at " + x);
   }
   // A via in no region that is back-drilled up to Inner 2 joins nothing on Bottom, so its land may lie over a part without it.
-  const drilled = book(board([via("v", 20.2, 15, {backdrill: {from: "bottom", toLayer: "Inner 2"}})], {flex: ["Top", ...INNER], regions: [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 60, 30)]]})), limits = WaffleRegionLimits.of(drilled.d, drilled.defs);
-  assert.deepEqual([limits.viaDenial(limits.vias(() => null, "v", 0, 127, drilled.d.items[0]), [20.2, 15], .3, .15), found(drilled, "flexLayers").length], ["", 0]);
+  // Its hole may not: it is drawn through all four layers, and that part has three.
+  for (const [x, why, count] of [[20.2, /^$/, 0], [20.1, /hole of a via would cross/, 1]]) {
+    const b = book(board([via("v", x, 15, {backdrill: {from: "bottom", toLayer: "Inner 2"}})], {flex: ["Top", ...INNER], regions: [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 60, 30)]]})), limits = WaffleRegionLimits.of(b.d, b.defs);
+    assert.match(limits.viaDenial(limits.vias(() => null, "v", 0, 127, b.d.items[0]), [x, 15], .3, .15), why); assert.equal(found(b, "flexLayers").length, count, "back-drilled at " + x);
+  }
 });
 test("no router puts a via on the line between two regions, or beside a flex in board area that no region covers", () => {
   const book = b => { const k = copy(rules(b)); k.list.find(r => r.type === "flexVias").allowInFlex = true; WaffleRules.store(b.d, b.p, k); S.touch(b.d); return b; };
