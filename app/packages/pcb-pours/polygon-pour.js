@@ -8047,8 +8047,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(d&&d.style!=="none"||P.powerPlane)return null;
         was=gapWas(net,"hole",...at,WALL);if(now===was)return null;
       }else{
-        const land=pc.core.length>1?[...pc.core,pc.core[0]]:pc.core,c=gap(net,p.kind==="via"?"via":"th",p,parent,pc.center,pc.core,pc.radius);
-        if(d?.style==="direct")return meets(drill.core,drill.radius+TOUCH)&&!meets(land,pc.radius)?[0,drill.radius+TOUCH,["joined"]]:null;
+        const c=gap(net,p.kind==="via"?"via":"th",p,parent,pc.center,pc.core,pc.radius);
+        // (Also where its outline reaches the land: it may be open between the two, as a hatch is.)
+        if(d?.style==="direct")return meets(drill.core,drill.radius+TOUCH)?[0,drill.radius+TOUCH,["joined"]]:null;
         // (Where the land is all beside the drill its wall has spokes of its own, as long as a barrel's.)
         if(d?.style==="relief")return [0,drill.radius+d.airGap+(besideDrill(pc,drill)?Math.hypot(drill.w,drill.h)/2+Math.max(d.spokeWidth,d.airGap)+.05:0),[kind,d.airGap]];
         const h=d?null:gap.holeCell(net,...at);was=h!=null&&h>c+1e-9?h:0;

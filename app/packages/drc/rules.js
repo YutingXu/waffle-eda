@@ -2254,7 +2254,8 @@ globalThis.WaffleRules = (() => {
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
       if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
       // The layers where a part of the wall of its drill is past its land, or all of it: that wall is copper of its net
-      // there (WaffleResolvedLand.bare), a feature marked wall, or a piece of its land's (exposed).
+      // there (WaffleResolvedLand.bare), a feature marked wall, or a piece of its land's (exposed). It has no void, as a land
+      // has at its drill: copper of another net wholly inside the hole is on it too.
       const bare=holesOnly||!(drill>0)?[]:WaffleResolvedLand.bareLayers(via??i,parent,stackLayers,doc),bareAt=bare.map(copperIndex);
       const open=([from,to])=>bareAt.some(k=>from<=k&&k<=to);
       if(kind==="via"){
@@ -2269,12 +2270,12 @@ globalThis.WaffleRules = (() => {
         if(VS&&(i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round")){
           for(const layer of stackLayers()){
             const idx=copperIndex(layer),land=VS.padOn(i,layer);
-            if(bareAt.includes(idx)){geo.copper.push(feature({...copperVia,span:[idx,idx],wall:true},[center],drill/2));continue;}
+            if(bareAt.includes(idx)){geo.copper.push(feature({...base,span:[idx,idx],wall:true},[center],drill/2));continue;}
             if(!(land.diameter>0))continue;
             const g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
             if(g)geo.copper.push(feature({...copperVia,span:[idx,idx]},g.core,g.radius));
           }
-        }else geo.copper.push(bare.length?feature({...copperVia,wall:true},[center],drill/2):feature(copperVia,[center],diameter/2));
+        }else geo.copper.push(bare.length?feature({...base,wall:true},[center],drill/2):feature(copperVia,[center],diameter/2));
         return;
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
@@ -2304,7 +2305,7 @@ globalThis.WaffleRules = (() => {
       // copper of the pad's net (none when the pad has none), as connectivity.js sees it, so a track of
       // another net is a clearance hit and a short; its lands are not joined by a barrel there.
       const bored=drill>0?{bore:drill/2,boreAxis:PCB.padDrillCore(i,parent,center)}:null;
-      const wall=(face,at,mark)=>feature({...face,at,...mark,...bored},bored.boreAxis,drill/2),bareWall=face=>geo.copper.push(wall(face,center,{wall:true}));
+      const wall=(face,at,mark)=>feature({...face,at,...mark},bored.boreAxis,drill/2),bareWall=face=>geo.copper.push(wall(face,center,{wall:true}));
       for(const land of lands){
         const face=land===i?base:{...base,layer:land.layer,span:sideSpan(land.layer)};
         if(land.holeOnly||!(land.w>0&&land.h>0)){
@@ -2332,14 +2333,14 @@ globalThis.WaffleRules = (() => {
       bareAt.forEach((k,n)=>{if(!landed.some(([from,to])=>from<=k&&k<=to))bareWall({...base,layer:bare[n],span:[k,k]});});
     }
     // A component's via is a pad of the component. To the scopes of Clearance rules it is a via, as to a pour, and each of
-    // its features holds itself as one (asVia: clearanceSubject).
+    // its features holds itself as one (asVia: clearanceSubject), on the layer the via itself names, as a free one's do.
     function componentVia(i,parent,...rest){
       const lists=[geo.copper,geo.holes,geo.pads],from=lists.map(list=>list.length);
       copper(i,parent,...rest);
       const item={...plainRow(i),kind:"via",diameter:i.diameter??i.w};
       lists.forEach((list,k)=>{for(const f of list.slice(from[k])){
-        const {id,obj,label,layer,span,ck,at,core,radius,box,pieces}=f;
-        f.asVia={...copperSubject(item,parent,"via",at,true,span),id,obj,label,layer,ck,core,radius,box,...(pieces&&{pieces})};
+        const {id,obj,label,span,ck,at,core,radius,box,pieces}=f;
+        f.asVia={...copperSubject(item,parent,"via",at,true,span),id,obj,label,ck,core,radius,box,...(pieces&&{pieces})};
       }});
     }
     function silk(item,layer,owner,parent,label){

@@ -369,8 +369,7 @@ globalThis.WaffleDRCPours = (() => {
       // Copper of the feature inside the poured area, or the area inside the feature.
       copperPoint(p);
       const x = M[CX], y = M[CY];
-      // (The wall of a drill alone is the edge of its bore, which a point on it is at past rounding.)
-      if ((!p.bore || boreGap(p, x, y) >= p.bore - 1e-9) && (grid.inside ? grid.inside(x, y) : inside(x, y, rings))) return {d: 0, at: [x, y]};
+      if ((!p.bore || boreGap(p, x, y) >= p.bore) && (grid.inside ? grid.inside(x, y) : inside(x, y, rings))) return {d: 0, at: [x, y]};
       const core = p.core;
       if (core.length > 2 && outline) {
         Q[0] = outline[0]; Q[1] = outline[1];
@@ -549,7 +548,7 @@ globalThis.WaffleDRCPours = (() => {
   function askedAs(K, f) {
     if (f.ck === "hole") return f.plated === false ? f : {...K.clearanceSubject(f), net: ""};
     const layer = f.item?.layer || null;
-    return f.kind === "pad" && !f.asVia && f.item.drill > 0 && f.layer !== layer ? {...f, layer, span: K.layerSpan(f.item, f.parent)} : f;
+    return f.kind === "pad" && f.item.drill > 0 && f.layer !== layer ? {...f, layer, span: K.layerSpan(f.item, f.parent)} : f;
   }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
@@ -737,7 +736,7 @@ globalThis.WaffleDRCPours = (() => {
       const measure = (what, need) => gapTo(what, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
       const g = measure(plane ? f.planeHole : wall ? {...f, pieces: f.pieces.slice(0, -1)} : f, need);
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
-      const holeNeed = !rule || plane || hole || f.wall || v && !wall ? 0 : barrelNeed(K, by, f);
+      const holeNeed = !rule || plane || hole || v && !wall ? 0 : barrelNeed(K, by, f);
       const h = wall || holeNeed > need + K.EPS ? measure(wall || f.planeHole, holeNeed) : null, w = h && rule && violation(h, holeNeed, "Hole clearance", by);
       const worst = v && !(w && h.d < g.d - K.EPS) ? v : w, met = g.d <= CONTACT ? g : wall && h.d <= CONTACT ? h : null;
       if (worst) found({v: worst});
