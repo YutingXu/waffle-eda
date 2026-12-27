@@ -303,7 +303,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
   // Only model() asks for a part's body. A worker that writes a finished model (source) goes without.
-  const {parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
+  const {paramHeight, bodySource, bodyAsset, catalogues, modelText, isEmpty, isScaled, UNREAD, UNDRAWN, NO_BODY, SCALED} = globalThis.WafflePartBody || {};
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],
@@ -480,12 +480,13 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     for (const {rep} of tops) { const r = parsed.get(rep); if (!r.type || !Array.isArray(r.args[1]) || !r.args[2]?.ref) throw Error("The component model's root shape representation was not found."); }
     return {list, parsed, tops, maxId: list.reduce((max, e) => Math.max(max, e.id), 0)};
   }
-  // [x0, y0, z0, x1, y1, z1] of a STEP model in mm, or null when nothing tessellates: the tessellator's, with its
-  // units, assembly placements and trimmed curves (a line's base point can lie far outside the solid). On the
-  // main thread it shares the 3D view's cache; the export worker has only the reader core.
+  // A STEP model as the tessellator reads it, with its units, assembly placements and trimmed curves (a line's base point can
+  // lie far outside the solid). On the main thread it shares the 3D view's cache; the export worker has only the reader core.
+  const reading = text => globalThis.WaffleSTEPImport?.ensure ? globalThis.WaffleSTEPImport.ensure(text) : reader.tessellate(text);
+  // Its [x0, y0, z0, x1, y1, z1] in mm, or null when nothing tessellates.
   function extentOf(text) {
     let r = null;
-    try { r = globalThis.WaffleSTEPImport?.ensure ? globalThis.WaffleSTEPImport.ensure(text) : reader.tessellate(text); } catch { r = null; } // silent: probe (no extent; callers fall back to the package height or a placeholder box)
+    try { r = reading(text); } catch { r = null; } // silent: probe (no extent; callers fall back to the package height or a placeholder box)
     return r?.parts?.length && r.bbox ? [...r.bbox] : null;
   }
 
@@ -613,15 +614,11 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
     const outlines = new Map(), parts = [], models = new Map(), components = new Map(), scene = {version: VERSION, units: "mm", up: "Z", frame: globalThis.WaffleGeometryMaterial.frame(datum, "step"), documentId: doc.id, name, board, parts, components, missing: [], notes, options: o};
     const record = (...row) => recordPart(scene, ...row);
-    // scene.missing: the parts with a 3D body of their own that is not in the scene, and those without any: {id, ref, side,
-    // reason}. A body that stands in for one does not take it off the list.
+    // scene.missing: the parts with a 3D body of their own that is not in the scene, or not at its size, and those without any:
+    // {id, ref, side, reason}. A body that stands in for one does not take it off the list.
     const lacks = ({id, ref, side}, reason) => { scene.missing.push({id, ref, side, reason}); };
     const seatingZ = seating(doc, defs, datum, places);
-    const catalogues = new Map(), canonicalAssets = new Map();
-    function assetsOf(owner) {
-      if (!catalogues.has(owner)) catalogues.set(owner, catalogue(owner));
-      return catalogues.get(owner);
-    }
+    const assetsOf = catalogues(), canonicalAssets = new Map();
     function canonicalAsset(asset, ownerId) {
       const inline = asset?.zlib || asset?.stepText;
       const ref = o.deferBodyModels && o.deferNativeModels && asset?.model;
@@ -736,7 +733,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           const h = paramHeight(dispItem, mDef) ?? packageHeight(dispItem, mDef);
           const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);
           return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-            body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from};
+            body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from, empty: isEmpty(i, shown)};
         };
         // KiCad's "hidden": the part is shown without a body.
         if (m3?.hidden === true) { lacks(base, NO_BODY); record(base, "missing", "the 3D model is marked hidden.", true); continue; }
@@ -760,7 +757,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           if (text && m === undefined) { try { m = readModel(text); } catch (error) { m = {error}; } models.set(text, m); }
           if (m?.error) why = unread(m.error);
           else {
-            const scaled = m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
+            const scaled = isScaled(m3);
+            if (scaled) lacks(base, SCALED);
             record(base, scaled || i.mirror === true ? "approximated" : "real", scaled ? "the 3D model has a scale, which a STEP file cannot place. It is drawn at its own size." : i.mirror === true ? MIRRORED : "");
             const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
             const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), inner = eulerPlacement(m3.offset, m3.rotation);
@@ -772,7 +770,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         const body = o.generated === false ? null : generatedBody();
         if (body) parts.push(body);
-        if (why || !body && o.generated !== false) lacks(base, why ? UNREAD : NO_BODY);
+        if (why || !body && o.generated !== false && !isEmpty(i, shown)) lacks(base, why ? UNREAD : NO_BODY);
         if (why) record(base, body ? "simplified" : "missing", why + fate(body));
         else record(base, body ? "simplified" : "missing", body ? "the part has no 3D model. A body drawn from the footprint stands in for it." : o.generated === false ? "the part has no 3D model." :
           "the part has no 3D model, and its footprint has no pads or body outline to draw a body from.", !!body || o.generated === false);
@@ -1602,6 +1600,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, source, open, parse, parseBody, readModel, extentOf, triangulate,
-    loopArea, circleLoop, flattenLoop, modelPart, packageHeight, paramHeight, parseLength, eulerPlacement});
+  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+    loopArea, circleLoop, flattenLoop, packageHeight, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

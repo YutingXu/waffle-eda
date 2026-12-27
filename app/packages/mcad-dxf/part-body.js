@@ -38,22 +38,28 @@ globalThis.WafflePartBody = (() => {
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records : null, own,
       owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3: records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs)};
   }
-  // The STEP file a body record names, in the owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
+  // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
-  function bodyAsset(catalogues, id) {
+  function bodyAsset(files, id) {
     let named = null;
-    for (const [at, assets] of catalogues.entries()) {
+    for (const [at, assets] of files.entries()) {
       const a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
       if (asset) return {asset, at};
       named = a || named;
     }
     return named && {named};
   }
-  const catalogue = owner => new Map((owner?.bodyModels || []).map(a => [a.id, a]));
+  // owner -> its catalogue, made once for each owner.
+  function catalogues() {
+    const made = new Map();
+    return owner => { if (!made.has(owner)) made.set(owner, new Map((owner?.bodyModels || []).map(a => [a.id, a]))); return made.get(owner); };
+  }
   // The STEP text of a part's model: inline, or stored once in project.blobs (format 1.4) by its SHA-256.
   const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
+  // A STEP model is read at its own size, whatever scale the footprint gives it.
+  const isScaled = m3 => m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
   // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a native model.
-  function modelHolder(project, {m3, item, defM3}) {
+  function fileHolder(project, {m3, item, defM3}) {
     const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m3.model && m.zlib && m.zlib === m3.zlib);
     return [project?.blobs?.[m3.sha256], item.model3d, defM3, m3].find(holds);
   }
@@ -67,10 +73,18 @@ globalThis.WafflePartBody = (() => {
     return null;
   }
 
+  // Whether nothing stands where a part is: it is left out of the bill of materials, or a net tie, and has no body, no model and
+  // no height (a fiducial, a test point). shown: its bodySource.
+  function isEmpty(part, shown) {
+    const def = shown.mDef, item = shown.item || part, kind = String(item.componentKind ?? def?.componentKind ?? "");
+    if (!shown.fp || shown.records || shown.m3 || paramHeight(item, def)) return false;
+    return globalThis.Waffle.partParameters.notInBOM(item, def) || /^(3|net ?tie)$/i.test(kind) || globalThis.WaffleNetTies.isTieDef(def);
+  }
+
   // ---------------------------------------------------------------- height
   const UNREAD = "3D model missing or not readable", PARTLY = "STEP model only partly read", LATER = "3D model not measured yet", NONE = "no 3D body or height";
   // Why the scene lacks a body (its `missing`), beside UNREAD: a record of another kind or without an outline, or no body at all.
-  const UNDRAWN = "a 3D body that Waffle cannot draw", NO_BODY = "no 3D body";
+  const UNDRAWN = "a 3D body that Waffle cannot draw", NO_BODY = "no 3D body", SCALED = "3D model with a scale, measured at its own size";
   // Whether a reading of a STEP file lacks something: every note but the one on approximated faces tells of a face that is
   // missing or drawn flat, an edge drawn straight, or a solid that is not there.
   const partlyRead = r => (r?.notes?.length || 0) > (r?.stats?.approximated ? 1 : 0);
@@ -88,7 +102,7 @@ globalThis.WafflePartBody = (() => {
     if (!extents.has(key)) {
       if (live) return null;
       let r = null;
-      try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEPImport.ensure(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
+      try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEP.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
       if (extents.size >= 512) extents.delete(extents.keys().next().value);
       extents.set(key, {box: r?.parts?.length && r.bbox ? [...r.bbox] : null, partly: partlyRead(r)});
     }
@@ -98,8 +112,7 @@ globalThis.WafflePartBody = (() => {
   // reason: why it may be lower than the part is, or is not known; null for a full answer. live: a STEP file that no full check
   // has read yet is not read now, and the body's stored height stands in for it.
   function heights(project, doc, defs, {variant = undefined, live = false} = {}) {
-    const A = globalThis.WaffleGeometry.affine3D, catalogues = new Map();
-    const files = owner => { if (!catalogues.has(owner)) catalogues.set(owner, catalogue(owner)); return catalogues.get(owner); };
+    const A = globalThis.WaffleGeometry.affine3D, files = catalogues();
     const top = ({box}, offset, rotation) => A.bounds(globalThis.WaffleSTEP.eulerPlacement(offset, rotation).matrix, box)[5];
     return part => {
       const s = Object.assign({item: part, records: part.bodies3d, owners: [doc]}, bodySource(project, doc, part, defs, variant)), sides = {};
@@ -117,12 +130,13 @@ globalThis.WafflePartBody = (() => {
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation) : b.maxZ);
       }
       if (s.m3) {
-        const e = read(modelHolder(project, s));
+        const e = read(fileHolder(project, s));
         if (e) stands(own, top(e, s.m3.offset, s.m3.rotation));
+        if (isScaled(s.m3)) reason ??= SCALED;
       }
       if (!Object.keys(sides).length) {
         const said = [paramHeight(s.item, s.mDef), s.item.height, s.mDef?.height, (s.altFp || s.fp)?.height].find(Number.isFinite);
-        if (said == null) reason ??= NONE; else sides[own] = said;
+        if (said != null) sides[own] = said; else if (!isEmpty(part, s)) reason ??= NONE;
       }
       const all = Object.values(sides);
       return {height: all.length ? Math.max(...all) : null, reason, sides};
@@ -145,5 +159,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, modelPart, bodySource, bodyAsset, catalogue, modelText, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY});
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, modelText, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
 })();

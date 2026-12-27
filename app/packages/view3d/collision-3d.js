@@ -287,7 +287,8 @@ globalThis.WaffleCollision3D = (() => {
   // The bodies of a board's parts: {list, gaps, model, folded, t, ms}. Each of list is {id, ref, side, source, M (column-major),
   // pts (local outline, Y up), holes, z0, z1, box (world AABB), hasStepMesh, stepResult, stepMatrix, geometry ("step"|"prism"|"box")}.
   // gaps: [{id, ref, reason}], the parts whose own body is missing or incomplete. A stored outline or a generated body stands
-  // in for a missing one. bare: the footprint is unplated holes and draws no body, so that the one estimated for it is none.
+  // in for a missing one. empty: nothing stands there (WafflePartBody.isEmpty). bare: that, or the footprint is
+  // unplated holes and draws no body, so that the one estimated for it is none.
   // o.holes: whether the model's board keeps its drilled holes (default: when it is folded).
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, t0 = now();
@@ -304,7 +305,7 @@ globalThis.WaffleCollision3D = (() => {
       const it = items.get(p.id), M = Array.from(p.matrix);
       const b = {
         id: p.id, ref: p.ref, side: p.side, source: p.source, component: it?.kind === "part", M, ...solid,
-        ...at(p, it), box: worldBox(M, solid), geometry: solid.hasStepMesh ? "step" : "prism", bare: p.source === "generated" && p.outlineFrom !== "outline" && bare(it),
+        ...at(p, it), box: worldBox(M, solid), geometry: solid.hasStepMesh ? "step" : "prism", empty: p.empty, bare: p.empty || p.source === "generated" && p.outlineFrom !== "outline" && bare(it),
         convex: !solid.hasStepMesh && !solid.holes?.length && isConvexPoly(solid.pts)
       };
       list.push(o.mode === "boxes" ? boxed(b) : b);
@@ -569,7 +570,7 @@ globalThis.WaffleCollision3D = (() => {
         // The body an imported Altium rule measures is the part's own. Without one there is only an estimate.
         if (!a.component || !b.component) return;
         const own = b => b.source === "extruded" || b.hasStepMesh;
-        if (!(r?.skipMissingBody ?? opts.skipMissingBody)) for (const c of [a, b]) if (!own(c)) unassessed(c, NO_BODY);
+        if (!(r?.skipMissingBody ?? opts.skipMissingBody)) for (const c of [a, b]) if (!own(c) && !c.empty) unassessed(c, NO_BODY);
         if (!own(a) || !own(b)) return;
       }
       if ((r?.skipMissingBody ?? opts.skipMissingBody) && (a.source === "generated" || b.source === "generated")) return;
@@ -763,7 +764,7 @@ globalThis.WaffleCollision3D = (() => {
     };
     for (const g of B.gaps) if (spaces.some(s => s.side === g.side)) doubt(g, g.reason);
     for (const b of B.list) for (const s of spaces) {
-      if (s.side !== b.side || told.has(b.id + "|" + s.area.id)) continue;
+      if (b.empty || s.side !== b.side || told.has(b.id + "|" + s.area.id)) continue;
       const anyHeight = s.z0 === 0 && s.z1 >= 1000;
       if (guess(b) && !anyHeight) { if (enters(b, s, 0, 1000)) doubt(b, NO_BODY + " or height"); continue; }
       if (!enters(b, s, s.z0, s.z1)) continue;

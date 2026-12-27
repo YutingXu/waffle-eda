@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WaffleSTEP && typeof require === "function") require("./step-export.js");
 // ECAD-MCAD exchange core (docs/mcad.md): the board as MCAD sees it, the IDX
 // identity map, the inbox of incoming proposals and how an accepted proposal changes the board.
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js
@@ -213,18 +214,6 @@ globalThis.WaffleMCAD = (() => {
     } catch { /* silent: probe (a footprint nothing can be drawn from has the box below) */ }
     return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
   }
-  // The extents of the STEP files of bodies, by content.
-  const extents = new Map();
-  function assetExtent(asset) {
-    const key = asset?.zlib || asset?.stepText;
-    if (!key) return null;
-    if (!extents.has(key)) {
-      if (extents.size >= 256) extents.clear();
-      const text = asset.stepText || G.WaffleImportFormats?.stepText(asset);
-      extents.set(key, text ? G.WaffleSTEP.extentOf(text) : null);
-    }
-    return extents.get(key);
-  }
   // A STEP model's box as placed, seen from its side of the board: {rings, maxZ}. Its Y points up, and down for one seen from below.
   function placedBox(box, bottom, offset, rotation, at = {x: 0, y: 0, angle: 0}) {
     const {matrix} = G.WaffleSTEP.eulerPlacement(offset, rotation), T = G.WaffleGeometry.affine3D, corners = [];
@@ -236,17 +225,17 @@ globalThis.WaffleMCAD = (() => {
   // outlines and heights stand for STEP bodies, so that the status of a board does not wait for every model file; one with the
   // 10 mil Altium stores for a height nobody measured is read. stored: what the board has of a component with such a body, for the
   // record of what was sent, as the file may not be loaded; unread: one was not.
-  // item, def: as shown (a variant's alternate); own: the board item. generated(): the outline of a body made from the footprint.
-  function partBody(item, own, def, project, doc, defs, generated) {
-    const S = G.WaffleSTEP, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
-    const mine = def.id === own.def && own.bodies3d?.length, records = mine ? own.bodies3d : def.footprint?.bodies3d || [];
-    const asset = id => { for (const o of mine ? [doc, def.footprint] : [def.footprint]) { const a = o?.bodyModels?.find(a => a.id === id); if (a) return a.assetId ? o.bodyModels.find(x => x.id === a.assetId) : a; } return null; };
+  // own: the board item; item, mDef, records, owners, m3: its bodySource, files: the catalogues of the board (part-body.js).
+  // generated(): the outline of a body made from the footprint.
+  function partBody(own, {item, mDef, records, owners, m3}, project, files, generated) {
+    const S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
+    const measured = id => { const a = P.bodyAsset(owners.map(files), id)?.asset; return a?.zlib || a?.stepText ? P.extent(a).box : null; };
     const bodies = [], stored = [];
     let unread = false;
-    for (const raw of records) {
+    for (const raw of records || []) {
       let b = M.bodyOn(own, raw);
       if ((b.side === "Bottom") !== bottom) continue;
-      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, box = guess && S ? assetExtent(asset(b.modelId)) : null;
+      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, box = guess ? measured(b.modelId) : null;
       if (guess) { stored.push([b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
       if (box) b = placedBox(box, bottom, [0, 0, b.dz], b.rotation, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];
@@ -254,10 +243,9 @@ globalThis.WaffleMCAD = (() => {
     }
     if (stored.length) for (const b of bodies) if (!b.guess) stored.push([round(b.ring), r4(b.top)]);
     if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body", ...(stored.length && {stored, unread})};
-    const m3 = !records.length && S ? M.modelOn(item, def, footprintModel(def), defs) : null, text = typeof m3?.stepText === "string" ? m3.stepText : project?.blobs?.[m3?.sha256]?.stepText;
-    const box = typeof text === "string" ? S.extentOf(text) : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
+    const text = P.modelText(project, m3), box = text != null ? S.extentOf(text) : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
     if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model"};
-    return {get outline() { return generated(); }, height: r4(S?.paramHeight(item, def) ?? S?.packageHeight(item, def) ?? (fin(+item.height) ? +item.height : 1)), source: "generated"};
+    return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated"};
   }
   const modelName = (item, def) => { const m = G.Waffle.pcbMirror.modelHolder(item, footprintModel(def)); return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
   function outlineOf(doc) {
@@ -330,7 +318,7 @@ globalThis.WaffleMCAD = (() => {
     const datum = G.WaffleGeometryMaterial.datum(doc, defs);
     const include = G.WaffleVariants?.includer(project, variant, defs);
     // The outline of a body made from a footprint: once for each footprint and mirroring, even on a board with many placements.
-    const drawn = new Map();
+    const drawn = new Map(), files = G.WafflePartBody.catalogues();
     function footprintBody(def, mirror) {
       if (!drawn.has(def.footprint)) drawn.set(def.footprint, {});
       return drawn.get(def.footprint)[mirror] ||= footprintOutline(def, mirror);
@@ -354,12 +342,12 @@ globalThis.WaffleMCAD = (() => {
         if (!def?.footprint) { leave("The component has no footprint."); continue; }
         if (include && !include(i, def)) leave("The component is not fitted in this assembly variant.");
         else {
-          const {altDef: alt, item: modelItem} = G.WaffleSTEP?.modelPart(project, doc, i, defs, variant) || {item: i};
+          const source = G.WafflePartBody.bodySource(project, doc, i, defs, variant), {altDef: alt, item: modelItem} = source;
           // An alternate turned over with its part has an outline of its own.
           const altId = alt && (defs.get(alt.id) === alt ? alt.id : alt.id + "|" + (i.layer || "Top") + (A().pcbMirror.turned(alt, defs, i) ? "|over" : ""));
           if (alt && !defs.has(altId)) defs.set(altId, {...alt, id: altId});
           const body = alt ? G.WafflePCBAppearance.readDefinition(defs, altId, doc, i) : def;
-          const shown = partBody(modelItem, i, body, project, doc, defs, () => footprintBody(body, i.mirror === true));
+          const shown = partBody(i, source, project, files, () => footprintBody(body, i.mirror === true));
           parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(modelItem.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
             side: i.layer === "Bottom" ? "Bottom" : "Top", body: shown, height: shown.height, package: String(body.footprint?.name || body.name || body.id), def: body.id,
             model: modelName(modelItem, body), locked: i.locked === true, ...(i.mirror === true && {mirror: true}), ...seatOf(i, i.layer === "Bottom" ? "Bottom" : "Top")});

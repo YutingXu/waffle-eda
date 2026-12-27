@@ -392,7 +392,7 @@ for(const r of [.35,.65,1.2,2.05])for(const off of [0,1e-6,1e-5,1e-4,-1e-6,-1e-5
 }
 
 // ---- Helpers -------------------------------------------------------------------------
-assert.equal(S.parseLength("50mil"),1.27);assert.equal(S.parseLength("0.1 in"),2.54);assert.equal(S.parseLength("x"),null);
+assert.equal(WafflePartBody.parseLength("50mil"),1.27);assert.equal(WafflePartBody.parseLength("0.1 in"),2.54);assert.equal(WafflePartBody.parseLength("x"),null);
 assert.equal(S.packageHeight({ref:"U1"},{footprint:{name:"SOIC-8_3.9x4.9mm"}}),1.75);
 assert.equal(S.packageHeight({ref:"U2"},{footprint:{name:"QFN-32-1EP_5x5mm"}}),0.9);
 assert.equal(S.packageHeight({ref:"C1"},{footprint:{name:"C_0402_1005Metric"}}),0.35);

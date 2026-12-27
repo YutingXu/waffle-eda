@@ -1171,6 +1171,26 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.deepEqual(over(odd("sphere", {type: "unsupported"}), "authored"), [0, [undrawn, "U2 (no 3D body)."]]);
   assert.deepEqual([odd("bare", {rings: []}), odd("thin", {maxZ: 0}), empty].map(d => over(d)), [[0, [undrawn]], [0, [undrawn]], [0, ["U1 (no 3D body)."]]]);
 }
+// A part that the bill of materials leaves out, or a net tie, has nothing standing on the board when it says nothing of a body, a
+// model or a height: it is not named. Every other part without a body is.
+{
+  const bare = (id, more, fp) => { const d = boxDef(id, 2, 2); delete d.footprint.height; Object.assign(d.footprint, fp); return {...d, ...more}; }, out = {excludeFromBOM: true};
+  const noPads = {pads: [], shapes: []}, part = boxDef("part", 4, 2, 2), limits = [clears("r", {mode: "authored"}), ruleOf("h", "componentHeight", {min: 0, max: 3})];
+  const keep = {id: "k", kind: "graphic", layer: "Top", keepout: true, points: ring(0, 0, 60, 20), fill: true, closed: true, width: 0, mcadKind: "component", mcadZ: [5, null], keepoutRestrictions: 0};
+  const told = (def, item) => { const b = makeFlatBoard([{def: def.id, x: 10, y: 10}, {def: "part", x: 12, y: 10}], [def, part]); Object.assign(b.doc.items[0], item); b.doc.items.push(keep);
+    return check(b, limits, ["componentClearance", "componentHeight", "componentArea"]).unassessed.filter(u => u.ids?.includes("p0")).map(u => u.type).filter((t, i, a) => a.indexOf(t) === i).sort(); };
+  const all = ["componentArea", "componentClearance", "componentHeight"];
+  assert.deepEqual(told(bare("plain")), all);
+  assert.deepEqual([[bare("flag", out)], [bare("kind", {componentKind: "standardNoBom"})], [bare("tie", {}, {netTie: true})], [bare("own"), out], [bare("part tie"), {componentKind: "netTie"}], [bare("print", out, noPads)]].map(a => told(...a)), [[], [], [], [], [], []]);
+  // What it does say of a body counts, and so does a footprint that is not there.
+  assert.deepEqual(told({...stepDef("lost", undefined), ...out}), all);
+  assert.deepEqual(told(bare("jumper", {componentKind: "jumper"})), all);
+  assert.deepEqual(told({...bare("high", out), height: 2}), ["componentClearance"]);
+  assert.deepEqual(told({id: "gone", name: "gone", prefix: "U", ...out}), all);
+  // A model is measured at its own size: a scale is named.
+  const scaled = scale => { const d = stepDef("scaled", cubeStep(2, 2, 1)); d.footprint.model3d.scale = scale; return d; };
+  assert.deepEqual([told(scaled([1, 1, 1])), told(scaled([1, 1, 2]))], [[], all]);
+}
 // Bodies and the board anywhere in space, for a board that is part of an assembly.
 {
   const b = flat([{def: "part", x: 10, y: 10}], [boxDef("part", 2, 2, 1)]), drilled = {id: "h", kind: "pad", number: "", x: 40, y: 30, w: 3, h: 3, drill: 3, shape: "round", layer: "Multi", net: "", plated: false};
