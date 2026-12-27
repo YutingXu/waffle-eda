@@ -193,7 +193,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
 
   async function modelFolders() {
     const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
-    const K = WaffleUIKit, project = globalThis.WaffleNavHost?.project?.(), variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
+    const K = WaffleUIKit, project = WaffleNavHost.project(), variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
     variable.spellcheck = false;
     // A folder that works until Waffle closes but could not be stored shows, with the reason.
     const change = async (work, focus) => {
