@@ -185,7 +185,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.ok(afterPan.l !== beforePan.l || afterPan.t !== beforePan.t, "drag-to-pan scrolls overflowed pages");
 
     // Panel-wide Mod+- / Mod+= / Mod+0 and Ctrl+Wheel zoom.
-    await panel.getByRole("button", {name:"Find in datasheet"}).focus();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).focus();
     const mod = process.platform === "darwin" ? "Meta" : "Control";
     await page.keyboard.press(`${mod}+0`);
     assert.equal(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
@@ -200,7 +200,7 @@ module.exports = async function datasheetsUI(browser) {
     await page.keyboard.press(`${mod}+0`);
 
     // 8. Multi-match Find, highlights, and collapsible match list (with arrow-key navigation + Escape).
-    await panel.getByRole("button", {name:"Find in datasheet"}).click();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
     await panel.getByRole("searchbox").fill("VREF");
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 2");
     assert.equal(await panel.locator(".docs-match-rect").count(), 2);
@@ -219,7 +219,7 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator('.docs-find-list [role="option"][tabindex="0"]').focus();
     await page.keyboard.press("Escape");
     await panel.locator(".docs-find").waitFor({state: "hidden"});
-    await panel.getByRole("button", {name:"Find in datasheet"}).click();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
     await panel.getByRole("searchbox").fill("");
     await panel.getByRole("searchbox").press("Escape");
     await panel.locator(".docs-pages").press("Home");
@@ -395,7 +395,7 @@ module.exports = async function datasheetsUI(browser) {
       };
       // An open Find query re-runs on each newly opened document.
       const findCount = () => page.evaluate(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent);
-      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
       await panel.getByRole("searchbox").fill("Datasheet page");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 23");
       await dropAt(await panel.boundingBox(), pdfA, () => page.waitForFunction(() => document.querySelector(".panel-datasheet")?.dataset.drop === "over"));
@@ -419,7 +419,7 @@ module.exports = async function datasheetsUI(browser) {
       await page.waitForFunction(() => WaffleDatasheetReader.current()?.pages === 3 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedBoard");
       await page.evaluate(id => WaffleNavHost.selectDocument(id), prevDocId);
-      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
       await panel.locator(".docs-find").waitFor({state: "hidden"});
     } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
 
