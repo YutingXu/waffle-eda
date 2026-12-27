@@ -47,6 +47,6 @@ Reference material lives beside the code: [mcp/README.md](../mcp/README.md) (eve
 To regenerate the generated pages:
 
 ```sh
-python3 scripts/gen-shortcuts.py        # docs/shortcuts.md from app/shell/commands-keymap/keymap.js
+python3 scripts/gen-shortcuts.py        # docs/shortcuts.md from the key map (every commands.json under app/)
 python3 scripts/headless-inventory.py   # docs/headless-parity.md
 ```

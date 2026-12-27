@@ -352,16 +352,10 @@ globalThis.WaffleDynamicSymbol = (() => {
     paint();
     return d;
   }
-  let installed = false;
   function install(host) {
     H = host;
     host.registerAction("dynamic-connector", () => placeCommand(host));
     host.registerAction("dynamic-connector-pins", () => pinsDialog(host));
-    if (installed) return;
-    installed = true;
-    const NC = globalThis.WaffleNavCommon;
-    NC?.menuItem?.("place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"});
-    NC?.menuItem?.("design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});

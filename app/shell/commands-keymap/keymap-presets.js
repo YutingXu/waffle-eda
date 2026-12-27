@@ -14,9 +14,11 @@ globalThis.WaffleKeymapPresets = (() => {
     const L=globalThis.WaffleLazy;
     L?.register?.("WaffleVSKeys",{scripts:["packages/onboarding-compat/vscode-keys.js"],css:["packages/onboarding-compat/vscode-keys.css"],deps:["WaffleUIKit"]},[1,2,3,4,5,6,7,8,9].map(n=>"doc-tab-"+n));
   }
-  // Rows as in keymap.js, in hint order; a set built on another needs only those that differ (addSet). `was` marks a row
-  // that is new since 0.8.7, and [key, ""] keeps a key free. Mod+arrows are also Ctrl+arrows on macOS, where those switch Spaces.
-  const NEW={was:""};
+  // Rows as table0 (keymap.js) reads them, in hint order; a set built on another needs only those that differ (addSet). `was`
+  // marks a row that is new since 0.8.7, and [key, ""] keeps a key free. Mod+arrows are also Ctrl+arrows on macOS, where those switch Spaces.
+  const NEW={was:""},NUDGE="(canvas || view3d) && selection";
+  const TUNING_PAIRS=[["1","length-amplitude-down","tuning"],["2","length-amplitude-up","tuning"],[",","length-miter-down","tuning"],[".","length-miter-up","tuning"]];
+  const arrows=rows=>["Left","Right","Up","Down"].flatMap(A=>rows(A,A.toLowerCase()));
   const CLASSIC=[
     ...G.place,
     ["Ctrl+Shift+M","measure-primitives","pcb"],["D S E","board-edit-vertices","pcb"],
@@ -30,12 +32,12 @@ globalThis.WaffleKeymapPresets = (() => {
     ["Ctrl+Shift+L","align-left","selection"],["Ctrl+Shift+R","align-right","selection"],["Ctrl+Shift+T","align-top","selection"],
     ["Ctrl+Shift+B","align-bottom","selection"],["Ctrl+Shift+H","distribute-h","selection"],["Ctrl+Shift+V","distribute-v","selection"],
     ["Ctrl+Shift+D","align-grid","selection"],
-    ...K.arrows((A,d)=>[["","nudge-"+d],["Shift+","nudge-"+d+"-10"]].map(([shift,id])=>["Mod+"+shift+A,id,K.NUDGE,{was:"Ctrl+"+shift+A,wasWhen:"canvas && selection"}])),
+    ...arrows((A,d)=>[["","nudge-"+d],["Shift+","nudge-"+d+"-10"]].map(([shift,id])=>["Mod+"+shift+A,id,NUDGE,{was:"Ctrl+"+shift+A,wasWhen:"canvas && selection"}])),
     ...G.edit,["Mod+P","print"],["Mod+D","duplicate","schematic"],
     ...G.swap,
     ["Mod+Shift+P","command-palette"],["F1","command-palette"],["/","insert-palette"],...G.jump,
-    ...G.turn,...G.pointer,...G.tuningPairs,...G.tuning,...G.route,["*","route-layer-next","routing"],...G.moving.map(row=>[...row.slice(0,3),NEW]),
-    ...K.arrows((A,d)=>[[A,"cursor-"+d,"canvas"],["Shift+"+A,"cursor-"+d+"-10","canvas"]]),
+    ...G.turn,...G.pointer,...TUNING_PAIRS,...G.tuning,...G.route,["*","route-layer-next","routing"],...G.moving.map(row=>[...row.slice(0,3),NEW]),
+    ...arrows((A,d)=>[[A,"cursor-"+d,"canvas"],["Shift+"+A,"cursor-"+d+"-10","canvas"]]),
     ...G.remove,...G.zoom,...G.keys,...G.views,
     ["Ctrl+F","flip-board","pcb && canvas"],["R","rotate","!moving"],["R","rotate-cw","moving && rotatable"],
     ["+","zoom-in"],["Mod++","zoom-in","",NEW],["-","zoom-out"],
@@ -55,7 +57,7 @@ globalThis.WaffleKeymapPresets = (() => {
     ["F1","zoom-in-pointer","",NEW],["F2","zoom-out-pointer","",NEW],["Mod+-","zoom-out","",{was:"F2"}],["Home","fit"],["Mod+Home","fit-objects"],
     ["F8","eco","",NEW],["Mod+Shift+F3","drc-next","",NEW],["N","grid-next","!routing"],["Shift+N","grid-prev","!routing"],["Mod+U","toggle-units"],["Mod+Shift+M","measure"],
     ["Alt+S","swap-components"],["T W S",""],["Mod+F1","shortcuts"],["Shift+F1",""],["Mod+?","cheatsheet"],["Mod+Shift+/","cheatsheet"],
-    ...K.arrows((A,d)=>[["Shift+"+A,"camera-pan-"+d,"canvas",NEW],["Mod+"+A,"cursor-"+d+"-10","canvas && (!selection || carrying)",NEW]]),
+    ...arrows((A,d)=>[["Shift+"+A,"camera-pan-"+d,"canvas",NEW],["Mod+"+A,"cursor-"+d+"-10","canvas && (!selection || carrying)",NEW]]),
     // Boards. In 3D, + and - go on zooming.
     ["X","route","pcb && !routing"],["6","route-diffpair","pcb && !routing",NEW],["7","length-tune","pcb && !routing",NEW],["8","length-tune-pair","pcb && !routing",NEW],["9","length-tune-skew","pcb && !routing && !view3d",NEW],
     ["F","flip-side","pcb && !view3d && (selection || carrying)",NEW],["L","flip-side","pcb && (carrying || view3d && selection)",{wasWhen:"pcb && (moving || tool == place || dragging || view3d && selection)"}],
@@ -209,9 +211,9 @@ globalThis.WaffleKeymapPresets = (() => {
     // Routing (inside a live route).
     ["Shift+Space","route-bend","routing || corners",{wasWhen:"routing"}],["M","route-mode","routing || corners",{wasWhen:"routing"}],["V","route-via","routing"],...G.route,["W","route-width-pick","routing"],["Shift+V","route-via-pick","routing"],
     ["Tab","tool-properties","canvas && canProperties"],
-    ...G.tuningPairs,...G.tuning,...G.moving,
+    ...TUNING_PAIRS,...G.tuning,...G.moving,
     // Arrows nudge the selection (Figma), step the cursor while placing, and pan the view otherwise. Space held pans (Figma).
-    ...K.arrows((A,d)=>[[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],
+    ...arrows((A,d)=>[[A,"nudge-"+d,"canvas && "+SEL],["Shift+"+A,"nudge-"+d+"-10","canvas && "+SEL],[A,"cursor-"+d,"canvas && placing"],["Shift+"+A,"cursor-"+d+"-10","canvas && placing"],
       [A,"camera-pan-"+d,"canvas && !selection && !placing"],["Shift+"+A,"camera-pan-"+d+"-fast","canvas && !selection && !placing"]]),
     ["Space","pan-hold"],...G.pointer
   ];

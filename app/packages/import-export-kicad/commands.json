@@ -1,0 +1,6 @@
+{
+  "commands": [
+    {"command": "export-kicad-sym", "title": "Export KiCad symbol library (.kicad_sym)…", "category": "File", "order": 180},
+    {"command": "export-kicad-mod", "title": "Export KiCad footprint library (.kicad_mod)…", "category": "File"}
+  ]
+}

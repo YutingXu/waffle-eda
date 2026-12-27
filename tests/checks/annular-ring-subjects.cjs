@@ -1,7 +1,7 @@
 "use strict";
 // Real ring findings through the unified Problems store, with the original measurement policies.
 const assert = require("node:assert/strict");
-for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "drc-findings", "erc-findings", "checks", "waivers", "undo-store"])
+for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "waivers", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, W = WaffleWaivers;
 // Waivers take findings: DRC's violations as drc-waivers.js hands them over, and those left active back as they came.
@@ -26,8 +26,8 @@ function findings(p, fab = limits) {
   const hints = WaffleInsights.analyze(p, d, defs, {prefs: false, checks: ["ringMin"]}).insights;
   K.clear();
   K.publish(d.id, "drc", drc, x => WaffleDRCFindings.fromDRC(x, d));
-  K.publish(d.id, "dfm", dfm, x => K.fromDFM(x, d, fab.preset));
-  K.publish(d.id, "insights", hints, K.fromInsight);
+  K.publish(d.id, "dfm", dfm, x => WaffleDFMFindings.fromDFM(x, d, fab.preset));
+  K.publish(d.id, "insights", hints, WaffleInsightsFindings.fromInsight);
   return {drc, dfm, hints, problems: K.problemReport(p).active.filter(x => x.check === check)};
 }
 const mm = n => Math.round(n * 1000) / 1000;
@@ -124,7 +124,7 @@ test("a simple via merges at the design limit, and a fab breakout shadows only t
   assert.deepEqual(problems.map(x => [x.severity, x.subject.padIndex]), [["warning", 0], ["hint", 1]]);
   assert.match(problems[0].text, /breaks out at drill tolerance/);
   assert.equal(problems[0].bound, "fab");
-  assert.deepEqual(hints.map(x => K.shadowed(K.fromInsight(x))), [true, false]);
+  assert.deepEqual(hints.map(x => K.shadowed(WaffleInsightsFindings.fromInsight(x))), [true, false]);
 });
 
 test("new waivers target one drill, and saved component-wide waivers still apply", () => {

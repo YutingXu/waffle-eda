@@ -167,6 +167,7 @@ globalThis.WaffleExtensions = (() => {
     if (!opts.parked && c.widgets !== undefined && globalThis.WaffleExtensionWidgetDeclarations) {
       WaffleExtensionWidgetDeclarations.validate(m);
     }
+    const KM = !opts.parked && globalThis.WaffleKeymap;
     if (c.commands != null && (!Array.isArray(c.commands) || c.commands.length > 128)) fail("contributes.commands must be a list of at most 128 commands.");
     for (const cmd of c.commands || []) {
       if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) fail("each contributed command needs command and title.");
@@ -176,6 +177,9 @@ globalThis.WaffleExtensions = (() => {
         fail("command " + cmd.command + " argsSchema must be a bounded plain JSON object.");
       if (cmd.examples !== undefined && (!Array.isArray(cmd.examples) || cmd.examples.length > 16 || !boundedCommandMeta(cmd.examples)))
         fail("command " + cmd.command + " examples must be a bounded JSON array of at most 16 entries.");
+      // (One installed before keeps loading, without what is wrong: registerContributions.)
+      const problem = KM && KM.commandProblem(cmd);
+      if (problem) fail("command " + cmd.command + ": " + problem);
     }
     for (const [menu, list] of Object.entries(c.menus || {})) {
       if (!MENUS.includes(menu)) fail("unknown menu " + menu + ".");
@@ -184,7 +188,7 @@ globalThis.WaffleExtensions = (() => {
     for (const k of c.keybindings || []) {
       if (typeof k?.command !== "string" || typeof k.key !== "string") fail("each keybinding needs a command and a key.");
       // The key map reads the key. One installed before keeps loading: the key map leaves out a key that it cannot read.
-      const {key, problems} = !opts.parked && globalThis.WaffleKeymap?.checkKey(k.key, k.when) || {key: "F1"};
+      const {key, problems} = KM && KM.checkKey(k.key, k.when) || {key: "F1"};
       if (!key) fail("keybinding " + k.key + ": " + problems[0]);
       if (!/(?:Mod|Ctrl|Alt|Meta)\+|^(?:Shift\+)?F\d/.test(key.split(" ")[0])) fail("keybinding " + k.key + " needs Ctrl, Alt or Cmd, or a function key.");
     }
@@ -1475,6 +1479,11 @@ globalThis.WaffleExtensions = (() => {
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
   const run = (id, ...args) => execute(id, ...args).catch(() => {});
+  // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
+  function press(id, args = []) {
+    const {keyed} = registry.commands.get(id) || {};
+    if (keyed) nav().executeKey(keyed, args); else run(id, ...args);
+  }
 
   // Ordinary extension packages never request the notebook worker bridge.
   let notebookRuntime;
@@ -1519,7 +1528,14 @@ globalThis.WaffleExtensions = (() => {
       if (e.id === "waffle.calculators" || registry.commands.get(cmd.command).owner !== e.id) continue;
       try {
         const keys = (c.keybindings || []).filter(k => k.command === cmd.command).map(k => ({key: k.key, when: k.when || ""}));
-        e.keymap.push(KM.registerCommand({id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "", run: () => run(cmd.command), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
+        const stated = {};
+        for (const field of ["reach", "repeatable", "needs", "edits"]) {
+          const one = {[field]: cmd[field]}, problem = KM.commandProblem(one);
+          if (problem) e.keyNotes.push("Command " + cmd.command + ": " + problem); else Object.assign(stated, one);
+        }
+        e.keymap.push(KM.registerCommand({...stated, id: cmd.command, title: cmd.title, category: "Extensions", when: cmd.when || "",
+          run: (args = []) => run(cmd.command, ...args), defaultKeys: keys, keysFrom: builtin ? undefined : "extension", owner: e.id}));
+        registry.commands.get(cmd.command).keyed = KM.command(cmd.command);
       } catch (err) { e.keyNotes.push(err.message); }
     }
     for (const item of Object.values(c.menus || {}).flat()) e.keyNotes.push(KM.whenProblem(item.when));
@@ -1942,7 +1958,7 @@ globalThis.WaffleExtensions = (() => {
       let bar = doc.getElementById("ext-status");
       if (!bar) { bar = el("span", null, "ext-status"); bar.id = "ext-status"; const s = doc.getElementById("status"); s ? s.after(bar) : doc.querySelector(".statusbar")?.append(bar); }
       // `_action` exists only for the host's own items; extension data cannot carry functions.
-      const act = typeof item._action === "function" && e.origin === "script" && e.id.startsWith("waffle.") ? item._action : item.command ? () => run(item.command, ...(item.args || [])) : null;
+      const act = typeof item._action === "function" && e.origin === "script" && e.id.startsWith("waffle.") ? item._action : item.command ? () => press(item.command, item.args || []) : null;
       const n = act ? button(String(item.text ?? ""), act, "ext-status-item") : el("span", String(item.text ?? ""), "ext-status-item");
       if (act) n.dataset.hover = "raised-ink";
       if (item.tooltip) n.title = String(item.tooltip);
@@ -2002,11 +2018,11 @@ globalThis.WaffleExtensions = (() => {
       if (parent) {
         let b;
         if (menu === "activeBar") {
-          b = button(null, () => run(item.command), "tool ext-tool");
+          b = button(null, () => press(item.command), "tool ext-tool");
           if (item.icon && /^[a-z-]+$/.test(item.icon)) b.append(iconNode(item.icon)); else b.append(el("span", title, "tool-text")); // the Active Bar's text face (nav.css)
           b.title = title; b.setAttribute("aria-label", title);
         } else {
-          b = button(title, () => { closeMenus(); run(item.command); }, "ext-menuitem");
+          b = button(title, () => { closeMenus(); press(item.command); }, "ext-menuitem");
           b.setAttribute("role", "menuitem");
         }
         b.dataset.extension = e.id; b.dataset.command = item.command; // for bars.js, and for the menu's key

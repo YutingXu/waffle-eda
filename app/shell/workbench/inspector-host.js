@@ -333,6 +333,13 @@ globalThis.WaffleInspectorHost = (() => {
       });
     }
 
+    // The meander that the selected copper (items) belongs to. False when there is none.
+    function inspectMeander(panel, d, items) {
+      if (!d.lengthTuning?.meanders?.length || !G.WaffleLength?.meandersOfSelection(d, h.selectedIds(), items).length) return false;
+      const show = (ui, target) => ui.inspectSelection(target, items);
+      if (G.WaffleLengthUI) show(G.WaffleLengthUI, panel); else G.WaffleLazy.appendOnLoad("WaffleLengthUI", panel, show, h.info);
+      return true;
+    }
     function inspect(reuseOverview = false, launch = false) {
       h.onInspectStart?.();
       dirty = !visible || !h.viewportVisible() && !launch;
@@ -415,13 +422,11 @@ globalThis.WaffleInspectorHost = (() => {
         for (const obj of items) { const k = G.WaffleSchObjects?.isFrame(obj) ? "frame" : obj.kind; counts.set(k, (counts.get(k) || 0) + 1); }
         for (const [kind, n] of counts) row(s, labels[kind] || kind, String(n));
         const fenceId = pcb && G.WaffleViaFence ? G.WaffleViaFence.fenceOfSelection(d, selectedIds, items) : null;
-        const meanderId = !fenceId ? h.activeMeander?.(d, null, items) ?? null : null;
         if (fenceId) {
           const fence = (ui, target) => ui.inspector(target, {...h.fenceCtx(), fenceId});
           if (G.WaffleViaFenceUI) fence(G.WaffleViaFenceUI, panel);
           else G.WaffleLazy.appendOnLoad("WaffleViaFenceUI", panel, fence, h.info);
-        } else if (meanderId) h.inspectMeander?.(panel, d, meanderId, items);
-        else {
+        } else if (!inspectMeander(panel, d, items)) {
           pcbEdit?.inspectMulti(panel, s);
           if (!pcb) s.append(inspectorButton(G.WaffleSchChannels?.managesGroup?.(d, h.defs(), [...selectedIds]) ? "Manage channel group…" : "Repeat as channels…", "sch-repeat-channels"));
         }
@@ -546,10 +551,7 @@ globalThis.WaffleInspectorHost = (() => {
         }
         bound(() => { if (pcb) G.WafflePCBDrawUI?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
-        if (pcb && item.kind === "track" && d.lengthTuning?.meanders?.length && G.WaffleLength) {
-          const meanderId = h.activeMeander?.(d, null, [item]) ?? null;
-          if (meanderId) h.inspectMeander?.(panel, d, meanderId, [item]);
-        }
+        if (item.kind === "track") inspectMeander(panel, d, [item]);
         if (item.kind === "part") {
           const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));

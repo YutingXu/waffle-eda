@@ -1,0 +1,22 @@
+{
+  "commands": [
+    {"command": "autoroute-room", "title": "Auto route room…", "category": "Routing", "when": "pcb", "short": "Room", "edits": "document", "order": 2750},
+    {"command": "autoroute-all", "title": "Auto route all…", "category": "Routing", "when": "pcb", "short": "All", "edits": "document", "order": 2970},
+    {"command": "autoroute-net", "title": "Auto route net…", "category": "Routing", "when": "pcb", "short": "Net", "edits": "document"},
+    {"command": "autoroute-connection", "title": "Auto route connection…", "category": "Routing", "when": "pcb", "short": "Connection", "edits": "document"},
+    {"command": "autoroute-component", "title": "Auto route component…", "category": "Routing", "when": "pcb", "short": "Component", "edits": "document"},
+    {"command": "autoroute-area", "title": "Auto route area…", "category": "Routing", "when": "pcb", "short": "Area", "edits": "document"},
+    {"command": "fanout", "title": "Fanout…", "category": "Routing", "when": "pcb", "short": "Fanout", "edits": "document"}
+  ],
+  "keybindings": [
+    {"command": "autoroute-all", "key": "A A", "when": "pcb", "label": "Auto route all", "order": 2510},
+    {"command": "fanout", "key": "A F", "when": "pcb"},
+    {"command": "autoroute-all", "key": "U A A", "when": "pcb", "order": 2580},
+    {"command": "autoroute-net", "key": "U A N", "when": "pcb"},
+    {"command": "autoroute-connection", "key": "U A C", "when": "pcb"},
+    {"command": "autoroute-component", "key": "U A O", "when": "pcb"},
+    {"command": "autoroute-area", "key": "U A R", "when": "pcb"},
+    {"command": "fanout", "key": "U A F", "when": "pcb"},
+    {"command": "autoroute-room", "key": "U A M", "when": "pcb", "order": 2860}
+  ]
+}

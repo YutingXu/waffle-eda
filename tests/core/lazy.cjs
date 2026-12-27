@@ -147,7 +147,7 @@ assert.deepEqual(L.validatorsFor({documents: [{kind: "schematic"}]}), []);
 for (const a of ["library-panel", "footprint-wizard", "footprint-editor", "symbol-editor", "edit-footprint", "edit-symbol", "library-sources"])
   assert.deepEqual(L.forAction(a, "schematic"), ["WaffleLibrary"], a);
 assert.ok(L.forAction("rules", "pcb").includes("WaffleRulesEditor") && L.forAction("stackup", "pcb").includes("WaffleStackupUI"));
-assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLength"]], "the tuning tools need the engine only");
+assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLengthUI"]], "the tuning tools are the module's own");
 assert.deepEqual(L.forAction("viaTemplates", "pcb"), ["WaffleViaStackUI"]);
 assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules"], "placing a via checks manufacturing rules for its stack");
 assert.equal(L.forAction("via", "schematic"), null);
@@ -175,7 +175,7 @@ assert.deepEqual(L.files("WaffleConnectivity"), [curves, "packages/connectivity/
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", boardShape:{cutouts:[[]]}}]}).includes("WaffleGeometryCurves"));
 assert.ok(!L.boardRenderers({documents:[{kind:"pcb"}]}).includes("WaffleGeometryCurves"), "board references stay cold");
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", items:[]}]}).includes("WaffleGeometryCurves"), "materialized boards load synchronous copper geometry before paint");
-assert.ok(L.boardRenderers({documents:[{kind:"pcb", lengthTuning:{meanders:[{id:"m1"}]}}]}).includes("WaffleLength"), "boards with stored meanders preload WaffleLength for grips and context menus");
+assert.ok(L.boardRenderers({documents:[{kind:"pcb", lengthTuning:{meanders:[{id:"m1"}]}}]}).includes("WaffleLengthUI"), "boards with stored meanders preload WaffleLengthUI for grips and context menus");
 for (const n of ["WaffleBoardShapeEditing", "WaffleBoardShapeSources", "WaffleDXF", "WaffleSTEP", "WaffleViaFence"]) {
   const files = L.files(n);
   assert.ok(files.includes("packages/pcb-editing/board-shape.js") && files.indexOf("packages/pcb-editing/board-shape.js") < files.length - 1, n + " gets authoring before first use");
@@ -232,6 +232,7 @@ async function main() {
         failNext = failedStyle = null; node.onerror(); return;
       }
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
+      else if (translator.includes(node.src)) try { new Function(read(node.src))(); } catch { stopped.push(node.src); }
       else if (node.src && defines[node.src] && (!readsAtLoad[node.src] || globalThis[readsAtLoad[node.src]])) globalThis[defines[node.src]] = {from: node.src};
       for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
       (node.onload || (() => {}))();
@@ -239,6 +240,7 @@ async function main() {
   }
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
+  const translator = L.files("WaffleTranslatorClient").filter(f => f.startsWith("packages/translator-worker/import-worker-client") || f.endsWith("translator-jobs.js")), stopped = [];
   const alsoDefines = {};
   const readsAtLoad = {}; // a script that stops, defining nothing, unless this global is there when it runs
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/region-limits.js": "WaffleRegionLimits", "shared/geometry-graphics/geometry.js": "WaffleGeometry", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
@@ -397,6 +399,26 @@ async function main() {
   for (let i = 0; i < 4; i++) await tick();
   await L.need("WaffleChecks");
   assert.ok(globalThis.WaffleChecks && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings && globalThis.WaffleERCFindings, "all of them ran again");
+  // Two files of one module: the STEP reader reads its triangulation as it loads.
+  const [triangulation, reader] = ["step-triangulation.js", "step-import.js"].map(f => "packages/mcad-dxf/" + f);
+  Object.assign(defines, {[triangulation]: "WaffleSTEPTriangulation", [reader]: "WaffleSTEPImport"}); readsAtLoad[reader] = "WaffleSTEPTriangulation";
+  delete globalThis.WaffleSTEPTriangulation; delete globalThis.WaffleSTEPImport; L.release("WaffleSTEPImport"); failNext = triangulation;
+  await assert.rejects(L.need("WaffleSTEPImport"), /Couldn't load packages\/mcad-dxf\/step-triangulation\.js/);
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal((await L.need("WaffleSTEPImport")).from, reader);
+  // The translator's own two scripts: it is there once it can ask, and not before, whichever of them did not load.
+  assert.equal(translator.length, 2);
+  for (const f of L.files("WaffleTranslatorClient").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(read(f))?.[1];
+  delete globalThis.WaffleJobs; new Function(read("kernel/jobs/jobs.js"))();
+  const jobs = globalThis.WaffleJobs;
+  for (const src of [translator[0], "kernel/jobs/jobs.js", translator[1]]) {
+    if (translator.includes(src)) { globalThis.WaffleJobs = jobs; failNext = src; } else globalThis.WaffleJobs = {};
+    const loading = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? new RegExp("Couldn't load " + src) : /did not load/);
+    for (let i = 0; i < 6; i++) { assert.equal(globalThis.WaffleTranslatorClient, undefined); assert.equal(L.has("WaffleTranslatorClient"), false); await tick(); }
+    await loading;
+  }
+  assert.equal(typeof (await L.need("WaffleTranslatorClient")).import, "function", "asked for again");
+  assert.deepEqual(stopped, [translator[1], translator[1]], "without what it needs, the second one does nothing");
   assert.equal(D.performance,null);
   // An engine and its UI in one entry: a file loaded by hand (a Node harness) is not loaded again.
   {

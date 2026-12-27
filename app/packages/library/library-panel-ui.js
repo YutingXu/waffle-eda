@@ -427,9 +427,9 @@ globalThis.WaffleLibraryPanelUI = (() => {
   }
   // ------------------------------------------------------------------ library file dialogs
   async function readPortable(f,{signal}={}) {
-    const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
     const client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
-    const r = await client.import([{name:f.name,bytes}],{translator:"waffle-library",signal});
+    const {name,bytes,again} = await client.open(f);
+    const r = await client.import([{name,bytes,again}],{translator:"waffle-library",signal});
     const projection = globalThis.WaffleTranslatorProvenance || await WaffleLazy.need("WaffleTranslatorProvenance");
     // Registered portable files retain their draft metadata and per-asset licence notices.
     const model = projection.toLegacy(r.model,r.provenance);
@@ -444,18 +444,20 @@ globalThis.WaffleLibraryPanelUI = (() => {
   function reportCurrentSession(session, result, fileName) {
     if (session === globalThis.WaffleNavHost?.fileSession?.()) return globalThis.WaffleNavHost?.showImportReport?.(result,[],[fileName],{adopt:false});
   }
-  async function openPortableFiles(files) {
+  async function openPortableFiles(files, options) {
     if (files.length !== 1) throw Error("Open one portable library at a time.");
-    return await openLibraryFile(globalThis.WaffleNavHost || {},files[0]);
+    return await openLibraryFile(globalThis.WaffleNavHost || {},files[0],options);
   }
-  async function openLibraryFile(ctx, selected) {
+  // signal: a cancel, until the library is stored. It is thrown, for the caller to say.
+  async function openLibraryFile(ctx, selected, {signal} = {}) {
     try {
       const session = globalThis.WaffleNavHost?.fileSession?.(), before = sourceStore.sources();
       const f = selected || await (ctx.pickFile || (() => Promise.resolve(null)))([".atrlib", ".json"]);
       if (!f) return null;
-      const {result,read} = await readPortable(f);
+      const {result,read} = await readPortable(f, {signal});
       const match = l => read.id ? l.id === read.id : l.path === (f.path || f.name);
       const opened = await writeSources(list => {
+        signal?.throwIfAborted();
         const existing = list.find(match);
         if (!sameSource(existing, before.find(match))) throw changedSource();
         const lib = existing || {id: read.id || A.id(), added: new Date().toISOString()};
@@ -467,7 +469,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       });
       await reportCurrentSession(session, result, f.name);
       return opened;
-    } catch (e) { ctx.info?.(e.message); return null; }
+    } catch (e) { if (signal && e.name === "AbortError") throw e; ctx.info?.(e.message); return null; }
   }
   // native-library-reload: desktop builds re-read a library file the user opened before (WaffleHost.readFile).
   // Absolute paths only: /… on macOS and Linux; C:\… or \\server\share\… on Windows.

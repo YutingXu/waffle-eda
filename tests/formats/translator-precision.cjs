@@ -135,7 +135,7 @@ async function main() {
   const lazy = globalThis.WaffleLazy;
   globalThis.WaffleLazy = {...lazy, need:async name => name === "WaffleProjectArchiveUI" ?
     {originalFiles:binding => S.originalFiles(binding, row => saved.files.get(row.sourcePath))} : lazy.need(name)};
-  globalThis.WaffleNavHost = {folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
+  globalThis.WaffleNavHost = {afterWorkspaceGesture:copy=>copy(),folderProject:()=>folder,project:()=>project,fileSession:()=>session,edit:f=>f(),on(){},registerAction(){}};
   R.attach(WaffleNavHost);
 
   async function outputs() {
@@ -206,5 +206,5 @@ async function main() {
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
 require("../support/async-suite.cjs")(async()=>{
-  try{await main();}finally{C.cancel();cleanup();}
+  try{await main();}finally{cleanup();}
 });

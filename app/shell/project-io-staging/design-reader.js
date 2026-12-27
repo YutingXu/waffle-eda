@@ -16,7 +16,7 @@ globalThis.WaffleDesignReader = (() => {
       button.textContent = "Cancel import";
       button.className = "import-cancel";
       globalThis.WaffleUI?.button(button, "secondary");
-      button.onclick = () => {abort();globalThis.WaffleImport?.cancel?.();};
+      button.onclick = abort;
       document.body.append(button);
     }
     return {
@@ -69,7 +69,7 @@ globalThis.WaffleDesignReader = (() => {
       await verifySelection(files,work,inspected);
     }
     if (files.some(f => registry().get("altium").projectExtensions?.includes("." + f.name.split(".").pop().toLowerCase()))) {
-      const selected = await client.projectFiles(files);
+      const selected = await client.projectFiles(files, undefined, {signal: work.signal});
       if (!selected.length) return null;
       if (selected !== files) await verifySelection(selected,work,inspected);
       files = selected;
@@ -79,12 +79,12 @@ globalThis.WaffleDesignReader = (() => {
     let totalBytes = 0;
     for (const file of files) {
       work.check();
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const opened = await client.open(file), {bytes} = opened;
       work.check();
       totalBytes += bytes.byteLength;
       if (bytes.byteLength > limits.fileBytes || totalBytes > limits.totalBytes) throw Error("The selected files exceed the translator size limit.");
       const path = client.pathOf(file);
-      input.push({name: file.name, ...(path !== file.name || file.altiumPath ? {path} : {}), bytes});
+      input.push({...opened, ...(path !== file.name || file.altiumPath ? {path} : {})});
     }
     const first = input[0], hint = registry().forName(first.name);
     const hasDbLib = input.some(f => /\.(?:dblib|svndblib)$/i.test(f.name));
@@ -93,7 +93,7 @@ globalThis.WaffleDesignReader = (() => {
     const alternate = !hasDbLib && (!hint || hint.id.startsWith("netlist-") || hint.id === "waffle-library" || /\.(json|xml)$/i.test(first.name));
     const primary = alternate ? (await client.detect(first.name, first.bytes, {signal:work.signal}))?.id : hint.id;
     if (!hasDbLib && (primary === "waffle-library" || primary?.startsWith("netlist-"))) return {files, input, specialized: primary};
-    const result = await client.import(input, {...options, transferInput: true, signal: work.signal, onProgress(p) {
+    const result = await client.import(input, {...options, signal: work.signal, onProgress(p) {
       if (work.cancelled) return;
       if (work.bar) work.bar.update(p);
       else info(p.total > 1 ? "Opening files… " + Math.min(p.done + 1, p.total) + " of " + p.total : "Opening " + (p.name || "files") + "…");
@@ -110,16 +110,16 @@ globalThis.WaffleDesignReader = (() => {
     }
     const translator = registry().forName(file.name);
     if (!translator?.import || !registry().isLibrary(file.name)) throw Error("Choose a supported library file.");
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const opened = await globalThis.WaffleTranslatorClient.open(file);
     check();
-    if (bytes.byteLength !== file.size) throw Error("The library changed while opening. Select it again.");
+    if (opened.bytes.byteLength !== file.size) throw Error("The library changed while opening. Select it again.");
     if (translator.id === "waffle-library") {
       const library = await WaffleLazy.need("WaffleLibraryPanelUI");
       check();
-      return (await library.readPortable({name:file.name,bytes},{signal})).read;
+      return (await library.readPortable(opened,{signal})).read;
     }
-    const result = await globalThis.WaffleTranslatorClient.import([{name:file.name,bytes}],
-      {translator:translator.id,transferInput:true,signal});
+    const result = await globalThis.WaffleTranslatorClient.import([opened],
+      {translator:translator.id,signal});
     return {id:"import-"+result.provenance.files[0].sha256, name:file.name,defs:result.model.library};
   }
 
@@ -190,7 +190,7 @@ globalThis.WaffleDesignReader = (() => {
       const service = await WaffleLazy.need(portable ? "WaffleLibraryPanelUI" : "WaffleNetlist");
       work.check();
       if (portable ? !unchanged() : !documentCurrent()) throw Error("The project changed. Open the file again.");
-      return {handled: !!(await (portable ? service.openPortableFiles(input.input) : service.importFiles(input.input)))};
+      return {handled: !!(await (portable ? service.openPortableFiles : service.importFiles)(input.input, {signal: work.signal}))};
     }
     const id = input.report.translator;
     if (input.provenance.mechanical || id === "dxf") {

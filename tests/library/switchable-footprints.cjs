@@ -14,7 +14,7 @@ for (const m of [
   "library-import-altium", "altium-library-export",
   "sexpr", "import-kicad", "library-import-kicad",
   "pcb-pours", "polygon-pour", "plane-planner", "router", "pcb-text",
-  "stackup", "board-shape", "dfm", "dfa", "rules", "panel", "hierarchy", "drc-findings", "erc-findings", "checks", "checks-cross", "bom", "edit-selection"
+  "stackup", "board-shape", "dfm", "dfa", "rules", "panel", "hierarchy", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "checks-cross", "bom", "edit-selection"
 ]) require(appFile(m));
 
 const A = Waffle;

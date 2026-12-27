@@ -2326,10 +2326,11 @@ class Automation:
             return dict(result, mode="plan", file_revision=self.server.digest)
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
+    # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
+    DFM_MODULES = ("dfm", "panel", "output-jobs")
+
     def tool_dfm_check(self, a):
-        # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-        jobs = ("output-jobs",) if (self.server.project or {}).get("outputJobs") else ()
-        return dict(self.js("dfm_check", a, modules=("dfm", "panel", *jobs))[0], file_revision=self.server.digest)
+        return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
 
     # Design Insights (app/insights*.js): read-only advice; messages and names come from the design.
     def tool_list_notebook(self, a):
@@ -2474,7 +2475,7 @@ class Automation:
         return dict(result, untrusted_design_text=True, file_revision=self.server.digest)
 
     # Unified checks (app/shell/problems-diagnostics/checks.js): check (read), waive and waivers (edits: a proposal or a write).
-    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", "dfm", "panel", "insights", "insights-intent", "checks", "checks-cross")
+    CHECK_MODULES = (*DRC_MODULES, "drc-fixes", "erc", *DFM_MODULES, "insights", "insights-intent", "checks", "checks-cross")
 
     def tool_check(self, a):
         result = self.js("check", a, modules=self.CHECK_MODULES)[0]

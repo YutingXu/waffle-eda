@@ -209,11 +209,11 @@ async function panelRails(page) {
 async function meanderGrip(page) {
   await go(page, "pcb");
   await page.evaluate(async () => {
-    await WaffleLazy.need("WaffleLength");
+    await WaffleLazy.need("WaffleLengthUI");
     const h = WaffleNavHost, d = h.doc(), real = WaffleLength;
     window.meanderTest = {real, tuning: d.lengthTuning, armed: false};
     globalThis.WaffleLength = {...real, meanderItems: () => [],
-      resizeAt: () => window.meanderTest.armed ? {meanderId: "cursor-meander", handle: "amplitude", def: {id: "cursor-meander"}} : null,
+      resizeAt: () => window.meanderTest.armed ? {meanderId: "cursor-meander", handle: "amplitude", def: {id: "cursor-meander", source: {a: [0, 0], b: [1, 0]}}} : null,
       beginResize: () => ({meanderId: "cursor-meander", overlay: () => null, move: () => null, commit: () => null, copper: () => [], cancel() {}})};
     d.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "cursor-meander"}]};
     h.setTool("select"); h.select([d.items[0].id]);
@@ -224,7 +224,7 @@ async function meanderGrip(page) {
   await page.mouse.down();
   await page.evaluate(() => { window.meanderTest.armed = false; });
   try {
-    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.drag()?.kind, WaffleNavHost.canvas().style.cursor]), ["meander-resize", "ns-resize"], "a meander grip press shows its resize cursor");
+    assert.deepEqual(await page.evaluate(() => [WaffleNavHost.liveTool()?.name, WaffleNavHost.canvas().style.cursor]), ["meander resize", "ns-resize"], "a meander grip press shows its resize cursor");
     await page.mouse.up();
     assert.equal(await cursor(page), "default", "the meander resize gives the cursor back on release");
   } finally {

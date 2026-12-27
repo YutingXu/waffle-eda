@@ -237,7 +237,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       if (!group.length) continue;
       // Full desktop paths are used only to look up installation-held licence notices.
       // The decoder receives the selected bytes and portable relative names.
-      const exact = group.map(f => ({name:f.name,bytes:f.bytes,...(f.path && !/^(?:[\\/]|[a-z]:)/i.test(f.path) ? {path:f.path} : {})}));
+      const exact = group.map(f => ({name:f.name,bytes:f.bytes,again:f.again,...(f.path && !/^(?:[\\/]|[a-z]:)/i.test(f.path) ? {path:f.path} : {})}));
       const result = await client.import(exact,{translator,role:"library",existing});
       const summary = result.provenance.pairing;
       if (!summary) throw Error("The library import did not return its pairing report.");
@@ -266,11 +266,8 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
     const picked = o.files || await pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.PcbLib,.pcblib,.IntLib,.intlib,.lbr");
     if (!picked?.length) return null;
-    const files = [];
-    for (const f of picked) {
-      const bytes = typeof f.bytes === "function" ? await f.bytes() : f.bytes || new Uint8Array(await f.arrayBuffer());
-      files.push({name: f.name, path: f.webkitRelativePath || f.path || f.name, bytes});
-    }
+    const files = [], client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
+    for (const f of picked) files.push({...await client.open(f), path: f.webkitRelativePath || f.path || f.name});
     let result;
     try { result = await pairFiles(files, owner); } catch (e) { status(ctx, e.message); return null; }
     if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) { status(ctx, "The project changed. Reopen Import library files."); return null; }
