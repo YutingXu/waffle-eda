@@ -271,8 +271,8 @@ globalThis.WaffleJobHost = (() => {
    *    service      for WaffleFaults.service; name and says are also in the messages
    *    start(heard, lost) -> io, or a promise of it: {run(...args) -> promise, close(error)}. Once its worker is gone every run
    *                 rejects with code "worker-lost". One whose worker lives, but no longer holds what it needs, rejects
-   *                 with "worker-outdated". heard() says that the worker has begun: the time it may be silent starts again.
-   *                 lost(error), if it is used, says at once that the worker is gone, also when nothing was asked of it
+   *                 with "worker-outdated". heard(arg) says that the worker has begun the request with that argument: the time
+   *                 it may be silent starts again. lost(error) says that the worker is gone, also when nothing was asked of it
    *    restore(io, n)   the one place where a new worker is told what it starts from; n counts the workers before it. May
    *                 be a promise. Returns nothing, or a function(...args) -> the error of a request that no longer holds
    *    told(...args)    this request only tells the worker what its owner knows: lost, it is done
@@ -300,13 +300,20 @@ globalThis.WaffleJobHost = (() => {
     function done(request, value) { if (left(request)) request.resolve(value); }
     function fail(request, error) { if (left(request)) request.reject(error); }
     const failed = () => coded(service.says + " " + why.message, "service-failed", why);
-    const launch = heard => { started++; return start(heard, error => { if (io) gone(io, "crash", error); }); };
+    // (What a worker says counts for itself alone: one that was replaced may still have a word on its way.)
+    function launch() {
+      let own = null;
+      const heard = arg => { for (const request of requests) if (own && request.asked === own && request.args.includes(arg)) listen(request, true); };
+      started++;
+      const made = start(heard, error => { if (own) gone(own, "crash", error); });
+      return made.then ? made.then(opened => own = opened) : own = made;
+    }
     // The worker is gone: once for each. What it was asked ends or waits again as each answer comes (ask): one that was
     // answered before it was lost is not asked again. What it was not asked yet waits for the next, or has failed.
     function gone(was, kind, error) {
       if (was !== io) return;
       io = stands = null; why = error;
-      next = F.lost(key, kind, revision?.());
+      next = F.lost(key, kind, revision?.());   // (before it is closed: what it held says which revision)
       for (const request of requests) {
         clearTimeout(request.timer);
         if (next.do === "fail" && !request.asked) fail(request, failed());
@@ -361,7 +368,7 @@ globalThis.WaffleJobHost = (() => {
       const mine = renewing = {};
       let fresh = io;
       try {
-        if (!fresh) fresh = launch(() => { for (const request of requests) if (request.asked && request.asked === io) listen(request, true); });
+        fresh ||= launch();
         if (fresh.then) fresh = await fresh;
         if (renewing !== mine) { fresh.close(); return; }
         io = fresh;
@@ -387,13 +394,13 @@ globalThis.WaffleJobHost = (() => {
     function letGo(error) { const was = io; io = stands = null; was?.close(error); }
     return Object.freeze({
       get state() { return state(); }, used,
-      open() { if (!io) { begin(); io = launch(() => {}); } },
+      open() { if (!io) { begin(); io = launch(); } },
       run(...args) {
         begin();
         if (F.state(key) === "failed") return Object.assign(Promise.reject(failed()), {drop() {}});
         const request = {args, asked: null, losses: 0, timer: 0}, answer = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
         requests.add(request); send();
-        return Object.assign(answer, {drop: error => { fail(request, error); }});
+        return Object.assign(answer, {drop: error => { fail(request, error); send(); }});
       },
       close(error) {
         renewing = null;

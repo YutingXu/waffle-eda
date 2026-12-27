@@ -44,10 +44,10 @@ globalThis.WaffleLivePourClient = (() => {
   //   keep()          (optional) while it returns true, an idle worker and its mirror are not retired
   //   service         REFILL or DRC; retried() is called when the user has a failed one tried again
   function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep, service = REFILL) {
-    let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0;
+    let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0, revision = null; // revision: the board's, as last asked about
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, start, silenceMs,
-      idleMs:IDLE_MS, busy:() => !!specActive, keep:() => !!keep?.(), revision:() => mirror?.seq
+      idleMs:IDLE_MS, busy:() => !!specActive, keep:() => !!keep?.(), revision:() => revision
     });
     // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
     // reports that it started this request.
@@ -59,10 +59,10 @@ globalThis.WaffleLivePourClient = (() => {
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
-    function ask(data, still, drive, onPost) {
+    function ask(data, command, still, drive, onPost) {
       return new Promise((resolve, reject) => {
         const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
-        const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
+        const request = {id:++sequence, command, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
         if (specActive) cancelSpeculate();
         drive(request.id).then(() => {
@@ -200,13 +200,13 @@ globalThis.WaffleLivePourClient = (() => {
       }
       return false;
     }
-    function start(heard) {
+    function start(heard, lost) {
       let made;
       try {made = createWorker();} catch { /* reported by begin */ }
-      return made?.then ? made.then(opened => begin(opened, heard)) : begin(made, heard);
+      return made?.then ? made.then(opened => begin(opened, heard, lost)) : begin(made, heard, lost);
     }
     // A new worker holds nothing: with no mirror, its first request sends the whole board. What else it must be told goes here.
-    function begin(opened, heard) {
+    function begin(opened, heard, lost) {
       if (!opened) throw Object.assign(Error("The board worker could not start."), {unavailable:true});
       let gone = null;
       worker = opened; mirror = null; generation = ++workers;
@@ -220,7 +220,7 @@ globalThis.WaffleLivePourClient = (() => {
       }
       const crashed = event => {
         event.preventDefault?.();
-        end(Object.assign(Error(event.message || "The board worker could not start."), {code:"worker-lost"}));
+        lost(Object.assign(Error(event.message || "The board worker could not start."), {code:"worker-lost"}));
       };
       opened.onerror = crashed;
       opened.onmessageerror = crashed;
@@ -230,7 +230,7 @@ globalThis.WaffleLivePourClient = (() => {
         const request = isSpec ? specActive : active;
         if (!request || data.id !== request.id) return;
         const t = performance.now();
-        if (data.type === "started") heard();
+        if (data.type === "started") heard(request.command);
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
           if (data.skipped || (request.still && !request.still())) finishSpec(request, null, null);
@@ -354,6 +354,7 @@ globalThis.WaffleLivePourClient = (() => {
       if (!still()) throw moved();
       const start = performance.now();
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
+      revision = v?.seq;
       const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = WaffleCopper.unverified(drawing);
       const previous = mirror, check = command.type === "drc";
       const scoped = !check && WafflePolygonPour._internal.scopedWorkerSnapshot(doc,project);
@@ -431,7 +432,7 @@ globalThis.WaffleLivePourClient = (() => {
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
       const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
-        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, still, async id => {
+        variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, command, still, async id => {
         let item;
         do {
           if (!still() || active?.id !== id) throw moved();
@@ -499,7 +500,7 @@ globalThis.WaffleLivePourClient = (() => {
           const request = waits.get(data.id);
           if (!request) return; // (the answer to a clear)
           data.arrived = performance.now();
-          if (data.partial) {heard(); request.progress?.(data); return;}
+          if (data.partial) {heard(request.message); request.progress?.(data); return;}
           waits.delete(data.id);
           if (data.error) request.reject(Error(data.error)); else request.resolve(data);
         };
@@ -511,7 +512,7 @@ globalThis.WaffleLivePourClient = (() => {
           run:(message, transfer, progress) => new Promise((resolve, reject) => {
             const id = message.id = ++sequence;
             opened.postMessage(message, transfer);
-            waits.set(id, {resolve, reject, progress});
+            waits.set(id, {message, resolve, reject, progress});
           }),
           close(error = moved()) {
             if (worker !== opened) return;

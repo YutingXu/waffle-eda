@@ -59,8 +59,10 @@ require("../support/async-suite.cjs")(async () => {
     o.edit(items.find(i => i.kind === "track"), {width: 2.5});
     lose(m => m.type === "commit");
     assert.ok(!(await ended(D.run(host, "query-search", all["query-search"]))).error);
+    const time = Date.now();
     threads.started.at(-1).die();
     await new Promise(resolve => setTimeout(resolve, 30));
+    assert.ok(F.record().at(-1).time >= time, "it is known when it happens");
     const {value} = await ended(D.run(host, "query-search", {...all["query-search"], query: "track where width = 2.5"}));
     assert.equal(value.count ?? value.objects?.length, 1, "the new worker has the design as it is now");
   }

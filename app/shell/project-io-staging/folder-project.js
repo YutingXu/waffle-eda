@@ -120,7 +120,8 @@ globalThis.WaffleFolderProject = (() => {
   }
   for (const read of ["get","has","keys","values","entries","forEach",Symbol.iterator])
     UnsavedEdits.prototype[read] = function (...args) { this.settle(); return Map.prototype[read].apply(this,args); };
-  function workerIO(copperSource = "") {
+  // gone(error), if it is given, hears that the worker is lost, and closes this; else its requests fail with that error.
+  function workerIO(gone, copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
     const workerBlob = source ? URL.createObjectURL(new Blob([copperSource,source],{type:"text/javascript"})) : null;
     const worker = workerBlob ? new Worker(workerBlob) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
@@ -132,7 +133,7 @@ globalThis.WaffleFolderProject = (() => {
       for (const job of requests.values()) job.reject(error);
       requests.clear();
     }
-    const lost = message => stop(Object.assign(Error(message),{code:"worker-lost"}));
+    const lost = message => (gone || stop)(Object.assign(Error(message),{code:"worker-lost"}));
     worker.onerror = e => lost(e.message ? "The project worker stopped (" + e.message + ")." : "The project worker could not start.");
     worker.onmessageerror = () => lost("The project worker returned an unreadable result.");
     worker.onmessage = ({data: m}) => {
@@ -164,7 +165,7 @@ globalThis.WaffleFolderProject = (() => {
           catch (error) { requests.delete(id); reject(error); }
         });
       },
-      close() { stop(stopped()); }
+      close(error = stopped()) { if (!failed) stop(error); }
     };
   }
   // Word of what the window has done. A worker that replaces the one it was sent to starts from there: nothing to repeat.
@@ -183,8 +184,8 @@ globalThis.WaffleFolderProject = (() => {
     let newIds = [], closed = false;
     const worker = globalThis.WaffleJobHost.lasting({
       service:{id:"folder-project",owner:"app",recovery:"replay",restarts:Infinity,name:"project worker"}, told,
-      start() {
-        const io = start();
+      start(heard, lost) {
+        const io = start(lost);
         return {...io,run:(...args) => io.run(...args).then(value => { if (value?.newIds) ({newIds} = value); return value; })};
       },
       // (Its plans are numbered apart from those of the workers before it.)
@@ -210,7 +211,7 @@ globalThis.WaffleFolderProject = (() => {
     const needsCopper = project.documents.some(WaffleCopper.savedByEngine);
     const [,copperSource] = await Promise.all([globalThis.WaffleLazy.need("WaffleFolderProjectWorkerSource"),
       needsCopper ? globalThis.WaffleLazy.need("WaffleFolderCopperWorkerSource") : ""]);
-    return workerIO(copperSource);
+    return workerIO(null,copperSource);
   }
   async function open(folder, o = {}) {
     const host = o.host || globalThis.WaffleHost, worker = projectWorker(o.workerFactory || workerIO,restoreWorker);

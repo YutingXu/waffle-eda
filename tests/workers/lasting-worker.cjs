@@ -92,7 +92,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([log, F.record().at(-1).kind, ios[0].closed], [["1:a", "1:b", "2:b"], "silent", 1]);
     limits.length = 0; faults.push("hangs");
     const c = said(worker.run("c"));
-    ios[1].heard();
+    ios[1].heard("c");
     assert.deepEqual([limits, await c], [["c", "begun c"], "worker-lost"]);
     worker.close();
   }
@@ -181,6 +181,25 @@ require("../support/async-suite.cjs")(async () => {
     await tick(); worker.close(Error("not wanted"));
     assert.equal(await b, "not wanted"); await pause(60);
     assert.equal(asked, 0);
+  }
+  { // Asked alone after a loss and then given up, a request lets the next one be asked.
+    const t = make(), {worker, log, faults} = t;
+    faults.push("dies", "hangs");
+    const a = worker.run("a"), b = said(worker.run("b")), first = said(a);
+    while (t.ios.length < 2 || !t.ios[1].waiting.size) await tick();
+    a.drop(Error("not wanted"));
+    assert.deepEqual([await first, await b], ["not wanted", "b!"]); assert.deepEqual(log.slice(2), ["2:a", "2:b"]); worker.close();
+  }
+  { // The late word of a worker that was replaced says nothing of the one that took its place.
+    const {worker, ios} = make(); await worker.run("a");
+    ios[0].lost(Error("Out of memory")); await worker.run("b"); ios[0].lost(Error("late"));
+    assert.deepEqual([ios[1].alive, ios[1].closed, worker.state], [true, undefined, "ready"]); worker.close();
+  }
+  { // A worker that has begun one request says nothing of the others: each has its own time.
+    const {worker, ios, faults} = make({silenceMs: () => 60}); faults.push("hangs", "hangs");
+    const b = said(worker.run("b")), a = said(worker.run("a"));
+    const tell = setInterval(() => ios[0].heard("a"), 10);
+    assert.equal(await Promise.race([b, pause(400).then(() => "still waiting")]), "worker-lost"); clearInterval(tell); await a; worker.close();
   }
   { // What holds a worker is listed, and one at rest can be let go from outside. That says nothing about failures.
     let busy = false;

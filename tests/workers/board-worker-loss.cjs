@@ -29,7 +29,7 @@ function open() {
 }
 // id: the kernel's name for it; ask(op) -> its answer; type: the message that asks; ways: how many ways it has to start
 // a worker; short: its waiting times, made shorter
-async function losses({id, ops, ask, type, ways, close, short}) {
+async function losses({id, ops, ask, type, ways, close, short, revision}) {
   // (Each from a new worker, as after a loss: what one has checked before shows in its counts.)
   const whole = {}, run = op => m => m.type === type && (m.operation ?? (m.probe ? "probe" : "refill")) === op;
   for (const op of ops) { close(); const {value, error} = await ended(ask(op)); assert.ok(!error, op + ": " + error?.message); whole[op] = plain(value); }
@@ -41,11 +41,13 @@ async function losses({id, ops, ask, type, ways, close, short}) {
     assert.ok(isDeepStrictEqual(plain(value), whole[op]), op + " " + how + ": the same answer");
     assert.deepEqual([threads.left(), threads.started.length - before, threads.alive()], [0, 1, 1], op + " " + how);
     const row = F.record().at(-1);
-    assert.deepEqual([row.service, row.kind, row.attempt, row.outcome], [id, "crash", 1, "restarted"]);
+    assert.deepEqual([row.service, row.kind, row.attempt, row.outcome, row.revision], [id, "crash", 1, "restarted", revision()]);
   }
   const [op] = ops;
   { // Lost while the board is being sent, and with nothing asked.
+    const time = Date.now();
     threads.started.at(-1).die(); await until(() => !threads.alive());
+    assert.ok(F.record().at(-1).time >= time, "it is known when it happens, not when the next one asks");
     lose(m => m.type === "definitions" || m.type === "items");
     const {error} = await ended(ask(op));
     assert.equal(error?.code, "service-failed", "two in a row, one of them found late");
@@ -101,7 +103,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const {project, doc, defs} = open(), client = C.create(), item = {...doc.items.find(i => i.kind === "via" || i.kind === "track")};
     const refill = probe => client.refill(doc, defs, project, U, new Set(), {}, () => true, probe);
-    await losses({id: "refill", ops: ["refill", "probe"], type: "refill", ways: 2, short: {120000: 4000}, close: () => client.close(),
+    await losses({id: "refill", ops: ["refill", "probe"], type: "refill", ways: 2, short: {120000: 4000}, close: () => client.close(), revision: () => U.documentVersions(doc, project).seq,
       ask: op => refill(op === "probe")});
     // A refill ahead of the drop is given up with its worker; the drop's own is answered.
     for (const how of ["asked", "answered"]) {
@@ -116,7 +118,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   {
     const {project, doc, defs} = open(), session = {}, version = U.documentVersions(doc, project);
-    await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(),
+    await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(), revision: () => version.seq,
       ask: operation => C.check(doc, defs, project, () => true, {operation, version, budget: 1e6, checkPours: true, shorts: true, unrouted: true, extra: "acuteAngle", nets: ["GND"], seedOnline: false}, session)});
     assert.ok(sources > 10 && globalThis.WaffleDRCWorkerSource === undefined, "each worker's source text is loaded for it, and let go");
   }
