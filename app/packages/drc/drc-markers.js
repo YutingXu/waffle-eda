@@ -961,8 +961,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // The live marker under a screen point of a pane, within the drawn marker's reach (P.hit). Markers
   // merged on screen answer as one: the group's worst (and first) violation; F8 still steps through each.
   function markerAt(host, pane, list, clientX, clientY, waived, publication) { return groupAt(host, pane, list, clientX, clientY, waived, publication)?.v || null; }
-  // The same marker as a group, with lazily projected world boxes for the hover card.
-  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null) {
+  // The same marker as a group, with lazily projected world boxes for the hover card. only(v): the findings that count.
+  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null, only = null) {
     if (!visible || !list?.length && !waived?.length) return null;
     const doc = host.docById?.(pane.docId) || host.doc();
     if (doc?.kind !== "pcb") return null;
@@ -971,9 +971,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
-    const {index} = plan, rows = index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live);
-    const members = rows.map(index ? index.v : r => r.v);
-    return {v: mark.v, members, at: mark.at, reach: mark.reach,
+    const {index} = plan, of = index ? index.v : r => r.v, takes = x => !only || only(of(x));
+    const rows = (index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live)).filter(takes);
+    const members = rows.map(of);
+    if (only && !members.length) return null;
+    return {v: only && !only(mark.v) ? members[0] : mark.v, members, at: mark.at, reach: mark.reach,
       get boxes() { return rows.map(index ? index.box : r => r.row.box).filter(Boolean); },
       get findings() { return members.map(v => WaffleDRCFindings.fromDRC(v, doc.id)); }};
   }

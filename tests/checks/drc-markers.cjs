@@ -292,6 +292,9 @@ test("dense cached marker paths draw the same ordered strokes as a fresh immedia
   const zoomed = s => ({docId: b.id, canvas: rec.canvas, view: {scale: () => s, worldToScreen: p => [p[0] * s, p[1] * s]}});
   assert.equal(M.markerAt(host, zoomed(10), [warn, err], 100, 100), err, "merged: the error stands for the group");
   assert.equal(M.markerAt(host, zoomed(400), [warn, err], 4000, 4000), warn, "apart: the warning under the pointer");
+  // Of a board whose check is half done, only the findings that count answer.
+  const takes = v => M.groupAt(host, zoomed(10), [warn, err], 100, 100, null, null, null, null, x => x === v), only = takes(warn);
+  assert.equal(only.v, warn); assert.deepEqual(only.members, [warn]); assert.equal(takes(null), null);
   U.reset();
 });
 

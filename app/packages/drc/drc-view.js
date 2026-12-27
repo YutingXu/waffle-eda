@@ -132,7 +132,7 @@ globalThis.WaffleDRCView = (() => {
     state.published = batch || !shorts ? list : state.shorts?.length ? rest.concat(state.shorts) : rest;
     state.publishedRest = shorts ? {of:state.published, rest} : null;
     state.publishedAt = key;
-    if (!batch && state.poursAt !== key && needsPourCheck(d)) {
+    if (!batch && !hosted() && state.poursAt !== key && needsPourCheck(d)) {
       if (!held) pending(d);
       // The findings wait for poured copper, so its check must be on its way. The view attaches (and plans
       // "drc") after the board opened, and nothing else plans pour clearance until the next edit.
@@ -140,9 +140,16 @@ globalThis.WaffleDRCView = (() => {
       return;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
-    if (!batch && connected && !connectedNow(d, state)) {
+    const joining = !batch && connected && !connectedNow(d, state);
+    if (joining && !WaffleFollow.pending("drc-shorts", d) && !WaffleFollow.running("drc-shorts")) WaffleFollow.plan("drc-shorts");
+    if (joining || !batch && halves(d) && state.poursAt !== key) {
       if (!held) pending(d);
-      if (!WaffleFollow.pending("drc-shorts", d) && !WaffleFollow.running("drc-shorts")) WaffleFollow.plan("drc-shorts");
+      if (!held && half(d)) {
+        const last = [...state.pours || EMPTY, ...shorts && state.shorts || EMPTY];
+        applyMarkerLists(d, last.length ? rest.concat(last) : rest, () => showing(d));
+        publish(d, true);
+        offerFixes(fresh(d, shown.get(d.id)));
+      }
       return;
     }
     const replacesBatch = held && list !== state.heldBatch;
@@ -237,8 +244,9 @@ globalThis.WaffleDRCView = (() => {
   }
   // The board's online net-wide findings: the board worker's, then (hosted) the un-routed nets of the editor's
   // connectivity at this revision, in its airwires' order. The same list while neither changed.
+  // While they are pending they are the ones last found.
   function onlineNetWide(d) {
-    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) ? state.unrouted : null;
+    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && (half(d) || connectedNow(d, state)) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
     if (c && c.nw === nw && c.un === un) return c.list;
@@ -248,14 +256,16 @@ globalThis.WaffleDRCView = (() => {
     const K = globalThis.WaffleChecks;
     if (!K || !a) return;
     // Net-wide results come from batch DRC when current, else incrementally updated net-wide findings (batch: false keeps batch-only waivers non-stale).
-    const batch = !pending && batchCurrent(d), raw = batch ? last.result : (!pending ? onlineNetWide(d) : null);
+    const batch = !pending && batchCurrent(d), raw = batch ? last.result : !pending || half(d) ? onlineNetWide(d) : null;
+    // (Before an edit's check has any answer, what the board shows stays, as its markers do.)
+    if (pending && !raw && halves(d) && checkComing(d) && netWide.has(d)) { K.publish(d.id, "drc-net", netWide.get(d).list, a, {batch, pending}); return; }
     const key = batch ? raw : raw?.length ? raw : null;
     if (!key) { netWide.delete(d); K.publish(d.id, "drc-net", EMPTY, a, {batch}); return; }
     let held = netWide.get(d);
     if (!held || held.key !== key || held.waivers !== d.drcWaivers || held.batch !== batch) {
       netWide.set(d, held = {key, waivers: d.drcWaivers, batch, list: batch ? netWideOf(d) : unwaived(d, raw)});
     }
-    K.publish(d.id, "drc-net", held.list, a, {batch});
+    K.publish(d.id, "drc-net", held.list, a, {batch, ...(pending ? {pending} : null)});
   }
   function publish(d, pending = false, unavailable = null) {
     const K = globalThis.WaffleChecks;
@@ -305,10 +315,12 @@ globalThis.WaffleDRCView = (() => {
   // older request; a late reply cannot publish to a replacement board.
   function workerCheck(d, operation, options = {}, eligible = () => true) {
     const project = host.project(), state = stateFor(d), key = stamp(d);
+    // An online check goes on when copper lands: its answer says which copper it is of (land()).
+    const of = operation === "online" ? authored : stamp, at = of(d);
     stopJob(d, state);
-    const job = state.job = {operation,key};
+    const job = state.job = {operation, key, half:options.copper === false, stays:() => at === of(d)};
     const still = () => state.job === job && checkedProject === project && checks.get(d) === state &&
-      project.documents.includes(d) && key === stamp(d) && eligible();
+      project.documents.includes(d) && job.stays() && eligible();
     const run = async () => {
       const modules = ["WaffleLivePourClient","WaffleRules",
         ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])].filter(name => !globalThis[name]);
@@ -417,9 +429,12 @@ globalThis.WaffleDRCView = (() => {
   // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
   const outerOf = v => v.outer - (v.meanders || 0);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
+  const versionText = v => v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : host?.revision?.() ?? 0;
+  // The board as it was made, without the copper poured from it: what a refill leaves as it was.
+  const authored = d => versionText(boardVersion(d));
   function stamp(d) {
     const v = boardVersion(d);
-    return v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.pours, v.others].join("/") : host?.revision?.() ?? 0;
+    return v ? versionText(v) + "/" + v.pours : versionText(v);
   }
   const current = d => !!d && checks.get(d)?.readyAt === stamp(d);
   const holdsBatch = (state, key) => !!state?.heldBatch && state.readyAt === key;
@@ -436,15 +451,41 @@ globalThis.WaffleDRCView = (() => {
       checks.set(d, state);
     }
   }
-  const findCurrent = id => current(host?.docById?.(id) || visibleBoards().find(d => d.id === id));
+  const docOf = id => host?.docById?.(id) || visibleBoards().find(d => d.id === id);
   const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
   const checksPours = (d, options = onlineMode) => !!R()?.pourChecks(d,options).length;
-  const needsPourCheck = d => checksPours(d) &&
-    (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
+  const holdsPours = d => !!d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon");
+  const needsPourCheck = d => checksPours(d) && holdsPours(d);
+  // On a board with pours the board worker's findings come in two halves while a refill is owed: those that do not depend
+  // on the poured copper at once, the others once the copper is there for good (the check's client below). Until then the
+  // last found are kept, and count as pending: they can be seen, but not picked. onlineAt: the authored board the first
+  // half is of; poursAt: the revision, copper included, that the second is of.
+  function halves(d) {
+    const state = checks.get(d);
+    if (!hosted() || !state) return false;
+    const at = authored(d);
+    if (state.halvesAt !== at) { state.halvesAt = at; state.halves = holdsPours(d); }
+    return state.halves;
+  }
+  const owesCopper = d => !!globalThis.WafflePolygonPour?.live?.owes?.(d);
+  const copperSettled = d => globalThis.WafflePolygonPour?.live?.settled?.(d);
+  // Whether a finding depends on the poured copper: the board worker says of which rule types they do (rules.js poured).
+  const ofCopper = (state, v) => isPourFinding(v) || v.type === "short" || v.type === "unrouted" || !!state.poured?.includes(v.type);
+  // The first half is of the board as it is, and the second is not, or not yet.
+  const half = d => { const state = d && checks.get(d); return !!state && state.readyAt !== stamp(d) && state.errorAt !== stamp(d) && state.onlineAt === authored(d) && halves(d); };
+  // Of a list of the board's findings, those that are current. The same list while it is the same.
+  const freshLists = new WeakMap();
+  function fresh(d, list) {
+    if (!list?.length || current(d) || dragState?.active && dragState.doc === d) return list || EMPTY;
+    if (!half(d)) return EMPTY;
+    let kept = freshLists.get(list);
+    if (!kept) { const state = checks.get(d); freshLists.set(list, kept = list.filter(v => !ofCopper(state, v))); }
+    return kept;
+  }
   // A board whose check is on its way keeps its previous findings until the new result publishes;
   // the check store marks them pending. Without a coming check they are withdrawn.
   const checkComing = d => manual?.doc === d || enabled && !homeOpen() && visibleBoards().includes(d);
-  const showing = d => current(d) || !!d && (checks.get(d)?.netMarkersAt === stamp(d) || checks.get(d)?.pendingAt === stamp(d) && checks.get(d).errorAt !== stamp(d));
+  const showing = d => current(d) || half(d) || !!d && (checks.get(d)?.netMarkersAt === stamp(d) || checks.get(d)?.pendingAt === stamp(d) && checks.get(d).errorAt !== stamp(d));
   function pending(d) {
     const state = stateFor(d), key = stamp(d);
     if (state.pendingAt === key) return;
@@ -453,13 +494,14 @@ globalThis.WaffleDRCView = (() => {
     if (checkComing(d)) release(d); else withdraw(d);
     publish(d, true);
   }
-  // Markers are not interactive until the board's result is current.
+  // Markers are not interactive until the board's result, or their half of it, is current.
   function release(d) {
-    const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
-    if (active.includes(focused) || waived.includes(focused)) focused = null;
-    if (active.includes(hover) || waived.includes(hover)) hover = null;
-    if (host.doc() === d && (active.length || waived.length)) globalThis.WaffleDRCMarkers?.clickedEmpty?.(host);
-    return active.length || waived.length;
+    const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY, had = active.length || waived.length;
+    const listed = v => active.includes(v) || waived.includes(v), stays = half(d) ? v => !!v && !ofCopper(checks.get(d), v) && listed(v) : () => false, goes = v => listed(v) && !stays(v);
+    if (host.doc() === d && had && !stays(globalThis.WaffleDRCInspector?.current?.() ?? focused)) globalThis.WaffleDRCMarkers?.clickedEmpty?.(host);
+    if (goes(focused)) focused = null;
+    if (goes(hover)) hover = null;
+    return had;
   }
   function withdraw(d) {
     const had = release(d);
@@ -491,7 +533,7 @@ globalThis.WaffleDRCView = (() => {
   function needsCheck(d) {
     const s = stateFor(d), key = stamp(d);
     if (s.errorAt === key) return false;
-    if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays());
+    if (hosted()) return (s.onlineAt !== authored(d) || halves(d) && s.poursAt !== key) && !(manual?.doc === d && manual.stays());
     const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
     return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || outerOf(a) !== outerOf(b) ||
@@ -598,13 +640,14 @@ globalThis.WaffleDRCView = (() => {
         manual = null;
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
-        state.poursAt = checksPours(d,options) ? stamp(d) : null;
+        state.poursAt = checksPours(d,options) || !checksPours(d) ? stamp(d) : null;
+        state.poured = checked.poured;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
         if (boardShorts(d)) {state.shorts = result.violations.filter(v => v.type === "short" && !v.poured); list = list.filter(v => v.type !== "short").concat(state.shorts);}
         // (and its un-routed nets, which the editor keeps apart from the board worker's net-wide findings)
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
-        state.onlineAt = seeded ? versionAtStart : null;
+        state.onlineAt = seeded ? authored(d) : null;
         state.wantsStore = wantsStore;
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && x.type === "unrouted")), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
@@ -670,7 +713,7 @@ globalThis.WaffleDRCView = (() => {
     globalThis.WaffleChecks?.attach?.(h);
     // The first check of a board records the journal first (unrecorded "sync"): checked against the
     // journal's versions, the first edit after opening is incremental (unrecorded, it was a full check).
-    WaffleFollow.client({id:"drc", owner:"drc", key:d => "online-drc:" + d.id, reads:stamp, unrecorded:"sync", drag:"go",
+    WaffleFollow.client({id:"drc", owner:"drc", key:d => "online-drc:" + d.id, reads:d => hosted() ? authored(d) : stamp(d), unrecorded:"sync", drag:"go",
       // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
       dispatch:rank => hosted() && rank === "check" && !globalThis.WaffleUndoStore?.unrecorded?.(),
       // The edit's live pour preview goes first. Receiving a check reply (a copy of every finding, then the
@@ -682,14 +725,23 @@ globalThis.WaffleDRCView = (() => {
       onDocument:bindProject,
       *start(d, slice) {
         if (hosted()) {
-          const run = check(slice, d, true, {});
-          if (!run) return null;
-          let landed, checked;
-          stateFor(d).landing = new Promise(done => {landed = done;});
-          try {
-            try {checked = yield run.answer;} catch (e) {return run.report(e);}
-            return run.land(checked);
-          } finally {landed();}
+          // One pass for an edit: what does not depend on the copper is asked at once, the rest when no refill is owed
+          // any more. Both are one request on a board whose copper stays, or that has none.
+          let shown = null;
+          while (needsCheck(d)) {
+            const state = stateFor(d);
+            if (state.onlineAt === authored(d) && halves(d) && owesCopper(d)) {yield copperSettled(d); continue;}
+            const run = check(slice, d, true, {});
+            if (!run) return shown;
+            let landed, checked;
+            state.landing = new Promise(done => {landed = done;});
+            try {
+              try {checked = yield run.answer;} catch (e) {return run.report(e);}
+              shown = run.land(checked);
+              if (!shown) return null;
+            } finally {landed();}
+          }
+          return shown;
         }
         const work = {};
         try {
@@ -821,7 +873,7 @@ globalThis.WaffleDRCView = (() => {
   }
   let shortsLoad = null;
   function connectionsClient() {
-    WaffleFollow.client({id:"drc-shorts", owner:"drc", key:d => "drc-shorts:" + d.id, reads:stamp, rank:() => "check", unrecorded:"sync",
+    WaffleFollow.client({id:"drc-shorts", owner:"drc", key:d => "drc-shorts:" + d.id, reads:authored, rank:() => "check", unrecorded:"sync",
       drag:d => dragging(d) ? "pause" : "go",
       enabled:() => enabled, docs:() => visibleBoards(),
       due:d => {
@@ -836,14 +888,16 @@ globalThis.WaffleDRCView = (() => {
         const U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive;
         let revision, project, defs, copper, readers, r;
         do {
+          // (they join through the pours: read once the copper is there)
+          if (halves(d) && owesCopper(d)) yield copperSettled(d);
           revision = stamp(d); project = host.project(); defs = host.defs(); readers = copperReaders(); copper = copperRead(d);
           // (the ratsnest's pass, when it runs already)
           const work = live.stages(d, defs, U, undefined, {project});
           try {
             for (r = work.next(); !r.done; r = work.next()) yield r.value ? WaffleFollow.WAIT : undefined;
           } finally {work.return();}
-        } while (copper === "pending" && copperRead(d) !== copper);
-        if (revision !== stamp(d) || !r.value) return null;
+        } while (revision !== stamp(d) || copper === "pending" && copperRead(d) !== copper);
+        if (!r.value) return null;
         // (the result may be the one the ratsnest holds: it is read, and the findings keep nothing of it)
         const state = stateFor(d), rules = rulesOf(d, project), compiled = R().compiled(d, {rules, defs, project});
         state.shorts = boardShorts(d) ? R().shortFindings(d, defs, rules, r.value, {project, compiled}) : null;
@@ -859,7 +913,7 @@ globalThis.WaffleDRCView = (() => {
   // (a folder opened and not edited yet has no journal: a second request would send its board worker the whole
   // board again, and the checked state goes with the old one. The first edit's check asks for the store.)
   function certsClient() {
-    WaffleFollow.client({id:"drc-certs", owner:"drc", key:d => "drc-certs:" + d.id, reads:stamp, unrecorded:"sync",
+    WaffleFollow.client({id:"drc-certs", owner:"drc", key:d => "drc-certs:" + d.id, reads:certsStamp, unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project()) : stateFor(d).engine.wantsStore(),
       *start(d) {
@@ -923,18 +977,24 @@ globalThis.WaffleDRCView = (() => {
     const key = stamp(d), reportFailure = error => {if (checks.get(d) === state && key === stamp(d) && visibleBoards().includes(d)) unavailable(d, error);};
     if (!holdsBatch(state, key) && (!current(d) || needsCheck(d))) pending(d);
     if (hosted()) {
-      if (state.onlineAt === key) return scheduled ? null : {mode:"none",violations:state.published,complete:state.errorAt !== key,dirty:0,ms:0};
-      const answer = state.job?.operation === "online" && state.job.key === key ? state.job.promise : workerCheck(d,"online",{checkPours:state.poursAt !== key},
+      const at = authored(d), copper = !(halves(d) && owesCopper(d));
+      if (state.onlineAt === at && (!copper || !halves(d) || state.poursAt === key)) return scheduled ? null : {mode:"none",violations:state.published,complete:state.errorAt !== key,dirty:0,ms:0};
+      const answer = state.job?.operation === "online" && state.job.half === !copper && state.job.key === key ? state.job.promise : workerCheck(d,"online",{checkPours:state.poursAt !== key,...(copper ? null : {copper})},
         () => enabled && !homeOpen() && visibleBoards().includes(d) && manual?.doc !== d);
       // Shown when it lands: for WaffleFollow that is when nothing holds the check any more.
       const land = checked => {
-        if (checks.get(d) !== state || stamp(d) !== key || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
-        if (state.onlineAt === key) return checked;
+        if (checks.get(d) !== state || authored(d) !== at || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
+        if (state.onlineAt === at && (!copper || state.poursAt === key)) return checked;
         const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
-        state.onlineAt = key; state.wantsStore = checked.wantsStore;
+        state.onlineAt = at; state.wantsStore = checked.wantsStore; state.poured = checked.poured;
         if (checked.netWide !== undefined) state.netWide = checked.netWide;
         if (pours) state.pours = pours;
-        state.poursAt = key;
+        if (copper) state.poursAt = key;
+        else if (checked.gone?.length) {
+          // What is kept from the pass before is not of an object that is gone.
+          const gone = new Set(checked.gone), here = v => !gone.has(v.id) && !gone.has(v.otherId);
+          state.shorts = state.shorts?.filter(here); state.unrouted = state.unrouted?.filter(here);
+        }
         if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true);
         else if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
@@ -1103,7 +1163,7 @@ globalThis.WaffleDRCView = (() => {
     for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d))) pending(d);
     for (const d of checkedProject?.documents || []) {
       const state = checks.get(d), job = state?.job;
-      if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);
+      if (job && (!job.stays() || job.operation === "online" && !visible.has(d))) stopJob(d, state);
     }
     // A board that left the view keeps its mirror only until its idle timer runs out.
     // A board that left the view keeps its mirror only until its idle timer runs out; a board that
@@ -1557,8 +1617,8 @@ globalThis.WaffleDRCView = (() => {
     const publication = markerPublications.get(pane.docId);
     if (!publication || !globalThis.WaffleDRCMarkers) return null;
     const d = host?.docById?.(pane.docId) || host?.doc();
-    if (d?.id !== pane.docId || !current(d)) return null;
-    return WaffleDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover) || null;
+    if (d?.id !== pane.docId || !current(d) && !half(d)) return null;
+    return WaffleDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover, current(d) ? null : v => !ofCopper(checks.get(d), v)) || null;
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.v || null;
 
@@ -1641,13 +1701,14 @@ globalThis.WaffleDRCView = (() => {
     }, true);
   }
   C?.ready(attach);
-  const liveMap = (map, docId) => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? map.get(docId) || EMPTY : EMPTY;
+  const liveMap = (map, docId) => { const d = docOf(docId); return d ? fresh(d, map.get(docId)) : EMPTY; };
   return {toMessages, online, signature, reachOf, pick, run, check, boardCheck, checkNet, previewDrag, cancelDragPreview: restoreDrag,
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,
     refresh, setEnabled, enabled: () => enabled, budget: () => budget,
     setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) { checks = new WeakMap(); schedule(); } },
     retype, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
-    netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); return !d ? EMPTY : batchCurrent(d) ? netWideOf(d) : unwaived(d, onlineNetWide(d) || EMPTY); },
+    netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); if (!d) return EMPTY; if (batchCurrent(d)) return netWideOf(d);
+      const list = unwaived(d, onlineNetWide(d) || EMPTY); return half(d) ? fresh(d, list) : list; },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
     focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
     markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
