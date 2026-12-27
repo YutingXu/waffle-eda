@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
+if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
 // Runs a job of WaffleJobs for the page: a worker of its own, used for all its requests. The page itself never
 // computes a request; when no worker can start or it dies twice, the job fails and says so.
 //   run(kind, input, {key, cause, revision}) -> {id, done, cancel(), subscribe(fn(progress)) -> stop()}
@@ -21,6 +23,7 @@
 // Anything else is a broken worker. A lost request is asked again, so its input is cloned, and the page keeps its own. For
 // an input that is large and can be had again, give a function() -> {job, transfer}, or a promise of it: it is called for
 // each ask, and what it throws ends the job. The page then holds no copy while the worker works.
+//   lasting({service, start, restore, ...})   the one worker of a service that holds state: below
 // A job's error has code "worker-not-started", "worker-lost" (twice) or "worker-silent" when that is why it failed.
 globalThis.WaffleJobHost = (() => {
   const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace;
@@ -257,5 +260,133 @@ globalThis.WaffleJobHost = (() => {
       subscribe(fn) { if (over) return () => {}; watching.add(fn); if (progress) fn(progress); return () => watching.delete(fn); }
     });
   }
-  return Object.freeze({run, ask, open, task});
+  /** One worker that is kept for what it holds, and replaced when it is lost: a service of WaffleFaults, which says
+   *  whether it is started again. What waited is asked again then, each request alone, so that one which loses its worker
+   *  again is known: it fails, and the others go on.
+   *    service      for WaffleFaults.service; name is also in the messages
+   *    start(heard) -> io, or a promise of it: {run(...args) -> promise, close(error)}. Once its worker is gone every run
+   *                 rejects with code "worker-lost". One whose worker lives, but no longer holds what it needs, rejects
+   *                 with "worker-outdated". heard() says that the worker has begun: the time it may be silent starts again
+   *    restore(io, n)   the one place where a new worker is told what it starts from; n counts the workers before it. May
+   *                 be a promise. Returns nothing, or a function(...args) -> the error of a request that no longer holds
+   *    told(...args)    this request only tells the worker what its owner knows: lost, it is done
+   *    silenceMs(begun, ...args)   how long this request may go without an answer (0: for ever). Then it fails, and is
+   *                 not asked again: it would most likely hang again
+   *    idleMs, keep()   a worker that nothing was asked of for so long is let go, unless keep() says no
+   *    revision()   the design's, for the record of failures
+   *  -> {run(...args) -> promise with drop(error), which gives the request up; open() starts the worker ahead of its
+   *      first request; close(error) ends it with all that waits: the next request begins anew; state} */
+  function lasting({service, start, restore = () => null, told = () => false, silenceMs = () => 0, idleMs = Infinity, keep = () => false, revision}) {
+    const F = globalThis.WaffleFaults, requests = new Set(), coded = (text, code, cause) => Object.assign(Error(text, {cause}), {code});
+    let key = 0, io = null, stands = null, started = 0, renewing = null, idle = 0, why = null, next = null;   // why, next: the last loss, and what was decided
+    function left(request) { clearTimeout(request.timer); const waited = requests.delete(request); rest(); return waited; }
+    function done(request, value) { if (left(request)) request.resolve(value); }
+    function fail(request, error) { if (left(request)) request.reject(error); }
+    const failed = () => coded("The " + service.name + " stopped: its background worker failed " + (service.restarts + 1) + " times in a row. " + why.message, "service-failed", why);
+    const launch = heard => { started++; return start(heard); };
+    // The worker is gone: once for each. What it was asked ends or waits again as each answer comes (ask): one that was
+    // answered before it was lost is not asked again. What it was not asked yet waits for the next, or has failed.
+    function gone(was, kind, error) {
+      if (was !== io) return;
+      io = stands = null; why = error;
+      next = F.lost(key, kind, revision?.());
+      for (const request of requests) {
+        clearTimeout(request.timer);
+        if (next.do === "fail" && !request.asked) fail(request, failed());
+      }
+      was.close(error);
+      globalThis.console?.warn?.("A background worker was lost (" + service.name + "). " + error.message);
+    }
+    function ended(request, error) {
+      request.asked = null; clearTimeout(request.timer);
+      if (told(...request.args)) done(request, true);
+      else if (error.code === "worker-outdated") return;
+      else if (next.do === "fail") fail(request, failed());
+      else if (!next.again) fail(request, error);
+      else if (!error.hung && ++request.losses > 1)
+        fail(request, coded("The " + service.name + " stopped twice on the same step. If memory is short, close other projects, then try again. " + error.message, "worker-stopped", error));
+    }
+    function listen(request, begun) {
+      clearTimeout(request.timer);
+      const ms = silenceMs(begun, ...request.args);
+      if (ms) request.timer = setTimeout(() => {
+        const was = request.asked, error = Object.assign(coded("The " + service.name + " stopped responding.", "worker-lost"), {hung: true});
+        fail(request, error);
+        gone(was, "silent", error); send();
+      }, ms);
+    }
+    function send() {
+      if (renewing) return;
+      if (!requests.size) { rest(); return; }
+      clearTimeout(idle); idle = 0;
+      if (!stands) { renew(); return; }
+      const alone = [...requests].some(request => request.losses);
+      for (const request of requests) {
+        if (!request.asked) ask(request);
+        if (alone) break;
+      }
+    }
+    function ask(request) {
+      const asked = request.asked = io;
+      listen(request, false);
+      asked.run(...request.args).then(value => { if (asked === io) F.ok(key); done(request, value); }, error => {
+        const lost = error?.code === "worker-lost";
+        if (lost) gone(asked, "crash", error);
+        else if (asked === io) F.ok(key);
+        if (!requests.has(request)) return;
+        if (!lost && error?.code !== "worker-outdated") { fail(request, error); return; }
+        ended(request, error);
+        if (!lost && asked === io && !renewing) renew();   // it is told again what it starts from
+      }).then(send);
+    }
+    // Gives a worker what it starts from, a new one if there is none. What cannot start fails all that waits.
+    async function renew() {
+      const mine = renewing = {};
+      let fresh = io;
+      try {
+        if (!fresh) fresh = launch(() => { for (const request of requests) if (request.asked && request.asked === io) listen(request, true); });
+        if (fresh.then) fresh = await fresh;
+        if (renewing !== mine) { fresh.close(); return; }
+        io = fresh;
+        const given = restore(io, started - 1), holds = given?.then ? await given : given;
+        if (renewing !== mine) return;
+        stands = holds || (() => null);
+        for (const request of requests) { const error = stands(...request.args); if (error) fail(request, error); }
+      } catch (error) {
+        if (renewing !== mine) return;
+        if (io || !fresh?.run) next = F.lost(key, error?.code === "worker-lost" ? "crash" : "start", revision?.());   // (else gone has said so)
+        io = stands = null; why = error; fresh?.close?.();
+        for (const request of requests)
+          if (told(...request.args)) done(request, true); else fail(request, next.do === "fail" ? failed() : error);
+      }
+      renewing = null;
+      send();
+    }
+    function rest() {
+      if (!io || idle || renewing || requests.size || idleMs === Infinity) return;
+      idle = setTimeout(() => { idle = 0; if (keep()) rest(); else letGo(); }, idleMs);
+      idle.unref?.();
+    }
+    function letGo(error) { const was = io; io = stands = null; was?.close(error); }
+    return Object.freeze({
+      get state() { return key ? F.state(key) : "ready"; },
+      open() { if (!io) { key ||= F.service(service); io = launch(() => {}); } },
+      run(...args) {
+        key ||= F.service(service);
+        if (F.state(key) === "failed") return Object.assign(Promise.reject(failed()), {drop() {}});
+        const request = {args, asked: null, losses: 0, timer: 0}, answer = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
+        requests.add(request); send();
+        return Object.assign(answer, {drop: error => { fail(request, error); }});
+      },
+      close(error) {
+        renewing = null;
+        for (const request of requests) fail(request, error);
+        letGo(error);
+        clearTimeout(idle); idle = 0;   // (last: the end of a request starts it)
+        if (key) F.close(key);
+        key = 0;
+      }
+    });
+  }
+  return Object.freeze({run, ask, open, task, lasting});
 })();

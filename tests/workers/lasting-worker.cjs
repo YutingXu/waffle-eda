@@ -1,0 +1,170 @@
+"use strict";
+// The one lasting worker of a service that holds state (app/shell/loader-workers/job-host.js lasting), on stand-ins for
+// its worker: each way it can be lost, for each of the three recoveries. Whatever happens, every request ends, and once.
+// (Each service has its own suite with its real worker: folder-worker-loss.cjs, and *-worker-loss.cjs beside this file.)
+const assert = require("node:assert/strict");
+require("../../app/shell/loader-workers/job-host.js");
+const F = WaffleFaults, H = WaffleJobHost, warn = console.warn;
+console.warn = () => {};
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const lostError = () => Object.assign(Error("Out of memory"), {code: "worker-lost"});
+const said = promise => Promise.race([promise.then(value => value, error => error.code || error.message), pause(3000).then(() => "never ended")]);
+
+// faults: what the next requests meet, in order: "dies" (with all that was asked), "hangs", "outdated", or an error's text.
+function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
+  const log = [], faults = [], ios = [];
+  let blocked = 0, retried = 0;
+  const service = {id: "test", owner: "test", recovery, restarts, name: "test check", retried: () => retried++};
+  const worker = H.lasting({service, start(heard) {
+    if (blocked) { blocked--; throw Error("Workers are blocked."); }
+    const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, waiting,
+      die() { io.alive = false; for (const reject of [...waiting]) reject(lostError()); waiting.clear(); },
+      run(x) {
+        if (!io.alive) return Promise.reject(lostError());
+        log.push(n + ":" + x);
+        return new Promise((resolve, reject) => {
+          waiting.add(reject);
+          const fault = faults.shift(), end = (how, v) => setTimeout(() => { if (waiting.delete(reject)) how(v); }, 0);
+          if (fault === "dies") setTimeout(io.die, 0);
+          else if (fault === "outdated") end(reject, Object.assign(Error("outdated"), {code: "worker-outdated"}));
+          else if (fault === "hangs") return;
+          else if (fault) end(reject, Error(fault)); else end(resolve, x + "!");
+        });
+      },
+      close(error) { io.alive = false; io.closed = (io.closed || 0) + 1; for (const reject of [...waiting]) reject(error || Error("closed")); waiting.clear(); }};
+    ios.push(io);
+    return options.later ? tick().then(() => io) : io;
+  }, ...options});
+  return {worker, log, faults, ios, block: n => { blocked = n; }, retried: () => retried, alive: () => ios.filter(io => io.alive).length};
+}
+
+require("../support/async-suite.cjs")(async () => {
+  for (const later of [false, true]) {
+    const t = make({later}), {worker, log, faults} = t;
+    assert.deepEqual(await Promise.all([worker.run("a"), worker.run("b")]), ["a!", "b!"]);
+    faults.push(null, "dies");
+    assert.deepEqual(await Promise.all(["c", "d", "e"].map(x => said(worker.run(x)))), ["c!", "d!", "e!"], "one lost worker is replaced, and nobody notices");
+    assert.deepEqual(log, ["1:a", "1:b", "1:c", "1:d", "1:e", "2:d", "2:e"]);
+    assert.equal(worker.state, "ready");
+    t.ios[1].die();
+    assert.equal(await said(worker.run("f")), "f!", "one lost while idle is found by the next request");
+    faults.push("No such net.");
+    assert.equal(await said(worker.run("g")), "No such net.", "a worker's own error is the request's, and loses nothing");
+    assert.equal(t.ios.length, 3); assert.equal(t.alive(), 1);
+    worker.close(Error("closed")); assert.equal(t.alive(), 0);
+  }
+  { // Past its restarts the service has failed: all that waits ends, and nothing starts until someone tries again.
+    const {worker, faults, ios, log, retried, alive} = make();
+    let event = null;
+    const off = F.on(e => { event = e; });
+    faults.push("dies", null, "dies");
+    assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["service-failed", "service-failed"]);
+    assert.deepEqual([worker.state, event.state, ios.length, alive()], ["failed", "failed", 2, 0]);
+    await assert.rejects(worker.run("c"), /The test check stopped: its background worker failed 2 times in a row\. Out of memory/);
+    assert.deepEqual([ios.length, log], [2, ["1:a", "1:b", "2:a"]], "after a loss each goes alone");
+    F.retry(event.key); off();
+    assert.equal(retried(), 1);
+    assert.equal(await said(worker.run("d")), "d!");
+    worker.close();
+  }
+  { // An answer that was on its way when the worker was lost counts, and is not asked for again.
+    const t = make(), {worker, ios, log} = t;
+    const a = said(worker.run("a")), b = said(worker.run("b"));
+    t.faults.push(null, "dies");
+    const c = worker.run("c"), d = worker.run("d");
+    assert.deepEqual([await a, await b, await said(c), await said(d)], ["a!", "b!", "c!", "d!"]);
+    assert.deepEqual(log.filter(x => x.endsWith("c")), ["1:c"]); assert.equal(ios.length, 2); worker.close();
+  }
+  { // With restarts left, only the request that loses its worker twice fails.
+    const {worker, faults} = make({restarts: 5});
+    faults.push("dies", null, "dies");
+    assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["worker-stopped", "b!"]);
+    assert.equal(worker.state, "ready"); worker.close();
+  }
+  { // Silence: the request fails at once, and what waited behind it is asked again. heard() begins the time anew.
+    const limits = [], {worker, faults, ios, log} = make({silenceMs: (begun, x) => { limits.push((begun ? "begun " : "") + x); return begun ? 60 : 30; }});
+    faults.push("hangs", "hangs"); // (b is behind a: neither is answered)
+    const [a, b] = [said(worker.run("a")), said(worker.run("b"))];
+    assert.deepEqual([await a, await b], ["worker-lost", "b!"]);
+    assert.deepEqual([log, F.record().at(-1).kind, ios[0].closed], [["1:a", "1:b", "2:b"], "silent", 1]);
+    limits.length = 0; faults.push("hangs");
+    const c = said(worker.run("c"));
+    ios[1].heard();
+    assert.deepEqual([limits, await c], [["c", "begun c"], "worker-lost"]);
+    worker.close();
+  }
+  { // No start: the request fails with why, and the next one tries again.
+    const t = make({restarts: 1});
+    t.block(1);
+    assert.equal(await said(t.worker.run("a")), "Workers are blocked.");
+    assert.equal(await said(t.worker.run("b")), "b!");
+    t.ios[0].die(); t.block(3);
+    assert.equal(await said(t.worker.run("c")), "service-failed");
+    assert.equal(F.record().at(-1).kind, "start"); t.worker.close();
+  }
+  { // Discard: what was asked is given up, what waited is not asked twice, and the next request has a new worker.
+    const {worker, faults, log} = make({recovery: "discard", restarts: 2});
+    faults.push("dies");
+    assert.equal(await said(worker.run("a")), "worker-lost");
+    assert.equal(await said(worker.run("b")), "b!");
+    assert.deepEqual(log, ["1:a", "2:b"]); worker.close();
+  }
+  { // Replay: the new worker is told what it starts from before anything is asked, and what no longer holds is refused.
+    const given = [], {worker, faults, log} = make({recovery: "replay", restarts: Infinity, told: x => x === "word",
+      async restore(io, n) { given.push(n); await tick(); return x => n && x === "old" ? Object.assign(Error("changed"), {code: "refused"}) : null; }});
+    faults.push(null, "dies");
+    assert.deepEqual(await Promise.all(["a", "word", "old", "b"].map(x => said(worker.run(x)))), ["a!", true, "refused", "b!"]);
+    assert.deepEqual([given, log], [[0, 1], ["1:a", "1:word", "1:old", "1:b", "2:b"]]);
+    faults.push("outdated");
+    assert.equal(await said(worker.run("c")), "c!", "a worker that lives is told again");
+    assert.deepEqual(given, [0, 1, 1], "under the same number");
+    faults.push(...Array(8).fill("dies"));
+    for (let k = 0; k < 4; k++) assert.equal(await said(worker.run("d" + k)), "worker-stopped");
+    assert.equal(await said(worker.run("e")), "e!", "one without a limit is never given up"); worker.close();
+  }
+  { // A restore that fails ends what waits; the next request tries again.
+    let bad = 1;
+    const {worker, alive} = make({restarts: 3, restore: async () => { if (bad-- > 0) throw Error("The folder cannot be read."); }});
+    assert.equal(await said(worker.run("a")), "The folder cannot be read.");
+    assert.equal(alive(), 0); assert.equal(await said(worker.run("b")), "b!"); worker.close();
+  }
+  { // Dropped or closed at any moment: asked, waiting for a worker that is starting, or for one that was lost.
+    const {worker, ios, faults, log, alive} = make({later: true}), gone = Error("not wanted");
+    const a = worker.run("a"); a.drop(gone);
+    assert.equal(await said(a), "not wanted"); await tick(); await tick();
+    assert.deepEqual(log, []);
+    const b = worker.run("b"); worker.close(gone);
+    assert.equal(await said(b), "not wanted");
+    const c = worker.run("c"), started = ios.length; worker.close(gone);
+    assert.equal(await said(c), "not wanted"); await tick(); await tick();
+    assert.ok(ios.length >= started); assert.equal(alive(), 0, "a worker that was still starting is let go");
+    faults.push("dies");
+    const d = worker.run("d");
+    const first = ios.at(-1);
+    while (first.alive) await tick();
+    worker.close(gone);
+    assert.equal(await said(d), "not wanted"); await tick(); await tick();
+    assert.equal(alive(), 0);
+    assert.equal(await said(worker.run("e")), "e!", "after a close the next request begins anew"); worker.close();
+  }
+  { // An idle worker is let go after idleMs, unless something keeps it; the next request starts another.
+    let kept = true;
+    const {worker, ios, alive} = make({idleMs: 20, keep: () => kept});
+    await worker.run("a"); await pause(60);
+    assert.equal(alive(), 1); kept = false; await pause(60);
+    assert.equal(alive(), 0); assert.equal(worker.state, "ready");
+    assert.equal(await said(worker.run("b")), "b!"); assert.equal(ios.length, 2); worker.close();
+  }
+  { // Closed with a request under way, it leaves no idle timer: one would hold on to what the service was made for.
+    let asked = 0;
+    const {worker, faults} = make({idleMs: 20, keep: () => ++asked});
+    await worker.run("a"); faults.push("hangs");
+    const b = said(worker.run("b"));
+    await tick(); worker.close(Error("not wanted"));
+    assert.equal(await b, "not wanted"); await pause(60);
+    assert.equal(asked, 0);
+  }
+  console.warn = warn;
+  console.log("lasting-worker: ok");
+});

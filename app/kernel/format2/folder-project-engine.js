@@ -22,7 +22,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   const dataOf = globalThis.WaffleBase64.encode;
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
-  // A step names what only an earlier worker held (folder-project.js lastingWorker). worker-restarted: its operation has
+  // A step names what only an earlier worker held (folder-project.js projectWorker). worker-restarted: its operation has
   // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
   const replaced = code => Object.assign(Error("The project worker restarted during this step. Try again."),{code});
   const SPLICED_ABOVE = 65536; // bytes
