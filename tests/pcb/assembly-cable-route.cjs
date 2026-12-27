@@ -3,8 +3,10 @@
 // (assembly-fit.js): the length it needs, its folds, its solids in 3D and STEP, and what it goes through.
 const assert = require("node:assert/strict");
 const C = require("../support/cable-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
+let segCalls = 0;
+{ const own = globalThis.WaffleGeometry.segmentDistance; globalThis.WaffleGeometry.segmentDistance = (...a) => { segCalls++; return own(...a); }; }
 for (const m of ["step-export", "flex-fold", "step-import", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "assembly-cable-route", "assembly-fit"]) require(appFile(m + ".js"));
-const S = globalThis.WaffleAssembly, F = globalThis.WaffleAssemblyFit, R = globalThis.WaffleCableRoute, STEP = globalThis.WaffleSTEP, {header, slot, board, product} = C;
+const S = globalThis.WaffleAssembly, F = globalThis.WaffleAssemblyFit, R = globalThis.WaffleCableRoute, STEP = globalThis.WaffleSTEP, {header, slot, board, product, boardOf} = C;
 const near = (a, b, e = 1e-6, why = "") => assert.ok([].concat(a).every((v, i) => Math.abs(v - [].concat(b)[i]) <= e), why + " " + JSON.stringify(a) + " is not " + JSON.stringify(b));
 const X = [1, 0, 0], Y = [0, 1, 0], minus = v => v.map(x => -x + 0), end = (p, t, w) => ({p, t, w}), r = 9.45, STOCK = {width: 12.7, thickness: .9, radius: r}, PI = Math.PI;
 // The area inside a loop of lines and arcs.
@@ -127,14 +129,46 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
   const stack = ribbon([0, 0, 25], [0, 0, 0]), [best] = stack.length({propose: true}).cables[0].proposals;
   assert.equal(best.free, true);
   assert.equal(through(take(stack, best)), false);
-  assert.equal(through(take(stack, {...best, faces: Object.fromEntries(Object.keys(best.faces).map(k => [k, "front"])), along: Object.fromEntries(Object.keys(best.along).map((k, i) => [k, i * 81.6]))})), true, "the shorter one goes through a board");
+  assert.deepEqual(kinds(take(stack, {...best, faces: Object.fromEntries(Object.keys(best.faces).map(k => [k, "front"])), along: Object.fromEntries(Object.keys(best.along).map((k, i) => [k, i * 81.6]))}).fit()), ["cable-length/short"], "a cable that only reaches through a board is too short");
   // Round the edge of a board it does not go on further than it must: 72 mm when it goes straight on past the edge first.
   const round = ribbon([0, 0, 25], [0, 0, 0], [{face: "front"}, {face: "back"}], {boards: [{x: 20, y: 10}, {x: 20, y: 10}]}).length({propose: true}).cables[0];
   assert.ok(round.spans[0].needs < 60 && round.proposals[0].free, round.spans[0].needs + " mm");
-  const none = ribbon([0, 0, 25], [0, 0, 0], undefined, {says: {entry: "left"}, boards: [{x: 8}, {x: 8}]}).length({propose: true}).cables[0].proposals[0];
-  assert.equal(none.free, false);
+  // Right-angle headers. Between boards that are too near each other for one turn, no cable gets away from the socket.
+  const [far, close] = [25, 12].map(z => ribbon([0, 0, z], [0, 0, 0], undefined, {says: {entry: "left"}, boards: [{x: 30}, {x: 30}]}).length({propose: true}).cables[0].proposals[0].free);
+  assert.deepEqual([far, close], [true, false]);
   // One answer has both.
   assert.deepEqual(stack.fit({propose: true}).cables, stack.length({propose: true}).cables);
+}
+// ---- round the edge of its own board a cable that reaches is not refused. enough: a free search over one place on the way and its direction
+{
+  // The headers stand x from the left edge. The third one has no place to touch a corner in: between the boards it lies along a side.
+  for (const [height, x, faces, enough, folds = 0, y = 20] of [[40, [8, 8], ["front", "front"], 96.5], [40, [15, 15], ["front", "front"], 98.7], [40, [8, 8], ["back", "front"], 104.4], [40, [8, 20], ["front", "front"], 99.6], [25, [15, 15], ["back", "back"], 117.7],
+    [25, [20, 20], ["back", "front"], 92], [20, [30, 8], ["front", "back"], 80], [25, [8, 12], ["back", "back"], 110, 2, 26]]) {
+    const at = [height, x, faces].join(), q = ribbon([0, 0, height], [0, 0, 0], faces.map(face => ({face})), {def: SOLID(9), boards: [{x: x[0]}, {x: x[1], y}]}), {spans: [s]} = q.length().cables[0], id = q.row(q.run).cable;
+    assert.ok(s.needs < enough + .5, at + ": " + s.needs + " mm");
+    for (const spare of [0, 4]) {
+      q.edit({op: "set_cable", id, values: {ends: q.row(id).ends.map((e, i) => ({...e, along: i * (s.needs + spare)}))}});
+      assert.deepEqual(kinds(q.fit()), [...(spare ? [] : ["cable-length/tight"]), ...(folds ? ["cable-route/folds"] : [])], at + ", " + spare + " mm to spare");
+    }
+  }
+  // A free cable with spare length never falls back to an unchecked bow that goes through its own board.
+  for (const [x, has, expected] of [[[8, 8], 95, []], [[8, 8], 87.5, ["cable-length/tight"]], [[8, 8], 90.5, []], [[8, 20], 101.6, []], [[8, 20], 105, []]]) {
+    const q = ribbon([0, 0, 25], [0, 0, 0], [{face: "back", along: 0}, {face: "back", along: has}], {boards: [{x: x[0]}, {x: x[1]}]});
+    assert.deepEqual(kinds(q.fit()), expected, "x=" + x + " at " + has + " mm");
+  }
+  // A notch in the board, wider than the cable, is a shorter way down than the edge.
+  const down = outline => {
+    const a = board("A", SOLID(9), [], {x: 30}), q = product({A: a, B: board("B", SOLID(9), [], {x: 30})});
+    boardOf(a).outline = outline;
+    q.place("A", [0, 0, 0]).place("B", [0, 0, -40]);
+    for (const n of ["A", "B"]) q.describe(n, {entry: "up"});
+    q.cable("W1", {kind: "ribbon"}, ["A", "B"].map((n, i) => [n, {face: "back", stripe: "first", along: i * 130}]));
+    const r = F.clearance(q.p, q.children);
+    return [r.cables[0].spans[0].needs, kinds(r).join()];
+  };
+  const [[whole], [notched, told]] = [[[0, 0], [60, 0], [60, 40], [0, 40]], [[0, 0], [60, 0], [60, 40], [54, 40], [54, 10], [38, 10], [38, 40], [0, 40]]].map(down);
+  assert.ok(notched < whole - 5, notched + " mm, without the notch " + whole);
+  assert.equal(told, "");
 }
 // ---- a missing fact makes the check incomplete, and is named
 {
@@ -184,6 +218,20 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
   q.place("B", [90, -110, 0], [0, 0, 180]);
   assert.deepEqual(types().sort(), [["front,back", 2], ["front,front", 2]]);
   assert.equal(q.row(run).plugs.length, 2);
+  // A large board with a small-radius FFC does not blow up the waypoint search in round().
+  for (const [len, thickness, want, propose, limit] of [[200, .3, 205.2, false, 1e6], [200, .3, 205.2, true, 2e6], [150, .12, 154.2, false, 1e6]]) {
+    const a = board("A", def, [], {x: 20, y: len / 2}), b = board("B", def, [], {x: 20, y: len / 2});
+    for (const p of [a, b]) boardOf(p).outline = [[0, 0], [40, 0], [40, len], [0, len]];
+    const big = product({A: a, B: b});
+    big.place("A", [0, 0, 0]).place("B", [0, 0, 20]);
+    for (const n of ["A", "B"]) big.describe(n, {entry: "right", contacts: "board"});
+    big.cable("F1", {kind: "ffc", ribbon: {thickness}}, [["A", {face: "front", along: 0}], ["B", {face: "back", along: len + 30}]]);
+    segCalls = 0;
+    const r = F.clearance(big.p, big.children, {propose});
+    assert.equal(r.cables[0].spans[0].needs, want, "L=" + len + " t=" + thickness);
+    assert.deepEqual(kinds(r), []);
+    assert.ok(segCalls < limit, "L=" + len + " t=" + thickness + " propose=" + propose + ": " + segCalls + " segmentDistance calls");
+  }
 }
 
 // ------------------------------------------------------------------ what it goes through

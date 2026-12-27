@@ -269,6 +269,25 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   const r = q.report();
   assert.deepEqual([r.wires[0].state, r.wires[0].ends.map(e => e.fitted), r.nets.find(g => g.members.some(m => m.net === "SDA")).members.length], ["joined", [true, false, true], 2]);
   assert.match(r.findings.find(f => f.kind === "contact-open").text, /^W1, wire (\d+): B \1 is open\. B \1 is not fitted\.$/);
+  // One pair has an unrepairable role clash and another is reversed: blame B with its reversible pair, never crash on could.clashes.
+  const mix3 = on(["first", "first", "first"], {
+    A: board("A", header(10), NET, {roles: {3: "data", 4: "data"}}),
+    B: board("B", header(10), [...NET].reverse(), {roles: {3: "clock", 7: "clock"}}),
+    C: board("C", header(10), NET)
+  }), f3 = only(mix3.report(), "cable-wiring");
+  assert.deepEqual([f3.reason, f3.map, f3.repair.value], ["names", "ends", "last"]);
+  assert.match(f3.text, /^W1 arrives reversed at B J1: wire 1 joins B J1\.1 \(\+3V3\) to C J1\.1 \(\+5V\)/);
+  const c3 = mix3.row(mix3.run).cable;
+  mix3.edit({op: "set_cable", id: c3, values: {ends: mix3.row(c3).ends.map(e => e.id === f3.repair.end ? {...e, [f3.repair.field]: f3.repair.value} : e)}});
+  assert.deepEqual([only(mix3.report(), "cable-wiring").reason, only(mix3.report(), "cable-wiring").map], ["role", null]);
+  // Blamed plug whose only wrong pairs have no repairing map (could is undefined): still reports cleanly without throwing.
+  const mix4 = on(["first", "first", "first", "first"], {
+    A: board("A", header(10), NET, {roles: {3: "data", 4: "data"}}),
+    B: board("B", header(10), NET, {roles: {3: "data", 4: "data"}}),
+    C: board("C", header(10), [...NET].reverse()),
+    D: board("D", header(10), [...NET].reverse(), {roles: {3: "clock", 7: "clock"}})
+  });
+  assert.deepEqual(blamed(mix4), ["C", "D"]);
 }
 
 // ---- the accepted wiring
