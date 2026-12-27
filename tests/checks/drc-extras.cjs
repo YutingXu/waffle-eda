@@ -265,8 +265,9 @@ function run(doc, defs, project, rounds, label) {
   };
   update([]);
   const move = (id, n) => { const i = d.items.find(i => i.id === id); i.x += n; return update([i]); }, polygons = d.items.filter(i => i.kind === "polygon");
+  const via = move("v5001", .01), part = move("part", .01);
   for (const i of polygons) i.name = "x";
-  const via = move("v5001", .01), part = move("part", .01), all = update(polygons);
+  const all = update(polygons);
   assert.deepEqual(sig(all.out), sig(F.checks(d, defs)));
   // (A tile holds 25 objects of the board and a query about one end meets two or three, each looked at once or twice.)
   assert.ok(via.asked && via.looked <= 10 * via.asked, "a via: " + via.looked + " objects looked at by " + via.asked + " queries");
