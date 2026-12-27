@@ -3,6 +3,7 @@
 // The layout is in this one file, so another one can take its place without touching data, selection, edits or dialogs.
 //   mount(el, tab) -> {close()}   the toolbar, the lists of boards and connections, the views, and the properties of
 //                                 what is chosen, under the table or the canvas
+// The view Variants is in assembly-variants-view.js, the 3D view in assembly-3d.js.
 //   harnessText(mate) -> the words for how a connection is made, the only place that has them
 globalThis.WaffleAssemblyView = (() => {
   const G = globalThis, K = G.WaffleUIKit;

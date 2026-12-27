@@ -11,7 +11,7 @@ const S = globalThis.WaffleAssembly, J = globalThis.WaffleAssemblyJobs, B = glob
 const plain = v => JSON.parse(JSON.stringify(v));
 
 (async () => {
-  const {product, children} = D.build(), given = J.given(product), r = reader(children);
+  const {product, children, owners} = D.build(), given = J.given(product), r = reader(owners);
 
   // Before the children are there, and after the worker was lost, a work says so and does not answer for no children.
   assert.equal(J.compute("assembly.report", {product: given, load: "test"}).refused.code, "not-loaded");
@@ -44,5 +44,32 @@ const plain = v => JSON.parse(JSON.stringify(v));
   require(appFile("translator-worker-modules.js"));
   const lists = globalThis.WaffleTranslatorWorkerModules, listed = [...lists["assembly-jobs"], ...["assembly.clearance", "assembly.release"].flatMap(w => J.needs(w)).flatMap(name => lists[name])];
   for (const file of ["assembly-jobs", "assembly-rows", "assembly-tree", "assembly", "assembly-fit", "assembly-build", "assembly-release"]) assert.ok(listed.includes("packages/assemblies/" + file + ".js"), file + ".js is in no list of the worker");
+  // A product with products in it: read level by level, and every work for the variant it is asked for.
+  const N = require("../support/nested-demo.cjs"), d = N.build(), T = globalThis.WaffleAssemblyTree, X = globalThis.WaffleAssemblyRelease, own = J.given(d.product), {ids} = d, kids = d.children, nested = reader(d.owners);
+  N.modules(true);
+  assert.deepEqual(await nested.load(own), {load: "test", read: 5, missing: 0});
+  const us = await nested.ask("assembly.report", {product: own, variant: ids.us});
+  assert.deepEqual(plain(us.report), plain(S.report(d.product, kids, {variant: ids.us})));
+  assert.deepEqual([us.boards.length, us.boards.find(b => b.instance === ids.modules[2] + "/" + d.inside.sensor).variant.name], [10, "Low cost"]);
+  assert.deepEqual(plain(await nested.ask("assembly.variants", {product: own})), plain(T.table(d.product, kids)));
+  assert.equal((await nested.ask("assembly.why", {product: own, variant: ids.us, path: ids.modules[2] + "/" + d.inside.sensor, object: "R5"})).steps.length, 3);
+  const choose = {op: "choose", id: ids.modules[0], variant: ids.us, values: {installed: false}};
+  assert.deepEqual((await nested.ask("assembly.edit", {product: own, edits: [choose]})).rows["assembly." + ids.modules[0]].choices[ids.us], {installed: false});
+  assert.deepEqual((await nested.ask("assembly.try", {product: own, edits: [choose]})).variants.map(v => v.name), ["US"]);
+  const build = [{variant: ids.europe, quantity: 2}, {variant: ids.us, quantity: 1}], date = "2026-12-27T12:00:00Z";
+  assert.deepEqual(plain(await nested.ask("assembly.quantities", {product: own, build})), plain(X.quantities(d.product, kids, build)));
+  assert.deepEqual((await nested.ask("assembly.plan", {product: own, build, options: {}})).jobs.map(j => j.quantity), [13, 2, 12, 3]);
+  assert.deepEqual((await nested.ask("assembly.tables", {product: own, build, date})).connections.map(c => c.variant), [ids.europe, ids.us]);
+  assert.equal((await nested.ask("assembly.clearance", {product: own, variant: null})).findings.some(f => f.kind === "boards-collide"), false);
+  await nested.load(own, {compare: true});
+  assert.equal((await nested.ask("assembly.ladder", {product: own})).ready, true);
+  const overrides = (await nested.ask("assembly.gate", {product: own, options: {build}})).filter(row => row.status === "fail").map(row => ({check: row.id, reason: "Only a test."}));
+  const made = await nested.ask("assembly.release", {product: own, options: {build, date, overrides}}), written = [];
+  assert.equal(made.ok, true);
+  await X.finish(made, {unchanged: () => true, write: files => { written.push(...files); return true; }, apply: edit => X.apply(d.product, edit)});
+  assert.deepEqual([written.length, d.product.releases.length], [made.files.length, 1]);
+  const [record] = d.product.releases;
+  assert.equal((await nested.ask("assembly.again", {product: own, record})).same, true);
+  assert.deepEqual((await nested.ask("assembly.compare", {before: record, after: record})).lines, []);
   console.log("PASS assembly-jobs: " + report.rows.length + " rows, quantities and edits as the open project gives them");
 })().catch(error => { console.error(error); process.exit(1); });

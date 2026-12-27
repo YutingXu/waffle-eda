@@ -1,8 +1,8 @@
 "use strict";
 // A stand-in for the reader of the Assembly tab (WaffleAssemblySource.open) over children that are decoded already, in
 // Node or in a page: the works run here instead of in the worker, on copies, as a worker gets them.
-//   assemblyReader(children: Map(source -> {owner} | {missing, text})) -> {load, ask, current, close}
-globalThis.assemblyReader = children => {
+//   assemblyReader(owners: [project]) -> {load, ask, current, close}
+globalThis.assemblyReader = owners => {
   const J = globalThis.WaffleAssemblyJobs, LOAD = "test";
   const run = (work, input, tell = () => {}) => {
     const {value, refused} = structuredClone(J.compute(work, structuredClone({...input, load: LOAD}), tell));
@@ -10,14 +10,16 @@ globalThis.assemblyReader = children => {
     return value;
   };
   return {
-    async load(_product, {progress} = {}) {
-      let done = 0;
+    // compare: also what must be released first
+    async load(product, {compare = false, progress} = {}) {
+      let read = 0, missing = 0;
       run("assembly.begin", {});
-      for (const [key, child] of children) {
-        if (child.owner) run("assembly.child", {keys: [key], ...child}); else run("assembly.missing", {keys: [key], reason: child.missing, text: child.text});
-        progress?.({done: ++done, total: children.size, name: child.owner?.name ?? ""});
+      for (let {needs} = run("assembly.needs", {product, compare}); needs.length; {needs} = run("assembly.needs", {product, compare})) for (const {key, project} of needs) {
+        const owner = owners.find(p => p.id === project.id);
+        if (owner) { read++; run("assembly.child", {keys: [key], owner, ...(compare && {compared: true, saved: owner})}); } else { missing++; run("assembly.missing", {keys: [key], reason: "not-found", text: "There is nothing at " + project.path + "."}); }
+        progress?.({done: read + missing, total: read + missing, name: project.name});
       }
-      return {load: LOAD, read: [...children.values()].filter(c => c.owner).length, missing: [...children.values()].filter(c => c.missing).length};
+      return {load: LOAD, read, missing};
     },
     ask: async (work, input, {progress} = {}) => run(work, input, progress),
     current: async () => true,

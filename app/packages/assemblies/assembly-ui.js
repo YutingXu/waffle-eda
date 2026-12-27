@@ -6,21 +6,26 @@
 //   tab.reader              WaffleAssemblySource.open(host): the only way to the worker and to the children
 //   tab.state               read-only to everybody but this file:
 //     model                 WaffleAssembly.read(project): the rows, always of the open product as it is now
+//     variant               the active variant of the project as {id, name}, null for the base design. Every answer below is for it. The tab has
+//                           no other: its switch is the one of the status bar (WaffleVariantsUI)
 //     reading               null, or {done, total, name} while children are read
-//     report, boards, missing   the answer of assembly.report, null until there is one
+//     report, boards, missing   the answer of assembly.report, null until there is one. report.tree is the whole tree, also what is not installed
 //     readAt                the time of the last read
 //     quantities, jobs      the answers of assembly.quantities and assembly.plan for build, null when they are due again
 //     fit                   the answer of assembly.clearance for gap, null when it is due again
-//     view                  "connections" | "quantities" | "3d"
+//     variants              the answer of assembly.variants, for the view of that name
+//     before                the answer of assembly.ladder: what must be released first
+//     view                  "connections" | "variants" | "quantities" | "3d". variants only when the product has some
 //     filter                "all" | "problems"
-//     build                 how many products
+//     build                 how many products: a number, or [{variant: id | null, quantity}] of a product with variants
 //     gap                   the clearance in mm
-//     chosen                null, or {kind: "source" | "instance" | "mate", id, contact?: {instance, contact}}
+//     chosen                null, or {kind: "source" | "instance" | "mate" | "run" | "cable" | "part", id, contact?: {instance, contact}}. id is
+//                           the path in report.tree; a path with a "/" is inside a product: it is shown and not edited here
 //   tab.set({view, filter, build, gap})     changes what is shown
 //   tab.choose(chosen | null)               the one selection of the lists, the table, the connector face and the 3D view
 //   tab.edit(edits) -> Promise<boolean>     edits of WaffleAssembly.edit, together one undo step
 //   tab.refresh() -> Promise                reads every child again
-//   tab.need("quantities" | "jobs" | "fit") asks for an answer that is null, once
+//   tab.need("quantities" | "jobs" | "fit" | "variants" | "before") asks for an answer that is null, once
 //   tab.command(id)                         runs one of the tab's commands
 //   tab.on(fn(names: Set of the state's fields that changed)) -> stop()
 //   tab.signal                              aborted when the tab closes
@@ -28,10 +33,11 @@ globalThis.WaffleAssemblyUI = (() => {
   const G = globalThis, S = G.WaffleAssembly, ID = "assembly", LATER = "This part of the Assembly tab is not built yet.";
   const t = G.WaffleI18n.define({"assembly.title": "Assembly"});
   let current = null;
+  const DUE = {report: null, boards: [], missing: [], quantities: null, jobs: null, fit: null}, activeOf = host => { const v = G.Waffle.variants.current(host.project()); return v && {id: v.id, name: v.name}; };
 
   function create(host) {
     const listeners = new Set(), life = new AbortController(), reader = G.WaffleAssemblySource.open(host);
-    const state = {model: S.read(host.project()), reading: null, report: null, boards: [], missing: [], readAt: null, quantities: null, jobs: null, fit: null, view: "connections", filter: "all", build: 1, gap: 1, chosen: null};
+    const state = {model: S.read(host.project()), variant: activeOf(host), reading: null, ...DUE, readAt: null, variants: null, before: null, view: "connections", filter: "all", build: 1, gap: 1, chosen: null};
     let changed = null;
     // What changed is told once in a microtask, however many fields one step sets.
     function put(values) {

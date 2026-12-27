@@ -483,6 +483,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
   register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
   register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleUIKit"]});
+  register("WaffleAssemblyVariantsView", {scripts: ["packages/assemblies/assembly-variants-view.js"], deps: ["WaffleUIKit"]});
   register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleUIKit"]}, ["publish-interface"]);
   register("WaffleAssemblyUI", {scripts: ["packages/assemblies/assembly-view.js", "packages/assemblies/assembly-ui.js"], css: ["packages/assemblies/assembly.css"], deps: ["WaffleAssemblySource", "WaffleAssemblyFace", "WaffleDocViews", "WaffleUIKit"]},
     ["assembly", "assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"]);
