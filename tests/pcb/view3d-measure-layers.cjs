@@ -257,6 +257,14 @@ function make4LayerProject() {
   near(vThru.z1, top.z1, 1e-5, "through via z1 = Top.z1");
   assert.ok(vThru.rInner < vThru.drill / 2 && vThru.rOuter > vThru.drill / 2, "hollow cylinder with wall around drill");
 
+  // A barrel that reaches an outer face ends in copper of that face, which solder mask can cover.
+  for (const [side, end, z] of [["Top", "z1", top.z1], ["Bottom", "z0", bot.z0]]) {
+    const rims = res.parts.find(p => p.kind === "copper" && p.side === side), bounds = meshBounds(rims);
+    near(bounds[2], z, 1e-6, side + " rims lie on the copper face"); near(bounds[5], z, 1e-6);
+    const at = b => rims.positions.some((v, i) => i % 3 === 0 && Math.hypot(v - b.x, rims.positions[i + 1] - b.y) < b.rOuter + 1e-4);
+    for (const b of res.features.barrels) if (!b.endpoints) assert.equal(at(b), Math.abs(b[end] - z) < 1e-5, b.id + " has a rim on " + side + " only if it ends there");
+  }
+
   // Blind via: Top -> Inner 1
   const vBlind = byId.get("v-blind");
   assert.equal(vBlind.kind, "blind-via");
@@ -712,6 +720,13 @@ function make4LayerProject() {
   vnear([Math.max(...pads), Math.min(...pads)], [bFlex.z0, bRigid.z0], 1e-6, "barrels end at the exported lands");
   assert.ok((bFlex.z1 - bFlex.z0) <= flexInfo.thickness + 1e-5, "flex tail barrel does not protrude into thin air");
   assert.ok((bRigid.z1 - bRigid.z0) > 1.2, "rigid region barrel keeps full rigid thickness");
+  // The rim of a barrel lies on the copper face at its hole, and has the colour of the coverlay there.
+  assert.ok(flexInfo.coverColor, "the tail has coverlay");
+  for (const [side, end] of [["Top", "z1"], ["Bottom", "z0"]]) for (const [b, cover] of [[bFlex, flexInfo.coverColor], [bRigid, null]]) {
+    const rims = barrelRes.parts.filter(p => p.kind === "copper" && p.side === side && p.positions.some((x, i) => i % 3 === 0 &&
+      Math.hypot(x - b.x, p.positions[i + 1] - b.y) < b.rOuter + 1e-4 && Math.abs(p.positions[i + 2] - b[end]) < 1e-5));
+    assert.deepEqual(rims.map(p => p.cover), [cover], b.id + " has one " + side + " rim, in the colour of what covers it");
+  }
 
   // Flat outline snap targets in flex region sit at [flexZ0, flexZ1]
   const flatTargets = ML.extractSnapTargets(proj, doc, {scene, foldT: 0});
