@@ -2034,7 +2034,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad's Track type covers arc tracks. Its == ignores case (hasNetclass does not): spelled(kind, name, exact)
   // gives the board's names for one. && beside || needs brackets here: KiCad's manual gives the two one
   // precedence, while KiCad 10 binds || first.
-  const CONDITION_KINDS={__proto__:null,via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
+  const CONDITION_KINDS={__proto__:null,via:"via",track:"",pad:"pad",zone:"polygon"};
   const PAD_CONDITIONS={__proto__:null,memberoffootprint:"component.designator",pad_number:"pin.number"};
   function conditionTerms(condition,spelled) {
     const tokens=condition.match(/'[^'\\]*'|\|\||&&|[!=]=|[!()]|[AB]\.\w+|\S/gi)||[];
@@ -2049,7 +2049,7 @@ globalThis.WaffleKiCadImport = (() => {
       else{equal=take("==")||!need("!=");value=text();}
       if(name==="type"){
         const kind=CONDITION_KINDS[value.toLowerCase()]??fail();
-        return {side,query:(equal?"":"not ")+kind,via:equal&&kind===CONDITION_KINDS.via};
+        return {side,query:(equal?"":"not ")+(kind?'kind = "'+kind+'"':'(kind = "track" or kind = "arc")'),kind:equal&&kind};
       }
       const Q=globalThis.WaffleDesignQueryRecord, kind=name==="netclass"||exact?"netclass":name==="netname"?"net":null, own=PAD_CONDITIONS[name];
       // A wildcard, or a name an object without a net, footprint or number would have to answer for, has no exact native test.
@@ -2073,7 +2073,8 @@ globalThis.WaffleKiCadImport = (() => {
     function joined(terms,word) {
       if(terms.length===1)return terms[0];
       if(terms.some(t=>t.side!==terms[0].side))fail();
-      return {side:terms[0].side,some:terms.some(t=>t.some),query:"("+terms.map(t=>t.query).join(word)+")"};
+      const alone=terms.map(t=>t.query).join(word);
+      return {side:terms[0].side,some:terms.some(t=>t.some),alone,query:"("+alone+")"};
     }
     function any() {
       const operands=[unary()], word=tokens[at];
@@ -2094,10 +2095,12 @@ globalThis.WaffleKiCadImport = (() => {
       const own=terms.filter(t=>t.side===name);
       if(!own.length)return {kind:"all"};
       if(own.length===1&&own[0].selector)return own[0].selector;
-      const source="object where "+own.map(t=>t.query).join(" and ");
+      // One object type heads the query, as in Waffle's own ("pad where ..."): a rule saved and read again is the same.
+      const kinds=own.filter(t=>t.kind),head=kinds.length===1?kinds[0]:null,rest=own.filter(t=>t!==head);
+      const tests=rest.length===1?rest[0].alone??rest[0].query:rest.map(t=>t.query).join(" and "),source=(head?.kind??"object")+(tests&&" where "+tests);
       return source.length<=Q.sourceLimit?Q.create(source):null;
     };
-    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>!t.via);
+    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>t.kind!=="via");
     if(!scope||!scope2)return null;
     const single=scope2.kind==="all"&&(rest.length?rest.length===1&&rest[0].selector:{kind:"all"});
     return {scope,scope2,single:single||null,via:rest.length<terms.length};

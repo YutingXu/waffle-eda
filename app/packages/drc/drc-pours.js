@@ -526,7 +526,7 @@ globalThis.WaffleDRCPours = (() => {
   // The gap a rule asks of a region from an object. A hole with no land on the layer (landless) keeps the gap the pour
   // engine gives it (landlessGap), a footprint's via that of a via.
   const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
-    landless && WaffleLayers.holeOn(row, f.parent, r.layer) ? K.landlessGap(rule, C, row.kind) : K.clearanceGap(rule, "poly", f.ck);
+    landless && WaffleLayers.holeOn(row, f.parent, r.layer) ? K.landlessGap(rule, C, row) : K.clearanceGap(rule, "poly", f.ck);
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];

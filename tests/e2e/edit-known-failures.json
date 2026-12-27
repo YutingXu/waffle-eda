@@ -2,16 +2,6 @@
  "comment": "Defects the edit flow shows today (tests/e2e/edit-flow.py). One entry per defect, with every gating check it turns red. limits records how badly each of those checks fails (python3 tests/e2e/edit-flow.py --update-limits): a check that fails worse is a new failure, and one that passes fails the suite until it is removed from its entry (the report prints FIXED).",
  "failures": [
   {
-   "project": "demo-kicad",
-   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds. The KiCad save now writes demo.kicad_pcb's chamfered rectangle, trapezoid and custom pad as the records they were read from (a chamfered roundrect with its ratio and corners, trapezoid with rect_delta, custom with its 0.5 mm rect anchor), and the saved file equals the original (untouched.pads passes). Waffle's model holds each of the three as its exact outline (shape custom, w and h the outline's extent), so the saved file against the model reports them as three missing and three extra pads. It passes once the oracle compares those shapes by outline, or the model gains them as native shapes",
-   "checks": [
-    "clean.kicad.pads",
-    "slide.kicad.pads",
-    "drag.kicad.pads",
-    "rework.kicad.pads"
-   ]
-  },
-  {
    "project": "pidp11-io-expander-edit",
    "bug": "A limit of the KiCad format, not a writer defect. The whole difference, at every stage, is the board's four corner mounting holes: non-plated pads whose 1.5748 mm land equals their 1.5748 mm hole. Altium plots that land, so Waffle's films do (pad.plotLand from the Altium import, fab-outputs.js). A KiCad pad has no field for it: the save writes each as np_thru_hole with size equal to drill, and Waffle's KiCad reader sets no plotLand, so its films plot no copper there (pcb-appearance.js filmLand). Four discs of 1.948 mm2 are 7.779 mm2, on GTL and on GBL alike because the pads are through-hole. The drill removes that copper, so the boards made from either file are the same. It passes only if the film comparison discounts copper inside a non-plated hole",
    "checks": [
@@ -49,16 +39,6 @@
   },
   {
    "project": "census-kicad-edit",
-   "bug": "Not a writer defect: the suite's model rows have no parametric form for three pad kinds (same limit as demo-kicad). census.kicad_pcb's U1.2 chamfered roundrect, U1.3 trapezoid and U1.5 custom pad are exported with their exact shapes and pass untouched.pads; the oracle compares Waffle's custom-extent model against the saved KiCad pad records and reports three missing and three extra pads",
-   "checks": [
-    "clean.kicad.pads",
-    "slide.kicad.pads",
-    "drag.kicad.pads",
-    "rework.kicad.pads"
-   ]
-  },
-  {
-   "project": "census-kicad-edit",
    "bug": "Model / KiCad 6 format limit: census.kicad_pcb contains one netted copper gr_poly ((net 1) on F.Cu) alongside 4 copper zones. Waffle imports it as a netted copper graphic, and kicad-export.js intentionally exports netted filled copper shapes as top-priority solid (zone ...) records in KiCad 6 (version 20211014) so copper geometry and net assignment survive round-trip, making the saved file hold 5 zones vs 4 in the original",
    "checks": [
     "clean.kicad.untouched.board",
@@ -79,16 +59,6 @@
     "slide.kicad.untouched.locks",
     "drag.kicad.untouched.locks",
     "rework.kicad.untouched.locks"
-   ]
-  },
-  {
-   "project": "census-kicad-edit",
-   "bug": "Model limit on per-pad / per-footprint mask/paste overrides and board paste ratio: after fixing tent/noPaste/film-only pads in kicad-export.js, the remaining GTS/GBS/GTP/GBP differences (0.095 to 0.499 mm2; copper films are 0.000 mm2) come from per-footprint and per-pad solder_mask_margin and solder_paste_margin overrides (U1 0.04/-0.02, U1.1 0.02/-0.01 vs board defaults 0.05/-0.03) and board pad_to_paste_clearance_ratio (-0.05) not carried individually on Waffle's model or overridden by KiCad 6's inherit-on-zero semantics",
-   "checks": [
-    "clean.kicad.films",
-    "slide.kicad.films",
-    "drag.kicad.films",
-    "rework.kicad.films"
    ]
   },
   {
@@ -135,34 +105,12 @@
   }
  ],
  "limits": {
-  "demo-kicad": {
-   "clean.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
-   "slide.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
-   "drag.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
-   "rework.kicad.pads": {
-    "missing": 6,
-    "extra": 6,
-    "netMismatch": 0
-   }
-  },
   "pidp11-io-expander-edit": {
    "clean.kicad.films": {
     "differing": 2,
     "xorMm2.GTL": 7.779,
     "xorMm2.GBL": 7.779,
-    "xorMm2.GTO": 0.001,
+    "xorMm2.GTO": 0,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,
@@ -184,7 +132,7 @@
     "differing": 2,
     "xorMm2.GTL": 7.779,
     "xorMm2.GBL": 7.779,
-    "xorMm2.GTO": 0.001,
+    "xorMm2.GTO": 0,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,
@@ -206,7 +154,7 @@
     "differing": 2,
     "xorMm2.GTL": 7.779,
     "xorMm2.GBL": 7.779,
-    "xorMm2.GTO": 0.001,
+    "xorMm2.GTO": 0,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,
@@ -215,7 +163,7 @@
    },
    "turn.altium-source-copy.films": {
     "differing": 2,
-    "xorMm2.GTL": 1.324,
+    "xorMm2.GTL": 1.323,
     "xorMm2.GBL": 1.824,
     "xorMm2.GTO": 0,
     "xorMm2.GBO": 0,
@@ -228,7 +176,7 @@
     "differing": 2,
     "xorMm2.GTL": 1.248,
     "xorMm2.GBL": 1.855,
-    "xorMm2.GTO": 0.003,
+    "xorMm2.GTO": 0,
     "xorMm2.GBO": 0,
     "xorMm2.GTS": 0,
     "xorMm2.GBS": 0,
@@ -569,29 +517,9 @@
     "missing": 1,
     "extra": 4
    },
-   "clean.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
    "clean.kicad.pours": {
     "source": 5,
     "waffle": 4
-   },
-   "clean.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 0,
-    "xorMm2.G1": 0,
-    "xorMm2.G2": 0,
-    "xorMm2.GBL": 0,
-    "xorMm2.GTO": 0,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0.32,
-    "xorMm2.GBS": 0.122,
-    "xorMm2.GTP": 0.314,
-    "xorMm2.GBP": 0.095,
-    "xorMm2.GM1": 0,
-    "xorMm2.GM13": 0
    },
    "slide.kicad.untouched.board": {
     "outlineAreaChangeMm2": 0,
@@ -602,29 +530,9 @@
     "missing": 1,
     "extra": 4
    },
-   "slide.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
    "slide.kicad.pours": {
     "source": 5,
     "waffle": 4
-   },
-   "slide.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 0,
-    "xorMm2.G1": 0,
-    "xorMm2.G2": 0,
-    "xorMm2.GBL": 0,
-    "xorMm2.GTO": 0,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0.32,
-    "xorMm2.GBS": 0.122,
-    "xorMm2.GTP": 0.314,
-    "xorMm2.GBP": 0.095,
-    "xorMm2.GM1": 0,
-    "xorMm2.GM13": 0
    },
    "drag.kicad.untouched.board": {
     "outlineAreaChangeMm2": 0,
@@ -635,29 +543,9 @@
     "missing": 1,
     "extra": 4
    },
-   "drag.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
    "drag.kicad.pours": {
     "source": 5,
     "waffle": 4
-   },
-   "drag.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 0,
-    "xorMm2.G1": 0,
-    "xorMm2.G2": 0,
-    "xorMm2.GBL": 0,
-    "xorMm2.GTO": 0,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0.32,
-    "xorMm2.GBS": 0.122,
-    "xorMm2.GTP": 0.314,
-    "xorMm2.GBP": 0.095,
-    "xorMm2.GM1": 0,
-    "xorMm2.GM13": 0
    },
    "rework.kicad.untouched.board": {
     "outlineAreaChangeMm2": 0,
@@ -668,28 +556,9 @@
     "missing": 1,
     "extra": 4
    },
-   "rework.kicad.pads": {
-    "missing": 3,
-    "extra": 3,
-    "netMismatch": 0
-   },
    "rework.kicad.pours": {
     "source": 5,
     "waffle": 4
-   },
-   "rework.kicad.films": {
-    "differing": 2,
-    "xorMm2.GTL": 0,
-    "xorMm2.G1": 0,
-    "xorMm2.G2": 0,
-    "xorMm2.GBL": 0,
-    "xorMm2.GTO": 0,
-    "xorMm2.GBO": 0,
-    "xorMm2.GTS": 0.32,
-    "xorMm2.GBS": 0.122,
-    "xorMm2.GTP": 0.499,
-    "xorMm2.GM1": 0,
-    "xorMm2.GM13": 0
    }
   }
  }
