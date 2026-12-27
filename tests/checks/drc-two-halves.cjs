@@ -31,7 +31,7 @@ function board(pours) {
 }
 const key = v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]])), types = list => [...new Set(list.map(v => v.type))].sort();
 const {page: pageOf} = require("../support/follow.cjs"), defs = new Map(), events = new Map(), emit = (name, ...a) => { for (const fn of events.get(name) || []) fn(...a); };
-let project, doc, requests = [], runs = [], waiting = [], from = null;
+let project, doc, requests = [], runs = [], waiting = [], told = [], broken = false, from = null;
 // The refill as the page's live pours tell of it. (owed: one is on its way)
 let owed = false, settled = [];
 const land = change => { owed = false; if (change) { change(); U.touch(project); U.sync(project); emit("change", {source: "pours"}); } for (const done of settled.splice(0)) done(); };
@@ -43,6 +43,7 @@ globalThis.WaffleStartPage = {isOpen: () => false};
 globalThis.WaffleLivePourClient = {check(d, lib, p, still, options) {
   requests.push(options.operation + (options.copper === false ? " without copper" : ""));
   return new Promise((resolve, reject) => waiting.push(async () => {
+    if (broken) return reject(Error("The worker broke."));
     const changes = from == null ? null : U.recordedChanges(d, from, 8192);
     const r = still() && await WaffleDRCWorker.check(p, d, lib, {...options, preferences: {}, from: changes ? from : null}, {reader: U, ids: changes?.ids, items: changes?.items});
     if (r && options.operation === "online") from = options.version.seq;
@@ -50,7 +51,7 @@ globalThis.WaffleLivePourClient = {check(d, lib, p, still, options) {
   }));
 }};
 const host = {project: () => project, doc: () => doc, panes: () => [{docId: doc.id}], docById: id => project.documents.find(d => d.id === id), defs: () => defs, units: () => "mm", revision: () => 0,
-  invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, info(text) { throw Error(text); }, drag: () => null, selection: () => new Set(), connections: () => WaffleConnectivity.inspect(doc, defs),
+  invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, info: text => told.push(text), drag: () => null, selection: () => new Set(), connections: () => WaffleConnectivity.inspect(doc, defs),
   on(name, fn) { if (!events.has(name)) events.set(name, []); events.get(name).push(fn); return () => {}; }};
 const page = pageOf(), F = WaffleFollow;
 globalThis.WaffleFollow = {...F, client: spec => F.client({...spec, start(...a) { runs.push(spec.id); return spec.start.apply(this, a); }})};
@@ -148,6 +149,13 @@ require("../support/async-suite.cjs")(async () => {
     begin(); const was = thermals(shown()); assert.ok(was.length);
     edit(() => move("below", .2)); await rest(); await answer();
     assert.deepEqual(requests, ["online"]); assert.equal(V.status(), null); assert.deepEqual(thermals(current()), was);
+  });
+  await test("the copper's half fails: said once and not tried again, until the next edit", async () => {
+    begin(); owed = true; edit(() => move("below", .1)); await rest(); await answer(); assert.deepEqual(told, []);
+    const warn = console.warn; console.warn = () => {}; broken = true; land(); await rest(); await answer(); broken = false; console.warn = warn;
+    assert.deepEqual([waiting.length, V.status(), told, current(), requests], [0, "DRC unavailable", ["The worker broke."], [], ["online without copper", "online"]]);
+    edit(() => move("below", .1)); await rest(); await answer();
+    assert.equal(V.status(), null); same("the next edit"); assert.equal(told.length, 1);
   });
   await test("a board without pours costs one request, whatever the live pours say", async () => {
     await open(false); owed = true;
