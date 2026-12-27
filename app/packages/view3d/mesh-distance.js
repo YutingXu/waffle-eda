@@ -8,7 +8,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // `open` is a clipped surface: it has no inside. Of two meshes:
 //   bvhMeshDistance(a, b, maxDist, opts)          the least distance, or null when they are farther apart
 //   bvhMeshDistanceAniso(a, b, frame, h, v, opts)  the least of max(across / h, along / v), for bodies on one axis
-// Both answer {d, pA, pB, hit, penetration, contained, tests}: `hit` when the surfaces meet or one mesh lies in the
+//   bvhDepthAlong(a, b, n)                         how far b has to move along n to leave a
+// The first two answer {d, pA, pB, hit, penetration, contained, tests}: `hit` when the surfaces meet or one mesh lies in the
 // other (the penetration is a lower bound: it is measured at points of the meshes, not solved for).
 globalThis.WaffleMeshDistance = (() => {
   const EPS = 1e-6;
@@ -716,6 +717,62 @@ globalThis.WaffleMeshDistance = (() => {
     return {d: Math.sqrt(bestSq), pA: bestPA, pB: bestPB, hit: false, penetration: 0, contained: null, tests: r.tests};
   }
 
+  // Whether the line through p along n meets a box.
+  function crossesBox(b, p, n) {
+    let lo = -Infinity, hi = Infinity;
+    for (let k = 0; k < 3; k++) {
+      const u = b[k] - EPS - p[k], w = b[k + 3] + EPS - p[k];
+      if (Math.abs(n[k]) > 1e-12) { lo = Math.max(lo, Math.min(u / n[k], w / n[k])); hi = Math.min(hi, Math.max(u / n[k], w / n[k])); }
+      else if (u > 0 || w < 0) return false;
+    }
+    return lo <= hi;
+  }
+  // Where the line through p along n is in a closed mesh: [[from, to]] in order, measured from p. Empty when it does not come
+  // out as often as it goes in: the mesh is open, or the line runs along an edge.
+  function spansOf(bvh, p, n) {
+    const T = bvh.tris, cuts = [], stack = [0], spans = [];
+    while (stack.length) {
+      const nd = bvh.nodes[stack.pop()];
+      if (!crossesBox(nd.b, p, n)) continue;
+      if (nd.left >= 0) { stack.push(nd.left, nd.right); continue; }
+      for (let i = nd.start; i < nd.start + nd.count; i++) {
+        const t = bvh.order[i] * 9, a = vec(T, t), e1 = sub(vec(T, t + 3), a), e2 = sub(vec(T, t + 6), a), h = cross(n, e2), det = dot(e1, h);
+        if (Math.abs(det) < 1e-14) continue;
+        const s = sub(p, a), q = cross(s, e1), u = dot(s, h) / det, v = dot(n, q) / det;
+        if (u >= 0 && v >= 0 && u + v <= 1) cuts.push([dot(e2, q) / det, Math.sign(det)]);
+      }
+    }
+    let depth = 0, from = 0;
+    for (const [t, step] of cuts.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
+      if (!depth) from = t;
+      depth += step;
+      if (!depth) { if (spans.length && from - spans.at(-1)[1] <= EPS) spans.at(-1)[1] = t; else spans.push([from, t]); }
+    }
+    return depth ? [] : spans;
+  }
+  // How far b, which lies on a in the direction n, has to move that way to leave what it is in: 0 when no line along n is in both.
+  // Measured on lines through the faces of both, near their corners and in the middle, so it is a lower bound.
+  function bvhDepthAlong(a, b, n) {
+    const NEAR = [[0.3581, 0.3319, 0.31], [0.9817, 0.0102, 0.0081], [0.0081, 0.9817, 0.0102], [0.0102, 0.0081, 0.9817]], BUDGET = 1024;
+    let most = 0;
+    for (const [mesh, other] of [[a, b], [b, a]]) {
+      const T = mesh.tris, lines = [];
+      for (let t = 0; t < T.length; t += 9) {
+        const [p, q, r] = [vec(T, t), vec(T, t + 3), vec(T, t + 6)], up = cross(sub(q, p), sub(r, p));
+        // A face along n has no lines in it.
+        if (Math.abs(dot(up, n)) > 1e-3 * Math.hypot(...up)) lines.push([p, q, r]);
+      }
+      const near = lines.flatMap(([p, q, r]) => NEAR.map(([u, v, w]) => [0, 1, 2].map(k => p[k] * u + q[k] * v + r[k] * w))).filter(p => crossesBox(other.box, p, n));
+      for (let i = 0, step = Math.max(1, near.length / (4 * BUDGET)); i < near.length; i += step) {
+        const p = near[i | 0], over = spansOf(b, p, n);
+        if (over.length) for (const [a0, a1] of spansOf(a, p, n)) for (const [b0, b1] of over)
+          // What of a hangs over b is left the other way.
+          if (Math.min(a1, b1) - Math.max(a0, b0) > EPS) most = Math.max(most, a0 > b0 && a1 > b1 ? b1 - a0 : a1 - b0);
+      }
+    }
+    return most;
+  }
+
   // Anisotropic dual-BVH search for parallel-axis pairs with asymmetric horizontal (h) and
   // vertical (v) clearance: minimizes max(dh / h, dv / v) over [0, 1] so a non-violating
   // horizontal pair can never shadow a violating vertical or diagonal pair.
@@ -921,6 +978,6 @@ globalThis.WaffleMeshDistance = (() => {
   }
 
   return Object.freeze({
-    EPS, dot, cross, norm, sub, boxBoxDistSq, buildBVH, inset, pointInsideBVH, bvhMeshDistance, bvhMeshDistanceAniso, triTriDistance, polyDist, gjk
+    EPS, dot, cross, norm, sub, boxBoxDistSq, buildBVH, inset, pointInsideBVH, bvhMeshDistance, bvhMeshDistanceAniso, bvhDepthAlong, triTriDistance, polyDist, gjk
   });
 })();
