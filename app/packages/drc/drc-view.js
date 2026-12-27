@@ -343,28 +343,65 @@ globalThis.WaffleDRCView = (() => {
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
-  // Another check of a whole board (the DFM check), in the board's own worker, whose copy of the board is current. It has
-  // the place of a Manual DRC: an edit, the next one or cancel() ends it (error.cancelled), and the online check, which
-  // stands back meanwhile, comes after it. -> {done, cancel()}
+  // The checks that the user asked for (a Manual DRC, the DFM check) run one after the other, in the order asked: none ends
+  // another. manual is the one whose turn it is, asked are those that wait: {id, doc, begin(), left()}. One ends with its
+  // result, its Cancel, a newer request of the same check or another project, and the running one with an edit too: one that
+  // waits has read nothing, and checks the board as it is at its turn.
+  let asked = [];
+  // start(): the check -> its result, or a promise of it. gone(): what one gives that ended before its turn.
+  function inTurn(request, start, gone) {
+    const older = [manual, ...asked].find(r => r?.id === request.id);
+    if (older) end(older);
+    if (!manual && !asked.length) {manual = request; return start();}
+    return new Promise((resolve, reject) => {
+      const settle = how => {try {resolve(how());} catch (error) {reject(error);}};
+      asked.push(Object.assign(request, {begin:() => settle(start), left:() => settle(gone)}));
+    });
+  }
+  function over() {
+    manual = null;
+    if (asked.length) setTimeout(nextAsked, 0);   // (once the one before has shown its result)
+  }
+  function nextAsked() {
+    while (!manual && asked.length) {
+      const request = asked.shift();
+      if (!host?.project().documents.includes(request.doc)) request.left();
+      else {manual = request; request.begin();}
+    }
+  }
+  function end(request) {
+    if (manual === request) {over(); stopJob(request.doc);}
+    else if (asked.includes(request)) {asked = asked.filter(r => r !== request); request.left();}
+  }
+  // Another check of a whole board (the DFM check), in the board's own worker, whose copy of the board is current. The
+  // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
+  // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
     bindProject();
-    manual?.cancel?.();
-    if (!boardVersion(d)) globalThis.WaffleUndoStore?.sync?.();   // (as a Manual DRC: the stamp then keeps its form)
-    const owner = host, project = owner.project(), key = stamp(d);
-    const request = manual = {doc:d, stays:() => host === owner && owner.project() === project && key === stamp(d), cancel:() => stopJob(d)};
-    const done = workerCheck(d, operation, options, () => manual === request).finally(() => {
-      if (manual === request) manual = null;
-      if (enabled) schedule();
-    });
-    return {done, cancel:request.cancel};
+    const request = {id:operation, doc:d};
+    const start = async () => {
+      if (!boardVersion(d)) globalThis.WaffleUndoStore?.sync?.();   // (as a Manual DRC: the stamp then keeps its form)
+      const owner = host, project = owner.project(), at = authored(d);
+      request.stays = () => host === owner && owner.project() === project && at === authored(d);
+      try {
+        for (let tries = 0;; tries++) {
+          try {return await workerCheck(d, operation, options(), () => manual === request);}
+          catch (error) {if (!error.cancelled || tries === 2 || manual !== request || !request.stays()) throw error;}   // silent: asked again
+        }
+      } finally {
+        if (manual === request) over();
+        if (enabled) schedule();
+      }
+    };
+    return {done:inTurn(request, start, () => {throw Object.assign(Error("Cancelled"), {cancelled:true});}), cancel:() => end(request)};
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
     if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
     restoreDrag();
-    manual?.cancel?.();
+    for (const request of [...asked, manual]) if (request && (resetProject || request.id === "drc")) end(request);
     clearPublished(null);
-    checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = manual = focused = hover = null;
+    checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = focused = hover = null;
   }
   function bindProject() {
     const project = host?.project?.();
@@ -557,7 +594,7 @@ globalThis.WaffleDRCView = (() => {
   }
   const netIndexFor = (board, state, key = stamp(board)) =>
     state.netIndexAt === key && state.netIndex ? state.netIndex : (state.netIndexAt = key, state.netIndex = R().itemNetIndex?.(board) ?? null);
-  // A manual run can wait for scope data and derived copper. Only the latest
+  // A manual run can wait for its turn, for scope data and derived copper. Only the latest
   // run for this authored board revision can seed the live engine or Messages.
   function run(ctx = {}) {
     cancelPrecommit("run");
@@ -572,11 +609,9 @@ globalThis.WaffleDRCView = (() => {
       if (!board) {owner.info("Open a PCB layout to run the design rule check."); return null;}
       owner.selectDocument(board.id); d = owner.doc();
     }
-    const currentTarget = WaffleProjectSession.capture(owner, {document:true, revision:true});
+    let currentTarget = null;
     const stays = () => host === owner && currentTarget();
-    manual?.cancel?.();
-    stopJob(d);
-    const request = manual = {doc:d, stays};
+    const request = {id:"drc", doc:d, stays};
     const active = () => manual === request && stays();
     const panel = () => globalThis.WaffleMessages;
     const at = {...owner.messageContext?.(), info:owner.info};
@@ -587,8 +622,8 @@ globalThis.WaffleDRCView = (() => {
         rerun:() => run({checkMode:ctx.checkMode}), rerunLabel:"Run DRC", rerunTitle:"Run the design rule check again",
         options:() => owner.act("rules"), optionsLabel:"Rules…", optionsTitle:"Open the design rules", actions, onActivate});
     const finish = (error = null) => {
-      if (manual !== request) return null;
-      manual = null;
+      if (manual !== request) return null;   // (ended by another, which says so)
+      over();
       settle(d);
       if (stays()) {
         const status = error ? "Could not run Design Rule Check. " + error.message : "Run DRC to check this revision.";
@@ -602,9 +637,6 @@ globalThis.WaffleDRCView = (() => {
       if (!error && enabled && owner.project() === project && visibleBoards().includes(d)) schedule();
       return null;
     };
-    pending(d);
-    owner.info(checkingText);
-    showPanel([], checkingText, [], true);
     const L = globalThis.WaffleLazy;
     const later = (wait, resume) => Promise.resolve(wait).then(() => active() ? resume() : finish(), finish);
     const options = {checkMode:ctx.checkMode, project};
@@ -618,7 +650,6 @@ globalThis.WaffleDRCView = (() => {
       if (!boardVersion(d)) U?.sync?.();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
-        request.cancel = () => stopJob(d, state);
         return workerCheck(d,"batch",{checkMode:ctx.checkMode,seedOnline:enabled},active).then(publishResult,
           e => finish(e.cancelled ? null : e));
       }
@@ -643,7 +674,7 @@ globalThis.WaffleDRCView = (() => {
           return request.retries > 2 ? finish() : complete();
         }
         let [list, pours] = adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
-        manual = null;
+        over();
         last = {doc:d, result, stamp:versionAtStart, options};
         state.pours = pours;
         state.poursAt = checksPours(d,options) || !checksPours(d) ? stamp(d) : null;
@@ -694,9 +725,19 @@ globalThis.WaffleDRCView = (() => {
       return copper ? later(copper, complete) : complete();
     }
     const read = () => hosted() && globalThis.WafflePolygonPour?.live?.readStored ? WafflePolygonPour.live.readStored(d,prepare) : prepare();
-    const missing = ["WaffleMessages", "WaffleDRC", "WaffleRuleSets", ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])]
-      .filter(n => !globalThis[n] && L?.modules?.().includes(n)).concat(hosted() ? [] : editorModules());
-    return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return read();}) : read();
+    function begin() {
+      currentTarget = WaffleProjectSession.capture(owner, {document:true, revision:true});
+      stopJob(d);
+      pending(d);
+      owner.info(checkingText);
+      showPanel([], checkingText, [], true);
+      const missing = ["WaffleMessages", "WaffleDRC", "WaffleRuleSets", ...(d.drcWaivers?.length ? ["WaffleDRCWaivers"] : [])]
+        .filter(n => !globalThis[n] && L?.modules?.().includes(n)).concat(hosted() ? [] : editorModules());
+      return missing.length ? later(L.need(missing), () => {showPanel([], checkingText, [], true); return read();}) : read();
+    }
+    const answer = inTurn(request, begin, () => null);
+    if (asked.includes(request)) {owner.info(checkingText); showPanel([], checkingText, [], true);}
+    return answer;
   }
   async function report(d, result, unit) {
     // Waived violations stay in the report, in their own section marked waived.
@@ -1184,7 +1225,7 @@ globalThis.WaffleDRCView = (() => {
       else if (!visible.has(d)) session.worker?.idle();
     }
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
-    if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
+    if (superseded) {end(manual); if (enabled) schedule();}
     for (const d of boards.values()) settle(d);
     if (stale) last = null;
     const M = globalThis.WaffleMessages;

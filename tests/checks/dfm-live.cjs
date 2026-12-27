@@ -19,12 +19,12 @@ globalThis.WaffleLazy = {async need(names) {
 }, modules: () => [], pending: () => false};
 globalThis.WaffleDRC = {};
 // boardCheck: the board's worker, as the page sees it: it gets copies, answers later and can be ended (tests/checks/dfm-worker.cjs
-// has the real one).
-let checks = 0, during = null;
-globalThis.WaffleDRCView = {async run() { told.push("rules"); }, boardCheck(d, operation, {progress, ...options}) {
+// has the real one, checks-in-turn.cjs its turn among the checks asked for).
+let during = null;
+globalThis.WaffleDRCView = {async run() { told.push("rules"); }, boardCheck(d, operation, request) {
   let cancelled = false;
-  const {limits, inputs} = structuredClone(options), answer = async () => {
-    checks++; await null; during?.(); await null;
+  const {progress, ...options} = request(), {limits, inputs} = structuredClone(options), answer = async () => {
+    await null; during?.(); await null;
     if (cancelled) throw Object.assign(Error("The board changed."), {cancelled: true});
     assert.equal(operation, "dfm");
     return {result: structuredClone(WaffleDFM.run(d, new Map(), limits, {project: {rules: project.rules}, inputs, tell: progress}))};
@@ -70,15 +70,9 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual([shown.detail, shown.status], [true, "Run the DFM check to check this revision."]);
   board.fabPreset = FP.recordOf(FP.get("jlcpcb-2l"));
   assert.equal(await K.checkDesign(host, {domains: ["layout"]}), undefined, "a cancelled Check Design has no summary");
-  // The worker's copy moved without an edit (copper landed): asked again, once.
-  let ends = 0;
-  const {boardCheck} = WaffleDRCView;
-  WaffleDRCView.boardCheck = (...args) => { const work = boardCheck(...args); if (!ends++) work.cancel(); return work; };
-  during = null; checks = 0;
+  during = null;
   assert.deepEqual(await byTool(), design);
-  assert.equal(checks, 2);
   assert.match(followed.words({label: "Holes"}), /^DFM check: Holes$/);
-  WaffleDRCView.boardCheck = boardCheck;
   board.items[0].x -= 1; U.touch(project); U.sync(project);
   for (const fn of changed) fn({});
   assert.deepEqual(K.violations({source: "dfm"}), [], "an edit drops what was found before it");
