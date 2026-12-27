@@ -1,0 +1,177 @@
+"use strict";
+// Products inside products (app/packages/assemblies/assembly-tree.js and assembly.js), on an instrument with four sensor modules, each a
+// product of two boards and a ribbon cable: the tree and its limits, contacts met from outside, what each variant decides down the tree and
+// why, positions through the levels, and rows of a later Waffle.
+const assert = require("node:assert/strict");
+const N = require("../support/nested-demo.cjs"), {D} = N, {appFile} = require("../support/app-source-paths.cjs");
+require(appFile("merge3.js"));
+N.modules();
+const S = globalThis.WaffleAssembly, T = globalThis.WaffleAssemblyTree, V = globalThis.WaffleVariants, R = globalThis.WaffleRevisions, A = globalThis.Waffle, Rows = globalThis.WaffleAssemblyRows, uuid = globalThis.WaffleUUID.next;
+const {boardOf, idOf, faceOf, load} = D, copy = v => JSON.parse(JSON.stringify(v)), kinds = r => r.findings.map(f => f.kind);
+const d = N.build(), kids = d.children, {ids, inside} = d, report = (variant, p = d.product, children = kids) => S.report(p, children, {variant});
+const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p["assembly." + id];
+
+// ---- one report over every level
+{
+  const r = report(null);
+  assert.deepEqual([r.complete, r.findings.filter(f => f.severity === "Error")], [true, []]);
+  assert.equal(kids.size, 5, "each project is read once for each revision, however often it is installed");
+  assert.deepEqual(r.tree.map(t => [t.depth, t.name, t.title, t.revision?.letter]), [[0, "Power board", "Power board", "A"], ...N.count(4).flatMap(k => [[0, "Module " + k, "Sensor module", "A"], [1, "Carrier", "Carrier", "A"], [1, "Sensor", "Sensor board", "A"]]), [0, "Reference", "Sensor board", "B"]]);
+  assert.deepEqual([r.wires.length, r.wires.filter(w => w.state === "joined").length], [90, 90], "five cables here and one in each module");
+  // From the sensor of a module, over its own cable, the published contact and the cable of the instrument, to all the others.
+  const link = r.modules.find(m => m.instance === ids.modules[0]).interfaces[0], sda = S.trace(r, ids.modules[0], link.contacts[2].id);
+  assert.deepEqual([link.name, sda.group.members.length, sda.wires.length], ["Link", 10, 9]);
+  assert.ok(sda.group.members.some(m => m.instance === ids.modules[3] + "/" + inside.sensor), "a net goes to a board two levels down");
+  // The module on its own is the same product, and nothing in it is open there: what it publishes is met from outside.
+  assert.deepEqual(S.report(d.module, load(d.module, d.owners), {variant: null}).findings.filter(f => f.severity === "Error"), []);
+  // A finding of a module is told once, with the project where it is changed.
+  const plug = r.findings.filter(f => f.kind === "child-newer");
+  assert.deepEqual(plug.map(f => [f.text, f.owner.name]), [["Sensor module: Sensor board Rev B is released. This product uses Rev A. At 4 places.", "Sensor module"]]);
+}
+// ---- one board at two revisions is seen, and said with the places
+{
+  const two = report(null).findings.find(f => f.kind === "two-revisions");
+  assert.match(two.text, /^Two revisions of Sensor board are in this product: Rev A at Module 1 › Sensor, .*Rev B at Reference\.$/);
+  assert.equal(report(ids.us).findings.some(f => f.kind === "two-revisions"), false, "US takes Reference at Rev A");
+  // The same module in a second product is read as it is released, whatever that product is.
+  const other = A.project("Tester"), owners = [...d.owners], at = N.install(other, owners, "Probe", d.module, d.revisions.module, {product: true, variant: inside.lite});
+  assert.deepEqual(S.report(other, load(other, owners), {variant: null}).tree.map(t => [t.depth, t.name]), [[0, "Probe"], [1, "Carrier"], [1, "Sensor"]]);
+  // A tester of modules inside a bench: three levels, and the sensor board at two of them.
+  const tester = D.release(other, "A"), bench = A.project("Bench");
+  owners.push(other);
+  const probe = N.install(bench, owners, "Tester", other, tester, {product: true});
+  N.install(bench, owners, "Spare", d.sensor, d.revisions.sensor);
+  const deep = S.report(bench, load(bench, owners), {variant: null});
+  assert.deepEqual(deep.tree.map(t => [t.depth, t.title, t.variant?.name]), [[0, "Tester", undefined], [1, "Sensor module", "Lite"], [2, "Carrier", undefined], [2, "Sensor board", "Low cost"], [0, "Sensor board", undefined]]);
+  assert.ok(place(deep, [probe, at, inside.sensor].join("/")));
+}
+// ---- what cannot be: a circle, too deep, a working design inside a revision
+{
+  const refused = (p, owners) => S.report(p, load(p, owners), {variant: null}).findings.filter(f => f.kind === "child-unavailable").map(f => f.reason);
+  const a = A.project("A"), b = A.project("B"), about = D.about;
+  S.edit(a, {op: "add_board", name: "b", project: about(b), pcb: null, revision: "working", variant: null});
+  S.edit(b, {op: "add_board", name: "a", project: about(a), pcb: null, revision: "working", variant: null});
+  const ring = S.report(a, load(a, [a, b]), {variant: null}).findings.find(f => f.reason === "circle");
+  assert.match(ring.text, /A contains B contains A\. A product cannot contain itself/);
+  assert.throws(() => S.edit(a, {op: "add_board", name: "self", project: about(a), pcb: null, revision: "working", variant: null}), /cannot contain itself/);
+  const chain = Array.from({length: T.LIMIT.depth + 2}, (_, k) => A.project("L" + k));
+  chain.forEach((p, k) => { if (k) S.edit(chain[k - 1], {op: "add_board", name: "next", project: about(p), pcb: null, revision: "working", variant: null}); });
+  assert.deepEqual(refused(chain[0], chain), ["depth"], T.LIMIT.depth + " levels are read, and the next one is told");
+  assert.deepEqual(refused(chain[2], chain), []);
+  // A frozen product that names a working design does not say what it was made of.
+  const loose = A.project("Loose"), top = A.project("Top");
+  S.edit(loose, {op: "add_board", name: "Card", project: about(d.power), pcb: boardOf(d.power).id, revision: "working", variant: null});
+  const frozen = D.release(loose, "A");
+  S.edit(top, {op: "add_board", name: "Loose", project: about(loose), pcb: null, revision: frozen, variant: null});
+  assert.deepEqual(refused(top, [loose, d.power]), ["unpinned"]);
+  // One child that cannot be read leaves the rest readable, and the answer incomplete.
+  const lost = report(null, d.product, load(d.product, d.owners.filter(p => p !== d.sensor)));
+  assert.deepEqual([lost.complete, lost.tree.filter(t => t.name === "Carrier").length], [false, 4]);
+}
+// ---- one variant decides down the whole tree
+{
+  const named = v => Object.fromEntries(report(v).tree.map(t => [t.path, [t.installed, t.revision?.letter, t.variant?.name]])), [, , third] = ids.modules, base = named(null), us = named(ids.us), demo = named(ids.demo);
+  assert.deepEqual([us[third], us[third + "/" + inside.sensor], us[ids.reference]], [[true, "A", "Lite"], [true, "A", "Low cost"], [true, "A", undefined]]);
+  assert.deepEqual(Object.keys(base).filter(k => JSON.stringify(base[k]) !== JSON.stringify(us[k])).sort(), [third, third + "/" + inside.sensor, ids.reference].sort(), "and nothing else");
+  assert.equal(demo[ids.modules[1]][0], false);
+  // Leaving out the module and not its cable is said. With the cable gone too there is nothing to say.
+  assert.ok(kinds(report(ids.demo)).includes("cable-loose"));
+  assert.equal(report(null).findings.some(f => ["cable-loose", "end-free"].includes(f.kind)), false);
+  const tidy = N.build({tidy: true});
+  assert.equal(kinds(S.report(tidy.product, tidy.children, {variant: tidy.ids.demo})).includes("cable-loose"), false);
+  // A product with variants has no population that nobody named.
+  assert.throws(() => S.report(d.product, kids), /Say which variant/);
+  // The table shows what each variant has of its own, and nothing that is as in the base design.
+  const t = T.table(d.product, kids);
+  assert.deepEqual(t.rows.map(r => [r.name, r.base, t.variants.map(v => r.cells[v.id] ?? "")]), [["Module 2", "Rev A", ["", "", "Not installed"]], ["Module 3", "Rev A", ["", "Lite", ""]], ["Reference", "Rev B", ["", "Rev A", ""]],
+    ["W1", "RC10", ["", "RC10 long", ""]], ["Mains lead", "Not installed", ["Installed", "Installed, US mains lead US-1", "Installed"]]]);
+  assert.deepEqual([t.total, T.table(d.product, kids, {all: true}).rows.length], [12, 12]);
+}
+// ---- why something deep is not there: the level that decided, what can be changed here first
+{
+  const said = (variant, path, object) => T.why(d.product, kids, {variant, path, object}).map(s => [s.product, s.variant, s.says, s.here]), third = ids.modules[2] + "/" + inside.sensor;
+  assert.deepEqual(said(ids.us, third, "R5"), [["Instrument", "US", "uses Lite for Module 3", true], ["Sensor module", "Lite", "uses Low cost for Sensor", false], ["Sensor board", "Low cost", "leaves out R5", false]]);
+  assert.deepEqual(said(ids.us, third, "R6"), []);
+  assert.deepEqual(said(ids.demo, ids.modules[1] + "/" + inside.sensor), [["Instrument", "Demo", "leaves out Module 2", true]]);
+}
+// ---- what a variant chose follows the variant, and a merge
+{
+  const p = copy(d.product), twin = V.duplicate(p, ids.us, "Canada");
+  assert.deepEqual(row(p, ids.modules[2]).choices[twin.id], {variant: inside.lite});
+  assert.deepEqual(T.table(p, kids).rows.map(r => r.cells[twin.id]), T.table(p, kids).rows.map(r => r.cells[ids.us]));
+  V.remove(p, ids.us);
+  assert.equal(JSON.stringify(Object.entries(p).filter(([k]) => k.startsWith("assembly."))).includes(ids.us), false);
+  const pick = (id, variant, values) => { const q = copy(d.product); S.edit(q, {op: "choose", id, variant, values}, kids); return q; }, M = globalThis.WaffleMerge3;
+  const both = M.merge(d.product, pick(ids.modules[0], ids.us, {installed: false}), pick(ids.modules[0], ids.demo, {variant: inside.bare}));
+  assert.deepEqual([both.conflicts, row(both.project, ids.modules[0]).choices], [[], {[ids.us]: {installed: false}, [ids.demo]: {variant: inside.bare}}]);
+  assert.equal(M.merge(d.product, pick(ids.modules[0], ids.us, {installed: false}), pick(ids.modules[0], ids.us, {variant: inside.bare})).conflicts.length, 1, "two answers for one variant are one question");
+  // As in the base design again: the row is what it was before.
+  const back = pick(ids.modules[2], ids.us, undefined);
+  assert.equal(Object.hasOwn(row(back, ids.modules[2]), "choices"), false);
+}
+// ---- a new revision of a child is a proposal: nothing here changes until it is taken, and then every variant is compared
+{
+  const p = copy(d.product), before = JSON.stringify(p), next = copy(d.module), owners = d.owners.map(o => o === d.module ? next : o);
+  R.newFrom(next, d.revisions.module.id, {letter: "B"});
+  N.choose(next, owners, inside.sensor, null, {revision: d.revisions.sensorB});
+  const revision = D.release(next, "B"), children = load(p, owners);
+  const newer = S.report(p, children, {variant: null}).findings.find(f => f.kind === "child-newer" && !f.owner);
+  assert.match(newer.text, /^Sensor module Rev B is released\. This product uses Rev A\./);
+  assert.equal(JSON.stringify(p), before);
+  const source = row(p, ids.modules[0]).source, take = q => S.edit(q, {op: "update_revision", source, revision}, children), full = copy(p);
+  take(full);
+  const all = load(full, owners);
+  for (const [key, child] of children) all.set(key, child);
+  const {changes, gone, added, variants} = S.attempt(p, all, take);
+  assert.deepEqual([changes, kinds({findings: added}), kinds({findings: gone})], [[], [], ["child-newer", "child-newer", "two-revisions"]], "every wire stays, and one sensor board is left at one revision");
+  assert.deepEqual(variants.map(v => [v.name, kinds({findings: v.added}), kinds({findings: v.gone})]), [["US", ["two-revisions"], ["child-newer", "child-newer"]]], "in US, which has Reference at Rev A, it is the other way round");
+  assert.equal(S.report(full, all, {variant: null}).tree.filter(t => t.title === "Sensor board" && t.revision.letter === "B").length, 5, "the new boards came with the module");
+}
+// ---- a product decides only about its own rows
+{
+  assert.throws(() => S.edit(copy(d.product), {op: "set", id: ids.modules[0] + "/" + inside.sensor, values: {name: "X"}}, kids), /Open that project/);
+  assert.throws(() => S.edit(copy(d.product), {op: "choose", id: ids.power, variant: ids.us, values: {cable: ids.long}}, kids), /cable cannot be chosen/);
+  assert.throws(() => S.edit(copy(d.product), {op: "publish", name: "X", on: [ids.modules[0], "nothing"]}, kids), /cannot be read/);
+}
+// ---- positions go through the levels: a module that is moved and turned takes its boards along
+{
+  const F = globalThis.WaffleAssemblyFit, at = (p, variant) => F.poses(p, load(p, d.owners), {variant}).matrices, spot = m => m.slice(12, 15).map(v => Math.round(v * 1e6) / 1e6 + 0);
+  const deep = ids.modules[1] + "/" + inside.sensor;
+  assert.deepEqual(spot(at(d.product, null).get(deep)), [60, 105, 0]);
+  const p = copy(d.product);
+  S.edit(p, {op: "place", instance: ids.modules[1], pose: {datum: null, on: null, at: [10, 20, 30], turn: [0, 0, 90]}}, kids);
+  assert.deepEqual(spot(at(p, null).get(deep)), [-35, 20, 30], "45 mm along the turned module");
+  assert.deepEqual(spot(at(p, null).get(ids.modules[2] + "/" + inside.sensor)), [120, 105, 0]);
+  // Two modules in one place collide, board by board, and the finding names the places.
+  S.edit(p, {op: "place", instance: ids.modules[1], pose: row(d.product, ids.modules[0]).pose}, kids);
+  const hit = F.clearance(p, load(p, d.owners), {variant: null}).findings.filter(f => f.kind === "boards-collide");
+  assert.ok(hit.length >= 2 && hit.every(f => /Module 1 › /.test(f.text) && /Module 2 › /.test(f.text)), hit.map(f => f.text).join("\n"));
+  assert.deepEqual(F.clearance(p, load(p, d.owners), {variant: ids.demo}).findings.filter(f => f.kind === "boards-collide"), [], "Demo has no Module 2");
+}
+// ---- a row of a later Waffle is kept as it is: the product can be read, and says that it cannot be changed here
+{
+  const spots = {
+    choice: p => row(p, ids.modules[2]).choices[ids.us], lead: p => row(p, ids.lead), part: p => row(p, ids.lead).part, "chosen part": p => row(p, ids.lead).choices[ids.us].part, run: p => row(p, ids.cables[0]), plug: p => row(p, ids.cables[0]).plugs[0],
+    source: p => row(p, row(p, ids.power).source), "source project": p => row(p, row(p, ids.power).source).project, revision: p => row(p, row(p, ids.power).source).revision, pose: p => row(p, ids.power).pose, cable: p => row(p, ids.short), "cable end": p => row(p, ids.short).ends[0]
+  };
+  for (const [name, find] of Object.entries(spots)) {
+    const p = copy(d.product);
+    find(p).later = {of: "a newer Waffle"};
+    const kept = D.reopen(p);
+    assert.deepEqual(find(kept).later, {of: "a newer Waffle"}, name + " is saved and opened as it was");
+    assert.equal(Rows.read(kept).readOnly, true, name);
+    assert.throws(() => S.edit(kept, {op: "set", id: ids.power, values: {name: "X"}}, kids), /newer/i, name);
+    assert.ok(report(null, kept).tree.length, name);
+  }
+  // A published contact of a product inside is of the same kind.
+  const m = copy(d.module), face = m["interface." + faceOf(d.module, "Link").id];
+  face.contacts[0].later = 1;
+  assert.equal(Rows.read(m).readOnly, true);
+  // Of what a later Waffle only tells, there is info: it changes nothing here.
+  const told = copy(d.product);
+  row(told, ids.power).info = {colour: "red"};
+  assert.equal(Rows.read(told).readOnly, false);
+  // Saved and opened, the product is the same.
+  assert.deepEqual(report(ids.us, D.reopen(copy(d.product))), report(ids.us));
+}
+console.log("assembly-nested: ok");

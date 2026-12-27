@@ -10,7 +10,7 @@ const NETS = ["+5V", "GND", "SDA", "SCL", "TX", "RX", "IRQ", "CS", "SPARE", "+3V
 function connectors(name, def, refs, more = [], library = []) {
   const parts = refs.map((ref, i) => D.placed(def, ref, 15 + i * 16, 20, Object.fromEntries(NETS.map((n, k) => [String(k + 1), n])))), p = D.project(name, [...parts, ...more], [def, ...library], 20 + refs.length * 16);
   refs.forEach((ref, i) => D.publish(p, ref, count(10).map(k => ({...D.contact(String(k), "", parts[i].id, String(k)), required: k < 9}))));
-  return p;
+  return D.reopen(p); // As it is read from its folder.
 }
 const edit = (p, owners, op) => S.edit(p, op, D.load(p, owners));
 // Installs a board or, with product, a whole product, and gives its ID.
@@ -42,7 +42,7 @@ function sensorModule() {
   return {sensor, carrier, module, boards, revisions, ids: {...ids, low}};
 }
 function build({tidy = false} = {}) {
-  const made = sensorModule(), {sensor, carrier, module, revisions} = made, power = connectors("Power board", boardOf(carrier) && carrier.library[0], count(5).map(k => "J" + k)), owners = [sensor, carrier, module, power];
+  const made = sensorModule(), {sensor, carrier, module, revisions} = made, power = connectors("Power board", header(10), count(5).map(k => "J" + k)), owners = [sensor, carrier, module, power];
   revisions.module = D.release(module, "A");
   revisions.power = D.release(power, "A");
   R.newFrom(sensor, revisions.sensor.id, {letter: "B"});
@@ -71,4 +71,10 @@ function build({tidy = false} = {}) {
   if (tidy) pick(ids.cables[1], ids.demo, {installed: false});
   return {...made, power, product, owners, revisions, inside: made.ids, ids, get children() { return D.load(product, owners); }, edit: op => edit(product, owners, op), report: variant => S.report(product, D.load(product, owners), {variant})};
 }
-module.exports = {...C, build, sensorModule, connectors, install, ribbon, choose, count};
+// The modules of positions, and with release those of releases.
+function modules(release) {
+  const {appFile} = require("./app-source-paths.cjs");
+  for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-cable-route", "assembly-fit",
+    ...(release ? ["assembly-cable-sheet", "assembly-build", "assembly-release"] : [])]) require(appFile(name + ".js"));
+}
+module.exports = {...C, modules, build, sensorModule, connectors, install, ribbon, choose, count};

@@ -1,0 +1,126 @@
+"use strict";
+// The release of a product with products in it (app/packages/assemblies/assembly-release.js and assembly-build.js): what is made first, how many
+// of each board and cable every variant needs, the files, the record and what it proves later, and two releases compared down the tree.
+const assert = require("node:assert/strict");
+require("../support/utc.cjs");
+const N = require("../support/nested-demo.cjs"), {D} = N;
+N.modules(true);
+const S = globalThis.WaffleAssembly, T = globalThis.WaffleAssemblyTree, X = globalThis.WaffleAssemblyRelease, B = globalThis.WaffleAssemblyBuild, R = globalThis.WaffleRevisions, Store = globalThis.WaffleRevisionStore, L = globalThis.WaffleRelease;
+const {boardOf, load} = D, copy = v => JSON.parse(JSON.stringify(v)), DATE = "2026-12-27T12:00:00Z", text = data => typeof data === "string" ? data : new TextDecoder().decode(data);
+const d = N.build(), {ids, inside, owners} = d, BUILD = [{variant: ids.europe, quantity: 10}, {variant: ids.us, quantity: 5}, {variant: ids.demo, quantity: 1}];
+const accept = (p, children, options) => X.gate(p, children, options).filter(r => r.status === "fail").map(r => ({check: r.id, reason: "Accepted for the prototype."}));
+const made = (p, more = {}) => { const children = load(p, owners), options = {build: BUILD, date: DATE, ...more}; return X.release(p, children, {...options, overrides: accept(p, children, options)}); };
+const before = owners.map(p => JSON.stringify(p));
+
+// ---- quantities over the whole tree, for each variant and all together
+{
+  const q = X.quantities(d.product, d.children, BUILD);
+  assert.equal(q.complete, true);
+  assert.deepEqual(q.boards.map(b => [b.name, b.revision.letter, b.variant?.name, b.by, b.quantity]), [["Sensor board", "A", undefined, [40, 20, 3], 63], ["Sensor board", "A", "Low cost", [0, 5, 0], 5],
+    ["Sensor board", "B", undefined, [10, 0, 1], 11], ["Carrier", "A", undefined, [40, 20, 3], 63], ["Power board", "A", undefined, [10, 5, 1], 16]]);
+  // Five cables for a Europe: one in each of four modules, of another length, is another cable.
+  assert.deepEqual(q.cables.map(c => [c.name, c.by, c.quantity]), [["RC10", [50, 20, 5], 75], ["RC10 long", [0, 5, 0], 5], ["RC10 short", [40, 20, 3], 63]]);
+  assert.deepEqual(q.parts.filter(l => /mains/.test(l.comment)).map(l => [l.mpn, l.by]), [["EU-1", [10, 0, 1]], ["US-1", [0, 5, 0]]]);
+  // One order for each bare board, whatever variant it is populated for.
+  assert.deepEqual(X.plan(d.product, d.children, BUILD, {}).jobs.map(j => [j.folder, j.quantity, j.variants.map(v => v.quantity)]), [["Sensor board-A", 68, [63, 5]], ["Sensor board-B", 11, [11]], ["Carrier-A", 63, [63]], ["Power board-A", 16, [16]]]);
+  assert.throws(() => X.quantities(d.product, d.children, 5), /Say how many of each variant to build: Europe, US, Demo, or null for the base design\./);
+  // A child without variants of its own needs one number, as before.
+  assert.deepEqual(X.quantities(d.power, new Map(), 3).boards.length, 0);
+}
+// ---- the checks: one for each cause, with the variants that have it and the product where it is changed
+let first;
+{
+  const rows = X.gate(d.product, d.children, {build: BUILD}).filter(r => !r.job), of = kind => rows.filter(r => r.kind === kind);
+  assert.deepEqual(of("child-newer").map(r => [r.owner?.name, r.variants]), [["Sensor module", undefined], [undefined, ["US"]]]);
+  assert.deepEqual(of("end-free").map(r => [r.variants, /because Module 2 is not installed/.test(r.summary)]), [[["Demo"], true]]);
+  // A variant that is not built is looked at too, and stops nothing. It is named when it has an error.
+  const unbuilt = p => X.gate(p, load(p, owners), {build: BUILD.slice(0, 2)}).filter(r => r.id.startsWith("variant-unbuilt/")).map(r => [r.id, r.status]), wrong = copy(d.product);
+  wrong["assembly." + ids.reference].choices[ids.demo] = {source: globalThis.WaffleUUID.next()};
+  assert.deepEqual([unbuilt(d.product), unbuilt(wrong)], [[], [["variant-unbuilt/Demo", "warn"]]]);
+}
+// ---- the release, which also releases the product itself
+{
+  const p = d.product, out = made(p, {freeze: {letter: "A", notes: "First"}}), names = out.files.map(f => f.name.split("/").slice(1).join("/")), about = JSON.parse(text(out.files.find(f => f.name.endsWith("/assembly.json")).data));
+  assert.deepEqual([out.ok, out.name], [true, "Instrument-A-2026-12-27"]);
+  for (const name of ["Sensor board-A/Sensor board-A-Low cost-2026-12-27.zip", "Sensor board-B/Sensor board-B-Base-2026-12-27.zip", "Connections/US.csv", "Quantities.csv", "Cables/RC10 short.html"]) assert.ok(names.includes(name), name + "\n" + names.join("\n"));
+  assert.equal(p.revisions?.length ?? 0, 0, "nothing is changed until the files are written");
+  X.apply(p, out.edit);
+  first = p.releases[0];
+  assert.deepEqual([p.revision.letter, p.revision.status, p.revisions[0].notes, p.revisions[0].release, first.revision], ["A", "released", "First", first.id, "A"]);
+  // The record: every product, board and variant once, and who holds what.
+  const {things, variants} = first.build, tree = n => { const t = things[n]; return [t.name + " " + t.letter + (t.variant ? " " + t.variant.name : ""), ...(t.holds ?? []).map(([, , inner]) => tree(inner))]; };
+  assert.deepEqual(variants.map(v => [v.name, v.quantity]), [["Europe", 10], ["US", 5], ["Demo", 1]]);
+  const module = lite => ["Sensor module A" + (lite ? " Lite" : ""), ["Carrier A"], ["Sensor board A" + (lite ? " Low cost" : "")]];
+  assert.deepEqual(tree(variants[1].thing), ["Instrument A US", ["Power board A"], module(), module(), module(true), module(), ["Sensor board A"]]);
+  assert.deepEqual(tree(variants[2].thing).length, 1 + 1 + 3 + 1);
+  assert.equal(things.length, 10, "a module that is there eleven times is written once for each variant of it");
+  assert.deepEqual(JSON.parse(JSON.stringify(first.build)), about.build, "the file says the same as the record");
+  assert.ok(JSON.stringify(first.build).length < 9000);
+  // It is still what it was after save and open, and nothing was written to a child.
+  assert.deepEqual(L.list(D.reopen(p))[0].build, JSON.parse(JSON.stringify(first.build)));
+  assert.deepEqual(owners.map(o => JSON.stringify(o)), before);
+}
+// ---- the proof: made again from the revision and its children, also after the children went on
+{
+  const frozen = Store.designOf(d.product, d.product.revisions[0]), again = B.again(frozen, load(frozen, owners), first);
+  assert.deepEqual(again, {same: true, lines: [], report: "same", missing: []});
+  const sensor = copy(d.sensor), others = owners.map(o => o === d.sensor ? sensor : o);
+  R.newFrom(sensor, d.revisions.sensorB.id, {letter: "C"});
+  boardOf(sensor).items.pop();
+  D.release(sensor, "C");
+  assert.equal(B.again(frozen, load(frozen, others), first).same, true, "a newer revision of a child changes nothing about this one");
+  // Without a child nobody can say that it is the same. A record that is tampered with is told.
+  const lost = B.again(frozen, load(frozen, owners.filter(o => o !== d.carrier)), first);
+  assert.deepEqual([lost.same, lost.missing.length > 0], [false, true]);
+  const false_ = copy(first), board = false_.build.things.find(t => t.name === "Carrier");
+  board.root = "0".repeat(board.root.length);
+  assert.deepEqual(B.again(frozen, load(frozen, owners), false_).lines.map(l => [l.change, l.title, l.places.length]), [["moved", "Carrier", 4]]);
+}
+// ---- a child is released again: what the parent proposes, takes and records
+{
+  const next = d.module, power = d.product.releases.length;
+  R.newFrom(next, d.revisions.module.id, {letter: "B"});
+  N.choose(next, owners, inside.sensor, null, {revision: d.revisions.sensorB});
+  const p = d.product, was = JSON.stringify(p["assembly." + p["assembly." + ids.modules[0]].source]);
+  // Not released yet: the parent uses Rev A, and says that the module went on.
+  const compared = (q, only) => new Map([...load(q, owners)].map(([key, child]) => [key, {...child, compared: true, saved: only ? undefined : child.owner}])), told = T.ladder(p, compared(p));
+  assert.deepEqual([told.ready, told.steps, told.ahead.map(s => s.name)], [true, [], ["Sensor module"]]);
+  const revision = D.release(next, "B");
+  assert.deepEqual(T.ladder(p, compared(p)).newer.map(s => [s.name, s.letter, s.newer.letter]).filter(([name]) => name === "Sensor module"), [["Sensor module", "A", "B"]]);
+  assert.equal(JSON.stringify(p["assembly." + p["assembly." + ids.modules[0]].source]), was, "a child never changes its parent");
+  R.newFrom(p, p.revision.id, {letter: "B"});
+  S.edit(p, {op: "update_revision", source: p["assembly." + ids.modules[0]].source, revision}, load(p, owners));
+  const out = made(p, {freeze: {letter: "B"}});
+  X.apply(p, out.edit);
+  assert.equal(p.releases.length, power + 1);
+  const diff = B.compare(...p.releases), lines = diff.lines.map(l => [l.change, l.title, l.before, l.after, l.places.length, l.only]);
+  assert.deepEqual(lines, [["changed", "Sensor module", "Rev A", "Rev B", 4, undefined], ["changed", "Sensor board", "Rev A", "Rev B", 4, undefined],
+    ["changed", "Sensor module", "Rev A, Lite", "Rev B, Lite", 1, ["US"]], ["changed", "Sensor board", "Rev A, Low cost", "Rev B, Low cost", 1, ["US"]]]);
+  assert.deepEqual(diff.variants.map(v => [v.name, v.before, v.after]), [["Europe", 10, 10], ["US", 5, 5], ["Demo", 1, 1]]);
+  assert.deepEqual(diff.orders.map(o => [o.title, o.variant, o.before, o.after]).filter(([title]) => title === "Carrier"), []);
+  assert.deepEqual(B.compare(p.releases[0], p.releases[0]).lines, []);
+}
+// ---- what must be released first, the deepest first, and a working design that is what was released
+{
+  const n = N.build(), p = n.product, open = (q, owner) => { for (const row of Object.values(q)) if (row?.type === "source" && row.project.id === owner.id) { row.revision = "working"; row.project.path = D.about(owner).path; } };
+  const ladder = () => { const kids = load(p, n.owners); for (const child of kids.values()) if (child.owner) Object.assign(child, {compared: true, saved: child.owner}); return T.ladder(p, kids); };
+  open(p, n.module);
+  const same = ladder();
+  assert.deepEqual([same.ready, same.takes.map(t => [t.name, t.revision.letter])], [true, [["Sensor module", "A"]]], "it is what Rev A is, so Rev A is taken");
+  // The module goes on, and in it a board that goes on too.
+  R.newFrom(n.module, n.revisions.module.id, {letter: "B"});
+  R.newFrom(n.carrier, n.revisions.carrier.id, {letter: "B"});
+  boardOf(n.carrier).items[0].x += 1;
+  open(n.module, n.carrier);
+  const first = ladder();
+  assert.deepEqual([first.ready, first.steps.map(s => [s.name, s.state, s.after])], [false, [["Carrier", "changed", undefined], ["Sensor module", "waits", ["Carrier"]]]]);
+  const one = {build: [{variant: null, quantity: 1}]}, stop = X.gate(p, load(p, n.owners), one).filter(r => r.status === "fail" && !r.overridable);
+  assert.deepEqual(stop.map(r => [r.kind, r.owner?.name, r.summary]), [["child-unreleased", "Sensor module", "Sensor module: Carrier uses the working design, not a revision. At 4 places."], ["child-unreleased", undefined, "Sensor module uses the working design, not a revision."]], "and no reason lets it pass");
+  // Released in that order, there is nothing left to do first.
+  const carrierB = D.release(n.carrier, "B");
+  assert.deepEqual(ladder().steps.map(s => [s.name, s.state]), [["Sensor module", "changed"]]);
+  S.edit(n.module, {op: "update_revision", source: n.module["assembly." + n.inside.carrier].source, revision: carrierB}, load(n.module, n.owners));
+  D.release(n.module, "B");
+  assert.deepEqual([ladder().ready, ladder().takes.map(t => t.revision.letter)], [true, ["B"]]);
+}
+console.log("assembly-nested-release: ok");

@@ -73,7 +73,7 @@ globalThis.WaffleAssemblyTree = (() => {
   // Flat: {product, children, given: the children as they came, model, variant: {id, name} | null, name}. product and children go to any function that takes a product.
   // model is what WaffleAssemblyRows.read(product) gives, with rows of every level under paths, and:
   //   places    Map(path -> {path, name, title, project, pcb, key, source, revision, variant, by, choice, product}), all that is installed, products too
-  //   modules   Map(path -> {design, folder, frozen, above, faces: Map(interface -> {id, name, contacts: [{id, name, on: [path, contact]}]})}), the products of these that were read
+  //   modules   Map(path -> {design, title, key, folder, frozen, variant, pose?, up, faces: Map(interface -> {id, name, contacts: [{id, name, on: [path, contact]}]})}), the products of these that were read
   //   left      [{path, name, type, by, base}] that is not installed: by the base design, or by the choice of the variant (base false)
   //   loose     [{path, name, type, row, because}], cables and leads that are installed with fewer than two ends
   //   missing   [{source, instance?, reason, text}], dark: Set(path | row ID) of what could not be read

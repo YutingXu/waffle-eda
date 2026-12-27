@@ -240,7 +240,7 @@ globalThis.WaffleAssembly = (() => {
       const deep = [...at].sort((a, b) => b.split("/").length - a.split("/").length || order(a, b)), mine = new Map();
       for (const path of deep) {
         const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m).get(rel) : all.every(s => !s.includes("/") && !f.model.instances.has(s) || s.startsWith(path + "/")) && finding;
-        if (!theirs || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel)) continue;
+        if (!theirs || theirs.reason !== finding.reason || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel)) continue;
         if (!mine.size) mine.set("key", m.key).set("rel", rel).set("paths", []).set("theirs", theirs).set("m", m);
         mine.get("paths").push(path);
       }
