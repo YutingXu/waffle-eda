@@ -232,6 +232,44 @@ function signedFilms() {
   assert.match(ipc, /<Hole name="H1" diameter="1" platingStatus="NONPLATED"[^>]* x="16.5" y="-8.5"/);
 }
 
+// An area inside any cutout of a region or glyph is open, however the cutouts lie, and keeps the artwork drawn before.
+function overlappingCutouts() {
+  const S = G.WaffleBoardShape, project = A.project("Overlapping cutouts"), board = project.documents.find(doc => doc.kind === "pcb");
+  const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]], lines = points => points.map((a, i) => S.line(a, points[(i + 1) % points.length]));
+  const cases = [
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5)], open:[[4.5,4],[2.5,4]]},
+    {cutouts:[rect(2,2,5,5), rect(4,4,7,6)], open:[[4.5,4.5],[3,3],[6,5]]},
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5), rect(0,3,1,5)], open:[[4.5,4],[2.5,4],[.5,4]]}];
+  const ink = [[1.5,1],[8.5,4],[4.5,7]], drawn = [4.5,5.5], samples = [];
+  board.outline = rect(0, 0, 90, 40);
+  for (const [row, layer] of ["Top", "Silk"].entries()) for (const [column, {cutouts, open}] of cases.entries()) for (const curved of [false, true]) {
+    const [x, y] = [2 + 14 * (2 * column + curved), 2 + 12 * row], move = ([px, py]) => [px + x, py + y], id = [layer,column,curved].join("-");
+    const sides = lines(rect(0,0,9,8).map(move)), contour = curved ? [S.line(move([0,0]), move([9,0])), S.arc(move([9,4]), 4, 90, 270, false), ...sides.slice(2)] : sides;
+    const points = S.flattenContour(contour);
+    board.items.push({id:id + "-line", kind:"graphic", layer, width:.2, points:[[4,5.5],[5,5.5]].map(move)},
+      {id, kind:"graphic", layer, fill:true, closed:true, width:0, points,
+        regionShape:{version:1, contour, cutouts:cutouts.map(c => lines(c.map(move))), sig:S.signature(points)}});
+    samples.push({id, layer, open:open.map(move), ink:[...ink, drawn].map(move)});
+  }
+  const glyph = {outer:rect(0,-.8,.9,0), holes:cases[0].cutouts.map(c => c.map(([x, y]) => [x / 10, y / 10 - .8]).reverse())};
+  G.WafflePCBTextRich.setGlyphSource({available:() => true, metrics:() => ({cap:.8, descent:.2, cell:1}), advance:() => .9, glyph:() => [glyph]});
+  board.items.push({id:"logo", kind:"label", text:"i", layer:"Silk", x:4, y:38, size:8, font:"truetype", family:"Logo"});
+  const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  G.WafflePCBTextRich.setGlyphSource(null);
+  const logo = model.layers.get("Silk").at(-1).points, [left, top] = [0, 1].map(k => Math.min(...logo.map(p => p[k])));
+  samples.push({id:"logo", layer:"Silk", open:cases[0].open.map(([x, y]) => [left + x, top + y]), ink:ink.map(([x, y]) => [left + x, top + y])});
+  for (const [name, odbName] of [["Top","top"],["Silk","silk_top"]]) {
+    const film = F.gerberLayers(model).find(row => row.key === name), gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
+    for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get(odbName)]]) {
+      const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+      for (const {id, open, ink} of samples.filter(row => row.layer === name))
+        assert.deepEqual([open.map(lit), ink.map(lit)], [open.map(() => 0), ink.map(() => 1)], format + " " + id + ": open cutouts, then ink");
+    }
+  }
+  const ipc = G.WaffleIPC2581.build(project, board, {date, origin:"absolute", model}).content;
+  const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
+  assert.equal(copper.match(/<Cutout>/g).length, 6, "IPC-2581 has one cutout for each region");
+}
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {
   const project = A.project("Overlapping pours"), board = project.documents.find(doc => doc.kind === "pcb"), P = G.WafflePolygonPour;
@@ -1114,6 +1152,7 @@ function main() {
   if (!fixtures) {
     nativeFilmNoop();
     signedFilms();
+    overlappingCutouts();
     overlappingPours();
     analyticFilms();
     analyticFilms("arc-first");
