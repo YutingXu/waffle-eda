@@ -55,7 +55,8 @@ MODULES.update({
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
     "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "assembly": _mod("packages/assemblies/assembly", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry", optional=False),
+    "assembly-cable": _mod("packages/assemblies/assembly-cable", "revision-store", "net-intent", "geometry", optional=False),
+    "assembly": _mod("packages/assemblies/assembly", "assembly-cable", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry", optional=False),
     "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
