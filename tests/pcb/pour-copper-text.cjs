@@ -8,6 +8,7 @@
 //   * so does copper round a text whose ink moved on the board though its own outline did not change;
 //   * a field that shows something else makes the pour stale though the text was not edited: through undo, a saved
 //     project and the editor's kept signing, and a refill of the changed rows gives a full repour's copper;
+//   * a field that mirrors the box of its text is another signature, in the earlier versions too;
 //   * a saved project's copper stays current where its text shows a field of another document;
 //   * a field of a part in the hand is read again once the drag is given up;
 //   * a mention of a part's pin, which only notes show, is printed as written whatever modules are loaded;
@@ -72,6 +73,18 @@ const chip = {id: "chip", name: "Chip", parameters: {}, footprint: {name: "Chip"
   shapes: [{kind: "text", layer: "Top", x: -4, y: 0, angle: 0, size: 1.4, text: ".Designator"}]}};
 const part = (id, x, y, more) => ({id, kind: "part", def: "chip", ref: "U1", value: "10k", x, y, angle: 0, layer: "Top", pinNets: {}, ...more});
 
+test("another project name whose box is the mirror image of the first: every version of the signature sees it", () => {
+  const b = board([label("text", 0, 3, "{project.name}", {justify: "bottom-right"})]), row = find(b, "text");
+  b.doc.outline = rect(-60, -40, 60, 40);
+  find(b, "top").points = rect(-58, -38, 58, 38);
+  const left = name => { b.project.name = name; return Math.min(...ink(b, "text", "Top").flatMap(([p, q, r]) => [p[0] - r, q[0] - r])); };
+  row.x = -(left("Power") + left("Power state")) / 2;
+  assert.ok(left("Power") > 1 && Math.abs(left("Power") + left("Power state")) < 1e-9);
+  for (const signatureVersion of [4, 5, 6]) {
+    const [now, then] = ["Power", "Power state"].map(name => { b.project.name = name; return P.polygonSignatures(b.doc, b.defs, {project: b.project, signatureVersion}).top; });
+    assert.notEqual(now, then);
+  }
+});
 test("a pour keeps its clearance from the plotted ink of every text on its copper, and takes no more", () => {
   T.setGlyphSource(glyphs);
   const b = board([

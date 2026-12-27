@@ -514,7 +514,7 @@ globalThis.WaffleUndoStore = (() => {
   function settleHash() {
     const o = owedHash;
     owedHash = null;
-    if (o && o.root === root && o.gen === shadowGen && warm && o.state.content === contentEpoch()) compareHash(o.state);
+    if (o && o.root === root && o.gen === shadowGen && warm && o.state.diskEpoch === diskEpoch) compareHash(o.state);
   }
   function compareHash(state) {
     vs.verified++;

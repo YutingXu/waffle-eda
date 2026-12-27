@@ -1022,9 +1022,17 @@ globalThis.WaffleFolderProject = (() => {
       })().finally(() => {viewWrite = null;});
       return strict ? job.then(()=>{if (closed) throw stopped();}) : job.catch(error => {if (!readOnly) notify("diagnostic",{message:error.message});});
     }
-    // The library or the project's settings were changed here since the folder was opened: every board reads them.
+    // What a project keeps beside its design. No pour reads it, but for the name and the revision letter that a text on
+    // copper can show: every version of the signature tells the box of such a text's ink from its mirror image.
+    const BESIDE = new Set([...WaffleRevisionRecord.history,"name","revision","releases","releaseDescriptors","review","waivers","units","variants","activeVariant",
+      "outputJobs","pickAndPlace","bomViews","savedQueries","savedViews","slides","datasheets","datasheetAnnotations","insights","simulation",
+      "componentFamilies","symbolPreferences","layoutBlocks","drawingTemplates","importNotes"]);
+    // Whether a change of the library or of the project's settings can reach the copper of boards it does not name. One of
+    // a definition that no file has yet cannot: a board that places it is edited itself.
+    const isShared = change => change.kind === "library" ? !!member(change.id) :
+      change.kind === "project" && !(change.fields && [...change.fields].every(field => BESIDE.has(field)));
+    // There was such a change here since the folder was opened.
     let sharesChanged = false;
-    const isShared = change => change.kind === "library" || change.kind === "project";
     function record(changes, {atomic = false, restored = false} = {}) {
       sharesChanged ||= changes.some(isShared);
       for (const d of project.documents) if (changes.some(change => change.id === d.id || isShared(change))) WaffleCopper.edited(d);
@@ -1049,7 +1057,7 @@ globalThis.WaffleFolderProject = (() => {
       }
       for (const change of changes) {
         if (change.kind === "project") {
-          sharedEdit = {value:change.settings,seq:dirty.next(),group:group ?? sharedEdit?.group};
+          sharedEdit = {value:change.settings,seq:dirty.next(),group:group ?? sharedEdit?.group,shared:isShared(change) || sharedEdit?.shared};
           continue;
         }
         const prior = dirty.get(change.id);
@@ -1294,7 +1302,7 @@ globalThis.WaffleFolderProject = (() => {
     // their files: those with such evidence have to be read (boardsRead). One that is locked or read-only here is left to its owner.
     let signedNow = new Set(); // the files of boards not read that hold none (another set after every change from outside)
     const unreadBoards = () => [...membership.values()].filter(ref => ref.kind === "pcb" && !owners.has(ref.id) && !signedNow.has(ref.path) && !dirty.deleted(ref.id));
-    const writesShared = rows => !!sharedEdit || rows.some(isShared);
+    const writesShared = rows => !!sharedEdit?.shared || rows.some(isShared);
     async function boardsRead() {
       const tried = new Set();
       for (let ref; (ref = unreadBoards().find(ref => !tried.has(ref.id)));) {
@@ -1801,7 +1809,7 @@ globalThis.WaffleFolderProject = (() => {
       const activeOnly = !all && (!only || only.length === 1 && only[0] === documentId) && documentId === activeDoc;
       const activeUpgrade = activeOnly && saved.get(documentId)?.upgradePending ? documentId : undefined;
       const ready = writtenRows(), selects = row => all || (only ? only.includes(row.id) : row.id === documentId);
-      const own = ready.filter(selects), shared = all && !!sharedEdit || own.some(isShared);
+      const own = ready.filter(selects), shared = all && !!sharedEdit?.shared || own.some(isShared);
       const reading = read ? null : evidenceRead(own,shared);
       if (reading) return reading.then(() => save({documentId, all, only, editorMs, started, read: true}));
       const use = withLapsed(own,shared), removed = [...dirty.values()].filter(row => selects(row) && removesDefinition(row) && isListed(row.id));
@@ -2587,11 +2595,11 @@ globalThis.WaffleFolderProject = (() => {
             if (doc.kind === "pcb" && saved.has(doc.id)) install({...saved.get(doc.id),owner:clone(doc)},true);
           if (switched) for (const result of switched.incoming.values()) if (membership.has(result.id)) install(result,true);
           savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
-          const group = sharedEdit?.group;
+          const {group,shared} = sharedEdit || {};
           // (The folder's settings were chosen, or a revision of this window did not stay as it was here.)
           if (!switched && (next.preferDisk || merged.dropped?.length)) giveUpSettings();
           if (keep.size || !same(project.revisions || [],savedRevisions) || !same(project.revision ?? null,savedWorking))
-            sharedEdit = {value:projectSettings(project),seq:dirty.next(),group};
+            sharedEdit = {value:projectSettings(project),seq:dirty.next(),group,shared};
           else sharedEdit = null;
           // (In a follow, said in its message: another window deleted it.)
           if (gone.length && switched) switched.gone = gone;

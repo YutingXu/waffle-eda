@@ -83,6 +83,7 @@ const ENGINE = url => url.pathname.endsWith("/polygon-pour.js");
 // The cases with another project than the given one, or with a page that something is done to first.
 const setup = {
   "exports": {project: named},
+  "other work on the project": {project: named},
   "a Git conflict while the pour engine cannot be loaded": {project: plain, before: page => page.route(ENGINE, route => route.abort())}
 };
 const cases = {
@@ -105,6 +106,41 @@ const cases = {
       return out;
     });
     assert.deepEqual(found, {same: true, stale: [], differ: []}, "an export is no edit, and is as after a look at the board");
+  },
+  // Commands that no copper reads, given on the sheet: an export and Save All are those of the project without them.
+  async "other work on the project"(w, host) {
+    const dir = path.dirname(host.manifest), boards = () => fs.readdirSync(dir).filter(name => name.endsWith(".wpcb")).map(name => fs.readFileSync(path.join(dir, name), "utf8"));
+    const gerber = page => page.evaluate(async () => {
+      const p = await T.closure(), C = await WaffleLazy.need("WaffleTranslatorClient");
+      return (await C.export("gerber", p, {scope: "project", documentId: T.board(p).id, date: "2026-01-01T00:00:00Z", provenance: []})).files.map(f => f.text ?? new TextDecoder("latin1").decode(f.bytes)).join("\n");
+    });
+    const before = boards(), plotted = await gerber(w.page), {page, errors, close} = await open(host);
+    assert.deepEqual(await page.evaluate(async () => {
+      const h = WaffleNavHost, p = h.project(), sheet = h.doc();
+      h.act("toggle-units");
+      h.edit(() => { p.variants = [{id: "lite", name: "Lite", parts: {}}]; }, "Add variant");
+      const V = await WaffleLazy.need("WaffleVariants");
+      h.edit(() => { V.setActive(p, "lite"); }, "Choose variant");
+      await WaffleLazy.need("WaffleRevisionsUI");
+      h.act("revisions");
+      for (let n = 0; n < 200 && p.revision?.letter !== "A"; n++) {
+        [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent.startsWith("Start Rev"))?.click();
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      document.querySelector("dialog[open]").close();
+      h.edit(() => {
+        p.library.push({...structuredClone(p.library[0]), id: "fresh", name: "Fresh"});
+        sheet.items.push({id: "new", kind: "part", def: "fresh", ref: "U9", x: 60, y: 60, angle: 0});
+      }, "Place part");
+      return [p.units, p.activeVariant, p.revision?.letter, T.state()[3]];
+    }), ["mil", "lite", "A", 4]);
+    assert.ok(await gerber(page) === plotted, "the stored copper is plotted");
+    await page.evaluate(() => WaffleNavHost.act("save-all"));
+    await page.waitForFunction(() => !WaffleNavHost.isDirty());
+    assert.deepEqual(boards(), before);
+    assert.deepEqual(await page.evaluate(() => T.stale()), []);
+    assert.deepEqual(errors, []);
+    await close();
   },
   async "a board that is read while no pour engine is loaded"(w, host) {
     const {page, errors, close} = await host.session(), project = E.open(given.files, given.manifestPath);

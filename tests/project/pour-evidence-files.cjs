@@ -215,6 +215,49 @@ const cases = {
       assert.ok((await S.reopen()).stale().includes("top"));
     }
   },
+  async "a change of the project that no copper reads, and one of its rules"() {
+    const inert = globalThis.WaffleUndoStore, store = paths.appFile("undo-store.js");
+    delete globalThis.WaffleUndoStore; delete require.cache[store]; require(store);
+    const U = globalThis.WaffleUndoStore, change = (key, value) => p => { p[key] = value; return [{fields: [key]}]; }, kept = ["5:", "5:"], gone = [null, null];
+    const place = p => {
+      const sheet = p.documents.find(d => d.kind === "schematic"), row = {id: "new", kind: "part", def: "fresh", ref: "U9", x: 60, y: 60, angle: 0};
+      p.library.push({...structuredClone(p.library[0]), id: "fresh", name: "Fresh"});
+      sheet.items.push(row);
+      return [{library: true}, {doc: sheet, items: [row]}];
+    };
+    const rules = p => change("rules", E.longNets().rules)(p);
+    const edits = {units: [change("units", "mil"), kept], name: [change("name", "Another name"), kept], review: [change("review", {comments: []}), kept],
+      variants: [change("variants", [{id: "lite", name: "Lite", parts: {}}]), kept], variant: [change("activeVariant", "lite"), kept],
+      revision: [p => { WaffleRevisions.start(p, {letter: "A"}); return [{fields: ["revision"]}]; }, kept], part: [place, kept], rules: [rules, gone],
+      "rules while another program renames the project": [rules, gone, true], "units while it does": [change("units", "mil"), kept, true],
+      "rules and units": [p => [...rules(p), ...change("units", "mil")(p)], gone], "rules, then units": [rules, gone, false, change("units", "mil")]};
+    try {
+      for (const [name, [edit, left, renamed, then]] of Object.entries(edits)) for (const read of [true, false]) {
+        const given = written("schematic"), S = await folder(given);
+        await S.library();
+        await S.session.ensureDocument(S.project.documents.find(d => d.kind === "schematic").id, {purpose: "test"});
+        if (read) await S.load();
+        U.reset(); U.record(S.project); U.prime();
+        const off = U.onAuthored((records, dir, project) => { const changes = WaffleFolderProjectUI.ownerChanges(records, dir, project); if (changes.length) S.session.record(changes); });
+        for (const run of [edit, then]) if (run) U.record(S.project, run(S.project));
+        off();
+        assert.ok(S.session.dirty, name);
+        if (renamed) {
+          const {manifestPath} = given, text = new TextDecoder().decode(given.files.get(manifestPath)).replace('"name":"Earlier copper"', '"name":"Renamed"');
+          await S.outside(new Map([[manifestPath, new TextEncoder().encode(text)]]));
+          assert.equal(S.project.name, "Renamed");
+        }
+        // No board is written, so nothing has to vouch for one.
+        globalThis.WafflePolygonPour = undefined;
+        try {
+          if (read) assert.deepEqual(evidence(new Map((await S.session.designFiles()).files.map(f => [f.path, f.bytes]))), left, name + ", in a copy");
+          assert.deepEqual(evidence(await S.save()), left, name + (read ? "" : ", the board not read"));
+        } finally { globalThis.WafflePolygonPour = P; }
+        await S.load();
+        assert.deepEqual(S.stale(), left === kept ? [] : ["top", "bottom"], name);
+      }
+    } finally { U.reset(); globalThis.WaffleUndoStore = inert; }
+  },
   async "a host that answers with base64, as the desktop does"() {
     const reads = answer => ({...answer, files: answer.files.map(({bytes, ...file}) => ({...file, data: WaffleBase64.encode(bytes)}))});
     const S = await folder(written("schematic"), {reads});
@@ -416,6 +459,20 @@ const cases = {
       WaffleSignals.attach(project);
       assert.equal(project.library.length, 1);
       assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), stale, [how, edit, damage?.slice(0, 7)].join());
+    }
+    // Beside the board, the folder's own definition is read for the copper of an earlier build alone.
+    for (const [files, again] of [[given.files, true], [new Map(M.fromEditor(p).files.map(m => [m.path, F.serialize(m.file)])), false]]) {
+      const store = shelf(), read = [], reads = answer => { read.push(...answer.files.map(f => f.path)); return answer; };
+      let copy = null, T;
+      const restoreDraft = await captureRestore({project: () => T.project, info() {}, markUnsaved() {}, revision: () => 1, touchedAll() {}, async replaceProject(p) { copy = p; return true; }}, () => T.session);
+      const S = await (await folder({manifestPath: given.manifestPath, files}, {more: {draftStore: store}})).load(), path = [...files.keys()].find(name => M.parse(files.get(name)).header.id === "land");
+      S.name();
+      await S.session.flushDrafts({required: true});
+      T = await folder({manifestPath: given.manifestPath, files}, {reads, more: {draftStore: store, restoreDraft}});
+      read.length = 0;
+      await T.session.resolveDraft((await T.session.listDrafts())[0], "separate");
+      assert.equal(read.lastIndexOf(path) > read.indexOf(boardPath(files)), again);
+      assert.ok(copy);
     }
   },
   async "a library edit leaves a board that this version signed unread"() {

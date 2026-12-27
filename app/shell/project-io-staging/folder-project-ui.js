@@ -89,7 +89,9 @@ globalThis.WaffleFolderProjectUI = (() => {
           for (const [, def, text] of inserted) if (def?.id) Object.assign(get(def.id, "library"), {owner: JSON.parse(text), deleted: false});
         }
       } else if (!(n.path === "" && r.t === "k" && ["blobs", "documents", "library"].includes(r.key))) {
-        get(project.id, "project").settings = globalThis.WaffleFolderProject.projectSettings(project);
+        const change = get(project.id, "project");
+        change.settings = globalThis.WaffleFolderProject.projectSettings(project);
+        (change.fields ??= new Set()).add(n.path === "" && r.t === "k" ? r.key : n.path.split(".")[0]);
       }
     }
     if (dir > 0) for (const row of records) step(row);

@@ -5,7 +5,7 @@
 // differently): every mark's hash equals one worked out afresh. A restore's hash check waits for the frame
 // when the editor asks for marks there, and is made at once otherwise; either way a restore that differs
 // from its state is reported, and one followed by another change before the frame is not checked against
-// the wrong project. What is learned about a board (learn) stays through all of it, and no step is checked against it.
+// the wrong project. What is learned about a board (learn) stays through all of it, and no step is checked against it, in a frame or at once.
 // Runs under Node and JavaScriptCore.
 const assert = require("node:assert/strict");
 globalThis.ATRIUM_UNDO_VERIFY = false; // It changes things unsignalled on purpose, which a strict run (scripts/test-undo-verified.py) throws.
@@ -81,6 +81,24 @@ function restoreCheck(framed) {
 }
 assert.deepEqual(restoreCheck(false), {atOnce: 1, after: 1, said: 1}, "without frames the restore is checked at once");
 assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frames it is checked in the next one");
+// What was learned before the undo, or between it and the frame, is no difference from the state.
+for (const framed of [false, true]) for (const late of [false, true]) {
+  U.reset();
+  const p = project(300), history = [], future = [], via = p.documents[0].items[0], quiet = console.error;
+  const learn = () => U.learn(U.root(), () => { U.root().documents[0].pcbDrawing = {word: "w"}; }, {doc: U.root().documents[0], items: [], fields: ["pcbDrawing"]});
+  U.record(p); U.prime();
+  if (framed) U.prepareMark();
+  const before = U.mark(p), was = U.stats().mismatch;
+  via.x += 5; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]);
+  console.error = () => {};
+  try {
+    if (!late) learn();
+    U.jump(history, future, U.mark(p), -1);
+    if (late) learn();
+    U.prepareMark();
+  } finally { console.error = quiet; }
+  assert.equal(U.stats().mismatch - was, 0, (framed ? "with" : "without") + " frames, learned " + (late ? "after" : "before") + " the undo");
+}
 // A change between the restore and the frame: the restored state can no longer be compared, and is not.
 {
   U.reset();
