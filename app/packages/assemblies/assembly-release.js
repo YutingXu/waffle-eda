@@ -216,8 +216,14 @@ globalThis.WaffleAssemblyRelease = (() => {
   // ------------------------------------------------------------------ the release
   // Whether a file of the job shows the 3D models of parts.
   const showsModels = (job, options) => J.translatorNeeds(job.set, options).some(id => G.WafflePartModels.writers.has(id));
-  // The unread 3D models of what is ordered: the board, or the boards of its panel, in the populations this product uses.
-  const unreadModels = ({design, set, variants}) => G.WafflePartModels.files({...design, variants: (design.variants || []).filter(v => variants.some(u => u.id === v.id))}, J.selection(design, set).sourceBoards);
+  // The unread 3D models of what is ordered: of the parts that the populations in use fit, on the board or the boards of its panel.
+  function unreadModels({design, set, variants}) {
+    const V = G.WaffleVariants, defs = new Map(design.library.map(d => [d.id, d])), {sourceBoards} = J.selection(design, set);
+    return G.WafflePartModels.files({...design, variants: []}, variants.flatMap(({id}) => {
+      const fitted = V.includer(design, id, defs), shown = i => { const other = V.modelDef(design, i, defs, id); return other ? {kind: "part", def: other.id} : i; };
+      return sourceBoards.map(d => ({...d, items: d.items.filter(i => i.kind === "part" && fitted(i)).map(shown)}));
+    }));
+  }
   const models = (product, children, options) => jobsOf(product, children, options.build, options).jobs.filter(job => showsModels(job, options))
     .flatMap(job => unreadModels(job).map(({slot: {model: {sha256, byteLength}}}) => ({source: job.source, sha256, byteLength})));
   // The release a child made of this revision itself: the newest one whose files are the ones made here.
