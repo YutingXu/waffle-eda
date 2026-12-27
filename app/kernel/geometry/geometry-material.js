@@ -374,7 +374,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   // The boolean works on chords. Those of an arc of the given contours become that arc again, from corner to corner.
   function withArcs(area, loops) {
-    const slack = 2e-6, {pointSegmentDistance} = G.WaffleGeometry, chords = [];
+    const slack = 2e-6, {pointSegmentDistance, selfCrossing} = G.WaffleGeometry, chords = [];
     for (const loop of loops) for (const arc of loop) if (arc.kind === "arc")
       curves().project([arc], TOL).forEach((p, i, all) => { if (i) chords.push({arc, side: [all[i - 1], p], box: extend(bounds([all[i - 1], p]), slack)}); });
     if (!chords.length) return area;
@@ -404,7 +404,18 @@ globalThis.WaffleGeometryMaterial = (() => {
         return arc(c, own.radius, angle(c, a), points.slice(1).reduce((sum, v, k) => sum + turn(c, points[k], v), turn(c, a, p) + turn(c, q, b)));
       });
     }
-    return area.map(({outer, holes}) => ({outer: restored(outer), holes: holes.map(restored)}));
+    // The arcs count only where they draw the same contour: as large as its chords, turning the same way and not crossing
+    // itself, exact or as the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
+    const {polyArea} = G.WaffleBoardShape, drawn = (loop, tol) => curves().project(loop, tol, {closed: true}).slice(0, -1);
+    function sound(edges) {
+      const loop = restored(edges), chords = polygon(edges), size = polyArea(chords);
+      if (loop === edges || !size) return edges;
+      const slip = TOL * chords.reduce((sum, p, i) => sum + gap(p, chords.at(i - 1)), 0), whole = loop.length === 2 && sameCircle(...loop);
+      const same = p => { const a = polyArea(p) * Math.sign(size); return (whole || a > 0) && Math.abs(Math.abs(a) - Math.abs(size)) <= slip && !(selfCrossing(p) > 1e-7); };
+      return [TOL / 10, TOL / 2].every(tol => same(drawn(loop, tol))) ? loop : edges;
+    }
+    // What the rounding of the boolean leaves between two contours is no shape and no opening.
+    return area.filter(solid).map(({outer, holes}) => ({outer: sound(outer), holes: holes.filter(h => solid({outer: h, holes: []})).map(sound)}));
   }
   function subtract(area, entries) {
     if (!area.length || !entries.length) return area;
