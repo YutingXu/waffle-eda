@@ -29,7 +29,7 @@
 //   WaffleSTEPImport.cached(text)            -> result or null
 //   WaffleSTEPImport.ensure(text)            -> result (synchronous, cached; for DRC)
 //   WaffleSTEPImport.summary(result)         -> one line for the UI
-// result: {parts:[{color:[r,g,b], positions, normals, indices}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
+// result: {parts:[{color:[r,g,b], positions, normals, indices, board: of the board itself, in a file that Waffle wrote}], bbox:[x0,y0,z0,x1,y1,z1] (mm),
 //          stats:{entities, solids, faces, planar, cylindrical, faceted, approximated, skipped, triangles, ms;
 //          flat: faces on a surface that could not be followed; chords: edges on a curve that could not},
 //          notes:[...], ours: whether Waffle wrote the file, also when another tool has saved it again}
@@ -434,16 +434,17 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
       const idOf = r => r?.r;
       let roots = topShapes(E, args, idOf).map(t => t.rep);
       if (!roots.length) roots = ownShapes(E, args, idOf, [...E.keys()].filter(id => isRep(E.get(id)) && !childSet.has(id)));
-      const queue = roots.map(r => ({id: r, M: I4, d: 0, colour: colourOf.get(r)})), seen = new Set();
+      const written = ours(), boards = new Set(), queue = roots.map(r => ({id: r, M: I4, d: 0, colour: colourOf.get(r)})), seen = new Set();
+      if (written) for (const [def, rep] of productReps) if (productOf(def)?.[2]?.s === "Printed circuit board") boards.add(rep);
       for (let q = 0; q < queue.length; q++) {
-        const {id, M, d, colour} = queue[q];
+        const {id, M, d, colour, board} = queue[q];
         if (d > L.refDepth) { notes.push("The model's assembly tree is deeper than " + L.refDepth + " levels; deeper parts were skipped."); continue; }
         const key = id + "|" + M.map(v => v.toFixed(6)).join(",");
         if (seen.has(key)) continue; seen.add(key);
         if (seen.size > 20000) throw new Limit("The STEP model places more than 20000 representations.");
         if (!repTf.has(id)) repTf.set(id, []);
-        repTf.get(id).push([M, colour]);
-        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1, colour: colourOf.get(c.child) || colour});
+        repTf.get(id).push([M, colour, board]);
+        for (const c of children.get(id) || []) if (visit(PLACING)) queue.push({id: c.child, M: mul(M, c.M), d: d + 1, colour: colourOf.get(c.child) || colour, board: board || !d && boards.has(c.child)});
       }
 
       // ---------------------------------------------------------- curves
@@ -580,7 +581,8 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
       };
       // ---------------------------------------------------------- faces
       const groups = new Map();
-      const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(","); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: []}); return g; };
+      let onBoard = false;
+      const groupFor = c => { const k = c.map(v => v.toFixed(3)).join(",") + (onBoard ? ",board" : ""); let g = groups.get(k); if (!g) groups.set(k, g = {color: c, P: [], N: [], I: [], ...(onBoard && {board: true})}); return g; };
       const DEFAULT = [0.62, 0.62, 0.64];
       // Emit triangles: P3 world points, N3 normals (per vertex), T index triples into them.
       function emit(g, P3, N3, T) {
@@ -1163,10 +1165,11 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
       }
       // step-export.js names itself in the header. Other tools write their own, but keep the names: the board of the assembly
       // "X" is the product "X PCB", placed as "PCB".
+      function productOf(def) { return args(get(get(args(E.get(def), "PRODUCT_DEFINITION")?.[2])?.a?.[2]), "PRODUCT"); }
       function ours() {
         if (/^[^#]*'Waffle STEP export /.test(text)) return true;
         if (!text.includes(" PCB'")) return false;
-        const nameOf = d => { const f = get(args(get(d), "PRODUCT_DEFINITION")?.[2]); return args(get(f?.a?.[2]), "PRODUCT")?.[1]?.s; };
+        const nameOf = d => productOf(d?.r)?.[1]?.s;
         for (const e of E.values()) { const a = args(e, "NEXT_ASSEMBLY_USAGE_OCCURRENCE"); if (a?.[1]?.s === "PCB" && nameOf(a[4]) === nameOf(a[3]) + " PCB") return true; }
         return false;
       }
@@ -1227,7 +1230,7 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         const e = E.get(id), a = e?.t ? e.a : null;
         if (!a || !Array.isArray(a[1])) continue;
         scale = repScale(e);
-        for (const [M, colour] of list) for (const r of a[1]) item(r, M, colour);
+        for (const [M, colour, board] of list) { onBoard = !!board; for (const r of a[1]) item(r, M, colour); }
       }
       // Nothing under the root (an unusual assembly layout): draw every representation in place.
       if (!groups.size) for (const [, e] of E) if (e.t && /REPRESENTATION$/.test(e.t) && Array.isArray(e.a?.[1])) { scale = repScale(e); for (const r of e.a[1]) item(r, I4); }
@@ -1237,7 +1240,7 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         const P = new Float32Array(g.P);
         // The box is that of the triangles: a boundary can have points that none of them uses.
         for (const v of g.I) for (let k = 0; k < 3; k++) { const x = P[3 * v + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
-        parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I)});
+        parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I), ...(g.board && {board: true})});
       }
       if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn approximately.");
       const total = map => [...map.values()].reduce((sum, n) => sum + n, 0), each = map => [...map].map(([type, n]) => n + " " + type).join(", ");
@@ -1249,7 +1252,7 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
       if (!parts.length) notes.push("No faces could be tessellated; the model's bounding box is shown instead.");
       stats.ms = Date.now() - t0;
-      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale, ours: ours()};
+      return {parts, bbox: parts.length ? [...lo, ...hi] : null, stats, notes, scale, ours: written};
     }
     return {LIMITS, tessellate, read: readImport, readWriter, topShapes, Limit, triangulate, TriangulationError};
   }

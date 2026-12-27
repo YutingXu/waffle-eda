@@ -28,12 +28,12 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- enclosure
-  function trianglesOf(res) {
+  function trianglesOf(parts) {
     let n = 0;
-    for (const p of res.parts) n += p.indices.length / 3;
+    for (const p of parts) n += p.indices.length / 3;
     const T = new Float64Array(n * 9);
     let k = 0;
-    for (const p of res.parts) {
+    for (const p of parts) {
       const P = p.positions, I = p.indices;
       for (let i = 0; i < I.length; i++) { const v = I[i] * 3; T[k++] = P[v]; T[k++] = P[v + 1]; T[k++] = P[v + 2]; }
     }
@@ -43,7 +43,7 @@ globalThis.WaffleMCADStep = (() => {
     const t0 = now(), res = typeof text === "string" ? SI().tessellate(text) : text;
     if (res.error || !res.parts?.length) throw Error("The enclosure STEP could not be read" + (res.error || res.notes?.[0] ? ": " + (res.error || res.notes[0]) : "."));
     const enc = {name: String(o.name || "Enclosure"), digest: typeof text === "string" ? digest(text) : o.digest || "", bytes: typeof text === "string" ? text.length : 0,
-      raw: trianglesOf(res), parts: res.parts, stats: res.stats, notes: res.notes || [], ms: 0};
+      raw: trianglesOf(res.parts), parts: res.parts, stats: res.stats, notes: res.notes || [], ms: 0};
     place(enc, o);
     enc.ms = Math.round(now() - t0);
     return enc;
@@ -296,7 +296,8 @@ globalThis.WaffleMCADStep = (() => {
   function boardFromStep(text, o = {}) {
     const res = typeof text === "string" ? SI().tessellate(text) : text;
     if (res.error || !res.parts?.length) throw Error("The STEP file could not be read" + (res.error ? ": " + res.error : "."));
-    const enc = {name: "board", raw: trianglesOf(res)};
+    // A file of Waffle says which solids are the board: a component is not another board, nor is its foot in a hole a part of one.
+    const own = res.parts.filter(p => p.board), enc = {name: "board", raw: trianglesOf(own.length ? own : res.parts)};
     place(enc, {});
     const all = levels(enc), lv = all.filter(l => l.up);
     if (!lv.length) throw Error("The STEP has no horizontal faces: it does not look like a board.");

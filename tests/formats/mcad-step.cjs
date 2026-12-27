@@ -357,6 +357,18 @@ async function workerClearance() {
   assert.deepEqual(notched([edge, second], []), ["Remove hole Ø0.6 mm at 60, 10", "Remove hole Ø0.6 mm at 60, 20"]);
 }
 // Blind and buried holes and back-drills are open at some depths only: the board's own file proposes nothing for them, one
+// Waffle's own file, with a display over the board as large as it and a connector whose post ends in its hole: neither is read
+// as a board or as an opening of one. From another tool they stay in question.
+{
+  const p = mcadBoard(), ring = (x, y) => [[[-x, -y], [x, -y], [x, y], [-x, y]]], block = (id, rings, minZ, maxZ) => ({type: "extruded", sourceRecord: id, side: "Top", rings, minZ, maxZ});
+  p.library[0].footprint.bodies3d = [block("d", ring(26, 17), 1, 4)];
+  p.library[2].footprint.bodies3d = [block("j", ring(3, 3), 0, 6), block("post", ring(.3, .3).map(r => r.map(([x, y]) => [x - 1, y])), -.8, 0)];
+  Object.assign(p.documents[0].items.find(i => i.id === "pR1"), {x: 40, y: 20});
+  const text = WaffleSTEP.export(p, p.documents[0], {deterministic: true}), other = text.replace("Waffle STEP export", "Other").replace(/ PCB'/g, " board'");
+  const [own, plain] = [text, other].map(t => MC.compare(p, p.documents[0], ST.boardFromStep(t)).map(x => x.label));
+  assert.deepEqual(own, []);
+  assert.match(plain.join("|"), /another flat body/);
+}
 // removed in MCAD goes, and an opening that goes part of the way and is no hole of the board is named, not made a hole.
 {
   const cu = ["Top", "Inner 1", "Inner 2", "Bottom"], pad = (id, x, y, d, more) => ({id, kind: "pad", number: "", x, y, w: d, h: d, drill: d, shape: "round", layer: "Multi", net: "", plated: false, ...more});
