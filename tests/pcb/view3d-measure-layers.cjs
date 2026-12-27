@@ -1267,6 +1267,19 @@ function make4LayerProject() {
     assert.deepEqual(inner(later), ["Inner 1"], "opened again, the board has the layers it was left with");
     later.close();
 
+    // Snapping goes by them too, also when a layer is hidden after the pointer was there.
+    {
+      const {proj: p4, doc: d4} = make4LayerProject(), view = open(p4, d4);
+      view.setOption("xray", true); view.camera({pitch: 20}); view.renderNow();
+      const seen = key => { const t = ML.extractSnapTargets(p4, d4, {includeInner: true, includeComponents: false}).points.find(p => p.kind === "via" && p.layer === key); return view.snapAt(...M.project(view.lastMatrices.vp, t.point, 600, 400)).target?.layer; };
+      view.zoom?.(0.05, ...M.project(view.lastMatrices.vp, [18, -10, 0.8], 600, 400)); view.renderNow();
+      assert.deepEqual([seen("Inner 1"), seen("Inner 2")], ["Inner 1", "Inner 2"]);
+      view.togglePop(true);
+      view.root.children.find(c => String(c.className).includes("v3d-pop")).querySelector('[data-v3d-control="inner-Inner 2"]').click();
+      assert.equal(seen("Inner 1"), "Inner 1"); assert.notEqual(seen("Inner 2"), "Inner 2", "a hidden layer is not measured to");
+      view.setOption("xray", false); view.close();
+    }
+
     // A pad on the far side of a thin flex is behind it: the point measured is the one under the pointer.
     for (const [thickness, pitch] of [[0.05, 85], [0.05, 45], [0.3, 85], [0.3, 45]]) {
       const thin = A.project("Thin"), board = thin.documents.find(d => d.kind === "pcb");
@@ -1284,6 +1297,61 @@ function make4LayerProject() {
       assert.equal(aim().kind, "pad", "X-ray reaches it");
       view.setOption("xray", false); view.camera({pitch: -pitch}); view.renderNow();
       assert.equal(aim().kind, "pad", "from its own side too");
+      // It is in view through a translucent board, without the board, and where a section takes away what stands before it.
+      view.camera({pitch}); view.renderNow(); assert.equal(aim().snapped, false);
+      for (const [name, value, back] of [["boardOpacity", 0.5, 1], ["board", false, true]]) {
+        view.setOption(name, value); view.renderNow(); assert.equal(aim().kind, "pad", name + " " + value);
+        view.setOption(name, back); view.renderNow(); assert.equal(aim().snapped, false);
+      }
+      if (thickness === 0.3 && pitch === 45) {
+        view.camera({yaw: 0}); view.setClip("x", 20.05); view.renderNow();
+        assert.equal(aim().kind, "pad", "through the section"); view.setClip("x", 30); view.renderNow(); assert.equal(aim().snapped, false, "the section is elsewhere");
+        view.setClip(null);
+      }
+      // A stiffener over the pad hides it from its own side.
+      view.camera({pitch: -pitch}); view.renderNow(); assert.equal(aim().kind, "pad");
+      const z = pad.point[2] - 0.1, positions = Float32Array.from([15, -15, z, 25, -15, z, 25, -5, z, 15, -5, z]), stiffener = {kind: "stiffener", positions, normals: new Float32Array(12), indices: Uint32Array.of(0, 1, 2, 0, 2, 3)};
+      stiffener.instances = [{kind: "stiffener", batch: stiffener, box: [15, -15, z, 25, -5, z], matrix: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)}];
+      view.scene().batches.push(stiffener);
+      assert.equal(aim().snapped, false, "behind a stiffener");
+      view.close();
+    }
+
+    // However many targets the board hides, the one in view is found, and the board is gone through once for all of them.
+    {
+      const thin = A.project("Many"), board = thin.documents.find(d => d.kind === "pcb");
+      board.outline = [[0, 0], [40, 0], [40, 20], [0, 20]]; board.stackup = ST.build(["Signal", "Signal"]);
+      board.stackup.layers.find(l => l.type === "Dielectric").thickness = 0.1;
+      for (let i = 0; i < 60; i++) board.items.push({id: "p" + i, kind: "pad", x: 19 + i % 20 * 0.1, y: 0.1 + Math.floor(i / 20) * 0.1, w: 0.05, h: 0.05, layer: "Top", shape: "rect"});
+      const view = open(thin, board);
+      view.command("view3d-bottom"); view.camera({pitch: -80}); view.renderNow();
+      let reads = 0;
+      const most = view.scene().batches.filter(b => b.kind === "board").sort((a, b) => b.indices.length - a.indices.length)[0], {indices} = most;
+      Object.defineProperty(most, "indices", {get() { reads++; return indices; }, configurable: true});
+      const seen = view.snapAt(...M.project(view.lastMatrices.vp, [20, 0, 0], 600, 400));
+      assert.match(seen.label, /^Board edge \(Bottom\)$/);
+      assert.ok(reads <= 2, "the board was read " + reads + " times: for the point under the pointer, and for what it hides");
+      view.close();
+    }
+
+    // The point taken on a round outline is on the arc, not on a chord of its picture; so too on the regions of a rigid-flex board.
+    for (const split of [false, true]) {
+      const p = A.project("Round"), board = p.documents.find(d => d.kind === "pcb"), BS = WaffleBoardShape;
+      board.stackup = JSON.parse(JSON.stringify(ST.preset("4"))); delete board.stackup.derived;
+      BS.apply(board, {contour: [BS.line([0, 0], [30, 0]), BS.arc([30, 10], 10, -90, 90, true), BS.line([30, 20], [0, 20]), BS.line([0, 20], [0, 0])], cutouts: []}, "test");
+      if (split) {
+        board.stackup.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], board.stackup.layers.filter(ST.isCopper))}];
+        ST.splitRegion(board, {a: [15, -1], b: [15, 21]});
+        ST.assignStack(board, WaffleRigidFlex.regions(board).find(g => WaffleRigidFlex.geometry.inside([30, 10], g.points)).id, "flex");
+      }
+      const view = open(p, board);
+      view.command("view3d-top"); view.renderNow();
+      const top = ML.extractSnapTargets(p, board).edges.filter(e => e.layer === "Top" && e.on && e.a[0] > 31);
+      assert.ok(top.length > 3, "the arc is known as one");
+      for (const e of top.slice(1, 4)) {
+        const hit = view.snapAt(...M.project(view.lastMatrices.vp, [0, 1, 2].map(k => (e.a[k] + e.b[k]) / 2), 600, 400));
+        assert.equal(hit.kind, "board-edge"); near(Math.hypot(hit.point[0] - 30, hit.point[1] + 10), 10, 1e-6, "on the arc" + (split ? " of a region" : ""));
+      }
       view.close();
     }
 

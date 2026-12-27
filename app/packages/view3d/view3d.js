@@ -224,23 +224,53 @@ globalThis.Waffle3D = (() => {
     for (let i = 0; i < keep.length; i++) J[i] = map[keep[i]];
     return {...p, positions: P, normals: Q, indices: J};
   }
+  // For many rays from the eye to points within px pixels of (x, y): the triangles of a mesh (in world coordinates) that can lie
+  // before a point, from a list for each square of that window. A mesh is gone through once, when a ray first needs it.
+  function trianglesBefore(vp, [x, y], [w, h], px) {
+    const n = 8, k = n / 2 / px, sorted = new Map(), row = f => [0, 4, 8, 12].map(f);
+    const U = row(i => k * (vp[i] * w / 2 + vp[i + 3] * (w / 2 - x + px))), V = row(i => k * (vp[i + 3] * (h / 2 - y + px) - vp[i + 1] * h / 2)), W = row(i => vp[i + 3]);
+    const on = (r, a, b, c) => r[0] * a + r[1] * b + r[2] * c + r[3];
+    const clampCell = v => Math.max(0, Math.min(n - 1, Math.floor(v)));
+    const sort = ({positions: P, indices: I}) => {
+      const cells = Array.from({length: n * n}, () => ({positions: P, indices: []})), at = new Float32Array(P.length / 3 * 2);
+      for (let i = 0, j = 0; i < P.length; i += 3) {
+        const d = on(W, P[i], P[i + 1], P[i + 2]), q = d > 1e-9 ? 1 / d : NaN; // behind the eye: anywhere
+        at[j++] = on(U, P[i], P[i + 1], P[i + 2]) * q; at[j++] = on(V, P[i], P[i + 1], P[i + 2]) * q;
+      }
+      for (let i = 0; i < I.length; i += 3) {
+        const a = I[i] * 2, b = I[i + 1] * 2, c = I[i + 2] * 2;
+        let u0 = Math.min(at[a], at[b], at[c]) - 0.01, u1 = Math.max(at[a], at[b], at[c]) + 0.01, v0 = Math.min(at[a + 1], at[b + 1], at[c + 1]) - 0.01, v1 = Math.max(at[a + 1], at[b + 1], at[c + 1]) + 0.01;
+        if (u1 < 0 || v1 < 0 || u0 > n || v0 > n) continue;
+        if (u0 !== u0) { u0 = v0 = 0; u1 = v1 = n; }
+        u1 = clampCell(u1); v1 = clampCell(v1);
+        for (let v = clampCell(v0); v <= v1; v++) for (let u = clampCell(u0); u <= u1; u++) cells[v * n + u].indices.push(I[i], I[i + 1], I[i + 2]);
+      }
+      sorted.set(P, cells);
+      return cells;
+    };
+    return (mesh, p) => {
+      const d = on(W, ...p);
+      return (sorted.get(mesh.positions) || sort(mesh))[clampCell(on(V, ...p) / d) * n + clampCell(on(U, ...p) / d)];
+    };
+  }
   // Nearest hit along a world ray. Components test a world box, then their
-  // triangles in the part frame; board and layers (opts.surfaces) test triangles. Only hits before opts.within count.
+  // triangles in the part frame; board and layers (opts.surfaces) test triangles. With
+  // opts.within any hit nearer than that will do; opts.mesh gives the triangles of a batch that are worth a test.
   function pick(scene, o, d, opts = {}) {
     const visible = opts.visible || (() => true), clip = opts.clip;
     let best = {t: opts.within ?? Infinity, inst: null, point: null};
     const keep = t => { if (!clip) return true; const p = add(o, d, t); return dot(p, clip.n) <= clip.d + 1e-9; };
     const test = (inst, lo, ld, scale) => {
-      const P = inst.batch.positions, I = inst.batch.indices;
+      const {positions: P, indices: I} = opts.mesh?.(inst.batch) || inst.batch;
       for (let i = 0; i < I.length; i += 3) {
         const t = rayTri(lo, ld, P, I[i], I[i + 1], I[i + 2]) * scale;
-        if (t < best.t && keep(t)) best = {t, inst, point: null};
+        if (t < best.t && keep(t)) { best = {t, inst, point: null}; if (opts.within) return; }
       }
     };
     for (const b of scene.batches) {
       if (b.kind !== "component" && !opts.surfaces) continue;
       for (const inst of b.instances) {
-        if (!visible(inst)) continue;
+        if (!visible(inst) || opts.within && best.inst) continue;
         const tb = rayBox(o, d, inst.box);
         if (!(tb < best.t)) continue;
         if (b.kind !== "component") { test(inst, o, d, 1); continue; }
@@ -475,7 +505,7 @@ void main(){
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
   const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
-  const BODY_LIMIT = 128 * 1048576;
+  const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
   function excludedParts(project, doc) {
     const excluded = new Set(), include = globalThis.WaffleVariants?.includer(project);
     if (include) for (const i of doc.items || []) if (i.kind === "part" && !include(i)) excluded.add(i);
@@ -1690,25 +1720,25 @@ void main(){
       snapCache = {scene, doc: d, revision: rev, sig, targets};
       return targets;
     }
-    // Whether the board stands between the eye and a point: the far side of a thin one is hardly deeper than the near side.
-    function behindBoard(eye, p, c) {
-      const to = sub(p, eye), d = len(to), solid = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x);
-      return !!pick(scene, eye, to.map(v => v / d), {visible: solid, surfaces: true, within: d - 0.05, clip: c && {n: c.slice(0, 3), d: c[3]}}).inst;
+    // Whether the board hides a point near the pointer from the eye: the far side of a thin one is hardly deeper than the near side.
+    function boardCover(vp, eye, pointer, clip) {
+      const visible = x => (x.kind === "board" || x.kind === "stiffener") && visibleInst(x), before = trianglesBefore(vp, pointer, size(), SNAP_PX);
+      return p => { const to = sub(p, eye), d = len(to); return !!pick(scene, eye, to.map(v => v / d), {visible, surfaces: true, within: d - 0.05, clip, mesh: b => before(b, p)}).inst; };
     }
     function snapAt(x, y, opts = {}) {
       const h = pickAt(x, y, true), ML = globalThis.WaffleView3DMeasureLayers;
       if (!ML || !scene) return {snapped: false, point: h.point, kind: h.point ? "surface" : "none", label: "", target: null};
       const [w, vh] = size(), m = v.lastMatrices || matrices(cam, w / vh, scene.sphere);
-      const c = clipPlane(), opaque = !opt.xray && opt.boardOpacity >= 0.99;
+      const c = clipPlane(), opaque = !opt.xray && opt.boardOpacity >= 0.99, section = c && {n: c.slice(0, 3), d: c[3]};
       return ML.snapMeasurePoint(snapTargets(), {
         ray: h.ray, vp: m.vp, viewport: [w, vh], pointer: [x, y],
-        clip: c ? {n: c.slice(0, 3), d: c[3]} : null,
+        clip: section, snapRadiusPx: SNAP_PX,
         fallbackPoint: h.point,
         fallbackLabel: h.inst?.ref || (h.inst?.kind === "board" ? "Board surface" : "Surface"),
         enabled: opts.freePick ? false : opt.measureSnap !== false,
         maxDepth: h.point && opaque ? h.t : Infinity,
         allowOccluded: !!opt.xray,
-        hidden: opaque ? p => behindBoard(h.ray.o, p, c) : null
+        hidden: opaque ? boardCover(m.vp, h.ray.o, [x, y], section) : null
       });
     }
     function updateHover() {

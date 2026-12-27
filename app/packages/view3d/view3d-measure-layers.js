@@ -1694,9 +1694,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const clip = query.clip || null;
     const clipped = p => !!(clip && dot3(p, clip.n) > clip.d + 1e-6);
 
-    const found = [];
+    let best = null;
     // Compare candidate against current best:
-    // Reject targets occluded behind an opaque hit surface when maxDepth is finite and !allowOccluded.
+    // Reject targets occluded behind an opaque hit surface when maxDepth is finite and !allowOccluded,
+    // and those that query.hidden(point) says are out of view.
     // Otherwise priority tier wins strictly inside the snap radius, then closer distance.
     const maxDepth = Number.isFinite(query.maxDepth) ? query.maxDepth : Infinity;
     const allowOccluded = !!query.allowOccluded;
@@ -1709,7 +1710,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       if (Math.abs(dCand - dBest) > (useScreen ? 1.0 : 1e-4)) return dCand < dBest;
       return cand.rayT < best.rayT;
     };
-    const consider = cand => { if (allowOccluded || !occluded(cand)) found.push(cand); };
+    const consider = cand => { if ((allowOccluded || !occluded(cand)) && (!best || better(cand, best)) && !query.hidden?.(cand.point)) best = cand; };
 
     const testPoint = (tp) => {
       const p = tp.point;
@@ -1787,15 +1788,6 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       }
     }
 
-    // The best one in view. query.hidden(point) tests that exactly and is dear, so it is asked of the best alone, and
-    // after 32 hidden ones the surface under the pointer is the answer.
-    let best = null;
-    for (let n = 0; !best && found.length && n < 32; n++) {
-      let at = 0;
-      for (let i = 1; i < found.length; i++) if (better(found[i], found[at])) at = i;
-      const [cand] = found.splice(at, 1);
-      if (!query.hidden?.(cand.point)) best = cand;
-    }
     if (best) {
       const {rayT: _unused, ...out} = best;
       return out;
