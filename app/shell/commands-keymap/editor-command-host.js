@@ -218,9 +218,13 @@
     await load(descriptor, spec);
     if (!enabled(feature)) throw Object.assign(Error("This Butter feature is disabled."), {code:"butter_disabled"});
     const sameWorkspace = () => enabled(feature) && workspace === (host.fileSession?.() ?? host.project());
+    // What an extension's command read during a move may have been taken back since. (move-end says whether it changed the design.)
+    let moved = false;
+    const midMove = () => moved || source === "extension" && !!host.drag?.()?.before;
     const current = () => {
       if (!sameWorkspace()) return false;
       if (spec.workspaceRead === true) return true;
+      if (midMove()) return false;
       if (project !== host.project()) return false;
       // Made for the document and selection it was called with. (A pour that lands is no edit.)
       if (spec.kind === "output") return PS.authoredRevision(host) === authored;
@@ -232,6 +236,8 @@
     const check = spec.kind === "output" ? G.WaffleProjectSession.exportCheck(current) :
       message => { if (!current()) throw Object.assign(Error(message), {code:"stale_source"}); };
     const proposalAPI = spec.kind === "edit" ? await L.need("WaffleProposal") : null;
+    // An extension runs commands by itself: one that loaded while a move was taken up waits for its end.
+    if (source === "extension") await options.atRest?.(() => {});
     check("The project or selection changed while opening this command.");
     const signal = {get aborted() {return !current();}};
     async function planCommand(id, args, input = {}) {
@@ -243,7 +249,8 @@
         project:input.project ?? project,documentId:input.documentId ?? documentId,selection:input.selection ?? selection,
         revision,signal,isCurrent:() => current() && enabled(target.feature)}, B.requireSuccess);
     }
-    return B.invoke(feature, spec, args, {source, project, revision, mode, allowWrite, scope:workspace, isCurrent:current,
+    const off = source === "extension" && host.on?.("move-end", changed => { moved ||= changed; });
+    const run = () => B.invoke(feature, spec, args, {source, project, revision, mode, allowWrite, scope:workspace, isCurrent:current,
       signal, plan:planCommand,
       documentId, selection}, async (receipt, {ops, file, commit}) => {
       const stateWrite = spec.kind === "state" && mode === "write", transitioned = stateWrite && spec.editorTransition === true;
@@ -279,6 +286,7 @@
       if (source === "editor") B.report(workspace,spec,args,receipt);
       return receipt;
     });
+    try { return await run(); } finally { if (off) off(); }
   }
 
   B.bind(dispatch);
