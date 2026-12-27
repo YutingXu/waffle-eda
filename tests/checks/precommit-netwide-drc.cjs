@@ -550,10 +550,33 @@ test("a hold covers the answer of the check that is under way: it is shown at th
     const release = F.hold("check", {owner: "test", reason: "a preview is on its way"});
     reply(); await wait();
     assert.deepEqual([shown(), F.pending("drc", doc)], [[], true], "the answer waits");
-    F.plan("certs");
+    F.plan("drc-certs");
     release(); await wait();
     assert.deepEqual([shown(), F.state("drc", doc), asked], [["t1"], "current", 1]);
   });
+}));
+
+test("a check that failed says so, and WaffleFollow holds its error: the board worker's, the shorts' and the pours'", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, online = globalThis.WaffleDRCOnline, warn = console.warn, box = [[0, 2], [20, 2], [20, 12], [0, 12]], good = async () => ({violations: [], complete: true});
+  const fails = async (id, reply, before = () => {}) => {
+    const {project, doc, defs} = makeBoardProject("Failed " + id, [], {items: [track("t1", "N1", [[0, 0], [6, 0]]), globalThis.WafflePolygonPour.make(box, {id: "p", net: "GND", layer: "Top"})]}, R.defaults());
+    doc.pcbDrawing = {annotations: {}, pours: [globalThis.WafflePCBPours.region([box], "Top", "GND", {polygon: "p"})]};
+    U.touch(project); U.sync(project); before();
+    const told = [], host = makeHost({project, doc, defs}); host.info = text => told.push(text);
+    const check = async () => {
+      startOnline(host, doc, false); F.plan(id, {now: true});
+      for (let n = 0; n < 2000 && F.state(id, doc) !== "failed"; n++) await new Promise(done => setTimeout(done, 1));
+      assert.deepEqual([F.fault(id, doc)?.message, V.status(), told.filter(text => text === "no " + id).length], ["no " + id, "DRC unavailable", 1], id);
+    };
+    await (reply ? withHostedMock(reply, check) : check());
+    F.reset();
+  };
+  console.warn = () => {};
+  try {
+    await fails("drc", async () => { throw Error("no drc"); });
+    await fails("drc-shorts", good, () => { globalThis.WaffleConnectivityLive = {...live, stages() { throw Error("no drc-shorts"); }}; });
+    await fails("pour-drc", null, () => { globalThis.WaffleDRCOnline = {...online, pourSteps() { throw Error("no pour-drc"); }}; });
+  } finally { globalThis.WaffleConnectivityLive = live; globalThis.WaffleDRCOnline = online; console.warn = warn; }
 }));
 
 test("net checks and waiver requests stay on their original board", async () => withClean(async () => {

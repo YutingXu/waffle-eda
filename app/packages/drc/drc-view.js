@@ -647,6 +647,8 @@ globalThis.WaffleDRCView = (() => {
   // Online DRC after edits: a client of WaffleFollow. A large edit's check
   // continues in idle slices (engine.update mode "partial"), and a newer edit abandons it.
   function schedule() {WaffleFollow.plan("drc");}
+  // A pass of any of the board's checks that failed.
+  const failed = (d, error) => {if (visibleBoards().includes(d)) unavailable(d, error);};
   function cancelChecks() {
     for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
     fixesLoad?.clear(); WaffleFollow.cancel("drc");
@@ -664,7 +666,7 @@ globalThis.WaffleDRCView = (() => {
       rank:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "check",
       delay:() => globalThis.WafflePower?.efficient?.() ? (globalThis.WafflePower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
-      onDocument:bindProject,
+      onDocument:bindProject, failed,
       *start(d, slice) {
         if (hosted()) {
           const run = check(slice, d, true, {});
@@ -672,7 +674,7 @@ globalThis.WaffleDRCView = (() => {
           let landed, checked;
           stateFor(d).landing = new Promise(done => {landed = done;});
           try {
-            try {checked = yield run.answer;} catch (e) {return run.report(e);}
+            try {checked = yield run.answer;} catch (e) {if (!e.cancelled) throw e; return run.lost(e);}
             return run.land(checked);
           } finally {landed();}
         }
@@ -702,7 +704,7 @@ globalThis.WaffleDRCView = (() => {
   function pourClient() {
     WaffleFollow.client({id:"pour-drc", owner:"drc", key:d => "pour-drc:" + d.id, reads:stamp, unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
-      enabled:() => enabled, docs:() => visibleBoards(),
+      enabled:() => enabled, docs:() => visibleBoards(), failed,
       due:d => {
         if (!d.pcbDrawing?.pours?.length && !d.items.some(i => i.kind === "polygon")) return false;
         if (!globalThis.WaffleDRCPours || !R()) {
@@ -808,9 +810,9 @@ globalThis.WaffleDRCView = (() => {
   function connectionsClient() {
     WaffleFollow.client({id:"drc-shorts", owner:"drc", key:d => "drc-shorts:" + d.id, reads:stamp, rank:() => "check", unrecorded:"sync",
       drag:d => dragging(d) ? "pause" : "go",
-      enabled:() => enabled, docs:() => visibleBoards(),
+      enabled:() => enabled, docs:() => visibleBoards(), failed,
       due:d => {
-        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || connectedNow(d)) return false;
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || stateFor(d).errorAt === stamp(d) || connectedNow(d)) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
@@ -929,12 +931,12 @@ globalThis.WaffleDRCView = (() => {
         refreshMessages(d);
         return checked;
       };
-      const report = e => {
+      const lost = e => {
         if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       };
-      return work ? {answer, land, report} : answer.then(land, report);
+      return work ? {answer, land, lost} : answer.then(land, lost);
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
     const L = globalThis.WaffleLazy;
