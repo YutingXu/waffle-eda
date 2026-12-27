@@ -237,17 +237,17 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   // PCBWay uses top-view CCW with 0° IPC-7351 baseline
   assert.equal(P.resolveRotation(part("U1", "SOT-23-5", -90, "Bottom"), {assembler: "pcbway"}).rotation, 90, "PCBWay bottom top-view CCW");
 
-  // MacroFab / Eurocircuits / Generic IPC-7351B mirror bottom-side rotation: (360 - topCCW) % 360
+  // MacroFab / Eurocircuits / Generic IPC-7351B state it as seen from the bottom: (180 - topCCW) % 360
   for (const asm of ["macrofab", "eurocircuits", "ipc-7351"]) {
-    // Waffle angle = -30 -> topCCW = 30° -> bottom-view-mirror = 330°
+    // Waffle angle = -30 -> topCCW = 30° -> bottom-view-mirror = 150°
     const rBot = P.resolveRotation(part("U1", "SOIC-8", -30, "Bottom"), {assembler: asm});
     assert.equal(rBot.baseRotation, 30);
-    assert.equal(rBot.rotation, 330, asm + " bottom-view mirror");
+    assert.equal(rBot.rotation, 150, asm + " bottom-view mirror");
     const rTop = P.resolveRotation(part("U1", "SOIC-8", -30, "Top"), {assembler: asm});
     assert.equal(rTop.rotation, 30, asm + " top unchanged");
   }
 
-  // Custom assembler with bottom-view-x (180 - topCCW), cw direction, and (-180, 180] range
+  // Custom assembler with bottom-view-x (the earlier second name of the same view), cw direction, and (-180, 180] range
   const rCustom = P.resolveRotation(part("U1", "QFN-16", -30, "Bottom"), {
     assembler: "custom",
     bottomConvention: "bottom-view-x",
@@ -256,6 +256,11 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   });
   // topCCW = 30 -> bottom-view-x = 150 -> bottomOffset -90 -> 60
   assert.equal(rCustom.rotation, 60, "custom bottom-view-x with distinct bottomOffset");
+  assert.equal(rCustom.bottomConvention, "bottom-view-mirror", "one name for one view");
+  assert.deepEqual(P.resolveProjectSettings({project: {pickAndPlace: {assembler: "custom", bottomConvention: "bottom-view-x"}}}).bottomConvention, "bottom-view-mirror");
+  // No source settles which rotation JLCPCB or PCBWay expects for bottom parts, and the choices do not say one does.
+  for (const [, label] of P.BOTTOM_CONVENTIONS) assert.doesNotMatch(label, /JLC|PCBWay/);
+  for (const id of ["jlcpcb", "pcbway"]) assert.match(P.ASSEMBLERS[id].description, /for bottom parts is not confirmed/);
 }
 
 // ---- 6. Override parsing, formatting, specificity & tier precedence ------------
@@ -805,8 +810,8 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 
   // MacroFab / Eurocircuits (bottom-view-mirror, bottomOffsetSign = +1): +270° applies with +1 sign
   const mfBot = P.resolveRotation(part("U1", "SOIC-8", -30, "Bottom"), {assembler: "macrofab", rotationOverrides: "SOIC-*:+270"});
-  // base = 30 -> bottom-view-mirror = 330 -> 330 + 270 = 600 ≡ 240°
-  assert.equal(mfBot.rotation, 240, "MacroFab bottom-view-mirror +270° applies with +1 sign");
+  // base = 30 -> bottom-view-mirror = 150 -> 150 + 270 = 420 ≡ 60°
+  assert.equal(mfBot.rotation, 60, "MacroFab bottom-view-mirror +270° applies with +1 sign");
 
   // CW assembler direction: negates CCW offset on both Top and Bottom
   // Top: base 30° CCW -> sideRotation 330° CW; +90° CCW offset -> -90° CW -> 240° CW (== 120° CCW)
@@ -817,9 +822,9 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   const cwBotTop = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "top-view", rotationOverrides: "QFN-*:+90"});
   assert.equal(cwBotTop.rotation, 60, "CW Bottom top-view +90° CCW offset -> 60° CW");
 
-  // Bottom bottom-view-mirror CW: base 30° -> mirror 330° -> CW 30°; bottom-view offset = +90° CCW -> -90° CW -> 300° CW
+  // Bottom bottom-view-mirror CW: base 30° -> mirror 150° -> CW 210°; bottom-view offset = +90° CCW -> -90° CW -> 120° CW
   const cwBotMir = P.resolveRotation(part("U1", "QFN-32", -30, "Bottom"), {assembler: "custom", direction: "cw", bottomConvention: "bottom-view-mirror", rotationOverrides: "QFN-*:+90"});
-  assert.equal(cwBotMir.rotation, 300, "CW Bottom bottom-view-mirror +90° CCW offset -> 300° CW");
+  assert.equal(cwBotMir.rotation, 120, "CW Bottom bottom-view-mirror +90° CCW offset -> 120° CW");
 }
 
 // ---- 10. Regression tests: mirrored panel cells & base-refdes matching --------
@@ -863,7 +868,8 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
 
   // Verify panel base-refdes matching + exact instance precedence (J1 listed before J1_2!)
   assert.equal(j1_1.rotation, 90, "base rule J1:+90 matches panel instance J1_1");
-  assert.equal(j1_2.rotation, 180, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
+  // Flipped, the part itself is at 180: a top part at r is at 180 - r on the bottom, as Altium and KiCad count.
+  assert.equal(j1_2.rotation, 0, "exact rule J1_2:+180 beats base rule J1:+90 even when J1 is listed first");
   assert.equal(P.matchPattern("J1_1", "J1_2", "ref"), false, "instance-specific rule J1_1 does not match J1_2");
 
   // The board's J1_2 and the second occurrence of J1 share a spelling.
@@ -920,7 +926,7 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
   const mfBuilt = F.build(proj, doc, {date: DATE});
   assert.equal(mfBuilt.files.find(f => f.kind === "pnp").stats.assembler, "macrofab", "doc.pickAndPlace overrides project.pickAndPlace");
   const mfReadme = mfBuilt.files.find(f => f.kind === "readme").content;
-  assert.match(mfReadme, /mirrored as viewed from the bottom/, "README reflects active bottom-view-mirror convention");
+  assert.match(mfReadme, /as viewed from the bottom \(\(180 - top CCW\) mod 360/, "README reflects active bottom-view-mirror convention");
   assert.match(mfReadme, /assembler profile macrofab \(bottom: bottom-view-mirror\)/);
 }
 

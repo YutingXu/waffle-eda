@@ -13,7 +13,7 @@ for (const m of [
   "pcb-appearance", "pcb-draw", "pcb-pours", "zip", "vectorize", "pcb-text-rich", "pcb-text",
   "designator-place", "stackup", "impedance", "rules", "project-rules", "viastack",
   "board-shape", "board-shape-sources", "board-shape-editing", "rigid-flex", "polygon-pour",
-  "drc-pours", "variants", "bom", "fab-outputs", "ipc356", "sha256", "panel", "output-jobs",
+  "drc-pours", "variants", "bom", "fab-outputs", "ipc356", "sha256", "board-edit", "panel", "output-jobs",
   "release", "source-file", "translator-table", "translator-registry",
   "translator-provenance", "translator-manufacturing", "translators"
 ]) require(appFile(m + ".js"));

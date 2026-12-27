@@ -847,6 +847,19 @@ assert.equal(store.layoutBlocks.length, 3);
     assert.ok(def.mirrorOf && def.mirrorSig, "linked to the library's definition");
     WaffleBoardEdit.flip(b.d, b.p, [part.id]); assert.equal(part.def, def.mirrorOf);
   }
+  // Onto a part the board has: of an imported board, whose bottom footprint is turned over top to bottom, or of this one.
+  for (const from of ["flipped", "imported"]) for (const to of ["flipped", "imported"]) for (const side of ["Top", "Bottom"]) {
+    const make = (name, how) => {
+      const b = board(name, [{id: "x" + name, kind: "part", def: "d", ref: "U1", value: "", x: 20, y: 20, angle: 15, pinNets: {}}]), i = b.d.items[0], d = b.p.library[0], f = A.pcbMirror.footprint(d.footprint);
+      if (how === "flipped") WaffleBoardEdit.flip(b.d, b.p, [i.id]);
+      else { d.footprint = {...f, pads: f.pads.map(q => ({...q, x: 0 - q.x, y: 0 - q.y, angle: ((q.angle || 0) + 180) % 360}))}; Object.assign(i, {layer: "Bottom", angle: 140}); }
+      return b;
+    };
+    const a = make("A", from), b = make("B", to), was = a.pads(a.d.items[0]);
+    LT.transplant(b.p, LT.extract(a.p, {document_id: a.d.id, region: [0, 0, 60, 60], include_rules: false}), {document_id: b.d.id, component_map: {U1: "U1"}, side, rotation: 30, at: [30, 30], repour: false, import_rules: false, verify: false, lock: false});
+    const part = b.d.items.find(i => i.kind === "part"), T = A.boardTransform([20, 20], [part.x, part.y], 30, side === "Bottom", 2);
+    for (const [k, q] of b.pads(part).entries()) { const want = T.at(was[k].at); assert.ok(Math.hypot(q.at[0] - want[0], q.at[1] - want[1]) < 1e-3, from + " onto " + to + ", " + side + ": pad " + q.number + " at " + q.at + " for " + want); }
+  }
 }
 
 console.log("PASS layout-transplant: extract, ECO bind, instantiate+schematic, rotation/flip, 4L->2L mapping, repour, impedance/IPC-2152/DRC verification, and autoplace/autoroute lock protection");

@@ -1507,6 +1507,31 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   const hole = place(pidpPcbBytes, {name: "CUT", pads: [pad], shapes: [{kind: "path", layer: "Top", cutout: true, closed: true, width: 0, points: [[5, 0], [7, 0], [7, 1]]}]});
   const over = edit(hole.out.bytes, (doc, prj) => WaffleBoardEdit.flip(doc, prj, [doc.items.find(i => i.ref === "U901").id], {}));
   assert.equal(over.doc.items.find(i => i.ref === "U901").layer, "Bottom");
+
+  // Every bottom footprint of an Altium file is turned over top to bottom, and ROTATION counts from there. A part turned
+  // over here, or from a drawing turned over left to right, gets that number, and its pads stand where the board has them.
+  const pins = (doc, library, ref) => { const i = doc.items.find(i => i.kind === "part" && i.ref === ref); return library.find(d => d.id === i.def).footprint.pads.map(p => [p.number, ...Waffle.world([p.x, p.y], i).map(r3)]); };
+  const lettered = {name: "SIDES", pads: [pad, {...pad, number: "2", x: 3, y: 1}, {...pad, number: "3", x: 3, y: 2.5}],
+    shapes: [{kind: "text", layer: "Mechanical 15", text: "M", x: 1, y: 2, size: 1, width: .1, angle: 30}, {kind: "text", layer: "Silk", text: "S", x: 1, y: 3, size: 1, width: .1}]};
+  for (const angle of [0, 330, 217.5]) {
+    let bytes = place(pidpPcbBytes, lettered, {angle}).out.bytes;
+    for (const [side, want] of [["Bottom", 180 + angle], ["Top", -angle], ["Bottom", 180 + angle]]) {
+      let there;
+      const turned = edit(bytes, (doc, prj) => { WaffleBoardEdit.flip(doc, prj, [doc.items.find(i => i.ref === "U901").id], {}); there = pins(doc, prj.library, "U901"); });
+      const again = readPcb("Edited.PcbDoc", turned.copy.bytes), part = again.documents[0].items.find(i => i.ref === "U901");
+      assert.equal(part.layer, side);
+      assert.deepEqual(pins(again.documents[0], again.library, "U901"), there, angle + " " + side);
+      const off = ((-part.angle - want) % 360 + 540) % 360 - 180;
+      assert.ok(Math.abs(off) < 1e-6, angle + " " + side + ": ROTATION is " + off + " off");
+      bytes = turned.copy.bytes;
+    }
+  }
+  const prj = readPcb("Added.PcbDoc", pidpPcbBytes), board = prj.documents[0];
+  prj.library.push({id: "below", name: "SIDES", category: "PCB footprints", prefix: "U", value: "", footprint: Waffle.pcbMirror.footprint(lettered, 0), turnedOver: true});
+  board.items.push({id: Waffle.id(), kind: "part", def: "below", ref: "U902", value: "", x: 40, y: -30, angle: 30, layer: "Bottom"});
+  const below = readPcb("Edited.PcbDoc", WaffleSourceCopy.prepare(board, prj.library, pidpPcbBytes, {project: prj}).bytes);
+  assert.deepEqual(pins(below.documents[0], below.library, "U902"), pins(board, prj.library, "U902"));
+  assert.ok(Math.abs(((below.documents[0].items.find(i => i.ref === "U902").angle - 30) % 360 + 360) % 360 - 180) < 1e-6);
   console.log("PASS added footprints keep copper and lettering; via links and 3D body outlines follow an edit");
 
   // Text beyond ASCII. Altium ends such a component's record with the character codes of each of those fields and

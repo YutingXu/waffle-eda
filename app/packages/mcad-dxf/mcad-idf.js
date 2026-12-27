@@ -21,6 +21,10 @@ globalThis.WaffleIDF = (() => {
     return v.getUTCFullYear() + "/" + p(v.getUTCMonth() + 1) + "/" + p(v.getUTCDate()) + "." + p(v.getUTCHours()) + ":" + p(v.getUTCMinutes()) + ":" + p(v.getUTCSeconds()); };
   const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], r = P[(i + 1) % P.length]; a += p[0] * r[1] - r[0] * p[1]; } return a / 2; };
 
+  // IDF turns a component counter-clockwise as seen from its own side of the board: a bottom one is turned, then turned
+  // over about its Y axis. Waffle's angles are clockwise seen from the top. The same rule both ways.
+  const spin = (angle, side) => M().norm(side === "Bottom" ? angle : -angle);
+
   // ---------------------------------------------------------------- writer
   // A loop as IDF point records (Y up). contour: Waffle segments (lines, arcs) or null; pts: polygon (Y down).
   function loopRecords(label, contour, pts, ccw) {
@@ -80,7 +84,7 @@ globalThis.WaffleIDF = (() => {
       const fp = p.side === "Bottom" ? raw.map(([x, y]) => [-x, y]) : raw;
       const asym = p.side === "Bottom" && !MC.samePoly(raw, fp, 1e-4);
       const geom = p.package, part = p.def + (p.height ? "_" + n6(p.height) : "") + (asym ? "_bottom" : "") + (p.mirror ? "_mirrored" : "");
-      L.push(q(geom) + " " + q(part) + " " + q(p.ref), n6(p.x) + " " + n6(-p.y) + " 0 " + n6(MC.norm(-p.angle)) + " " + (p.side === "Bottom" ? "BOTTOM" : "TOP") + " " + (p.locked ? "ECAD" : "PLACED"));
+      L.push(q(geom) + " " + q(part) + " " + q(p.ref), n6(p.x) + " " + n6(-p.y) + " 0 " + n6(spin(p.angle, p.side)) + " " + (p.side === "Bottom" ? "BOTTOM" : "TOP") + " " + (p.locked ? "ECAD" : "PLACED"));
       if (!packages.has(geom + "|" + part)) packages.set(geom + "|" + part, {geom, part, p, fp});
     }
     L.push(".END_PLACEMENT");
@@ -259,7 +263,7 @@ globalThis.WaffleIDF = (() => {
           i++;
           // An unplaced component's position means nothing.
           if (/^UNPLACED$/i.test(b[turn + 2] || "")) { (design.unplaced ||= []).push(a[2]); trace?.omitted("Component placement", s.tag + "/" + i, "The component is not placed in the file."); continue; }
-          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: M().norm(-num(b[turn], "rotation")),
+          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top"),
             side: /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top", height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
         if (stray) design.notes.push(stray + " incomplete .PLACEMENT line(s) were skipped.");

@@ -345,11 +345,23 @@ let saved;
     MC.preview(p, d);
   } finally { globalThis.WaffleBoardEdit = {...WaffleBoardEdit, place}; }
   assert.deepEqual(calls, [2, 2]);
+  // A baseline of 0.8.8 does not say which outlines were sent from the bottom. The first side change accepted notes it, so
+  // the same file read again proposes nothing.
+  {
+    const q = A.clone(p), e = q.documents[0]; assert.deepEqual(e.mcad.baseline.below, ["pU1"]); delete e.mcad.baseline.below;
+    MC.acceptAll(q, e, proposals.map(x => x.id), err => { throw err; });
+    assert.deepEqual(e.mcad.baseline.below, ["pU1"]); assert.notEqual(e.items.find(i => i.id === "pU1").layer, "Bottom");
+    assert.deepEqual(MC.compare(q, e, I.read(edited)).map(x => x.label), []);
+  }
   // Accept each one (in the editor, each is one undo step).
   for (const x of proposals) MC.accept(p, d, x.id);
   const R1 = d.items.find(i => i.id === "pR1"), U1 = d.items.find(i => i.id === "pU1");
   assert.equal(R1.x, 12.5); assert.equal(R1.y, 11); assert.equal(R1.angle, 90);
-  assert.equal(U1.layer, undefined, "U1 is on the top again"); assert.equal(U1.angle, 0); assert.equal(U1.x, 40);
+  assert.equal(U1.layer, undefined, "U1 is on the top again"); assert.equal(U1.x, 40);
+  // The file has U1's outline as the board draws it, with Y up on its own side: unturned on the top it is that outline turned
+  // over top to bottom. Pad 1, at -1.4, -0.75 of the footprint, ends there.
+  const pin1 = Waffle.pins(U1, p.library.find(x => x.id === U1.def), "pcb").find(q => q.number === "1").at;
+  assert.ok(Math.hypot(pin1[0] - (40 - 1.4), pin1[1] - (12 + .75)) < 1e-6, "U1 stands where MCAD turned it: " + pin1);
   assert.ok(d.outline.some(q => Math.abs(q[0] - 65) < 1e-6 && Math.abs(q[1] - 40) < 1e-6), "outline corner moved");
   assert.equal(d.boardShape.cutouts.length, 1, "the cutout stays");
   const hole = d.items.find(i => i.kind === "pad" && i.x === 30 && i.y === 36);
@@ -362,6 +374,15 @@ let saved;
   assert.deepEqual([left.added.length, left.changed.length, left.removed.length], [0, 0, 0], "accepted together: MCAD's state too");
   // The board now matches MCAD: reading the edited file again proposes nothing.
   assert.deepEqual(MC.compare(p, d, I.read(edited)).map(x => x.label), []);
+  // Nor does it once U1 is turned over here and back by the file: MCAD still has the outline it was sent.
+  {
+    const q = A.clone(p), e = q.documents[0], u = e.items.find(i => i.id === "pU1"), stands = JSON.stringify(u), same = () => JSON.stringify({...u, def: undefined}) === JSON.stringify({...JSON.parse(stands), def: undefined});
+    WaffleBoardEdit.flip(e, q, ["pU1"]); assert.ok(!same());
+    const [back, ...none] = MC.receive(q, e, I.read(edited)).proposals; assert.deepEqual([back.ref, none], ["U1", []]);
+    MC.accept(q, e, back.id); assert.ok(same(), JSON.stringify(u) + " for " + stands);
+    // Sent again, the outline is the one of the side U1 is on now.
+    I.baseline(q, e, {date: DATE}); assert.deepEqual(e.mcad.baseline.below, []); assert.deepEqual(MC.compare(q, e, I.read(I.baseline(q, e, {date: DATE}).text)).map(x => x.label), []);
+  }
   // And the changes since the baseline are not echoed back: everything accepted is MCAD's state already.
   const ch = MC.changesSince(d, MC.snapshot(p, d));
   assert.deepEqual([ch.added.length, ch.changed.length, ch.removed.length], [0, 0, 0], JSON.stringify(ch));
@@ -436,7 +457,7 @@ let saved;
   assert.deepEqual(d.mcad.ids[hole.id], {s: "SOLIDWORKS", n: "HOLE-77"});
   assert.equal(d.mcad.inbox.filter(x => x.status === "accepted").length, 5);
   // MCAD moves its hole: matched by identifier, not position.
-  const moved = I.baseline(p, d, {date: DATE, record: false}).text.replace(/(<foundation:Number>HOLE-77<\/foundation:Number>[\s\S]*?<pdm:tx>\s*<property:Value>)30</, "$131<");
+  const moved = I.baseline(p, d, {date: DATE}).text.replace(/(<foundation:Number>HOLE-77<\/foundation:Number>[\s\S]*?<pdm:tx>\s*<property:Value>)30</, "$131<");
   const props = MC.compare(p, d, I.read(moved));
   assert.equal(props.length, 1); assert.equal(props[0].kind, "hole-change"); assert.equal(props[0].key, hole.id);
   const unconfigured = require("../support/native-cad.cjs").nativeRoundTrip(mcadBoard());
@@ -653,8 +674,11 @@ let saved;
   for (const [to, mode, ids] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [{x: 20, y: 33, angle: 30, layer: "Bottom"}, "baseline", false]]) {
     const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, ids]);
     delete j.locked; I.baseline(p, d, {date: DATE, pinHoles: true});
-    const q = A.clone(p); Object.assign(q.documents[0].items.find(i => i.id === "pJ1"), to);
+    const q = A.clone(p), {layer, ...place} = to; if (layer) WaffleBoardEdit.flip(q.documents[0], q, ["pJ1"]);
+    Object.assign(q.documents[0].items.find(i => i.id === "pJ1"), place);
     const file = I.read(I[mode](q, q.documents[0], {date: DATE, pinHoles: true, record: false}).text);
+    // MCAD turns over the outline it was sent, not the one a flip here makes: half a turn apart.
+    if (layer) file.parts.find(x => x.ref === "J1").angle += 180;
     if (!ids) for (const x of [...file.parts, ...file.holes, ...file.keepouts]) x.ident = null;
     const got = () => MC.receive(p, d, file).proposals.map(x => x.kind + ":" + x.key), holes = d.items.length;
     assert.deepEqual(got(), ["place:pJ1"], label);

@@ -311,16 +311,18 @@ globalThis.WaffleEagleExport = (() => {
     const shelve = shelves(), reserveRef = names(), packages = new Map(), written = new Map(), elements = [], refs = new Map(), refsByLink = new Map();
     for (const item of doc.items) {
       if (item.kind !== "part") continue;
-      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item), footprint = def?.footprint;
-      if (!footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
+      const def = globalThis.WafflePCBAppearance.readDefinition(defs, item.def, doc, item);
+      if (!def?.footprint) { say(sink,doc,item,"dropped","The component has no footprint geometry."); continue; }
       // A part drawn by its own labels (even none) shows only those, as smashed attributes: its package has no placeholders.
-      const bottom = item.layer === "Bottom", mirror = !!item.mirror, own = [item.boardLabels,item.hiddenBoardLabels].some(Array.isArray);
+      // EAGLE turns a package and then mirrors it: a bottom element counts from the footprint turned over left to right.
+      const bottom = item.layer === "Bottom", {item:stands,footprint} = A.pcbMirror.framed(item,def.footprint,def,defs,bottom);
+      const mirror = !!item.mirror, own = [item.boardLabels,item.hiddenBoardLabels].some(Array.isArray);
       const key = JSON.stringify([def.id,footprint.name,bottom,mirror,own]);
       let entry = packages.get(key);
       if (!entry) {
         // EAGLE draws a package once, from the top; the importer holds a package placed on both sides as one
         // definition per side. A package written the same as one already written is that package.
-        const made = packageGeometry(def,"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
+        const made = packageGeometry({...def,footprint},"",bottom,mirror,doc,sink,elongation,lands,!own,spare), stem = token(footprint.name || def.name,"Package");
         const content = JSON.stringify([stem,[...made.pads],xml(made.node)]);
         entry = written.get(content);
         if (!entry) {
@@ -332,7 +334,7 @@ globalThis.WaffleEagleExport = (() => {
       }
       const name = reserveRef(item.ref,def.prefix || "U"), attributes = fieldPositions(item,bottom ? [26,28] : [25,27],spare);
       elements.push(el("element",{name,library:entry.library,package:entry.name,value:item.value ?? def.value ?? "",
-        ...pos(item.x,item.y),rot:rotation(bottom ? item.angle || 0 : -(item.angle || 0),bottom),
+        ...pos(item.x,item.y),rot:rotation(bottom ? stands.angle || 0 : -(stands.angle || 0),bottom),
         locked:item.locked ? "yes" : undefined,populate:item.dnp ? "no" : undefined,smashed:attributes.length ? "yes" : undefined},attributes));
       const record = {name,package:entry,item};
       refs.set(item.id,record);

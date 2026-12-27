@@ -249,7 +249,10 @@ globalThis.WaffleMCAD = (() => {
         if (!def?.footprint) continue;
         if (!include || include(i, def)) {
           const {altDef: alt, item: modelItem} = G.WaffleSTEP?.modelPart(project, doc, i, defs, variant) || {item: i};
-          const body = alt ? G.WafflePCBAppearance.readDefinition(defs, alt.id, doc, i) : def;
+          // An alternate turned over with its part has an outline of its own.
+          const altId = alt && (defs.get(alt.id) === alt ? alt.id : alt.id + "|" + (i.layer || "Top") + (A().pcbMirror.turned(alt, defs, i) ? "|over" : ""));
+          if (alt && !defs.has(altId)) defs.set(altId, {...alt, id: altId});
+          const body = alt ? G.WafflePCBAppearance.readDefinition(defs, altId, doc, i) : def;
           parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(modelItem.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
             side: i.layer === "Bottom" ? "Bottom" : "Top", height: heightOf(modelItem, body, project, defs), package: String(body.footprint?.name || body.name || body.id), def: body.id,
             get body() { return packageBody(this); }, model: modelName(modelItem, body), locked: i.locked === true, ...(i.mirror === true && {mirror: true}), ...seatOf(i, i.layer === "Bottom" ? "Bottom" : "Top")});
@@ -362,7 +365,10 @@ globalThis.WaffleMCAD = (() => {
     const m = store(doc), prev = m.baseline, now = hashes(snap), versions = {...(o.reset ? {} : prev?.versions || {})};
     if (!o.reset) checkBaseline(doc, prev, snap);
     for (const [k, h] of Object.entries(now)) if (!o.reset && prev?.objects?.[k] != null && prev.objects[k] !== h) versions[k] = (versions[k] || 1) + 1;
-    m.baseline = {variant: snap.variant, seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", ...(snap.pinHoles && {pinHoles: true}), ...(snap.vias && {vias: true}), objects: now, versions};
+    // The components MCAD has the outline of as they lie on the bottom: the side counts of what is sent now.
+    const kept = k => !o.reset && prev?.objects?.[k] === now[k] && Array.isArray(prev.below), was = new Set(prev?.below);
+    const below = snap.parts.filter(p => kept(p.key) ? was.has(p.key) : p.side === "Bottom").map(p => p.key);
+    m.baseline = {variant: snap.variant, seq: o.reset ? 1 : (prev?.seq || 0) + 1, at: o.at || "", ...(snap.pinHoles && {pinHoles: true}), ...(snap.vias && {vias: true}), objects: now, versions, below};
     return m.baseline;
   }
   // Objects added, changed or removed since the recorded baseline.
@@ -621,6 +627,9 @@ globalThis.WaffleMCAD = (() => {
     const byRef = nearestByRef(snap.parts, seen);
     const matched = matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating: opts.ignorePlating}), {near, holeGrid, covered} = matched;
     design = matched.design;
+    // MCAD has a component's outline as it was sent last, from the side the component was on then.
+    const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
+    const drawnOn = p => !below || !Object.hasOwn(base.objects, p.key) ? p.side : below.has(p.key) ? "Bottom" : "Top";
     const heights = [], moves = new Map(); // component key -> its proposed place
     // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied.
     for (const c of design.parts || []) {
@@ -630,11 +639,14 @@ globalThis.WaffleMCAD = (() => {
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
       if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) heights.push(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
-      const moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(c.angle, cur.angle) > ANG, flipped = (c.side || "Top") !== cur.side;
+      const flipped = (c.side || "Top") !== cur.side;
+      // An IDX matrix turns the outline MCAD has over top to bottom, a flip here left to right: half a turn apart.
+      const angle = norm(c.angle + (design.source === "idx" && (c.side || "Top") !== drawnOn(cur) ? 180 : 0));
+      const moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(angle, cur.angle) > ANG;
       if (!moved && !turned && !flipped) continue;
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + c.side].filter(Boolean).join(", ");
       add("place", key, c.ident, cur.ref + " " + what + (cur.locked ? " (locked in Waffle)" : ""),
-        {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle: norm(c.angle), side: c.side || "Top"}, {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"})});
+        {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle, side: c.side || "Top"}, {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"})});
       moves.set(key, out.at(-1));
     }
     const few = list => list.slice(0, 5).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "");
@@ -714,7 +726,7 @@ globalThis.WaffleMCAD = (() => {
     }
     for (const n of design.notes || []) add("info", null, null, String(n), null, null);
     // Every board is "board" in IDX, so only its objects tell whose file this is.
-    const ours = objectsOf(design).filter(i => i.scope === SCOPE && i.number && i.number !== "board"), base = peek(doc)?.baseline, sent = base?.objects || {};
+    const ours = objectsOf(design).filter(i => i.scope === SCOPE && i.number && i.number !== "board"), sent = base?.objects || {};
     // MCAD worked on what it was sent: an object that is otherwise here by now was changed on both sides.
     if (base && design.source === "idx") for (const p of out) if (p.key && p.kind !== "info" && sent[p.key] !== hashOf(snap.index.get(p.key))) p.unsent = true;
     if (ours.length && !ours.some(i => snap.index.has(i.number) || Object.hasOwn(sent, i.number)))
@@ -884,7 +896,12 @@ globalThis.WaffleMCAD = (() => {
     const moves = new Map(), done = applyProposal(project, doc, p, moves);
     return moves.size ? placeAll(project, doc, moves) : done;
   }
-  const placeAll = (project, doc, moves) => ({placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))});
+  function placeAll(project, doc, moves) {
+    const base = peek(doc)?.baseline;
+    // A baseline up to 0.8.8 does not say which outlines were sent from the bottom: the sides do, until one changes.
+    if (base && !Array.isArray(base.below)) base.below = doc.items.filter(i => i.layer === "Bottom" && Object.hasOwn(base.objects, i.id)).map(i => i.id);
+    return {placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))};
+  }
   // moves: a Map that takes a component's new place (id -> to), for one placement of them all (placeAll).
   function applyProposal(project, doc, p, moves) {
     const item = id => doc.items.find(i => i.id === id);

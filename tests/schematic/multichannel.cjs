@@ -831,6 +831,21 @@ if (integrated) {
   assert.deepEqual([r1c4.layer, r1c4.boardLabels, rows()], ["Bottom", [flipped], [flipped]]);
   M.applyReplicate(p, M.replicatePlan(p, board.id, defs2, {reference:"CH1", transforms:flat}), defs2);
   assert.deepEqual([r1c4.layer, r1c4.def, r1c4.boardLabels, rows()], [undefined, byRef(board, "R1_CH1").def, [label], [label]]);
+  // One part flipped here and one of an imported board (its bottom footprint is turned over top to bottom) take the
+  // same place and turn from each other, straight and turned over; so do their texts.
+  for (const [from, to] of [["R1_CH1", "R1_CH4"], ["R1_CH4", "R1_CH1"]]) for (const mirror of [false, true]) {
+    const q = A.clone(p), b = q.documents.find(d => d.kind === "pcb"), one = byRef(b, from), two = byRef(b, to), std = q.library.find(d => d.id === one.def);
+    WaffleBoardEdit.flip(b, q, ["R1_CH1", "R1_CH4"].map(r => byRef(b, r).id), {about:"each"});
+    const half = z => ({...z, x:0 - z.x, y:0 - z.y, angle:((z.angle || 0) + 180) % 360}), over = A.pcbMirror.footprint(std.footprint);
+    q.library.push({...A.clone(std), id:"below", footprint:{...over, pads:over.pads.map(half)}});
+    Object.assign(byRef(b, "R1_CH4"), {def:"below", angle:30}); Object.assign(one, {refAt:[1, 2]});
+    const pads = i => { const d = q.library.find(d => d.id === i.def); return [...A.pins(i, d, "pcb").map(z => z.at), A.world(i.refAt || [0, 0], i)].map(([x, y]) => [x - i.x, y - i.y]); }, was = pads(one);
+    const go = M.replicatePlan(q, b.id, new Map(q.library.map(d => [d.id, d])), {reference:from.slice(3), targets:[to.slice(3)], transforms:{[to.slice(3)]:{rotation:90, mirror}}});
+    assert.equal(go.rooms[0].skipped, null); M.applyReplicate(q, go, new Map(q.library.map(d => [d.id, d])));
+    assert.equal(two.layer === "Bottom", !mirror);
+    const T = A.boardTransform([0, 0], [0, 0], 90, mirror).at, want = was.map(T), got = pads(two);
+    for (const k of mirror ? [0, 1] : [0, 1, 2]) assert.ok(Math.hypot(got[k][0] - want[k][0], got[k][1] - want[k][1]) < 1e-6, from + " to " + to + (mirror ? " turned over" : "") + ", " + k + ": " + got[k] + " for " + want[k]);
+  }
   const mirrorCh4 = () => M.replicatePlan(p, board.id, defs2, {reference: "CH1", transforms: {CH4: {mirror: true}}});
   const ch4Skipped = () => mirrorCh4().rooms.find(r => r.name === "CH4").skipped;
   board.stackup = ST.build(["Signal", "Plane", "Signal", "Signal"]);

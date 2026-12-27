@@ -128,14 +128,14 @@ globalThis.WaffleODBData = (() => {
   }
   function assembly(assemblyModel, components, files, root, board) {
     if (!components.length) return;
-    const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters;
+    const B=G.WaffleBOM, {paramKey}=G.Waffle.partParameters, sources=new Set(components.map(c=>c.source));
     for (const {variant,token} of assemblyModel.rows) {
-      const bom=B.collect(assemblyModel.project,{source:"pcb",board:board.id,variant:variant.id});
-      const included=new Map();
-      for (const entry of bom.parts) for (const instance of entry.instances||[entry]) included.set(instance.id,entry);
+      // A panel's parts are listed with the board they are on, where their ids are their own.
+      const listed=new Map([...sources].map(id=>[id,new Map(B.collect(assemblyModel.project,{source:"pcb",board:id,variant:variant.id}).parts
+        .flatMap(entry=>(entry.instances||[entry]).map(instance=>[instance.id,entry])))]));
       const grouped=new Map(), refs=[], numbers=new Set();
       for (const c of components) {
-        const entry=included.get(c.item.id);
+        const entry=listed.get(c.source).get(c.item.id);
         if (!entry) continue;
         const {mpn,manufacturer,comment,params}=entry;
         const cpn=params.CPN||params["CUSTOMER PART NUMBER"]||mpn||comment||c.partNumber;
@@ -193,12 +193,12 @@ globalThis.WaffleODBData = (() => {
       return text(["CT","OB "+pos(ring[0])+" I",...ring.slice(1).map(q=>"OS "+pos(q)),"OS "+pos(ring[0]),"OE","CE"]).trimEnd();
     }
     function parcel(part) {
-      const {def}=part, original=def.mirrorOf&&model.defs.get(def.mirrorOf);
-      const base=original?.footprint ? original : def;
-      if (packages.has(base.id)) return packages.get(base.id);
+      const {def,fp:own}=part, M=A.pcbMirror, base=M.original(def,model.defs), key=base.id+"/"+(own.name||"");
+      if (packages.has(key)) return packages.get(key);
+      const fp=M.drawing(own,def,model.defs,part.side==="Bottom");
       const points=[], pins=[], pinNames=new Set();
-      const name=unique(packageNames,field(base.footprint.name||base.name,"package_"+(packages.size+1)));
-      for (const pad of base.footprint.pads||[]) {
+      const name=unique(packageNames,field(fp.name||base.name,"package_"+(packages.size+1)));
+      for (const pad of fp.pads||[]) {
         if (pad.kind==="via"||pad.thermalVia) continue;
         const w=pad.w||pad.diameter||pad.drill, h=pad.h||pad.diameter||pad.drill;
         if (!(w>0&&h>0)) continue;
@@ -209,7 +209,7 @@ globalThis.WaffleODBData = (() => {
         const rawNumber=pad.number==null?"":String(pad.number);
         pins.push({pin:pad, number:unique(pinNames,rawNumber?field(rawNumber,"$NONE$"):"$NONE$"),outline});
       }
-      for (const shape of base.footprint.shapes||[]) {
+      for (const shape of fp.shapes||[]) {
         if (shape.kind==="circle" && shape.r>0) points.push([shape.x-shape.r,shape.y-shape.r],[shape.x+shape.r,shape.y+shape.r]);
         else for (const q of shape.points||[]) points.push(q);
       }
@@ -223,7 +223,7 @@ globalThis.WaffleODBData = (() => {
         record.push("PIN "+row.number+" "+(blind?"B":drilled?"T":"S")+" "+pos(xy.local([p.x,p.y]))+" 0 E "+(drilled?"T":"S"),row.outline);
       }
       const pkg={number:packages.size,name,pins,record};
-      packages.set(base.id,pkg);
+      packages.set(key,pkg);
       return pkg;
     }
     const names=new Set(), variantLists=new Map();
@@ -233,15 +233,16 @@ globalThis.WaffleODBData = (() => {
       return sub;
     }
     for (const part of model.parts) {
-      const {item,def,side}=part, pkg=parcel(part), mirrored=Boolean(def.mirrorOf&&model.defs.get(def.mirrorOf)?.footprint)!==Boolean(item.mirror);
+      const {item,def,side}=part, pkg=parcel(part), mirrored=(side==="Bottom")!==Boolean(item.mirror);
       const ref=unique(names,field(item.ref,"component_"+(names.size+1))), boardSide=side==="Bottom"?"B":"T";
       const items=cmps[boardSide], number=items.length, dnp=Boolean(model.dnp?.has(item));
       const {mpn}=fieldOf(readParams(item,def)), partNumber=field(mpn||item.value||def.name,"unassigned");
-      const rotation=angle((item.angle||0)*(mirrored?-1:1)), orientation=mirrored?"M":"N";
+      // Clockwise from the package, and before the mirroring where it is mirrored.
+      const turned=180*(side==="Bottom")-A.pcbMirror.rotation(item,model.defs,def), rotation=angle(turned*(mirrored?-1:1)), orientation=mirrored?"M":"N";
       const members=assemblyModel.rows.filter(({fits})=>fits[G.WaffleVariants.keyOf(item)]?.fitted).map(row=>row.token).join(":");
       if (assemblyModel.rows.length&&!variantLists.has(members)) variantLists.set(members,variantLists.size);
       const attributes=[...(dnp?["0"]:[]),...(variantLists.has(members)?["1="+variantLists.get(members)]:[])];
-      const component={item, pkg, ref, partNumber,dnp,
+      const component={item, pkg, ref, partNumber,dnp, source:(model.panel?.instances.find(i=>i.index===part.instance)?.board||model.doc).id,
         row:["CMP "+[pkg.number,pos(xy.raw([item.x,item.y])),rotation,orientation,ref,partNumber].join(" ")+
           (attributes.length?" ;"+attributes.join(","):""),
           "PRP VALUE '"+prop(item.value)+"'"]};

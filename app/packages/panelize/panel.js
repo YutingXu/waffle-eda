@@ -860,7 +860,7 @@ globalThis.WafflePanel = (() => {
     const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: flexNotes(project, G, modelOf, drawing), coverOpenings: {}} : null;
     // A side has a solder mask film when any board has a solder mask there.
     if (flex) for (const side of ["Top", "Bottom"]) if (G.instances.every(i => modelOf(i.board).flex?.coverOpenings[inSide(i, side)])) flex.coverOpenings[side] = [];
-    const drills = [], parts = [], dnp = new Set();
+    const drills = [], parts = [], dnp = new Set(), partDefs = G.instances.some(i => i.mirror) ? new Map(base.defs) : base.defs;
     let pourRegions = 0;
     for (const inst of G.instances) {
       if (options.odbRepeat && !inst.mirror) continue;
@@ -889,12 +889,12 @@ globalThis.WafflePanel = (() => {
       for (const p of m.parts) {
         const at = inst.T([p.item.x, p.item.y]);
         const item = {...p.item, x: at[0], y: at[1], angle: inst.transform.angle(p.item.angle), ref: (p.item.ref || "?") + "_" + inst.index};
-        let fp = p.fp;
+        let {fp, def} = p;
         if (inst.mirror) {
           item.layer = inst.transform.layer(p.item.layer || "Top");
-          if (fp) fp = A().pcbMirror.footprint(fp, inst.transform.inner);
+          if (fp) { fp = A().pcbMirror.footprint(fp, inst.transform.inner); def = WaffleBoardEdit.turnOver(item, def, m.defs, partDefs, inst.transform.inner); }
         }
-        parts.push({...p, item, fp, side: inst.transform.layer(p.side), instance: inst.index, sourceRef: String(p.item.ref || "?").trim()});
+        parts.push({...p, item, def, fp, side: inst.transform.layer(p.side), instance: inst.index, sourceRef: String(p.item.ref || "?").trim()});
         if (m.dnp?.has(p.item)) dnp.add(item);
       }
       pourRegions += m.pourRegions || 0;
@@ -949,7 +949,7 @@ globalThis.WafflePanel = (() => {
     delete pdoc.origin;
     // Which copper the boards plot (fab-outputs.js copperText): every instance's, combined.
     const copper = joinedCopper(G.instances.map(i => modelOf(i.board).copper), pourRegions);
-    return Fo.prepareDrills({doc: pdoc, defs: base.defs, project, stack: base.stack, stackStored: base.stackStored,
+    return Fo.prepareDrills({doc: pdoc, defs: partDefs, project, stack: base.stack, stackStored: base.stackStored,
       physicalStack:base.physicalStack, getDrillPairs:base.getDrillPairs, expansionRules: base.expansionRules, dnp, layers, optInMechanical, drills, parts,
       outline: outer, boardShape: shape, extents: [0, 0, G.W, G.H], pours: base.pours, copper, pourRegions, notes, flex, extraLayers, panel: G,
       ...(options.odbRepeat && {odbBoards:new Map(G.instances.map(i => [i.board.id, modelOf(i.board)]))})});
@@ -964,6 +964,8 @@ globalThis.WafflePanel = (() => {
     return {name: baseName(model.doc.name) + "-Fabrication.zip", files, warnings: [...new Set([...Fo.warnings(model), ...(p.extraWarnings || [])])], model, options: p.options};
   }
   const tabText = P => P.tabs.hole > 0 ? "tab routing with mouse bites" : "tab routing, tabs without holes";
+  // Half a turn is the same either way.
+  const turnOf = i => i.rotation + " deg" + (i.rotation % 180 ? " clockwise" : "") + (i.mirror ? ", flipped (bottom side up)" : "");
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + " rows x " + P.cols + " columns, " + G.instances.length + " boards",
       "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on Mechanical 2 / GM2)" : tabText(P) + " (" + G.tabs.length + " tabs" + (P.tabs.hole > 0 ? ", " + G.bites.length + " NPTH holes " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
@@ -974,7 +976,7 @@ globalThis.WafflePanel = (() => {
       "Fiducials: " + G.fiducials.length + (G.fiducials.length ? " (" + P.fiducials.diameter + " mm copper, " + P.fiducials.opening + " mm mask opening, both sides)" : ""),
       "Tooling holes: " + G.tooling.length + (G.tooling.length ? " (" + P.tooling.diameter + " mm NPTH)" : ""),
       ...(G.thieving.dots.length || G.thieving.hatch.length ? ["Copper thieving on the rails: " + G.thieving.pattern + ", " + P.thieving.size + " mm at " + P.thieving.pitch + " mm pitch, every copper layer"] : []), "", "Instances (designator suffix, position of the board centre from the panel lower-left, rotation):"];
-    for (const i of G.instances) L.push("  _" + i.index + "  " + i.board.name + "  row " + (i.row + 1) + " col " + (i.col + 1) + "  X " + r4((i.box[0] + i.box[2]) / 2) + " Y " + r4(G.H - (i.box[1] + i.box[3]) / 2) + "  " + i.rotation + " deg");
+    for (const i of G.instances) L.push("  _" + i.index + "  " + i.board.name + "  row " + (i.row + 1) + " col " + (i.col + 1) + "  X " + r4((i.box[0] + i.box[2]) / 2) + " Y " + r4(G.H - (i.box[1] + i.box[3]) / 2) + "  " + turnOf(i));
     L.push("", APPROX);
     return L.join("\r\n") + "\r\n";
   }
@@ -997,7 +999,7 @@ globalThis.WafflePanel = (() => {
     o.push("</g>", '<g fill="none" stroke="#555" stroke-width="0.1" stroke-dasharray="0.8 0.5">');
     for (const i of G.instances) o.push('<path d="' + path(i.poly) + '"/>');
     o.push("</g>", '<g font-size="2.2" text-anchor="middle" fill="#333">');
-    for (const i of G.instances) o.push('<text x="' + n((i.box[0] + i.box[2]) / 2) + '" y="' + n((i.box[1] + i.box[3]) / 2 + .8) + '">' + i.index + " · " + esc(i.board.name) + (i.rotation ? " · " + i.rotation + "°" : "") + "</text>");
+    for (const i of G.instances) o.push('<text x="' + n((i.box[0] + i.box[2]) / 2) + '" y="' + n((i.box[1] + i.box[3]) / 2 + .8) + '">' + i.index + " · " + esc(i.board.name) + (i.rotation ? " · " + i.rotation + "°" + (i.rotation % 180 ? " clockwise" : "") : "") + (i.mirror ? " · flipped" : "") + "</text>");
     o.push("</g>", '<g fill="#fff" stroke="#000" stroke-width="0.06">');
     for (const b of G.bites) o.push('<circle cx="' + n(b.at[0]) + '" cy="' + n(b.at[1]) + '" r="' + n(b.d / 2) + '"/>');
     for (const t of G.tooling) o.push('<circle cx="' + n(t.at[0]) + '" cy="' + n(t.at[1]) + '" r="' + n(t.d / 2) + '"/><path d="M' + n(t.at[0] - t.d) + " " + n(t.at[1]) + "h" + n(2 * t.d) + "M" + n(t.at[0]) + " " + n(t.at[1] - t.d) + "v" + n(2 * t.d) + '"/>');
@@ -1141,7 +1143,7 @@ globalThis.WafflePanel = (() => {
   const definitionsFor = (doc, defs) => projectionOf(doc)?.defs || defs;
   const occurrenceId = (inst, id) => "P" + inst.index + ":" + id;
   function occurrenceItem(item, inst, originalDefs, mappedDefs) {
-    const {layer, inner, mirror, turn} = inst.transform, M = A().pcbMirror;
+    const {layer, inner, mirror, turn} = inst.transform;
     const PCB = globalThis.WafflePCBAppearance;
     const out = A().transformItem(item, inst.transform, WaffleLayers.boardLayer);
     out.id = occurrenceId(inst,item.id);
@@ -1149,16 +1151,7 @@ globalThis.WafflePanel = (() => {
     delete out.locked;
     if (mirror && item.kind === "part") {
       const source = PCB.readDefinition(originalDefs, item.def, inst.board);
-      if (source?.footprint) {
-        out.def = occurrenceId(inst,item.def);
-        if (!mappedDefs.has(out.def)) {
-          const fpList = Array.isArray(source.footprints) ? source.footprints.map(f => f ? M.footprint(f, inner) : f) : null;
-          const activeIdx = fpList ? source.footprints.indexOf(source.footprint) : -1;
-          const mirrored = {...source, id:out.def, footprint: activeIdx >= 0 ? fpList[activeIdx] : M.footprint(source.footprint, inner)};
-          if (fpList) mirrored.footprints = fpList;
-          mappedDefs.set(out.def, mirrored);
-        }
-      }
+      if (source?.footprint) WaffleBoardEdit.turnOver(out, source, originalDefs, mappedDefs, inner);
     }
     if (item.kind === "part") {
       const placedRows = rows => turn || mirror ? rows.map(row=>{
@@ -1673,6 +1666,8 @@ globalThis.WafflePanel = (() => {
       const G = layout(project, panel, model.defs, options), P = G.params;
       L.push("Delivery:            panel by customer, " + P.rows + " x " + P.cols + " (" + G.instances.length + " boards), " + r4(G.W) + " x " + r4(G.H) + " mm, " + (G.mixed ? "V-score and " + tabText(P) : !G.routed ? "V-score" : tabText(P)) +
         (G.rails.length ? ", " + P.rails.width + " mm rails (" + G.rails.map(r => r.side).join(", ") + ")" : ", no rails") + (G.fiducials.length ? ", fiducials" : "") + (G.tooling.length ? ", tooling holes" : ""));
+      const flipped = G.instances.filter(i => i.mirror);
+      if (flipped.length) L.push("Flipped boards:      " + flipped.map(i => "_" + i.index).join(", ") + " (bottom side up)");
       if (G.mixed) L.push("V-scored gaps:       " + gapList(G, "vscore"), "Routed gaps:         " + gapList(G, "mousebite") + (P.tabs.hole > 0 ? " (tabs with mouse bites)" : " (tabs without holes)"));
       if (flex) L.push(...boardProblems(project, G, options).warnings.filter(w => w.code.startsWith("flex-")).map(w => "Note:                " + w.message));
     } else L.push("Delivery:            single boards");

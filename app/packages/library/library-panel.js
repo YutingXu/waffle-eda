@@ -1189,18 +1189,19 @@ globalThis.WaffleLibrary = (() => {
     const primary = credited(src), footprint = credited(src?.footprint);
     return footprint && footprint !== src.footprint ? {...primary, footprint} : primary;
   }
-  function portableDefinition(project, def, removed) {
+  // def as a library file holds it: drawn as seen from the top, whichever side of an imported board its part lies on.
+  function portableDefinition(project, def, removed, drawn = A.pcbMirror.libraryDrawings(project)) {
     const S = globalThis.WaffleLibraryStore;
-    const {libraryRef, mirrorSig, ...rest} = WaffleLayers.definitionAsWritten(def);
+    const {libraryRef, mirrorSig, ...rest} = WaffleLayers.definitionAsWritten(drawn(def));
     void libraryRef; void mirrorSig;
     if (def.source || def.libraryRef?.library === "kicad-official") rest.source = portableSource(def);
     const entry = scrub(rest, removed);
     return S ? S.portableModels(project, entry) : entry;
   }
   function libraryFile(lib, project) {
-    const removed = [];
+    const removed = [], drawn = A.pcbMirror.libraryDrawings(project);
     const defs = (lib.defs || []).filter(d => !d.mirrorOf).map(d => {
-      const entry = portableDefinition(project, d, removed);
+      const entry = portableDefinition(project, d, removed, drawn);
       if (d.stub || globalThis.WaffleLibraryStore?.hoisted(entry)) throw Error("Load the library geometry and its referenced STEP data before exporting " + (d.name || d.id) + ".");
       return entry;
     });
@@ -1477,15 +1478,18 @@ globalThis.WaffleLibrary = (() => {
   }
   function updateFromLibrary(project, def, lib, src, o = {}) {
     checkUpdate(project, def, src);
-    const next = JSON.parse(JSON.stringify(src));
+    // The bottom footprint of an imported board stays drawn as its parts lie, which no longer makes it a copy of the entry.
+    const M = A.pcbMirror, defs = new Map(project.library.map(d => [d.id, d])), below = def.footprint && M.lying(project)(def) === "Bottom";
+    const entry = {...src, id: "library:" + src.id}, placed = below ? M.inPlaceOf(entry, def, defs, true) : entry;
+    const next = JSON.parse(JSON.stringify(placed === entry ? src : M.standalone(placed, defs)));
     next.id = def.id; delete next.rev;
-    next.libraryRef = libraryRefFor(lib, src);
+    if (placed === entry) next.libraryRef = libraryRefFor(lib, src); else delete next.libraryRef;
     return replaceDef(project, next, {touched: o.touched});
   }
   // Store a project def in a library (by its library id, else a new id). Returns the library entry.
   function saveToLibrary(lib, def, project, portable = def) {
     const ref = sameLibrary(lib, def.libraryRef) ? def.libraryRef.id : null;
-    const entry = portableDefinition(project, portable);
+    const drawn = A.pcbMirror.libraryDrawings(project), entry = portableDefinition(project, portable, undefined, drawn);
     entry.id = ref || def.id;
     const F = globalThis.WaffleComponentFamilies;
     const groups = project && (project.componentFamilies !== undefined || lib.componentFamilies !== undefined)
@@ -1497,7 +1501,8 @@ globalThis.WaffleLibrary = (() => {
     if (k >= 0) lib.defs[k] = entry; else lib.defs.push(entry);
     if (Array.isArray(lib.tombstones)) lib.tombstones = lib.tombstones.filter(t => t?.id !== entry.id);
     if (groups) F.store(lib, groups);
-    def.libraryRef = libraryRefFor(lib, entry);
+    // A bottom footprint of an imported board is no copy of its entry, which is drawn for the top.
+    if (drawn(def) === def) def.libraryRef = libraryRefFor(lib, entry); else delete def.libraryRef;
     return entry;
   }
   // Library sources (Settings → Library sources): kept per browser. Each holds the file

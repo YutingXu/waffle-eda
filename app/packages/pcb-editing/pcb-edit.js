@@ -7,12 +7,10 @@
 // (WaffleBoardEdit). The model functions here are DOM-free: sharedFields / applyField, similarProps / findSimilar,
 // objectSnap, hudLines. install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
 //
-// Pick-and-place rotation of bottom-side parts follows Altium's convention, which the
-// importer also produces: the board is viewed from the top, X is the top-view X, and the
-// reported rotation θ is counter-clockwise viewed from the top (the model angle negated,
-// as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
-// mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
-// top-view X in both. Assemblers must be told which one a file uses.
+// Pick-and-place rotation of bottom-side parts follows Altium's convention: the board is viewed from the top, X is the
+// top-view X, and the reported rotation θ is counter-clockwise viewed from the top (Waffle.pcbMirror.rotation).
+// IPC-7351B instead views bottom parts from the bottom, which is (180° − θ) mod 360. X is the top-view X in both.
+// Assemblers must be told which one a file uses.
 // @ts-ignore Node loads the board edits with this module.
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {

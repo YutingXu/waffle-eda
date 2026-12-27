@@ -43,10 +43,45 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   for(const d of swapped.library)defs.set(d.id,d);   // the mirrored definitions the swap added
   nearP(centre(byRef(q,"Q1")),c.r,"bodies land on each other (centroid)");nearP(centre(byRef(q,"R1")),c.q);
   assert.equal(byRef(q,"R1").layer,"Bottom");assert.equal(byRef(q,"Q1").layer,undefined,"sides are exchanged");
-  assert.equal(byRef(q,"R1").angle,90);assert.deepEqual(byRef(q,"Q1").refAt,[-1,2],"designator offsets turn over with the part");
+  assert.equal(A.pcbMirror.rotation(byRef(q,"R1"),defs),A.pcbMirror.rotation(byRef(pcb,"Q1"),defs),"R1 stands as Q1 stood");assert.deepEqual(byRef(q,"Q1").refAt,[-1,2],"designator offsets turn over with the part");
   q=S.apply(clone(p),S.planSwap(pcb,defs,["b-R1","q"],{anchor:"origin",text:true,side:false})).documents[1];
   nearP([byRef(q,"Q1").x,byRef(q,"Q1").y],[r1.x,r1.y],"origin anchor");assert.equal(byRef(q,"R1").layer,undefined);
   assert.deepEqual(byRef(q,"R1").refAt,[1,2]);assert.equal(byRef(q,"Q1").refAt,undefined,"text offsets carried");
+}
+// ---------------------------------------------------------------- bottom parts of an imported board and of this one
+{
+  // The same drawing three ways: from the top, turned over left to right (a flip here) and top to bottom (imported).
+  const pads=[[-2,-1.5],[2,-1.5],[-2,1]].map(([x,y],k)=>({number:String(k+1),x,y,w:.6+k/10,h:.6,shape:"rect",layer:"Top"})),turn=f=>A.pcbMirror.footprint({name:"L",shapes:[],pads:f(pads)});
+  const def=(id,footprint,more)=>({id,name:id,prefix:"U",symbol:{pins:[],shapes:[]},footprint,...more});
+  const make=()=>{const p=A.project("Sides",[]),d=p.documents.find(d=>d.kind==="pcb");
+    p.library.push(def("top",{name:"L",shapes:[],pads}),def("ours",turn(p=>p),{mirrorOf:"top"}),def("read",turn(p=>p.map(q=>({...q,x:-q.x,y:-q.y})))),def("other",{name:"M",shapes:[],pads:clone(pads)}));
+    d.items.push(...[["T1","top","Top",30],["B1","ours","Bottom",30],["B2","read","Bottom",30],["B3","read","Bottom",217.5]].map(([ref,def,layer,angle],k)=>({id:ref,kind:"part",def,ref,value:"",x:20*k+10,y:10,angle,layer,refAt:[1,2],boardLabels:[{field:"ref",text:ref,at:[1,2],angle:10,layer:layer==="Top"?"Silk":"Bottom silk",size:1}],pinNets:{}})));
+    return [p,d];};
+  // Where a part has its three pads, from its first; the same for equal drawings that stand the same way.
+  const stands=(p,ref)=>{const at=[1,2,3].map(n=>padAt(p.documents.find(d=>d.kind==="pcb"),defsOf(p),ref,n));return at.slice(1).map(q=>[q[0]-at[0][0],q[1]-at[0][1]].map(v=>+v.toFixed(6)));};
+  for(const [a,b] of [["B1","B2"],["B2","B3"],["T1","B2"],["T1","B1"],["T1","B3"]]){
+    const [p,d]=make(),was={[a]:stands(p,a),[b]:stands(p,b)};S.apply(p,S.planSwap(d,defsOf(p),[a,b]));
+    assert.deepEqual([stands(p,a),stands(p,b)],[was[b],was[a]],a+" and "+b+" take each other's place, side and turn");
+  }
+  for(const ref of ["T1","B1","B2","B3"]){
+    const [p,d]=make(),was=stands(p,ref),label=()=>{const i=byRef(d,ref),l=i.boardLabels[0];return [...A.world(l.at,i),...A.world(i.refAt,i),(i.angle+l.angle)%360].map(v=>+v.toFixed(6));},text=label();
+    S.apply(p,S.planLibrary(d,defsOf(p),ref,"other"));
+    assert.equal(defsOf(p).get(byRef(d,ref).def).footprint.name,"M");assert.deepEqual(stands(p,ref),was,ref+" stands as it did with its new part");
+    assert.deepEqual(label(),text,ref+" keeps its texts in place");
+  }
+  // The offsets of the texts go with the place: turned with the drawing they count from.
+  {
+    const [p,d]=make(),at=ref=>{const i=byRef(d,ref);return A.world(i.refAt,i).map(v=>+v.toFixed(6));};byRef(d,"B1").refAt=[3,1];
+    const was=at("B2"),is=at("B1");S.apply(p,S.planSwap(d,defsOf(p),["B1","B2"],{anchor:"origin",text:true}));
+    assert.deepEqual([at("B1"),at("B2")],[was,is]);
+  }
+  // Label rows that the board keeps for a part of its source turn along, and Undo hears of them.
+  {
+    const [p,d]=make(),i=byRef(d,"B2"),row={field:"ref",text:"B2",at:[1,2],angle:10,layer:"Bottom silk",size:1},touched=[];
+    delete i.boardLabels;i.sourceRecord="r";d.pcbDrawing={annotations:{r:[row]}};
+    S.apply(p,S.planLibrary(d,defsOf(p),"B2","other"),touched);
+    assert.deepEqual(d.pcbDrawing.annotations.r,[{...row,at:[-1,-2],angle:190}]);assert.ok(touched.some(h=>h.doc===d&&h.fields?.includes("pcbDrawing")));
+  }
 }
 // ---------------------------------------------------------------- cycle swap
 {

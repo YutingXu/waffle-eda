@@ -608,7 +608,7 @@ globalThis.WaffleHeadless = (() => {
     }
     return {panel_id: doc.id, name: doc.name, boards: G.instances.length, board_names: [...new Set(G.instances.map(i => i.board.name))], size: [round(G.W), round(G.H)],
       separation: G.params.separation, tabs: G.tabs.length, mouse_bites: G.bites.length, vscore_lines: G.vlines.length, fiducials: G.fiducials.length, tooling_holes: G.tooling.length,
-      instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, center: point([(i.box[0] + i.box[2]) / 2, G.H - (i.box[1] + i.box[3]) / 2])})),
+      instances: G.instances.map(i => ({index: i.index, board: i.board.name, row: i.row + 1, col: i.col + 1, rotation: i.rotation, ...(i.mirror && {mirror: true}), center: point([(i.box[0] + i.box[2]) / 2, G.H - (i.box[1] + i.box[3]) / 2])})),
       panel: doc.panel, check: r.items, fab_profile: r.profile, description, approximate: true, note: r.note, files, date: date.toISOString(), mode: apply ? a.mode : "plan"};
   }
   function fabFile(a) {

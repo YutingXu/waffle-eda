@@ -623,6 +623,10 @@ globalThis.WaffleKiCad = (() => {
     const usedRefs=new Set(doc.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase()));
     let freeIndex=0;
     function footprint(item,g,wrapper=false,source,isPrimary=false){
+      const def=defs.get(item.def),given=item,appearance=globalThis.WafflePCBAppearance,rows0=appearance?.sourceLabelRows(doc,item);
+      // KiCad holds a bottom footprint turned over top to bottom, and its orientation goes with that drawing.
+      const stands=A.pcbMirror.framed(rows0&&rows0!==item.boardLabels?{...WafflePackedBoard.plain(item),boardLabels:rows0}:item,g,def,defs),spun=stands.spun;
+      if(spun)({item,footprint:g}=stands);
       // KiCad footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const mirror=item.mirror===true,{item:frame,footprint:local}=A.pcbMirror.placed(item,g),flip=p=>p&&mirror?[-p[0],p[1]]:p;
       g=local;
@@ -630,9 +634,9 @@ globalThis.WaffleKiCad = (() => {
       if(!["Top","Bottom"].includes(raw)){addNote("Footprints with unresolved component side omitted.");return;}
       const side=raw==="Top"?"F.":"B.";
       // A footprint read from KiCad keeps its library identity ("Library:Name", import-kicad.js source.entry).
-      const def=defs.get(item.def),entry=isPrimary&&def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
+      const entry=isPrimary&&def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
       const fk=KR.keyOf(item,repeated);
-      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
+      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper||spun?undefined:observer?.precision?.angle(given))];
       const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
       if(path)lines.push("  (path "+q(path)+")");
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
@@ -640,14 +644,15 @@ globalThis.WaffleKiCad = (() => {
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
       if(!wrapper&&def?.description)lines.push("  (descr "+q(def.description)+")");
       if(!wrapper&&def?.parameters?.Keywords)lines.push("  (tags "+q(def.parameters.Keywords)+")");
-      const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
+      const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],above=spun?box[3]+.7:box[1]-.7,below=spun?box[1]-1:box[3]+1;
+      const localRef=flip(item.refAt)||[(box[0]+box[2])/2,above],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,below];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
         lines.push(...[...attributes(item,g,def),...netTies(def,g)].map(row=>"  "+row));
         // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
         for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }
-      const appearance=globalThis.WafflePCBAppearance, native=appearance?.sourceLabels(doc,item);
+      const native=appearance?.sourceLabels(doc,item);
       const placer=globalThis.WaffleDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
       const fields=new Map([...(item.boardLabels||[]),...(item.hiddenBoardLabels||[])]
         .filter(a=>typeof a.upright==="boolean").map(a=>[a.field,a]));
