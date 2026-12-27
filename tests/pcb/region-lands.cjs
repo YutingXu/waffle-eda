@@ -7,7 +7,7 @@
 //   * films, drill files, IPC-2581, ODB++ and the panel: lands, kinds, stated layers, back-drills, masks and warnings;
 //   * what is open for a probe (IPC-D-356, IPC-2581, ODB++), also where regions touch or overlap, and the faces a land shows on;
 //   * rule check, rings, test points, connectivity (also live, after the regions change), routers, new vias, tuning, teardrops, via length,
-//     depth and stubs, analyses, DFM and its cache; routes that push a via, and suggested ones;
+//     depth and stubs, analyses, DFM; routes that push a via, and suggested ones;
 //   * pours: copper, and which stored pours read stale, by the signatures written before the regions were asked;
 //   * the canvas: painted layers before and after the regions' module loads;
 //   * without that module a board of several stacks is refused, and every caller names the board and the part.
@@ -566,10 +566,10 @@ test("a free pad without a land on a layer has no teardrop and joins no track th
     assert.deepEqual(old(), []); moveSeam(b, 30, 12); assert.deepEqual(old(), ["its pad or via is no longer on Top Layer"], hole.kind);
   }
 });
-test("the DFM check asks again when the regions change", () => {
+test("the DFM check follows the regions", () => {
   const b = board([via("G", 45, 15, {fromLayer: "Top", toLayer: "Inner 1"})], {flex: ["Bottom"]}), limits = {viaRing: .5};
-  const cache = WaffleDFM.createCache(), run = c => copy(WaffleDFM.run(b.d, b.defs, limits, {project: b.p, checks: ["ring"], ...(c && {cache: c})}).issues.map(f => [f.check, f.text]));
-  const flex = run(cache); assert.deepEqual(flex, run()); moveSeam(b, 30, 50); const rigid = run(cache); assert.deepEqual(rigid, run()); assert.notDeepEqual(rigid, flex);
+  const run = () => copy(WaffleDFM.run(b.d, b.defs, limits, {project: b.p, checks: ["ring"]}).issues.map(f => [f.check, f.text]));
+  const flex = run(); moveSeam(b, 30, 50); assert.notDeepEqual(run(), flex);
 });
 
 test("a part dragged over the seam keeps other copper clear of the lands it has where it is put down", () => {

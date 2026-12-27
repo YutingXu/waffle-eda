@@ -8,19 +8,16 @@ if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-
 // DFM Check (Tools › DFM check, and the DFM gate of File › Release…), driven by a fab preset's limits
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix. The check in the editor: dfm-live.js.
 //
-//   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
+//   WaffleDFM.run(doc, defs, limits, {project, checks}) -> {issues, counts, byCheck, ms, notes}
 //   WaffleDFM.messages(result, doc, unit)    Messages panel rows
 //   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
-//   WaffleDFM.cacheFor(doc)                  the board's kept cache, for a run in the app
 //   WaffleDFM.CHECKS                         [{id, title, fix}]
 //
 // Issues measured against one limit also carry {actual, required, unit?} (the unified checks compare them
 // with the DRC rule of the same question and report the stricter one; docs/design/unified-rules-and-checks.md §0.2).
 //
 // Speed: one pass builds features (copper, holes, mask openings, silk, text) into a uniform-grid
-// spatial index; pair checks only visit neighbours within the largest limit. Incremental: features
-// and single-object checks are kept per object signature in `cache` (one per board in the app), so a
-// re-run after an edit rebuilds only the objects that changed.
+// spatial index; pair checks only visit neighbours within the largest limit.
 //
 // Geometry is the board's own: tracks are capsules, pads and vias convex cores grown by a radius
 // (as rules.js), text the stroke-text box (pcb-text.js), pours the stored poured regions.
@@ -221,16 +218,11 @@ globalThis.WaffleDFM = (() => {
     const f = feat({id: parent?.id || t.id, label: label + (t.text ? " “" + String(t.text).slice(0, 24) + "”" : ""), side, size, stroke, component: parent?.ref || null, text: true, art, of: parent}, corners, 0);
     out.text.push(f); out.silk.push(f);
   }
-  // Placements can share a footprint. Read its current content once per check, including
-  // edits that changed a pad in place and left the definition object's identity intact.
+  // Placements can share a footprint, read once per check.
   function footprintFor(item, defs, doc, footprints) {
     const key = item.def + "\0" + (item.footprintName || "");
-    const known = footprints.get(key);
-    if (known) return known;
-    const definition = PCB.readDefinition(defs, item.def, doc, item);
-    const entry = {definition, signature: definition ? JSON.stringify(definition.footprint || null) : ""};
-    footprints.set(key, entry);
-    return entry;
+    if (!footprints.has(key)) footprints.set(key, PCB.readDefinition(defs, item.def, doc, item));
+    return footprints.get(key);
   }
 
   // ---------------------------------------------------------------- the run
@@ -284,13 +276,12 @@ globalThis.WaffleDFM = (() => {
     return [M.DEFAULTS];
   }
 
-  function createCache() { return {items: new Map(), hits: 0, misses: 0}; }
   function run(doc, defs, limits, o) {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("dfm", "check");
     return span ? span.run(inspectBoard, doc, defs, limits, o) : inspectBoard(doc, defs, limits, o);
   }
   function inspectBoard(doc, defs, limits, o = {}) {
-    const t0 = Date.now(), L = limits || {}, want = new Set(o.checks || CHECKS.map(c => c.id)), cache = o.cache || createCache();
+    const t0 = Date.now(), L = limits || {}, want = new Set(o.checks || CHECKS.map(c => c.id));
     const issues = [], notes = [], seen = new Map();
     const skippedTraces=[];
     const add = (check, level, text, id, at, extra = {}) => {
@@ -309,36 +300,20 @@ globalThis.WaffleDFM = (() => {
       seen.set(key, issue);
       issues.push(issue);
     };
-    // Features, reusing unchanged objects.
     const F = {copper: [], holes: [], openings: [], silk: [], text: [], tracks: []};
-    cache.hits = 0; cache.misses = 0;
     // Slots read the board shape. Thermal reliefs read the stored pours and their connections.
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
     const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
-      const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
-      const copper=WaffleLandContours.copperLookup(doc,defs), stackKey=copper().join(",");
-      // Where a hole lies tells its lands, so what was read of the objects goes with the board's regions.
-      const regions=JSON.stringify(WaffleLayers.regionsOf(doc)?.regions.map(r=>[r.points,r.copper])??null);
-      if(cache.regions!==regions){cache.items.clear();cache.regions=regions;}
-      const limKey = want.has("minHole") || want.has("text") || want.has("sliver") ? JSON.stringify(L) : null;
+      const footprints = new Map(), copper = WaffleLandContours.copperLookup(doc, defs), single = ["minHole", "text", "sliver"].some(c => want.has(c));
       for (const item of doc.items || []) {
         if (!item?.id) continue;
-        live.add(item.id);
-        const part = item.kind === "part" ? footprintFor(item, defs, doc, footprints) : null;
-        const labels = part && PCB.sourceLabelRows(doc,item);
-        const sig = JSON.stringify(item) + (part?.signature || "") + (labels ? JSON.stringify(labels) : "") + stackKey;
-        let e = cache.items.get(item.id);
-        if (!e || e.sig !== sig) { e = {sig, f: itemFeatures(item, part?.definition, doc, copper), single: null, lim: null}; cache.items.set(item.id, e); cache.misses++; } else cache.hits++;
-        for (const k of kinds) for (const x of e.f[k]) F[k].push(x);
-        if (e.f.skippedTrace && ["acid","sliver","maskTrace","drillCopper","panel"].some(c=>want.has(c))) skippedTraces.push(e.f.skippedTrace);
-        if (limKey != null) {
-          if (e.lim !== limKey) { e.single = singleChecks(e.f, L); e.lim = limKey; }
-          for (const x of e.single) if (want.has(x.check)) add(x.check, x.level, x.text, x.id, x.at, x.extra);
-        }
+        const f = itemFeatures(item, item.kind === "part" ? footprintFor(item, defs, doc, footprints) : null, doc, copper);
+        for (const k of Object.keys(F)) for (const x of f[k]) F[k].push(x);
+        if (f.skippedTrace && ["acid","sliver","maskTrace","drillCopper","panel"].some(c=>want.has(c))) skippedTraces.push(f.skippedTrace);
+        if (single) for (const x of singleChecks(f, L)) if (want.has(x.check)) add(x.check, x.level, x.text, x.id, x.at, x.extra);
       }
-      for (const k of cache.items.keys()) if (!live.has(k)) cache.items.delete(k);
     }
     const outline = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : null;
     let cutouts = [];
@@ -373,10 +348,10 @@ globalThis.WaffleDFM = (() => {
     const byCheck = {};
     for (const i of issues) byCheck[i.check] = (byCheck[i.check] || 0) + 1;
     const counts = {error: issues.filter(i => i.level === "error").length, warning: issues.filter(i => i.level === "warning").length};
-    return {issues, counts, byCheck, notes:notes.concat(skippedTraces), skippedTraces, ms: Date.now() - t0, reused: cache.hits, rebuilt: cache.misses, preset: L.preset || null, limits: L};
+    return {issues, counts, byCheck, notes:notes.concat(skippedTraces), skippedTraces, ms: Date.now() - t0, preset: L.preset || null, limits: L};
   }
 
-  // Cache every single-object finding under these limits. The caller selects the requested rules.
+  // Every finding of a single object under these limits. The caller selects the requested rules.
   function singleChecks(f, L) {
     const out = [], add = (check, level, text, id, at, extra) => out.push({check, level, text, id, at, extra});
     for (const h of f.holes) {
@@ -644,8 +619,6 @@ globalThis.WaffleDFM = (() => {
     const p = FP.nearest(doc, n, vendor);
     return p ? FP.limits(p.id) : null;
   }
-  const caches = new Map();
-  const cacheFor = doc => { let c = caches.get(doc.id); if (!c) { c = createCache(); caches.set(doc.id, c); if (caches.size > 16) caches.delete(caches.keys().next().value); } return c; };
   function releaseGate(project, set, check) {
     set ??= {};
     if (set.gates?.dfm === false) return null;
@@ -661,7 +634,7 @@ globalThis.WaffleDFM = (() => {
       if (!L) continue;
       names.add(L.name);
       policies ??= artwork?.settle();
-      const r = run(board, null, L, {project, cache: cacheFor(board), releasePanels, maskPolicies: policies});
+      const r = run(board, null, L, {project, releasePanels, maskPolicies: policies});
       counts.error += r.counts.error;
       counts.warning += r.counts.warning;
       for (const message of r.skippedTraces) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
@@ -690,5 +663,5 @@ globalThis.WaffleDFM = (() => {
     return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
-  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, createCache, cacheFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
+  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
 })();

@@ -10,9 +10,9 @@ globalThis.WaffleDFMLive = (() => {
   }
   // One layer per board, of the board as it is now: an edit drops it.
   const adapters = new Map();
-  function run(D, h, board, limits, cache) {
+  function run(D, h, board, limits) {
     h.putMoveBack();
-    const preset = limits.preset || null, result = D.run(board, h.defs(), limits, {project: h.project(), cache});
+    const preset = limits.preset || null, result = D.run(board, h.defs(), limits, {project: h.project()});
     let a = adapters.get(board.id);
     if (a?.preset !== preset) adapters.set(board.id, a = Object.assign(i => fromDFM(i, board.id, preset), {preset}));
     K.publish(board.id, "dfm", result.issues, a, {preset, ms: result.ms, version: K.docVersion(board, h.project())});
@@ -41,7 +41,7 @@ globalThis.WaffleDFMLive = (() => {
       if (p) { limits = FP.limits(p.id); h.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
     }
     if (!limits) { h.info("No fab preset is available to check against."); return; }
-    const result = run(D, h, doc, limits, D.cacheFor(doc));
+    const result = run(D, h, doc, limits);
     M.show(h.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: D.messages(result, doc, h.units?.()), rerun: () => h.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
     h.info("DFM: " + G.WaffleI18n.plural(result.counts.error, "error") + ", " + G.WaffleI18n.plural(result.counts.warning, "warning") + " (" + result.ms + " ms).");
   }
