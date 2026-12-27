@@ -186,8 +186,26 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   // The boards call their supplies by other names. That they would not clash the other way round shows the fault, and its repair.
   const ours = ["+5V", "TX", "RX", "A", "B", "C", "D", "E", "F", "GND"], theirs = ["VBUS", "U_RX", "U_TX", "P", "Q", "R", "S", "T", "U", "DGND"], back_ = only(pair(ours, theirs, {ends: flipped}).report(), "cable-wiring");
   assert.deepEqual([back_.reason, back_.map, back_.repair.value], ["names", "ends", "first"]);
-  assert.match(back_.text, /2 wires join supplies that must not meet\. The other way it would be none\. With contact 1 of that socket at the other edge/);
-  assert.equal(verdict(pair(ours, theirs)), "unjudged by null");
+  assert.match(back_.text, /No wires join equal supplies\. The other way it would be 1\. With contact 1 of that socket at the other edge/);
+  assert.equal(verdict(pair(ours, theirs)), "right by names", "GND meets DGND");
+  const rails = ["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "+3V3"], named = ["VCC_5V", "P", "Q", "R", "S", "T", "U", "V", "W", "VDD_3V3"];
+  assert.match(only(pair(rails, named, {ends: flipped}).report(), "cable-wiring/names").text, /2 wires join supplies that must not meet\. The other way it would be none\. /, "of as many equal supplies, fewer clashes decide");
+
+  // Boards that really differ in one voltage clash there with the right cable too. That hides no reversed cable, and blames no right one.
+  const at = (net, nets) => nets.map((n, i) => i ? n : net), H = ["+5V", "GND", "SDA", "SCL", "TX", "RX", "IRQ", "CS", "EN", "RST"], twice = ["+5V", "+5V", "GND", "SDA", "TX", "RX", "SCL", "CS", "EN", "RST"], faces = [{face: "front"}, {face: "front"}];
+  for (const [a, b, n] of [[H, at("+3V3", H), 1], [twice, ["+3V3", "+3V3", "GND", "SDA", "RX", "TX", "SCL", "CS", "EN", "RST"], 2]]) {
+    const flat = pair(a, b, {kind: "ffc", ends: faces});
+    for (const name of ["A", "B"]) flat.describe(name, {entry: "right", contacts: "board"});
+    for (const [q, value] of [[pair(a, b, {ends: flipped}), "first"], [flat, "back"]]) {
+      const f = only(q.report(), "cable-wiring");
+      assert.deepEqual([f.severity, f.reason, f.map, f.repair.value], ["Error", "names", "ends", value]);
+      assert.match(f.text, /No wires join equal supplies\. The other way it would be 1\. /);
+      assert.ok(f.text.endsWith(" Then " + (n > 1 ? "2 wires still join" : "1 wire still joins") + " supplies that must not meet: compare the pins of the two boards."), f.text);
+    }
+    assert.equal(only(pair(a, b).report(), "cable-wiring").reason, "supply");
+  }
+  const other = only(pair(H, ["+3V3", "DGND", "I2C_D", "I2C_C", "U_RX", "U_TX", "INT", "SEL", "ON", "NRST"]).report(), "cable-wiring");
+  assert.deepEqual([other.reason, other.values, other.repair], ["supply", [1], undefined], "a right cable is not mirrored for one supply");
 
   // A few equal roles settle only their own wires.
   const ends = {1: "return", 10: "return"}, S1 = ["GND", "+5V", "SDA", "SCL", "TX", "RX", "IRQ", "RESET", "+3V3", "GND"];
@@ -228,6 +246,9 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.deepEqual(blamed(on(["first", "first", "last"], {...all, A: bare})), ["C"]);
   // Its two wires would meet the same nets at pins 5 and 6 of a reversed connector with exchanged rows, so its own plug is not judged.
   assert.match(only(on(["first", "first", "first"], {...all, A: bare}).report(), "cable-unjudged").text, /the wires at A J1 are/);
+  // One board has a supply where the others have a ground. The socket of a right board is not blamed for it.
+  const SWD = ["+3V3", "SWDIO", "GND", "SWCLK", "GND", "SWO", "KEY", "TDI", "GND", "RESET"], own = SWD.map(n => ({"+3V3": "VDD_3V3", GND: "DGND"})[n] ?? "U_" + n);
+  for (const k of [2, 4, 8]) assert.deepEqual(on(["first", "first", "first"], {A: board("A", header(10), SWD), B: board("B", header(10), own), C: board("C", header(10), SWD.map((n, i) => i === k ? "+5V" : n))}).report().findings.filter(f => f.kind === "cable-wiring").map(f => f.reason), ["supply"]);
   // Two cards that each use a few wires of a bus share no ground. The host settles it. A reversed one is still seen.
   const BUS = count(10).map(k => k % 2 ? "GND" : "D" + k / 2), some = (...keep) => BUS.map((n, i) => keep.includes(i + 1) ? n : ""), bus = {A: board("A", header(10), BUS), B: board("B", header(10), some(1, 2)), C: board("C", header(10), some(9, 10))};
   const straight = on(["first", "first", "first"], bus).report();

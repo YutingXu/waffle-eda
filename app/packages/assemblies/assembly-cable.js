@@ -242,6 +242,8 @@ globalThis.WaffleAssemblyCable = (() => {
     const [v, w] = [a.net, b.net].map(Net.voltage);
     return Net.isGround(a.net) !== Net.isGround(b.net) || !Net.isGround(a.net) && v !== null && w !== null && v !== w;
   }
+  // One net, or two grounds: boards name their ground in many ways.
+  const alike = (a, b) => !!a?.net && !!b?.net && (a.net === b.net || Net.isGround(a.net) && Net.isGround(b.net));
   // Compares two plugs p and q of one run, wire by wire. A map stands for the change of one plug that would give it.
   // -> {state: "right" | "wrong" | "unjudged", by: "want" | "roles" | "names" | null, wrong: [wire], best: the map that is right | null,
   //     same: {supplies, names: other equal names, clashes: supplies that must not meet}, could: the same with best, changed: [wire] whose accepted
@@ -261,22 +263,23 @@ globalThis.WaffleAssemblyCable = (() => {
     };
     const look = map => {
       const other = through(q.ends, map), said = p.ends.map((a, i) => meet(a, other[i])), out = {map, said, other, bad: said.flatMap((v, i) => v === "wanted" || v === "role" ? [i + 1] : []), s: 0, e: 0, c: 0};
-      p.ends.forEach((a, i) => { const b = other[i]; if (a?.net && a.net === b?.net) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && clash(a, b)) out.c++; });
-      // Boards may name one supply in two ways, so supplies that must not meet count against a map as equal ones count for it.
-      return Object.assign(out, {v: out.s - out.c});
+      p.ends.forEach((a, i) => { const b = other[i]; if (alike(a, b)) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && clash(a, b)) out.c++; });
+      return out;
     };
-    const [mine, ...others] = mapsOf(kind).map(look), possible = others.filter(m => !m.bad.length && (m.said.includes("accepted") || mine.bad.length === 0 || m.v >= mine.v)).sort((a, b) => b.v - a.v || b.e - a.e);
+    // More supplies that meet decide. Only when they are as many, fewer that clash: boards that differ in one voltage clash there with the right cable too.
+    const rank = (m, n) => m.s - n.s || n.c - m.c;
+    const [mine, ...others] = mapsOf(kind).map(look), possible = others.filter(m => !m.bad.length && (m.said.includes("accepted") || mine.bad.length === 0 || rank(m, mine) >= 0)).sort((a, b) => rank(b, a) || b.e - a.e);
     mine.said.forEach((v, i) => { if (v === "accepted") { const k = inP(p.ends[i]); if (was(null, k, p).net !== p.ends[i].net || was(null, k, q).net !== q.ends[i].net) nets.add(i + 1); } });
     const told = ({s, e, c}) => ({supplies: s, names: e, clashes: c}), could = m => m ? {best: m.map, could: told(m)} : {};
     const answer = (state, by, more) => ({state, by, wrong: [], best: null, same: told(mine), changed: [...nets], stale: !!want && !applies, never: others.find(m => m.map === "ends").c > 0, ...more});
     if (mine.bad.length) return answer("wrong", mine.said.includes("wanted") ? "want" : "roles", {wrong: mine.bad, ...could(possible[0])});
     const used = mine.said.filter((_, i) => p.ends[i]?.net && q.ends[i]?.net), settled = used.length > 0 && used.every(v => v === "accepted" || v === "equal"), [best] = possible;
-    // More supplies that meet decide. Fewer that clash do so only when it does not cost more equal names.
-    const better = possible.find(m => m.v > mine.v && (m.s > mine.s || m.v + m.e > mine.v + mine.e)), differs = m => m.other.some((e, i) => e?.net !== q.ends[i]?.net);
-    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && a.net !== q.ends[i]?.net && (Net.isSupply(a.net) || better.other[i]?.net === a.net) ? [i + 1] : []), ...could(better)});
+    // Fewer clashes must not cost as many equal names.
+    const better = possible.find(m => m.s > mine.s || rank(m, mine) > 0 && m.e - m.c > mine.e - mine.c), differs = m => m.other.some((e, i) => e?.net !== q.ends[i]?.net);
+    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && !alike(a, q.ends[i]) && (Net.isSupply(a.net) || alike(a, better.other[i])) ? [i + 1] : []), ...could(better)});
     if (applies && !possible.length) return answer("right", "want");
     if (settled && !possible.length) return answer("right", "roles");
-    if (possible.some(m => m.v === mine.v && m.e > mine.e) || possible.some(m => m.v === mine.v && m.e === mine.e && differs(m)) || !(mine.s + mine.e)) return answer("unjudged", null, could(best));
+    if (possible.some(m => !rank(m, mine) && (m.e > mine.e || m.e === mine.e && differs(m))) || !(mine.s + mine.e)) return answer("unjudged", null, could(best));
     return answer("right", "names");
   }
   // Two boards that each use a few wires of a bus may share none, and then compare only by chance. Pairs that are right by more than
@@ -411,8 +414,9 @@ globalThis.WaffleAssemblyCable = (() => {
         repair?.field === "stripe" ? " With contact 1 of that socket at the other edge of the cable it would be right." : repair?.field === "turned" ? " Plugged the right way round it would be right." :
           repair ? " A cable with its contacts on " + (cable.ends[0].face === cable.ends[1].face ? "opposite sides" : "the same side") + " would be right, or the pins of " + nameOf(p) + " in the other order on its board." :
             p.plug.behind ? " The plug comes from behind, which exchanges the rows. No cable repairs that." : " No cable repairs exchanged rows. Look at the footprint, or say which pad contact 1 comes to.";
+      const still = repair && could.clashes ? " Then " + (could.clashes === 1 ? "1 wire still joins" : could.clashes + " wires still join") + " supplies that must not meet: compare the pins of the two boards." : "";
       say("cable-wiring", "Error", [run.id, p.id], run.name + " " + (map ? ARRIVES[map] + " at " + nameOf(p) : "joins contacts that do not belong together at " + nameOf(p)) + (first ? ": " + wire(first, a, b) + (all.length > 1 ? ", and " + (all.length - 1) + " more " + (all.length > 2 ? "are" : "is") + " wrong" : "") + "." : ".") +
-        (by === "want" ? " Another wiring was accepted." : "") + counts + cure, first ? endsAt(first, a, b) : [], {reason: {want: "wanted", roles: "role", names: "names"}[by], values: all, end: p.id, map, ...(repair && {repair})});
+        (by === "want" ? " Another wiring was accepted." : "") + counts + cure + still, first ? endsAt(first, a, b) : [], {reason: {want: "wanted", roles: "role", names: "names"}[by], values: all, end: p.id, map, ...(repair && {repair})});
     }
     const bad = [];
     let never = true;
