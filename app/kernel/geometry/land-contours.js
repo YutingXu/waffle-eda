@@ -206,7 +206,6 @@ globalThis.WaffleLandContours=(()=>{
       const q = {...p,kind:p.kind === "via" ? "via" : "pad",w:p.w || p.diameter,h:p.h || p.diameter};
       const bore = q.drill > 0 ? {core:PCB.padDrillCore(q,frame),radius:q.drill/2} : null;
       for (const placed of placedCopper(q,frame,copper)) {
-        if (bore && q.drill >= Math.min(placed.land.w,placed.land.h)-CONTACT) continue;
         const {core,r} = landCore(placed), ink = inked(placed.layer,[core],core.length > 2,r,bore);
         if (there(ink)) inks.push({ink,shape:-1,pad});
       }

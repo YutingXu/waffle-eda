@@ -10701,7 +10701,7 @@ globalThis.WafflePolygonPour=(()=>{
         const layer=g[0].layer;
         if(g[0].net!==net||!reachesLayer(p,l,layer))continue;
         let pc=padOnLayer(doc,p,parent,layer);if(pc?.bare)pc=barrelLand(p,pc);
-        if(pc&&(pc.bare||!pc.holeOnly&&pc.drill<Math.min(pc.w,pc.h)-1e-9))visit(g,pc.core,pc.radius,pc.center,link);
+        if(pc&&(pc.bare||!pc.holeOnly))visit(g,pc.core,pc.radius,pc.center,link);
       }
     };
     const path=(item,net,link,parent,joined)=>{
