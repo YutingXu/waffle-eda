@@ -894,6 +894,9 @@ async function viewerLifetime(){
   assert.equal(V.meshFor(p,d,rev,false),before,"an alternate that is not fitted");
   p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleUndoStore.record(p);
   assert.equal(height(),7,"a change the journal does not name");
+  const store=WaffleUndoStore;
+  try{globalThis.WaffleUndoStore={...store,libraryChanges:()=>null};assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",9);}),9,"nor when its log no longer reaches back");}
+  finally{globalThis.WaffleUndoStore=store;}
   WaffleUndoStore.reset();
 }
 

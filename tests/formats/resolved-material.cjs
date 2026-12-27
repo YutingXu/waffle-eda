@@ -451,6 +451,12 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     for (const loop of left.flatMap(i => [i.outer, ...i.holes])) loop.forEach((e, i) =>
       assert(Math.hypot(...end(loop.at(i - 1), true).map((v, k) => v - end(e)[k])) < 2e-6, "the contour is closed"));
   }
+  // A round cut that touches a side, give or take the chords' error, stays a whole circle that keeps clear of it.
+  for (const slip of [0, .5e-3, -.5e-3, 2e-3, -2e-3]) {
+    const [island, ...others] = M.carve([{outer: box(0, 0, 40, 20), holes: []}], [circle(1.6 + slip, 10, 1.6)]), hole = island.holes[0];
+    assert.equal(others.length, 0); assert.equal(island.outer.length, 4); assert.equal(arcs(hole), 2);
+    assert(hole[0].center[0] - hole[0].radius > 0 && hole[0].radius > 1.59, "a hole " + slip + " from the edge: " + hole[0].radius);
+  }
   // A notch leaves the board's round corners round.
   const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
   const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];

@@ -140,6 +140,8 @@ async function workerClearance() {
   const derive = (bodies, o) => { const des = ST.derive(p, d, ST.enclosure(enclosureStep(bodies)), o); return {outline: des.board && box(des.board.outline), areas: des.keepouts.map(k => [k.kind, ...box(k.points), k.z0, k.z1]), notes: des.notes.join(" ")}; };
   const section = (...bodies) => derive(bodies, {mode: "section", inset: 0.5}), around = [-0.5, -0.5, 60.5, 40.5], post = [28, -22, 32, -18];
   assert.deepEqual(section(tray), {outline: around, areas: [], notes: ""});
+  // The nearest wall that holds the board is the outline, though a hair of the board lies in it and none in a wall further out.
+  assert.deepEqual(section(tray, body(-3, 9, [-0.6, -40.6, 60.6, 0.6], [-0.1, -40.1, 60.1, -0.001])).outline, [0.4, 0.501, 59.6, 39.6]);
   // What stands at the middle of the board, solid or hollow, is not the wall round it.
   assert.deepEqual(section(tray, body(-3, 8, post)), {outline: around, areas: [["component", 28, 18, 32, 22, 0, null]], notes: ""});
   assert.deepEqual(section(tray, body(-3, 8, post, [29, -21, 31, -19])), {outline: around, areas: [["component", 28, 18, 32, 22, 0, null]], notes: ""});

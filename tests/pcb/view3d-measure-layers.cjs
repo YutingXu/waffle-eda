@@ -425,6 +425,14 @@ function make4LayerProject() {
   assert.equal(j1Feat.edges.length, 12, "box component has 12 true crease edges (no triangulation diagonals)");
   assert.equal(j1Feat.faces.length, 6, "box component has 6 planar face centers");
 
+  // Where a wall stands on a plate, three triangles share an edge: the two of the plate are one face, whichever comes first.
+  const P = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0], [2, 1.5, 2]], fan = [[0, 2, 4], [0, 1, 2], [0, 2, 3]];
+  for (const order of [[0, 1, 2], [1, 0, 2], [1, 2, 0]]) {
+    const plate = ML.extractMeshFeatures({batch: {positions: Float32Array.from(P.flat()), indices: Uint32Array.from(order.flatMap(i => fan[i]))}, matrix: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])});
+    assert.equal(plate.faces.length, 2);
+    assert.ok(plate.faces.some(f => Math.hypot(...f.point.map((v, k) => v - [2, 1.5, 0][k])) < 1e-6), "the middle of the plate");
+  }
+
   // Snap to Component body top face center
   const j1TopCenter = [(j1Inst.box[0] + j1Inst.box[3]) / 2, (j1Inst.box[1] + j1Inst.box[4]) / 2, j1Inst.box[5]];
   const faceHit = ML.snapMeasurePoint(targetsOuter, {
