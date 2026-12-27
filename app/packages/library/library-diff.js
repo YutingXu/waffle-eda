@@ -295,6 +295,7 @@ globalThis.WaffleLibraryDiff = (() => {
     const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
+      const bodies = [];
       const label = many ? "Update " + chosen.length + " components from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
       try {
         if (project() !== owner || revision !== ctx.revision?.() || o.current && !o.current()) throw Error("The project or library changed. Reopen the update review.");
@@ -312,11 +313,11 @@ globalThis.WaffleLibraryDiff = (() => {
             const refs = refsOf(e);
             if (refs && !refs.length) continue;
             const r = applyUpdate(project(), live, e.lib, e.src, refs, touched);
-            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
+            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0; bodies.push(...r.bodies);
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
       } catch (err) { return fail(d, err); }
-      ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");
+      ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") + (bodies.length ? " · " + WaffleBoardEdit.lostBodies(bodies) : "") : "Nothing was updated.");
       o.done?.();
     };
     return WaffleShell.dialog({

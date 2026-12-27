@@ -177,10 +177,21 @@ const L=WaffleLibrary,F=WaffleFootprintEditor,A=Waffle;
   const old=L.duplicate(p,edited);old.name="Resistor";old.sourceName=edited.sourceName="Resistor.SchLib";const q=A.instantiate(p,old,[30,10]);q.pinNets={"1":"A","9":"B"};p.documents[1].items.push({...q,id:"b1",x:5,y:5,height:7},{...q,id:"b2",ref:"R99",x:15,y:5,def:edited.id,height:7});
   const sim=L.similar(p,edited);assert.deepEqual(sim.map(d=>d.id),[old.id]);
   const rr=L.updateParts(p,edited,{sources:[old.id]});assert.equal(rr.retargeted,1);assert.equal(rr.dropped,1);assert.equal(p.documents[1].items.find(i=>i.id==="b1").def,edited.id);
-  // The height an import gave the part itself stays while the footprint does, and goes with another one.
-  const heights=()=>p.documents[1].items.filter(i=>/^b[12]$/.test(i.id)).map(i=>i.height),taller=JSON.parse(JSON.stringify(edited));
-  assert.deepEqual(heights(),[7,7]);
-  taller.footprint.height=2;L.replaceDef(p,taller);assert.deepEqual(heights(),[undefined,undefined]);
+  // What an import gave the parts themselves in 3D stays through an edit of their footprint, but for what the edit gives anew.
+  const own=p.documents[1].items.filter(i=>/^b[12]$/.test(i.id)),body=[{type:"extruded",side:"Top",points:[[-2,-2],[2,-2],[2,2],[-2,2]],minZ:0,maxZ:7}],pose={offset:[0,0,1],rotation:[0,0,0]};
+  for(const i of own)Object.assign(i,JSON.parse(JSON.stringify({bodies3d:body,model3d:pose})));
+  const has=()=>own.map(i=>[i.bodies3d?.length??0,i.model3d?1:0,i.height??null]),kept=[[1,1,7],[1,1,7]];
+  const save=change=>{const next=JSON.parse(JSON.stringify(p.library.find(d=>d.id===edited.id)));change(next);return L.replaceDef(p,next).bodies;};
+  assert.deepEqual(has(),kept,"the same footprint of a newer copy");
+  assert.deepEqual(save(d=>{d.footprint.shapes.push({kind:"path",layer:"Silk",width:.1,points:[[0,0],[1,0]]});}),[]);assert.deepEqual(has(),kept,"a silkscreen line");
+  assert.deepEqual(save(d=>{d.footprint.pads[0].w+=.1;}),[]);assert.deepEqual(has(),kept,"a pad");
+  // A model embedded in the old definition is stored once by the save: that is no other model.
+  p.library.find(d=>d.id===edited.id).model3d={file:"r.step",stepText:"ISO-10303-21;"};
+  assert.deepEqual(save(d=>{d.footprint.pads[0].w+=.1;}),[]);assert.deepEqual(has(),kept,"with an embedded model");
+  assert.deepEqual(save(d=>{d.footprint.height=2;}),[q.ref,"R99"]);assert.deepEqual(has(),[[1,1,null],[1,1,null]],"a new height");
+  assert.deepEqual(save(d=>{d.model3d.offset=[0,0,2];}),[q.ref,"R99"]);assert.deepEqual(has(),[[0,0,null],[0,0,null]],"a new pose of its model");
+  for(const i of own)i.height=7;
+  assert.deepEqual(save(d=>{d.footprint.name+=" wide";d.footprint.pads[0].w+=.1;}),[q.ref,"R99"]);assert.deepEqual(has(),[[0,0,null],[0,0,null]],"another footprint");
   assert.deepEqual(A.validate(JSON.parse(JSON.stringify(p))),JSON.parse(JSON.stringify(p)));
   // Search syntax.
   const names=q=>L.search(p.library,q).map(d=>d.id).sort();

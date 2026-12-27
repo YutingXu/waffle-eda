@@ -378,8 +378,10 @@ function makeResistorDef(id = "r-multi") {
         row(parent, label, text) { const d = fakeDoc.createElement("div"); d.textContent = label + ": " + text; parent.append(d); return d; },
         disclosure(parent, label, fill) { const d = fakeDoc.createElement("details"); fill(d); parent.append(d); return d; }
       },
-      edit(fn) { fn(); }
+      edit(fn) { fn(); },
+      set(key, value) { WafflePCBEdit.applyField({kind: "pcb", items: [part]}, null, [part.id], key, value, new Map([[multi.id, multi]])); }
     };
+    part.height = 7;
     WafflePartInspector.extend(section, part, multi, ctx);
     const sel = section.querySelector('select[data-part-footprint="1"]');
     assert.ok(sel, "Part Inspector renders Footprint select dropdown for multi-footprint component");
@@ -387,7 +389,7 @@ function makeResistorDef(id = "r-multi") {
     assert.equal(sel.value, "R_0603");
     sel.value = "R_0805";
     sel.dispatchEvent({type: "change"});
-    assert.equal(part.footprintName, "R_0805");
+    assert.deepEqual([part.footprintName, part.height], ["R_0805", undefined], "the height of the old footprint goes with it");
     sel.value = "R_0603";
     sel.dispatchEvent({type: "change"});
     assert.equal(part.footprintName, undefined, "switching back to default footprint clears override");

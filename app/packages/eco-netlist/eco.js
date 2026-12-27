@@ -1094,7 +1094,7 @@ globalThis.WaffleECO = (() => {
       }
       bp.def=d.id;
       if(c.footprintName)bp.footprintName=c.footprintName;else delete bp.footprintName;
-      if(B)B.leaveBody(bp,was,d);
+      if(B?.leaveBody(bp,was,d))note=[note,B.lostBodies([bp.ref])].filter(Boolean).join(". ");
       const resolved=A.placedFootprint(envDefs(env),bp);
       const keep=new Set((resolved?.pads||[]).map(p=>String(p.number)));
       if(bp.pinNets)bp.pinNets=Object.fromEntries(Object.entries(bp.pinNets).filter(([k])=>keep.has(k)));

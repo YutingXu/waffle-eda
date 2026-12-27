@@ -13,7 +13,7 @@ if (!globalThis.WaffleLibraryPairing && typeof require === "function") require("
 //   symbolForFootprint(fp)      -> {symbol, schDrawing?}  a default symbol for a footprint
 //   usage(project, id), duplicate(project, def), remove(project, id)
 //   replaceDef(project, def)    -> report; stores an edited def and runs updateParts
-//   updateParts(project, def, {oldDef, sources}) -> {parts, rewired, retargeted, dropped}
+//   updateParts(project, def, {oldDef, sources}) -> {parts, rewired, retargeted, dropped, bodies: the parts that lost a 3D body or height of their own}
 //   search(library, query)      -> defs; "prefix:U pins>8 has:footprint pkg:SOIC value:10k"
 //
 // Symbol model extensions (all optional, ignored by older readers):
@@ -741,7 +741,7 @@ globalThis.WaffleLibrary = (() => {
   // document the parts it rewrote and the wires that followed them, the library when a mirrored copy
   // or an older copy changed, and the component families when a removed copy leaves one.
   function updateParts(project, def, o = {}) {
-    const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: []};
+    const report = {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], lostNets: [], joinedNets: [], bodies: []};
     // The definitions by id, made when a document's connections or an older copy are read.
     let indexed = null;
     const defsById = () => indexed ??= new Map(project.library.map(d => [d.id, d]));
@@ -769,7 +769,7 @@ globalThis.WaffleLibrary = (() => {
         if (item.kind !== "part" || (!mirrored && item.def !== def.id && !sources.has(item.def))) continue;
         const before = mirrored || item.def === def.id ? oldDef : defsById().get(item.def);
         if (!mirrored && item.def !== def.id) { item.def = def.id; report.retargeted++; }
-        if (d.kind === "pcb") WaffleBoardEdit.leaveBody(item, {def: before, footprintName: item.footprintName}, def);
+        if (d.kind === "pcb" && WaffleBoardEdit.leaveBody(item, {def: before, footprintName: item.footprintName}, def, true)) report.bodies.push(item.ref);
         report.parts++; touched.add(item.id); changed.push(item);
         if (d.kind === "schematic" && before?.symbol && def.symbol) {
           const pins = A.pins(item, def, "schematic");
@@ -876,9 +876,12 @@ globalThis.WaffleLibrary = (() => {
     const oldDef = k >= 0 ? project.library[k] : null;
     if (k >= 0) project.library[k] = def; else project.library.push(def);
     const hoisted = globalThis.WaffleLibraryStore?.hoist(project, def); // an embedded STEP model is stored once (project.blobs)
+    // The old definition may still embed it: compared in the same form, the same model is no change.
+    const was = hoisted && oldDef ? JSON.parse(JSON.stringify(oldDef)) : oldDef;
+    if (was !== oldDef) WaffleLibraryStore.hoist(project, was);
     o.touched?.push({library: oldDef ? [oldDef, def] : [def]});
     if (hoisted) o.touched?.push({fields: ["blobs"]});
-    const report = oldDef ? updateParts(project, def, {oldDef, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: []};
+    const report = oldDef ? updateParts(project, def, {oldDef: was, sources: o.sources, touched: o.touched}) : {parts: 0, rewired: 0, stubs: 0, retargeted: 0, dropped: 0, values: 0, disconnected: [], bodies: []};
     return {...report, added: !oldDef, warnings: check.warnings};
   }
   // Older copies of a def, linked by provenance only: the same library entry (libraryRef) or the

@@ -628,6 +628,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     let m = def.name + " saved";
     if (r.parts) m += " · " + r.parts + " placed part(s) updated" + (r.rewired ? ", " + r.rewired + " wire end(s) followed" : "") + (r.stubs ? ", " + r.stubs + " wire stub(s) added to keep connections" : "");
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
+    if (r.bodies?.length) m += " · " + WaffleBoardEdit.lostBodies(r.bodies);
     return m;
   }
   function addAlternateFootprintDialog(ctx, def, done) {

@@ -84,12 +84,36 @@ globalThis.WaffleBoardEdit = (() => {
    * the model's pose and the height it had of its own: an import keeps those of the old package on the part, before
    * anything its definition says. The same footprint again without any body or height leaves the part the ones it has.
    * In Altium too a footprint brings its bodies and its height, and another one replaces them.
+   * edited: `def` is the part's own definition after an edit or an update. While its footprint keeps its name, the part
+   * loses only what the edit gives it anew. Returns whether the part lost any.
    */
-  function leaveBody(part, before, def) {
+  function leaveBody(part, before, def, edited = false) {
     const was = A().resolveFootprint(before.def, before), fp = A().resolveFootprint(def, part), text = JSON.stringify;
-    const stands = (d, f) => text([f?.bodies3d, d?.model3d || f?.model3d, f?.height ?? d?.height]), drawn = f => text([f?.pads, f?.shapes]);
-    const brings = stands(def, fp) !== stands(null, null) && stands(def, fp) !== stands(before.def, was);
-    if (brings || drawn(was) !== drawn(fp)) for (const key of ["bodies3d", "height", "model3d"]) delete part[key];
+    const name = f => String(f?.name || "").trim().toUpperCase(), drawn = f => text([f?.pads, f?.shapes]);
+    const bodies = (d, f) => text([f?.bodies3d, d?.model3d || f?.model3d]), height = (d, f) => text(f?.height ?? d?.height);
+    const brings = says => ![says(null, null), says(before.def, was)].includes(says(def, fp)), body = brings(bodies), tall = brings(height);
+    const all = edited && name(was) === name(fp) ? false : body || tall || drawn(was) !== drawn(fp);
+    const lost = [...all || body ? ["bodies3d", "model3d"] : [], ...all || tall ? ["height"] : []].filter(key => part[key] != null);
+    for (const key of lost) delete part[key];
+    return lost.length > 0;
+  }
+  // What to tell of the parts (designators) that lost their own bodies or heights, or "".
+  function lostBodies(refs) {
+    const list = [...new Set(refs)], more = list.length - 5;
+    if (!list.length) return "";
+    return "Removed the 3D " + (list.length === 1 ? "body or height" : "bodies or heights") + " that " + list.slice(0, 5).join(", ") + (more > 0 ? " and " + more + " more" : "") + " had of " + (list.length === 1 ? "its" : "their") + " own.";
+  }
+  /**
+   * Gives a placed part another footprint of its definition, by name. On a board it leaves the old body (leaveBody) and
+   * the nets of the pads the new one lacks. Returns whether it lost a body or height of its own.
+   */
+  function chooseFootprint(part, def, name, board = true) {
+    const before = {def, footprintName: part.footprintName}, same = (a, b) => String(a || "").trim().toUpperCase() === String(b || "").trim().toUpperCase();
+    if (!name || def?.footprint && same(def.footprint.name, name)) delete part.footprintName; else part.footprintName = name;
+    if (!board) return false;
+    const pads = new Set((A().resolveFootprint(def, part)?.pads || []).map(p => String(p.number)));
+    if (part.pinNets) part.pinNets = Object.fromEntries(Object.entries(part.pinNets).filter(([k]) => pads.has(k)));
+    return leaveBody(part, before, def);
   }
   // The definition that puts `def`'s copper on `side` of a board: itself, or its counterpart. library collects
   // what the library gained or changed.
@@ -557,7 +581,7 @@ globalThis.WaffleBoardEdit = (() => {
 
   return Object.freeze({
     // the definition a part uses on the other side
-    innerCount, counterpart, definitionOn, leaveBody, refreshMirrors, mirrorsStale,
+    innerCount, counterpart, definitionOn, leaveBody, lostBodies, chooseFootprint, refreshMirrors, mirrorsStale,
     // turn, flip and place: plan, apply, and what the undo journal is told
     keptFor, transformPlan, applyTransform, place, refusal, KEPT, keptReason, hintOf, transform, flip,
     // locks and unions (whether an object is locked is Waffle.locks)
