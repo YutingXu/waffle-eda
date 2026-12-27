@@ -11106,6 +11106,7 @@ globalThis.WafflePolygonPour=(()=>{
     stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule();
     else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);forgetTilePreview();}
+    wakeSettle();
     return live.mode;
   }
   function makeWorker(){
@@ -11194,7 +11195,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A board whose mirror worker is already open posts its refill before the edit's frame: the post
     // is the journal's delta, and the worker solves while the frame paints.
     // A document left before its turn (a Save may still ask for its copper) gives the turn to the one shown now.
-    const turn=current=>{live.timer=null;live.timerDoc=null;if(current())stillHere(H,doc)?run(doc):schedule();};
+    const turn=current=>{live.timer=null;live.timerDoc=null;if(current())stillHere(H,doc)?run(doc).finally(wakeSettle):schedule();};
     const start=current=>{
       if(!current()||!stillHere(H,doc)||canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){turn(current);return;}
       const wait={current};live.timer=wait;
@@ -11713,13 +11714,13 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // A project shown drops the refills staged before its "change" (the edit pipeline), so its board asks then.
     let projectShown=false;
-    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;});
-    host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}});
+    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;wakeSettle();});
+    host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}wakeSettle();});
     host.on?.("document",()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
-      scheduleShown();
+      scheduleShown();wakeSettle();
     });
     live.offPower?.();
     let wasVisible=editorVisible();
@@ -11738,6 +11739,7 @@ globalThis.WafflePolygonPour=(()=>{
         schedule();
       }
       wasVisible=state.visible;
+      wakeSettle();
     });
     host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
     noteKnown();
@@ -11941,20 +11943,27 @@ globalThis.WafflePolygonPour=(()=>{
   // Repour All this call started). Resolves
   // outputCopper(..., {solve: false}). Away from the editor (no live host showing `doc`) it resolves at
   // once and outputCopper fills on a copy.
-  const SETTLE={wake:new Set(),progress:new Set()};
-  function wakeSettle(){for(const f of [...SETTLE.wake])f();}
-  function fillProgress(doc,p){for(const f of [...SETTLE.progress])f(doc,p);}
+  // Whoever waits for copper (a save, outputs) waits on one promise: the next turn. wakeSettle ends it wherever a refill
+  // or a Repour All ends, gives up or is dropped, and the waiters look again.
+  const following=new Set();let turned=null;
+  function nextTurn(){
+    if(!turned){turned={};turned.promise=new Promise(resolve=>{turned.resolve=resolve;});}
+    return turned.promise;
+  }
+  function wakeSettle(){const t=turned;turned=null;t?.resolve();}
+  function fillProgress(doc,p){for(const f of [...following])f(doc,p);}
+  // fn({done, total}) for every pour filled on `doc`; returns the end of it.
+  function onFill(doc,fn){
+    const told=(d,p)=>{if(d===doc)try{fn(p);}catch{/* display only */}};
+    following.add(told);return ()=>following.delete(told);
+  }
   async function settle(doc,defs,options={}){
     const H=live.host,signal=options.signal,o={project:options.project,rules:options.rules};
     const abort=()=>Object.assign(Error("Cancelled."),{name:"AbortError"});
-    const progress=(d,p)=>{if(d===doc)try{options.onProgress?.(p);}catch{/* display only */}};
-    const nap=()=>new Promise(resolve=>{
-      const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
-      const t=setTimeout(done,100);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
-    });
+    const off=onFill(doc,p=>options.onProgress?.(p));
     let told=false;
-    const waits=()=>{if(!told)progress(doc,{done:0,total:polygons(doc).length});told=true;};
-    SETTLE.progress.add(progress);
+    const waits=()=>{if(!told)options.onProgress?.({done:0,total:polygons(doc).length});told=true;};
+    signal?.addEventListener?.("abort",wakeSettle,{once:true});
     let started=false;
     try{
       for(;;){
@@ -11981,13 +11990,13 @@ globalThis.WafflePolygonPour=(()=>{
         }
         // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
         const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged)){waits();await nap();continue;}
+        if(here&&(pooled!=null||live.running||staged)){waits();await nextTurn();continue;}
         if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
         // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
         if(liveEnabled()&&!(live.failed&&live.failed.doc===doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
-          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nap();continue;}
+          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nextTurn();continue;}
         }
         if(options.dueOnly)return out;
         started=true;
@@ -11995,7 +12004,7 @@ globalThis.WafflePolygonPour=(()=>{
         const land=options.landing||(edit=>edit());
         await repour(doc,d,{...o,signal},fn=>land(()=>H.edit(fn,undefined,()=>repourHint(doc,o.only))),m=>H.info?.(m));
       }
-    }finally{SETTLE.progress.delete(progress);}
+    }finally{off();signal?.removeEventListener?.("abort",wakeSettle);}
   }
   // Save waits for an already-requested fill, or records stale copper when it is paused.
   function pendingSave(doc=live.running?.doc||live.timerDoc||live.host?.doc?.(),only){
@@ -12011,13 +12020,7 @@ globalThis.WafflePolygonPour=(()=>{
     saving.promise=(async()=>{
       try{
         while(owned()){
-          if(pending()){
-            await new Promise(resolve=>{
-              const done=()=>{clearTimeout(timer);SETTLE.wake.delete(done);resolve();};
-              const timer=setTimeout(done,50);SETTLE.wake.add(done);
-            });
-            continue;
-          }
+          if(pending()){await nextTurn();continue;}
           if(liveEnabled())break;
           const rev=revisionOf(H),defs=H.defs();
           const still=()=>owned()&&!liveEnabled()&&revisionOf(H)===rev&&H.defs()===defs;
@@ -12981,7 +12984,7 @@ globalThis.WafflePolygonPour=(()=>{
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();wakeSettle();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.

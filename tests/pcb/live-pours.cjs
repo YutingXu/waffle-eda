@@ -679,6 +679,31 @@ async function refillStarts() {
   assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "and stores its copper");
 }
 
+// A Save and outputs that wait for copper look again when something happened to it, and never by the clock.
+async function waits() {
+  const {H, defs} = await tileEditor("exact", itemIds("w"));
+  const board = H.doc(), via = board.items.find(i => i.kind === "via"), read = H.project;
+  let looks = 0;
+  H.project = () => { looks++; return read(); };
+  // A refill that is due and has not had its turn.
+  H.stageEdit = () => ({current: () => true});
+  H.edit(() => { via.x += .3; });
+  const cancel = new AbortController(), ended = [];
+  const saving = PP.live.pendingSave(board).then(() => ended.push("save"));
+  const outputs = PP.settle(board, defs, {project: read(), signal: cancel.signal}).catch(error => ended.push(error.name));
+  await wait(20);
+  looks = 0;
+  await wait(250);
+  assert.equal(looks, 0, "nothing happened, nothing is looked at");
+  cancel.abort();
+  await outputs;
+  assert.deepEqual(ended, ["AbortError"], "a cancel ends the wait of outputs and leaves the Save waiting");
+  // Another project comes to the front: this one's copper is no longer waited for.
+  H.project = () => ({documents: []});
+  H.emit("replace");
+  await saving;
+}
+
 async function pooled() {
   require("./dense-board.js");
   let seed = 7, gate = null;
@@ -1122,6 +1147,7 @@ const CASES = {
   "pour-fade-hold": {run: fadeHold, modules:tileModules, engine:true},
   "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs", "edit-pipeline"], engine:true},
   "pour-refill-starts": {run: refillStarts, modules:[...tileModules, "edit-pipeline"], engine:true},
+  "pour-waits": {run: waits, modules:tileModules, engine:true},
   "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
