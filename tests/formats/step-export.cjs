@@ -118,6 +118,9 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   const sketch={...model,layers:[{...copper,prisms:[copper.prisms[0],invalid,...copper.prisms.slice(1)]},...silk]};
   assert.throws(()=>S.mesh(sketch),/Top copper\. Shape 2.*do not cover/);
   const partial=S.mesh(sketch,{skipInvalidLayerPrisms:true});
+  // The crescent a hole leaves of a land's end is thinner than the chords' error. It is drawn with shorter chords.
+  const crescent={a:[-.03328492,.1447459],b:[.03328492,.1447459]},thin={...sketch,layers:[{name:"Top copper",kind:"copper",side:"Top",prisms:[{z0:0,z1:.035,loops:[[{...crescent,c:[0,0],r:.1485237031,ccw:false},{a:crescent.b,b:crescent.a,c:[0,.0762],r:.0762,ccw:true}]]}]}]};
+  for(const flatLayerCaps of [true,false]){const m=S.mesh(thin,{tolerance:.02,flatLayerCaps,skipInvalidLayerPrisms:true});assert.deepEqual([m.layerWarnings,m.parts.filter(p=>p.name==="Top copper").length],[[],1]);}
   assert.deepEqual(partial.parts,meshed.parts);
   assert.equal(partial.layerWarnings.length,1);
   assert.match(partial.layerWarnings[0],/Top copper\. Shape 2.*do not cover/);

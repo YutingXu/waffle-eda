@@ -431,6 +431,9 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
     const cuts = Array.from({length: 14}, (_, i) => i % 3 ? circle(random(0, 40), random(0, 20), random(.2, 3)) : box(random(-2, 36), random(-2, 18), random(.3, 9), random(.3, 9)));
     assert(Math.abs(ground(M.carve(area, cuts)) - whole(area, cuts)) < .08, "case " + n + ": " + ground(M.carve(area, cuts)) + " for " + whole(area, cuts));
   }
+  // Of a land no wider than its hole nothing is left, not a ring as thin as the clearing of a cut that touches a side.
+  const land = (r, hole) => M.carve([{outer: circle(3, 4, r), holes: []}], [[{kind: "arc", center: [3, 4], radius: hole, start: 0, sweep: 360}]]).map(i => i.holes.length);
+  assert.deepEqual([land(.7874, .7874), land(.7, .7874), land(.8, .7874)], [[], [], [1]]);
   // A notch leaves the board's round corners round.
   const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
   const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];

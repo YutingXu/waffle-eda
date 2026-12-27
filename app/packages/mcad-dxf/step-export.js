@@ -1054,6 +1054,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     constructor() { this.p = []; this.n = []; this.i = []; }
     get count() { return this.p.length / 3; }
   }
+  const FINE = 0.0005;
   function prismMesh(prism, tol, buf, verify = false, cap = 0) {
     const rings = [], info = [];
     for (const loop of prism.loops) {
@@ -1061,7 +1062,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       rings.push(flattenLoop(loop, tol, [], inf));
       info.push(inf);
     }
-    const tri = triangulate(rings, verify);
+    let tri = null;
+    // Arcs that run closer together than the chords' error cross as chords. Such a shape gets shorter ones.
+    try { tri = triangulate(rings, verify); }
+    catch (e) { if (!(e instanceof TriangulationError) || tol <= FINE) throw e; return prismMesh(prism, FINE, buf, verify, cap); }
     if (cap) {
       // The flat viewer only exposes one cap of thin copper or ink. Write
       // those same triangles in first-use vertex order without building the

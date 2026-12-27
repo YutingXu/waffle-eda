@@ -1030,7 +1030,7 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   const p = mcadBoard(), d = p.documents[0];
   I.baseline(p, d, {date: DATE});
   const {proposals} = MC.receive(p, d, I.read(mcadFile([{id: "pR1", ref: "R1", x: 12, y: 10, at: [[33, 10]]}, {id: "pU1", ref: "U1", x: 41, y: 12, angle: 90, side: "Bottom"}]))), places = proposals.filter(x => x.kind === "place"), [first, second, u1] = places;
-  assert.match(first.label, /R1 has 2 places in MCAD, this one at 12, 10/);
+  assert.match(first.label, /R1 is in more than one place in MCAD, this one at 12, 10/);
   const errors = [], all = MC.acceptAll(p, d, places.map(x => x.id), e => errors.push(e.message));
   assert.deepEqual([all.accepted, errors.length], [[u1.id], 2]); assert.match(errors[0], /Accept the one you want/);
   MC.accept(p, d, second.id);
@@ -1043,7 +1043,7 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   const p = mcadBoard(), d = p.documents[0], row = {id: "X1", scope: "SW", ref: "R1", y: 10, at: [[33, 10]]};
   I.baseline(p, d, {date: DATE});
   const labels = offers(p, d, I.read(mcadFile([{...row, x: 12}])));
-  assert.match(labels, /^R1 has 2 places in MCAD, this one at 12, 10\|R1 has 2 places in MCAD, this one at 33, 10\|[^|]*height: R1 0\.5 → 1\.6 mm \([^|]*$/);
+  assert.match(labels, /^R1 is in more than one place in MCAD, this one at 12, 10\|R1 is in more than one place in MCAD, this one at 33, 10\|[^|]*height: R1 0\.5 → 1\.6 mm \([^|]*$/);
   const {proposals: [place]} = MC.receive(p, d, I.read(mcadFile([{...row, x: 10}]))), errors = [];
   assert.deepEqual([MC.pending(d).length, MC.acceptAll(p, d, [place.id], e => errors.push(e.message), true).accepted, errors.length], [1, [], 1]);
   MC.accept(p, d, place.id);

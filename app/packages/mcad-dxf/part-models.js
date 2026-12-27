@@ -57,8 +57,9 @@ globalThis.WafflePartModels = (() => {
 
   // ---------------------------------------------------------------- on the page
   const shapes = new WeakMap();   // document -> key -> mesh, for as long as the document is open
-  /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (WaffleSTEPJobs). modelMesh as WaffleSTEP.mesh takes it. reading: a promise while files are read that it does not have yet. A file
-   *  that cannot be read is held without a shape, and not read again. */
+  /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (WaffleSTEPJobs). modelMesh as WaffleSTEP.mesh
+   *  takes it. reading: a promise while files are read that it does not have yet. A file that cannot be read is held
+   *  without a shape, and not read again. */
   function meshes(project, doc, folder, SI, J) {
     if (!shapes.has(doc)) shapes.set(doc, {held: new Map(), reading: null});
     const own = shapes.get(doc), wanted = files(project, [doc]).filter(r => !own.held.has(keyOf(r.slot)));

@@ -794,7 +794,7 @@ globalThis.WaffleMCAD = (() => {
       if (Math.abs(lift) > 0.01) seats.add(cur.ref + " " + fmt(lift) + " mm");
       if (!moved && !turned && !flipped) continue;
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + side].filter(Boolean).join(", "), several = c.places > 1;
-      add("place", key, c.ident, (several ? cur.ref + " has " + c.places + " places in MCAD, this one at " + fmt(c.x) + ", " + fmt(c.y) : cur.ref + " " + what) + (cur.locked ? " (locked in Waffle)" : ""),
+      add("place", key, c.ident, (several ? cur.ref + " is in more than one place in MCAD, this one at " + fmt(c.x) + ", " + fmt(c.y) : cur.ref + " " + what) + (cur.locked ? " (locked in Waffle)" : ""),
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle, side},
         {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"}), ...(c.instance && {instance: c.instance}), ...(several && {choice: true})}, moves);
     }

@@ -330,7 +330,9 @@ globalThis.WaffleGeometryMaterial = (() => {
   function carve(area, contours) {
     if (!area.length || !contours.length) return area;
     const index = (list, n = 0) => G.WaffleSpatial.create(list, r => extend(r.box, n)), sides = [];
-    const rims = area.map(({outer, holes}) => [outer, ...holes].map(rimOf));
+    // Of a round land no wider than its hole nothing is left. Chords of the two circles would leave slivers of it.
+    const bored = index(contours.map(rimOf).filter(c => c.r), TOL), gone = o => o.r && bored.query(o.box).some(c => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) + o.r <= c.r + TOL);
+    const rims = area.map(({outer, holes}) => [outer, ...holes].map(rimOf)).filter(([outer]) => !gone(outer));
     for (const island of rims) for (const rim of island) {
       rim.island = island;
       if (rim.r) sides.push({...rim, rim});
