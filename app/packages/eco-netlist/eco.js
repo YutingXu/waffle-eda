@@ -1086,12 +1086,13 @@ globalThis.WaffleECO = (() => {
       const targetFp=A.placedFootprint(envDefs(env),{def:c.def,footprintName:c.footprintName});
       expect(targetFp,"Footprint "+c.after+" is not in the library.");
       let note="";
+      const B=globalThis.WaffleBoardEdit,was={def:libDef(env,bp.def),footprintName:bp.footprintName};
       // A bottom-side part takes the mirrored definition of the new footprint (board-edit.js).
-      const B=globalThis.WaffleBoardEdit;
       if(B){d=B.redefine(env.board,env.project,bp,d,env.library,env.lies??=A.pcbMirror.lying(env.project));env.lib.set(d.id,d);}
       else bp.def=d.id;
       if(bp.layer==="Bottom")note=B?"Mirrored for the bottom side":"Placed with the top-side footprint; flip it twice to mirror it.";
       if(c.footprintName)bp.footprintName=c.footprintName;else delete bp.footprintName;
+      if(B?.leaveBody(bp,was,d))note=[note,B.lostBodies([bp.ref])].filter(Boolean).join(". ");
       const resolved=A.placedFootprint(envDefs(env),bp);
       const keep=new Set((resolved?.pads||[]).map(p=>String(p.number)));
       if(bp.pinNets)bp.pinNets=Object.fromEntries(Object.entries(bp.pinNets).filter(([k])=>keep.has(k)));

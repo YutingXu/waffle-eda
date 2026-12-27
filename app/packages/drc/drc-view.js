@@ -318,7 +318,7 @@ globalThis.WaffleDRCView = (() => {
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,folder:host.folderProject?.(),have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };

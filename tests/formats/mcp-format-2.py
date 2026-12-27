@@ -571,7 +571,7 @@ class FolderTests(unittest.TestCase):
                 self.assertFalse(verified.called)
                 idle_steps = [{"tool": "list_rules"}]
                 service.automation.call("pipeline", {"steps": idle_steps})
-                choose["args"]["text"] = "kicad"
+                choose["args"]["text"] = "eagle"
                 service.automation.call("pipeline", {"steps": [choose, computed]})
                 missing_def = {"id": "check", "tool": "validate_library_def", "args": {"def": {}}}
                 without_models = {"tool": "export_design", "args": {"translator": "step", "options": {
@@ -599,6 +599,29 @@ class FolderTests(unittest.TestCase):
             finally:
                 service.close()
         self.assertEqual(self.authored(root), before)
+
+    def test_jobs_and_checks_read_saved_models(self):
+        root, _, _, _ = self.encoded_step_folder()
+        manifest = root / "Instrument.waffle"
+        outputs = self.temp / "job outputs"
+        outputs.mkdir()
+        step = Path(self.cli(manifest, "export_step", output_root=outputs)["path"]).read_bytes()
+        job = self.cli(manifest, "run_output_job", {"definition": {"name": "3D", "outputs": [{"kind": "step"}]}}, "--allow-write", output_root=outputs)
+        made = Path(next(row["path"] for row in job["files"] if row["path"].endswith(".step"))).read_bytes()
+        self.assertEqual(made.count(b"PRODUCT('Tray'"), step.count(b"PRODUCT('Tray'"))
+        self.assertNotIn("not read from the project", json.dumps(job))
+        from server import Server
+        with patch.dict(os.environ, self.env):
+            service = Server(manifest, output_root=outputs, allow_write=True)
+            try:
+                for measured in (False, True):
+                    if measured:
+                        service.automation.call("propose_rule_change", {"mode": "write", "changes": [
+                            {"action": "add", "type": "componentClearance", "name": "Bodies", "set": {"gap": 0.2, "vertical": 0.2}}]})
+                    service.automation.call("run_drc", {})
+                    self.assertEqual(service.automation.loaded_models, measured)
+            finally:
+                service.close()
 
     def test_malformed_current_sibling_of_additive_manifest(self):
         fixture = ROOT / "tests/fixtures/format-2/future"

@@ -165,6 +165,21 @@ globalThis.WaffleKiCadFootprint = (() => {
     return {models, extruded: bodies.length - steps.length, nameless, below};
   }
 
+  // The 3D models of a placed part (step-export.js model): its own bodies or its footprint's, else the model it names.
+  // KiCad turns the models of a footprint on the bottom about X, and has no side of its own for one of them.
+  function placedModels(item, def, fp, doc, defs) {
+    const M = A.pcbMirror, bottom = item.layer === "Bottom", up = bottom ? -1 : 1, own = !!item.bodies3d?.length, bodies = own ? item.bodies3d : fp.bodies3d || [];
+    const named = bodies.length ? null : M.modelOn(item, def, def?.model3d || fp.model3d, defs);
+    return footprintModels(null, {
+      bodyModels: [...(fp.bodyModels || []), ...(own && doc.bodyModels || [])],
+      model3d: bottom && named?.flip === "y" ? M.halfTurn({...named, flip: undefined}) : named,
+      bodies3d: bodies.map(raw => {
+        const b = M.bodyOn(item, raw), [x, y] = b.at || [0, 0];
+        return {...b, side: (b.side === "Bottom") === bottom ? "Top" : "Bottom", at: [item.mirror ? -x : x, y * up], angle: (b.angle || 0) * up};
+      })
+    });
+  }
+
   // The holes of a region that still follows its exact shape, as rings of points.
   const regionHoles = o => { const region = globalThis.WaffleBoardShape?.regionOf(o); return region ? WaffleBoardShape.flatten(region).cutouts : []; };
 
@@ -473,6 +488,6 @@ globalThis.WaffleKiCadFootprint = (() => {
   const xyz = v => "(xyz " + v.map(n).join(" ") + ")";
   const model = m => "(model " + q(m.file) + (m.hidden ? " (hide yes)" : "") + "\n    (offset " + xyz(m.offset) + ")\n    (scale " + xyz(m.scale) + ")\n    (rotate " + xyz(m.rotation) + ")\n  )";
   const writer = file => Object.fromEntries(Object.entries({pad, viaStack, graphic, text, zone, ruleArea, attributes, netTies}).map(([name, write]) => [name, (...args) => write(file, ...args)]));
-  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, regionHoles, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
+  return Object.freeze({fracture, writer, stacked, opening, onLayer, notebook, model, footprintModels, placedModels, regionHoles, rectangle, arcThrough, lock, noBom, inRange, okPt, heights});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleKiCadFootprint;

@@ -199,8 +199,8 @@ async function workerClearance() {
   assert.ok(des.holes.some(h => h.x === 52 && h.y === 22 && h.d === 2.5), "the mounting hole is written, not the via inside it");
   assert.deepEqual(MC.compare(p, d, des).map(x => x.label), []);
 }
-// Holes the STEP file shows otherwise than the board: one on the board edge and one over another are left out, and slots
-// that cross each other, a hole, a cutout or the edge are one opening. None of it is a change; a change made in MCAD is.
+// Holes the STEP file shows otherwise than the board: holes and slots that cross each other, a cutout or the edge are one
+// opening. None of it is a change; a change made in MCAD is.
 {
   const hole = (id, x, y, d) => ({id, kind: "pad", number: "", x, y, w: d, h: d, drill: d, shape: "round", layer: "Multi", net: "", plated: false});
   const slot = (id, x, y, angle) => ({...hole(id, x, y, 1), w: 8, shape: "oval", slotLength: 8, angle});
@@ -209,7 +209,8 @@ async function workerClearance() {
   const edge = hole("edge", 60, 20, 0.6), a = hole("a", 30, 6, 1), b = hole("b", 30.5, 6, 1), x = slot("x", 12, 20, 0), y = slot("y", 12, 20, 90), key = hole("key", 16, 20, 2), open = slot("open", 25, 40, 90);
   for (const set of [[edge], [a, b], [x, y], [x, key], [open], [edge, a, b, x, y, key, open]]) assert.deepEqual(labels(set, set), [], set.map(i => i.id).join(" "));
   assert.deepEqual(labels([edge, a], [edge]), ["Remove hole Ø1 mm at 30, 6"]);
-  assert.deepEqual(labels([edge], [hole("edge", 57, 20, 0.6)]), ["New non-plated hole Ø0.6 mm at 57, 20"]);
+  assert.deepEqual(labels([edge], [hole("edge", 57, 20, 0.6)]), ["New non-plated hole Ø0.6 mm at 57, 20", "Remove hole Ø0.6 mm at 60, 20"]);
+  assert.deepEqual(labels([edge], []), ["Remove hole Ø0.6 mm at 60, 20"]);
   assert.deepEqual(labels([a, b], []), ["Remove hole Ø1 mm at 30, 6", "Remove hole Ø1 mm at 30.5, 6"]);
   assert.deepEqual(labels([x, y], [x]), ["Remove slot 1x8 mm at 12, 20"]);
   assert.deepEqual(labels([x, key], [x]), ["Remove hole Ø2 mm at 16, 20"]);
@@ -218,7 +219,7 @@ async function workerClearance() {
   // A slot outside the board or inside a cutout shows nowhere; a hole a hair wider than the slot over it is part of the slot.
   const outside = slot("outside", 25, 42, 0), wide = hole("wide", 12, 20, 1.01);
   for (const set of [[outside], [x, wide]]) assert.deepEqual(labels(set, set), [], set.map(i => i.id).join(" "));
-  // The STEP model of the board is not built for the comparison, nor for the holes its file leaves out.
+  // The STEP model of the board is not built for the comparison.
   const model = S.model; let built = 0;
   globalThis.WaffleSTEP = {...S, model: (...o) => { built++; return model(...o); }};
   try {
@@ -242,6 +243,34 @@ async function workerClearance() {
   assert.deepEqual(notched([edge, second], [edge, second]), []);
   assert.deepEqual(notched([edge, second], [edge]), ["Remove hole Ø0.6 mm at 60, 10"]);
   assert.deepEqual(notched([edge, second], []), ["Remove hole Ø0.6 mm at 60, 10", "Remove hole Ø0.6 mm at 60, 20"]);
+}
+// Blind and buried holes and back-drills are open at some depths only: the board's own file proposes nothing for them, one
+// removed in MCAD goes, and an opening that goes part of the way and is no hole of the board is named, not made a hole.
+{
+  const cu = ["Top", "Inner 1", "Inner 2", "Bottom"], pad = (id, x, y, d, more) => ({id, kind: "pad", number: "", x, y, w: d, h: d, drill: d, shape: "round", layer: "Multi", net: "", plated: false, ...more});
+  const via = (id, x, y, from, to, more) => ({id, kind: "via", x, y, diameter: 0.6, drill: 0.3, net: "GND", ...(from != null && {fromLayer: cu[from], toLayer: cu[to]}), ...more});
+  const board = items => { const p = mcadBoard(), d = p.documents[0]; d.stackup = WaffleStackup.build(Array(4).fill("Signal")); d.items.push(...items); return p; };
+  const read = p => ST.boardFromStep(S.export(p, p.documents[0], {deterministic: true, components: false}));
+  const changes = (was, now = was) => { const p = board(was); return MC.compare(p, p.documents[0], read(board(now))); }, labels = (...o) => changes(...o).map(x => x.label).sort();
+  const blind = via("blind", 30, 6, 0, 1), buried = via("buried", 30, 6, 1, 2), other = via("other", 34, 6, 2, 3), slot = pad("slot", 30, 6, 1, {w: 6, shape: "oval", slotLength: 6});
+  const sets = {
+    blind: [blind], "two sides": [blind, other], buried: [buried], "three spans": [blind, via("mid", 38, 6, 1, 2), other], "on one another": [blind, buried], "a full stack": [blind, buried, via("last", 30, 6, 2, 3)],
+    "overlap, one depth": [blind, via("next", 30.2, 6, 0, 1)], "overlap, two depths": [blind, via("next", 30.2, 6, 1, 2)], "over a through hole": [blind, via("next", 30.2, 6)], "over a slot": [via("side", 30, 6.4, 0, 1), slot],
+    "over the edge": [via("side", 30, 0.1, 0, 1)], "back-drilled": [via("bore", 30, 6, null, null, {backdrill: {from: "bottom", toLayer: cu[1], stubMax: 0.2, diameter: 0.5}})],
+  };
+  for (const [name, set] of Object.entries(sets)) assert.deepEqual(labels(set), [], name);
+  assert.ok(read(board([blind])).holes.some(h => h.partial && h.x === 30 && h.y === 6), "a blind hole is marked so");
+  assert.deepEqual(labels([blind, other], [other]), ["Remove hole Ø0.3 mm at 30, 6"]);
+  assert.deepEqual(labels(sets["overlap, one depth"], [blind]), ["Remove hole Ø0.3 mm at 30.2, 6"]);
+  const added = changes([], [blind]);
+  assert.deepEqual(added.map(x => [x.kind, x.label]), [["info", "MCAD has an opening that goes only part of the way through the board, at 30, 6 (not applied)."]]);
+  assert.deepEqual(labels([], [blind, other]), ["MCAD has 2 openings that go only part of the way through the board, the first at 30, 6 (not applied)."]);
+  // A hole that touches the edge, a cutout or another hole, or lies within a few micrometres of it, is written that much clear of it.
+  for (const gap of [-0.0015, 0, 0.0005]) {
+    const y = 0.45 + gap, near = [pad("pad", 30, y, 0.9), via("via", 40, 0.15 + gap), via("low", 45, 0.15 + gap, 0, 1), pad("next", 30.9 + gap, y, 0.9)];
+    assert.deepEqual(labels(near), [], `${gap} mm from the edge`);
+  }
+  assert.deepEqual(labels([pad("pad", 30, 6, 0.9)], [pad("pad", 30, 6, 0.896)]), ["Hole Ø0.9 → Ø0.896 mm"], "away from every edge it is a change");
 }
 // A board with holes of several depths is a stack of slabs: the holes of each are read.
 {
@@ -299,10 +328,13 @@ async function workerClearance() {
   const a = S.export(mcadBoard(), "pcb1"), b = S.export(mcadBoard(), "pcb1");
   assert.equal(a, b, "the default export is byte-stable for an unchanged design (no wall-clock time)");
   assert.match(a, /FILE_NAME\('Board\.step','2000-01-01T00:00:00'/);
-  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('R1','R1','atrium:pR1',/);
-  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('J1','J1','atrium:pJ1',/);
-  // The board says which document it is, and the file what its coordinates mean, in lines a STEP header can hold.
-  assert.match(a, /NEXT_ASSEMBLY_USAGE_OCCURRENCE\('PCB','PCB','atrium:pcb1',/);
+  // OpenCASCADE readers name an occurrence by its description, else by its name: the description is empty, and the ID is a
+  // property. The board has that of its document.
+  for (const [ref, id] of [["R1", "pR1"], ["J1", "pJ1"], ["PCB", "pcb1"]]) {
+    const [, nauo] = new RegExp("#(\\d+)=NEXT_ASSEMBLY_USAGE_OCCURRENCE\\('" + ref + "','" + ref + "','',").exec(a), [, rep] = new RegExp("=PROPERTY_DEFINITION\\('Waffle ID','',#" + nauo + "\\);\\n#\\d+=DESCRIPTIVE_REPRESENTATION_ITEM\\('Waffle ID','(.*)'\\)").exec(a);
+    assert.equal(rep, id);
+  }
+  // The file says what its coordinates mean, in lines a STEP header can hold.
   const [, said] = /FILE_DESCRIPTION\(\((.*)\),'2;1'\);/.exec(a), lines = said.match(/'(?:[^']|'')*'/g);
   assert.ok(lines.length === 3 && lines.every(l => l.length <= 258), said);
   const box = [Infinity, -Infinity], step = +/lowest dielectric \(([\d.]+) mm above the outside/.exec(said)[1];

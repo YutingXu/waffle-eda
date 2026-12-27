@@ -64,7 +64,7 @@ globalThis.WaffleReleaseSession = (() => {
     }
   }
   function open() {
-    let session = null, told = null, scripts = 0, clean = true, checked = false, current = null, closed = false;
+    let session = null, told = null, scripts = 0, clean = true, checked = false, shaped = false, current = null, closed = false;
     // The next one ends the one before it, and closing ends the last: what the page does for it stops at its next step.
     const begin = body => {
       if (closed) throw Error("The release's session is closed.");
@@ -79,8 +79,8 @@ globalThis.WaffleReleaseSession = (() => {
         project.documents.filter(d => d.kind === "pcb").map(WaffleRules.unrecorded)]);
     };
     // The page edits on between two parts; half of one design and half of another is no design.
-    function* parts(project, files) {
-      const all = WaffleReleaseJobs.design(project, {files, settings: WaffleTranslatorClient.userSettings()});
+    function* parts(project, files, models) {
+      const all = WaffleReleaseJobs.design(project, {files, models, settings: WaffleTranslatorClient.userSettings()});
       for (let took;;) {
         const {done, value} = all.next(took);
         if (done) return;
@@ -90,13 +90,17 @@ globalThis.WaffleReleaseSession = (() => {
     }
     // The worker's copy is good for one state of the design. A check also needs the page's own modules, no more and no
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.
-    async function worker(project, signal, checks) {
+    // set: the outputs that it will be asked for. Those that show the shape of parts, and checks that measure it, need their STEP files.
+    async function worker(project, signal, checks, set) {
       await WaffleLazy.need("WaffleImportWorkerSource");
+      const M = WafflePartModels, folder = WaffleNavHost.folderProject();
+      const shapes = !!folder && (WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d)));
+      const models = shapes && !(session && shaped && told === state()) ? await M.read(project, null, folder, {signal}) : [];
       signal.throwIfAborted();   // no worker for a release that is over
       const files = WaffleLazy.loadedFiles(), now = state();
-      if (!session || told !== now || checks && !(clean && scripts === files.length)) {
+      if (!session || told !== now || shapes && !shaped || checks && !(clean && scripts === files.length)) {
         session?.close();
-        session = WaffleJobHost.open({init: () => parts(project, files)}); told = now; scripts = files.length; checked = false;
+        session = WaffleJobHost.open({init: () => parts(project, files, models)}); told = now; shaped = shapes; scripts = files.length; checked = false;
       }
       clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
       return session;
@@ -110,7 +114,7 @@ globalThis.WaffleReleaseSession = (() => {
       return job;
     }
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, landing, provenance, preflight, freeze, ...options}) =>
-      use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
+      use(heard((await worker(project, signal, true, WaffleOutputJobs.resolve(project, ref, options))).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       show({index: 0, total: 1, label: "Preparing"});   // not counted: the checks give their own count
@@ -138,7 +142,7 @@ globalThis.WaffleReleaseSession = (() => {
         examine: examine(project, use, part => at(1, part.label, part)),
         pack: async ({set, packages, options}) => {
           judged = options.preflight.checks;
-          held = await worker(project, signal);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
+          held = await worker(project, signal, false, all);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
           const given = await sources(project, packages, options, signal);
@@ -162,7 +166,7 @@ globalThis.WaffleReleaseSession = (() => {
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: filling(show),
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
-          const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
+          const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"), set);
           clean = false;
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});

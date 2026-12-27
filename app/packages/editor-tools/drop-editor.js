@@ -143,10 +143,16 @@ globalThis.WaffleDropEditor = (() => {
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
     const data = G.WaffleDropData || await L.need("WaffleDropData");
-    const next = data.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
+    const next = data.model(def.model3d || def.footprint.model3d,(await client.read(input.name,read.bytes)).modelFile);
     const step = await L.need("WaffleSTEPImport");
-    if (mesh) step.remember(next.stepText,mesh);
-    return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model",[{library:[def]}]));
+    if (mesh && next.stepText) step.remember(next.stepText,mesh);
+    return editPlan(()=>{
+      const rows = data.attach(host.project(),def,next), docs = [...new Set(rows.slice(1).map(row=>row.doc))].filter(Boolean);
+      return host.edit(()=>{for (const {owner,path,after} of rows) {
+        const at = path.slice(0,-1).reduce((value,key)=>value[key],owner), key = path.at(-1);
+        if (after) at[key] = after; else delete at[key];
+      }},"Attach STEP model",[{library:[def]},...docs.map(doc=>({doc,items:rows.filter(row=>row.doc === doc).map(row=>row.owner)}))]);
+    });
   }
 
   async function prepareLibrary(host,doc,point,file,signal,check,load) {

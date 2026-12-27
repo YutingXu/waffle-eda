@@ -346,11 +346,13 @@ globalThis.WaffleSwap = (() => {
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
-      if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],board=docs.get(op.doc),def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library,lies??=A().pcbMirror.lying(project));
+      const board=docs.get(op.doc),pcb=board?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:project.library.find(d=>d.id===item.def),footprintName:item.footprintName};
+      if(set.def&&pcb){
+        const library=[],def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library,lies??=A().pcbMirror.lying(project));
         set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
+      if(left&&B().leaveBody(item,left,project.library.find(d=>d.id===item.def)))(plan.bodies||=[]).push(item.ref);
     }
     A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
@@ -370,7 +372,7 @@ globalThis.WaffleSwap = (() => {
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
       if(ctx.edit(()=>apply(project,plan,touched),undefined,()=>touched)===false)return false;
-      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};
+      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+(plan.bodies?" "+B().lostBodies(plan.bodies):"")+free.kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     const part=parts[0],same=parts.map(p=>p.id);

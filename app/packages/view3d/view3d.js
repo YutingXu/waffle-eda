@@ -475,6 +475,8 @@ void main(){
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
   const nativeBodyKey = asset => asset?.model && !asset.zlib && !asset.stepText
     ? [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/") : null;
+  // The shapes this view has read, as WaffleSTEP.mesh takes them.
+  const shapesOf = doc => (asset, text) => globalThis.WaffleSTEPImport?.[text ? "ensure" : "cachedAsset"](text || asset) || cache.get(doc)?.nativeBodies.get(nativeBodyKey(asset))?.mesh;
   function excludedParts(project, doc) {
     const excluded = new Set(), include = globalThis.WaffleVariants?.includer(project);
     if (include) for (const i of doc.items || []) if (i.kind === "part" && !include(i)) excluded.add(i);
@@ -1045,7 +1047,7 @@ void main(){
       if (!C || !d) return;
       const rules = collisionRules(d, project), r = rules[0];
       let res;
-      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, t: fold.t, gap: r ? r.gap : 0, vertical: r ? r.vertical : 0, mode: r?.mode, skipMissingBody: r?.skipMissingBody, board: r ? r.board !== false : true}); }
+      try { res = C.check(d, new Map((project.library || []).map(x => [x.id, x])), {project, rules, modelMesh: shapesOf(d), t: fold.t, gap: r ? r.gap : 0, vertical: r ? r.vertical : 0, mode: r?.mode, skipMissingBody: r?.skipMissingBody, board: r ? r.board !== false : true}); }
       catch (e) { coll.text = "Collision check failed: " + e.message; hudText(); return; }
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
@@ -1085,7 +1087,8 @@ void main(){
       const t = fold.t > 0 ? fold.t : 1, t0 = now(), controller = new AbortController();
       previewController = controller;
       let out;
-      try { out = await J.build(project, d, {fold: t, deterministic: true}, controller.signal); }
+      const folder = ctx.folder?.(), readModel = folder?.readModel && (a => folder.readModel({ownerId: a.ownerId, modelRef: a.model, signal: controller.signal}));
+      try { out = await J.build(project, d, {fold: t, deterministic: true, readModel}, controller.signal); }
       catch (error) { if (controller.signal.aborted) return null; throw error; }
       finally { if (previewController === controller) previewController = null; }
       if (!current()) return null;

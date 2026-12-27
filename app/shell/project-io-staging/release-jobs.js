@@ -30,13 +30,14 @@ globalThis.WaffleReleaseJobs = (() => {
     yield {path, value: small};
     for (const k of large) yield* cut(value[k], [...path, k]);
   }
-  /** The open design for a release's worker. files: the scripts this page has loaded: the worker loads those and no
+  /** The open design for a release's worker. models: the STEP files of its parts (part-models.js). files: the scripts this page has loaded: the worker loads those and no
    *  others, so its checks use the same rule modules. settings: what the browser keeps for its user
    *  (import-worker-client.js userSettings), which import-worker.js applies. */
-  function* design(project, {files, settings}) {
+  function* design(project, {files, settings, models = []}) {
     const I = globalThis.WaffleI18n, language = I?.locale?.() || "en";
     yield {files, settings, language, messages: I?.catalogue?.(language) || null};
     yield* cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
+    for (const row of models) yield {model: row};
     for (const doc of project.documents) {
       const enclosure = globalThis.WaffleMCADStep?.sendable(doc);
       if (enclosure) yield {doc: doc.id, enclosure};
@@ -55,6 +56,7 @@ globalThis.WaffleReleaseJobs = (() => {
       held = {project: null, whole: false, record: null};
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
     } else if (part.path) place(held, part);
+    else if (part.model) WafflePartModels.keep([part.model]);
     else {
       const M = globalThis.WaffleMCADStep;   // the page has it, or it had no enclosure to send
       if (!M) throw Error("The release's worker has no enclosure module.");
@@ -63,7 +65,7 @@ globalThis.WaffleReleaseJobs = (() => {
   }
   function project() {
     if (!held?.project) throw Error("The release's worker has no design.");
-    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); }
+    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); }
     return held.project;
   }
   // The design with the revision record that this request says: Board revisions releases the open design under a new one.

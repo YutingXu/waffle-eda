@@ -754,6 +754,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         [round(relBounds[0] - margin, 4), round(relBounds[3] + margin, 4)],
       ];
 
+    const bodyModels = WaffleBodyModels.of(itemsOut, doc);
     const stackup = captureStackup(doc, defs);
     const blockRefs = new Set(pickedParts.map(p => p.ref));
     const localRules = extractLocalRules(project, doc, blockNets, blockRefs, stackup);
@@ -795,6 +796,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       library: libOut,
       items: itemsOut,
       ...(Object.keys(blobsOut).length ? {blobs: blobsOut} : {}),
+      ...(bodyModels.length ? {bodyModels} : {}),
       ...(schematic ? {schematic} : {}),
     };
     return block;
@@ -1316,6 +1318,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       library: A().clone(ab.library || []),
       items: A().clone(ab.items),
       ...(ab.blobs ? {blobs: A().clone(ab.blobs)} : {}),
+      ...(ab.bodyModels ? {bodyModels: A().clone(ab.bodyModels)} : {}),
       ...(ab.schematic ? {schematic: A().clone(ab.schematic)} : {}),
     };
   }
@@ -1363,6 +1366,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       ...(block.stackup ? {stackup: A().clone(block.stackup)} : {}),
       ...(block.rules ? {rules: A().clone(block.rules)} : {}),
       ...(block.blobs ? {blobs: A().clone(block.blobs)} : {}),
+      ...(block.bodyModels ? {bodyModels: A().clone(block.bodyModels)} : {}),
       ...(block.schematic ? {schematic: A().clone(block.schematic)} : {}),
       library,
       items,
@@ -1678,6 +1682,7 @@ globalThis.WaffleLayoutTransplant = (() => {
     }
 
     // 6. Create new parts.
+    const created = [];
     for (const {src, targetRef} of toCreate) {
       const copy = A().clone(src);
       P().newInstance(copy);
@@ -1698,12 +1703,14 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
       if (lock) copy.locked = true;
       targetDoc.items.push(copy);
+      created.push(copy);
       transplantedPartIds.push(copy.id);
       transplantedIds.push(copy.id);
       partLinks.set(src.ref, copy.link);
       counts.parts_created++;
     }
     WaffleBoardEdit.place(targetDoc, targetProject, placing, targetDefs);
+    WaffleBodyModels.add(targetDoc, created, block);
 
     // 7. Create copper, vias, polygons, cutouts, keepouts, pads, graphics, labels.
     const createdNonParts = [];

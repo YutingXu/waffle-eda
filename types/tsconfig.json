@@ -130,6 +130,7 @@
     "../app/packages/insights/net-intent-index.js",
     "../app/packages/insights/net-intent.js",
     "../app/kernel/model/net-ties.js",
+    "../app/kernel/model/body-models.js",
     "../app/packages/eco-netlist/netlist.js",
     "../app/shell/navigation/nets-panel.js",
     "../app/shell/navigation/nets-table.js",

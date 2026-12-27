@@ -29,6 +29,14 @@ const kinds=r=>r.findings.map(f=>f.kind+":"+f.a.ref+"-"+(f.b?.ref||"board")).sor
   ({doc,defs}=flat([{def:"disc",x:10,y:10},{def:"b4",x:14.1,y:12.1}],[box("b4",4,2,1),disc]));
   assert.equal(C.check(doc,defs,{gap:.25,vertical:.25}).findings.length,0,"round body clear");assert.equal(C.check(doc,defs,{gap:.25,vertical:.25,mode:"boxes"}).findings.length,1,"its box is not");
 }
+// The preferred height of a Height rule is what the rule aims for, not the height of a part without a 3D model.
+{
+  const plain=box("plain",4,2,1);delete plain.footprint.height;
+  const {doc,project}=flat([{def:"plain",ref:"FID1",x:10,y:10},{def:"plain",ref:"R2",x:20,y:10}],[plain]),heights=()=>S.model(project,doc,{}).parts.map(p=>p.height),before=heights();
+  const rules=R.create();rules.list.push({id:"h",type:"componentHeight",name:"Height",comment:"",enabled:true,priority:1,scope:WaffleDesignQueryRecord.selector("all"),min:0,preferred:12.7,max:25.4});WaffleProjectRules.store(project,doc,rules);
+  assert.equal(R.resolver(doc,{project})("componentHeight",{component:"R2",layer:"Top",at:[20,10]}).preferred,12.7);
+  assert.deepEqual(heights(),before);assert.deepEqual(before,[1,.6]);
+}
 // More than 30 Component Clearance rules: each still scopes its bodies (rules past the 30th were ignored).
 {
   const {doc,defs}=flat([{def:"b4",x:10,y:10},{def:"b4",x:14.1,y:10},{def:"b4",x:30,y:10},{def:"b4",x:34.1,y:10},{def:"b4",x:10,y:30},{def:"b4",x:14.1,y:30}]);

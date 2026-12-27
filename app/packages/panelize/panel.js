@@ -2,6 +2,7 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 if (!globalThis.WafflePanelGeometry && typeof require === "function") require("./panel-geometry.js");
+if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
 // Panelization (Tools › Panelize…): a panel document that places boards in an
 // embedded array, in the manner of Altium's embedded board arrays and EasyEDA's
 // panel editor. The panel stores references and parameters only; every view,
@@ -963,6 +964,12 @@ globalThis.WafflePanel = (() => {
     }
     return out;
   }
+  // The STEP models that the parts of this board name, and the board's own 3D bodies in their place on the panel.
+  function bodiesOf({board, transform}, parts, flat) {
+    const own = {bodies3d: WaffleBodyModels.placed(board.bodies3d || [], A().transformItem({kind: "part", x: 0, y: 0, angle: 0, layer: "Top"}, transform, WaffleLayers.boardLayer))};
+    WaffleBodyModels.add(flat, [...parts, own], board);
+    flat.bodies3d.push(...own.bodies3d);
+  }
   // The stack of the flat board, for STEP: that of its board with the most copper layers, saved and then made (rigid-flex.js
   // builtStack), with the regions, bends and stiffeners of every instance in their own places. note: the boards whose main
   // stack is another than that one. A panel of rigid boards alone has the stack of its first board. The frame has the stack
@@ -1039,8 +1046,10 @@ globalThis.WafflePanel = (() => {
     const projectedDefs = G.instances.some(inst => inst.mirror) ? new Map(defs) : defs;
     const artwork = !options.canvas && (options.copper || options.silk);
     let copperError;
+    const models = {bodies3d: [], bodyModels: []};
     for (const inst of G.instances) {
       instances?.set(inst.instancePath[0], inst);
+      const from = items.length;
       for (const source of inst.board.items) {
         const item=occurrenceItem(source,inst,defs,projectedDefs);
         // STEP needs unique occurrence IDs and the original key for variant lookups. Its parts have the names of the
@@ -1052,6 +1061,7 @@ globalThis.WafflePanel = (() => {
         records?.set(item.id,{item,owner:{kind:"item",documentId:inst.board.id,instancePath:inst.instancePath,id:source.id}});
         items.push(item);
       }
+      if (!options.canvas) bodiesOf(inst, items.slice(from), models);
       if (!placedPours.has(inst.board)) {
         let regions = [];
         try {
@@ -1067,6 +1077,7 @@ globalThis.WafflePanel = (() => {
     const flat = {id: doc.id + ":view", kind: "pcb", name: doc.name, grid: first?.grid || .25, items, outline: outer, notes: [], panelView: doc.id};
     const shape = globalThis.WaffleBoardShape ? shapeOf(G) : null;
     if (shape) flat.boardShape = shape;
+    for (const key of Object.keys(models)) if (models[key].length) flat[key] = models[key];
     const {stackup, note} = options.canvas ? {stackup: first?.stackup} : placedStack(G, outer, defs);
     if (stackup) flat.stackup = stackup;
     const notes = [note, !options.canvas && G.vlines.length && "The model shows the panel before it is scored: it has no V-score grooves."].filter(Boolean);

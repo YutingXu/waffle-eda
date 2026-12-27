@@ -99,6 +99,10 @@
     }
     if (data.operation === "translate-export") {
       settings = data.settings; apply();
+      if (data.models) {
+        modules(["part-models"]);
+        WafflePartModels.keep(data.models); WafflePartModels.fill(data.model); WafflePartModels.clear();
+      }
       const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
         (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
       if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);

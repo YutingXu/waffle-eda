@@ -15,7 +15,7 @@
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
-  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
+  const {innerCount, chooseFootprint, lostBodies, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
   const isLocked = Waffle.locks.is;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
   const isBottom = part => part?.layer === "Bottom";
@@ -392,7 +392,11 @@ globalThis.WafflePCBEdit = (() => {
       case "componentKind": setOrDelete(i, key, value !== "standard" && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
-      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": case "footprintName": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "footprintName":
+        if (!part) return NOT_HERE;
+        if (chooseFootprint(i, defs.get(i.def), String(value ?? "").trim(), !sheet)) c.bodies.push(i.ref);
+        return;
       case "number": setOrDelete(i, key, value); return;
       case "name": if (i.kind === "polygon") { setOrDelete(i, key, value); return; } break;
     }
@@ -447,13 +451,14 @@ globalThis.WafflePCBEdit = (() => {
     let changed = 0;
     const done = i => { changed++; o.touched?.add(i); };
     const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
-    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], inserted: null};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], bodies: [], inserted: null};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
     if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
+    if (c.bodies.length) notes.add(lostBodies(c.bodies));
     return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted}), ...(c.refused && {refused: true})};
   }
   /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it

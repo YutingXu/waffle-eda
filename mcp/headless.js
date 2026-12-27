@@ -1814,7 +1814,7 @@ globalThis.WaffleHeadless = (() => {
     const r = L.updateParts(p, def, {sources});
     touched();
     return {def_id: def.id, name: def.name, parts: r.parts, retargeted: r.retargeted, wires_followed: r.rewired, stale_pin_nets: r.dropped, values: r.values,
-      copies: sources.length};
+      bodies_removed: r.bodies.length, copies: sources.length};
   }
 
   function notebookWidgets(a) {

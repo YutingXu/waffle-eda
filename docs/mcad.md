@@ -98,11 +98,12 @@ Files are named after the board. Two boards of one name get their id in the name
   - **Section** cuts the enclosure at a height (default 0.5 mm above the board). The wall round the board, pulled in by the inset, becomes the outline, and islands inside it become keep-outs.
   - **Face** picks a horizontal face (a boss or rib underside). Its loops become component keep-outs whose height is the face's distance above the board.
 - **File › Import › Board outline (STEP)…** reads a board that MCAD edited and saved as STEP:
-  - The board top is the largest upward face. A section half way through the board gives the outline and its inner loops.
+  - The board top is the largest upward face. Sections through the board, one for each depth at which its openings differ, give the outline and its inner loops.
   - Round loops up to 6.5 mm become holes; other loops become cutouts.
   - The changes come in as proposals. Plating is not in a STEP file, so new holes are proposed as non-plated.
+  - Blind and buried vias and back-drills are recognised. A new opening that goes only part of the way through the board is named in the list and not applied.
 - **Re-exporting STEP** keeps entity names stable so MCAD can re-link:
-  - Each component's product and placement are named by designator, and the placement's description carries `atrium:<id>`. The board's placement carries the id of the board document.
+  - Each component's product and placement are named by designator, and the placement has the property `Waffle ID` with the ID of the part. The board's placement has the ID of the board document.
   - The export is byte-stable for an unchanged design: the header date is fixed unless a date is given, as MCP `export_step` and Output Jobs do.
 
 ## MCP

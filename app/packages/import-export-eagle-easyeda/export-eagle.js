@@ -263,12 +263,17 @@ globalThis.WaffleEagleExport = (() => {
         out.length > 1 && !restrict ? "The footprint graphic was split into EAGLE wire segments." : undefined;
       say(sink,doc,{id:def.id+"/shape/"+(index+1)},!out.length ? "dropped" : reason ? "approximated" : "kept",reason,"Footprint graphic");
     }
-    for (const [index] of (footprint.bodies3d || []).entries())
-      say(sink,doc,{id:def.id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.","3D body");
+    omit3d(sink,doc,def.id,footprint.bodies3d,def.model3d || footprint.model3d);
     if (footprint.netTie || footprint.netTieGroups?.length)
       say(sink,doc,{id:def.id},"approximated","Copper remains present, but the native net-tie exemption is not an EAGLE rule.","Net tie");
     if (placeholders) children.push(text({x:-1,y:-1,size:1,text:">NAME"},25),text({x:-1,y:1,size:1,text:">VALUE"},27));
     return {name,pads:padNames,node:el("package",{name},children)};
+  }
+  // The 3D bodies of an object, or the model it names, which its bodies replace (step-export.js model).
+  function omit3d(sink,doc,id,bodies,model) {
+    const list = bodies?.length ? bodies : model ? [model] : [];
+    for (const index of list.keys())
+      say(sink,doc,{id:id+"/3d/"+(index+1)},"dropped","Embedded STEP geometry cannot be written as an EAGLE managed package identifier.",list === bodies ? "3D body" : "3D model");
   }
   // The most common length-to-width ratio of the board's oblong through pads, which EAGLE draws as long
   // pads (one ratio per board); on a tie, the source's own elongation rule.
@@ -341,6 +346,7 @@ globalThis.WaffleEagleExport = (() => {
       if (item.link && !refsByLink.has(item.link)) refsByLink.set(item.link,record);
       const changed = name !== item.ref;
       say(sink,doc,item,changed ? "approximated" : "kept",changed ? "The reference was assigned a unique EAGLE name." : undefined);
+      omit3d(sink,doc,item.id,item.bodies3d,item.model3d);
     }
     for (const item of doc.items) {
       if (item.kind !== "pad" || item.plated === false) continue;
@@ -574,6 +580,7 @@ globalThis.WaffleEagleExport = (() => {
     plain.push(...retained.dimensions);
     const flexLoss = WaffleFlexTransfer.loss(doc,"EAGLE");
     if (flexLoss) say(sink,doc,{id:"rigid-flex"},"dropped",flexLoss,"Rigid-flex data");
+    omit3d(sink,doc,doc.id,doc.bodies3d);
     const libraries = container("libraries",catalogue.libraries);
     const out = el("board",{},[...retained.descriptions,container("plain",plain),libraries,classes,
       el("designrules",{name:"Waffle"},parameters),container("autorouter",[]),container("elements",catalogue.elements),

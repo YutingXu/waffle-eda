@@ -231,8 +231,15 @@ globalThis.WaffleMCADPanel = (() => {
     const d = board(), enc = ST()?.current(d);
     let result = null;
     if (enc) {
-      const gap = gapOf(d);
-      try { result = {doc: d.id, ...ST().clearance(host.project(), d, enc, {gap})}; }
+      const gap = gapOf(d), {modelMesh, reading} = G.WafflePartModels.meshes(host.project(), d, host.folderProject?.(), G.WaffleSTEPImport, G.WaffleSTEPJobs);
+      if (reading) {   // the parts' own shapes come from the project folder: no answer before they are there
+        checks.delete(d);
+        reading.then(() => { if (board() === d && !checks.has(d)) runClearance(); });
+        say("Reading the 3D models of the parts before the clearance check…");
+        schedule();
+        return null;
+      }
+      try { result = {doc: d.id, ...ST().clearance(host.project(), d, enc, {gap, modelMesh})}; }
       catch (e) { result = {doc: d.id, error: e.message, findings: [], stats: {}}; }
       result.flagged = new Set(result.findings.map(f => f.id));
       checks.set(d, {matrix: enc.matrix, gap, revision: authoredRevision(), result});

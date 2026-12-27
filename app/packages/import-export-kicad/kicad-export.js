@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,model,placedModels,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
   const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
@@ -620,10 +620,21 @@ globalThis.WaffleKiCad = (() => {
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
       return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
+    // The 3D models of a part by name: a board file holds no model. What it cannot place is in the notes and the report.
+    // spun: the footprint is written half a turn round.
+    function models3d(item,def,fp,spun){
+      const {models,extruded,nameless,below}=placedModels(item,def,fp,doc,defs);
+      const say=(row,kind,status,reason,count=1)=>{if(count){if(reason)notes.add(reason,item.ref);observer?.observed(doc,{id:item.id+"/3d/"+row},kind,status,reason);}};
+      say("shapes","3D body","dropped","KiCad has no record for a 3D body that is drawn instead of read from a file.",extruded);
+      say("nameless","3D body","dropped","A 3D model without a file name was left out.",nameless);
+      say("below","3D body","dropped","A 3D model on the other side of the board than its part was left out.",below);
+      models.forEach((m,i)=>say(i,"3D model",m.asset?"approximated":"kept",m.asset?"The 3D model is named, but its file is not part of a KiCad board. KiCad shows it once the file is where the name says.":undefined));
+      return models.map(m=>model(spun?A.pcbMirror.halfTurn(m):m));
+    }
     const usedRefs=new Set(doc.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase()));
     let freeIndex=0;
     function footprint(item,g,wrapper=false,source,isPrimary=false){
-      const def=defs.get(item.def),given=item,appearance=globalThis.WafflePCBAppearance,rows0=appearance?.sourceLabelRows(doc,item);
+      const def=defs.get(item.def),given=item,drawn=g,appearance=globalThis.WafflePCBAppearance,rows0=appearance?.sourceLabelRows(doc,item);
       // KiCad holds a bottom footprint turned over top to bottom, and its orientation goes with that drawing.
       const stands=A.pcbMirror.framed(rows0&&rows0!==item.boardLabels?{...WafflePackedBoard.plain(item),boardLabels:rows0}:item,g,def,defs),spun=stands.spun;
       if(spun)({item,footprint:g}=stands);
@@ -695,6 +706,7 @@ globalThis.WaffleKiCad = (() => {
         if(!tokens.length && wrapper)return;
         for(const token of tokens)lines.push("  "+token);
       }
+      if(!wrapper)lines.push(...models3d(given,def,drawn,spun).map(row=>"  "+row));
       lines.push(")");rows.push(lines.join("\n  "));counts.footprints++;if(wrapper)counts.standalonePads++;else counts.components++;
     }
     // An outline edge's UUID follows from where it runs (no two edges run alike), so a board read back writes the same.
@@ -739,6 +751,10 @@ globalThis.WaffleKiCad = (() => {
     if(flexLoss){
       addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));
       observer?.observed(doc,{id:"rigid-flex"},"Rigid-flex data","dropped",flexLoss);
+    }
+    for(const [i,b] of (doc.bodies3d||[]).entries()){
+      const reason="A 3D body that belongs to no part was left out: KiCad has 3D models on footprints only.";
+      notes.add(reason);observer?.observed(doc,{id:doc.id+"/"+(b.sourceRecord||b.id||i)},"3D body","dropped",reason);
     }
     // Stored pour fills that belong to no polygon (read-only Altium pours) become zones
     // around their outer ring, with their copper as the stored fill.
