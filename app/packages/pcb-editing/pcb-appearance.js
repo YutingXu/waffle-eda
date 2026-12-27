@@ -478,7 +478,7 @@ globalThis.WafflePCBAppearance = (() => {
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
     if(!g)return [];
-    const store=globalThis.WaffleUndoStore,version=store?.libraryVersion?.();
+    const store=globalThis.WaffleJournal,version=store?.libraryVersion?.();
     if(version!==geometryVersion){geometryVersion=version;geometryLayers=new WeakMap();}
     let sides=store?.unrecorded?.()?new Map():geometryLayers.get(g);
     if(!sides){sides=new Map();geometryLayers.set(g,sides);}
@@ -551,7 +551,7 @@ globalThis.WafflePCBAppearance = (() => {
   const annotationVisible=(part,a)=>!!part[a.field] && (a.field==="ref"?part.showRef!==false && !part.designator:part.showValue!==false);
   let localBoxes=new WeakMap(), boundsVersion;
   function localBounds(g){
-    const store=globalThis.WaffleUndoStore, version=store?.libraryVersion?.();
+    const store=globalThis.WaffleJournal, version=store?.libraryVersion?.();
     if(version!==boundsVersion){boundsVersion=version;localBoxes=new WeakMap();}
     const cache=g && !store?.unrecorded?.();
     const cached=cache && localBoxes.get(g);

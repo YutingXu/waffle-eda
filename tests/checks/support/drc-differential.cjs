@@ -30,7 +30,7 @@ if (PAGE_UNROUTED) for (const file of ["connectivity.js", "connectivity-live.js"
 if (process.env.STACK) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
 const sent = [];
 require(appFileFrom(app, "drc-pours.js"));
-const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 const workers = [];
 let tabled = 0;
@@ -116,17 +116,17 @@ const pourRules = () => R.migrate(R.defaults());
 P.apply(doc, defs, {project: p, reuse: false});
 const H = [], F = [];
 U.reset(); U.mark(p);
-const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); U.record(p);};
+const edit = fn => {U.checkpoint(H, F, U.mark(p)); fn(); J.record(p);};
 const key = v => JSON.stringify(Object.keys(v).sort().filter(k => !["detail"].includes(k)).map(k => [k, v[k]]));
 const list = l => (l || []).filter(v => v.type !== "short").map(key).sort();
 const persistent = WaffleLivePourClient.create(port);
 const editor = process.env.MANUAL ? {held: null, partial: 0, kept: 0, manual: 0, replies: 0, dropped: 0, partialAfterDrop: 0, droppedLast: false, wholeNamed: 0} : null;
 async function run(client, operation = "online") {
-  const version = U.documentVersions(doc, p, true);
+  const version = J.documentVersions(doc, p, true);
   const outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
   const mine = editor && client === persistent, have = mine && operation === "online" ? editor.held?.mark : undefined;
   const unrouted = PAGE_UNROUTED && client === persistent ? {unrouted: false} : null;
-  let r = await client.check(doc, defs, p, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have, ...unrouted});
+  let r = await client.check(doc, defs, p, J, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, have, ...unrouted});
   if (!mine) {assert.ok(!r.partial, "a request that names no reply gets every finding"); return r;}
   // (a reply is whole after the worker's engine started again since the reply the editor holds: a new
   // snapshot of the board, or a whole-board pass, makes every finding anew)
@@ -175,7 +175,7 @@ function compare(label, inc, full) {
   // whole board, are the fresh worker's.
   if (PAGE_UNROUTED) {
     if ((inc.netWide || []).some(v => v.type === "unrouted")) throw Error(label + ": the worker kept un-routed findings its request left to the editor");
-    const mine = R.unroutedFindings(doc, defs, current(), WaffleConnectivity.inspect(doc, defs, U, {project: p}), {project: p, limit: Infinity});
+    const mine = R.unroutedFindings(doc, defs, current(), WaffleConnectivity.inspect(doc, defs, J, {project: p}), {project: p, limit: Infinity});
     const ua = list(mine), ub = list((full.netWide || []).filter(v => v.type === "unrouted"));
     if (ua.join("\n") !== ub.join("\n")) throw Error(label + ": un-routed findings differ " + JSON.stringify(diff(ua, ub)));
     modes.unrouted = (modes.unrouted || 0) + mine.length;

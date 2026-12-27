@@ -7,7 +7,7 @@ for (const name of ["model", "parts", "nav-common", "spatial", "board-shape", "s
   "drc-view", "drc-certs", "undo-store"]) require(appFile(name + ".js"));
 
 require("../support/drc-geometry.cjs");
-const R = WaffleRules, Q = WaffleDesignQueryRecord, P = WafflePolygonPour, U = WaffleUndoStore;
+const R = WaffleRules, Q = WaffleDesignQueryRecord, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 const defs = new Map(), all = Q.selector("all");
 const rule = (id, gap, props) => ({
   id, type: "clearance", name: id, enabled: true, priority: 1, scope: all, scope2: all, gap, ...props
@@ -91,20 +91,20 @@ function copperAt(regions,x,y) {
     rule("nominal",.2,{priority:3})
   ]}));
   const rules = R.stored(doc,project), view = WaffleDRCView.online(), history = [], future = [];
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   function online() {
-    const from = view.at(), change = U.changed(doc,from), versions = U.documentVersions(doc,project,true);
+    const from = view.at(), change = J.changed(doc,from), versions = J.documentVersions(doc,project,true);
     return view.update(doc,defs,rules,{from,to:change.seq,ids:change.ids,items:change.items,
       project,outer:versions.outer,library:versions.library});
   }
   function edit(comment) {
     const before = U.mark(project);
     if (comment) subject.comment = comment; else delete subject.comment;
-    U.checkpoint(history,future,before); U.touch(project); U.sync(project);
+    U.checkpoint(history,future,before); J.touch(project); J.sync(project);
   }
   function jump(direction) {
     assert.ok(U.jump(history,future,U.mark(project),direction));
-    U.touch(project); U.sync(project);
+    J.touch(project); J.sync(project);
   }
   const batch = () => pairRows(WaffleDRC.batch(doc,defs,rules,{project,types:["clearance"],scopes:false}).violations);
   const first = online();

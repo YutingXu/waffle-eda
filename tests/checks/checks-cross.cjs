@@ -54,7 +54,7 @@ test("sync differences: what Update PCB would change", () => {
 test("components not on the board: one finding per sheet, a marker off the part's body, one plan per change", () => {
   const p = design(), sheet = p.documents[0], board = p.documents[1];
   for (let k = 3; k < 43; k++) sheet.items.push({kind: "part", id: "su" + k, def: "drv", ref: "U" + k, x: 80 + 20 * k, y: 0, angle: 0});
-  const U = WaffleUndoStore; U.reset(); U.touch(p); U.sync(p);
+  const U = WaffleUndoStore, J = WaffleJournal; U.reset(); J.touch(p); J.sync(p);
   const E2 = WaffleECO, plan0 = E2.plan; let plans = 0;
   const sync = () => X.run(p, {checks: ["cross.sync"]}).list;
   let list;
@@ -66,13 +66,13 @@ test("components not on the board: one finding per sheet, a marker off the part'
     assert.equal(add[0].objects.length, 40); assert.match(add[0].text, /40 components on Sheet not on the board \(U3, U4, .* and 32 more\)/);
     assert.ok(!list.some(v => /U(\d+)-\d pad net/.test(v.text) && +RegExp.$1 >= 3), "their pads come with them");
     // Routing on the board (copper, no component) does not plan again; a component edit does.
-    board.items.push({kind: "track", id: "t9", net: "OUT1", layer: "Top", width: .2, points: [[1, 1], [2, 2]]}); U.touch(p); U.sync(p);
+    board.items.push({kind: "track", id: "t9", net: "OUT1", layer: "Top", width: .2, points: [[1, 1], [2, 2]]}); J.touch(p); J.sync(p);
     sync(); assert.equal(plans, 1, "copper edits reuse the plan");
-    board.items[0].value = "X"; U.touch(p); U.sync(p);
+    board.items[0].value = "X"; J.touch(p); J.sync(p);
     sync(); assert.equal(plans, 2, "a component edit compares again");
     assert.ok(sync().some(v => /Y remove net/.test(v.text)), "an unused net without copper can be removed");
     board.items.push({kind:"track", id:"route-y", net:"Y", layer:"Top", width:.2, points:[[3, 3], [4, 4]]});
-    U.touch(p); U.sync(p);
+    J.touch(p); J.sync(p);
     assert.ok(!sync().some(v => /Y remove net/.test(v.text)), "routed copper makes removal opt-in");
     assert.equal(plans, 3, "the first copper on a net invalidates the plan");
   } finally { E2.plan = plan0; }
@@ -97,7 +97,7 @@ test("two boards, each implementing its own sheet: neither reports the other's c
   assert.deepEqual(added(), ["Board out of sync: 1 net not on the board (OUT2)"], "boards without a stored scope share the sheets");
   // A component neither board holds is expected on each of them; once Board holds it, Board 2 stops asking,
   // with Board 2 itself unchanged (its remembered comparison is keyed on what it expects).
-  const U = WaffleUndoStore, commit = () => { U.touch(p); U.sync(p); };
+  const U = WaffleUndoStore, J = WaffleJournal, commit = () => { J.touch(p); J.sync(p); };
   U.reset(); commit();
   p.documents[2].items.push({kind: "part", id: "su9", def: "drv", ref: "U9", x: 40, y: 0, angle: 0, link: "L9"}); commit();
   const both = added();
@@ -306,7 +306,7 @@ test("problem markers: one size for sheet and board, grown with zoom and clamped
 // The editor's passes, with the design worker's code behind a copy of each message: the ERC reply has no compiled project.
 async function live() {
   for (const m of ["schematic-wire", "schematic-worker", "live-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const G = globalThis, U = WaffleUndoStore, p = design(), asked = [];
+  const G = globalThis, U = WaffleUndoStore, J = WaffleJournal, p = design(), asked = [];
   const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
   let revision = 1;
   const host = {project: () => p, revision: () => revision, defs: () => null, doc: () => p.documents[0], panes: () => [], on() {}};
@@ -325,9 +325,9 @@ async function live() {
     assert.ok(K.state("erc") && !K.state("erc").hierarchy);
     return K.violations({source: "cross"}).filter(v => v.check === "cross.pinMatrix").length;
   };
-  const edit = (doc, item) => { U.record(p, {doc, items: [item]}); revision++; };
+  const edit = (doc, item) => { J.record(p, {doc, items: [item]}); revision++; };
   try {
-    U.reset(); U.touch(p); U.sync(p); K.scheduler.reset(); K.clear(); WaffleNavCommon.hostReady(host);
+    U.reset(); J.touch(p); J.sync(p); K.scheduler.reset(); K.clear(); WaffleNavCommon.hostReady(host);
     const [sheet, board] = p.documents;
     assert.equal(await conflicts(), 1, "the schematic keeps the pins apart");
     sheet.items[3].text = "OUT1"; edit(sheet, sheet.items[3]);

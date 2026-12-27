@@ -195,20 +195,20 @@ for (const [contactTime, projectionTime, firstTurn, secondTurn] of [
 }
 
 {
-  const h = harness(), p = h.pipeline, U = WaffleUndoStore;
+  const h = harness(), p = h.pipeline, U = WaffleUndoStore, J = WaffleJournal;
   const doc = {id:"board", items:[{id:"first", x:0}, {id:"second", x:0}]};
   const project = {documents:[doc]};
   U.mark(project);
-  let cursor = U.recordedChanges(doc).seq;
+  let cursor = J.recordedChanges(doc).seq;
   const consumed = [];
   const draw = () => {
-    const changes = U.recordedChanges(doc, cursor);
+    const changes = J.recordedChanges(doc, cursor);
     consumed.push(...changes.ids);
     cursor = changes.seq;
   };
-  doc.items[0].x++; U.touch(project); U.sync();
+  doc.items[0].x++; J.touch(project); J.sync();
   p.stage("connectivity", "board", draw);
-  doc.items[1].x++; U.touch(project); U.sync();
+  doc.items[1].x++; J.touch(project); J.sync();
   p.supersede(); p.stage("connectivity", "board", draw);
   h.frame(); h.frame();
   assert.deepEqual(consumed, ["first", "second"], "the latest frame reads both changes since the old cursor");

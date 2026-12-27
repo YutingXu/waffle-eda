@@ -392,8 +392,8 @@ globalThis.WaffleDRCView = (() => {
   }
   // The token stays on this thread: the board worker's mirror reports the journal's own versions to its
   // change summary (edit-summary.js stampOf reads others as "items,fields"), so it is sent journalVersion.
-  const journalVersion = d => globalThis.WaffleUndoStore?.documentVersions?.(d, host.project(), true) ??
-    globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project());
+  const journalVersion = d => globalThis.WaffleJournal?.documentVersions?.(d, host.project(), true) ??
+    globalThis.WaffleJournal?.verifiedDocumentVersions?.(d, host.project());
   const viewVersion = (d, v) => v?.others === undefined ? v : {...v, others: othersOf(d, v.others)};
   const boardVersion = d => viewVersion(d, journalVersion(d));
   // The journal's outer count moves with every change outside a board's items. Where the journal also
@@ -551,7 +551,7 @@ globalThis.WaffleDRCView = (() => {
       if (!active()) return finish();
       // Record a just-opened or just-edited board first, as the check scheduler does: its stamp then
       // keeps one form for the whole run instead of changing from the editor revision to the journal version.
-      const U = globalThis.WaffleUndoStore;
+      const U = globalThis.WaffleJournal;
       if (!boardVersion(d)) U?.sync?.();
       const versionAtStart = stamp(d), state = stateFor(d), v = boardVersion(d);
       if (hosted()) {
@@ -658,7 +658,7 @@ globalThis.WaffleDRCView = (() => {
     // journal's versions, the first edit after opening is incremental (unrecorded, it was a full check).
     S()?.client?.({id:"drc", key:d => "online-drc:" + d.id, unrecorded:"sync",
       // A cold board waits for idle. A committed journal edit can reach the worker before the next paint.
-      dispatch:phase => hosted() && phase === "rules" && !globalThis.WaffleUndoStore?.unrecorded?.(),
+      dispatch:phase => hosted() && phase === "rules" && !globalThis.WaffleJournal?.unrecorded?.(),
       // The edit's live pour preview goes first. Receiving a check reply (a copy of every finding, then the
       // markers) takes editor time, so the request leaves in the rules phase, after the tile patch painted.
       yields:() => !!globalThis.WafflePolygonPour?.tiles?.previewing,
@@ -707,7 +707,7 @@ globalThis.WaffleDRCView = (() => {
       start(d) {
         // One session per board (drc-pours.js session()): from the undo journal's change summary since
         // its last completed run, it re-checks what the edit and the refill changed.
-        const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.WaffleUndoStore, v = boardVersion(d);
+        const revision = stamp(d), project = host.project(), first = stateFor(d), U = globalThis.WaffleJournal, v = boardVersion(d);
         const session = WaffleDRCPours.session ? (first.poursSession ??= WaffleDRCPours.session()) : null;
         const it = WaffleDRCOnline.pourSteps(session,d,host.defs(),rulesOf(d,project),project,v,v ? U : null);
         return (function* () {
@@ -745,7 +745,7 @@ globalThis.WaffleDRCView = (() => {
   // the revision; one that fails or is superseded, or live pours switched on or off, changes neither.
   function copperReaders() {
     const P = globalThis.WafflePolygonPour;
-    return [P, ...P?.copperModules?.(host, host.project(), globalThis.WaffleUndoStore) || EMPTY];
+    return [P, ...P?.copperModules?.(host, host.project(), globalThis.WaffleJournal) || EMPTY];
   }
   // A drag moves the board's objects in place and records nothing until the drop: the board as last recorded
   // keeps its connectivity, and nothing is read of the one that is moving.
@@ -809,7 +809,7 @@ globalThis.WaffleDRCView = (() => {
         return false;
       },
       *start(d) {
-        const U = globalThis.WaffleUndoStore, live = globalThis.WaffleConnectivityLive, WAIT = S().WAIT;
+        const U = globalThis.WaffleJournal, live = globalThis.WaffleConnectivityLive, WAIT = S().WAIT;
         let revision, project, defs, copper, readers, r;
         do {
           while (dragging(d)) yield WAIT;
@@ -844,7 +844,7 @@ globalThis.WaffleDRCView = (() => {
   function certsClient() {
     S()?.client?.({id:"drc-certs", key:d => "drc-certs:" + d.id, phase:() => "idle", unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 3000 : 400,
-      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !globalThis.WaffleUndoStore?.verifiedDocumentVersions?.(d, host.project()) : stateFor(d).engine.wantsStore(),
+      enabled:() => enabled, docs:() => visibleBoards(), due:d => hosted() ? current(d) && stateFor(d).wantsStore && !stateFor(d).job && !manual && !globalThis.WaffleJournal?.verifiedDocumentVersions?.(d, host.project()) : stateFor(d).engine.wantsStore(),
       *start(d) {
         const state = stateFor(d);
         if (!hosted()) return yield* state.engine.buildStore(() => certsStamp(d));
@@ -933,7 +933,7 @@ globalThis.WaffleDRCView = (() => {
     if (!R()) return L?.need ? loadRules(L.need("WaffleRules"), () => { if (R()) schedule(); }) : null;
     const pruned = false;
     let r;
-    const U = globalThis.WaffleUndoStore, from = engine.at();
+    const U = globalThis.WaffleJournal, from = engine.at();
     const ch = deadline && U?.recordedChanges ? U.recordedChanges(d, from, 8192) : U?.changed?.(d, from, 8192);
     const version = boardVersion(d), outer = boardOuter(version, ch?.seq != null ? U.outer?.() : undefined), rules = rulesOf(d, host.project());
     if (!globalThis.WaffleDesignQuery && L?.needsRuleQuery?.(rules, "pcb")) return loadRules(L.need("WaffleDesignQuery"));

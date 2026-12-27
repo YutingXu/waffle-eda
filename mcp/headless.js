@@ -159,6 +159,7 @@
   }
 })();
 
+if (!globalThis.WaffleJournal && typeof require === "function") require("../app/kernel/journal/journal.js");
 globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
   // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
@@ -166,7 +167,7 @@ globalThis.WaffleHeadless = (() => {
   // version, which every edit moves through touched(). An editor journal loaded first is left in place.
   // It keeps no undo history, so touch() (a change to note in the next checkpoint, such as the copper an
   // imported board adopts when DRC first reads it) has no checkpoint to note it in.
-  if (!globalThis.WaffleUndoStore) globalThis.WaffleUndoStore = Object.freeze({root: () => S.base && project(), libraryVersion: () => S.version, unrecorded: () => false, touch: () => {}});
+  WaffleJournal.fixed({root: () => S.base && project(), libraryVersion: () => S.version, unrecorded: () => false, touch: () => {}});
   const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const fail = m => { throw Error(m); };
   const round = (v, d = 4) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : v;
@@ -2588,7 +2589,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       const vm = require("node:vm"), frame = frames(), request = JSON.parse(frame.args[0]);
       const context = vm.createContext({__waffleUUIDSeed: crypto.randomBytes(10).toString("hex")}, {microtaskMode: "afterEvaluate"}),
         limit = request.timeoutMs || 10000, started = Date.now();
-      for (const file of [__filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
+      for (const file of [require.resolve("../app/kernel/journal/journal.js"), __filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
       context.__header = frame.args[0]; context.__project = frame.args[1];
       (async () => {
         let text = vm.runInContext("WaffleHeadlessScript(__header, __project)", context, {timeout: limit});

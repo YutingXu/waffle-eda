@@ -26,6 +26,9 @@ SI_PACKAGE = APP / "extensions" / "packages" / "waffle.si.js"
 SI_SUPPORT = ("api", "stackup", "impedance", "field-solver", "via-stubs")
 
 
+NODE_OWN = ("headless", "journal")  # what headless.js loads itself when it is Node's main script
+
+
 def _app(name, *deps, optional=False):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
@@ -53,7 +56,8 @@ class ModuleTable(dict):
 
 
 MODULES = ModuleTable({
-    "headless": (HERE / "headless.js", (), False),
+    "journal": (APP / "kernel/journal/journal.js", (), False),  # first: headless.js puts its own in front of the kernel's caches
+    "headless": (HERE / "headless.js", ("journal",), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures", "trace"),
     "motion": _app("shell/workbench/editor-motion"),
@@ -1137,7 +1141,7 @@ class BoardRunner:
                 self.generation += 1
                 self.comparison_loaded = False
                 raise
-        files = [str(path) for name, path in resolve(modules) if name != "headless"]
+        files = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
         if self.worker is None or self.worker.poll() is not None:
             self.stop_worker()
             if not retry:
@@ -1246,7 +1250,7 @@ class BoardRunner:
                                  separators=(",", ":")).encode("utf-8")
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--script"]
         else:
-            files = [str(path) for name, path in resolve(modules) if name != "headless"]
+            files = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
             request = json.dumps(dict(header, modules=files, timeoutMs=int(timeout*1000)), ensure_ascii=True).encode("utf-8")
             command = [self.node, *_node_sandbox_flags(self.node), str(MODULES["headless"][0]), "--sandbox"]
         text = _run_child(command, (request, project_text), timeout)
@@ -1288,7 +1292,7 @@ class BoardRunner:
         if request.get("args", {}).get("direction") == "import":
             request["args"]["inPieces"] = True  # The child writes the project's text a piece at a time.
         if self.node:
-            request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
+            request["modules"] = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
             command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
             request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))

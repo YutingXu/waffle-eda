@@ -53,7 +53,7 @@ globalThis.WaffleCopper = (() => {
   // journal's count of its changes stand: neither is searched for again.
   const places = new WeakMap(), absent = new WeakMap(), kept = new WeakMap();
   function absentFrom(doc, items) {
-    const J = globalThis.WaffleUndoStore, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
+    const J = globalThis.WaffleJournal, now = J?.documentVersions?.(doc), version = now ? now.floor + "/" + now.items : J?.verifiedDocumentVersion?.(doc) ?? null;
     let seen = absent.get(doc);
     if (version == null || seen?.version !== version || seen.items !== items || seen.length !== items.length) {
       seen = {version, items, length: items.length, ids: new Set()};
@@ -150,7 +150,7 @@ globalThis.WaffleCopper = (() => {
     if (signatures.length) d.pourSignatures = Object.fromEntries(signatures);
     else { delete d.pourSignatures; delete d.pourSignatureVersion; }
     if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
-    globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
+    globalThis.WaffleJournal?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
   }
   // Whether a save has evidence of this board's copper to write again over the values it rounds.
   const certified = doc => doc.kind === "pcb" && !!(doc.pcbDrawing?.pourSignatures || doc.sourcePourSignature);

@@ -6,7 +6,7 @@ for (const name of ["model", "undo-store", "pcb-appearance", "stackup", "board-s
   require(appFile(name + ".js"));
 require("../support/3d-geometry.cjs");
 
-const U = WaffleUndoStore, G = WaffleResolvedGeometry;
+const U = WaffleUndoStore, J = WaffleJournal, G = WaffleResolvedGeometry;
 const project = Waffle.project("Owner order", []), board = project.documents.find(d => d.kind === "pcb");
 const track = (id, y) => ({id, kind:"track", net:"SIGNAL", width:.2, layer:"Top", points:[[2,y], [6,y]]});
 const boardKey = {kind:"board", documentId:board.id, instancePath:[]};
@@ -25,19 +25,19 @@ function edit(change, items = [], fields) {
   change();
   U.checkpoint(history, future, before);
   // As the editor declares it: an edit that names no item changed the board's settings.
-  U.record(project, {doc:board, items, fields: fields ?? (items.length ? undefined : true)});
+  J.record(project, {doc:board, items, fields: fields ?? (items.length ? undefined : true)});
   return read();
 }
 function step(direction) {
   U.jump(history, future, cursor(), direction);
-  U.touch(project, null, true);
+  J.touch(project, null, true);
   return read();
 }
 
 board.outline = [[0,0], [12,0], [12,12], [0,12]];
 const left = track("first", 2), right = track("second", 3), tail = track("tail", 6), middle = track("middle", 4);
 board.items.push(left, right);
-U.reset(); U.touch(project); U.sync(project);
+U.reset(); J.touch(project); J.sync(project);
 try {
   const initial = read(), revision = initial.revision, first = initial.owner(key(left.id)), profile = initial.owner(boardKey);
   assert.deepEqual(order(initial), ["first", "second", "board"]);
@@ -91,7 +91,7 @@ try {
   // A tuning commit reshapes its track and stores a meander record. The first one also creates
   // the board's length-tuning store. Neither is a board-wide change: the other owners keep
   // their resolved geometry, through Undo and Redo as well.
-  const versions = () => U.documentVersions(board, project, true), second = revised.owner(key(right.id));
+  const versions = () => J.documentVersions(board, project, true), second = revised.owner(key(right.id));
   const meander = (id, trackId) => ({id, kind:"single", net:"SIGNAL", layer:"Top", source:{trackId}});
   const straight = left.points, tunedPoints = [[2,2], [3,2], [3,2.6], [4,2.6], [4,2], [6,2]];
   let since = revised.revision, at = versions();

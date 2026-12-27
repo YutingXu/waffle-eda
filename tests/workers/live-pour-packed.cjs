@@ -17,7 +17,7 @@ const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
+const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -166,7 +166,7 @@ async function session(name, project, steps) {
   let turn = 0, hand = null;
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
   const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
-    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
+    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); }, derive(fn) { fn(); J.record(project); emit("pours"); }};
   // A drag's pause, and what is solved ahead at it (WaffleAdaptive, WaffleAdaptiveSensors).
   let pause = null, ahead = null;
   G.WaffleAdaptiveSensors = {onDragPause(fn) { pause = fn; return () => { pause = null; }; }};
@@ -238,7 +238,7 @@ async function session(name, project, steps) {
   // drag holds the part or the hole, and says which rule would stop the pours there.
   const held = async (id, change) => {
     const {client} = P._internal.keptState().live, item = structuredClone(board.items.find(i => i.id === id)); change(item);
-    const ahead = await client.speculate(board, {overlay: [{id, item}], removed: [], defs, project, known: new Set(live().map(p => p.id)), failed: P.failures(board), journal: U});
+    const ahead = await client.speculate(board, {overlay: [{id, item}], removed: [], defs, project, known: new Set(live().map(p => p.id)), failed: P.failures(board), journal: J});
     const {full, result} = repoured(copy => { copy.items[copy.items.findIndex(i => i.id === id)] = item; }), reasons = list => (list ?? []).map(f => [f.id, f.reason]).sort();
     assert.ok(ahead?.ids.length, name + ": solved ahead of the drop of " + id); assert.deepEqual(reasons(ahead.failed), reasons(result.failed));
     if (!result.failed.length) assert.deepEqual(ahead.drawing.pourSignatures, full.pcbDrawing.pourSignatures, name + ": signed as the drop of " + id + " signs it");

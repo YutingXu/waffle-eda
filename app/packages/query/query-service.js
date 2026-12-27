@@ -132,7 +132,7 @@ globalThis.WaffleQueryService = (() => {
   // The contexts of a document's present state, one for each occurrence and authority. No request can ask for an
   // earlier state: its revision and journal position are gone, and a request under way holds its own context.
   function contextFor(doc, selected, options) {
-    const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
+    const {project,authority,revision} = options, store = options.store ?? G.WaffleJournal;
     const {instanceId,occurrence} = selected;
     const ver = store?.documentVersions?.(doc,project);
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,

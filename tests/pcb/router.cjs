@@ -353,7 +353,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   assert.equal(clears(world,"Top",.4),false,"transient Top obstacle keeps the large land");
   assert.deepEqual([.1,.4].map(d=>clears(world,"Inner 2",d)),[false,true],"the barrel without a land moves along");
   assert.ok(route.click().anchored);
-  const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, history=[], future=[];
+  const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, J = WaffleJournal, history=[], future=[];
   const project={format:"atrium",version:1,name:"Via stack",documents:[board],library:[]};
   try {
     U.mark(project); U.prime();
@@ -361,7 +361,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     assert.deepEqual(Object.keys(plan.modify[0]).sort(),["id","x","y"],"the plan moves the via without rewriting its dimensions");
     const touched=[];
     R.apply(board,plan,touched); U.checkpoint(history,future,before,"Route");
-    U.record(project,{doc:board,items:touched});
+    J.record(project,{doc:board,items:touched});
     const native=board.items.find(p=>p.id===via.id);
     assert.deepEqual(native.padStack,original.padStack);
     assert.equal(native.diameter,original.diameter);
@@ -369,9 +369,9 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     assert.equal(clears(rebuilt,"Inner 1",.4),true,"committed inner row");
     assert.equal(clears(rebuilt,"Top",.4),false,"committed Top row");
     const routed = Waffle.clone(board.items);
-    assert.ok(U.jump(history,future,U.mark(project),-1)); U.record(project);
+    assert.ok(U.jump(history,future,U.mark(project),-1)); J.record(project);
     assert.deepEqual(board.items,[original],"Undo restores the original layered via and removes the trace");
-    assert.ok(U.jump(history,future,U.mark(project),1)); U.record(project);
+    assert.ok(U.jump(history,future,U.mark(project),1)); J.record(project);
     assert.deepEqual(board.items,routed,"Redo restores the trace and displaced via");
   } finally { U.reset(); }
 });

@@ -232,7 +232,7 @@ globalThis.WaffleIPC2152 = (() => {
   function journalStamp(doc, journal) {
     const host = globalThis.WaffleNavHost;
     if (host?.doc?.() === doc && host.drag?.()?.before) return null;
-    const v = (journal ?? globalThis.WaffleUndoStore)?.documentVersions?.(doc, undefined, true);
+    const v = (journal ?? globalThis.WaffleJournal)?.documentVersions?.(doc, undefined, true);
     return v ? Object.values(v).join("/") : null;
   }
   // A job's body: it reads the board before the first solve, so an edit during it changes nothing in the answer.

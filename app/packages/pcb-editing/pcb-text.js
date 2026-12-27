@@ -566,7 +566,7 @@ globalThis.WafflePCBText = (() => {
     let cacheKey = revision != null ? `${revision}:${readers}` : null;
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
-      const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
+      const U = globalThis.WaffleJournal, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
       cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${readers}` : null;
     }
     const prior=projectViews.get(item);
@@ -574,7 +574,7 @@ globalThis.WafflePCBText = (() => {
     const text = shownText(item.text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
       shownAs(item, {text,[projectValue]:true});
-    if (!inlineField || !globalThis.WaffleUndoStore?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
+    if (!inlineField || !globalThis.WaffleJournal?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
   // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and

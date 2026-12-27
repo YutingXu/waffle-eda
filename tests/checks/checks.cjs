@@ -19,7 +19,7 @@ for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "sch-objects
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
   "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "erc-live", "drc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
-const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
+const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, J = WaffleJournal, E = WaffleERC, R = WaffleRules;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -313,16 +313,16 @@ test("the status and Problems share an incremental report across documents, sour
   assert.equal(next.total, next.active.length + next.stale.length);
   // With the journal holding the project, an edit of objects leaves the waivers unread; a waiver
   // made or taken back (recorded, by Undo, or not yet recorded) is seen at once.
-  const U = WaffleUndoStore, history = [], future = [];
-  U.reset(); U.touch(p); U.sync(p);
+  const U = WaffleUndoStore, J = WaffleJournal, history = [], future = [];
+  U.reset(); J.touch(p); J.sync(p);
   const held = K.problemReport(p), reportOf = () => K.problemReport(p);
-  first.items[0].x += 1; U.record(p, {doc: first, items: [first.items[0]]});
+  first.items[0].x += 1; J.record(p, {doc: first, items: [first.items[0]]});
   assert.strictEqual(reportOf(), held, "an edit of objects keeps the report");
   const before = U.mark(p);
   // (As the editor makes it: inside an edit, which tells the journal.)
-  W.waive(p, held.active.find(v => v.doc === other.id), {holds: "always"}); U.touch(p);
+  W.waive(p, held.active.find(v => v.doc === other.id), {holds: "always"}); J.touch(p);
   assert.equal(reportOf().total, held.total - 1, "a waiver not yet recorded is seen");
-  U.checkpoint(history, future, before); U.sync(p);
+  U.checkpoint(history, future, before); J.sync(p);
   assert.equal(reportOf().total, held.total - 1, "and once recorded");
   assert.ok(U.jump(history, future, U.mark(p), -1));
   assert.equal(reportOf().total, held.total, "Undo takes it back");
@@ -363,7 +363,7 @@ test("the foreground estimate is shared and bounds wide pins and nested sheets",
   const wide = {id:"wide", symbol:{pins:Array.from({length:1024}, (_, i) => ({number:String(i), x:i, y:0}))}};
   defs.set(wide.id, wide);
   sheet.items.push(small);
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   let reads = 0;
   const docItems = sheet.items;
   Object.defineProperty(sheet, "items", {configurable:true, enumerable:true, get:() => {reads++; return docItems;}});
@@ -405,7 +405,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
   const realPerformance = globalThis.performance;
   try {
     // As when a project opens: its first state is not recorded yet when the checks first run.
-    U.reset(); U.touch(project.value);
+    U.reset(); J.touch(project.value);
     K.scheduler.reset(); K.clear();
     const host = harness(project, panes);
     const recording = WaffleDiagnostics.startPerformance();
@@ -431,7 +431,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     // incremental: the first check recorded the journal, so the board's versions are known.
     const drc0 = WaffleRules.drc, whole = [];
     WaffleRules.drc = (d, ...rest) => { whole.push(d === board); return drc0(d, ...rest); };
-    board.items[1].points = [[8.4, -.25], [8.4, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
+    board.items[1].points = [[8.4, -.25], [8.4, .25]]; J.touch(project.value); J.sync(project.value); emit("change");
     let order;
     try { order = drain(); } finally { WaffleRules.drc = drc0; }
     assert.ok(whole.length && !whole.includes(true), "the first edit after opening re-checks a sub-board, not the whole board: " + JSON.stringify(whole));
@@ -445,7 +445,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // In the trace a check belongs to the edit that asked for it, and an edit that overtakes it ends it.
     const tracing = WaffleDiagnostics.startPerformance(), edit = x => WaffleDiagnostics.performance.begin("editor", "edit", x > 9 ? "second" : "first").run(() => {
-      board.items[1].points = [[x, -.25], [x, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
+      board.items[1].points = [[x, -.25], [x, .25]]; J.touch(project.value); J.sync(project.value); emit("change");
     });
     edit(9); timersOut(); edit(9.5); drain(); tracing.stop();
     const spans = WaffleTrace.spans(), asked = type => spans.filter(s => s.type === "check" && s.name === type).map(s => spans.find(e => e.id === s.parent)?.name + " " + s.outcome);
@@ -462,7 +462,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // A schematic edit re-runs live ERC (sliced), and a newer edit abandons the pass in flight.
     panes.value = [sheet, board]; emit("panes"); drain();
-    sheet.items.push({kind: "part", id: "r2", def: "res", ref: "R2", x: 40, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change");
+    sheet.items.push({kind: "part", id: "r2", def: "res", ref: "R2", x: 40, y: 0, angle: 0}); J.touch(project.value); J.sync(project.value); emit("change");
     timersOut();
     assert.equal(jobs.get("erc:live")?.phase, "idle", "a visible board keeps precedence for layout rules");
     // Slices: a task of 3 ms steps gets one step per slice when the idle period has no time left.
@@ -479,7 +479,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     // A newer edit abandons a pass in flight.
     K.scheduler.plan("slow"); timersOut(); jobs.get("slow:b").fn(() => true, {timeRemaining: () => 0});
     const abandoned = K.scheduler.stats().abandoned;
-    sheet.items.push({kind: "part", id: "r3", def: "res", ref: "R3", x: 80, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change");
+    sheet.items.push({kind: "part", id: "r3", def: "res", ref: "R3", x: 80, y: 0, angle: 0}); J.touch(project.value); J.sync(project.value); emit("change");
     assert.ok(K.scheduler.stats().abandoned > abandoned, "a newer edit abandons the pass in flight");
     assert.ok(!jobs.has("slow:b") || !K.scheduler.running("slow") || steps === 5, "the abandoned pass does not continue");
     const before = steps;
@@ -495,7 +495,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     // Compile: its findings keep their severity while live; a new finding is a hint until the next Compile.
     WaffleERCLive.compiled(project.value, E.run(project.value));
     assert.ok(K.violations({source: "erc"}).every(v => v.severity !== "hint"), "Compile reports at the configured severity");
-    sheet.items.push({kind: "part", id: "r4", def: "res", ref: "R4", x: 120, y: 0, angle: 0}); U.touch(project.value); U.sync(project.value); emit("change"); drain();
+    sheet.items.push({kind: "part", id: "r4", def: "res", ref: "R4", x: 120, y: 0, angle: 0}); J.touch(project.value); J.sync(project.value); emit("change"); drain();
     const after = K.violations({source: "erc"});
     assert.ok(after.filter(v => v.text.includes("R4")).every(v => v.severity === "hint"), "a finding since Compile is a hint");
     assert.ok(after.filter(v => v.text.includes("R3")).every(v => v.severity === "warning"), "a compiled finding keeps its severity");
@@ -513,7 +513,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // A covered window: the edit waits until the window shows again.
     visible = false; for (const f of powerFns) f({visible: false});
-    board.items[1].points = [[.4, -.25], [.4, .25]]; U.touch(project.value); U.sync(project.value); emit("change");
+    board.items[1].points = [[.4, -.25], [.4, .25]]; J.touch(project.value); J.sync(project.value); emit("change");
     assert.deepEqual(drain(), [], "a covered window sleeps through the edit");
     visible = true; for (const f of powerFns) f({visible: true});
     assert.ok(drain().includes("rules:online-drc:b"), "the edit is checked once the window shows");
@@ -526,7 +526,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
       return closureReady;
     }});
     loaded.items[0].ref = "R100";
-    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    J.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
     assert.equal(jobs.get("erc:live")?.phase, "idle", "a partial folder stays idle");
     closureReady = true;
     emit("folder-owner");
@@ -541,16 +541,16 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     assert.ok(K.violations({source:"erc"}).some(v => v.text.includes("R100")));
     const existingCount = loaded.items.length;
     loaded.items.push(...Array.from({length:1024}, (_, i) => ({id:"note-"+i, kind:"text", text:"Note", x:0, y:i})));
-    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    J.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
     assert.equal(jobs.get("erc:live")?.phase, "idle", "large projects stay on the sliced idle path");
     loaded.items.splice(existingCount);
-    U.touch(project.value); U.sync(project.value); emit("change");
+    J.touch(project.value); J.sync(project.value); emit("change");
     drain();
 
     WafflePower.efficient = () => true;
     for (const f of powerFns) f({visible:true, efficient:true});
     loaded.items[0].ref = "R101";
-    U.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
+    J.record(project.value, {doc:loaded, items:loaded.items}); emit("change");
     assert.ok(!jobs.has("erc:live") && [...timers.values()].some(t => t.delay === 1500), "Efficiency retains its live ERC debounce");
     timersOut();
     assert.equal(jobs.get("erc:live")?.phase, "idle");
@@ -562,13 +562,13 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
 
     // An edit of one sheet makes no new findings of the others.
     const kept = K.violations({source: "erc"}).filter(v => v.doc === "loaded" && v.check === "schematic.unconnectedPins");
-    sheet.items[0].x += 200; U.record(project.value, {doc: sheet, items: [sheet.items[0]]}); emit("change"); drain();
+    sheet.items[0].x += 200; J.record(project.value, {doc: sheet, items: [sheet.items[0]]}); emit("change"); drain();
     assert.ok(kept.length && kept.every(v => K.violations({source: "erc"}).includes(v)), "the findings of an unchanged sheet stay the same objects");
 
     // An import swaps the project with a "change" alone, and Compile can finish before the scheduler sees it.
     const imported = A.clone(project.value);
     project.value = imported; panes.value = [imported.documents[0], imported.documents[1]];
-    U.touch(imported); U.sync(imported);
+    J.touch(imported); J.sync(imported);
     WaffleERCLive.compiled(imported, E.run(imported));
     emit("change"); drain();
     assert.ok(K.violations({source: "erc"}).some(v => v.text.includes("R101")), "a swapped project is checked again after its findings were cleared");
@@ -586,7 +586,7 @@ test("one scheduler: layout rules first, hints and live ERC at idle, abandon, sl
     const replacement = {...board, items:[]};
     project.value = {format:"atrium",name:"Replacement", library:[pkg,res], documents:[replacement]};
     panes.value = [replacement];
-    U.reset(); U.touch(project.value); U.sync(project.value);
+    U.reset(); J.touch(project.value); J.sync(project.value);
     emit("replace");
     assert.equal(closed,1,"replacement releases a pending check from the previous project");
     assert.equal(completed,0);
@@ -644,7 +644,7 @@ test("after an edit the findings of a document that left go, and the layers are 
     U.reset(); K.scheduler.reset(); K.clear(); timers.clear(); jobs.clear(); listeners.clear();
     const host = harness(project, panes);
     K.scheduler.attach(host);
-    U.touch(project.value); U.sync(project.value);
+    J.touch(project.value); J.sync(project.value);
     finding("pa", "v1"); finding("pb", "v2");
     emit("change");
     assert.deepEqual([on("pa"), on("pb")], [1, 1]);
@@ -652,11 +652,11 @@ test("after an edit the findings of a document that left go, and the layers are 
     finding("pz", "v3"); assert.equal(on("pz"), 1);
     emit("change"); assert.equal(on("pz"), 0);
     // A document taken out of the project, recorded, and one taken out before the journal recorded it.
-    project.value.documents.splice(1, 1); U.record(project.value);
+    project.value.documents.splice(1, 1); J.record(project.value);
     emit("change"); assert.deepEqual([on("pa"), on("pb")], [1, 0]);
     const c = {kind: "pcb", id: "pc", name: "C", items: []};
-    project.value.documents.push(c); U.record(project.value); finding("pc", "v4"); emit("change");
-    project.value.documents.splice(1, 1); U.touch(project.value);
+    project.value.documents.push(c); J.record(project.value); finding("pc", "v4"); emit("change");
+    project.value.documents.splice(1, 1); J.touch(project.value);
     emit("change"); assert.equal(on("pc"), 0, "an unrecorded change of the document list is looked at");
   } finally {
     K.scheduler.reset(); K.clear(); U.reset(); globalThis.setTimeout = setTimer; globalThis.clearTimeout = clearTimer; delete globalThis.WafflePower;

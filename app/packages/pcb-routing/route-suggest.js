@@ -151,7 +151,7 @@ globalThis.WaffleRouteSuggest = (() => {
     const H = host(), stamp = boardStamp();
     if (sameBoard(S.aw)) return S.aw;
     let res = null;
-    try { res = H.view?.()?.boardConnectivity?.(stamp.doc, H.defs(), globalThis.WaffleUndoStore) || H.connections?.(); }
+    try { res = H.view?.()?.boardConnectivity?.(stamp.doc, H.defs(), globalThis.WaffleJournal) || H.connections?.(); }
     catch { /* connectivity might not be available yet */ }
     const list = res?.airwires || [];
     if (S.aw?.list === list) return Object.assign(S.aw, stamp);

@@ -16,7 +16,7 @@ for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "rigid-flex"])
   require(appFile(m + ".js"));
 require(resolve(root, "tests/pcb/dense-board.js"));
-const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, V = WaffleDRCView;
+const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, V = WaffleDRCView;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const p = Waffle.project("Changed pours"), doc = p.documents.find(d => d.kind === "pcb");
 const defs = new Map(p.library.map(d => [d.id, d]));
@@ -42,13 +42,13 @@ doc.items.push(P.make(rect(1, 1, 39, 29), {id: "bottom", net: "GND", layer: "Bot
 doc.items.push(P.make(rect(2, 2, 30, 20), {id: "bottomB", net: "B", layer: "Bottom", pourIndex: 1, ...relief}));
 WaffleSignals.attach(p);
 P.apply(doc, defs, {project: p, reuse: false});
-U.reset(); U.touch(p); U.sync(p);
+U.reset(); J.touch(p); J.sync(p);
 const rules = () => R.stored(doc, p) || R.defaults();
 assert.ok(rules().list.some(r => r.type === "polygonConnect" && r.minEntries > 0), "a Polygon Connect rule asks for connected spokes");
 function hint(engine) {
-  const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, p, true);
+  const from = engine.at(), changes = J.recordedChanges(doc, from, 8192), v = J.documentVersions(doc, p, true);
   return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
-    library: v.library, pours: v.pours, floor: v.floor, project: p, journal: U,
+    library: v.library, pours: v.pours, floor: v.floor, project: p, journal: J,
     geometry: WaffleResolvedGeometry.read({kind: "editor", project: p, root: doc})};
 }
 const AFFECTED = new Set(["polygonConnect", "creepage", "returnPath", "flexLayers"]);
@@ -66,7 +66,7 @@ const removed = [], counts = {starved: 0, keepout: 0, steps: 0, refills: 0, narr
 const seedFromBatch = () => {
   const h = hint(persistent), cap = 2, batch = WaffleDRC.batch(doc, defs, rules(), {project: p, limit: cap});
   if (batch.rules.some(r => r.type === "polygonConnect" && r.count > cap)) counts.seededCapped++;
-  persistent.seed(doc, defs, rules(), batch.violations, h.to, h.outer, h.library, h.pours, p, {project: p, limit: cap, summary: batch.rules, journal: U}, h.geometry, h.floor);
+  persistent.seed(doc, defs, rules(), batch.violations, h.to, h.outer, h.library, h.pours, p, {project: p, limit: cap, summary: batch.rules, journal: J}, h.geometry, h.floor);
 };
 try {
   for (let step = 0; step < 120; step++) {
@@ -85,10 +85,10 @@ try {
     else if (q < .6) { const n = Math.floor(rnd() * 2), ko = doc.items.find(i => i.id === "ko" + n); ko.points = ko.points.map(c => [c[0] + (rnd() - .5) * 4, c[1]]); }
     else if (q < .7) { const it = pickOf(["via", "track"]); doc.items.splice(doc.items.indexOf(it), 1); removed.push(it); }
     else if (q < .75 && removed.length) doc.items.push(removed.pop());
-    U.touch(p);
+    J.touch(p);
     // Most edits refill (live pours); some leave the copper stale until a later step.
     if (rnd() < .7) { P.apply(doc, defs, {project: p}); counts.refills++; }
-    U.touch(p); U.sync(p);
+    J.touch(p); J.sync(p);
     passes.length = 0;
     const online = persistent.update(doc, defs, rules(), hint(persistent));
     const checked = passes.slice();
@@ -113,7 +113,7 @@ try {
   RF.assignStack(doc, RF.regionsResolved(doc).regionAt([35, 15]).id, "flex");
   doc.items.push({id: "run", kind: "track", net: "A", layer: "Bottom", width: .2, points: [[32, 29], [38, 29]]});
   const check = (what, expected, mode) => {
-    U.touch(p); U.sync(p);
+    J.touch(p); J.sync(p);
     const online = persistent.update(doc, defs, rules(), hint(persistent)), fresh = V.online({budget: 30});
     if (mode) assert.equal(online.mode, mode, what);
     assert.deepEqual(affected(online.violations), affected(fresh.update(doc, defs, rules(), hint(fresh)).violations), what + ": as a full check");
@@ -140,7 +140,7 @@ try {
   const preview = WaffleDRCOnline.previewTentative(doc, defs, rules(), ["moved"], {project: p, budgetMs: 60000, next: {rows: [{...moved, points: there}], removed: []}});
   assert.deepEqual(preview.violations.filter(v => v.type === "flexLayers").map(v => v.id), ["moved"], "the drag preview");
   moved.points = there;
-  U.touch(p);
+  J.touch(p);
   P.apply(doc, defs, {project: p});
   check("a track moved there with a refill", ["moved", "run"], "incremental");
 }

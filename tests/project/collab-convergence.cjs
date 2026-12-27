@@ -5,7 +5,7 @@
 //   * each replica edits an editor project in place, which incoming edits patch (preparePatch), as
 //     collab-presence.js does;
 //   * in-place item edits commit with scoped `updates` ({doc, before, after}, the shape
-//     WaffleUndoStore.itemEdits returns), structural edits with the full diff, mixed at random; the
+//     WaffleJournal.itemEdits returns), structural edits with the full diff, mixed at random; the
 //     first replica publishes everything from the real Undo journal (itemEdits {updates, structure}),
 //     so scoped structural commits, the incremental view and its verification are exercised;
 //   * definitions placed, used and deleted; block pastes and deletes, personal undo and redo, random delivery order and duplicates;
@@ -36,7 +36,7 @@ require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/transactions/undo-store.js");
 require("../../app/kernel/collab/collab-crdt.js");
 for (const name of ["source-file", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "sch-objects", "diff", "revision-review"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore, Jn = globalThis.WaffleJournal;
 const RV = globalThis.WaffleRevisionStore, P = globalThis.WaffleProposal, LATER_FIELD = "laterDesignField";
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
@@ -199,17 +199,17 @@ function run(seed, mode = "crdt") {
   const H = R[0];   // session mode: the host
   const counts = {}, trace = [], all = [];
   const note = (k) => { counts[k] = (counts[k] || 0) + 1; };
-  // The first replica publishes as the session does: from the Undo journal (WaffleUndoStore.itemEdits),
+  // The first replica publishes as the session does: from the Undo journal (WaffleJournal.itemEdits),
   // in-place and structural edits scoped ({updates, structure}), the rest with the full diff, and
   // every patch it receives recorded in the journal before the next range (rememberCursor). In
   // session mode, on odd seeds that replica is a guest: its journal-published pastes, deletes and
   // undo made while away must survive its trims (keep) and reach the host.
   const J = session && seed % 2 ? R[1] : R[0];
-  U.reset(); U.mark(J.work); J.cursor = U.itemEdits(J.work).cursor;
-  const remember = x => { if (x === J) { U.record(J.work); J.cursor = U.itemEdits(J.work, null, true).cursor; } };
+  U.reset(); U.mark(J.work); J.cursor = Jn.itemEdits(J.work).cursor;
+  const remember = x => { if (x === J) { Jn.record(J.work); J.cursor = Jn.itemEdits(J.work, null, true).cursor; } };
   const journalCommit = x => {
-    U.record(x.work);
-    const range = U.itemEdits(x.work, x.cursor, true);
+    Jn.record(x.work);
+    const range = Jn.itemEdits(x.work, x.cursor, true);
     const b = x.r.commit(x.work, {updates: range.updates, structure: range.structure});
     note(range.structure?.length ? "journal-structural" : range.updates ? "journal-in-place" : "journal-full");
     if (b?.related?.length) x.r.patch(x.work, b.related);

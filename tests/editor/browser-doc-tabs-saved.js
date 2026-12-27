@@ -19,7 +19,7 @@ module.exports = async function test(browser) {
     await page.evaluate(async () => {
       await WaffleLazy.need(["WaffleDocTabs", "WaffleUndoStore"]);
       globalThis.ATRIUM_UNDO_VERIFY = "throw";
-      const h = WaffleNavHost, T = WaffleDocTabs, U = WaffleUndoStore, p = h.project();
+      const h = WaffleNavHost, T = WaffleDocTabs, U = WaffleJournal, p = h.project();
       const board = p.documents.find(d => d.kind === "pcb"), sheet = p.documents.find(d => d.kind === "schematic");
       const via = board.items.find(i => i.kind === "via");
       globalThis.__t = {h, T, U, board, sheet, via, json: d => JSON.stringify(d)};

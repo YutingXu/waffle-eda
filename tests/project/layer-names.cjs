@@ -359,12 +359,12 @@ async function main() {
     assert.equal(passes(() => assert.deepEqual(width("inner"), [])), 0);
   });
   check("and so does one made in the editor, which keeps its verdict on the board between edits", () => {
-    const p = opened(earlier(.31)), d = boardOf(p), defs = defsOf(p), options = {project: p}, U = WaffleUndoStore, mode = P.live.mode();
+    const p = opened(earlier(.31)), d = boardOf(p), defs = defsOf(p), options = {project: p}, U = WaffleUndoStore, J = WaffleJournal, mode = P.live.mode();
     let revision = 1;
     const host = {project: () => p, doc: () => d, defs: () => defs, revision: () => revision, derive: fn => fn()};
     const width = (id, value) => {
       const before = U.mark(p), n = d.items.findIndex(i => i.id === id), item = d.items[n] = {...d.items[n], width: value};
-      U.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); U.sync(p); revision++;
+      J.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); J.sync(p); revision++;
     };
     const stale = () => P.inspectCopper(d, defs, options).stale;
     U.reset(); U.mark(p); P.live.setMode("manual"); P.live.attach(host); globalThis.WaffleNavHost = host;

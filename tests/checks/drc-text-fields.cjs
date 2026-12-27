@@ -16,7 +16,7 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
   require(appFileFrom(app, file));
 require(resolve(app, "drc-worker-source.js"));
 globalThis.document = {baseURI: "https://waffle.test/app/index.html"};
-const Now = Date, U = WaffleUndoStore, R = WaffleRules, SEED = +(process.argv[2] || 0), STEPS = +(process.argv[3] || 40);
+const Now = Date, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, SEED = +(process.argv[2] || 0), STEPS = +(process.argv[3] || 40);
 
 // A board of tracks and parts under labels and footprint texts that show fields, and its worker.
 function bench() {
@@ -58,8 +58,8 @@ function bench() {
     return port;
   });
   const ask = operation => {
-    const version = U.documentVersions(doc, project, true), outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
-    return client.check(doc, defs, project, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30});
+    const version = J.documentVersions(doc, project, true), outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
+    return client.check(doc, defs, project, J, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30});
   };
   const names = list => list.filter(v => v.type === "clearance" && v.what !== "Keep-out").map(v => [v.id, v.otherId, v.title, v.actual.toFixed(6), v.required].join(" ")).sort();
   const clone = () => {
@@ -67,7 +67,7 @@ function bench() {
     return R.drc(d, new Map(p.library.map(x => [x.id, x])), R.stored(d, p), {project: p, types: ["clearance"], checkMode: "online", limit: Infinity}).violations;
   };
   return {project, doc, sch, modes, item: id => doc.items.find(i => i.id === id),
-    edit(fn) { U.checkpoint(past, next, U.mark(project)); fn(); U.record(project); },
+    edit(fn) { U.checkpoint(past, next, U.mark(project)); fn(); J.record(project); },
     undo() { if (past.length) U.jump(past, next, U.mark(project), -1); },
     certificates: () => ask("certificates"),
     today(day) { // for the worker and the clone here, until close()

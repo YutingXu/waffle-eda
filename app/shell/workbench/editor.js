@@ -385,7 +385,7 @@
   const useRouter=()=>pcb()&&routing()&&!!globalThis.WaffleRouter;
   let keyboardPoint=false,routeStops=[],routeMode="",reverseBend=false,shortcutStatus="",wireAtCursor=false;
   const doc=()=>docById(current)||project.documents[0];
-  const documentItems=d=>globalThis.WaffleUndoStore?.documentItems?.(d,project);
+  const documentItems=d=>globalThis.WaffleJournal?.documentItems(d,project);
   // The selected object, from the journal's index of the document when it has one (it is withheld
   // while an edit is unrecorded); else by reading the list.
   const active=()=>{if(selected==null)return undefined;const d=doc();return documentItems(d)?.byId.get(selected)??d.items.find(i=>i.id===selected);};
@@ -460,7 +460,7 @@
     defsKey=key;defsOuter=outer;
   }
   function refreshDefs(force,libraryPossible=true,notifyCanvas=true){
-    const store=globalThis.WaffleUndoStore;
+    const store=globalThis.WaffleJournal;
     if(store&&store!==observedLibraryStore){
       observedLibraryStore=store;
       store.onLibraryChange?.(()=>{refreshDefs(true);if(viewportVisible&&!restoringSession)redraw(true);});
@@ -516,7 +516,7 @@
         syncHostDirty();
         if(workspaceProjects.length>1)renderExplorer();
       },
-      flush:()=>UNDO?.sync(project),
+      flush:()=>journal()?.sync(project),
       pending:setFolderPending,
       saving:setFolderSaving,
       // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
@@ -582,7 +582,7 @@
   let dirtyTold=null;
   // A folder project's unsaved state is what its session read from the journal, and an edit leaves its record to
   // whoever reads the journal next (recordLater): asking whether the project is unsaved reads it.
-  function isDirty(){if(folder())UNDO?.settleLater?.();return dirty;}
+  function isDirty(){if(folder())journal()?.settleLater();return dirty;}
   // A call that leaves the state as it was (each edit of an unsaved project) leaves the title and the marker to
   // the frame, where they follow what else changed (the project's name, the other projects).
   function dirtyState(v,forceShow=false){dirty=v;if(activeEntry)activeEntry.dirty=v;
@@ -653,7 +653,7 @@
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
     if(!undoRecorded){
-      const store=(UNDO||=globalThis.WaffleUndoStore);
+      UNDO||=globalThis.WaffleUndoStore;const store=journal();
       folderDerived=!!folder()&&!(persistDerived??source!=="pours");
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
@@ -672,7 +672,7 @@
       }finally{folderDerived=false;}
     }
     const scopeStep = scopeCheckpoint ? history.at(-1) : null; scopeCheckpoint = false;
-    if (!source && apart(()=>globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep))) {if(folder())UNDO?.record(project,{fields:["rules"]});else UNDO?.touch(project,{fields:["rules"]});}
+    if (!source && apart(()=>globalThis.WaffleWorkbench?.reviewScope?.(project,revision,scopeStep))) {if(folder())journal()?.record(project,{fields:["rules"]});else journal()?.touch(project,{fields:["rules"]});}
     apart(refreshDefs,false,source!=="pours");followAsked=markAsked=true;
     apart(refreshEdited,!source||source==="undo");
     apart(dirtyState,folder()?folder().recordedDirty:markDirty);
@@ -686,12 +686,12 @@
   // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
+  let UNDO=globalThis.WaffleUndoStore;const journal=()=>UNDO&&globalThis.WaffleJournal,revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
-    if(defsOuter!==UNDO.outer?.())syncDefinitionIndex(UNDO);
+    if(defsOuter!==journal().outer())syncDefinitionIndex(journal());
     return state;
   };
   function revisionBlocked(){
@@ -751,7 +751,7 @@
     const units0=project.units,here=snapshot(),saved=!UNDO?(target.push(here),source.pop()):tree?UNDO.adopt(history,future,here,tree):UNDO.jump(history,future,here,n),switching=current!==saved?.current;
     if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
-    const restored=UNDO?UNDO.root():JSON.parse(saved.project);
+    const restored=UNDO?journal().root():JSON.parse(saved.project);
     // The display units stay as they were: a change the restore did not make, declared as such.
     const unitsKept=restored.units!==units0;
     if(units0)restored.units=units0;else delete restored.units;
@@ -1385,7 +1385,7 @@
   }
   // The locked objects (Waffle.locks) an edit changed since `before`, its snapshot. hint: what it declared. Until the
   // undo store has loaded, the snapshot's own text has the objects as they were.
-  const lockedChanges=(before,hint)=>UNDO?UNDO.lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
+  const lockedChanges=(before,hint)=>UNDO?journal().lockedChanges(hint):before.project.includes('"locked":true')?A.locks.changes(A.locks.held(JSON.parse(before.project)),project):[];
   const lockBroken=(before,hint)=>A.locks.refused(lockedChanges(before,hint));
   // Says which locked objects refused an edit, once it is back as it was.
   function sayLocked(items){
@@ -1451,7 +1451,7 @@
       if(!WaffleRevisionRecord.sameState(before.draft,WaffleRevisionRecord.draftState(project)))opened=globalThis.WaffleBoardEdit?.followDimensions(project)||[];
       for(const d of chDocs()){const ch=CH.settle(project,d,defs);if(ch.length)followed=true;if(ch.message)chNotes.push(ch.message);}
       // A generic definition the edit took the last part from leaves the library with it (generic-definitions.js).
-      globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,UNDO);
+      globalThis.WaffleGenericDefinitions?.settle(project,touched,d0,journal());
       if(revisionBlocked())throw blocked;
       if(scope&&!wasLocked&&WaffleRevisionRecord.locked(project)){
         const store=globalThis.WaffleRevisionStore;
@@ -1459,11 +1459,11 @@
         store.checkWorkingRelease(project);
       }
     };
-    globalThis.WaffleGenericDefinitions?.before(project,UNDO);
-    try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
+    globalThis.WaffleGenericDefinitions?.before(project,journal());
+    try{if(UNDO)journal().duringEdit(apply);else apply();}
     // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored: it is answered as one refused here.
     catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return blocked.locked?sayLocked(blocked.locked):false;if(lock)return refuse(error.message);if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
-    // What settling changed, it declares itself (WaffleUndoStore.wrote); a settling that failed cannot say.
+    // What settling changed, it declares itself (WaffleJournal.wrote); a settling that failed cannot say.
     const named=settled?hintOf(touched,d0):undefined,hint=named&&opened.length?[named,opened].flat():named;
     if(followed)A.locks.settled(lockedChanges(before,hint));
     if(amending){if(UNDO)UNDO.fork(future);else future=[];}else checkpoint(before,label,targets);
@@ -1472,7 +1472,7 @@
     if(WaffleRevisionRecord.newReleases(frozenBefore,project.revisions).length)sealHistory();
     return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
   }
-  // What an edit declares, for the undo journal (undo-store.js). An empty list says only that no item's content
+  // What an edit declares, for the change journal (journal.js). An empty list says only that no item's content
   // changed; the journal then compares everything else.
   function hintOf(t,d){
     if(typeof t==="function")t=t();
@@ -1602,7 +1602,7 @@
   // The journal records the last declared edit, and what the board's own settling keeps from edit to edit
   // (board-edit.js recorded()) is brought to its position, in the frame, or before the next edit when that comes
   // first (snapshot()).
-  function followJournal(){UNDO?.settleLater?.();if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
+  function followJournal(){journal()?.settleLater();if(followAsked){followAsked=false;pcbEdit?.recorded?.();}}
   // In the frame, after the views: the hash the next action's snapshot stores (undo-store.js prepareMark).
   function prepareMark(){if(markAsked){markAsked=false;UNDO?.prepareMark?.();}}
   // The recovery snapshot an edit makes due is asked for in the frame after it (or before its project is parked):
@@ -1892,7 +1892,7 @@
   // cannot place them all.
   function guideSources(){
     const d=doc(),items=drag.items.slice(),at=new Map();
-    for(const i of items){const k=UNDO?.placeOf?.(d,i)??-1;if(k<0)return {};at.set(i,k);}
+    for(const i of items){const k=journal()?.placeOf(d,i)??-1;if(k<0)return {};at.set(i,k);}
     return {moving:items.sort((a,b)=>at.get(a)-at.get(b)),query:b=>view.query(d,defs,b)};
   }
   // Re-place the designators of moved or rotated parts (and any they now cover). Call inside edit().
@@ -4112,7 +4112,7 @@
     derive(fn,{source,touched,persistDerived}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
       const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
-      if(folder())(UNDO||=globalThis.WaffleUndoStore)?.sync?.(project);
+      if(folder()){UNDO||=globalThis.WaffleUndoStore;journal()?.sync(project);}
       try{
         fn();
         const followed=!pours&&globalThis.WaffleBoardEdit?.followDimensions(project,touched)||[];

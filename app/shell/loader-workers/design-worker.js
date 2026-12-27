@@ -10,7 +10,8 @@
   const jobs=new Map(), latest=new Map(), dispatchTurns=new Map();
   const cancelled=()=>Object.assign(Error("The design request was cancelled."),{name:"AbortError"});
   const historyLimit=8192;
-  const store=G.WaffleUndoStore=Object.freeze({
+  importScripts("../../kernel/journal/journal.js");
+  const store=G.WaffleJournal.fixed({
     root:()=>project,
     outer:()=>metadata,
     libraryVersion:()=>library,

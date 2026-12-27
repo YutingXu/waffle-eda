@@ -1998,6 +1998,12 @@ globalThis.WaffleJournal = (() => {
   }
   // Records what somebody else put into the project (fn does it), without a step. held: a drag that goes on over it, so that what
   // the drag moved is neither compared nor recorded. cold: no reader has needed a baseline. Returns the records, or null.
+  /**
+   * @param {Project} project
+   * @param {() => void} fn
+   * @param {{doc?: WaffleDocument, library?: boolean | Array<object | string>, structureChanged?: boolean, fields?: true | string[], held?: any}} [options]
+   * @param {boolean} [cold]
+   */
   function reconcile(project, fn, {doc, library = false, structureChanged = false, fields, held} = {}, cold = false) {
     const documentsOnly = structureChanged && !doc && !library && !fields;
     // Until an edit or history reader needs a baseline, a disk load is already the live state.
@@ -2263,7 +2269,7 @@ globalThis.WaffleJournal = (() => {
     gap();
   }
   function dispose() { clear(); jlog = []; libraryLog = []; sheetCaches = new WeakMap(); }
-  const api = {touch, record, sync: p => sync(p), wrote, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit, tableItemSnapshot,
+  const api = {stats: () => ({...vs}), touch, record, sync: p => sync(p), wrote, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit, tableItemSnapshot,
     root: () => root?.ref ?? pending, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, elementText, peerPatch, find,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; },
@@ -2338,12 +2344,13 @@ globalThis.WaffleJournal = (() => {
     sync, syncTold, syncWaiting() { if (dirty || scope || owed) sync(); }, settleLater, hinted, addScope, compareAll, reconcile, noted: () => dirty || !!scope,
     // A mark was taken: what follows is an edit under way. / An undo or redo left the shadow equal to the live project.
     opened() { open = true; }, restored() { settled = true; open = false; },
-    diskEpoch: () => diskEpoch, libraryVersion: () => libraryVersion, counts: () => ({...vs}), pause, activate, reset, dispose});
+    diskEpoch: () => diskEpoch, libraryVersion: () => libraryVersion, pause, activate, reset, dispose});
   }
 
-  // The journal in front, and what every reader asks: a call goes to the journal of the project in front. The first one
-  // holds no project and says so, until the undo store puts its own in front.
-  let active = create().api, owned = false;
+  // The journal in front, and what every reader asks: a call goes to the journal of the project in front. Until the undo
+  // store puts its own there (its script comes next) this one stands: it takes no project, and answers that it holds none.
+  const none = () => {};
+  let active = Object.freeze({...create().api, touch: none, record: none, recordLater: none, sync: none}), owned = false;
   const facade = {
     create,
     fixed,
@@ -2359,7 +2366,7 @@ globalThis.WaffleJournal = (() => {
   const MIRROR = new Set(["documentIndex", "itemPositions"]);   // where a mirror has a document and its objects
   function fixed(members) {
     for (const k of Object.keys(members)) if (!names.includes(k) && !MIRROR.has(k)) throw Error("A journal has no " + k);
-    const journal = Object.freeze({create, fixed, use: facade.use, unrecorded: () => false, touch() {}, ...members});
+    const journal = Object.freeze({create, fixed, use: facade.use, ...members});
     if (!owned && globalThis.WaffleJournal === facade) globalThis.WaffleJournal = journal;
     return journal;
   }

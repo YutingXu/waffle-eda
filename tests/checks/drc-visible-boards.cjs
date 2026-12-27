@@ -5,7 +5,7 @@ for (const m of ["model","nav-common","spatial","connectivity","rules","drc","dr
   "drc-waivers","undo-store","pcb-appearance","stackup","viastack","board-shape","pcb-pours","polygon-pour","stroke-font","vectorize",
   "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
+const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, rules = globalThis.WaffleRules;
 // The findings the view gave a Problems row.
 let rowsMade = 0;
 {const K = globalThis.WaffleDRCFindings; globalThis.WaffleDRCFindings = {...K, fromDRC(...args) {rowsMade++; return K.fromDRC(...args);}};}
@@ -46,7 +46,7 @@ const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d
 const types = V.online().types(), signature = list => list.map(v => JSON.stringify(v)).sort();
 const batch = d => WaffleDRCWaivers.split(d,rules.drc(d,defs(),rules.stored(d,project)||rules.defaults(),{types,limit:5000,project}).violations).active;
 const same = d => assert.deepEqual(signature(V.violations(d.id)), signature(batch(d)), d.id + " matches an independent full check");
-const edit = fn => {fn(); U.touch(project); U.sync(project); events.get("change")();};
+const edit = fn => {fn(); J.touch(project); J.sync(project); events.get("change")();};
 function debounce() {
   for (const [id, t] of [...timers]) if (t.delay === 150) {timers.delete(id); t.fn();}
 }
@@ -57,7 +57,7 @@ function finish() {
   return keys;
 }
 try {
-  U.reset(); U.touch(project); U.sync(project); V.attach(host);
+  U.reset(); J.touch(project); J.sync(project); V.attach(host);
   assert.deepEqual(finish(), ["online-drc:a", "online-drc:b"]);
   assert.deepEqual(repaints.splice(0), ["a", "b"], "publishing markers repaints the corresponding boards only");
   same(first); same(second);
@@ -158,7 +158,7 @@ try {
   edit(() => {project.library[0].footprint.pads[0].x = 0;}); assert.deepEqual(finish(), []);
   panes = [sheet, second]; events.get("panes")();
   assert.deepEqual(finish(), ["online-drc:b"]); same(second);
-  project = JSON.parse(JSON.stringify(project)); U.touch(project); U.sync(project);
+  project = JSON.parse(JSON.stringify(project)); J.touch(project); J.sync(project);
   panes = [project.documents[0], project.documents[3]];
   events.get("document")(); assert.deepEqual(V.violations(first.id), []);
   assert.deepEqual(finish(), ["online-drc:hidden"]); same(panes[1]);
@@ -167,7 +167,7 @@ try {
   const pad = (id, x, net) => ({id, kind:"pad", number:"1", x, y:0, w:1, h:1, shape:"round", layer:"Top", net});
   const moved = Array.from({length:600}, (_, k) => pad("p" + k, k * 10, "A"));
   dense.items = [...moved, pad("begin", .9, "B"), pad("end", 5990.9, "B")];
-  U.touch(project); U.sync(project); V.check();
+  J.touch(project); J.sync(project); V.check();
   const count = () => V.violations(dense.id).filter(v => v.type === "clearance").length;
   assert.equal(count(), 2);
   rowsMade = 0;
@@ -175,7 +175,7 @@ try {
   assert.equal(rowsMade, 0, "findings that are only counted have no row");
   const published = WaffleChecks.violations({scope:dense.id, source:"drc"}).length;
   for (const item of moved) item.y = 4;
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const partial = V.check({timeRemaining:() => 0}, dense);
   assert.equal(partial.mode, "partial"); assert.equal(partial.violations.filter(v => v.type === "clearance").length, 1);
   V.refresh();

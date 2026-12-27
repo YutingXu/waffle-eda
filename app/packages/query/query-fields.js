@@ -60,8 +60,8 @@ globalThis.WaffleQueryFields=(()=>{
   let declareVersion=0;
   function indexDefinitions(project,defs) {
     if(!Array.isArray(defs) || !defs.length)return null;
-    const canCache=!!project && defs===project.library && G.WaffleUndoStore?.root?.()===project;
-    const libVer=canCache ? G.WaffleUndoStore.libraryVersion?.() : null;
+    const canCache=!!project && defs===project.library && G.WaffleJournal?.root?.()===project;
+    const libVer=canCache ? G.WaffleJournal.libraryVersion?.() : null;
     if(libVer!=null) {
       const cached=defParamCache.get(defs);
       if(cached && cached.len===defs.length && cached.libVer===libVer && cached.decVer===declareVersion)return cached.data;

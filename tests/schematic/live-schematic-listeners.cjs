@@ -14,7 +14,7 @@ const host = {
 const emit = name => { for (const f of [...listeners.get(name) || []]) f(); };
 const counts = () => Object.fromEntries([...listeners].map(([name, set]) => [name, set.size]));
 globalThis.WaffleDesignWorker = {run: () => new Promise(() => {})};
-globalThis.WaffleUndoStore = {reconciledVersion: () => 0};
+globalThis.WaffleJournal = {reconciledVersion: () => 0};
 const L = globalThis.WaffleLiveSchematic;
 // The suite is synchronous: each request stays pending (the worker never answers) or is superseded by the
 // next project, and only the listeners it leaves are checked.
@@ -32,7 +32,7 @@ assert.deepEqual(counts(), {change: 1, replace: 1, "folder-owner": 1, document: 
 // that is taken back (it moves the revision alone, and the journal's count), which can leave other objects.
 let revision = 0, authored = 0, recorded = "1", waiting = false;
 Object.assign(host, {revision: () => revision, authoredRevision: () => authored});
-globalThis.WaffleUndoStore = {reconciledVersion: () => 0, recordedVersion: () => recorded, settledVersion: () => waiting ? null : recorded};
+globalThis.WaffleJournal = {reconciledVersion: () => 0, recordedVersion: () => recorded, settledVersion: () => waiting ? null : recorded};
 let asked = 0, signal;
 globalThis.WaffleDesignWorker = {run: (h, operation, args, o) => { asked++; signal = o.signal; return new Promise(() => {}); }};
 for (const [what, move, kept] of [["a refill", () => { revision++; }, true], ["an edit", () => { revision++; authored++; }, false],

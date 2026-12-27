@@ -27,7 +27,7 @@ const bootstrap = `
   importScripts("live-pour-worker.js");
   parentPort.on("message", data => globalThis.onmessage({data}));
 `;
-const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 G.Worker = Worker;
 // Bytes of a message as structured clone carries them (strings, typed arrays, numbers).
@@ -60,8 +60,8 @@ const listeners = new Set(), previous = [], future = [];
 const emit = source => { revision++; for (const fn of listeners) fn({source}); };
 const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
   on(name, fn) { if (name === "change") listeners.add(fn); }, info() {},
-  edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); },
-  derive(fn) { fn(); U.record(project); emit("pours"); }};
+  edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); },
+  derive(fn) { fn(); J.record(project); emit("pours"); }};
 const MAX = 131072 + 4096;
 
 async function fill(label) {

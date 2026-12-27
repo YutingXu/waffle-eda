@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const name of ["uuid-v7","model","hierarchy","link-record","design-query-record","calculation-records","datasheet-record","links","undo-store","proposal","butter","butter-links"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = globalThis.Waffle, L = globalThis.WaffleLinks, B = globalThis.WaffleButter, U = globalThis.WaffleUndoStore;
+const A = globalThis.Waffle, L = globalThis.WaffleLinks, B = globalThis.WaffleButter, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
 const descriptors = require("../../app/shell/commands-keymap/descriptors/links.json").commands;
 const project = A.project("Project links", []);
 const [sheet, board] = project.documents;
@@ -36,17 +36,17 @@ const base = U.mark(project);
 let events = 0;
 const off = U.onAuthored((records, dir, live) => {events++; index = L.update(index,live,records,dir);});
 note.text = "Read also " + url;
-U.record(project,{doc:sheet,items:[note]});
+J.record(project,{doc:sheet,items:[note]});
 assert.equal(index.backlinks(address).length,2);
 part.ref = "U27";
-U.record(project,{doc:sheet,items:[part]});
+J.record(project,{doc:sheet,items:[part]});
 assert.equal(L.resolve(project,address,index).target.label,"U27");
 sheet.items.splice(sheet.items.indexOf(part),1);
 board.items.push(part);
-U.record(project,[{doc:sheet,items:[part]},{doc:board,items:[part]}]);
+J.record(project,[{doc:sheet,items:[part]},{doc:board,items:[part]}]);
 assert.equal(L.resolve(project,address,index).target.documentId,board.id);
 board.items.push({...part});
-U.record(project,{doc:board,items:[part]});
+J.record(project,{doc:board,items:[part]});
 // Bad imports can carry repeated IDs in different owners. Resolution must distinguish them.
 index.put({owner:sheet.id,objectId:part.id,documentId:sheet.id,kind:"part",label:"Copy"});
 assert.equal(L.resolve(project,address,index).status,"ambiguous");
@@ -193,7 +193,7 @@ assert.equal(run("anchor",{kind:"net",documentId:board.id,ownerId:track.id},"pro
     const {ops} = run(command,args,"proposal");
     P.apply(project,P.guarded(project,"butter.links."+command,ops));
     U.checkpoint(history,future,before);
-    U.record(project);
+    J.record(project);
   };
   const checked = (oldCount,newCount) => {
     const fresh = L.fromProject(project), target = L.parse(newTarget);
@@ -257,7 +257,7 @@ async function authoredBacklinkParity() {
     const before = U.mark(design);
     P.apply(design,P.guarded(design,"butter.query.save-query",ops));
     U.checkpoint(history,future,before);
-    U.record(design,hint);
+    J.record(design,hint);
   };
   const targets = [r1.id,r2.id,doc.id];
   const parity = () => {
@@ -292,7 +292,7 @@ async function authoredBacklinkParity() {
   doc.items.push(callout,calc,note);
   design.rules = {list:[rule]};
   design.savedViews = [view,inlineView];
-  U.record(design);
+  J.record(design);
   parity();
   assert.deepEqual(kinds(r1.id),["calculation","callout","richtext","rule","savedQuery","savedView","savedView"]);
   assert.deepEqual(kinds(r2.id),["calculation"]);
@@ -315,7 +315,7 @@ async function authoredBacklinkParity() {
   assert.equal(kinds(r2.id).includes("savedQuery"),true);
 
   doc.items.splice(doc.items.indexOf(r2),1);
-  U.record(design,{doc,items:[r2]});
+  J.record(design,{doc,items:[r2]});
   parity();
   assert.equal(L.resolve(design,target(r2.id),live).status,"missing-object");
   assert.equal(kinds(r2.id).includes("savedQuery"),true);

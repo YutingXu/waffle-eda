@@ -16,7 +16,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text", "vectorize", "stackup", "net-intent", "signals", "query",
   "hierarchy", "calculation-intent", "calculation-core", "note-fields", "query-fields", "rules", "project-rules", "viastack", "board-shape", "polygon-pour", "undo-store"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore;
+const P = WafflePolygonPour, I = P._internal, T = WafflePCBText, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const GAP = .3, only = process.argv[2]; // (a case's name runs that case alone)
 let passed = 0;
@@ -131,7 +131,7 @@ test("a text turned to stay upright makes the pour stale where its ink moves, an
 test("a field that shows something else makes the pour stale, and undo makes it current again", () => {
   const b = board([label("shows", 6, 8, "=C1.Value"), label("named", 6, 20, ".Revision"), part("cap", 50, 20, {ref: "C1", value: "1u"}), part("own", 12, 30)], [chip]);
   b.project.parameters = {Revision: "A"};
-  const back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  const back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); J.record(b.project); };
   U.reset();U.mark(b.project);
   assert.equal(T.projectItem(find(b, "named"), b.project, null, b.doc).text, "A");
   edit(() => fill(b));
@@ -222,7 +222,7 @@ test("a pour that both a one-layer pad's hole and a text reach needs one fill, a
 });
 
 test("a field that shows nothing now, on a part with such a hole, is signed alike by the kept signing and a full one", () => {
-  const b = drilledBoard(true), back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); U.record(b.project); };
+  const b = drilledBoard(true), back = [], forward = [], edit = f => { U.checkpoint(back, forward, U.mark(b.project)); f(); J.record(b.project); };
   U.reset();U.mark(b.project);edit(() => fill(b));
   const kept = () => I.signedKept(b.doc, b.defs, b.project).signatures, full = () => P.polygonSignatures(b.doc, b.defs, {project: b.project}), poured = {...b.doc.pcbDrawing.pourSignatures};
   assert.deepEqual(kept(), poured);
@@ -281,7 +281,7 @@ test("a preference that letters text another way makes its pour stale without an
   require(appFile("sch-appearance.js"));
   const b = board([label("bar", 6, 8, "\\RESET")]), options = {project: b.project}, back = [], forward = [];
   U.reset();U.mark(b.project);U.checkpoint(back, forward, U.mark(b.project));
-  const repour = () => { P.apply(b.doc, b.defs, options); U.record(b.project); };
+  const repour = () => { P.apply(b.doc, b.defs, options); J.record(b.project); };
   try {
     repour();repour();clears(b, "bar");
     for (const single of [false, true]) {
@@ -304,9 +304,9 @@ test("the canvas asks again whether the copper is current when its text prints s
   try {
     for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "stale"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "stale"],
       ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "stale"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
-      P.apply(doc, defs, {project});U.record(project);view.invalidate(doc, []);
+      P.apply(doc, defs, {project});J.record(project);view.invalidate(doc, []);
       assert.equal(shown(), "source", "filled before " + what);
-      change();U.record(project);
+      change();J.record(project);
       assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "stale", what);
     }
   } finally { P.live.setMode(mode);WaffleSchAppearance.singleNegation(true, true);U.reset(); }
@@ -368,8 +368,8 @@ test("a mention on copper is printed as written, also once a notebook has loaded
     for (const m of ["link-record", "mentions"]) require(appFile(m + ".js"));
     assert.equal(WaffleNoteFields.resolveInlineText("{@C1.SDA}", b.project, b.doc), "@C1.1", "a note shows the pin");
     assert.equal(shown(), "{@C1.SDA} 1u");
-    find(b, "pin").x += 1;U.record(b.project);fill(b);clears(b, "pin");
-    find(b, "pin").x -= 1;U.record(b.project);fill(b);clears(b, "pin");
+    find(b, "pin").x += 1;J.record(b.project);fill(b);clears(b, "pin");
+    find(b, "pin").x -= 1;J.record(b.project);fill(b);clears(b, "pin");
     assert.equal(b.doc.pcbDrawing.pourSignatures.top, signed);assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), copper);
   } finally { globalThis.WaffleMentions = alone;U.reset(); }
 });

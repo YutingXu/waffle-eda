@@ -578,7 +578,7 @@ function make4LayerProject() {
     const {proj, doc} = make4LayerProject();
     let unit = "mm";
     const stage = elt();
-    WaffleUndoStore.record(proj);
+    WaffleJournal.record(proj);
     const v = V.open({doc, stage, project: proj, revision: () => 1, units: () => unit});
     run(timers); run(frames);
 
@@ -1075,7 +1075,7 @@ function make4LayerProject() {
     // Add a stiffener via a rigid-flex substack? Or test stiffener batch translucency directly via a rigid-flex board with stiffener.
     let unit = "mm", rev = 1;
     const stage = elt();
-    WaffleUndoStore.record(proj);
+    WaffleJournal.record(proj);
     const v = V.open({doc, stage, project: proj, revision: () => rev, units: () => unit});
     run(timers); run(frames);
 
@@ -1090,7 +1090,7 @@ function make4LayerProject() {
       const mark = WaffleUndoStore.mark(proj);
       fn();
       WaffleUndoStore.checkpoint(hist, future, mark, label);
-      WaffleUndoStore.record(proj);
+      WaffleJournal.record(proj);
       rev++;
     };
 

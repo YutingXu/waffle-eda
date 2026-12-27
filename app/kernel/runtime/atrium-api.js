@@ -953,7 +953,7 @@ globalThis.WaffleAPI = (() => {
       return !!entry;
     }
     function guardRevision(live, ids) {
-      const U = globalThis.WaffleUndoStore, docs = live.documents.filter(d => ids === "all" || ids.has(d.id));
+      const U = globalThis.WaffleJournal, docs = live.documents.filter(d => ids === "all" || ids.has(d.id));
       const stamp = d => {
         const v = U?.documentVersions?.(d, live);
         return v && [v.floor, v.items, v.outer, v.pours, v.library, v.project, v.parameters];

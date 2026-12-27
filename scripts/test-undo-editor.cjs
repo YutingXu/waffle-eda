@@ -38,10 +38,10 @@ const {chromium}=require("playwright-core");
       b.outline=[[0,0],[40,0],[40,30],[0,30]];
       await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(s.id);h.setTool("select");
       globalThis.WaffleStartPage?.close();
-      h.view().fit(s,h.defs());h.redraw();WaffleUndoStore.record(p);WaffleUndoStore.prime();
+      h.view().fit(s,h.defs());h.redraw();WaffleJournal.record(p);WaffleUndoStore.prime();
     });
     const snapshot=()=>page.evaluate(()=>JSON.stringify(WaffleNavHost.project()));
-    const scoped=()=>page.evaluate(()=>{WaffleUndoStore.sync();return WaffleUndoStore.stats().scoped;});
+    const scoped=()=>page.evaluate(()=>{WaffleJournal.sync();return WaffleJournal.stats().scoped;});
     async function step(label,fn) {
       const initial=await snapshot(), was=await scoped();
       await fn();
@@ -167,7 +167,7 @@ const {chromium}=require("playwright-core");
         }
       }
       await h.replaceProject(p,{force:true,dirty:false});h.selectDocument(first.id);
-      WaffleUndoStore.record(p);WaffleUndoStore.prime();
+      WaffleJournal.record(p);WaffleUndoStore.prime();
     });
     const pinNames=()=>page.evaluate(()=>["first","second","untouched"].map(id=>{
       const h=WaffleNavHost,part=h.docById(id).items.find(i=>i.kind==="part");
@@ -221,7 +221,7 @@ const {chromium}=require("playwright-core");
     assert.deepEqual(await revisionState(),frozen,"the frozen edit leaves the project and Undo/Redo history untouched");
     await addSheet(); // Direct placement checkpoints before adding the document and changing the active tab.
     assert.deepEqual(await revisionState(),frozen,"the direct checkpoint restores the frozen project, tab, selection and history");
-    assert.deepEqual(await page.evaluate(()=>{const s=WaffleUndoStore.stats();return [globalThis.ATRIUM_UNDO_VERIFY,s.verified>0,s.missed,s.mismatch];}),["throw",true,0,0]);
+    assert.deepEqual(await page.evaluate(()=>{const s={...WaffleJournal.stats(),...WaffleUndoStore.stats()};return [globalThis.ATRIUM_UNDO_VERIFY,s.verified>0,s.missed,s.mismatch];}),["throw",true,0,0]);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log("PASS Chrome caught the verification fault; editor edits, drag cancellations and undo/redo were exact");

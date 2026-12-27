@@ -751,7 +751,7 @@ globalThis.WaffleCollabPresence = (() => {
     // The project and the session's replica hold the same now.
     function rememberCursor(session) {
       if (session.editProject !== host.project()) return;
-      session.editCursor = G.WaffleUndoStore?.itemEdits?.(session.editProject, null, true)?.cursor;
+      session.editCursor = G.WaffleJournal?.itemEdits?.(session.editProject, null, true)?.cursor;
       session.shared = G.WaffleUndoStore?.savedMark?.(session.editProject);
     }
     // A session shares one draft. The project can go on to another one in place (a revision command, a proposal, a
@@ -775,7 +775,7 @@ globalThis.WaffleCollabPresence = (() => {
     }
     // Whether the Undo journal holds something the session does not have. Asked besides the events (commitTimer): a
     // document read from the folder is in the project before any event tells of it.
-    const unsent = session => G.WaffleUndoStore?.itemEdits?.(session.editProject)?.cursor !== session.editCursor;
+    const unsent = session => G.WaffleJournal?.itemEdits?.(session.editProject)?.cursor !== session.editCursor;
     // Publishes what the project holds and the session does not have yet. False when the session is over.
     function settle() {
       const session = S;
@@ -836,7 +836,7 @@ globalThis.WaffleCollabPresence = (() => {
           const docs = host.project().documents;
           if (!host.docById(host.currentId()) && docs.length) host.selectDocument(docs[0].id);
         }, {touched: plan.scopes, persistDerived: true});
-        if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleUndoStore?.peerPatch) G.WaffleUndoStore.peerPatch(project, apply); else apply();
+        if (fromPeer && G.WaffleLabs?.butterEnabled("visualHistory") && G.WaffleJournal?.peerPatch) G.WaffleJournal.peerPatch(project, apply); else apply();
         // What followed the patch here is shared as well, after the edits the patch belongs to.
         const b = followed?.length && session.r.commit(project, {followed});
         if (b) queueMicrotask(() => publish(session, b, b.related));
@@ -1378,14 +1378,14 @@ globalThis.WaffleCollabPresence = (() => {
       }
       clearTimeout(commitTimer); commitTimer = 0;
       if (!S?.r || S.applying) return;
-      const session = S, project = session.editProject, journal = project === host.project() ? G.WaffleUndoStore : null;
+      const session = S, project = session.editProject, open = project === host.project();
       // What the folder put in is another window's work: this person's Undo leaves it, and no lock takes it back. It goes
       // first and by itself, so an edit made since is still this person's own. (An edit of the same objects goes with it.)
       // The window is patched once both are in the shared design: until then that design lacks the edit, and a patch would
       // take the edit back.
-      const outside = journal?.outsideSince?.(session.shared), brought = outside && session.r.commit(outside.project, {recordUndo: false});
-      const range = journal?.itemEdits?.(project, outside ? outside.cursor : session.editCursor, true);
-      const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleUndoStore?.reconciledVersion?.();
+      const outside = open ? G.WaffleUndoStore?.outsideSince(session.shared) : null, brought = outside && session.r.commit(outside.project, {recordUndo: false});
+      const range = open && G.WaffleJournal?.itemEdits(project, outside ? outside.cursor : session.editCursor, true);
+      const recordUndo = !!outside || session.shared?.diskEpoch === G.WaffleJournal?.reconciledVersion?.();
       const locked = recordUndo ? softLocked() : new Map();
       let refused = new Set();
       const reconcile = ops => refused = new Set([...session.r.touches({ops})].filter(id => locked.has(id)));

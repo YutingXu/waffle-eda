@@ -163,12 +163,12 @@ function scopeMark() {
     R.drc = function (doc, ...a) { pc.drc.calls++; pc.drc.items += doc?.items?.length || 0; return drc.call(this, doc, ...a); };
     R.pcWrapped = true;
   }
-  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const seq = U.changed(board, null).seq, st = U.stats();
   return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.WaffleRules?.pcWrapped};
 }
 function scopeSince(m) {
-  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const range = U.changed(board, m.seq), st = U.stats();
   return {fullSyncs: st.full - m.full, scopedSyncs: st.scoped - m.scoped, journalIds: range.ids ? range.ids.size : "unknown",
     drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped: m.drcWrapped};

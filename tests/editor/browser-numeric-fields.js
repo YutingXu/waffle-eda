@@ -50,7 +50,7 @@ const selectNow=(page,ids)=>page.evaluate(ids=>{WaffleNavHost.select(ids);Waffle
 // 150 ms late) waits for that value, which lands through the Tab path on the object, document and selection
 // it was typed for. Then the press acts: it selects, drags or opens what it pressed, as its own Undo step.
 const undoVerify=process.env.ATRIUM_UNDO_VERIFY ?? "throw";
-const noMissedHints=async page=>{if(undoVerify)assert.equal(await page.evaluate(()=>globalThis.WaffleUndoStore?.stats?.().missed ?? 0),0,"undo hints missed a change");};
+const noMissedHints=async page=>{if(undoVerify)assert.equal(await page.evaluate(()=>globalThis.WaffleJournal?.stats?.().missed ?? 0),0,"undo hints missed a change");};
 const slowCalculations=(page,ms=150)=>page.evaluate(async ms=>{
   const real=globalThis.WaffleCalculations || await WaffleLazy.need("WaffleCalculations");
   globalThis.WaffleCalculations=Object.freeze({...real,fieldExpression:async(...args)=>{await new Promise(r=>setTimeout(r,ms));return real.fieldExpression(...args);}});

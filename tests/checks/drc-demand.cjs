@@ -6,7 +6,7 @@ for (const m of ["project-session", "model", "nav-common", "spatial", "connectiv
   "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "drc-findings", "i18n", "checks", "drc-live", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store", "waivers", "drc-waivers"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
-const V = WaffleDRCView, K = WaffleChecks, U = WaffleUndoStore, fixes = WaffleDRCFixes;
+const V = WaffleDRCView, K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, fixes = WaffleDRCFixes;
 const inspector = WaffleDRCInspector, markers = WaffleDRCMarkers, length = WaffleLength;
 const deck = id => ({kind:"pcb", id, name:id, outline:[[-10, -10], [20, -10], [20, 20], [-10, 20]], items:[
   {kind:"track", id:"end", layer:"Top", net:"OPEN", width:.25, points:[[0, 0], [3, 0]]}
@@ -18,7 +18,7 @@ const emit = name => {for (const fn of events.get(name) || []) fn();};
 let document = deck("first"), panes = [document], project = {}, home = true, requested = 0, release, paint;
 function install(...docs) {
   project = {format:"atrium", name:"Native DRC demand", documents:[sheet, ...docs], library:[]};
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
 }
 const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d => ({docId:d.id})),
   docById:id => project.documents.find(d => d.id === id), defs:() => defs, units:() => "mm", invalidate() {}, invalidateDocument() {},
@@ -56,12 +56,12 @@ async function test() {
   assert.equal(V.check(), null); assert.equal(requested, 0, "disabled Online DRC does not load diagnostics");
   V.setEnabled(true);
   document.ruleCheckSelection = {online:["netAntennae", "courtyard"], batch:[]};
-  U.record(project);
+  J.record(project);
   assert.ok(V.check());
   assert.equal(requested, 0, "a disabled online check selection leaves the optional module cold");
   assert.deepEqual(V.violations(document.id), [], "the fixture has no ordinary findings");
   delete document.ruleCheckSelection;
-  U.record(project);
+  J.record(project);
   assert.equal(V.check(null, deck("inactive")), null);
   assert.equal(requested, 0, "a board without a pane cannot demand diagnostics");
 
@@ -121,7 +121,7 @@ async function manualOnlineSelection() {
   panes = [board]; install(board);
   project.rules = WaffleRules.create();
   project.rules.list.find(r => r.type === "viaStyle").holeMin = .25;
-  U.record(project);
+  J.record(project);
   jobs.clear();
 
   const manual = await V.run();
@@ -137,7 +137,7 @@ async function manualOnlineSelection() {
   assert.equal(jobs.size, 0, "a settled journal-backed result does not queue again");
 
   board.ruleCheckSelection.batch = extras;
-  U.record(project);
+  J.record(project);
   const reusable = await V.run();
   assert.ok(hasViaStyle(reusable.violations));
   K.scheduler.plan("drc", {now:true});
@@ -145,14 +145,14 @@ async function manualOnlineSelection() {
   assert.deepEqual(V.violations(board.id), complete, "the reusable seed holds the same findings");
 
   board.ruleCheckSelection.batch = [...extras, "viaStyle"];
-  globalThis.WaffleUndoStore = undefined;
+  globalThis.WaffleJournal = undefined;
   try {
     const withoutJournal = await V.run();
     assert.equal(hasViaStyle(withoutJournal.violations), false);
     assert.ok(K.scheduler.pending("drc", board), "a host without a journal still queues its online check");
     settle();
     assert.ok(hasViaStyle(V.violations(board.id)));
-  } finally {globalThis.WaffleUndoStore = U;}
+  } finally {globalThis.WaffleJournal = J;}
   console.log("PASS manual batch selection restores online-only findings through the scheduler");
 }
 async function waivedIsNoProblem() {
@@ -162,7 +162,7 @@ async function waivedIsNoProblem() {
   await V.run();
   const width = V.violations(board.id).find(v => v.type === "width"), count = K.problemReport(project).total;
   WaffleDRCWaivers.add(board, width, {note:"checked with the fab"});
-  U.record(project);
+  J.record(project);
   await V.run();
   assert.equal(K.problemReport(project).total, count - 1, "a waived violation is no problem");
   assert.deepEqual(K.violations({waived:"only"}).map(v => v.check), ["layout.width"], "and is listed as waived");
@@ -181,7 +181,7 @@ async function manualPublicationContinues() {
   project.rules.list.find(r => r.type === "viaStyle").holeMin = .25;
   project.rules.list.push({id:"length", type:"length", name:"Trace length", comment:"", enabled:true,
     priority:1, scope:WaffleDesignQueryRecord.selector("all"), max:20});
-  U.record(project);
+  J.record(project);
   emit("document");
 
   const savedLazy = globalThis.WaffleLazy;
@@ -248,7 +248,7 @@ async function manualPublicationContinues() {
     settle();
     assert.ok(inspector.isOpen());
     board.items[0].width = .25;
-    U.record(project);
+    J.record(project);
     emit("change");
     assert.deepEqual(visible(), [], "a committed board edit immediately clears stale findings");
     assert.equal(K.meta(board.id, "drc")?.pending, true);
@@ -315,7 +315,7 @@ async function stagedColdShorts() {
 
     const obsolete = jobs.get(key);
     cross.points = [[2,-1],[2,1]];
-    U.record(project); emit("change");
+    J.record(project); emit("change");
     K.scheduler.plan("drc", {now:true});
     assert.equal(cancelled, 1, "a committed edit closes the obsolete iterator");
     obsolete.fn(() => true, {timeRemaining:() => 100});
@@ -333,7 +333,7 @@ async function stagedColdShorts() {
     assert.notDeepEqual(newShort, oldShort, "the published short belongs to the new board revision");
 
     board.ruleCheckSelection.batch = [...board.ruleCheckSelection.online, "width"];
-    U.record(project); emit("change");
+    J.record(project); emit("change");
     globalThis.document = {getElementById:id => id === "status-problems" ? badge : null, addEventListener() {}, removeEventListener() {}};
     const manual = await V.run();
     assert.ok(manual.complete);

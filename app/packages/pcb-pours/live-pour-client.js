@@ -478,7 +478,7 @@ globalThis.WaffleLivePourClient = (() => {
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));
-    try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
+    try {return await client.check(doc,defs,project,globalThis.WaffleJournal,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
   return Object.freeze({create,check,versionsFor,sameVersions});

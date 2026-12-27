@@ -18,7 +18,7 @@ const {appFile} = require("../tests/support/app-source-paths.cjs");
 const O = require("../tests/support/pour-oracle.cjs");
 for (const m of ["lazy", "i18n", "geometry", "land-contours", "nav-common", "undo-store", "edit-summary", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "length-tuning", "rooms"]) require(appFile(m + ".js"));
 const args = process.argv.slice(2), flag = n => args.includes(n);
-const U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules, K = R.kit, A = Waffle;
+const U = WaffleUndoStore, J = WaffleJournal, E = WaffleEditSummary, R = WaffleRules, K = R.kit, A = Waffle;
 const TYPES = ["clearance", "polygonConnect", "width"];
 const now = () => performance.now(), gc = () => { if (globalThis.gc) { gc0(); gc0(); } }, gc0 = () => globalThis.gc();
 const heap = () => { gc(); return process.memoryUsage().heapUsed; };
@@ -121,7 +121,7 @@ function measureBoard(name, make) {
   const out = {board: name, objects: doc.items.length, kinds: {}, load: r3(now() - t)};
   for (const i of doc.items) out.kinds[i.kind] = (out.kinds[i.kind] || 0) + 1;
   out.regions = doc.pcbDrawing?.pours?.length || 0;
-  t = now(); U.reset(); U.touch(project); U.sync(project); out.journalStart = r3(now() - t);
+  t = now(); U.reset(); J.touch(project); J.sync(project); out.journalStart = r3(now() - t);
   E.reset(doc);
   // Rules.
   const compile = () => R.compiled(doc, {defs, project});
@@ -173,7 +173,7 @@ function measureBoard(name, make) {
       // Today's consumers hold the objects as they were in their tables.
       if (!m) for (const item of items) for (const key of Object.keys(tables)) tables[key].set(item.id, own[key](item));
       for (const item of items) move(item, d);
-      let t0 = now(); U.record(project, {doc, items}); const journal = now() - t0;
+      let t0 = now(); J.record(project, {doc, items}); const journal = now() - t0;
       const before = E.stats();
       t0 = now(); const S = E.of(doc, cursor, env); const of = now() - t0;
       // (The journal starts over after 8,192 records; every reader then starts over with it.)
@@ -192,7 +192,7 @@ function measureBoard(name, make) {
       // The same edit as the consumers take it today. Each reads the journal for itself
       // (Design Insights through its caller, the fix extras and the query index directly) …
       // with the versions of everything outside the items, to know whether its tables still stand …
-      t0 = now(); for (let k = 0; k < 3; k++) { U.recordedChanges(doc, cursor.seq, 8192); const x = U.documentVersions(doc, project, true); void [x.floor, x.outer, x.project, x.parameters, x.library].join("/"); } const reads = now() - t0;
+      t0 = now(); for (let k = 0; k < 3; k++) { J.recordedChanges(doc, cursor.seq, 8192); const x = J.documentVersions(doc, project, true); void [x.floor, x.outer, x.project, x.parameters, x.library].join("/"); } const reads = now() - t0;
       // … and derives the object as it is, to compare with its table.
       t0 = now();
       for (const item of items) for (const key of Object.keys(tables)) { const was = tables[key].get(item.id), next = own[key](item); void was; tables[key].set(item.id, next); }
@@ -211,9 +211,9 @@ function measureBoard(name, make) {
   if (flag("--drc")) {
     try {
       for (const file of WaffleLazy.files(["WaffleDRC", "WaffleDRCView", "WaffleResolvedGeometry"])) require(appFile(file));
-      const engine = WaffleDRCView.online(), rules = R.stored(doc, project) || R.defaults(), v = () => U.documentVersions(doc, project, true);
-      const hint = from => { const ch = U.changed(doc, from, 8192), x = v(); return {from, to: ch.seq, ids: ch.ids, items: ch.items, outer: [x.floor, x.outer, x.project, x.parameters, x.library].join("/"), library: x.library, pours: x.pours, floor: x.floor, project, journal: U}; };
-      let t0 = now(), at = U.changed(doc, null).seq;
+      const engine = WaffleDRCView.online(), rules = R.stored(doc, project) || R.defaults(), v = () => J.documentVersions(doc, project, true);
+      const hint = from => { const ch = J.changed(doc, from, 8192), x = v(); return {from, to: ch.seq, ids: ch.ids, items: ch.items, outer: [x.floor, x.outer, x.project, x.parameters, x.library].join("/"), library: x.library, pours: x.pours, floor: x.floor, project, journal: J}; };
+      let t0 = now(), at = J.changed(doc, null).seq;
       const first = engine.update(doc, defs, rules, hint(null));
       out.drc = {first: {mode: first.mode, ms: Math.round(now() - t0), violations: first.violations.length}, edits: {}};
       for (const kind of ["part", "via", "track"]) {
@@ -221,9 +221,9 @@ function measureBoard(name, make) {
         if (!item) continue;
         const runs = [];
         for (const d of [.254, -.254]) {
-          move(item, d); U.record(project, {doc, items: [item]});
+          move(item, d); J.record(project, {doc, items: [item]});
           t0 = now(); const r = engine.update(doc, defs, rules, hint(at)); runs.push({mode: r.mode, why: r.why, ms: Math.round((now() - t0) * 10) / 10});
-          at = U.changed(doc, null).seq;
+          at = J.changed(doc, null).seq;
         }
         out.drc.edits[kind] = runs;
       }

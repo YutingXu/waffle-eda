@@ -228,7 +228,7 @@ globalThis.WaffleLandContours=(()=>{
   // Which shapes join which pads follows from the footprint alone: worked out once for each, on each side.
   let footprintJoins = new WeakMap(), joinsVersion;
   function joinsOf(fp, part, doc, defs, on = "") {
-    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.(), layer = part.layer || "Top", copper = copperLookup(doc,defs);
+    const store = globalThis.WaffleJournal, version = store?.libraryVersion?.(), layer = part.layer || "Top", copper = copperLookup(doc,defs);
     if (version !== joinsVersion) {joinsVersion = version;footprintJoins = new WeakMap();}
     const unrecorded = store?.unrecorded?.();let sides = unrecorded ? null : footprintJoins.get(fp);
     if (sides && (sides.pads !== fp.pads || sides.shapes !== fp.shapes)) sides = null;

@@ -13,7 +13,6 @@
   "kernel/geometry/board-shape-core.js|catch": 1,
   "kernel/geometry/mask-openings.js|catch": 1,
   "kernel/journal/journal.js|catch": 3,
-  "kernel/journal/journal.js|dependency": 1,
   "kernel/model/model.js|catch": 4,
   "kernel/model/net-ties.js|catch": 1,
   "kernel/model/signals.js|catch": 14,

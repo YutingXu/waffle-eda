@@ -818,7 +818,7 @@ globalThis.WaffleRules = (() => {
     const plans = scopePlans(Q => queryContext = Q.context(project, cx?.doc, {domain:"pcb", defs:cx?.defs,...(cx?.store&&{store:cx.store}),allowUnknown:true,
       // The public board-only rule API already has its document and library.
       // A project context supplies its own authority-partitioned geometry.
-      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:cx?.store||globalThis.WaffleUndoStore}) : undefined,
+      geometry:!project && cx?.doc ? globalThis.WaffleDesignQueryGeometry?.create({doc:cx.doc,defs:cx.defs,journal:cx?.store||globalThis.WaffleJournal}) : undefined,
       resolveRef({family,name,binding}) {
         // A saved binding follows its stable ID, including through rename and
         // deletion. Only an ephemeral name may come from an unsaved rule set.
@@ -1535,7 +1535,7 @@ globalThis.WaffleRules = (() => {
     const fresh=()=>compile(migrate(rules),{doc:board,defs:options.defs,project:options.project,explicit:rules!==source,...storeEnv});
     const E=rules===source&&globalThis.WaffleEditSummary;
     if(!E)return fresh();
-    const env={project:options.project,...storeEnv},storeKey=store||globalThis.WaffleUndoStore;
+    const env={project:options.project,...storeEnv},storeKey=store||globalThis.WaffleJournal;
     let at=null;
     try{at=E.cursor(board,env);}catch{at=null;}
     if(!at?.stamp)return fresh();
@@ -1677,7 +1677,7 @@ globalThis.WaffleRules = (() => {
     "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
     "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
     "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
-    "WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+    "WaffleEngine","WaffleEditSummary","WaffleJournal","WaffleDRC"])]);
   // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
   const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
     globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest];

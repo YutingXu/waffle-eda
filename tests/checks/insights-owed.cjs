@@ -24,7 +24,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
   "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(P.appFile(m + ".js"));
-const U = WaffleUndoStore, I = WaffleInsights;
+const U = WaffleUndoStore, J = WaffleJournal, I = WaffleInsights;
 // A heavy check of its own: tracks thinner than .15 mm.
 I.register({id: "testHeavyOwed", kind: "pcb", severity: "tip", title: "Thin", why: "test", scope: "net", heavy: true,
   run: (ctx, scope) => ctx.doc.items.filter(i => i.kind === "track" && i.width < .15 && (!scope || scope.nets.has(i.net)))
@@ -46,9 +46,9 @@ function settle() {
 }
 const owed = () => [...(UI.engine().state("b")?.owed || [])];
 const thin = () => UI.current().some(x => x.check === "testHeavyOwed");
-const edit = fn => { fn(); U.touch(project); U.sync(project); emit("change"); settle(); };
+const edit = fn => { fn(); J.touch(project); J.sync(project); emit("change"); settle(); };
 
-U.reset(); U.touch(project); U.sync(project);
+U.reset(); J.touch(project); J.sync(project);
 settle();
 assert.ok(UI.lastPass(), "Insights ran on the board");
 assert.ok(!thin() && owed().length === 0, "the first pass runs every check");
@@ -81,7 +81,7 @@ assert.equal(timers.size + jobs.size, 0, "and left no timer armed");
   globalThis.performance = {now: () => at};
   const change = source => { for (const f of listeners.get("change")) f({source}); };
   const waits = () => [...timers.values()].map(t => t.delay).filter(Boolean); // (0: a plan of the scheduler, where there is no MessageChannel)
-  const widen = () => { board.items[0].width += .01; U.touch(project); U.sync(project); };
+  const widen = () => { board.items[0].width += .01; J.touch(project); J.sync(project); };
   try {
     widen(); change("edit");
     assert.deepEqual(waits(), [400], "a small board's pass starts soon");

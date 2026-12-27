@@ -7,7 +7,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "source-file", "altium-ids", "pcb-pours", "pcb-import", "sexpr", "io", "board-shape", "step-import", "step-export", "undo-store", "view3d", "jobs", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const corpus = require("./fixtures.json").projects, requested = process.argv[2], root = process.argv[3] || path.join(os.homedir(), ".cache/waffle/altium-fidelity");
 require("../support/3d-geometry.cjs"); require("../support/inline-worker.cjs")();
-const options = {deterministic: true, generated: false}, A = Waffle, S = WaffleSTEP, V = Waffle3D, U = WaffleUndoStore;
+const options = {deterministic: true, generated: false}, A = Waffle, S = WaffleSTEP, V = Waffle3D, U = WaffleUndoStore, J = WaffleJournal;
 async function measure(fixture) {
   const member = fixture.assets.flatMap(a => a.members || a).find(f => /\.pcbdoc$/i.test(f.path || ""));
   const input = fs.readFileSync(path.join(root, fixture.id, fixture.revision, path.basename(member.path)));
@@ -19,9 +19,9 @@ async function measure(fixture) {
   const cache = V.meshFor(project, doc, 0, false), sources = doc.bodyModels.filter(a => !a.assetId);
   assert.equal(cache.bodyBytes, 0); assert.equal(cache.pendingBodies.size, sources.length);
   assert.ok(cache.model.parts.filter(p => p.model?.asset).every(p => !p.model.data && !p.model.text));
-  track.width += .01; U.checkpoint(history, future, before, "Track width"); U.record(project, {doc, items: [track]});
+  track.width += .01; U.checkpoint(history, future, before, "Track width"); J.record(project, {doc, items: [track]});
   assert.equal(V.meshFor(project, doc, 1, false), cache);
-  U.jump(history, future, U.mark(project), -1); U.record(project, {doc, items: [track]});
+  U.jump(history, future, U.mark(project), -1); J.record(project, {doc, items: [track]});
   assert.equal(V.meshFor(project, doc, 2, false), cache); assert.equal(cache.bodyBytes, 0);
   const records = doc.items.flatMap(i => i.bodies3d || []).concat(doc.bodies3d || []);
   await V.loadBodyMeshes(cache, WaffleSTEPJobs);

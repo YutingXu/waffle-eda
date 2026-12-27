@@ -103,7 +103,7 @@ globalThis.WaffleInsightsUI = (() => {
   // A document's journal stamp includes the sheets when an enabled check reads schematic evidence.
   function stampOf(d) {
     if (workerSchematic(d)) {
-      const project = host.project(), versions = G.WaffleUndoStore?.projectDocumentVersions?.(project, true);
+      const project = host.project(), versions = G.WaffleJournal?.projectDocumentVersions?.(project, true);
       if (!versions) return null;
       const v0 = versions[0];
       return JSON.stringify([v0.floor, v0.project, v0.library, project.documents.flatMap((sheet, index) => {
@@ -111,7 +111,7 @@ globalThis.WaffleInsightsUI = (() => {
         return sheet.kind === "schematic" || sheet.kind === "pcb" ? [[sheet.id, v.items, v.outer]] : [];
       })]);
     }
-    const U = G.WaffleUndoStore, p = host.project(), out = [], docs = [d];
+    const U = G.WaffleJournal, p = host.project(), out = [], docs = [d];
     if (d.kind === "schematic" || readsSheets(d.kind)) {
       for (const sheet of p?.documents || []) if (sheet !== d && sheet.kind === "schematic") docs.push(sheet);
     }
@@ -147,7 +147,7 @@ globalThis.WaffleInsightsUI = (() => {
       docs: () => { const d = host.doc(); return d && ["pcb", "schematic"].includes(d.kind) ? [d] : []; },
       // What a pass compares before it publishes, or a kept pass would end for nothing and no other be planned: a
       // sheet's its stamp and the disk's count, a board's the full revision, which every refill moves (null).
-      reads(d) { const stamp = workerSchematic(d) ? stampOf(d) : null; return stamp && stamp + G.WaffleUndoStore.reconciledVersion(); },
+      reads(d) { const stamp = workerSchematic(d) ? stampOf(d) : null; return stamp && stamp + G.WaffleJournal.reconciledVersion(); },
       // Heavy checks an Efficiency-mode pass skipped are owed (the engine's state, which a replan keeps):
       // a pass is due for them when heavy checks may run, the delayed heavy pass (o.heavy) or any pass
       // outside Efficiency mode (turning it off cancels that delayed pass, and the stamp is unchanged).
@@ -168,7 +168,7 @@ globalThis.WaffleInsightsUI = (() => {
   }
   function* start(d, o) {
     if (!enabled || !d || !["pcb", "schematic"].includes(d.kind)) return;
-    const remote = workerSchematic(d), U = G.WaffleUndoStore;
+    const remote = workerSchematic(d), U = G.WaffleJournal;
     const opts = {skipHeavy: efficient() && !o.heavy, allSignals: pref("insights.allSignals", false) === true, force: !!o.force};
     const project = host.project(), initialStamp = stampOf(d), disk = U?.reconciledVersion?.();
     const sameRevision = G.WaffleProjectSession.holdRevision(host, remote && initialStamp != null);

@@ -40,7 +40,7 @@ G.WaffleWorkerPool = {
     new Function("require", "module", "process", workerData)();
     parentPort.on("message", data => globalThis.onmessage({data}));`, {eval: true, workerData: source}))
 };
-const A = Waffle, P = WafflePolygonPour, S = WaffleSchAppearance, U = WaffleUndoStore, M = WaffleFormat2Model;
+const A = Waffle, P = WafflePolygonPour, S = WaffleSchAppearance, U = WaffleUndoStore, J = WaffleJournal, M = WaffleFormat2Model;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], defs = new Map(), date = new Date(Date.UTC(2026, 11, 25));
 
 // A Top pour round \RESET, and a pad it joins by too few spokes.
@@ -54,7 +54,7 @@ function design() {
     {id: "text", kind: "label", layer: "Top", x: 8, y: 14, angle: 0, size: 2, text: "\\RESET"},
     {id: "pad", kind: "pad", number: "1", layer: "Top", net: "GND", shape: "rect", x: 1.9, y: 1.9, w: 1.4, h: 1.4}];
   WaffleSignals.attach(project);
-  return {project, doc, fill(more) { P.apply(doc, defs, {project, reuse: false, ...more}); U.record(project); }, stale: () => P.stale(doc, defs, {project})};
+  return {project, doc, fill(more) { P.apply(doc, defs, {project, reuse: false, ...more}); J.record(project); }, stale: () => P.stale(doc, defs, {project})};
 }
 const prefer = on => S.singleNegation(on, true);
 
@@ -65,7 +65,7 @@ for (const operation of ["batch", "online"]) test("the design rule worker, " + o
   const b = design(), session = {}, seen = [];
   U.reset(); U.mark(b.project);
   const check = async () => {
-    const version = U.documentVersions(b.doc, b.project, true);
+    const version = J.documentVersions(b.doc, b.project, true);
     const r = await WaffleLivePourClient.check(b.doc, defs, b.project, () => true, {operation, checkMode: operation, ...(operation === "online" && {version, outer: version.outer})}, session);
     return (r.result?.violations ? r.result : r).violations.map(v => v.type).sort();
   };

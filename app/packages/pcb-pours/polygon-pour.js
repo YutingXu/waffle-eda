@@ -3627,7 +3627,7 @@ globalThis.WafflePolygonPour=(()=>{
   // copy of a board, it has none, and every object reads as gone (broken-reference): the board is then measured as it
   // stands, by a store of this compile's own.
   function compileRules(doc,defs,options){
-    const G=globalThis,J=G.WaffleUndoStore,rules=pourRules(doc,options),project=options?.project;
+    const G=globalThis,J=G.WaffleJournal,rules=pourRules(doc,options),project=options?.project;
     const compile=store=>G.WaffleRules.compiled(doc,{rules,defs,project,...store});
     try{
       if(J?.unrecorded?.()&&WafflePCBPours.measuredCopper(rules,fillRuleTypes)&&(!project||J.root?.()===project)&&!editorDrag())J.sync?.();
@@ -8692,7 +8692,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(H?.doc?.()!==doc||!liveEnabled()||!canMirrorBoard(doc,H.project?.()))return;
     for(const id of [...REUSE.byDocument.get(doc)?.keys()||[]])dropReuseEntry(id);
   }
-  const journalOf=()=>REUSE.journal||globalThis.WaffleUndoStore||null;
+  const journalOf=()=>REUSE.journal||globalThis.WaffleJournal||null;
   function reuseRun(doc,defs,options,connect){
     if(!REUSE.on||options.reuse===false||options.keyed||options.items||typeof options.clearanceFor==="function")return null;
     options=heldRules(doc,options);
@@ -10112,7 +10112,7 @@ globalThis.WafflePolygonPour=(()=>{
     if (!options.detached && !options.derived) {
       const bases = copperBases(doc, next, repoured);
       writeBases(doc, bases);
-      globalThis.WaffleUndoStore?.wrote?.(repourHint(doc, [...bases.keys()]));
+      globalThis.WaffleJournal?.wrote?.(repourHint(doc, [...bases.keys()]));
     } else {
       const bases = result.bases = replacedBases(doc, next, repoured);
       // A copy of the board shares its rows with the board: a row whose basis changes is copied first.
@@ -10423,7 +10423,7 @@ globalThis.WafflePolygonPour=(()=>{
   };
   // The kept pass by itself (tests): its signatures and what it kept, or null where nothing is kept.
   function signedKept(doc,defs,project){
-    const keep=keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleUndoStore));
+    const keep=keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleJournal));
     if(!keep)return null;
     const signatures=polygonSignatures(doc,defs,{project,area:keep.area,keepItemHashes:keep.keepItemHashes});
     keep.done();
@@ -10473,7 +10473,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A board the undo store follows is remembered by its versions whether or not the editor shows it
     // (a second board in a split view, read by every connectivity pass): its versions move with every
     // edit of it, shown or not. The shown board while a drag moves its objects in place is not.
-    const undo=G.WaffleUndoStore,tracked=!!project&&plain&&undo?.root?.()===project&&!(shown&&H.drag?.()?.before);
+    const undo=G.WaffleJournal,tracked=!!project&&plain&&undo?.root?.()===project&&!(shown&&H.drag?.()?.before);
     const version=tracked?undo.documentVersions?.(doc,project,true):null;
     const outer=version?undo.outer():null;
     const environment=version||rev!=null&&!tracked?copperModules(H,project,undo):null;
@@ -10738,7 +10738,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Include those derived fields in the next checkpoint, even if the user edits a different sheet.
   function noteAdoption(doc,hint,liveHost){
     if(liveHost?.derive){liveHost.derive(()=>{},{source:"pours",touched:hint});return;}
-    const undo=globalThis.WaffleUndoStore,project=undo?.root?.();
+    const undo=globalThis.WaffleJournal,project=undo?.root?.();
     if(project?.documents?.includes(doc))undo.touch(project,hint);
   }
   function adopt(doc,defs,options={},repair=true,publication){

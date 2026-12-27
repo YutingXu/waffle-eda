@@ -44,7 +44,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      // Poured regions are replaced, never edited in place (polygon-pour.js; undo-store.js shares them the same
+      // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
       // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
       // poured copper and join every region's copper as text. The message to the worker copies them when sent.
       change.settings = fields(doc, (k, v) => k === "items" ? undefined :
@@ -63,14 +63,14 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (doc) {
         const change = get(doc.id, doc.kind);
         if (n.path === "items" && r.t === "e") {
-          const store=globalThis.WaffleUndoStore,proof=store?.tableCellEdit?.(r,dir);
+          const store=globalThis.WaffleJournal,proof=store?.tableCellEdit?.(r,dir);
           const next=store?.tableItemSnapshot?.(r,dir)??(dir>0?r.after:r.before);
           add(change,r.ref.id,next,proof);
         } else if (n.path === "items" && r.t === "s") {
           const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
           for (const [, item] of removed) if (item?.id) add(change, item.id, null);
           for(const [,item,saved] of inserted)if(item?.id){
-            const next=globalThis.WaffleUndoStore?.tableItemSnapshot?.(saved)??saved;
+            const next=globalThis.WaffleJournal?.tableItemSnapshot?.(saved)??saved;
             add(change,item.id,next);
           }
         } else if (n.path === "" && r.t === "k" && r.key === "items") {
@@ -463,7 +463,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       };
       // (Closing the project can end a drag: that edit is recorded, for the draft, before the session stops listening.)
       ctx.adopt(session, () => { journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
-      journal = U.currentInstance();
+      journal = globalThis.WaffleJournal.currentInstance();
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
       leave.commit();

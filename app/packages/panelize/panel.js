@@ -1304,7 +1304,7 @@ globalThis.WafflePanel = (() => {
       const id=projectedItem(projection,owner), prior=projection.records.get(id);
       const inst=projection.instances.get(owner.instancePath[0]);
       if(!prior || !inst || !projection.project.documents.includes(inst.board))return false;
-      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleUndoStore.documentItems(inst.board,projection.project)?.byId);
+      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleJournal?.documentItems(inst.board,projection.project)?.byId);
       const source=boards.get(inst.board)?.get(owner.id);
       if(!source)return false;
       updates.push([prior.item,occurrenceItem(source,inst,defs,nextDefs)]);

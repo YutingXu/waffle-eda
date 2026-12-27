@@ -35,13 +35,13 @@ const creep = list => list.filter(v => v.type === "creepage");
 const fullCheck = () => creep(R.drc(pcb, defs, rules, {types: V.online().types(), limit: 5000}).violations);
 assert.equal(fullCheck().length, 0, "with the track in place, the pour keeps 4.3 mm to ground");
 
-const E=V.online(), U=WaffleUndoStore;
+const E=V.online(), U=WaffleUndoStore, J = WaffleJournal;
 function update(){
-  U.record(p);
-  const v=U.documentVersions(pcb,p,true), from=E.at(), {seq,ids,items}=U.recordedChanges(pcb,from);
+  J.record(p);
+  const v=J.documentVersions(pcb,p,true), from=E.at(), {seq,ids,items}=J.recordedChanges(pcb,from);
   const geometry=WaffleResolvedGeometry.read({kind:"editor",project:p,root:pcb});
   return E.update(pcb,defs,rules,{from,to:seq,ids,items,outer:[v.floor,v.outer,v.project,v.library].join("/"),
-    library:v.library,floor:v.floor,pours:v.pours,project:p,journal:U,geometry});
+    library:v.library,floor:v.floor,pours:v.pours,project:p,journal:J,geometry});
 }
 let r=update();
 assert.equal(r.mode, "full");
@@ -66,7 +66,7 @@ const key = v => JSON.stringify([v.type, v.ruleId, v.id, v.otherId, v.title, v.a
 assert.deepEqual(marks.map(key).sort(), full.map(key).sort(), "the online result equals a full check");
 
 pcb.items.find(i => i.id === "hv").points = rect(5,5,45,24);
-U.record(p);
+J.record(p);
 refill();
 r=update();
 assert.equal(r.mode,"incremental");
@@ -81,17 +81,17 @@ assert.deepEqual(creep(r.violations).map(key).sort(),edited.map(key).sort(),"an 
   pcb.items.find(i => i.id === "hv").points = rect(5, 5, 45, 25);
   pcb.items.push(gone);
   // (as live pours refill: only the poured copper is written)
-  const live = () => { PP.apply(pcb, defs, {project: p, derived: true}); U.record(p); };
-  const near = R.stored(pcb, p), checked = () => { const v = U.documentVersions(pcb, p, true), {seq, ids, items} = U.recordedChanges(pcb, E.at());
-    return E.update(pcb, defs, near, {from: E.at(), to: seq, ids, items, outer: [v.floor, v.outer, v.project, v.library].join("/"), library: v.library, floor: v.floor, pours: v.pours, project: p, journal: U}); };
+  const live = () => { PP.apply(pcb, defs, {project: p, derived: true}); J.record(p); };
+  const near = R.stored(pcb, p), checked = () => { const v = J.documentVersions(pcb, p, true), {seq, ids, items} = J.recordedChanges(pcb, E.at());
+    return E.update(pcb, defs, near, {from: E.at(), to: seq, ids, items, outer: [v.floor, v.outer, v.project, v.library].join("/"), library: v.library, floor: v.floor, pours: v.pours, project: p, journal: J}); };
   live(); checked();
   pcb.items.splice(pcb.items.indexOf(gone), 1);
-  U.record(p);
+  J.record(p);
   assert.equal(creep(checked().violations).length, 0, "before the refill the pour is where it was");
   const history = [], future = [], before = U.mark(p);
   pcb.items.push(track("far", "OBST", [[50, 38], [55, 38]]));
-  U.checkpoint(history, future, before, "add"); U.record(p);
-  assert.ok(U.jump(history, future, U.mark(p), -1)); U.record(p);
+  U.checkpoint(history, future, before, "add"); J.record(p);
+  assert.ok(U.jump(history, future, U.mark(p), -1)); J.record(p);
   live();
   r = checked();
   assert.equal(r.mode, "copper", "nothing but the copper changed since the last check");

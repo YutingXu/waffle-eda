@@ -7,7 +7,7 @@ for (const mod of ["uuid-v7","model","source-file","format-2-codec","format-2-un
   "parts","pcb-draw","altium-rules","component-classes","stackup","board-shape","net-intent","signals","rules","project-rules",
   "dfa","length-tuning","sch-objects","hierarchy","multichannel","net-ties","messages","erc","design-query","undo-store",
   "proposal","butter-query-service","viastack","z-clearance"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
-const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleQueryService:Q,WaffleRules:R,WaffleUndoStore:U} = globalThis;
+const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleQueryService:Q,WaffleRules:R,WaffleUndoStore:U, WaffleJournal: J} = globalThis;
 const root = path.join(__dirname,"../fixtures/design-query/query-proof");
 const read = file => fs.readFileSync(path.join(root,file));
 const manifest = M.parse(read("Query proof.waffle"));
@@ -18,13 +18,13 @@ for (const member of members) {
   else project.documents.push(M.document(file,{name:member.name}));
 }
 const board = project.documents.find(d => d.id === "analog"), power = project.documents.find(d => d.id === "power");
-const scope = {project,documentId:board.id,enabled:true,store:U};
+const scope = {project,documentId:board.id,enabled:true,store:J};
 const local = 'track where width <= 0.2 and net.name = "Rail"';
 const copper = 'pad on layer Top near U3 within 1 mm';
 const rows = r => r.rows.map(x => x.id);
 const rc = u => ({languageVersion:1,source:u});
 const sha = r => F.sha256(F.serialize(r));
-const get = doc => U.recordedChanges(doc).seq;
+const get = doc => J.recordedChanges(doc).seq;
 const wait = () => new Promise(resolve => setTimeout(resolve,0));
 
 async function main() {
@@ -32,7 +32,7 @@ async function main() {
   const h = [], f = [], edit = (fn,items) => {
     const before = U.mark(project);
     fn(); U.checkpoint(h,f,before);
-    U.record(project,{doc:board,items});
+    J.record(project,{doc:board,items});
   };
   const live = () => ({...scope,revision:get(board),getRevision:() => get(board)});
   assert.deepEqual(Object.keys(await Q.search(local,{project})),["status","complete","diagnostic"]);
@@ -244,7 +244,7 @@ async function documentStates() {
   for (let i=0;i<400;i++) pcb.items.push({id:"field-"+i,kind:"pad",number:"1",shape:"rect",layer:"Top",w:.1,h:.1,x:x+i%20*.4,y:y+Math.floor(i/20)*.4});
   U.reset(p); U.mark(p);
   const contexts = async (revision,opts = {}) => {
-    const read = [], result = await Q.search("part",{project:p,enabled:true,store:U,revision,...opts,onProjection:({context}) => read.push(context)});
+    const read = [], result = await Q.search("part",{project:p,enabled:true,store:J,revision,...opts,onProjection:({context}) => read.push(context)});
     assert.equal(result.complete,true,JSON.stringify(result.diagnostic));
     return read;
   };
@@ -266,9 +266,9 @@ async function documentStates() {
   assert.equal((await contexts(1,{documentId,authority:readers[8]}))[0],own[8]);
   assert.notEqual((await contexts(1,{documentId,authority:readers[0]}))[0],own[0],"the oldest of nine is let go");
   // One revision can stand over several journal positions: each part of a position names another state.
-  const position = {...U.documentVersions(pcb,p)};
+  const position = {...J.documentVersions(pcb,p)};
   let library = 1;
-  const journal = {...U,documentVersions:() => ({...position}),libraryVersion:() => library};
+  const journal = {...J,documentVersions:() => ({...position}),libraryVersion:() => library};
   const at = async () => (await contexts(2,{documentId,store:journal}))[0];
   let last = await at();
   assert.equal(await at(),last);
@@ -293,7 +293,7 @@ async function documentStates() {
     const said = ({snapshotId,visited,cursor,...rest}) => ({...rest,after:cursor?.after});
     const queries = ["pad near U3 within 4 mm","pad where not near U3 within 4 mm"];
     // Without a journal another revision of one kind's rows ends the search, so the later request asks another kind.
-    for (const [store,later] of [[U,"pad"],[{},"object"]]) for (const [k,query] of queries.entries()) {
+    for (const [store,later] of [[J,"pad"],[{},"object"]]) for (const [k,query] of queries.entries()) {
       const next = query.replace("pad",later), whole = said(await run(query,10,store)), expected = said(await run(next,10,store));
       assert.equal(whole.complete,true,JSON.stringify(whole.diagnostic));
       assert.ok(whole.count > 100);
@@ -309,10 +309,10 @@ async function documentStates() {
     const pad = pcb.items.at(-1);
     for (const query of queries) {
       let turns = 0;
-      const cut = await run(query,1000,U,{yieldTask:async () => {
+      const cut = await run(query,1000,J,{yieldTask:async () => {
         if (++turns !== 1) return;
-        U.mark(p); pad.x += .01; U.record(p,{doc:pcb,items:[pad]});
-        assert.equal((await run(query,1001,U)).complete,true);
+        U.mark(p); pad.x += .01; J.record(p,{doc:pcb,items:[pad]});
+        assert.equal((await run(query,1001,J)).complete,true);
       }});
       assert.equal(cut.complete,false,"a search across an edit does not pass for the edited board");
     }
@@ -419,8 +419,8 @@ async function narrowPartitions() {
   pcb.items.push(...scalarOrder.slice().reverse().map(id=>({...edge,id,net:"Ordering"})));
   U.reset(p);
   U.mark(p);
-  const undo=[],redo=[],seq=()=>U.recordedChanges(pcb).seq;
-  const options=()=>({project:p,documentId:pcb.id,enabled:true,store:U,revision:seq(),getRevision:seq});
+  const undo=[],redo=[],seq=()=>J.recordedChanges(pcb).seq;
+  const options=()=>({project:p,documentId:pcb.id,enabled:true,store:J,revision:seq(),getRevision:seq});
   const source='track where width <= 8 mil and net.name = "Rail" and (layer = "Top" or width < 4 mil)';
   const fields=["width","net.name","layer"];
   const comparable=result => result.rows.map(row=>[row.id,{...row.fields}]);
@@ -432,7 +432,7 @@ async function narrowPartitions() {
     assert.equal(result.complete,true);
     return result;
   }
-  let ctx=WaffleDesignQuery.context(p,pcb,{store:U,revision:seq()});
+  let ctx=WaffleDesignQuery.context(p,pcb,{store:J,revision:seq()});
   const {plan}=WaffleDesignQuery.compile('part where designator = "TP1"',ctx);
   const parts=await IQ.documentIndex(p,pcb,ctx,plan,options());
   assert.equal(parts.lookup(IQ.idOf({docId:pcb.id,id:edge.id})),undefined,"Part searches leave track rows unprojected.");
@@ -462,7 +462,7 @@ async function narrowPartitions() {
   const beforeWidth=U.mark(p);
   edge.width=.2;
   U.checkpoint(undo,redo,beforeWidth);
-  U.record(p,{doc:pcb,items:[edge]});
+  J.record(p,{doc:pcb,items:[edge]});
   const expired=await Q.search(source,{...options(),fields,budget:{remaining:0,deadline:Infinity}});
   assert.equal(expired.status,"budget");
   const stopPatch=new AbortController();
@@ -479,7 +479,7 @@ async function narrowPartitions() {
   let prior=U.mark(p);
   edge.net="Renamed";
   U.checkpoint(undo,redo,prior);
-  U.record(p,{doc:pcb,items:[edge]});
+  J.record(p,{doc:pcb,items:[edge]});
   const changed=await Q.search(source,{...options(),fields});
   assert.equal(changed.visited,1);
   assert.deepEqual(comparable(changed),comparable(await full()));
@@ -494,7 +494,7 @@ async function narrowPartitions() {
   const note={id:"new-note",kind:"graphic",layer:"Top Silk",shape:"text",x:0,y:0,text:"Review"};
   pcb.items.push(note);
   U.checkpoint(undo,redo,prior);
-  U.record(p,{doc:pcb,items:[note]});
+  J.record(p,{doc:pcb,items:[note]});
   const unrelated=await Q.search(source,{...options(),fields});
   assert.equal(unrelated.visited,0);
   assert.deepEqual(comparable(unrelated),restored);
@@ -503,7 +503,7 @@ async function narrowPartitions() {
   const thin=pcb.items.find(row=>row.id==="rail-thin");
   edge.width=thin.width=.25;
   U.checkpoint(undo,redo,prior);
-  U.record(p,{doc:pcb,items:[edge,thin]});
+  J.record(p,{doc:pcb,items:[edge,thin]});
   const bulk=await Q.search(source,{...options(),fields});
   assert.equal(bulk.visited,2);
   assert.equal(bulk.count,0);
@@ -545,10 +545,10 @@ async function editedParity() {
   const edit = (doc,items,fn) => {
     const before = U.mark(p);
     fn(); U.checkpoint(h,f,before);
-    U.record(p,{doc,items});
+    J.record(p,{doc,items});
   };
   const run = (source,doc,fields,instanceId) => Q.search(source,{project:p,enabled:true,documentId:doc.id,fields,instanceId,
-    revision:U.recordedChanges(pcb).seq});
+    revision:J.recordedChanges(pcb).seq});
   const cold = (source,doc,fields,instanceId) => Q.search(source,{project:structuredClone(p),enabled:true,documentId:doc.id,fields,instanceId});
   const probes = ["track where paired", 'track where signal.name = "Data"', 'track where polarity = "+"'];
   const signalCounts = async expected => {
@@ -603,7 +603,7 @@ async function editedParity() {
   assert.equal((await run('part where designator = "R1_CH1"',child,fields,one)).count,1);
   const before = U.mark(p);
   p.multichannel = {naming:"index"};
-  U.checkpoint(h,f,before); U.record(p,{project:true});
+  U.checkpoint(h,f,before); J.record(p,{project:true});
   assert.equal((await run('part where designator = "R101"',child,fields,one)).count,1);
   assert.equal((await run('part where designator = "R1_CH1"',child,fields,one)).count,0);
 }

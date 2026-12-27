@@ -8,7 +8,7 @@ for(const name of ["spatial","pcb-appearance","stackup","pcb-pours","board-shape
   "canvas-board-batches","pdf","print","fab-outputs","dfm","step-export","view3d","edit-selection","undo-store",
   "format-2-closure","folder-project-engine","import-sidecars","project-archive","browser-project","folder-project"])require(appFile(name+".js"));
 
-const A=Waffle,PCB=WafflePCBAppearance,U=WaffleUndoStore;
+const A=Waffle,PCB=WafflePCBAppearance,U=WaffleUndoStore, J = WaffleJournal;
 const project=nativeCAD("saved-mirror"), doc=project.documents.find(doc=>doc.kind==="pcb"), part=doc.items[0];
 const defs=new Map(project.library.map(def=>[def.id,def])), saved=defs.get(part.def), source=defs.get(saved.mirrorOf);
 const polygon=source.footprint.pads[0].poly;
@@ -27,8 +27,8 @@ function immutable(value){
   Object.freeze(value);
 }
 immutable(project);
-U.reset();U.record(project);
-const version=U.documentVersions(doc,project);
+U.reset();J.record(project);
+const version=J.documentVersions(doc,project);
 
 let unopened=0;
 defs.set("unused",{id:"unused",footprint:{get pads(){unopened++;return [];}}});
@@ -74,7 +74,7 @@ const paste=WaffleEditSelection.prepare(project,doc,clipboard,defs);
 assert.equal(paste.items[0].def,part.def,"copy in the same project still reuses the definition");
 paste.cancel();
 assert.equal(JSON.stringify(project),stored,"draw, physical model and copy leave stored data unchanged");
-assert.deepEqual(U.documentVersions(doc,project),version,"the committed cursor stayed clean");
+assert.deepEqual(J.documentVersions(doc,project),version,"the committed cursor stayed clean");
 
 const missing=new Map([[saved.id,saved]]);
 assert.equal(PCB.readDefinition(missing,saved.id,doc),saved,"a missing source keeps the retained definition");

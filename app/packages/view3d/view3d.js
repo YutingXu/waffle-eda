@@ -472,7 +472,7 @@ void main(){
   const BODY_MODULES = ["WaffleSTEP", "WaffleBoardShape", "WaffleStackup", "WaffleRigidFlex", "WaffleGeometryMaterial"];
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
-  const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
+  const versionsOf = (project, doc, committed) => globalThis.WaffleJournal?.documentVersions?.(doc, project, committed) ?? null;
   const nativeBodyKey = asset => asset?.model && !asset.zlib && !asset.stepText
     ? [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/") : null;
   function excludedParts(project, doc) {
@@ -481,7 +481,7 @@ void main(){
     return excluded;
   }
   function meshGeometry(project, doc, revision, versions, c) {
-    const R = globalThis.WaffleResolvedGeometry, U = globalThis.WaffleUndoStore;
+    const R = globalThis.WaffleResolvedGeometry, U = globalThis.WaffleJournal;
     if (!R) throw Error("Load the resolved geometry module before requesting a 3D mesh.");
     if (versions || U?.verifiedDocumentVersion?.(doc) != null)
       return R.read({kind: "editor", project, root: doc});
@@ -494,7 +494,7 @@ void main(){
   const profile = (geometry, doc) => geometry.owner({documentId: doc.id, instancePath: [], kind: "board"})
     ?.features.filter(f => f.key.role === "profile").map(({ink, polarity}) => [ink, polarity]) || [];
   function bodyChanges(c, doc, geometry, change) {
-    const parts = new Set(), items = globalThis.WaffleUndoStore?.documentItems?.(doc, c.project)?.byId;
+    const parts = new Set(), items = globalThis.WaffleJournal?.documentItems?.(doc, c.project)?.byId;
     let board = !c.profile.length && change.bounds.length > 0;
     for (const owner of change.owners) {
       if (owner.kind === "board") {
@@ -1385,7 +1385,7 @@ void main(){
       } : buildMesh;
       try {
         const versions = versionsOf(project, d, true);
-        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.WaffleUndoStore?.root() === project) {
+        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.WaffleJournal?.root() === project) {
           waitForJournal();
           return;
         }

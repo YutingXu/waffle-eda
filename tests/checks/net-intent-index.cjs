@@ -155,9 +155,9 @@ test("completion: the missing partner, the next and missing bus member, rails in
 test("incremental: the journal patches a board part and skips a sheet's non-electrical edits; suggestions recompute only touched buckets", () => {
   const D = design([{def: "conn", ref: "J1", nets: ["USB_DP", "USB_DM", "VBUS", "GND"]}], {labels: ["D0", "D1", "D2", "A0", "A1", "A2"]});
   for (let k = 0; k < 40; k++) D.pcb.items.push({id: "b" + k, kind: "part", def: "two", ref: "R" + k, x: k, y: 0, angle: 0, pinNets: {1: "N" + k + "_P", 2: "N" + k + "_N"}});
-  // A minimal undo store: the journal of changed ids per document, as WaffleUndoStore.changed reports it.
+  // A minimal undo store: the journal of changed ids per document, as WaffleJournal.changed reports it.
   let seq = 0, lib = 0; const log = [];
-  globalThis.WaffleUndoStore = {
+  globalThis.WaffleJournal = {
     documentVersions: (doc) => ({seq, items: log.filter(e => e.doc === doc).length, library: lib}),
     changed(doc, since) { const ids = new Set(), items = new Map(); for (const e of log.slice(since)) if (e.doc === doc) { ids.add(e.id); const live = doc.items.find(i => i.id === e.id); if (live) items.set(e.id, live); } return {seq, ids, items}; }
   };
@@ -178,30 +178,30 @@ test("incremental: the journal patches a board part and skips a sheet's non-elec
     assert.deepEqual([st1.patched, st1.sheets, st1.boards], [1, 0, 0]);
     const s1 = X.suggest(D.p);
     assert.ok(X.stats().buckets <= 3, "only the touched stems: " + X.stats().buckets);
-    globalThis.WaffleUndoStore = undefined;
+    globalThis.WaffleJournal = undefined;
     const fresh = X.facts(D.p);
     const flat = F => JSON.stringify([...F.names].map(([n, e]) => [n, e.n, e.board]).sort(), null, 0) + JSON.stringify([...F.boardPins].map(([n, s]) => [n, [...s].map(p => p.ref + p.number).sort()]).sort());
     assert.ok(flat(F1) === flat(fresh), "the patched facts equal a fresh build");
     assert.deepEqual(kinds(s1), kinds(X.suggest(D.p)));
     assert.ok(kinds(s1).includes("diff:M3") && !kinds(s1).includes("diff:N3") && !kinds(s1).includes("diff:N6"));
     assert.ok(s0.length > 0);
-  } finally { globalThis.WaffleUndoStore = undefined; }
+  } finally { globalThis.WaffleJournal = undefined; }
 });
 
 test("netless board edits preserve the merged facts with a complete journal", () => {
   const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]);
   require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
-  const U = globalThis.WaffleUndoStore;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
   const track = {id:"loose",kind:"track",layer:"Top",width:.2,points:[[2,2],[10,2]]};
   const project = D.p, board = D.pcb;
-  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); };
+  const edit = fn => { U.mark(project); fn(); J.touch(project); J.sync(project); };
   const counts = F => [...F.names].map(([net, entry]) => [net, entry.n, entry.board]).sort();
   const current = () => {
     const F = X.facts(project);
     assert.deepEqual(counts(F), counts(X.facts(structuredClone(project))));
     return F;
   };
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   try {
     const first = current();
     edit(() => board.items.push(track));
@@ -226,21 +226,21 @@ test("netless board edits preserve the merged facts with a complete journal", ()
     edit(() => { board.items.pop(); });
     assert.ok(!current().names.has("FEEDBACK"), "removing a netted track removes its fact");
     const recorded = current();
-    globalThis.WaffleUndoStore = {...U, changed: () => ({ids:null})};
+    globalThis.WaffleJournal = {...J, changed: () => ({ids:null})};
     assert.notEqual(current(), recorded, "an unavailable change journal rebuilds the facts");
-  } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
+  } finally { U.reset(); globalThis.WaffleJournal = undefined; }
 });
 
 test("a compile mask placed, switched or resized re-reads the sheet: its parts' pins and labels leave the facts", () => {
-  const D = design([{def:"two",ref:"R1",nets:["VIN","EN"]}]), file = require("../support/app-source-paths.cjs").appFile("undo-store.js");
-  delete require.cache[require.resolve(file)]; require(file);
-  const U = globalThis.WaffleUndoStore, project = D.p, part = D.sch.items.find(i => i.kind === "part");
-  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); return X.facts(project); };
+  const D = design([{def:"two",ref:"R1",nets:["VIN","EN"]}]), {appFile} = require("../support/app-source-paths.cjs");
+  for (const name of ["journal.js", "undo-store.js"]) { const file = appFile(name); delete require.cache[require.resolve(file)]; require(file); }
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, project = D.p, part = D.sch.items.find(i => i.kind === "part");
+  const edit = fn => { U.mark(project); fn(); J.touch(project); J.sync(project); return X.facts(project); };
   const pinned = F => [...F.pins].flatMap(([net, set]) => [...set].map(q => q.ref + "." + q.number + "@" + net)).sort();
   const fresh = () => pinned(X.facts(structuredClone(project)));
   const mask = {id: "mask", kind: "compilemask", x: part.x - 20, y: part.y - 20, w: 40, h: 40};
   D.sch.items.push({id: "loose", kind: "netlabel", text: "VMASKED", x: part.x + 5, y: part.y + 5});
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   try {
     assert.deepEqual(pinned(X.facts(project)), ["R1.1@VIN", "R1.2@EN"]);
     assert.ok(X.facts(project).names.has("VMASKED"));
@@ -249,18 +249,18 @@ test("a compile mask placed, switched or resized re-reads the sheet: its parts' 
     assert.deepEqual(pinned(edit(() => { mask.enabled = false; })), ["R1.1@VIN", "R1.2@EN"], "a mask switched off");
     assert.deepEqual(pinned(edit(() => { delete mask.enabled; })), fresh(), "and on again");
     assert.deepEqual(pinned(edit(() => { mask.w = mask.h = 1; })), ["R1.1@VIN", "R1.2@EN"], "a mask resized off R1");
-  } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
+  } finally { U.reset(); globalThis.WaffleJournal = undefined; }
 });
 
 test("shape: kept while an edit only adds to or takes from named nets; a new or gone name, a pin or a two-pin part changes it", () => {
   // The conventions and the creepage voltages are kept while F.shape is; what they read must move it.
-  const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]), file = require("../support/app-source-paths.cjs").appFile("undo-store.js");
-  delete require.cache[require.resolve(file)]; require(file);
-  const U = globalThis.WaffleUndoStore, project = D.p, board = D.pcb;
-  const edit = fn => { U.mark(project); fn(); U.touch(project); U.sync(project); return X.facts(project); };
+  const D = design([{def:"two",ref:"R1",nets:["+48V","GND"]}]), {appFile} = require("../support/app-source-paths.cjs");
+  for (const name of ["journal.js", "undo-store.js"]) { const file = appFile(name); delete require.cache[require.resolve(file)]; require(file); }
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, project = D.p, board = D.pcb;
+  const edit = fn => { U.mark(project); fn(); J.touch(project); J.sync(project); return X.facts(project); };
   const t = (id, net, y) => ({id, kind: "track", layer: "Top", width: .2, net, points: [[2, y], [10, y]]});
   const part = {id: "bp1", kind: "part", def: "conn", ref: "J1", value: "", x: 0, y: 0, angle: 0, pinNets: {"1": "SA", "2": "SB", "3": "SC"}};
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   try {
     let F = edit(() => board.items.push(t("a", "SA", 1), t("b", "SB", 2), t("c", "SC", 3), t("d", "SD", 4), part)), shape = F.shape;
     const same = (G, why) => { assert.notEqual(G, F, why + ": new facts"); assert.equal(G.shape, shape, why + ": the same shape"); F = G; };
@@ -285,7 +285,7 @@ test("shape: kept while an edit only adds to or takes from named nets; a new or 
     assert.deepEqual(places(F), [[before[0][0], before[0][1] - 1], [before[1][0] - 1, before[1][1] - 1]]);
     moved(edit(() => { board.items[at] = r; }), "the part again");
     assert.deepEqual(places(F), before);
-  } finally { U.reset(); globalThis.WaffleUndoStore = undefined; }
+  } finally { U.reset(); globalThis.WaffleJournal = undefined; }
 });
 test("MCP: conventions and completion read as the Naming view does", () => {
   const D = design([], {labels: ["3V3", "1V8", "2V5", "1V2", "5V0", "USB_DP"]});

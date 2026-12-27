@@ -5,7 +5,7 @@ for (const name of ["model", "parts", "board-shape", "net-ties", "undo-store", "
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 const A = Waffle, B = WaffleBoardShape, C = WaffleConnectivity, L = WaffleConnectivityLive;
-const U = WaffleUndoStore, defs = new Map();
+const U = WaffleUndoStore, J = WaffleJournal, defs = new Map();
 const fields = r => [r.nets, r.shorts, r.airwires, r.excluded, r.unassigned, r.stats.objects, r.stats.features, r.sourceNotes];
 const oracle = d => C.inspectFull(A.clone(d), defs);
 const via = (id, x, y, net = "") => ({id, kind: "via", x, y, net, diameter: .8, drill: .3, layer: "Multi"});
@@ -31,10 +31,10 @@ function drain(work) {
 {
   const {d, moving} = board(), project = {documents: [d], library: []}, history = [], future = [];
   U.reset(project);
-  const initialCursor = U.recordedChanges(d, null).seq;
+  const initialCursor = J.recordedChanges(d, null).seq;
   let previous, beforeBytes;
   function check(label) {
-    const {slices, result} = drain(L.stages(d, defs, U));
+    const {slices, result} = drain(L.stages(d, defs, J));
     assert.deepEqual(fields(result), fields(oracle(d)), label);
     if (previous) assert.equal(JSON.stringify(fields(previous)), beforeBytes, "published result is unchanged");
     previous = result;
@@ -48,23 +48,23 @@ function drain(work) {
   const before = U.mark(project);
   moving.x = 2;
   U.checkpoint(history, future, before, "Move a via outside the hole");
-  U.record(project, {doc: d, items: [moving]});
-  assert.deepEqual([...U.recordedChanges(d, initialCursor).ids], [moving.id]);
+  J.record(project, {doc: d, items: [moving]});
+  assert.deepEqual([...J.recordedChanges(d, initialCursor).ids], [moving.id]);
   const after = check("known via edit");
   assert.equal(after.result.excluded, 1);
   assert.ok(after.slices < initial.slices, "a recorded item edit reuses unchanged copper");
   for (const direction of [-1, 1]) {
     assert.ok(U.jump(history, future, U.mark(project), direction));
-    U.record(project);
+    J.record(project);
     check(direction < 0 ? "undo the hole crossing" : "redo the hole crossing");
   }
   moving.x = 8;
   d.items.reverse();
-  U.touch(project);
+  J.touch(project);
   check("unrecorded position and order");
-  assert.ok(U.unrecorded(), "a projection does not record an unknown edit");
+  assert.ok(J.unrecorded(), "a projection does not record an unknown edit");
   cutouts(d, 14);
-  U.record(project);
+  J.record(project);
   const shifted = check("move the cutout");
   assert.equal(shifted.result.nets[0].islands, 1, "moving the cutout reconnects the track");
   U.reset();
@@ -150,7 +150,7 @@ function drain(work) {
     }
     function move(x) {
       moving.x = x;
-      U.record(project, {doc: d, items: [moving]});
+      J.record(project, {doc: d, items: [moving]});
       WaffleCanvas.edited(false);
     }
     paint();
@@ -165,7 +165,7 @@ function drain(work) {
     otherView.onRepaint(null);
 
     cutouts(d, 12);
-    U.record(project);
+    J.record(project);
     WaffleCanvas.edited(false);
     paint();
     assert.ok(tasks.length, "the cutout edit queues a replacement");
@@ -199,12 +199,12 @@ function drain(work) {
     assert.equal(view.internals().cache.delta.known, true, "the edited frame uses recorded dirty geometry");
     assert.equal(view.internals().cache.boxes.get(moving)[0], oldBox[0] + 2, "the moved geometry is shown in that frame");
     d.items = d.items.slice();
-    U.record(project);
+    J.record(project);
     WaffleCanvas.edited(false);
     paint();
     assert.equal(pourChecks, checkBefore, "rebuilding the canvas cache reuses unchanged artwork");
     U.jump(history, future, U.mark(project), -1);
-    U.record(project);
+    J.record(project);
     WaffleCanvas.edited(false);
     paint();
     assert.deepEqual(view.internals().cache.boxes.get(moving), oldBox, "Undo immediately restores the displayed geometry");
@@ -218,7 +218,7 @@ function drain(work) {
     view.saveWritePending(true);
     const beforeArtworkChange = pourChecks;
     d.pcbDrawing.pours = [{links: [], data: "explicitly replaced artwork"}];
-    U.record(project);
+    J.record(project);
     WaffleCanvas.edited(false);
     paint();
     assert.ok(pourChecks > beforeArtworkChange, "changed artwork gets its own display state");
@@ -228,7 +228,7 @@ function drain(work) {
     const afterReplay = view.internals().connectivity;
 
     cutouts(d, 4);
-    U.record(project);
+    J.record(project);
     WaffleCanvas.edited(false);
     paint();
     assert.ok(tasks.length);

@@ -53,7 +53,7 @@ globalThis.WaffleChecksCross = (() => {
   // No scope: each board is compared with what it expects (Waffle.boardExpects).
   const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
-    const U = G.WaffleUndoStore, parts = [], copper = new Set();
+    const U = G.WaffleJournal, parts = [], copper = new Set();
     let stamp = "";
     for (const d of p.documents) {
       if (d.kind !== "schematic") continue;
@@ -201,14 +201,14 @@ globalThis.WaffleChecksCross = (() => {
   // ---------------------------------------------------------------- live
   let state = {project: null, versions: null, disk: null};
   function versionsOf(p) {
-    const U = G.WaffleUndoStore, parts = [];
+    const U = G.WaffleJournal, parts = [];
     for (const d of p?.documents || []) { const v = U?.documentVersions?.(d, p); if (!v) return null; parts.push(d.id + ":" + v.floor + "/" + v.items + "/" + v.outer); }
     const v0 = p?.documents?.[0] && U?.documentVersions?.(p.documents[0], p);
     return v0 ? parts.join(",") + "|" + v0.library + "|" + v0.project + "|" + v0.parameters : null;
   }
   function client(h) {
     const S = K().scheduler;
-    const diskVersion = () => G.WaffleUndoStore?.reconciledVersion?.();
+    const diskVersion = () => G.WaffleJournal?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
     S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),

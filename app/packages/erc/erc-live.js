@@ -46,7 +46,7 @@ globalThis.WaffleERCLive = (() => {
     const gen = G.WaffleCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
     return v0 ? out.join(",") + "|" + v0.floor + "|" + v0.library + "|" + v0.project + "|" + gen : null;
   }
-  const U = () => G.WaffleUndoStore;
+  const U = () => G.WaffleJournal;
   // A board's components as ERC reads them, kept per board and re-read only when the journal shows a
   // component changed (or the journal has a gap).
   const partsState = new WeakMap();

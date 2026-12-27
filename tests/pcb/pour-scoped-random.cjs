@@ -22,7 +22,7 @@ for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.
   require(appFileFrom(app, file));
 try { require(resolve(app, "engine-core.js")); } catch { /* JS core has identical integer geometry */ }
 
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, I = PP._internal;
 const R = WaffleRules, Q = WaffleDesignQueryRecord, E = WaffleQueryExchange;
 const DQ = WaffleDesignQuery, S = WaffleSignals, PR = WaffleProjectRules;
 const quick = process.argv.includes("--quick");
@@ -47,16 +47,16 @@ const defsOf = p => {
 };
 
 function editor(project) {
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.record(project); },
-    derive(fn) { fn(project); U.record(project); },
+    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.record(project); },
+    derive(fn) { fn(project); J.record(project); },
     go(n) {
       const ok = U.jump(history, future, U.mark(project), n);
       if (!ok) return false;
-      project = U.root();
+      project = J.root();
       return true;
     }
   };
@@ -460,7 +460,7 @@ function runWorkerRandomOracle(seed, steps) {
   const list = scopedOps(docOf), r = rng(seed);
   const stats = {mended: 0, stands: 0, full: 0, totalOps: new Set()};
 
-  let at = U.changed(docOf(ed)).seq, boxes = new Map(), lastV = U.documentVersions(docOf(ed), ed.project, true);
+  let at = J.changed(docOf(ed)).seq, boxes = new Map(), lastV = J.documentVersions(docOf(ed), ed.project, true);
   const stableVersions = (a, b) => !!a && !!b && a.floor === b.floor && a.outer === b.outer &&
     a.project === b.project && a.parameters === b.parameters && a.library === b.library && a.others === b.others;
   const snapshotBoxes = () => {
@@ -470,7 +470,7 @@ function runWorkerRandomOracle(seed, steps) {
   snapshotBoxes();
 
   const refill = step => {
-    const doc = docOf(ed), defs = defsOf(ed.project), ch = U.changed(doc, at), curV = U.documentVersions(doc, ed.project, true);
+    const doc = docOf(ed), defs = defsOf(ed.project), ch = J.changed(doc, at), curV = J.documentVersions(doc, ed.project, true);
     if (!area.sessions.size || !ch.ids || !stableVersions(lastV, curV)) { area.dirtyBoxes = null; area.changedItems = null; }
     else {
       const byId = new Map(doc.items.map(i => [i.id, i]));
@@ -495,8 +495,8 @@ function runWorkerRandomOracle(seed, steps) {
     assert.deepEqual(PP.inspectCopper(doc, defs, {project: ed.project}).stale, [], `seed ${seed} step ${step}: stale empty`);
     assert.deepEqual(signatures, full.signatures, `seed ${seed} step ${step}: signatures match`);
     assert.deepEqual(regions.map(x => JSON.stringify(x)), full.regions.map(x => JSON.stringify(x)), `seed ${seed} step ${step}: copper byte-identical`);
-    at = U.changed(doc, at).seq;
-    lastV = U.documentVersions(doc, ed.project, true);
+    at = J.changed(doc, at).seq;
+    lastV = J.documentVersions(doc, ed.project, true);
     snapshotBoxes();
   };
 
@@ -551,8 +551,8 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
       return job;
     },
     info() {},
-    edit(fn) { const before = U.mark(project); fn(); U.checkpoint(previous, future, before); U.record(project); emit(); },
-    derive(fn) { fn(); U.record(project); emit("pours"); }
+    edit(fn) { const before = U.mark(project); fn(); U.checkpoint(previous, future, before); J.record(project); emit(); },
+    derive(fn) { fn(); J.record(project); emit("pours"); }
   };
   const wait = (ms = 2) => new Promise(r => setTimeout(r, ms));
   const until = async (pred, msg) => { for (let k = 0; k < 2000 && !pred(); k++) await wait(2); assert.ok(pred(), msg); };
@@ -804,7 +804,7 @@ async function runRegressionTests() {
       const project = makeScopedBoard(), doc = project.documents.find(d => d.kind === "pcb");
       U.reset();
       let slices = 0;
-      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(U.root(), project); } }}, null);
+      const result = await PP.repourParallel(doc, defsOf(project), {project, reuse: false, beforeSlice() { if (!slices++ && attach) { U.reset(project); U.mark(project); assert.equal(J.root(), project); } }}, null);
       assert.ok(slices > 0, "the run gave way before it poured");
       return result.regions.map(x => JSON.stringify(x));
     };
@@ -863,7 +863,7 @@ async function runRegressionTests() {
     st.mirror = true;
     far.value = "1mOhm";
     assert.equal(PP.tiles.diff(doc, defs, st, {project}, [far.id]), null, `tileDiffSteps relinks on partRoleChanged under rule-driven auto (kinds=${kindAuto})`);
-    U.record(project, {doc, items: [far]});
+    J.record(project, {doc, items: [far]});
 
     // folderPourDependencies (needsSheets) recognizes rule-driven auto
     const savedHost = G.WaffleNavHost;
@@ -1063,7 +1063,7 @@ async function runRegressionTests() {
           scope: DQ.bind("object near U_CONN within 3.5 mm", DQ.context(project, doc)).record}];
       delete project.rules;
       doc.rules = baseRules;
-      U.reset(project); U.record(project);
+      U.reset(project); J.record(project);
       G.WaffleNavHost = {project: () => null, doc: () => doc, defs: () => defs, revision: () => rev,
         drag: () => ({kind: "move", before: "snap"}), derive() {}, on() {}};
       PP.live.attach(G.WaffleNavHost);
@@ -1141,7 +1141,7 @@ async function runRegressionTests() {
       PR.edit(tp, book => { book.list = book.list.filter(r => r.id !== "r-near"); });
       PP.apply(tb, td, {project: tp, reuse: false});
       globalThis.WaffleNavHost = th;
-      U.reset(tp); U.record(tp);
+      U.reset(tp); J.record(tp);
       PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(th);
       PP.tiles.useWorker(false); PP.tiles.enable(true);
       await PP.tiles.rebuild();

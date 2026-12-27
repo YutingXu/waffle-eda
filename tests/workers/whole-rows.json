@@ -21,6 +21,10 @@
    "count": 7,
    "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
+  "kernel/journal/journal.js": {
+   "count": 16,
+   "why": "The page's journal of its own objects. A worker makes only WaffleJournal.fixed() of the script, which reads no row."
+  },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."

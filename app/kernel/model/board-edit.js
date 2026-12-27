@@ -234,7 +234,7 @@ globalThis.WaffleBoardEdit = (() => {
     const tuned = A().transformMeanders(doc, placed);
     if (tuned) fields.add("lengthTuning");
     Object.assign(plan, {refreshed, library, fields: [...fields], dropped: tuned?.dropped || 0});
-    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, done, plan), project);
+    globalThis.WaffleJournal?.wrote?.(hintOf(doc, done, plan), project);
     return done;
   }
   /** Puts objects on a side, at an angle and a place (placePlan's moves), in place. The tools that move
@@ -401,7 +401,7 @@ globalThis.WaffleBoardEdit = (() => {
     const plan = followPlan(doc, project, out.mirrors.length ? null : defs, {...o, wide: out.mirrors.length > 0});
     out.teardrops = plan.stale; out.rebuilt = plan.rebuilt; out.followed = applyFollow(doc, plan);
     out.meanders = A().settleMeanders(doc);
-    globalThis.WaffleUndoStore?.wrote?.(hintOf(doc, [...out.followed, ...plan.removed], {library: out.library, fields: []}), project);
+    globalThis.WaffleJournal?.wrote?.(hintOf(doc, [...out.followed, ...plan.removed], {library: out.library, fields: []}), project);
     return out;
   }
   /**
@@ -438,7 +438,7 @@ globalThis.WaffleBoardEdit = (() => {
   function afterDrop(drag, doc, project, defs, cap) {
     const held = inHand(drag);
     if (!held || held.length > cap) return null;
-    const U = globalThis.WaffleUndoStore, seq = U?.unrecorded?.() ? null : U?.recordedChanges?.(doc, null)?.seq;
+    const U = globalThis.WaffleJournal, seq = U?.unrecorded?.() ? null : U?.recordedChanges?.(doc, null)?.seq;
     const key = seq == null ? null : JSON.stringify([doc.id, seq, held]);
     let next = planned.get(drag);
     if (!key || next?.key !== key) {
@@ -469,13 +469,13 @@ globalThis.WaffleBoardEdit = (() => {
   }
   function recorded(doc, project, defs) {
     hangsAt = null;
-    const E = globalThis.WaffleEditSummary, U = globalThis.WaffleUndoStore;
+    const E = globalThis.WaffleEditSummary, U = globalThis.WaffleJournal;
     if (doc?.kind !== "pcb" || !E?.tally || !U?.declaredItems) return;
     hangTally ??= E.tally({keys: hangKeys, outside: () => false, members: true});
     const state = hangTally.read(doc, {project, defs}), byId = state.kept && U.documentItems?.(doc, project)?.byId;
     if (byId) hangsAt = {doc, project, seq: state.cursor.seq, members: state.members, byId};
   }
-  // The objects of this document an edit names (the hint of WaffleUndoStore.record), or null when it does not
+  // The objects of this document an edit names (the hint of WaffleJournal.record), or null when it does not
   // say. wide: it names the library or a field too, or nothing at all: a pad or the layer stack may have changed.
   function namedBy(touched, doc) {
     if (!Array.isArray(touched)) return null;
@@ -492,7 +492,7 @@ globalThis.WaffleBoardEdit = (() => {
   // The objects an edit names as they are now (now: id -> object, null once it is gone), with what hung off the board's
   // objects before it (members) and every object by id. null when the board must be read whole.
   function editedNow(doc, project, o) {
-    const U = globalThis.WaffleUndoStore, H = hangsAt, named = o && namedBy(o.touched, doc);
+    const U = globalThis.WaffleJournal, H = hangsAt, named = o && namedBy(o.touched, doc);
     if (!named || !H || !U || H.doc !== doc || H.project !== project || U.unrecorded?.() || U.recordedChanges?.(doc, null)?.seq !== H.seq) return null;
     const {members} = H, now = new Map();
     // A board on which nothing hangs has nothing to follow but what the edit names.

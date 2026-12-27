@@ -745,7 +745,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   function stats(S) {
     const history = historyBytes(S), {J} = S, shadow = J.shadowBytes();
-    return {bytes: history + shadow, history, budget: budget(), records: J.end() - J.start(), branches: S.branches.length, shadow, ...J.counts(), verified: S.verified, mismatch: S.mismatch, warm: S.warm};
+    return {bytes: history + shadow, history, budget: budget(), records: J.end() - J.start(), branches: S.branches.length, shadow, verified: S.verified, mismatch: S.mismatch, warm: S.warm};
   }
 
   // An instance is one project's steps with the journal they are made of: the two are made, put in front, paused,
@@ -760,7 +760,7 @@ globalThis.WaffleUndoStore = (() => {
       weigh(records) { S.logBytes += recsBytes(S, records); },
       recorded: records => authored(S, records, 1)
     });
-    const api = {...J.api, journal: J.api};
+    const api = {journal: J.api};
     // Whoever asks finds an edit that was left for later recorded (the journal's recordLater).
     const calls = {mark, checkpoint, jump, adopt, rollback, reject, seal, reconcile, changes, changeSummary, unchanged, live, timeline, project, viewState, libraryAt, reviewMark, sinceReview,
       savedMark, savedChanges, savedView, outsideSince, preserveLine, motion, reset, stats, discard, fork: discard,
@@ -806,7 +806,6 @@ globalThis.WaffleUndoStore = (() => {
     create: createInstance,
     use,
     currentInstance: () => active,
-    onLibraryChange: WaffleJournal.onLibraryChange,
     onAuthored(fn) { authoredListeners.add(fn); return () => authoredListeners.delete(fn); },
     on(f) { listeners.add(f); return () => listeners.delete(f); },
     limits: Object.freeze({MAX_STEPS, MAX_BRANCHES})

@@ -308,7 +308,7 @@ globalThis.WaffleImportReports = (() => {
     const groups = provenance(), projection = await globalThis.WaffleLazy.need("WaffleTranslatorProvenance");
     // The edit journal certifies each unchanged document. A recovery write projects only
     // the other documents and gives the existing incremental writer stable immutable items.
-    const journal = globalThis.WaffleUndoStore, documents = new Map(), changed = [];
+    const journal = globalThis.WaffleJournal, documents = new Map(), changed = [];
     let libraryVersion;
     for (const doc of model.documents) {
       const version = journal?.documentVersions(doc, model), old = previous?.documents.get(doc);

@@ -3,7 +3,6 @@
  "counts": {
   "kernel/geometry/board-shape-core.js|WaffleGeometryCurves": 2,
   "kernel/geometry/resolved-geometry-curves.js|WafflePolygonPour": 1,
-  "kernel/geometry/resolved-geometry.js|WaffleUndoStore": 1,
   "kernel/runtime/atrium-api.js|WaffleAnnotate": 1,
   "kernel/runtime/atrium-api.js|WaffleAutorouter": 1,
   "packages/ai-assistant/ai-provider-desktop.js|WaffleAIProviders": 2,
@@ -66,7 +65,6 @@
   "packages/macros/macro-service.js|WaffleSchAuthor": 1,
   "packages/notebook-authoring/math-pdf.js|WafflePDFFonts": 1,
   "packages/notebook-authoring/notebook-image-format.js|WaffleXML": 1,
-  "packages/panelize/panel.js|WaffleUndoStore": 1,
   "packages/pcb-editing/board-shape-ui.js|WaffleBoardShapeSources": 3,
   "packages/pcb-editing/board-shape-ui.js|WaffleDXF": 1,
   "packages/pcb-editing/component-classes.js|WaffleDesignQuery": 1,

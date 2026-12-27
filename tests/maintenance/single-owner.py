@@ -426,7 +426,7 @@ ADAPTERS.update({
 # readers kept their own copies of it; a copy, or a reading of the journal of their own, must not
 # come back. (signals.js keeps its own table of a part's nets for the branch without a journal.)
 OWN_FACTS = r"\b(?:function\s*\*?\s+(?:netsOf|boxOf|entry)\b|(?:const|let|var)\s+(?:netsOf|boxOf|entry)\s*=(?!=))"
-OWN_JOURNAL = r"\bWaffleUndoStore\s*(?:\?\.|\.)\s*changed\b"
+OWN_JOURNAL = r"\bWaffleJournal\s*(?:\?\.|\.)\s*changed\b"
 ADAPTERS["ES04"] = {
     **adapter_sites("WaffleEditSummary", OWN_FACTS + r"|\bremember\s*[:(]|\bremembers\b|\brulesSig\b|" + OWN_JOURNAL, "app/packages/insights/insights.js"),
     **adapter_sites("alsoNets", r"\bremember\s*[:(]", "app/packages/insights/insights-pcb.js"),
@@ -1484,7 +1484,7 @@ def controls():
         ("ES04", "app/packages/query/design-query-index.js", "const E=G.WaffleEditSummary; for (const [id,edit] of S.objects) remove(cache,id);",
          "cache.netsByOwner.set(owner,names);"),
         ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
-         "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
+         "ch = G.WaffleJournal.changed(board, prev.seq);"),
         *(("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;", raw)
           for raw in ("item.x = m.to[0];", "item.x += dx;", "Object.assign(item, change);", "A().moveItem(item, dx, dy);")),
     )

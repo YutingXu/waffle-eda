@@ -130,7 +130,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
 {
   const {parseGerber}=require("../formats/gerber-compare.cjs");
   require("../../app/kernel/transactions/undo-store.js");
-  const undo=WaffleUndoStore, history=[], future=[];
+  const undo=WaffleUndoStore, J = WaffleJournal, history=[], future=[];
   const label={kind:"text",text:".Build",x:2,y:1,style:"silk",justify:"bottom-left",size:1.2,width:.2};
   const def={id:"label",footprint:{name:"Marking",pads:[],shapes:[label]}};
   const p=A.project("Marking",[def]), board=p.documents.find(d=>d.kind==="pcb");
@@ -164,7 +164,7 @@ for(const [text,at,angle,size,align,mirror] of [["R12",[10,20],0,1,"left",false]
     const initial=verify("L"), mark=undo.mark(p);
     p.parameters.Build="LL";
     undo.checkpoint(history,future,mark,"Change the marking");
-    undo.record(p);
+    J.record(p);
     const changed=verify("LL");
     for(let i=0;i<2;i++)assert.notEqual(changed[i],initial[i]);
     assert.ok(undo.jump(history,future,undo.mark(p),-1));
@@ -449,11 +449,11 @@ for (const text of ["R12345", "pQgj", " A B ", "Ωµ", "éþ", "🔩", "   ", ""
 {
   const P=WafflePCBAppearance, doc={kind:"pcb"}, part={ref:"R103",x:3.125,y:-17.3,angle:33.7,layer:"Top"};
   const def={footprint:{pads:[{x:-1.25,y:3.5,w:2.5,h:.75},{x:2,y:-.5,w:.4,h:1.2}]}};
-  const world=A.world, placement=A.placement, journal=globalThis.WaffleUndoStore;
+  const world=A.world, placement=A.placement, journal=globalThis.WaffleJournal;
   let transforms=0, library=0, editing=false;
   A.world=(point,item)=>{if(item===part)transforms++;return world(point,item);};
   A.placement=(item,...args)=>{if(item===part)transforms++;return placement(item,...args);};
-  globalThis.WaffleUndoStore={libraryVersion:()=>library,unrecorded:()=>editing};
+  globalThis.WaffleJournal={libraryVersion:()=>library,unrecorded:()=>editing};
   const reference=()=>[...P.partText(doc,part,def)][0].text;
   function referenceFromCorners() {
     const [left,top,right,bottom]=A.bounds(A.symbolPoints(def.footprint));
@@ -485,7 +485,7 @@ for (const text of ["R12345", "pQgj", " A B ", "Ωµ", "éþ", "🔩", "   ", ""
     const explicit=reference();
     assert.deepEqual([explicit.x,explicit.y],world(part.refAt,part),"an authored position is still used");
   } finally {
-    A.world=world; A.placement=placement; globalThis.WaffleUndoStore=journal;
+    A.world=world; A.placement=placement; globalThis.WaffleJournal=journal;
   }
 }
 // Ordering and visibility need the painter's layer sequence, including source

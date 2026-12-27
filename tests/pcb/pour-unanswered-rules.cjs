@@ -14,7 +14,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-obj
   "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
   "dfa", "project-session", "proposal", "via-fence", "plane-planner"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
-const A = Waffle, R = WaffleRules, U = WaffleUndoStore, PP = WafflePolygonPour, B = WafflePCBPours, F = WaffleFabOutputs, clone = v => JSON.parse(JSON.stringify(v));
+const A = Waffle, R = WaffleRules, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, B = WafflePCBPours, F = WaffleFabOutputs, clone = v => JSON.parse(JSON.stringify(v));
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], tpl = R.create().list;
 const all = {languageVersion: 1, source: "object"}, NEAR = "object near U1 within 3 mm";
 const rule = (type, id, priority, source, more) => ({...tpl.find(t => t.type === type), id, name: id, enabled: true, priority, scope: {languageVersion: 1, source}, ...(type === "clearance" ? {scope2: all} : {}), ...more});
@@ -37,7 +37,7 @@ const refill = (c, options) => PP.apply(c.doc, c.defs, {project: c.project, ...o
 const stale = c => PP.stale(c.doc, c.defs, {project: c.project});
 const stamped = c => B.matchesSignature(c.doc, c.defs, c.project);
 // (The mark an edit starts from comes last: what a command that pours writes is recorded with the edit.)
-const follow = c => { U.reset(); U.mark(c.project); U.record(c.project); U.mark(c.project); };
+const follow = c => { U.reset(); U.mark(c.project); J.record(c.project); U.mark(c.project); };
 function films(c) {
   const m = F.analyse(c.project, c.doc), plan = F.plan(m, {date: new Date(Date.UTC(2026, 10, 20, 12))}), top = plan.files.find(f => f.kind === "gerber" && /\.GTL$/.test(f.name));
   return F.generate(m, plan, top).content;
@@ -66,14 +66,14 @@ async function answerable() {
   })) {
     const c = board(); refill(c); follow(c);
     c.doc.items.push({id: "late", kind: "via", layer: "Bottom", net: "GND", x: 6, y: 6, diameter: .6, drill: .3});
-    U.touch(c.project);
-    assert.equal(U.unrecorded(), true);
+    J.touch(c.project);
+    assert.equal(J.unrecorded(), true);
     const got = await get(c);
     assert.ok(Math.abs(area(got) - RIGHT) < 1, name + " before the journal has the edit: " + area(got) + ", right " + RIGHT);
   }
   // The films of a board whose copper is made for them.
   const c = board(); follow(c);
-  U.touch(c.project);
+  J.touch(c.project);
   const fresh = films(c); follow(c);
   assert.equal(fresh, films(c), "the film of an unrecorded board is the film of the board at rest");
   // A mounting hole placed on its own has no land, only a hole: the rule is measured from the hole.
@@ -94,9 +94,9 @@ async function answerable() {
   // A pour made within the edit that places it.
   const d = board(); follow(d);
   const host = globalThis.WaffleNavHost, mark = U.mark(d.project);
-  d.doc.items.find(i => i.id === "u1").x = 21; U.touch(d.project);
+  d.doc.items.find(i => i.id === "u1").x = 21; J.touch(d.project);
   const r = refill(d);
-  U.record(d.project);
+  J.record(d.project);
   assert.deepEqual(r.failed, []); assert.deepEqual(stale(d), [], "copper poured within an edit is current after it"); assert.ok(mark); assert.equal(globalThis.WaffleNavHost, host);
   assert.equal(area(WaffleCopper.regions(d.doc)), area(PP.repourAll(d.doc, d.defs, {project: d.project, reuse: false}).regions));
   // Where the journal has no answer the board is measured as it stands: a drag or a pan is held over an edit it has
@@ -113,11 +113,11 @@ async function answerable() {
   const film = films(held);
   globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
   try {
-    U.touch(held.project); asked("a pan over an unrecorded edit", held);
+    J.touch(held.project); asked("a pan over an unrecorded edit", held);
     assert.equal(films(held), film, "a pan over an unrecorded edit: the film");
-    assert.equal(U.unrecorded(), true, "what is dragged is not recorded for it");
+    assert.equal(J.unrecorded(), true, "what is dragged is not recorded for it");
     // An object that is not on the board is not there while a drag is held either: the rule governs nothing.
-    follow(gone); U.touch(gone.project);
+    follow(gone); J.touch(gone.project);
     const none = PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false});
     assert.deepEqual(none.failed, []); assert.equal(area(none.regions), WRONG);
   } finally { globalThis.WaffleNavHost = host; }
@@ -127,7 +127,7 @@ async function answerable() {
   globalThis.WaffleRules = {...rules, compiled: (doc, o) => { stores.push(o.store); return rules.compiled(doc, o); }};
   try { assert.equal(area(PP.repourAll(gone.doc, gone.defs, {project: gone.project, reuse: false}).regions), WRONG); } finally { globalThis.WaffleRules = rules; }
   assert.ok(stores.length); assert.ok(stores.every(s => s === undefined), "measured once");
-  follow(held); U.duringEdit(() => asked("inside an edit", held));
+  follow(held); J.duringEdit(() => asked("inside an edit", held));
   asked("a copy of the board", {...held, doc: clone(held.doc)});
   U.reset();
   console.log("ok - a measured copper rule is answered before the journal has the edit, within one, during a drag and on a copy");
@@ -137,13 +137,13 @@ async function answerable() {
 async function tried(list) {
   const l = board(list), listeners = [], saved = globalThis.WaffleNavHost;
   let revision = 0, derived = 0;
-  const history = [], future = [], go = n => { assert.ok(U.jump(history, future, U.mark(l.project), n)); U.record(l.project); l.defs = defsOf(l.project); emit(); };
+  const history = [], future = [], go = n => { assert.ok(U.jump(history, future, U.mark(l.project), n)); J.record(l.project); l.defs = defsOf(l.project); emit(); };
   const emit = source => { revision++; for (const fn of listeners) fn({source}); }, idle = () => new Promise(done => setTimeout(done, 400));
   refill(l); strip(l); follow(l);
   PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
   try {
     globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info() {}, on(name, fn) { if (name === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
-      edit(fn) { const mark = U.mark(l.project); fn(); U.record(l.project); U.checkpoint(history, future, mark); emit(); }, derive(fn) { derived++; fn(); U.record(l.project); emit("pours"); }};
+      edit(fn) { const mark = U.mark(l.project); fn(); J.record(l.project); U.checkpoint(history, future, mark); emit(); }, derive(fn) { derived++; fn(); J.record(l.project); emit("pours"); }};
     PP.live.attach(globalThis.WaffleNavHost);
     const kept = copperOf(l), move = () => globalThis.WaffleNavHost.edit(() => { l.doc.items.find(i => i.id === "t").points = [[19, 18], [23, 18]]; });
     move(); await idle();
@@ -205,25 +205,25 @@ async function unanswerable() {
     const c = board([...(type === "clearance" ? GAPS : [rule(type, "Local", 1, NEAR), GAPS[1]])]), reason = /design rule could not be applied .*Choose a unique object/;
     refill(c); follow(c);
     const before = copperOf(c), second = {...c.doc.items[0], id: "u1b", x: 32, y: 22};
-    c.doc.items.push(second); U.touch(c.project); follow(c);
+    c.doc.items.push(second); J.touch(c.project); follow(c);
     assert.deepEqual(stale(c), ["top"], type); assert.throws(() => films(c), reason, type);
     const r = refill(c);
     assert.deepEqual(r.failed.map(f => f.id), ["top"], type); assert.match(r.failed[0].reason, reason);
     assert.equal(copperOf(c), before, type + ": it keeps the copper it had"); assert.deepEqual(stale(c), ["top"], type);
-    second.ref = "U2"; U.touch(c.project); U.record(c.project);
+    second.ref = "U2"; J.touch(c.project); J.record(c.project);
     assert.deepEqual(refill(c).failed, [], type); assert.deepEqual(stale(c), [], type); assert.ok(films(c), type);
     // The same before the journal has the edit, with a drag held over it.
-    second.ref = "U1"; U.touch(c.project);
+    second.ref = "U1"; J.touch(c.project);
     const host = globalThis.WaffleNavHost, all = () => PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).failed.map(f => f.reason);
     globalThis.WaffleNavHost = {drag: () => ({kind: "pan"})};
     try {
       assert.match(all()[0], reason, type + ", unrecorded");
-      second.ref = "U2"; U.touch(c.project); assert.deepEqual(all(), [], type + ", unrecorded");
+      second.ref = "U2"; J.touch(c.project); assert.deepEqual(all(), [], type + ", unrecorded");
     } finally { globalThis.WaffleNavHost = host; }
   }
   // The command says why.
   const c = board(), said = []; strip(c); follow(c);
-  await PP.repour(c.doc, c.defs, {project: c.project}, fn => { fn(); U.record(c.project); }, m => said.push(m));
+  await PP.repour(c.doc, c.defs, {project: c.project}, fn => { fn(); J.record(c.project); }, m => said.push(m));
   assert.match(said.at(-1), /^The GND on Top pour has no copper: a design rule could not be applied \(Wide gap[^)]*\)[^)]*\)\.$/, "no other pour was repoured, and none is said to be");
   assert.equal(WaffleCopper.regions(c.doc).length, 0);
   U.reset();
@@ -339,7 +339,7 @@ async function afterwards() {
   const held = {sessions: new Map(), basis: new Map(), order: 1, rowBoxes: true, position: id => k.doc.items.findIndex(i => i.id === id)}, mirrorSignatures = new WeakMap();
   const sign = ids => PP.polygonSignatures(k.doc, k.defs, {project: k.project, mirrorSignatures, area: Object.assign(held, {narrowed: !!ids, changedItems: ids && new Set(ids), dirtyBoxes: []})}).top;
   const full = () => PP.polygonSignatures(k.doc, k.defs, {project: k.project}).top;
-  const swap = (id, fields) => { const n = held.position(id); k.doc.items[n] = {...k.doc.items[n], ...fields}; U.touch(k.project); U.record(k.project); };
+  const swap = (id, fields) => { const n = held.position(id); k.doc.items[n] = {...k.doc.items[n], ...fields}; J.touch(k.project); J.record(k.project); };
   assert.equal(sign(), full()); swap("t", {points: [[19, 18], [23, 18]]}); assert.equal(sign(["t"]), full());
   swap("u2", {ref: "U1"}); swap("t", {points: [[19, 19], [23, 19]]}); assert.equal(sign(["t", "u2"]) ?? null, null);
   swap("u2", {ref: "U2"}); assert.ok(full()); assert.equal(sign(["u2"]), full());
@@ -353,7 +353,7 @@ async function afterwards() {
     for (const other of touched || []) ids.add(other);
     return PP.polygonSignatures(x.doc, x.defs, {...o, area: Object.assign(kept, {narrowed: !!touched, changedItems: ids, dirtyBoxes: []})}).top;
   };
-  const change = (id, fields) => { const n = kept.position(id); x.doc.items[n] = {...x.doc.items[n], ...fields}; U.touch(x.project); U.record(x.project); return read(id); };
+  const change = (id, fields) => { const n = kept.position(id); x.doc.items[n] = {...x.doc.items[n], ...fields}; J.touch(x.project); J.record(x.project); return read(id); };
   read(); globalThis.WaffleRules = {...rules, compiled() { throw Error("broken"); }};
   try { assert.equal(change("u2", {ref: "U3"}), null); } finally { globalThis.WaffleRules = rules; }
   for (const y of [18, 19]) assert.equal(change("t", {points: [[19, y], [23, y]]}), PP.polygonSignatures(x.doc, x.defs, {project: x.project}).top);
@@ -372,7 +372,7 @@ async function afterwards() {
   PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("manual");
   try {
     const host = globalThis.WaffleNavHost = {doc: () => h.doc, project: () => h.project, defs: () => h.defs, revision: () => 0, info: m => said.push(m), on() {}, onEdit() {}, invalidate() {}, redraw() {},
-      drag: () => null, selection: () => ["top"], registerAction: (name, run) => actions.set(name, run), edit(fn) { fn(); U.record(h.project); }, derive(fn) { fn(); }};
+      drag: () => null, selection: () => ["top"], registerAction: (name, run) => actions.set(name, run), edit(fn) { fn(); J.record(h.project); }, derive(fn) { fn(); }};
     PP.live.attach(host);
     await actions.get("repour-selected")();
     assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap/);
@@ -462,7 +462,7 @@ async function unsigned() {
     PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("live");
     try {
       const host = globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info: m => said.push(m), on(event, fn) { if (event === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
-        edit(fn) { fn(); U.record(l.project); emit(); }, derive(fn) { commits++; fn(); U.record(l.project); emit("pours"); }};
+        edit(fn) { fn(); J.record(l.project); emit(); }, derive(fn) { commits++; fn(); J.record(l.project); emit("pours"); }};
       PP.live.attach(host);
       const of = id => JSON.stringify(WaffleCopper.regions(l.doc).filter(r => r.polygon === id)), kept = failing.map(of);
       const move = y => host.edit(() => { for (const [id, x] of [["t", 19], ["odd", 33]]) l.doc.items.find(i => i.id === id).points = [[x, y], [x + 3, y]]; });
@@ -488,7 +488,7 @@ async function unsigned() {
   m.doc.items.push({...PP.make(rect(30, 5, 39, 25), {net: "VCC", layer: "Bottom", pourIndex: 0}), id: "low"}, {id: "odd", kind: "track", layer: "Bottom", net: "ODD", width: .2, points: [[33, 8], [36, 8]]},
     {id: "far", kind: "track", layer: "Top", net: "FAR", width: .2, points: [[3, 25], [6, 25]]});
   refill(m); follow(m);
-  const host = {doc: () => m.doc, project: () => m.project, defs: () => m.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); U.record(m.project); revision++; }, derive(fn) { fn(); }};
+  const host = {doc: () => m.doc, project: () => m.project, defs: () => m.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); J.record(m.project); revision++; }, derive(fn) { fn(); }};
   PP.live.reset(); PP.live.setMode("manual");
   try {
     globalThis.WaffleNavHost = host; PP.live.attach(host);
@@ -578,7 +578,7 @@ async function pooledStamp() {
   PP.live.reset(); PP.reuse.clear(); PP.live.setMode("manual");
   try {
     globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
-    globalThis.WaffleNavHost = {doc: () => c.doc, project: () => c.project, defs: () => c.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); revision++; U.record(c.project); }, derive(fn) { this.edit(fn); }};
+    globalThis.WaffleNavHost = {doc: () => c.doc, project: () => c.project, defs: () => c.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); revision++; J.record(c.project); }, derive(fn) { this.edit(fn); }};
     PP.live.attach(globalThis.WaffleNavHost);
     const {doc, defs, project} = c, edit = fn => globalThis.WaffleNavHost.edit(fn);
     const current = (b, when) => { assert.deepEqual(stale(b), [], when); assert.equal(stamped(b), true, when + ": the board's stamp says what the pours' say"); };
@@ -605,33 +605,33 @@ function edgeRule() {
   const right = (regions, what) => assert.ok(Math.abs(of(regions, "top") - asked) < 1, what + ": " + of(regions, "top") + ", right " + asked);
   for (const edit of [false, true]) {
     const what = edit ? "before the journal has the edit" : "at rest", c = open(edge(NEAR_EDGE)); refill(c); follow(c);
-    if (edit) { c.doc.items.find(i => i.id === "g").x = 6; U.touch(c.project); }
-    const film = least(c); assert.ok(Math.abs(film - 2) < .001, what + ", the film: " + film); assert.equal(U.unrecorded(), false, "the journal records the edit first");
-    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 7; U.touch(c.project); }
+    if (edit) { c.doc.items.find(i => i.id === "g").x = 6; J.touch(c.project); }
+    const film = least(c); assert.ok(Math.abs(film - 2) < .001, what + ", the film: " + film); assert.equal(J.unrecorded(), false, "the journal records the edit first");
+    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 7; J.touch(c.project); }
     right(PP.outputCopper(c.doc, c.defs, {project: c.project}).regions, what + ", the outputs");
-    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 8; U.touch(c.project); }
+    if (edit) { follow(c); c.doc.items.find(i => i.id === "g").x = 8; J.touch(c.project); }
     right(PP.repourAll(c.doc, c.defs, {project: c.project, reuse: false}).regions, what + ", Repour All");
   }
   // An edit that is recorded, then a refill: the copper is current, and the film is made of it.
   const c = open(edge(NEAR_EDGE)); refill(c); follow(c);
-  c.doc.items.find(i => i.id === "g").x = 6; U.touch(c.project); U.record(c.project);
-  assert.deepEqual(stale(c), ["top"]); assert.deepEqual(refill(c).failed, []); U.touch(c.project); U.record(c.project);
+  c.doc.items.find(i => i.id === "g").x = 6; J.touch(c.project); J.record(c.project);
+  assert.deepEqual(stale(c), ["top"]); assert.deepEqual(refill(c).failed, []); J.touch(c.project); J.record(c.project);
   assert.deepEqual(stale(c), []); assert.equal(PP.outputCopper(c.doc, c.defs, {project: c.project}).state, "current"); assert.ok(Math.abs(least(c) - 2) < .001);
   // Two parts with the name: the pour near the edge keeps its copper and says why, the other is filled as ever.
   const before = JSON.stringify(WaffleCopper.regions(c.doc).filter(r => r.polygon === "top"));
-  c.doc.items.push(clone(twin)); U.touch(c.project); U.record(c.project);
+  c.doc.items.push(clone(twin)); J.touch(c.project); J.record(c.project);
   assert.deepEqual(stale(c), ["top"]);
-  c.doc.items.push({id: "p", kind: "track", layer: "Bottom", net: "OTHER", width: .3, points: [[11, 15], [14, 15]]}); U.touch(c.project); U.record(c.project);
+  c.doc.items.push({id: "p", kind: "track", layer: "Bottom", net: "OTHER", width: .3, points: [[11, 15], [14, 15]]}); J.touch(c.project); J.record(c.project);
   assert.deepEqual(stale(c), ["top", "far"]);
-  const r = refill(c); U.touch(c.project); U.record(c.project);
+  const r = refill(c); J.touch(c.project); J.record(c.project);
   assert.deepEqual(r.failed.map(f => f.id), ["top"]); assert.match(r.failed[0].reason, /design rule could not be applied \(Edge .*unique object/);
   assert.equal(JSON.stringify(WaffleCopper.regions(c.doc).filter(r => r.polygon === "top")), before); assert.deepEqual(stale(c), ["top"]);
   assert.throws(() => films(c), /no outputs were made: a design rule could not be applied \(Edge/);
-  c.doc.items = c.doc.items.filter(i => i.id !== "u1b"); U.touch(c.project); U.record(c.project);
-  assert.deepEqual(refill(c).failed, []); U.touch(c.project); U.record(c.project); assert.deepEqual(stale(c), []);
+  c.doc.items = c.doc.items.filter(i => i.id !== "u1b"); J.touch(c.project); J.record(c.project);
+  assert.deepEqual(refill(c).failed, []); J.touch(c.project); J.record(c.project); assert.deepEqual(stale(c), []);
   // A pour is signed with the distance the rule gives it, not with the scope: one far from every edge stays current
   // whatever the rule is measured from.
-  c.doc.items.find(i => i.id === "u1").x = 24; U.touch(c.project); U.record(c.project);
+  c.doc.items.find(i => i.id === "u1").x = 24; J.touch(c.project); J.record(c.project);
   assert.deepEqual(stale(c), ["top"]); assert.equal(B.measuredCopper(R.stored(c.doc, c.project)), false);
   U.reset();
   console.log("ok - the Board Outline Clearance rule is answered or stops the pours near an edge, and no other");

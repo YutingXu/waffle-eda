@@ -54,7 +54,7 @@ if (!isMainThread) {
       assert.equal(out.at(-1).type, "result");
       assert.equal(built, 4, "export " + id + " builds the four gate views once");
     }
-    assert.equal(w.WaffleUndoStore.root(), null);
+    assert.equal(w.WaffleJournal.root(), null);
   }
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {

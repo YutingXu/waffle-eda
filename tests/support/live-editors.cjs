@@ -103,7 +103,7 @@ function editor(net, name, project, o = {}) {
       let followed;
       const change = () => { fn(); followed = ctx.WaffleBoardEdit.followDimensions(current, touched); };
       if (o.derived) o.derived(change); else change();
-      U?.record(current);
+      ctx.WaffleJournal?.record(current);
       return followed;
     },
     folderProject: () => folder, markUnsaved() { e.unsaved = true; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
@@ -132,7 +132,7 @@ function editor(net, name, project, o = {}) {
   const e = {name, id, ctx, up: true, unsaved: false, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),
-    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); ctx.WaffleBoardEdit.followDimensions(current); U?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
+    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); ctx.WaffleBoardEdit.followDimensions(current); ctx.WaffleJournal?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
     outside(p, fn, doc) { if (p === current) U.reconcile(p, fn, {doc, structureChanged: true, library: true, fields: true}); else fn(); },
     fire(type, ...args) { for (const f of listeners.get(type) || []) f(...args); },
     saved() { for (const f of folderListeners) f("saved"); },

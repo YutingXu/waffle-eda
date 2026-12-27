@@ -53,7 +53,7 @@ function same(a, b, label) {
   while (a[k] === b[k]) k++;
   assert.fail(label + ":\n  packed …" + a.slice(Math.max(0, k - 120), k + 120) + "\n  plain  …" + b.slice(Math.max(0, k - 120), k + 120));
 }
-const mirrored = side => { const doc = side.G.WaffleUndoStore.root().documents.find(d => d.kind === "pcb"), P = side.G.WafflePackedBoard;
+const mirrored = side => { const doc = side.G.WaffleJournal.root().documents.find(d => d.kind === "pcb"), P = side.G.WafflePackedBoard;
   return structuredClone(doc.items.map(row => P.plain(row))); };
 
 function pair(options) {
@@ -180,7 +180,7 @@ async function work() {
   await W.open(p);
   const seen = W.G.__seen = {points: 0, whole: []}, tracks = board.items.filter(i => i.kind === "track");
   vm.runInContext(`{
-    const {plain} = WafflePackedBoard, row = WaffleUndoStore.root().documents[0].items.find(i => i.points), fields = Object.getPrototypeOf(row), points = Object.getOwnPropertyDescriptor(fields, "points");
+    const {plain} = WafflePackedBoard, row = WaffleJournal.root().documents[0].items.find(i => i.points), fields = Object.getPrototypeOf(row), points = Object.getOwnPropertyDescriptor(fields, "points");
     Object.defineProperty(fields, "points", {...points, get() { const out = points.get.call(this); __seen.points += out?.length ?? 0; return out; }});
     globalThis.WafflePackedBoard = {...WafflePackedBoard, plain(row) { const out = plain(row); if (out !== row) __seen.whole.push(new WeakRef(out)); return out; }};
   }`, W.G);
@@ -250,7 +250,7 @@ async function noCopper() {
   board.componentClasses = {Any: board.items.filter(i => i.kind === "part").map(i => i.ref)};
   await W.open(p);
   const trap = (owner, key, value) => Object.defineProperty(owner, key, {configurable: true, enumerable: true, get() { read.add(key); return value; }});
-  const mirror = W.G.WaffleUndoStore.root().documents[p.documents.indexOf(board)];
+  const mirror = W.G.WaffleJournal.root().documents[p.documents.indexOf(board)];
   mirror.pcbDrawing ??= {annotations: {}};
   for (const [key, value] of [["pours", [{net: "GND", layer: "Top", polygon: "p", data: ""}]], ["pourSignatures", {p: "1"}], ["pourSignatureVersion", 3], ["importedPourSignature", "1"], ["sourceHatchSignature", "1"]]) trap(mirror.pcbDrawing, key, value);
   trap(mirror, "sourcePourSignature", "1");
@@ -276,7 +276,7 @@ async function regions() {
   board.stackup = {...stack, regions: [at("main", -far, seam), at("flex", seam, far)]};
   await W.each(w => w.open(p)); await W.check(p, board, true, "a board of several stacks");
   assert.ok(![...W.seen.failed].some(e => /not loaded|regions/.test(e)), [...W.seen.failed].join("; "));
-  const {G} = W.packed, doc = G.WaffleUndoStore.root().documents[0], lands = doc.items.filter(i => i.kind === "via").map(i => G.WaffleLayers.holeLayers(i, null, doc));
+  const {G} = W.packed, doc = G.WaffleJournal.root().documents[0], lands = doc.items.filter(i => i.kind === "via").map(i => G.WaffleLayers.holeLayers(i, null, doc));
   assert.ok(lands.includes(null) && lands.some(l => l?.join() === "Inner 1,Inner 2"), "vias on both sides of the seam");
 }
 
@@ -293,7 +293,7 @@ require("../support/async-suite.cjs")(async () => {
     p.library ||= [];
     let W = pair({historyLimit}), answers = 0;
     await W.each(w => w.open(p));
-    assert.ok(mirrored(W.packed).length && W.packed.G.WafflePackedBoard.is(W.packed.G.WaffleUndoStore.root().documents[index].items[0]), "the mirror is packed");
+    assert.ok(mirrored(W.packed).length && W.packed.G.WafflePackedBoard.is(W.packed.G.WaffleJournal.root().documents[index].items[0]), "the mirror is packed");
     await W.check(p, board, true, name);
     const E = editor(board, r), steps = quick ? 8 : name === "scopes" ? 60 : 15;
     for (let k = 1; k <= steps; k++) {

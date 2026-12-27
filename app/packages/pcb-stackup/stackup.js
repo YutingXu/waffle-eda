@@ -594,7 +594,7 @@ globalThis.WaffleStackup = (() => {
   function deepestInner(doc, defs, index) {
     let deepest = 0;
     const see = o => {for (const k of [o.layer, o.fromLayer, o.toLayer]) {const n = copperIndex(k); if (n > 0 && n < 127) deepest = Math.max(deepest, n);}};
-    const U = globalThis.WaffleUndoStore, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
+    const U = globalThis.WaffleJournal, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
     if (m && m.items === doc.items && m.length === doc.items.length && m.defs === defs && m.library === v.library && m.pours === v.pours &&
         m.outer === v.outer && m.seq >= v.floor && m.seq <= v.seq && (m.seq === v.seq || U.onlyRecordedItemUpdates?.(doc, m.seq, sameLayers))) {
       m.seq = v.seq;
@@ -962,7 +962,7 @@ globalThis.WaffleStackup = (() => {
   // seen before gets a fresh number, so replacing doc.stackup (apply, imports,
   // Open, a collaborator's value, templates) needs no call. Code that edits
   // doc.stackup in place calls touch(doc): rigid-flex region and bend edits,
-  // and undo-store.js for every record it applies or records under
+  // and journal.js for every record it applies or records under
   // doc.stackup (undo, redo, history jumps and the idle sync of an edit).
   let revCounter = 0;
   const revs = new WeakMap();

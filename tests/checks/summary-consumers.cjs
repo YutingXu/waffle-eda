@@ -21,7 +21,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "pcb-draw", "component-classes",
   "net-intent", "signals", "rules", "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch",
   "drc-fixes"]) require(P.appFile(m + ".js"));
-const A = Waffle, I = WaffleInsights, F = WaffleDRCFixes, U = WaffleUndoStore, E = WaffleEditSummary, SG = WaffleSignals, Q = WaffleQuery;
+const A = Waffle, I = WaffleInsights, F = WaffleDRCFixes, U = WaffleUndoStore, J = WaffleJournal, E = WaffleEditSummary, SG = WaffleSignals, Q = WaffleQuery;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
@@ -69,12 +69,12 @@ function board(r, count) {
 
 // A small editor over the undo store, as editor.js uses it.
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); U.sync(project); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); U.sync(project); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); J.sync(project); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); J.sync(project); return true; }
   };
 }
 
@@ -157,7 +157,7 @@ async function run(label, count, {seed, steps, checks, script}) {
   const readers = [];
   const tally = {steps: 0, insights: {full: 0, incremental: 0, none: 0}, extras: {full: 0, incremental: 0}, shared: 0, objects: 0};
   const insights = every => { const e = I.engine(); let listed = null; readers.push([every, "insights/" + every, async (step, kind) => {
-    const res = drain(e.update(ed.project, doc, defs, {store: U}, opts)), st = e.state(doc.id), where = label + " seed " + seed + " step " + step + " (" + kind + ", insights " + res.mode + (res.why ? " " + res.why : "") + ")";
+    const res = drain(e.update(ed.project, doc, defs, {store: J}, opts)), st = e.state(doc.id), where = label + " seed " + seed + " step " + step + " (" + kind + ", insights " + res.mode + (res.why ? " " + res.why : "") + ")";
     tally.insights[res.mode]++;
     // The sorted list of findings is kept from pass to pass: a pass that ran no check hands out the same list.
     if (res.mode === "none") assert.equal(res.insights, listed, where + ": the list of findings is kept");
@@ -173,7 +173,7 @@ async function run(label, count, {seed, steps, checks, script}) {
     for (const [id, item] of ix.live) assert.equal(item, fx.live.get(id), where + ": " + id + " is the live object");
   }]); };
   const extras = every => { const e = F.extras(); let last = null, list = null; readers.push([every, "extras/" + every, async (step, kind) => {
-    const got = e.update(doc, defs, {store: U, project: ed.project}), st = e.state(), where = label + " seed " + seed + " step " + step + " (" + kind + ", fix extras)";
+    const got = e.update(doc, defs, {store: J, project: ed.project}), st = e.state(), where = label + " seed " + seed + " step " + step + " (" + kind + ", fix extras)";
     // The list of findings is kept from update to update and changed in place; every finding knows its place in it.
     if (st === last) assert.equal(got, list, where + ": the list of findings is kept");
     assert.ok(st.at.size === got.length && got.every((v, k) => st.at.get(v) === k), where + ": every finding stands where the engine holds it");
@@ -186,9 +186,9 @@ async function run(label, count, {seed, steps, checks, script}) {
   }]); };
   insights(1); insights(4); extras(1); extras(3);
   readers.push([1, "query", async (step, kind) => {
-    const seq = U.recordedChanges(doc).seq;
+    const seq = J.recordedChanges(doc).seq;
     for (const text of QUERIES) {
-      const got = await Q.runIndexed(ed.project, doc, text, {defs, store: U, revision: seq}), want = Q.run(ed.project, doc, text, {defs});
+      const got = await Q.runIndexed(ed.project, doc, text, {defs, store: J, revision: seq}), want = Q.run(ed.project, doc, text, {defs});
       const where = label + " seed " + seed + " step " + step + " (" + kind + ", query " + text + ")";
       assert.deepEqual(sorted(got.ids), sorted(want.ids), where + ": the indexed objects equal a scan");
       assert.deepEqual(sorted(got.subs.map(x => x.id)), sorted(want.subs.map(x => x.id)), where + ": the indexed pads equal a scan");
@@ -288,10 +288,10 @@ async function signalCases() {
   assert.deepEqual(netlist(X), netlist(SG.index(A.clone(ed.project).documents[0], A.clone(ed.project))));
   // Not recorded yet: the journal has no position, and the parts are compared as they are.
   const q = doc.items.filter(i => i.kind === "part")[1], net = q.pinNets["2"] === "N0" ? "N1" : "N0";
-  q.pinNets = {...q.pinNets, "2": net}; U.touch(ed.project, {doc, items: [q]});
-  assert.equal(U.documentVersions(doc, ed.project), null, "an edit that is not recorded yet");
+  q.pinNets = {...q.pinNets, "2": net}; J.touch(ed.project, {doc, items: [q]});
+  assert.equal(J.documentVersions(doc, ed.project), null, "an edit that is not recorded yet");
   assert.equal(SG.index(doc, ed.project), X); assert.ok(X.pinsOf.get(net).some(e => e.id === q.id && e.pin === "2"));
-  U.sync(ed.project);
+  J.sync(ed.project);
   const again = SG.index(doc, ed.project), copy = A.clone(ed.project);
   assert.equal(again, X, "the index follows the journal again without being rebuilt");
   assert.deepEqual(netlist(again), netlist(SG.index(copy.documents[0], copy)));
@@ -309,7 +309,7 @@ async function editDuringWalk() {
   // A clock that moves a millisecond with every reading, so the walk yields every few objects.
   performance.now = () => ++clock;
   try {
-    const it = e.update(ed.project, doc, defs, {store: U}, opts);
+    const it = e.update(ed.project, doc, defs, {store: J}, opts);
     let r = it.next();
     assert.equal(r.value?.phase, "snapshot");
     // The walk has not reached the last track yet: it is indexed as the edit leaves it.
@@ -318,24 +318,24 @@ async function editDuringWalk() {
     assert.ok(mid > 3, "the walk was in slices");
   } finally { performance.now = real; }
   ed.edit(() => { late.net = "AFTER"; late.points = late.points.map(q => [q[0] - 9, q[1] + 6]); }, {doc, items: [late]});
-  const res = drain(e.update(ed.project, doc, defs, {store: U}, opts)), fresh = I.engine();
+  const res = drain(e.update(ed.project, doc, defs, {store: J}, opts)), fresh = I.engine();
   assert.equal(res.mode + " " + res.why, "full journal", "the pass after an interrupted walk starts over");
   drain(fresh.update(ed.project, doc, defs, null, opts));
   assert.deepEqual(insightsState(e.indexes(doc.id)), insightsState(fresh.indexes(doc.id)));
   ed.edit(() => { late.net = "N1"; }, {doc, items: [late]});
-  assert.equal(drain(e.update(ed.project, doc, defs, {store: U}, opts)).mode, "incremental", "and the one after reads the journal again");
+  assert.equal(drain(e.update(ed.project, doc, defs, {store: J}, opts)).mode, "incremental", "and the one after reads the journal again");
 }
 // An edit of a part costs the query index that part: in every projection its rows are replaced and
 // the nets it stood under or stands under are read again, and nothing else is.
 async function partEdits() {
   const B = board(rng(80), 3000), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
   const DQ = WaffleDesignQuery, QI = WaffleDesignQueryIndex, parts = () => doc.items.filter(i => i.kind === "part");
-  const ctx = DQ.context(ed.project, doc, {defs, store: U}), plans = {};
+  const ctx = DQ.context(ed.project, doc, {defs, store: J}), plans = {};
   for (const text of ["part", "pad", "object", "net", "track", "resistor"]) { const p = await DQ.prepare(text, ctx); assert.ok(p.ok, text); plans[text] = p.plan; }
   // The projection of each kind, brought up to date: the rows it changed (null: built whole).
-  const changed = async text => { const index = await QI.documentIndex(ed.project, doc, ctx, plans[text], {project: ed.project, revision: U.recordedChanges(doc).seq, store: U}); assert.ok(!index.diagnostic, text); return index.changed; };
+  const changed = async text => { const index = await QI.documentIndex(ed.project, doc, ctx, plans[text], {project: ed.project, revision: J.recordedChanges(doc).seq, store: J}); assert.ok(!index.diagnostic, text); return index.changed; };
   const answers = async () => { for (const text of ["IsComponent", "pad where hasNet", "net", "resistor", "pad where pin.number = \"2\"", "part where value = \"1k\""]) {
-    const got = await Q.runIndexed(ed.project, doc, text, {defs, store: U, revision: U.recordedChanges(doc).seq}), want = Q.run(ed.project, doc, text, {defs});
+    const got = await Q.runIndexed(ed.project, doc, text, {defs, store: J, revision: J.recordedChanges(doc).seq}), want = Q.run(ed.project, doc, text, {defs});
     assert.deepEqual(sorted(got.ids), sorted(want.ids), text); assert.deepEqual(sorted(got.subs.map(x => x.id)), sorted(want.subs.map(x => x.id)), text); } };
   for (const text of Object.keys(plans)) assert.equal(await changed(text), null, "the first projection of " + text + " reads the board");
   const p = parts()[7], fresh = B.make.part(), gone = parts()[20];
@@ -368,7 +368,7 @@ async function partEdits() {
 async function documentOrder() {
   const B = board(rng(81), 600), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
   const e = I.engine(), opts = {prefs: false, checks: ["acuteAngle", "viaInPad", "silk", "edgeCopper"]};
-  const pass = what => { const r = drain(e.update(ed.project, doc, defs, {store: U}, opts)), want = I.analyze(ed.project, doc, defs, {checks: opts.checks}).insights.map(shown);
+  const pass = what => { const r = drain(e.update(ed.project, doc, defs, {store: J}, opts)), want = I.analyze(ed.project, doc, defs, {checks: opts.checks}).insights.map(shown);
     assert.equal(r.insights.map(shown).join("\n"), want.join("\n"), what); return r; };
   const tracks = () => doc.items.filter(i => i.kind === "track");
   pass("open");
@@ -403,7 +403,7 @@ async function keyFoundTwice() {
   const e = I.engine(), checks = ["testTwice", "acuteAngle", "viaInPad"];
   for (let step = 0; step <= 60; step++) {
     if (step) { let kind, guard = 0; do kind = pick(r, ops); while (!kind[1](ed, r) && ++guard < 30); }
-    const res = drain(e.update(ed.project, doc, defs, {store: U}, {prefs: false, checks})), want = I.analyze(ed.project, doc, defs, {checks}).insights;
+    const res = drain(e.update(ed.project, doc, defs, {store: J}, {prefs: false, checks})), want = I.analyze(ed.project, doc, defs, {checks}).insights;
     assert.equal(res.insights.map(shown).join("\n"), want.map(shown).join("\n"), "step " + step + " (" + res.mode + ")");
     assert.equal(new Set(res.insights.map(x => x.key)).size, res.insights.length, "one finding per key");
   }
@@ -412,8 +412,8 @@ async function keyFoundTwice() {
 // The edited objects are read from the journal once, whichever reader comes first.
 async function oneReading() {
   const B = board(rng(78), 300), ed = editor(B.project), doc = B.doc, defs = new Map(B.project.library.map(d => [d.id, d]));
-  const ins = I.engine(), fix = F.extras(), opts = {prefs: false, checks: ["acuteAngle"]}, seq = () => U.recordedChanges(doc).seq;
-  const all = async () => { drain(ins.update(ed.project, doc, defs, {store: U}, opts)); fix.update(doc, defs, {store: U, project: ed.project}); await Q.runIndexed(ed.project, doc, "net", {defs, store: U, revision: seq()}); SG.index(doc, ed.project); };
+  const ins = I.engine(), fix = F.extras(), opts = {prefs: false, checks: ["acuteAngle"]}, seq = () => J.recordedChanges(doc).seq;
+  const all = async () => { drain(ins.update(ed.project, doc, defs, {store: J}, opts)); fix.update(doc, defs, {store: J, project: ed.project}); await Q.runIndexed(ed.project, doc, "net", {defs, store: J, revision: seq()}); SG.index(doc, ed.project); };
   await all();
   for (const kind of ["part", "via", "track"]) {
     const o = doc.items.find(i => i.kind === kind);

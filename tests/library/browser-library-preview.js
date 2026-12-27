@@ -17,7 +17,7 @@ module.exports = async function libraryPreview(browser) {
       await page.addScriptTag({path: path.join(__dirname, "../../app", file)});
     }
     await page.evaluate(() => {
-      const A = Waffle, C = WaffleCatalogue, F = WaffleComponentFamilies, U = WaffleUndoStore;
+      const A = Waffle, C = WaffleCatalogue, F = WaffleComponentFamilies, U = WaffleUndoStore, J = WaffleJournal;
       const original = A.project("First", []), template = WaffleParts.catalogue.find(d => d.id === "std-r");
       for (let f = 0; f < 3; f++) {
         const members = [];
@@ -33,7 +33,7 @@ module.exports = async function libraryPreview(browser) {
       const H = [], future = [], signals = new Map();
       globalThis.WaffleNavHost = {focusMoved: () => false, on(type, fn) { signals.set(type, fn); return () => signals.delete(type); }};
       const ctx = {currentProject: () => project, documentKind: () => "schematic", revision: () => revision, selection: () => [],
-        edit(fn) { const mark = U.mark(project, {}); fn(); U.checkpoint(H, future, mark); U.touch(project); revision++; signals.get("change")?.(); }};
+        edit(fn) { const mark = U.mark(project, {}); fn(); U.checkpoint(H, future, mark); J.touch(project); revision++; signals.get("change")?.(); }};
       const real = WaffleCanvas.preview, calls = [], frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
       const held = new Map();
       let holding = false, serial = -1, cancelled = 0;
@@ -70,7 +70,7 @@ module.exports = async function libraryPreview(browser) {
         hideDock() { panel.node.querySelector(".lib-panel-close").click(); },
         showDock() { WaffleLibraryPanelUI.togglePanel(ctx, true); },
         changeWidth(id, w) { ctx.edit(() => { project.library.find(d => d.id === id).footprint.pads[0].w = w; }); },
-        undo() { U.jump(H, future, U.mark(project, {}), -1); U.touch(project); revision++; signals.get("change")?.(); },
+        undo() { U.jump(H, future, U.mark(project, {}), -1); J.touch(project); revision++; signals.get("change")?.(); },
         newProject() {
           project = A.clone(project); project.name = "Another project";
           project.library.find(d => d.id === "0-0-1").footprint.pads[0].w = 4;

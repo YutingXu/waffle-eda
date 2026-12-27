@@ -7,7 +7,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
   "rules", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "undo-store", "project-session", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
   "drc-live", "dfm-live"]) require(appFile(m + ".js"));
-const K = WaffleChecks, U = WaffleUndoStore, FP = WaffleFabPresets, actions = new Map(), changed = [], told = [], asked = [];
+const K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, FP = WaffleFabPresets, actions = new Map(), changed = [], told = [], asked = [];
 const FILES = {WaffleDFM: ["dfm"], WaffleOutputJobs: ["fab-outputs", "output-jobs"]};
 globalThis.WaffleMessages = {show: (ctx, o) => told.push(o.title), open() {}};
 globalThis.WaffleLazy = {async need(names) {
@@ -22,7 +22,7 @@ const via = (id, x, net) => ({id, kind: "via", x, y: 10, diameter: .6, drill: .3
 const board = {id: "b", kind: "pcb", name: "DFM", items: [via("v1", 10, "A"), via("v2", 10.65, "B")], outline: [[0, 0], [50, 0], [50, 40], [0, 40]], grid: .25, notes: [],
   rules: WaffleRules.create(), fabPreset: FP.recordOf(FP.get("jlcpcb-2l"))};
 const project = {format: "atrium", name: "P", library: [], documents: [board]};
-U.reset(); U.touch(project); U.sync(project);
+U.reset(); J.touch(project); J.sync(project);
 const host = {project: () => project, doc: () => board, currentId: () => board.id, docById: id => id === board.id ? board : null, defs: () => new Map(), revision: () => 0, authoredRevision: () => 0,
   on(name, fn) { if (name === "change") changed.push(fn); }, registerAction: (id, fn) => actions.set(id, fn), selectDocument() {}, info: text => told.push(text), act() {}, putMoveBack() {}};
 K.attach(host);
@@ -46,7 +46,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await byDesign(), []);
   assert.deepEqual(await byTool(), design);
   assert.equal(K.violations({source: "dfm"})[0].origin.preset, "jlcpcb-2l");
-  board.items[0].x -= 1; U.touch(project); U.sync(project);
+  board.items[0].x -= 1; J.touch(project); J.sync(project);
   for (const fn of changed) fn({});
   assert.deepEqual(K.violations({source: "dfm"}), [], "an edit drops what was found before it");
   // A failed load is told, not thrown.

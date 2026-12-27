@@ -20,7 +20,7 @@
 // Scheduler (§2.3): one for every live check, replacing the online-DRC and Design Insights runners.
 // An edit commit (the editor's "change"), a document or pane change, visibility and Efficiency mode
 // re-plan it; nothing runs while the documents are unchanged (each client reads the undo journal
-// from its own cursor, WaffleUndoStore.changed(doc, since)). Work runs in the edit pipeline's phases
+// from its own cursor, WaffleJournal.changed(doc, since)). Work runs in the edit pipeline's phases
 // (host.stageEdit): layout rules first, right after the edit's first frame (first markers within
 // about 30 ms), then hints and live ERC at idle. Each client's task is an iterator: every next() is a
 // checkpoint where a slice ends (8 ms in idle time, 6 ms when forced) and where a newer edit abandons
@@ -98,7 +98,7 @@ globalThis.WaffleChecks = (() => {
   function pruneLayers() {
     const p = scheduler.host?.()?.project?.();
     if (!p) return;
-    const docs = p.documents || [], U = G.WaffleUndoStore;
+    const docs = p.documents || [], U = G.WaffleJournal;
     // (The journal's count of changes outside the objects moves with any change of the document list.)
     const outer = U?.outer && U.root?.() === p && !U.unrecorded?.() ? U.outer() : NaN;
     if (prunedAt && prunedAt.docs === docs && prunedAt.outer === outer && prunedAt.keys === keysAdded && !prunedAt.versioned) return;
@@ -111,7 +111,7 @@ globalThis.WaffleChecks = (() => {
     if (n) { shadow.read = false; revision++; notify(); }
     prunedAt = {docs, outer, keys: keysAdded, versioned: [...layers.values()].some(l => l.meta?.version != null)};
   }
-  function docVersion(d, p) { const v = d && G.WaffleUndoStore?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
+  function docVersion(d, p) { const v = d && G.WaffleJournal?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer : null; }
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
@@ -329,7 +329,7 @@ globalThis.WaffleChecks = (() => {
   // What the waivers and dismissals are read from: the journal's count of changes outside the
   // objects where it holds this project and nothing is unrecorded (an edit of objects leaves it), else their text.
   function waiverStamp(project, d, muted) {
-    const U = G.WaffleUndoStore;
+    const U = G.WaffleJournal;
     if (U?.outer && U.root?.() === project && !U.unrecorded?.()) return "o" + U.outer();
     return JSON.stringify([project?.waivers, d, muted, (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length)]);
   }
@@ -365,8 +365,7 @@ globalThis.WaffleChecks = (() => {
     const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn, call = (fn, ...a) => fn(...a);
     let byEdit = call;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
-    const U = () => G.WaffleUndoStore;
-    const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
+      const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
     // A task that yields WAIT ends its slice at once (it is waiting for something, e.g. the end of a
     // drag); the rest runs in the next idle slice.
     const WAIT = Object.freeze({wait: true});
@@ -466,7 +465,7 @@ globalThis.WaffleChecks = (() => {
         task.cancel = null;
         if (!visible()) { c.deferred.set(key, {task, phase}); return; }
         if (!task.it) {
-          const store = G.WaffleUndoStore;
+          const store = G.WaffleJournal;
           if (store?.unrecorded?.()) {
             const unrecorded = typeof c.unrecorded === "function" ? c.unrecorded(d) : c.unrecorded;
             if (unrecorded === "sync" && phase === "idle") { store.sync?.(); queue(c, d, "idle", more); return; }
