@@ -511,8 +511,7 @@ async function exactTiles() {
     assert.ok(!page.asked&&page.jobs.has("exact-pour"),"a pending save does not schedule the queued pour");
     assert.equal(strip(H.doc().pcbDrawing.pours),previous,"the previously computed copper is retained");
     settleSave();
-    await settle();
-    assert.ok(!page.asked&&!PP.live.busy&&!PP.tiles.busy);
+    await until(()=>settled()&&!page.asked,"nothing is left staged after the save");
     assert.equal(strip(H.doc().pcbDrawing.pours),strip(fresh(H.doc(),defs)),"the queued exact copper matches a full repour after save");
   }
   console.log("pour-tiles-live: patch then exact commit, "+arcs1.length+" true arcs kept, Gerber G02/G03, undo/redo/drag/manual");
