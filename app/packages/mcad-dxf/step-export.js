@@ -744,10 +744,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         let text = null, asset = null, decoded = null, why = "";
         if (m3 && o.models !== false) {
           text = modelText(project, m3);
-          if (!text && m3.model) {
+          if (!text && (m3.model || m3.zlib)) {
             const sameDefModel = !!(ownM3?.model && defM3?.model && ownM3.model.sha256 === defM3.model.sha256 && ownM3.model.byteLength === defM3.model.byteLength);
             asset = canonicalAsset(m3, ownM3?.model && !sameDefModel ? doc.id : mDef.id);
-            // A saved native model with non-UTF-8 bytes is hydrated as zlib.
+            // A file that is not UTF-8 is held as its packed bytes.
             if (asset && !o.deferBodyModels) {
               decoded = readBodyAsset(asset, e => { why = unread(e); });
               if (decoded) text = decoded.text; else asset = null;

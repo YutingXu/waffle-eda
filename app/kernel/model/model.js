@@ -1208,8 +1208,8 @@ globalThis.Waffle = (() => {
       (!!m.offset?.[0]||!!m.offset?.[1]||(m.rotation||[]).some(v=>v%360));
     const ownModel=(part,base)=>{
       const own=part?.model3d;
-      return !!own&&(!base||!!(own.stepText||own.sha256||own.model)||!!own.file&&
-        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.sha256));
+      return !!own&&(!base||!!(own.stepText||own.zlib||own.sha256||own.model)||!!own.file&&
+        (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(own.file)||!base.model&&!base.stepText&&!base.zlib&&!base.sha256));
     };
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
@@ -1218,7 +1218,7 @@ globalThis.Waffle = (() => {
     function modelPlaced(part,base){
       const own=part?.model3d;
       if(!own)return false;
-      return !base||own.placed===true||["file","stepText","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
+      return !base||own.placed===true||["file","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
         poseDiffers(own,base)&&!holdsTurn(own,base);
     }
     const poseDiffers=(own,base)=>{

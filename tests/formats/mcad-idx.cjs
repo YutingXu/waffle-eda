@@ -1139,7 +1139,7 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   assert.deepEqual([part().height, part().body.source, part().body.unread], [Math.round(top * 1e4) / 1e4, "model", false]);
   const read = I.baseline(p, d, {date: DATE}).text;
   assert.equal(offers(p, d, I.read(read)), "");
-  delete slot.stepText; Object.assign(slot, {zlib: packed(stepText), model: saved(stepText)});
+  delete slot.stepText; slot.zlib = packed(stepText); assert.deepEqual(changed(), [], "packed bytes that are not saved yet"); slot.model = saved(stepText);
   assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);
   assert.deepEqual(changed(), []);
   delete slot.zlib; assert.deepEqual(changed(), []);

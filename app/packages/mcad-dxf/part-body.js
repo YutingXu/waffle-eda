@@ -58,9 +58,9 @@ globalThis.WafflePartBody = (() => {
   const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
   // A STEP model is read at its own size, whatever scale the footprint gives it.
   const isScaled = m3 => m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
-  // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a native model.
+  // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
   function fileHolder(project, {m3, item, defM3}) {
-    const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m3.model && m.zlib && m.zlib === m3.zlib);
+    const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m.zlib && m.zlib === m3.zlib);
     return [project?.blobs?.[m3.sha256], item.model3d, defM3, m3].find(holds);
   }
   function paramHeight(item, def) {

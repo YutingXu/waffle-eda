@@ -185,17 +185,25 @@ function carriedModels(project, doc) {
 
 // A STEP file attached to a part is what every output shows, whatever bodies the import gave the part or its footprint.
 function attachedModel(given) {
-  const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def), routes = {}, saved = globalThis.WaffleButter;
+  const routes = {}, saved = globalThis.WaffleButter;
   globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
   try { require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
-  const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}), users = doc.items.filter(i => i.def === def.id);
-  users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
-  def.footprint.bodies3d = A.clone(part.bodies3d);
-  const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
-  WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
-  A.validate(project);
-  const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
-  assert.deepEqual(shown.map(p => p.model?.text === text), users.map(() => true));
+  for (const comment of ["plate", "plaqu\u00e9"]) {
+    const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def);
+    const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}).replace("DATA;", "DATA; /* " + comment + " */"), users = doc.items.filter(i => i.def === def.id);
+    users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
+    def.footprint.bodies3d = A.clone(part.bodies3d);
+    const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
+    WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
+    A.validate(project);
+    const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
+    const read = text.replace("\u00e9", "\ufffd");
+    assert.deepEqual(shown.map(p => p.model?.text === read), users.map(() => true));
+    // A file that is not UTF-8 is held as its bytes. It is measured, and sent to MCAD, like any other, before the project is saved too.
+    const defs = new Map(project.library.map(d => [d.id, d])), top = WafflePartBody.heights(project, doc, defs)(part);
+    assert.equal(top.reason, null); assert.ok(Math.abs(top.height - S.reading(text).bbox[5]) < 1e-6, "the plate's own height");
+    for (const own of [{offset: [0, 0, 1], rotation: [0, 0, 0]}, {zlib: "x", file: "o.step"}]) assert.equal(!!A.pcbMirror.modelHolder({model3d: own}, def.model3d || def.footprint.model3d).zlib, comment.includes("\u00e9") || !!own.zlib);
+  }
 }
 
 async function run() {
