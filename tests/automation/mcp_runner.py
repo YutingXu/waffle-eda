@@ -570,6 +570,7 @@ class BoardRunnerTests(unittest.TestCase):
 
             class FakeFolder:
                 def run(self, *args, **kwargs): return ({"source_sha256": server.digest}, "[]")
+                def export_models(self, *args, **kwargs): return b"{}"
                 def export_originals(self, *args, **kwargs): raise AssertionError("export_originals must not run")
 
             server.folder = FakeFolder()

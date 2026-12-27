@@ -181,9 +181,9 @@ const sections = {
     await step(page, "reject every MCAD change", () => panel.getByRole("button", {name: "Reject All"}).click());
 
     // The IDX baseline is kept with the board once its file is saved.
-    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")));
+    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")), {sent: true});
     await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items.find(i => i.id === "br2").x += 1; }, "Set up"); });
-    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")));
+    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")), {sent: true});
 
     // An enclosure: read from STEP, then placed.
     await step(page, "import an enclosure", () => recorded(page, () => page.evaluate(async () => {

@@ -1274,9 +1274,9 @@ globalThis.Waffle = (() => {
     // The same drawing half a turn round. Lands, paste windows and slots go with their pad, whose angle turns.
     const spin=p=>[0-p[0],0-p[1]],spun=a=>angle((a||0)+180),HALF={at:spin,vector:spin,turn:180,mirror:false,layer:keep,angle:spun,inner:0};
     const spunContour=c=>c.map(g=>g.kind==="arc"?transformArc(g,spin,180):{kind:"line",a:spin(g.a),b:spin(g.b)});
-    const spunBody=b=>({...b,...(b.rings&&{rings:b.rings.map(r=>r.map(spin))}),...(b.contour&&{contour:spunContour(b.contour)}),at:spin(b.at||[0,0]),angle:spun(b.angle)});
-    const spunPad=p=>({...p,x:0-(p.x||0),y:0-(p.y||0),angle:spun(p.angle),...(p.padStack&&{padStack:Object.fromEntries(Object.entries(p.padStack).map(([k,row])=>[k,row?{...row,
-      ...(Number.isFinite(row.x)&&{x:0-row.x}),...(Number.isFinite(row.y)&&{y:0-row.y}),...(Number.isFinite(row.angle)&&{angle:spun(row.angle)})}:row]))})});
+    const spunBody=body=>({...body,...(body.rings&&{rings:body.rings.map(r=>r.map(spin))}),...(body.contour&&{contour:spunContour(body.contour)}),at:spin(body.at||[0,0]),angle:spun(body.angle)});
+    const spunPad=land=>({...land,x:0-(land.x||0),y:0-(land.y||0),angle:spun(land.angle),...(land.padStack&&{padStack:Object.fromEntries(Object.entries(land.padStack).map(([k,face])=>[k,face?{...face,
+      ...(Number.isFinite(face.x)&&{x:0-face.x}),...(Number.isFinite(face.y)&&{y:0-face.y}),...(Number.isFinite(face.angle)&&{angle:spun(face.angle)})}:face]))})});
     const spunShape=s=>{const {angle:a,...out}=transformItem(s,HALF);return s.kind==="text"||s.angle!=null?{...out,angle:a}:out;};
     const spins=new WeakMap();
     function halfTurned(fp){
@@ -1284,7 +1284,7 @@ globalThis.Waffle = (() => {
         ...(fp.bodies3d&&{bodies3d:fp.bodies3d.map(spunBody)}),...(fp.model3d&&{model3d:turnedPose(fp.model3d)})});
       return spins.get(fp);
     }
-    const spunRows=rows=>rows.map(a=>({...a,at:spin(a.at),angle:spun(a.angle)}));
+    const spunRows=rows=>rows.map(anchor=>({...anchor,at:spin(anchor.at),angle:spun(anchor.angle)}));
     // A part that stands as it did once its footprint is half a turn round. base: the model of its definition.
     function halfTurnedPart(part,base){
       const out={...globalThis.WafflePackedBoard.plain(part),angle:spun(part.angle)};
@@ -1355,7 +1355,7 @@ globalThis.Waffle = (() => {
       return def=>{
         if(!def?.footprint||def.mirrorOf||lies(def)!=="Bottom")return def;
         const {turnedOver,...out}=def,twin=mechanicalTwin(def,uses.get(def.id)?.board.layerNames);
-        const moved=rows=>rows.map(o=>o.layer==null?o:{...o,layer:twin(o.layer)});
+        const moved=rows=>rows.map(drawn=>drawn.layer==null?drawn:{...drawn,layer:twin(drawn.layer)});
         const draw=fp=>{const own=drawing(fp,def,defs,true);return {...own,shapes:moved(own.shapes),...(own.bodies3d&&{bodies3d:moved(own.bodies3d)})};};
         return {...out,...bodiesDrawn({model3d:def.model3d},def,defs,true),footprint:draw(def.footprint),...(def.footprints&&{footprints:def.footprints.map(draw)})};
       };

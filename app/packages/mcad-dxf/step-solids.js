@@ -18,7 +18,7 @@ globalThis.WaffleSTEPSolids = (() => {
   function joined(bodies, flatten) {
     const solids = grouped(bodies, b => b.solid && b.prism ? b.solid + " " + (b.prism.matrix || "") : b);
     return [...solids.values()].flatMap(([{solid, prism, ...body}, ...more]) => !prism ? [body] :
-      stacked([prism, ...more.map(b => b.prism)], flatten).map(shape => ({...body, name: solid || body.name, ...shape})));
+      stacked([prism, ...more.map(b => b.prism)], flatten).map(drawn => ({...body, name: solid || body.name, ...drawn})));
   }
   // Prisms on each other as solids: {loops, z0, z1} for a prism of its own, else {shells: [{walls, faces}], the outer one first}.
   function stacked(prisms, flatten) {
