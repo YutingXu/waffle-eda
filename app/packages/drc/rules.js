@@ -2336,7 +2336,8 @@ globalThis.WaffleRules = (() => {
         }
         if(!f){geo.excluded++;continue;}
         if(lists)geo.pads.push(f);
-        const solid=f.pieces?bored?compound(f,f.pieces.map(q=>({...q,...bored}))):f:feature({...face,at,...bored},shape.core,shape.radius);
+        // (The rules ask about the whole pad, whichever of its lands it is.)
+        const {item}=base,solid=f.pieces?compound({...f,item},f.pieces.map(q=>({...q,item,...bored}))):feature({...face,at,...bored},shape.core,shape.radius);
         geo.copper.push(open(face.span)?compound({...solid,exposed:true},[...solid.pieces??[solid],wall(face,at)]):solid);
       }
       // (The other layers of the drill: those a pad's one land is not on.)
@@ -3056,9 +3057,9 @@ globalThis.WaffleRules = (() => {
           },F.length);
           // At a wall that no land covers its hole and its copper are one place: the greater of their two gaps is asked of it,
           // once, and the hole's where they are equal.
-          for(const [key,v] of [...found]){
+          for(const [key,v] of [...found])if(v.place.wall&&Number.isInteger(key)){
             const hole=found.get(key+.5);
-            if(v.place.wall&&hole&&Math.abs(v.actual-hole.actual)<=EPS)found.delete(hole.required>=v.required?key:key+.5);
+            if(hole&&Math.abs(v.actual-hole.actual)<=EPS)found.delete(hole.required>=v.required?key:key+.5);
           }
         }
         // In board order, as the certificate store lists them.
@@ -3421,7 +3422,8 @@ globalThis.WaffleRules = (() => {
     const C=geo.copper;
     const reach=Math.max(...R.byType.boardOutlineClearance.map(r=>r.gap)),found=new Map(),off=new Map();
     for(const c of C){
-      if(off.has(c.obj))continue;const at=c.at||c.core[0],out=edges.off(at);off.set(c.obj,out);
+      // (Once an object, but for a land beside its hole, and a wall no land covers: each may be off the board alone.)
+      if(off.get(c.obj)||off.has(c.obj)&&!c.exposed&&!c.wall)continue;const at=c.at||c.core[0],out=edges.off(at);off.set(c.obj,out);
       const r=out&&R.first("boardOutlineClearance",c);
       if(r?.gap>0)found.set(c.obj,{r,...A.about(c),title:c.label+out,what:"Board edge",actual:0,required:r.gap,limit:"min",at,subject:subjectNets(c)});
     }

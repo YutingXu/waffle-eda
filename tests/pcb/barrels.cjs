@@ -457,6 +457,13 @@ test("a wall and its hole are one place: one finding, with the greater gap, and 
   const [, hole] = WALLS[1], seen = whole(board(hole, [track("B", [[8, 10.95], [12, 10.95]])], {rules: cellsOf({"track-hole": .5}, R.migrate(R.defaults()))})).filter(v => v.type === "clearance");
   assert.deepEqual(seen.map(v => [v.what, +v.actual.toFixed(3), v.required]), [[undefined, .05, .2], ["Hole clearance", .45, .5]]);
 });
+test("a wall with copper on both sides of it is told of each, whichever comes first", () => {
+  const hole = BARE["a via no wider than its hole"], near = {left: {...hole, id: "L", net: "B", x: 9.1, y: 10}, right: track("C", [[10.6, 8], [10.6, 12]])}; // (each .1 from the wall)
+  for (const part of [false, true]) for (const order of [["OBJ", "L", "T"], ["OBJ", "T", "L"], ["L", "T", "OBJ"], ["T", "OBJ", "L"]]) {
+    const b = board(hole, [near.left, near.right], {part, rules: cellsOf({"via-hole": .2}, R.migrate(R.defaults()))}); b.d.items = order.map(id => b.d.items.find(i => i.id === id));
+    assert.deepEqual(whole(b).filter(v => v.type === "clearance" && [v.id, v.otherId].includes("OBJ")).map(v => [[v.id, v.otherId].find(id => id !== "OBJ"), +v.actual.toFixed(3), v.required]).sort(), [["L", .1, .2], ["T", .1, .2]], `${order}, in a part ${part}`);
+  }
+});
 test("a waiver of the gap to a hole holds at its bare wall", () => {
   for (const name of ["drc-findings", "drc-waivers"]) require(appFile(name + ".js"));
   // (named by the hole, as before its wall was copper to the check)
@@ -637,6 +644,13 @@ test("a rule for one layer holds a component's via of any shape as it holds a fr
     }
   }
 });
+test("a rule for the whole pad holds each of its lands, of a concave outline too", () => {
+  const poly = [[-.8, -.8], [.8, -.8], [.8, .8], [.3, .8], [.3, 1.4], [-.8, 1.4]], hole = {...pad, shape: "custom", poly, stackMode: "full", padStack: {Top: {w: 1.2, h: 1.2}}};
+  for (const part of [false, true]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+    const rules = scopedTo("pad on layer 'Multi'", gap); rules.list.filter(r => r.type === "clearance")[1].gap = base;
+    assert.deepEqual(verify(fill(board(hole, [pour("B")], {part, rules}))), [], `${gap} over ${base}, in a part ${part}`);
+  }
+});
 test("the notes of the check read a component's via as a via for Clearance rules alone", () => {
   const notes = b => { const r = R.checkBoard(b.d, b.defs, null, {project: b.p}); return r.notes || r.value.notes; };
   // Vias of four nets under a rule for two of them: nothing holds the others apart.
@@ -661,6 +675,13 @@ test("same-net spacing, layer-to-layer clearance and the board edge see the wall
     if (hole.padStack?.[LAYER] && !hole.padStack.Top) return; // (its other lands are over the edge)
     const b = board(hole, [], {...o, rules: add("boardOutlineClearance", {gap: .3})}); b.d.outline = rect(9.5, 0, 20, 20); assert.deepEqual(seen(b, "boardOutlineClearance").filter((d, k) => !k), [.1], name + ": the edge");
   });
+});
+test("a land outside the board is told of, though its hole is inside", () => {
+  const rows = own => ({...pad, w: 1.2, h: 1.2, drill: .4, stackMode: "full", padStack: {Top: own, "Inner 1": {w: 0, h: 0}, [LAYER]: {w: 0, h: 0}, Bottom: {w: 1, h: 1, x: 8.4, y: 10}}});
+  for (const own of [{w: 0, h: 0}, {w: 1.2, h: 1.2}]) {
+    const rules = R.migrate(R.defaults()); rules.list.push({...R.make("boardOutlineClearance"), gap: .2}); const b = board(rows(own), [], {rules}); b.d.outline = rect(9.3, 5, 20, 20);
+    assert.deepEqual(whole(b).filter(v => v.type === "boardOutlineClearance").map(v => [v.actual, / outside the board outline$/.test(v.title)]), [[0, true]], json(own));
+  }
 });
 
 let failed = 0;
