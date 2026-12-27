@@ -328,6 +328,21 @@ globalThis.WafflePolygonPourUI=(()=>{
   // Opens it on the board in front of host: o = {polygon}, or {outline, layer} for a new pour.
   const openOn = (host, o) => open(Object.assign(WaffleProjectSession.command(host), {unit: host.units()}, o));
 
+  // Repour Selected (pour context menu, Tools › Polygon pours): the selected pours only.
+  async function repourSelected(host){
+    const d=host.doc?.();
+    if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
+    const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
+    host.settle?.();
+    const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
+    let r;
+    try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
+    if(!r)return;
+    const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
+    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
+  }
+  if(typeof document!=="undefined")WaffleNavCommon.ready(host=>host.registerAction("repour-selected",()=>repourSelected(host)));
+
   // Place a new pour or edit the selected one. Repour All commits a single undo step.
   function command(action, ctx, selected, layer) {
     const {doc, defs, project, edit, info} = ctx;
@@ -339,5 +354,5 @@ globalThis.WafflePolygonPourUI=(()=>{
     open(Object.assign(ctx, {unit: project.units, layer, outline: doc.outline.map(p => [...p])}));
   }
 
-  return Object.freeze({open,openOn,command});
+  return Object.freeze({open,openOn,command,repourSelected});
 })();

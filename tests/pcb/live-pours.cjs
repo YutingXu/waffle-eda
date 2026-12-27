@@ -781,12 +781,11 @@ async function pooled() {
     WaffleLayers.readProject(project);
     const ref = JSON.parse(JSON.stringify(project)), other = ref.documents.find(d => d.kind === "pcb");
     PP.apply(other, defs, {project:ref, only:[selected.id], reuse:false});
-    const host = editor(project, defs, {emitChanges:false}), actions = new Map();
-    host.registerAction = (name, run) => actions.set(name, run);
+    const host = editor(project, defs, {emitChanges:false});
     host.setDrag(null, [selected.id]);
     PP.live.reset(); PP.live.setMode("manual"); PP.live.attach(host);
     const jobs = pool.jobs;
-    await actions.get("repour-selected")();
+    await WafflePolygonPourUI.repourSelected(host);
     assert.ok(pool.jobs > jobs);
     assert.equal(host.history, 1);
     assert.deepEqual(doc.pcbDrawing, other.pcbDrawing);

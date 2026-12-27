@@ -10,7 +10,7 @@ const assert = require("node:assert/strict"), {appFile} = require("../support/ap
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "rooms", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip",
   "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",
-  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours",
+  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "polygon-pour-ui", "pour-manager", "connectivity", "drc", "drc-pours",
   "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
   "dfa", "project-session", "proposal", "via-fence", "plane-planner"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
@@ -367,14 +367,14 @@ async function afterwards() {
   s.doc.sourcePourSignature = B.signature(s.doc, s.defs, s.project);
   assert.equal(stamped(s), false);
   // Repour Selected says it as Repour All does.
-  const h = board(), actions = new Map(), said = [], saved = globalThis.WaffleNavHost;
+  const h = board(), said = [], saved = globalThis.WaffleNavHost;
   refill(h); strip(h); follow(h);
   PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("manual");
   try {
     const host = globalThis.WaffleNavHost = {doc: () => h.doc, project: () => h.project, defs: () => h.defs, revision: () => 0, info: m => said.push(m), on() {}, onEdit() {}, invalidate() {}, redraw() {},
-      drag: () => null, selection: () => ["top"], registerAction: (name, run) => actions.set(name, run), edit(fn) { fn(); U.record(h.project); }, derive(fn) { fn(); }};
+      drag: () => null, selection: () => ["top"], registerAction() {}, edit(fn) { fn(); U.record(h.project); }, derive(fn) { fn(); }};
     PP.live.attach(host);
-    await actions.get("repour-selected")();
+    await WafflePolygonPourUI.repourSelected(host);
     assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap/);
     assert.ok(!said.some(m => /repoured/i.test(m)), said.join(" | "));
   } finally { PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }

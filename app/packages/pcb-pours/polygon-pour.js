@@ -11691,22 +11691,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(live.again){live.again=false;schedule();}
     }
   }
-  // Repour Selected (pour context menu, Tools › Polygon pours): the selected pours only.
-  async function repourSelected(host){
-    const d=host.doc?.();
-    if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
-    const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
-    host.settle?.();
-    const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
-    let r;
-    try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
-    if(!r)return;
-    const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
-    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
-  }
   function attachLive(host){
     if(!host)return;
-    host.registerAction?.("repour-selected",()=>repourSelected(host));
     if(typeof host.derive!=="function")return;
     if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();live.remoteDisabled=false;}
     live.host=host;
