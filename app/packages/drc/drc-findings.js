@@ -17,8 +17,10 @@ globalThis.WaffleDRCFindings = (() => {
   // (Ring producers use (land - drill)/2 in mm. Equal lands give equal values without rounding. Stacked lands with
   // different measured rings, and separate footprint drills, keep their own rows.)
   const SPOTS = {annularRing: v => (v.subject?.padIndex ?? "") + "\u0001" + (v.subject?.ring ?? ""), viasUnderSmd: v => v.subject?.pad ?? "", acuteAngle: F.placeOf};
+  // One text can break these at several of its strokes, which are separate findings; a hint about the text says no more.
+  const legend = {spot: v => v.subject?.legendPrimitive ?? "", hides: "object"}, LEGEND = {silkToMask: legend, boardOutlineClearance: legend};
   const CHECKS = [
-    ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
+    ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : LEGEND[type])})),
     ...["netAntennae", "courtyard", "obsoletePart", "componentArea"].map(id => ({id: "layout." + id})),
     // The Clearance findings of the poured copper check (drc-pours.js), which runs after a refill, in idle slices, and
     // before outputs. Its shorts, keep-out and board edge findings are under their own types above.

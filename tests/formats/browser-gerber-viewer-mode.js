@@ -449,12 +449,12 @@ module.exports = async function gerberViewerMode(browser) {
       const pair = diff.state().pairs.find(x => x.aName === "Board.GBL");
       pair.result = null;
       pair.error = null;
-      const prevPool = globalThis.WaffleWorkerPool;
-      globalThis.WaffleWorkerPool = { get: () => ({ run: () => Promise.reject(new Error("Simulated diff worker failure")) }) };
+      const jobs = globalThis.WaffleGerberJobs;
+      globalThis.WaffleGerberJobs = { ...jobs, compare: () => Promise.reject(new Error("Simulated diff worker failure")) };
       try {
         await diff.selectPair(pair.id);
       } finally {
-        globalThis.WaffleWorkerPool = prevPool;
+        globalThis.WaffleGerberJobs = jobs;
       }
       const row = [...document.querySelectorAll(".gd-root .dv-docs .ui-row")].find(r => r.textContent.includes("Board.GBL"));
       const rowBadge = row?.querySelector(".ui-badge");
@@ -516,6 +516,38 @@ module.exports = async function gerberViewerMode(browser) {
     await page.waitForTimeout(80);
     await page.locator(".gv-head").getByRole("button", {name: "Close Viewer"}).click();
     await page.locator("dialog.sp-dialog[open]").waitFor();
+
+    // 12. What takes a load's place, or closes its view, ends the reads and comparisons of that load and no others.
+    const reach = await page.evaluate(async data => {
+      await WaffleLazy.need(["WaffleGerberViewer", "WaffleGerberDiff", "WaffleGerberOverlay"]);
+      const jobs = globalThis.WaffleGerberJobs, asked = [], seen = {}, entry = name => WaffleGerberParser.parseFile(name, data), file = name => [{name, data}];
+      const wait = (what, signal) => new Promise((resolve, reject) => { asked.push({what, signal}); signal.addEventListener("abort", () => reject(Error("cancelled"))); });
+      const live = async () => { await new Promise(give => setTimeout(give, 0)); return asked.filter(a => !a.signal.aborted).map(a => a.what); };
+      let opened = null;
+      globalThis.WaffleGerberJobs = {read: ({name, again}, {signal}) => { if (name === "opened.gtl") opened = again; return wait(name, signal); }, compare: (a, b, o, {signal}) => wait(a.name + " with " + b.name, signal)};
+      try {
+        void WaffleNavHost.openFiles([new File([data], "opened.gtl")]);
+        for (let k = 0; k < 200 && !asked.length; k++) await live();
+        seen.opened = [await live(), new TextDecoder().decode(await opened()) === data];
+        const viewer = await WaffleGerberViewer.open({standalone: true}), overlay = WaffleGerberOverlay;
+        const done = [viewer.loadFiles(file("v1.gtl")), viewer.loadFiles(file("v2.gtl")), overlay.loadRawFiles(file("o1.gtl")), overlay.loadRawFiles(file("o2.gtl"))];
+        seen.replaced = await live();
+        const diff = await WaffleGerberDiff.open({standalone: true, vsPcb: false});
+        done.push(diff.loadFilesFor("before", file("a1.gtl")), diff.loadFilesFor("after", file("b1.gtl")), diff.loadFilesFor("before", file("a2.gtl")));
+        seen.sides = await live();
+        diff.swapSets(); seen.swapped = await live();
+        done.push(diff.loadFilesFor("before", [entry("a3.gtl")]), diff.loadFilesFor("after", [entry("b3.gtl")])); seen.compared = await live();
+        done.push(diff.loadFilesFor("after", [entry("b4.gtl")])); seen.comparedAgain = await live();
+        done.push(diff.loadFilesFor("before", file("a5.gtl")));
+        WaffleGerberDiff.close(); seen.diffClosed = await live();
+        WaffleGerberViewer.close(); seen.viewerClosed = await live();
+        done.push(overlay.loadRawFiles([entry("o3.gtl")])); seen.last = await live();
+        await Promise.race([Promise.all(done), new Promise(give => setTimeout(give, 3000))]); // one that nothing ends is in what was seen
+      } finally { globalThis.WaffleGerberJobs = jobs; }
+      return seen;
+    }, TOP_CU);
+    assert.deepEqual(reach, {opened: [["opened.gtl"], true], replaced: ["v2.gtl", "o2.gtl"], sides: ["v2.gtl", "o2.gtl", "b1.gtl", "a2.gtl"], swapped: ["v2.gtl", "o2.gtl"],
+      compared: ["v2.gtl", "o2.gtl", "a3.gtl with b3.gtl"], comparedAgain: ["v2.gtl", "o2.gtl", "a3.gtl with b4.gtl"], diffClosed: ["v2.gtl", "o2.gtl"], viewerClosed: ["o2.gtl"], last: []});
 
     assert.deepEqual(errors, [], "zero pageerrors across standalone Gerber Viewer Mode");
     console.log("PASS browser-gerber-viewer-mode: Start page entry, Gerber+Excellon & ZIP drops without project, classification, negative polarity, mirror/flip, mm/mil, hover+click inspect, measure, standalone Gerber-vs-Gerber diff, clean return");

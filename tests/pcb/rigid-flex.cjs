@@ -2,7 +2,7 @@
 // Rigid-flex: substacks, board regions, bend lines, rigid-flex DRC, fab layers,
 // impedance profiles through the rules resolver, and key remapping.
 const assert=require("node:assert/strict");
-for(const m of ["model","rules","impedance","stackup","rigid-flex","flex-drc","viastack","polygon-pour","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","board-shape","rules","impedance","stackup","rigid-flex","flex-drc","viastack","polygon-pour","mask-openings"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const S=WaffleStackup,RF=WaffleRigidFlex,R=WaffleRules,A=Waffle;
 const close=(a,b,eps=1e-9,m)=>assert.ok(Math.abs(a-b)<=eps,(m?m+": ":"")+a+" vs "+b);
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
@@ -991,5 +991,12 @@ for(const m of ["connectivity","router","diffpair","drag-reroute","route-feel","
   Object.assign(rule,{static2:25});
   assert.ok(Math.abs(RF.addBend(doc,{a:[30,0],b:[30,20]},undefined,p).radius-Math.max(1,Math.ceil(thick*250-1e-6)/10))<1e-9);
   assert.match(RF.fabNotes(doc,undefined,undefined,p).join("\n"),/\(minimum [\d.]+ mm = 25x/);
+}
+{ // The area the regions are held against leaves out the cutouts the board has now, after Undo too (the outline's own list stays).
+  const S=WaffleBoardShape,ring=(a,b,c,d)=>S.fromPolygon([[a,b],[c,b],[c,d],[a,d]]).contour,doc={id:"cut",kind:"pcb",name:"Cut",items:[],outline:[]};
+  const area=()=>RF.regionsResolved(doc).coverage.outlineArea,plain=S.apply(doc,{contour:ring(0,0,60,40),cutouts:[]},"test"),outline=doc.outline;
+  assert.equal(area(),2400);
+  S.apply(doc,{contour:plain.contour,cutouts:[ring(20,10,30,20)]},"test");doc.outline=outline;assert.equal(area(),2300);
+  doc.boardShape=plain;assert.equal(area(),2400);
 }
 console.log("PASS rigid-flex: substacks, regions, bends, z-ranges, DRC (layers, vias, bend zones, crossings, IPC-2223 radius, hatching, stiffeners), fab layers, impedance profiles in rules, key remapping, routers.");

@@ -1,6 +1,6 @@
 "use strict";
 // A lower power cap must also constrain workers that were already warm. Cancelling one job
-// does not affect its neighbours, and a worker failure uses the undetached fallback task.
+// does not affect its neighbours, and a job whose worker is lost is sent again from its undetached task.
 const assert = require("node:assert/strict");
 const inbox = [], sources = [], revoked = [];
 Object.defineProperty(globalThis, "navigator", {configurable:true, value:{hardwareConcurrency:8}});
@@ -23,12 +23,12 @@ function answer({worker, packet} = inbox.shift()) {
 require("../support/async-suite.cjs")(async () => {
   const recording = diagnostics.startPerformance();
   const pool = W.create("test-private-pool", () => "", {size:4, local: task => task});
-  const warm = pool.map([1, 2, 3, 4]);
+  const warm = Promise.all([1, 2, 3, 4].map(n => pool.run(n)));
   assert.equal(inbox.length, 4);
   while (inbox.length) answer();
   assert.deepEqual(await warm, [1, 2, 3, 4]);
 
-  W.setCap(2);
+  globalThis.WafflePower = {efficient: () => true};
   const a = pool.run("cancel"), b = pool.run("keep"), c = pool.run("queued");
   assert.equal(inbox.length, 2, "idle workers above the cap must not be used");
   assert.deepEqual(
@@ -47,16 +47,17 @@ require("../support/async-suite.cjs")(async () => {
     {queued:7,started:7,ready:6,visible:0,durable:0,completed:6,cancelled:1,failed:0});
   pool.close();
 
+  // Where no worker starts, this thread does the work.
+  const Started = globalThis.Worker;
+  globalThis.Worker = class { constructor() { throw Error("blocked"); } };
   const fallback = W.create("fallback", () => "", {local: task => task});
-  const recovering = fallback.run("transferred", [], undefined, "original");
-  inbox.shift().worker.onerror({preventDefault() {}});
-  assert.equal(await recovering, "original");
+  assert.equal(await fallback.run("transferred", [], undefined, "original"), "original");
   const scheduled = fallback.run("cancel local");
   scheduled.cancel();
   assert.equal(await scheduled.then(() => false, error => error.cancelled), true);
   assert.deepEqual(performanceRow("workers", "fallback").counts,
     {queued:2,started:1,ready:1,visible:0,durable:0,completed:1,cancelled:1,failed:0});
-  fallback.close();
+  fallback.close(); globalThis.Worker = Started;
 
   let version = "js";
   const dynamic = W.create("kernels", () => version, {size:2, local:x => x, sourceVersion:() => version});
@@ -77,9 +78,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(afterWaiting.started, beforeWaiting.started, "cancelling in the queue never starts work");
   answer(oldWorker); assert.equal(await earlier, "old work");
   assert.ok(oldWorker.worker.ended && revoked.includes(oldURL), "the old source is reclaimed when its last worker finishes");
-  selected.worker.onerror({preventDefault() {}});
-  assert.equal(await current, "new kernel", "a failed upgraded worker still uses the local solver");
-  version = "mvp";
+  answer(selected); await current;
+  version = "simd256"; globalThis.Worker = class { constructor() { throw Error("blocked"); } };
+  assert.equal(await dynamic.run("no worker"), "no worker", "an upgraded worker that does not start leaves the local solver");
+  assert.equal(dynamic.available, false);
+  version = "mvp"; globalThis.Worker = Started;
   assert.equal(dynamic.available, true, "a changed source can retry a previously failed worker");
   const retry = dynamic.run("baseline"); answer(); assert.equal(await retry, "baseline");
   assert.equal(sources.at(-1), "mvp");
@@ -87,7 +90,7 @@ require("../support/async-suite.cjs")(async () => {
 
   // Watchdog: a worker silent past watchdogMs is terminated, its job rejects as hung (never rerun on
   // this thread), the next job gets a fresh worker, and the hang is logged and told once.
-  W.setCap(0);
+  delete globalThis.WafflePower;
   const logged = [], told = [];
   globalThis.WaffleDiagnostics = {get performance() { return diagnostics.performance; },
     record: (kind, type) => logged.push(kind + ":" + type)};
@@ -116,16 +119,17 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal((await second.then(() => null, e => e))?.hung, true);
   assert.deepEqual(logged, ["hang:hang-test", "hang:hang-test"], "each hang is logged with the pool name only");
   assert.equal(told.length, 1, "the status bar tells a repeated hang once");
-  // A crash (error or unreadable message) is logged and the job finishes locally.
+  // A crash (error or unreadable message) is logged, and the job is sent again.
   const crash = dog.run("crash"), [crashed] = inbox.splice(0);
   crashed.worker.onmessageerror({preventDefault() {}});
-  assert.equal(await crash, "crash");
+  answer(); assert.equal(await crash, "crash");
+  assert.equal(told.length, 2); assert.equal(told[1], "A background task (hang-test) stopped. Waffle restarted it; the editor kept running.");
   assert.ok(logged.includes("worker:hang-test"));
   dog.close();
-  // crash "fail" (pour solves): a crashed job is sent again, from its original, to a fresh worker;
+  // A crashed job is sent again, from its original, to a fresh worker;
   // a second crash rejects it (error.crashed). The local solver never runs it.
   let pourLocal = 0;
-  const pours = W.create("pour-solve-2", () => "", {size: 1, crash: "fail", local: x => { pourLocal++; return x; }});
+  const pours = W.create("pour-solve-2", () => "", {size: 1, local: x => { pourLocal++; return x; }});
   const okFirst = pours.run("first"); answer(); assert.equal(await okFirst, "first");
   const once = pours.run("packed", [], undefined, "unpacked"), [c1] = inbox.splice(0);
   c1.worker.onerror({preventDefault() {}});
@@ -152,7 +156,7 @@ require("../support/async-suite.cjs")(async () => {
   });
   pours.close();
   // Two crashes before any job ever finished: workers do not run here; later jobs go to local.
-  const never = W.create("pour-never", () => "", {size: 1, crash: "fail", local: x => { pourLocal++; return "local " + x; }});
+  const never = W.create("pour-never", () => "", {size: 1, local: x => { pourLocal++; return "local " + x; }});
   const n1 = never.run("x"); inbox.splice(0)[0].worker.onerror({preventDefault() {}}); inbox.splice(0)[0].worker.onerror({preventDefault() {}});
   assert.equal((await n1.then(() => null, e => e))?.crashed, true);
   assert.equal(await never.run("y"), "local y", "with no working worker, local runs (polygon-pour: in idle time with a budget)");
@@ -160,7 +164,7 @@ require("../support/async-suite.cjs")(async () => {
   // A function original (a task whose buffers were transferred) is built only when needed:
   // for the crash retry, or for the local fallback.
   let built = 0;
-  const lazyPool = W.create("pour-lazy", () => "", {size: 1, crash: "fail", local: x => x});
+  const lazyPool = W.create("pour-lazy", () => "", {size: 1, local: x => x});
   const lazy = lazyPool.run("moved", [], undefined, () => { built++; return "rebuilt"; }), [c4] = inbox.splice(0);
   assert.equal(built, 0, "not built while the first post runs");
   c4.worker.onerror({preventDefault() {}});
@@ -169,19 +173,19 @@ require("../support/async-suite.cjs")(async () => {
   answer(r4); assert.equal(await lazy, "rebuilt");
   lazyPool.close();
   const lazyLocal = W.create("lazy-local", () => "", {local: x => x});
-  const moved = lazyLocal.run("transferred", [], undefined, () => "rebuilt locally");
-  inbox.shift().worker.onerror({preventDefault() {}});
-  assert.equal(await moved, "rebuilt locally", "the local fallback builds the original");
+  globalThis.Worker = class { constructor() { throw Error("blocked"); } };
+  assert.equal(await lazyLocal.run("transferred", [], undefined, () => "rebuilt locally"), "rebuilt locally", "the local fallback builds the original");
+  globalThis.Worker = Started;
   lazyLocal.close();
   // In the trace an attempt stands under its own request, also when it begins in the work of another.
   const shared = W.create("shared", () => "", {size: 1, local: x => x}), {performance: perf} = diagnostics, asked = [];
-  const under = () => { const spans = WaffleTrace.spans(), up = s => spans.find(o => o.id === s.parent); return spans.filter(s => s.type === "compute" || s.type === "fallback").slice(-2).map(s => [s.type, up(s)?.type, up(up(s))?.name]); };
+  const under = () => { const spans = WaffleTrace.spans(), up = s => spans.find(o => o.id === s.parent); return spans.filter(s => ["compute", "retry"].includes(s.type)).slice(-2).map(s => [s.type, up(s)?.type, up(up(s))?.name]); };
   perf.begin("editor", "edit", "first").run(() => { for (const n of [1, 2]) asked.push(shared.run(n)); });
   asked[0].catch(() => {});
   perf.begin("editor", "edit", "second").run(() => asked[0].cancel());
   assert.deepEqual(under(), [["compute", "request", "first"], ["compute", "request", "first"]]);
-  inbox.splice(0).at(-1).worker.onerror({preventDefault() {}});
-  assert.equal(await asked[1], 2); assert.deepEqual(under(), [["compute", "request", "first"], ["fallback", "request", "first"]]);
+  inbox.splice(0).at(-1).worker.onerror({preventDefault() {}}); answer();
+  assert.equal(await asked[1], 2); assert.deepEqual(under(), [["compute", "request", "first"], ["retry", "request", "first"]]);
   shared.close();
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
@@ -276,5 +280,5 @@ require("../support/async-suite.cjs")(async () => {
     if (saved.document === undefined) delete globalThis.document; else globalThis.document = saved.document;
     if (saved.land === undefined) delete globalThis.WaffleLandContours; else globalThis.WaffleLandContours = saved.land;
   }
-  console.log("worker-pool: warm cap, kernel upgrade, cancellation, local fallback and hang watchdog OK");
+  console.log("worker-pool: warm cap, kernel upgrade, cancellation, a second try, local fallback and hang watchdog OK");
 });

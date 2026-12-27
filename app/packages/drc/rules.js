@@ -2243,7 +2243,6 @@ globalThis.WaffleRules = (() => {
     const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const regions=stackKeys.regions===undefined?stackKeys.regions=WaffleLayers.regionsOf(doc):stackKeys.regions;
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
-    const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount,kind=i.kind,row=i){
       const partVia=!!parent&&row.kind==="via";
       const {drill}=i;
@@ -2292,7 +2291,7 @@ globalThis.WaffleRules = (() => {
         if(holesOnly)return;
         if(!net)geo.unassigned++;
         const copperVia=drill>0?{...base,bore:drill/2}:base;
-        if(here||VS&&(i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round")){
+        if((here||VS)&&WaffleLayers.landsApart(i,here)){
           for(const layer of here??stackLayers()){
             const land=VS?VS.padOn(i,layer):{diameter,shape:"round"};if(!(land.diameter>0))continue;
             const idx=copperIndex(layer),g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
@@ -2304,7 +2303,7 @@ globalThis.WaffleRules = (() => {
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
       let lands=named?[i]:[];
-      if(named&&(here||stackedPad(i)||via?.backdrill)){
+      if(named&&WaffleLayers.landsApart(via??i,here)){
         const own=WaffleLayers.padLayer(parent,i),layers=sp[0]===sp[1]?!here?[i.layer]:here.includes(own)?[own]:[]
           :here??stackLayers().filter(layer=>sp[0]<=copperIndex(layer)&&copperIndex(layer)<=sp[1]);
         lands=layers.map(layer=>{
