@@ -529,6 +529,10 @@ globalThis.WaffleDRCPours = (() => {
   const wallNeed = (K, C, rule, f, plated) => K.wallGap(rule, C, K.clearanceSubject(f).kind, plated);
   const pourGap = (K, C, rule, r, f, landless) =>
     f.wall || landless && WaffleLayers.holeOn(f.row || f.item, f.parent, r.layer) ? wallNeed(K, C, rule, f, !!f.wall) : K.clearanceGap(rule, "poly", f.ck);
+  // The gap from the barrel of a drilled object beside that from its land, as the pour engine cuts it: the rule's hole cell
+  // (Poly-Hole), where it has one and that reaches past the land; the wall's where a part of it is past the land (exposed in
+  // rules.js, the last piece).
+  const barrelNeed = (K, C, rule, f) => f.exposed ? wallNeed(K, C, rule, f, true) : f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
   // The gap of an internal plane from a drill through it: its own clearance (Altium's Plane Clearance, imported as the
   // polygon's), else the rule's from a hole; a clearance that is only a minimum raises that, but for a rule that replaces
   // others (polygon-pour.js clearanceFor).
@@ -673,7 +677,7 @@ globalThis.WaffleDRCPours = (() => {
         if (f.keepout) continue;
         const plane = f.planeHole && planeOf(r);
         if (!plane) askOf(points, f);
-        if (f.planeHole && (plane || holes || f.exposed)) askOf(points, f.planeHole);
+        if (f.planeHole && (plane || holes)) askOf(points, f.planeHole);
         if (points.tired()) yield way;
       }
       for (const {first} of others) points.add(first[0], first[1]);
@@ -730,17 +734,16 @@ globalThis.WaffleDRCPours = (() => {
       const need = !rule ? 0 : plane ? planeNeed(K, rule, plane) : pourGap(K, C, rule, r, f, landless);
       const violation = (g, need, what, by = rule) => tooNear(K, C, r, by, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
-      const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
+      // (Of a land and the wall past it the nearer is the one reported, the land where they are as near.)
+      const wall = f.exposed && !plane ? f.pieces.at(-1) : null, by = drilled || rule;
+      const measure = (what, need) => gapTo(what, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
+      const g = measure(plane ? f.planeHole : wall ? {...f, pieces: f.pieces.slice(0, -1)} : f, need);
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
-      // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well, where the rule has one
-      // and it reaches past the land (as the pour engine cuts it). A wall with a part past its land keeps more, and where
-      // the copper is as near to that wall as to the land, the greater gap is the one asked.
-      const barrel = rule && !plane && !hole && !f.wall && f.planeHole && (!v || f.exposed), by = drilled || rule;
-      const holeNeed = !barrel ? 0 : f.exposed ? wallNeed(K, C, by, f, true) : K.clearanceLimit(by, "poly", "hole") ?? 0;
-      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance", by);
-      const worst = w && !(v && v.actual < w.actual - K.EPS) ? w : v;
+      const holeNeed = !rule || plane || hole || f.wall || v && !wall ? 0 : barrelNeed(K, C, by, f);
+      const h = wall || holeNeed > need + K.EPS ? measure(wall || f.planeHole, holeNeed) : null, w = h && rule && violation(h, holeNeed, "Hole clearance", by);
+      const worst = v && !(w && h.d < g.d - K.EPS) ? v : w, met = g.d <= CONTACT ? g : wall && h.d <= CONTACT ? h : null;
       if (worst) found({v: worst});
-      if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
+      if (touches && met) found({touch: met.at, label: f.label});
       return true;
     }
     // Poured copper in a keep-out (pcb-draw.js keepoutHit).

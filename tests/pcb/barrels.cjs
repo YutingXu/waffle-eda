@@ -402,16 +402,21 @@ test("stored copper at a wall is held to the greater of the wall's two gaps, in 
   for (const [name, hole, from] of WALLS) for (const [cells, gap, want] of [[{"poly-hole": .4}, .3, .4], [{"poly-hole": .4}, .15, .4], [{"poly-th": .1}, .15, .2], [{"poly-th": .1}, .25, null], [{"poly-th": .3}, .25, .3], [{}, .15, .2]]) {
     const b = board(hole, [], {rules: cellsOf(cells, R.migrate(R.defaults()))}); b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(from + gap, 8, from + 2, 12)], LAYER, "B", {source: "altium"})]};
     assert.deepEqual(verify(b).map(v => [+v.actual.toFixed(3), v.required]), want ? [[gap, want]] : [], `${name}, ${json(cells)}, ${gap} away`);
-    if (want === .4) assert.equal(verify(b)[0].what, "Hole clearance", name);
+    assert.ok(verify(b).every(v => v.what === "Hole clearance"), name);
     // (all round the hole and its land too, which it meets on one side)
     b.d.pcbDrawing.pours = [WafflePCBPours.region([rect(5, 5, 15, 15), rect(8, 8, from + gap, 12)], LAYER, "B", {source: "altium"})]; assert.deepEqual(verify(b).map(v => v.required), want ? [want] : [], `${name}, ${json(cells)}, ${gap} away and all round`);
   }
 });
-test("copper beside a land is held to the land's gap, however far the wall past it is", () => {
-  // (the wall is out of the rules' reach of the first, and .45 mm from the second)
-  for (const [name, box, cells, want] of [["a pad with its land off the hole", rect(11.25, 8, 13, 12), {"poly-th": .1}, []], ["a pad with its land off the hole", rect(11.15, 8, 13, 12), {"poly-th": .2}, [["Pour clearance", .05, .2]]], ["a pad with a slot across its land", rect(9, 10.85, 11, 12), {"poly-hole": .5}, [["Pour clearance", .05, .2]]]]) {
+test("a land and the wall past it are held each to its own gap, and the nearer is reported", () => {
+  const OFF = "a pad with its land off the hole", ACROSS = "a pad with a slot across its land";
+  for (const [name, box, cells, want, shorts = 0] of [
+    [OFF, rect(11.25, 8, 13, 12), {"poly-th": .1}, []], [OFF, rect(11.15, 8, 13, 12), {"poly-th": .2}, [["Pour clearance", .05, .2]]], // (the wall is out of the rules' reach)
+    [ACROSS, rect(9, 10.85, 11, 12), {"poly-hole": .5}, [["Pour clearance", .05, .2]]], [ACROSS, rect(10.75, 10.45, 12, 12), {"poly-hole": .5}, [["Hole clearance", .074, .5]]], // (near both)
+    [ACROSS, rect(8, 8, 12, 12), {"poly-hole": .5}, [["Pour clearance", 0, .2]], 1], [ACROSS, rect(10.9, 8, 12, 12), {"poly-hole": .5}, [["Hole clearance", 0, .5]], 1], // (over both, and over the wall alone)
+  ]) {
     const b = holed(EXPOSED[name], [], {rules: cellsOf(cells, R.migrate(R.defaults()))}); b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([box], LAYER, "B", {source: "altium"})]};
-    assert.deepEqual(verify(b).map(v => [v.what, +v.actual.toFixed(3), v.required]), want, `${name}, ${json(cells)}`);
+    const seen = verify(b), text = `${name}, ${json(cells)}, ${json(box[0])}`;
+    assert.deepEqual(seen.filter(v => v.type !== "short").map(v => [v.what, +v.actual.toFixed(3), v.required]), want, text); assert.equal(seen.filter(v => v.type === "short").length, shorts, text);
   }
 });
 test("a rule by layer is asked of a landed barrel through all its layers, for its gap to holes", () => {
