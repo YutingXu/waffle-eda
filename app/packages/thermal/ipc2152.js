@@ -216,8 +216,8 @@ globalThis.WaffleIPC2152 = (() => {
   // and the signed sum of all rails (together: true; WafflePDN.currentsOf, as in the temperature map). Cached per board. With a journal's versions of the board and of all it
   // reads (other documents, project, library), the key is those versions with the items array and
   // defs, and a hit builds nothing. The journal is the caller's (opts.journal: the one the DRC engine
-  // reads, the undo store on the main thread or the board mirror's in the DRC worker), else the undo
-  // store. The versions are coarse: any recorded change, even to a record no solve reads, forces a
+  // reads, the change journal on the main thread or the board mirror's in the DRC worker), else the change
+  // journal. The versions are coarse: any recorded change, even to a record no solve reads, forces a
   // solve. Without them (an edit pending, a drag, a board outside the journal's project), the key is
   // the solver jobs themselves (WafflePDN.job: every input of the solve and of the per-object mapping
   // below), hashed by two independent 32-bit hashes into a 64-bit key. Either way no board edit can

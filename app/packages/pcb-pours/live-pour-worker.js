@@ -34,7 +34,6 @@
     outer: () => versions ? outerVer + "/" + [versions.floor, ruleOuter(versions), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
     libraryVersion: () => versions?.library ?? libVer,
     changed: (doc, since, limit) => journal.recordedChanges(doc, since, limit),
-    changedSides: (doc, since, limit) => journal.recordedSides(doc, since, limit),
     recordedChanges(doc, since, limit = 2000) {
       if (!mirrored(doc)) return {seq:null, ids:null, items:null};
       if (since == null || since < floor || since > position) return {seq:position, ids:null, items:null};

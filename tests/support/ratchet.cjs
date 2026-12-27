@@ -21,9 +21,21 @@ const onMain = (base, file) => { try { git("cat-file", "-e", base + ":" + file);
 
 // A split file. A baseline may say {"moved": {"new file": "old file"}}: what the old file had on main may now stand in
 // either, so growth is counted for the two together, per target (the part of a key after "|"). Several new files may
-// name one old file; both are spelled as in the baseline's keys. An entry is live only while main has the old file and not the new one: after the split has
-// landed it does nothing, and --update drops it.
-const live = (moved, exists) => Object.fromEntries(Object.entries(moved || {}).filter(([to, from]) => exists(from) && !exists(to)));
+// name one old file; both are spelled as in the baseline's keys. An entry is live only while main has the old file and
+// not the new one, and at least half of the new file's non-empty lines stand in the old file on main: after the split
+// has landed it does nothing, and --update drops it.
+function copied(oldText, newText) {
+  const trivial = new Set(['"use strict";', "'use strict';", "{", "}", "});", "})();"]);
+  const lines = s => String(s || "").split(/\r?\n/).map(l => l.trim()).filter(l => l && !trivial.has(l));
+  const have = new Map();
+  for (const l of lines(oldText)) have.set(l, (have.get(l) || 0) + 1);
+  const next = lines(newText);
+  if (!next.length) return false;
+  let hit = 0;
+  for (const l of next) { const n = have.get(l); if (n) { hit++; have.set(l, n - 1); } }
+  return hit * 2 >= next.length;
+}
+const live = (moved, exists, matches) => Object.fromEntries(Object.entries(moved || {}).filter(([to, from]) => exists(from) && !exists(to) && (!matches || matches(to, from))));
 // The keys whose count rose from then to now (counts per key), split files counted with the file they came from.
 function rose(then, now, moved = {}) {
   const home = key => { const [file, ...target] = key.split("|"); return [moved[file] ?? file, ...target].join("|"); };
@@ -49,7 +61,14 @@ function settle(file, found, update) {
   console.log(path.basename(file) + ": lowered " + fallen.length + " counts" + (spent ? ", dropped " + spent + " spent moved entries" : ""));
   return {over, fallen: []};
 }
-const liveMoves = (file, moved, base = mergeBase(file)) => live(moved, name => onMain(base, name.replace(/^(?!app\/)/, "app/")));
+const repoPath = (base, name) => onMain(base, name) || fs.existsSync(path.join(repo, name)) ? name : name.replace(/^(?!app\/)/, "app/");
+const liveMoves = (file, moved, base = mergeBase(file)) => {
+  const at = name => repoPath(base, name);
+  return live(moved, name => onMain(base, at(name)), (to, from) => {
+    const disk = path.join(repo, at(to));
+    return fs.existsSync(disk) && copied(git("show", base + ":" + at(from)), fs.readFileSync(disk, "utf8"));
+  });
+};
 
 // The keys of a baseline that are new since the merge base with origin/main, or whose count rose, so a
 // hand edit cannot grow it unseen. A baseline the merge base does not have yet is new on this branch and passes.
@@ -65,7 +84,7 @@ const CORE = "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs test
 const lower = (fallen, checks = CORE) => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
   checks + " and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
 
-module.exports = {settle, grown, lower, live, rose};
+module.exports = {settle, grown, lower, live, rose, copied};
 
 if (require.main === module) {
   const args = process.argv.slice(2), since = args.includes("--since-main");

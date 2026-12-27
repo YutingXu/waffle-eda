@@ -1,5 +1,4 @@
 "use strict";
-if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("./fixed-journal.js");
 // WaffleJournal: what changed in the open project, for everyone who keeps something worked out from it. It answers which
 // version of a kind of content a project has (documentVersions), what changed since one (recordedChanges, recordedSides,
@@ -586,7 +585,7 @@ globalThis.WaffleJournal = (() => {
     if(!proof || !was?.table)return null;
     const state=tableState(item),known=liveTables.get(item);
     if(!state || known?.value!==was || known.state!==proof.prior || proof.next!==state || itemFrame(item)!==was.frame)return null;
-    const change=G.WaffleTableData?.cellTransition(proof.prior,state);
+    const change=host.tables?.()?.cellTransition(proof.prior,state);
     if(!change)return null;
     const {before,after,offset}=change,old=before?js(before):null,next=after?js(after):null;
     if(!before && offset!==cellCount(was.cells))return null;
@@ -601,12 +600,12 @@ globalThis.WaffleJournal = (() => {
   const wireShadow = new WeakMap(), wireEdits = new WeakMap(), wireSplices = new WeakMap();
   const isWire = (node, item) => node.doc && node.path === "items" && item?.kind === "wire";
   function captureWire(item) {
-    const state = G.Waffle?.wireStretchState?.(item);
+    const state = host.wireStretch?.(item);
     if (state) wireShadow.set(item, state); else wireShadow.delete(item);
     return state;
   }
   function playWire(item, state) {
-    G.Waffle?.restoreWireStretch?.(item, state);
+    host.restoreWireStretch?.(item, state);
     if (state) wireShadow.set(item, state); else wireShadow.delete(item);
   }
   function captureElementEdit(node, item, before, after, hint) {
@@ -864,7 +863,7 @@ globalThis.WaffleJournal = (() => {
     }
   }
   function tableCellHint(item) {
-    const tables = G.WaffleTableData;
+    const tables = host.tables?.();
     if (!tables?.isItem(item)) return null;
     const change = tables.recentCellEdit?.(item.widget.state);
     return change ? {id:item.id, before:change.before?js(change.before):null, after:change.after?js(change.after):null} : null;
@@ -1393,7 +1392,7 @@ globalThis.WaffleJournal = (() => {
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
-      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? WaffleCopper.isDerived(r.key) : n.path === "" && r.key === "sourcePourSignature");
+      const pour = n.sh || r.t === "k" && (n.path === "pcbDrawing" ? !!host.isDerived?.(r.key) : n.path === "" && r.key === "sourcePourSignature");
       if (!pour) outer++;
       if (d) {
         bumpDocument(d, pour ? "pours" : "outer", pour ? null : n.path === "" ? r.key : n.path.split(".", 1)[0]);
@@ -1568,11 +1567,6 @@ globalThis.WaffleJournal = (() => {
     const sides = [];
     for (const e of first.values()) if (e.was !== undefined || e.present) sides.push(e);
     return {seq, sides};
-  }
-  // As changed(): an unrecorded edit is recorded first.
-  function changedSides(doc, since, limit) {
-    if (dirty || scope) sync();
-    return recordedSides(doc, since, limit);
   }
   // Live collaboration needs the exact after-values of committed edits. A drag preview
   // can already be mutating the live objects when its preceding edit is published.
@@ -1893,7 +1887,7 @@ globalThis.WaffleJournal = (() => {
       const n=r.node,i=indexOf(n,r.ref),{before,after}=valuesOf(r);
       const to=dir>0?after:before,from=dir>0?before:after;
       if (i < 0) throw Error("undo: an object is missing from its list");
-      const known=liveTables.get(r.ref),tables=G.WaffleTableData;
+      const known=liveTables.get(r.ref),tables=host.tables?.();
       if(r.cellOffset!==undefined && tables && from===n.vals[i] && known?.value===from && known.state===r.ref.widget.state){
         const edit=r.tableEdit,old=dir>0?edit.before:edit.after,next=dir>0?edit.after:edit.before;
         const state=tables.replayCell(known.state,r.cellOffset,old,next&&JSON.parse(next));
@@ -2271,7 +2265,7 @@ globalThis.WaffleJournal = (() => {
   }
   function dispose() { clear(); jlog = []; libraryLog = []; sheetCaches = new WeakMap(); }
   const api = {stats: () => ({...vs}), touch, record, sync: p => sync(p), wrote, isCleanFolder: p => !root && !pending && cleanFolder === p, tableCellEdit, tableItemSnapshot,
-    root: () => root?.ref ?? pending, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, changedSides, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, elementText, peerPatch, find,
+    root: () => root?.ref ?? pending, changed, recordedChanges, recordedSides, placedItems, declaredItems, lockedChanges, documentKeyVersions, itemEdits, onlyRecordedItemUpdates, orderedItemChanges, documentItems, recordedItems, placeOf, partsOf, trackOverview, documentVersions, projectDocumentVersions, verifiedDocumentVersion, verifiedDocumentVersions, sheetEntry, duringEdit, hierarchyVersion, definitionVersion, definitionsChanged, familyVersion: () => familyVersion, elementText, peerPatch, find,
     // fresh: worked out again from the stored values, with nothing kept from before (a test compares the two).
     hash: fresh => { sync(); if (fresh && root) forget(root); return root ? nodeHash(root) : null; },
     // The content hash of a board and what surrounds it, as recorded: the document (its items in
@@ -2334,6 +2328,14 @@ globalThis.WaffleJournal = (() => {
     later = true;
   };
   api.settleLater = settleLater;
+  const serialOf = new WeakMap();
+  let serials = 0;
+  function shadowSerial() {
+    if (!root) return 0;
+    let id = serialOf.get(root);
+    if (!id) serialOf.set(root, id = ++serials);
+    return id;
+  }
   // The owner's side: the log of records and the shadow, to undo, redo and read states with. Nothing here settles an edit left
   // for later: the owner calls settleLater() first.
   return Object.freeze({api: Object.freeze(api),
@@ -2341,7 +2343,7 @@ globalThis.WaffleJournal = (() => {
     cut: from => log.splice(from - base), dropFirst, prepend, extend, run, invert, elements, weigh, coppersOf, pourSizes, describe, read, changedDocuments, cursorAt,
     // The entries between two positions of the item journal, or null when it does not reach back that far.
     position: jend, entries: (from, to) => from < floor ? null : jlog.slice(from - jbase, to - jbase),
-    node: () => root, capture: (project, like) => build(project, "o", 0, "", null, like), shadowBytes: () => root ? contents(root) : 0, shadowGen: () => shadowGen, rootHash, prime,
+    node: () => root, shadowSerial, libraryRefs: () => root?.kids.get("library")?.refs || [], markLibraryShared() { const l = root?.kids.get("library"); if (l) l.shared = true; }, capture: (project, like) => build(project, "o", 0, "", null, like), shadowBytes: () => root ? contents(root) : 0, shadowGen: () => shadowGen, rootHash, prime,
     sync, syncTold, syncWaiting() { if (dirty || scope || owed) sync(); }, settleLater, hinted, addScope, compareAll, reconcile, noted: () => dirty || !!scope,
     // A mark was taken: what follows is an edit under way. / An undo or redo left the shadow equal to the live project.
     opened() { open = true; }, restored() { settled = true; open = false; },
@@ -2351,7 +2353,7 @@ globalThis.WaffleJournal = (() => {
   // The journal in front, and what every reader asks: a call goes to the journal of the project in front. Until the undo
   // store puts its own there (its script comes next) this one stands: it takes no project, and answers that it holds none.
   const none = () => {};
-  let active = WaffleFixedJournal({...create().api, touch: none, record: none, recordLater: none, sync: none});
+  let active = WaffleFixedJournal({...create().api, touch: none, record: none, recordLater: none, sync: none, peerPatch: (_p, fn) => fn?.()});
   const facade = {
     create,
     use(journal) { active = journal; globalThis.WaffleJournal = facade; },

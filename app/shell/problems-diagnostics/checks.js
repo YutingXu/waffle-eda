@@ -365,7 +365,7 @@ globalThis.WaffleChecks = (() => {
     const carry = fn => G.WaffleDiagnostics?.performance?.carry(fn) ?? fn, call = (fn, ...a) => fn(...a);
     let byEdit = call;
     const visible = () => { try { return G.WafflePower?.visible?.() !== false; } catch { return true; } };
-      const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
+    const stats = {runs: 0, slices: 0, abandoned: 0, last: {}};
     // A task that yields WAIT ends its slice at once (it is waiting for something, e.g. the end of a
     // drag); the rest runs in the next idle slice.
     const WAIT = Object.freeze({wait: true});

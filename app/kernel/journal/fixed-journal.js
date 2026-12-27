@@ -7,7 +7,7 @@ globalThis.WaffleFixedJournal = (() => {
   // What a journal answers. (A name that is not here cannot be given, and journal.js does not load with one that is not.)
   const NAMES = new Set(["stats", "touch", "record", "recordLater", "settleLater", "sync", "wrote", "dragging", "unrecorded", "duringEdit",
     "root", "outer", "find", "hash", "boardHash", "elementText", "isCleanFolder", "reconciledVersion", "recordedVersion", "settledVersion",
-    "changed", "changedSides", "recordedChanges", "recordedSides", "recordedItems", "documentItems", "placedItems", "declaredItems", "itemEdits",
+    "changed", "recordedChanges", "recordedSides", "recordedItems", "documentItems", "placedItems", "declaredItems", "itemEdits",
     "onlyRecordedItemUpdates", "orderedItemChanges", "placeOf", "partsOf", "trackOverview", "lockedChanges", "peerPatch", "tableCellEdit", "tableItemSnapshot",
     "documentVersions", "projectDocumentVersions", "documentKeyVersions", "verifiedDocumentVersion", "verifiedDocumentVersions", "sheetEntry",
     "hierarchyVersion", "definitionVersion", "definitionsChanged", "familyVersion", "libraryVersion", "libraryChanges",
@@ -19,3 +19,4 @@ globalThis.WaffleFixedJournal = (() => {
     return journal;
   };
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleFixedJournal;

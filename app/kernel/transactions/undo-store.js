@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 if (!globalThis.WaffleJournal && typeof require === "function") require("../journal/journal.js");
 // WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
 // or redo patches the live project in place, so caches keyed by object identity (the canvas
@@ -54,7 +55,7 @@ globalThis.WaffleUndoStore = (() => {
     J: null, H: null, F: null, branches: [], seq: 0, disposed: false,
     // liveFrom: the log position the last Undo or Redo left; what comes after it was derived since.
     liveAct: null, action: null, liveFrom: -1, liveState: null, motionSince: null, motionEnd: 0,
-    logBytes: 0, logCopper: null, lastDropped: undefined, trimOwed: null, serials: 0, rejecting: 0,
+    logBytes: 0, logCopper: null, lastDropped: undefined, trimOwed: null, rejecting: 0,
     timer: 0, touchIdle: 0, warm: false, warming: 0, warmIdle: false, owedHash: null, framed: false, verified: 0, mismatch: 0,
     lifted: new WeakSet(), legacyMade: false
   });
@@ -265,7 +266,6 @@ globalThis.WaffleUndoStore = (() => {
     for (const r of out) if (ofLibrary(r)) for (const op of r.removed) { held.delete(op[1]?.id); came.delete(op[1]?.id); }
     const other = new Set();   // the records that knew another object under a held id
     if (held.size) {
-      const library = J.node().kids.get("library");
       // What stands under the held ids before a record of the library and after it.
       const sides = r => (r.t === "e" ? [[r.ref], [r.ref]] : [r.removed, r.inserted].map(ops => ops.map(op => op[1])))
         .map(list => new Map(list.filter(e => held.has(e?.id)).map(e => [e.id, e])));
@@ -281,7 +281,7 @@ globalThis.WaffleUndoStore = (() => {
         return next;
       };
       const along = (defs, recs) => recs.reduce((d, r) => follow(d, r, 1), defs), redo = (F || []).slice().reverse().flatMap(s => s.recs || []);
-      let defs = new Map(library?.refs.filter(e => held.has(e?.id)).map(e => [e.id, came.has(e.id) ? null : e]));
+      let defs = new Map(J.libraryRefs().filter(e => held.has(e?.id)).map(e => [e.id, came.has(e.id) ? null : e]));
       along(defs, redo);
       for (let i = log.length; i >= 0; i--) {
         for (const br of branches) if (br.anchor === base + i) along(defs, branchRecs(br));
@@ -289,7 +289,7 @@ globalThis.WaffleUndoStore = (() => {
       }
       for (const r of [log, redo, ...branches.map(branchRecs)].flat()) if (ofLibrary(r)) {
         const [was, is] = sides(r), own = op => !held.has(op[1]?.id) || was.has(op[1].id) && is.has(op[1].id);
-        if (was.size || is.size) { r.removed = r.removed.filter(own); r.inserted = r.inserted.filter(own); library.shared = true; }
+        if (was.size || is.size) { r.removed = r.removed.filter(own); r.inserted = r.inserted.filter(own); J.markLibraryShared(); }
       }
     }
     const taken = path => { if (over.has(path)) return true; for (let p = path; p; p = up(p)) if (hit.has(p)) return true; return false; };
@@ -606,13 +606,14 @@ globalThis.WaffleUndoStore = (() => {
   function savedMark(S, project) {
     const {J} = S;
     J.sync(project);
-    if (!J.node()) return null;
-    return {serial: J.node().serial ??= ++S.serials, pos: J.end(), last: recordBefore(S, J.end()), diskEpoch: J.diskEpoch()};
+    const serial = J.shadowSerial();
+    if (!serial) return null;
+    return {serial, pos: J.end(), last: recordBefore(S, J.end()), diskEpoch: J.diskEpoch()};
   }
   function savedPath(S, m) {
     const {J, F} = S;
     J.sync();
-    if (!m || !J.node() || J.node().serial !== m.serial || m.diskEpoch !== J.diskEpoch()) return null;
+    if (!m || !J.node() || J.shadowSerial() !== m.serial || m.diskEpoch !== J.diskEpoch()) return null;
     if (m.pos >= J.start() && m.pos <= J.end() && recordBefore(S, m.pos) === m.last) return {back: J.records(m.pos).reverse(), forward: []};
     if (m.last === undefined) return null;
     // Undone past it: the moment is where its record is on the redo states' records (they continue the
@@ -649,7 +650,7 @@ globalThis.WaffleUndoStore = (() => {
   function outsideSince(S, m) {
     const {J} = S;
     J.sync();
-    if (!m || J.node()?.serial !== m.serial || m.diskEpoch === J.diskEpoch() || m.pos > J.end() || m.pos >= J.start() && recordBefore(S, m.pos) !== m.last) return null;
+    if (!m || J.shadowSerial() !== m.serial || m.diskEpoch === J.diskEpoch() || m.pos > J.end() || m.pos >= J.start() && recordBefore(S, m.pos) !== m.last) return null;
     const from = Math.max(m.pos, J.start());
     return {project: J.read({back: J.records(from).reverse(), forward: []}).project(), cursor: J.cursorAt(from)};
   }
@@ -754,6 +755,10 @@ globalThis.WaffleUndoStore = (() => {
     const S = state();
     const J = S.J = WaffleJournal.create({
       verify: strict,
+      isDerived: k => WaffleCopper.isDerived(k),
+      tables: () => G.WaffleTableData,
+      wireStretch: item => G.Waffle?.wireStretchState?.(item),
+      restoreWireStretch: (item, st) => G.Waffle?.restoreWireStretch?.(item, st),
       waiting: () => recordSoon(S),
       recording() { G.clearTimeout?.(S.timer); S.timer = 0; },
       captured(first) { warmLater(S); if (first && S.H) lift(S, S.H, S.F || []); },

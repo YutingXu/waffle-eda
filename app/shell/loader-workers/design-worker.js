@@ -56,7 +56,6 @@
       }
       return {seq,sides};
     },
-    changedSides:(doc,since,limit)=>store.recordedSides(doc,since,limit),
     onlyRecordedItemUpdates(doc,since,matches){
       const entry=byDocument.get(doc);
       if (!entry || since==null || since<entry.floor || since>generation) return false;

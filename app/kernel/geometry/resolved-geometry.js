@@ -1261,8 +1261,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   async function prepareEditor(host, project, root, defaults) {
     const current = () => host.project() === project && project.documents.includes(root);
     if (!current()) return null;
-    await G.WaffleLazy.need("WaffleUndoStore");
-    if (root.kind === "panel") await G.WaffleLazy.need("WafflePanel");
+    await G.WaffleLazy.need(root.kind === "panel" ? ["WaffleJournal", "WafflePanel"] : "WaffleJournal");
     if (!current()) return null;
     if (requiresRuleQuery(project, root)) {
       await G.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
