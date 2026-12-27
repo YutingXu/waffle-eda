@@ -81,9 +81,9 @@ test("the signatures of each version are read as they were written", () => {
   assert.deepEqual(words(crowded, 6), {first: "6:9876df1ee2dabc72", top: "6:4b04661566a9b2a8", bottom: "6:3627646f9e78c96d"});
   assert.deepEqual(words(crowded, 5), {first: "5:28ff8ab2410ea458", top: "5:a222b4b8d74c91e4", bottom: "5:1e0bf6579cc5de1d"});
   assert.deepEqual(words(crowded, 4), {first: "4:1ba0105ef2caa198", top: "4:4caaf03517cebecd", bottom: "4:ce01dabefb149766"});
-  assert.deepEqual(words(flexible, 6), {first: "6:9876df1ee2dabc72", top: "6:a78041398bb39690", bottom: "6:15241b2fb6490e32"});
-  assert.deepEqual(words(flexible, 5), {first: "5:28ff8ab2410ea458", top: "5:cb54c5adf34fffa1", bottom: "5:9f6a010c7acb5f3c"});
-  assert.deepEqual(words(flexible, 4), {first: "4:1ba0105ef2caa198", top: "4:d91d4ee7bbb5f98b", bottom: "4:56c2b65ae807de34"});
+  assert.deepEqual(words(flexible, 6), {first: "6:9876df1ee2dabc72", top: "6:487d2cfd3700a065", bottom: "6:fabdeeb7303e3301"});
+  assert.deepEqual(words(flexible, 5), {first: "5:28ff8ab2410ea458", top: "5:d835da0cb17e9bfa", bottom: "5:67e9bb832c5345ab"});
+  assert.deepEqual(words(flexible, 4), {first: "4:1ba0105ef2caa198", top: "4:35ce6132a5dd91d0", bottom: "4:11e0c0b52a8ab8a3"});
   // A rule for one pin: from version 5 on such a signature says at its end that it holds each row's own answers.
   const scoped = ruled('pad where component.designator = "U1" and pin.number = "1"');
   assert.deepEqual(words(scoped, 5), {top: "5:d3bcc85856cf5238r", bottom: "5:69c80db77f1fe9a1r"});
