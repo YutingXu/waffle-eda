@@ -588,7 +588,8 @@ test("a rule by layer is asked of the wall of a pad with its land on one layer b
 test("a rule by layer reads the hole of a pad with its land on the pour's layer alone as on that layer, past its land and in a plane too", () => {
   const forms = {"a pad": {}, "a land as wide as its hole": {w: DRILL, h: DRILL}, "a slot across its land": {w: 1.2, h: 1.2, slotLength: 2, slotAngle: 20}, "an unplated hole": {plated: false}, "an unplated hole wider than its land": {plated: false, w: .6, h: .6}};
   each(Object.fromEntries(Object.entries(forms).map(([name, more]) => [name, {...pad, layer: LAYER, ...more}])), (hole, o, name) => {
-    for (const layer of ["Top", LAYER]) for (const [gap, base] of [[.12, .4], [.6, .2]]) for (const cell of [false, true]) for (const net of ["A", "B"]) for (const more of [{}, {powerPlane: {sourceLayer: "PLANE1"}}]) {
+    const net = hole.plated === false ? "A" : "B"; // (its own net's pour keeps clear of an unplated hole, and asks of the hole alone)
+    for (const layer of ["Top", LAYER]) for (const [gap, base] of [[.12, .4], [.6, .2]]) for (const cell of [false, true]) for (const more of [{}, {powerPlane: {sourceLayer: "PLANE1"}}]) {
       const rules = scopedTo(`object on layer '${layer}'`, gap, cell ? {objects: {[R.kit.clearKey("poly", "hole")]: gap + .05}} : {}); rules.list.filter(r => r.type === "clearance")[1].gap = base;
       assert.deepEqual(verify(fill(board(hole, [pour(net, more)], {...o, rules}))).map(v => [v.what, v.actual, v.required]), [], `${name}, a ${more.powerPlane ? "plane" : "pour"} of ${net}, ${gap} over ${base} on ${layer}, hole ${cell}`);
     }
