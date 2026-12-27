@@ -289,7 +289,7 @@ globalThis.WaffleFollow = (() => {
       c.moved?.();
     }
     // Efficiency mode: the heavy pass after a while without edits, for a document still in work or that owes it.
-    if (c.heavy && driver.sparing()) c.heavyTimer = timer(c.heavyDelay || 8000, () => {
+    if (c.heavy && driver.sparing()) c.heavyTimer = timer(8000, () => {
       c.heavyTimer = 0;
       const heavy = {...o, heavy: true, now: true, restart: true};
       for (const d of docs) if (c.tasks.has(c.key(d)) || c.due(d, heavy)) queue(c, d, "idle", heavy);
