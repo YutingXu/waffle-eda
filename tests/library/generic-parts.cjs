@@ -295,7 +295,7 @@ function board() {
 // ------------------------------------------------------------ 9. headless (MCP)
 {
   let S = {base: board()};
-  const ctx = {project: () => S.work || S.base, mutable: () => (S.work ||= JSON.parse(JSON.stringify(S.base))), touched() { S.touched = (S.touched || 0) + 1; }};
+  const ctx = {project: () => S.work || S.base, mutable: () => (S.work ||= JSON.parse(JSON.stringify(S.base))), touched() { S.touched = (S.touched || 0) + 1; }, afterwards: read => read()};
   const placed = GP.headless("place", {family: "capacitor", value: "4u7", package: "0805", x: 60, y: 60, parameters: {Dielectric: "X5R"}}, ctx);
   assert.equal(placed.family, "capacitor"); assert.equal(placed.untrusted_design_text.value, "4.7 µF"); assert.equal(placed.untrusted_design_text.parameters.Dielectric, "X5R");
   const ed = GP.headless("edit", {designator: placed.untrusted_design_text.designator, value: "10u", package: "1206"}, ctx);
