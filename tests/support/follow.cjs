@@ -19,7 +19,7 @@ function follow(over = {}) {
   const clock = globalThis.performance;
   Object.defineProperty(globalThis, "performance", {configurable: true, writable: true, value: {now: () => now}});
   F.reset();
-  F.drive({next(when) { h.asked = when; if (when === "paint") h.paints++; }, dispatch: job => h.dispatched.push(job), follow() { h.posted = true; },
+  F.drive(h.driver = {next(when) { h.asked = when; if (when === "paint") h.paints++; }, dispatch: job => h.dispatched.push(job), follow() { h.posted = true; },
     timer: (id, ms) => h.timers.set(id, now + ms), untimer: id => h.timers.delete(id), wait(id, value) { h.waits.push({id, value}); },
     dragging: () => h.drag, report: (id, error) => h.failed.push([id, error.message]), ...over});
   h.done = () => { F.reset(); Object.defineProperty(globalThis, "performance", {configurable: true, writable: true, value: clock}); };

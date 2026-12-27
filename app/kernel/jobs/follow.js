@@ -17,18 +17,20 @@
 //     due(doc, o)  whether a pass is needed                          enabled()
 //     rank(doc)    default idle                                      delay(o, quiet)   ms; quiet: since the last edit
 //     start(doc, slice, o) -> iterator. Each step is a place to stop: undefined goes on while the slice has time, WAIT
-//                  ends the slice, any other value is given to the driver, which may wait for it and send the answer
+//                  ends the slice, any other value is given to the driver, which may wait for it and send the answer.
+//                  It returns its result, or nothing when it gave up
 //     drag         during a drag: "pause" (default: no step runs, an answer is kept for the drop), "go", or "preview"
 //                  (runs only then). A function of the document, when it depends on it
 //     dispatch(rank)  start ahead of the frame       yields(doc)   not this time: take the turn of its rank
 //     unrecorded   "idle" (default) or "sync": record what the journal has not read yet before the first step
 //     heavy, owes(doc)   in Efficiency mode a pass with o.heavy follows later, when the work is owed
 //     efficiency   plan again when Efficiency mode changes           manual   only queue() starts it, an edit leaves it
-//     onDocument(replaced)   done(doc, value)   failed(doc, error)   moved()   its work was planned or has ended
+//     onDocument(replaced)   done(doc, result)   failed(doc, error)   moved()   its work was planned or has ended
 //   plan(id, o)    again from the start, whatever is in flight: what reads() cannot tell has changed. o: now, force, and
 //                  doc: only that document's, the others' work goes on
 //   queue(id, doc, rank, o)   cancel(id, doc)   pending(id, doc)   running(id)
-//   state(id, doc) -> "current" | "pending" | "old" | "failed"     fault(id, doc) -> the error of a failed one
+//   state(id, doc) -> "current" | "pending" | "old" | "failed"     fault(id, doc) -> the error of the last pass that
+//                  ended, if it failed: also while the next one is under way. cancel() forgets it
 //   again(o)       returned by a pass that gave up: it is planned again
 //   hold(rank, {owner, reason, limit}) -> release    nothing of this rank or later starts, dispatched work included
 globalThis.WaffleFollow = (() => {
@@ -54,7 +56,7 @@ globalThis.WaffleFollow = (() => {
   // ---------------------------------------------------------------- the order
   function held() { let rank = Infinity; for (const h of holds) rank = Math.min(rank, h.rank); return rank; }
   function paused({c, d}) {
-    const how = typeof c.drag === "function" ? c.drag(d) : c.drag;
+    const how = typeof c.drag === "function" ? attempt(c, d, () => c.drag(d)) : c.drag;
     return how !== "go" && !!driver.dragging() !== (how === "preview");
   }
   const may = (job, before = held()) => seen && job.rank < before && !(job.task && paused(job.task));
@@ -103,7 +105,9 @@ globalThis.WaffleFollow = (() => {
   }
   /** Work that may go ahead of the frame: every listener of the edit has staged its own by now. */
   function dispatch(job) {
-    if (staged.get(job.key) === job && may(job) && !job.task?.c.yields?.(job.task.d)) within(turn, job);
+    const {c, d} = job.task || {};
+    if (staged.get(job.key) !== job || !may(job) || c?.yields && attempt(c, d, () => c.yields(d))) return;
+    if (staged.get(job.key) === job) within(turn, job); // (else yields() threw)
   }
 
   // ---------------------------------------------------------------- work done once
@@ -137,7 +141,8 @@ globalThis.WaffleFollow = (() => {
     return {from, timeRemaining: () => Math.max(0, cap - (now() - from)), expired: () => now() - from >= cap};
   }
   const readsOf = (c, d) => { try { return c.reads(d) ?? null; } catch (error) { driver.report(c.id, error); return null; } };
-  const moved = work => work.reads !== null && work.reads !== readsOf(work.c, work.d);
+  // What work read is not as it was. Where that is not known any edit counts, but for a manual client's.
+  const moved = ({c, d, reads, edit}) => { const now = c.manual && reads === null ? null : readsOf(c, d); return now === null ? !c.manual && edit !== edits : now !== reads; };
   const rankFor = (c, d) => c.rank?.(d) || "idle";
   function drop(c, key) {
     const task = c.tasks.get(key);
@@ -149,6 +154,16 @@ globalThis.WaffleFollow = (() => {
     c.moved?.();
   }
   function untime(c, d) { const t = c.timers.get(d); if (t) { untimer(t.id); c.timers.delete(d); c.moved?.(); } }
+  // A hook of a client that throws is that client's failure for the document, and stops nobody else.
+  function refuse(c, d, error) {
+    untime(c, d);
+    for (const task of [...c.tasks.values()]) if (task.d === d) drop(c, task.key);
+    c.last.set(d, {state: "failed", error});
+    c.moved?.();
+    driver.report(c.id, error);
+    c.failed?.(d, error);
+  }
+  function attempt(c, d, fn) { try { return fn(); } catch (error) { refuse(c, d, error); return undefined; } }
   // only: one document's work; without it, all of the client's.
   function stop(c, only) {
     for (const d of [...c.timers.keys()]) if (!only || d === only) untime(c, d);
@@ -158,7 +173,7 @@ globalThis.WaffleFollow = (() => {
   function put(task, rank) {
     const {c, d, key} = task, job = {key, rank, task};
     staged.set(key, job);
-    if (!task.it && c.dispatch?.(NAMES[rank])) driver.dispatch(job);
+    if (!task.it && c.dispatch && attempt(c, d, () => c.dispatch(NAMES[rank]))) driver.dispatch(job);
     arrange();
   }
   // Starts a document's work, or goes on with it. o.restart replaces what is in flight, once.
@@ -177,7 +192,8 @@ globalThis.WaffleFollow = (() => {
     const {c, d, key} = task;
     task.ended = true;
     if (c.tasks.get(key) === task) c.tasks.delete(key);
-    c.last.set(d, {state, error, reads: task.reads, edit: task.edit});
+    // (a pass that gave up tells nothing: a failure before it stands)
+    if (state !== "old" || c.last.get(d)?.state !== "failed") c.last.set(d, {state, error, reads: task.reads, edit: task.edit});
     c.moved?.();
   }
   function fail(task, error) {
@@ -190,24 +206,25 @@ globalThis.WaffleFollow = (() => {
   function finish(task, value) {
     const {c, d} = task;
     if (value?.[AGAIN]) { drop(c, task.key); planClient(c, {...value[AGAIN], follows: true}); return; }
-    end(task, "done");
-    if (value != null) task.span?.ready();
-    c.done?.(d, value);
+    end(task, value == null ? "old" : "done");
+    if (value != null) { task.span?.ready(); c.done?.(d, value); }
     task.span?.end("completed");
-    if (c.heavyTimer && c.owes && !c.tasks.size && !c.timers.size && !(c.docs?.() || []).some(x => c.owes(x))) c.heavyTimer = untimer(c.heavyTimer);
+    if (c.owes && !task.o.heavy) later(c, task.o, c.docs?.() || []);
     // It went on over an edit. If it gave up for that edit after all, nothing else asks for it again.
-    if (task.over && !c.tasks.has(task.key) && c.due(d, {})) queue(c, d, rankFor(c, d));
+    if (task.over && !c.tasks.has(task.key)) ask(c, d, {});
   }
+  const ask = (c, d, o) => attempt(c, d, () => { if (c.due(d, o)) queue(c, d, rankFor(c, d), o); });
   // What it read has moved. The edit that did it plans the work, unless nothing said so.
   function again(task) {
     const {c, d, o} = task;
     drop(c, task.key);
-    if ((!owed || c.manual) && c.due(d, o)) queue(c, d, rankFor(c, d), o);
+    if (!owed || c.manual) ask(c, d, o);
   }
   function slice(job, deadline) {
     const {task, rank} = job, {c, d} = task;
     if (!task.it && driver.unrecorded()) {
-      const how = typeof c.unrecorded === "function" ? c.unrecorded(d) : c.unrecorded;
+      const how = typeof c.unrecorded === "function" ? attempt(c, d, () => c.unrecorded(d)) : c.unrecorded;
+      if (c.tasks.get(task.key) !== task) return; // (it threw)
       if (rank === IDLE && how === "sync") driver.record();
       if (rank !== IDLE || how === "sync") { put(task, IDLE); return; }
     }
@@ -223,7 +240,7 @@ globalThis.WaffleFollow = (() => {
         // The work reads the slice it is in through this view.
         const view = {timeRemaining: () => task.slice.timeRemaining(), expired: () => task.slice.expired(), rank: NAMES[rank]};
         task.span?.start();
-        task.reads = readsOf(c, d);
+        task.reads = readsOf(c, d); task.edit = edits;
         task.it = c.start(d, view, task.o);
         stats.runs++;
       }
@@ -262,39 +279,41 @@ globalThis.WaffleFollow = (() => {
   }
 
   // ---------------------------------------------------------------- planning
+  const workOf = (c, d) => { const task = c.tasks.get(c.key(d)); return task?.d === d ? task : c.timers.get(d); };
   // o.follows: after an edit, or another document came in front. Work that read nothing of it goes on.
-  // o.since (an edit): a client given work since that edit, before it was planned, keeps that.
+  // o.since (an edit): a document given work since that edit, before it was planned, keeps that.
   function planClient(c, {doc: only, ...o}) {
     if (c.manual) return;
-    if (o.since != null && [...c.timers.values(), ...c.tasks.values()].some(work => work.edit >= o.since)) return;
     if (!o.follows || c.enabled && !c.enabled() || !seen) stop(c, only);
     if (c.enabled && !c.enabled()) return;
     if (!seen) { c.missed = true; return; }
-    let docs, due;
-    try {
-      const mine = d => !only || d === only;
-      docs = (c.docs?.() || []).filter(mine);
-      const goes = d => { const work = c.tasks.get(c.key(d)) || c.timers.get(d); return !!work && work.d === d && work.reads !== null && !moved(work); };
-      const kept = new Set(docs.filter(goes));
-      for (const d of [...c.timers.keys()]) if (mine(d) && !kept.has(d)) untime(c, d);
-      for (const task of [...c.tasks.values()]) if (kept.has(task.d)) { task.over = true; stats.kept++; } else if (mine(task.d)) drop(c, task.key);
-      due = docs.filter(d => !kept.has(d) && c.due(d, o));
-      docs = docs.filter(d => kept.has(d) || due.includes(d));
-    } catch (error) { driver.report(c.id, error); return; }
-    if (due.length || !docs.length && !only) c.heavyTimer = untimer(c.heavyTimer);
-    if (!due.length) return;
-    const wait = o.now ? 0 : Math.max(0, +c.delay?.(o, now() - editedAt) || 0);
-    for (const d of due) {
-      if (!wait) { queue(c, d, rankFor(c, d), o); continue; }
-      const id = timer(wait, () => { untime(c, d); if (c.due(d, o)) queue(c, d, rankFor(c, d), o); });
+    let docs;
+    try { docs = c.docs?.() || []; } catch (error) { driver.report(c.id, error); return; }
+    const mine = d => !only || d === only;
+    const goes = d => { const work = workOf(c, d); return !!work && (o.since != null && work.edit >= o.since || !moved(work)); };
+    const kept = new Set(docs.filter(d => mine(d) && attempt(c, d, () => goes(d))));
+    for (const d of [...c.timers.keys()]) if (mine(d) && !kept.has(d)) untime(c, d);
+    for (const task of [...c.tasks.values()]) if (kept.has(task.d)) { task.over = true; stats.kept++; } else if (mine(task.d)) drop(c, task.key);
+    let planned = false;
+    for (const d of docs) if (mine(d) && !kept.has(d)) attempt(c, d, () => {
+      if (!c.due(d, o)) return;
+      planned = true;
+      const wait = o.now ? 0 : Math.max(0, +c.delay?.(o, now() - editedAt) || 0);
+      if (!wait) { queue(c, d, rankFor(c, d), o); return; }
+      const id = timer(wait, () => { untime(c, d); ask(c, d, o); });
       c.timers.set(d, {c, d, id, edit: edits, reads: readsOf(c, d)});
       c.moved?.();
-    }
-    // Efficiency mode: the heavy pass after a while without edits, for a document still in work or that owes it.
-    if (c.heavy && driver.sparing()) c.heavyTimer = timer(8000, () => {
+    });
+    if (c.heavy) later(c, o, docs, planned);
+  }
+  // Efficiency mode: the heavy pass after a while without edits, for a document still in work or that owes it.
+  function later(c, o, docs, planned = false) {
+    const waits = driver.sparing() && docs.some(d => attempt(c, d, () => { const work = workOf(c, d); return !!work && !work.o?.heavy || c.owes?.(d); }));
+    if (planned || !waits) c.heavyTimer = untimer(c.heavyTimer);
+    if (waits && !c.heavyTimer) c.heavyTimer = timer(8000, () => {
       c.heavyTimer = 0;
       const heavy = {...o, heavy: true, now: true, restart: true};
-      for (const d of docs) if (c.tasks.has(c.key(d)) || c.due(d, heavy)) queue(c, d, "idle", heavy);
+      for (const d of c.docs?.() || []) attempt(c, d, () => { if (c.tasks.has(c.key(d)) || c.due(d, heavy)) queue(c, d, "idle", heavy); });
     });
   }
   const planAll = o => { replacement = untimer(replacement); for (const c of [...clients.values()]) planClient(c, {follows: true, ...o}); };
@@ -312,8 +331,7 @@ globalThis.WaffleFollow = (() => {
   function state(id, d) {
     if (pending(id, d)) return "pending";
     const c = clients.get(id), last = d && c?.last.get(d);
-    if (!last) return "old";
-    if (last.state === "failed") return "failed";
+    if (last?.state !== "done") return last?.state || "old";
     return (last.reads === null ? last.edit === edits : last.reads === readsOf(c, d)) ? "current" : "old";
   }
 
@@ -363,8 +381,9 @@ globalThis.WaffleFollow = (() => {
 
   return Object.freeze({WAIT, again: (o = {}) => ({[AGAIN]: o}), stage, hold, client, pending, state,
     plan: (id, o = {}) => cause(planClient, known(id), {...o, follows: false}),
-    queue: (id, d, rank = "idle", o) => queue(known(id), d, rank, o), cancel: (id, d) => { stop(known(id), d); arrange(); },
-    fault: (id, d) => state(id, d) === "failed" ? clients.get(id).last.get(d).error : null,
+    queue(id, d, rank = "idle", o) { const c = known(id); rankOf(rank); attempt(c, d, () => queue(c, d, rank, o)); },
+    cancel(id, d) { const c = known(id); stop(c, d); if (d) c.last.delete(d); else c.last = new WeakMap(); c.moved?.(); arrange(); },
+    fault(id, d) { const c = clients.get(id), last = d && c?.last.get(d); return last?.state === "failed" && c.enabled?.() !== false ? last.error : null; },
     running: id => (id ? [clients.get(id)] : [...clients.values()]).some(c => c && [...c.tasks.values()].some(task => task.it)),
     clients: () => [...clients.keys()],
     // armed: clients that wait for a timer. waiting: what is staged, in the order it was. holds: who holds what, and why.

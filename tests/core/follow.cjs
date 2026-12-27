@@ -288,10 +288,10 @@ cases["what is hidden, switched off or closed is not checked"] = h => {
   let on = true;
   const e = engine("rules", docs, {enabled: () => on, *start(d) { e.log.push("start " + d.id); yield WAIT; e.done.set(d, d.at); }});
   F.plan("rules"); h.settle(); docs.pop(); F.replan(); h.settle(true);
-  assert.deepEqual(e.take(), ["start a", "start b", "done aundefined"], "a closed document's pass ends");
+  assert.deepEqual(e.take(), ["start a", "start b"], "a closed document's pass ends");
   assert.equal(F.running("rules"), false);
   F.show(false); edited(h, a); assert.equal(F.pending("rules", a), false);
-  F.show(true); h.settle(true); assert.deepEqual(e.take(), ["start a", "done aundefined"], "planned once it shows");
+  F.show(true); h.settle(true); assert.deepEqual(e.take(), ["start a"], "planned once it shows");
   on = false; edited(h, a); h.settle(true); assert.deepEqual(e.take(), []);
 };
 cases["the journal is read before a first step"] = () => {
@@ -336,8 +336,136 @@ cases["one document of a client is planned or cancelled, and the work of the oth
   engine("slow", [a, b], {delay: () => 300}); F.plan("slow"); F.plan("slow", {doc: a}); F.cancel("slow", a);
   assert.deepEqual([F.pending("slow", a), F.pending("slow", b), h.timers.size], [false, true, 1]);
 };
+const edit = (...docs) => { for (const d of docs) d.at++; F.edit(); F.resume(); F.changed(); };
+const plan = h => { h.posted = false; F.follow(); h.ahead(); F.frame(); F.opened(); };
+cases["work asked for between an edit and its plan leaves the other documents to the plan"] = h => {
+  const a = {id: "a", at: 1}, b = {id: "b", at: 1}, e = engine("rules", [a, b]);
+  edit(a, b); F.queue("rules", a, "idle"); plan(h); h.settle(true);
+  assert.deepEqual(e.take().filter(s => s.startsWith("done")).sort(), ["done a2", "done b2"]);
+  const slow = engine("slow", [a, b], {delay: () => 300});
+  edit(a); plan(h); edit(b); h.pass(300); plan(h); h.pass(300); h.settle(true);
+  assert.deepEqual([slow.take().filter(s => s.startsWith("done")).sort(), F.state("slow", b)], [["done a3", "done b3"], "current"]);
+};
+cases["the heavy pass of Efficiency mode is waited for as long as it is owed"] = () => {
+  const h = follow({sparing: () => true}), a = {id: "a", at: 1}, b = {id: "b", at: 1}; let shown = [a], owed = null;
+  const e = engine("hints", [], {heavy: true, docs: () => shown, owes: d => owed === d, due: (d, o) => e.done.get(d) !== d.at || !!o.heavy && owed === d,
+    *start(d, slice, o) { yield; e.done.set(d, d.at); if (d === a) owed = o.heavy ? null : a; return o.heavy ? " heavy" : ""; }});
+  F.plan("hints"); h.settle(true); F.replan();
+  assert.deepEqual([e.take(), F.stats().armed], [["done a"], ["hints"]], "another pane in front");
+  shown = [b]; F.replan(); h.settle(true); shown = [a]; F.replan(); h.pass(8000); h.settle(true);
+  assert.deepEqual([e.take(), F.stats().armed], [["done b", "done a heavy"], []], "away and back");
+  h.done();
+};
+cases["an answer from before an edit is not heard where nobody can say what was read"] = h => {
+  const a = {id: "a", at: 1}; let broken = false;
+  const e = engine("rules", [a], {reads: () => { if (broken) throw Error("no journal"); return null; }, *start(d) { const at = d.at; e.log.push("heard " + at + (yield {ask: 1})); e.done.set(d, at); return at; }});
+  F.plan("rules"); h.settle(); edit(a); h.say({value: "!"});
+  assert.deepEqual([e.take(), F.pending("rules", a)], [[], false], "the plan of the edit asks again");
+  plan(h); h.settle(); h.say({value: "!"}); assert.deepEqual(e.take(), ["heard 2!", "done a2"]);
+  a.at++; F.plan("rules"); h.settle(); broken = true; edit(a); h.say({value: "!"}); assert.deepEqual(e.take(), []);
+  plan(h); h.settle(); h.say({value: "!"}); assert.deepEqual(e.take(), ["heard 4!", "done a4"]);
+};
+cases["a pass that gave up is not current, and leaves a failure before it"] = h => {
+  const a = {id: "a", at: 1}; let how = "gives up";
+  const e = engine("rules", [a], {*start(d) { yield; if (how === "fails") throw Error("no engine"); if (how === "gives up") return; e.done.set(d, d.at); return d.at; }});
+  const pass = as => { how = as; F.plan("rules"); h.settle(); return [F.state("rules", a), F.fault("rules", a)?.message, e.take()]; };
+  assert.deepEqual(pass("gives up"), ["old", undefined, []]);
+  assert.deepEqual(pass("fails"), ["failed", "no engine", ["failed a no engine"]]);
+  F.plan("rules"); assert.deepEqual([F.state("rules", a), F.fault("rules", a).message], ["pending", "no engine"], "while it is checked again"); h.settle(); e.take();
+  assert.deepEqual(pass("gives up"), ["failed", "no engine", []]);
+  assert.deepEqual(pass("ends well"), ["current", undefined, ["done a1"]]);
+  e.done.clear(); pass("fails"); F.cancel("rules"); assert.deepEqual([F.state("rules", a), F.fault("rules", a)], ["old", null]);
+};
+cases["a client whose hook throws has failed, and the others are planned"] = h => {
+  const a = {id: "a", at: 1};
+  for (const hook of ["rank", "delay", "dispatch", "due", "drag", "yields", "unrecorded"]) {
+    F.reset(); h.failed.length = 0; F.drive({...h.driver, unrecorded: () => hook === "unrecorded"});
+    const bad = engine("bad", [a], {dispatch: () => true, [hook]() { throw Error("no " + hook); }}), e = engine("rules", [a]);
+    edit(a); plan(h); h.settle(true);
+    assert.deepEqual([e.take().at(-1), F.fault("bad", a)?.message, bad.take(), h.failed], ["done a" + a.at, "no " + hook, ["failed a no " + hook], [["bad", "no " + hook]]], hook);
+  }
+};
 cases["an unknown client is a mistake"] = () => {
   for (const ask of [() => F.plan("ruels"), () => F.cancel("ruels"), () => F.queue("ruels", {})]) assert.throws(ask, /ruels is not a client/);
+};
+
+// ---- At random ---------------------------------------------------------------------------------
+// Clients of every kind, over two boards that show or not, take a random run of events. Then everything is let go. What must
+// hold then: nothing waits, and each document shown was checked as it is, its heavy part too, or its failure says why.
+const random = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+function model(seed) {
+  const r = random(seed), chance = p => r() < p, pick = list => list[Math.floor(r() * list.length)], ranks = ["base", "view", "derive", "check", "idle"], wrong = [];
+  let sparing = false, visible = true, unread = false, framed = false, opened = false, throwing = 0, clients = [];
+  const h = follow({sparing: () => sparing, unrecorded: () => unread, record() { unread = false; }, report(id, e) { if (!e.message.startsWith("planned")) wrong.push(id + ": " + e.stack); }});
+  const open = () => ({docs: ["a", "b"].map(id => ({id, at: 1, copper: 1})), shown: pick([[0], [0, 1]])});
+  let project = open();
+  const throws = what => { if (throwing > 0 && chance(.3)) { throwing--; throw Error("planned " + what); } };
+  for (let k = 1 + Math.floor(r() * 4); k; k--) {
+    const c = {id: "c" + k, on: true, done: new WeakMap(), owed: new WeakSet()}, copper = chance(.3), blind = chance(.2), delay = pick([0, 0, 200, 400]), rank = pick(["check", "idle", "derive"]);
+    const steps = Math.floor(r() * 4), asks = chance(.5), waits = chance(.3), fails = chance(.15), again = chance(.2), both = chance(.6), heavy = chance(.25), early = chance(.5);
+    c.at = d => copper ? d.at + "/" + d.copper : d.at;
+    c.docs = () => (both ? project.shown : project.shown.slice(0, 1)).map(i => project.docs[i]);
+    c.spec = {id: c.id, owner: "test", key: d => c.id + d.id, docs: c.docs, enabled: () => c.on, drag: pick(["pause", "pause", "go"]), unrecorded: pick(["idle", "sync"]),
+      reads(d) { throws("reads"); return blind ? null : c.at(d); }, rank() { throws("rank"); return rank; }, delay() { throws("delay"); return delay; },
+      dispatch(name) { throws("dispatch"); return early && name !== "idle"; }, due: (d, o) => c.done.get(d) !== c.at(d) || (o.heavy || !sparing) && c.owed.has(d),
+      ...heavy && {heavy, efficiency: true, owes: d => c.owed.has(d)},
+      *start(d, slice, o) {
+        const at = c.at(d), from = project, whole = o.heavy || !sparing;
+        if (waits) yield WAIT;
+        for (let i = 0; i < steps; i++) { h.spend(chance(.3) ? 10 : 1); yield; }
+        if (asks) { if ((yield {ask: c.id}) !== "yes") wrong.push("another's answer"); if (at !== c.at(d)) wrong.push(c.id + " heard an answer from before an edit"); }
+        if (fails && chance(.4)) throw Error("planned failure");
+        if (again && chance(.3)) return F.again();
+        if (at !== c.at(d)) return undefined;
+        if (from !== project) wrong.push(c.id + " goes on for a project that is gone");
+        c.done.set(d, at);
+        if (heavy) c.owed[whole ? "delete" : "add"](d);
+        return at;
+      }};
+    clients.push(c); F.client(c.spec);
+  }
+  const holds = [], early = () => { for (let n = 0; h.dispatched.length && n < 100; n++) h.ahead(); };
+  const answer = (result = {value: "yes"}) => { if (h.waits.length) h.say(result, Math.floor(r() * h.waits.length)); };
+  const change = () => {
+    const copper = chance(.25);
+    for (const i of pick([[0], [1], [0, 1]])) project.docs[i][copper ? "copper" : "at"]++;
+    unread ||= chance(.3);
+    F.edit(copper); if (chance(.3)) F.stage(pick(ranks), "once", () => {}, {short: chance(.5), dispatch: chance(.5)}); F.resume(); F.changed(copper);
+    framed = true;
+  };
+  const post = () => { if (h.posted) { h.posted = false; F.follow(); } };
+  const frame = () => { if (!visible) return; if (opened) { opened = false; F.opened(); } if (framed) { framed = false; opened = F.frame(); } };
+  const free = () => { if (h.drag) { h.drag = false; F.resume(); } };
+  const events = [change, change, change, post, post, frame, frame, h.turn, h.turn, h.turn, answer, answer, () => answer(chance(.2) && fails ? {error: Error("planned error")} : undefined),
+    () => h.pass(pick([1, 20, 100, 250, 500, 3000])), () => h.pass(250), () => { change(); answer(); }, () => { throwing = 2; }, () => F.replan(),
+    () => holds.push(F.hold(pick(ranks), {owner: "test", reason: "test", limit: pick([0, 250])})), () => holds.pop()?.(), () => { if (h.drag) free(); else h.drag = true; },
+    () => F.show(visible = !visible), () => { sparing = !sparing; F.spare(); }, () => { project.shown = pick([[0], [1], [0, 1], [1, 0]]); F.arrived(); F.replan(); },
+    () => { project = open(); F.edit(); F.left(); }, () => { const c = pick(clients); F.plan(c.id, {now: chance(.5), doc: pick([undefined, ...c.docs()])}); },
+    () => { const c = pick(clients), d = pick(c.docs()); if (c.done.get(d) !== c.at(d)) F.queue(c.id, d, "idle"); }, () => { const c = pick(clients); F.client(c.spec); F.plan(c.id); },
+    () => { const c = pick(clients); if ((c.on = !c.on)) F.plan(c.id); else F.cancel(c.id); }];
+  const fails = chance(.5);
+  F.replan(); early();
+  for (let n = 5 + Math.floor(r() * 40); n; n--) { pick(events)(); early(); }
+  throwing = 0; for (const release of holds) release(); free(); if (!visible) F.show(visible = true);
+  for (let n = 0, quiet = 0; quiet < 4; n++) {
+    if (n > 3000) { wrong.push("It never ends."); break; }
+    early(); post(); early(); frame(); early();
+    while (h.waits.length) { answer(); early(); }
+    for (let k = 0; k < 50 && h.asked; k++) { h.turn(); early(); }
+    h.pass(500); early();
+    quiet = h.asked || h.waits.length || h.timers.size || h.posted || framed ? 0 : quiet + 1;
+  }
+  const {waiting, armed, holds: left} = F.stats();
+  if (waiting.length || armed.length || left.length) wrong.push("left: " + JSON.stringify({waiting, armed, left}));
+  for (const c of clients) if (c.on) for (const d of c.docs()) if (F.state(c.id, d) !== "failed") {
+    if (F.pending(c.id, d) || c.done.get(d) !== c.at(d)) wrong.push([c.id, d.id, "is", F.state(c.id, d), "checked", c.done.get(d), "of", c.at(d)].join(" "));
+    else if (c.owed.has(d)) wrong.push(c.id + " owes the heavy pass of " + d.id);
+  }
+  h.done();
+  return wrong;
+}
+cases["at random, nothing is left out and nothing old is heard"] = () => {
+  for (let seed = 1; seed <= 8000; seed++) assert.deepEqual(model(seed), [], "seed " + seed);
 };
 
 for (const [name, run] of Object.entries(cases)) {
