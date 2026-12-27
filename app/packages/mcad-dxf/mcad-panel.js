@@ -422,19 +422,22 @@ globalThis.WaffleMCADPanel = (() => {
     setTimeout(go, Mo.duration("fast") + 40); // the decision never waits on a frame that does not come (hidden page)
   }
   function paintEnclosure(d) {
-    const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
+    const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d), field = box.contains(document.activeElement) && document.activeElement;
+    // Not under a value that is being typed for this enclosure: drawn when the field is left.
+    if (field && field.matches("input") && field.value !== field.defaultValue && ui.encShown.current() && ui.encShown.digest === e?.digest) return field.addEventListener("focusout", schedule, {once: true});
+    ui.encShown = {current, digest: e?.digest};
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
-    // Drawn again once it is loaded, but not under a value that is being typed.
-    if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) box.contains(document.activeElement) ? box.addEventListener("focusout", schedule, {once: true}) : schedule(); });
+    if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) schedule(); });
     if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
     const num = (label, key, idx, step) => {
       const l = el("label", "mcad-field"), i = el("input", "ui-field"); i.type = "number"; i.dataset.numericUnit = key === "rz" ? "deg" : "mm"; i.step = String(step);
       const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
-      i.value = String(cur); i.setAttribute("aria-label", label);
+      i.defaultValue = String(cur); i.setAttribute("aria-label", label);
       i.onchange = () => {
         const v = +i.value; if (!Number.isFinite(v)) return;
+        i.defaultValue = i.value;
         const m = MC().peek(d)?.enclosure;
         if (!current() || !m || m.digest !== e.digest) return schedule();
         if (host.edit(() => {
@@ -474,7 +477,7 @@ globalThis.WaffleMCADPanel = (() => {
       for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
       level.add(new Option("Section 0.5 mm above the board", "auto|1"));
       level.value = "auto|1";
-      inset.type="number";inset.dataset.numericUnit="mm";inset.step = "0.1"; inset.value = "0.5"; inset.setAttribute("aria-label", "Inset");
+      inset.type="number";inset.dataset.numericUnit="mm";inset.step = "0.1"; inset.defaultValue = "0.5"; inset.setAttribute("aria-label", "Inset");
       row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(() => {
         if (!current() || ST().current(d) !== enc) return schedule();
         const [zs, up] = level.value.split("|"), m = mode.value;

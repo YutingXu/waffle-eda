@@ -89,22 +89,30 @@ require("../support/async-suite.cjs")(async () => {
       const replaced = note();
       H.act("undo"); await until(() => /↔ tray\.step/.test(hud()) && /tray\.step · \d+ triangles/.test(note()));
       const back = [hud(), note()];
-      // A value that is being typed when the enclosure comes back stays; the panel follows once the field is left.
+      // A value that is being typed stays, over a redraw that already waits and when the enclosure comes back, whose reading is
+      // held here until then; the panel follows once the field is left.
       H.act("redo"); await until(() => /other\.step · \d+ triangles/.test(note()));
-      H.act("undo");
-      for (let end = Date.now() + 5000; !/tray\.step · not loaded/.test(note()) && Date.now() < end;) await new Promise(requestAnimationFrame);
-      const field = document.querySelector(".panel-mcad [aria-label=Z]"); field.focus(); field.value = "3";
-      await until(() => WaffleMCADStep.current(d)); await new Promise(r => setTimeout(r, 200));
-      const typing = [field.isConnected, field.value, note()];
-      field.blur(); await until(() => /tray\.step · \d+ triangles/.test(note()));
-      typing.push(note());
+      const T = await WaffleLazy.need("WaffleTranslatorClient"), z = () => document.querySelector(".panel-mcad [aria-label=Z]"), idle = () => new Promise(r => setTimeout(r, 200));
+      let read;
+      const gate = new Promise(done => { read = done; });
+      globalThis.WaffleTranslatorClient = {...T, import: async (...a) => { await gate; return T.import(...a); }};
+      H.act("undo"); await until(() => /tray\.step · not loaded/.test(note())); await idle();
+      const field = z(), typing = [], state = () => typing.push([field.isConnected, field.value, note()]);
+      H.edit(() => { d.items.find(i => i.kind === "part").x += .01; }, "Move"); field.focus(); field.value = "3"; await idle(); state();
+      read(); await until(() => WaffleMCADStep.current(d)); await idle(); state();
+      field.blur(); await until(() => /tray\.step · \d+ triangles/.test(note())); typing.push(note());
+      globalThis.WaffleTranslatorClient = T;
+      // One that is entered is taken, and the panel follows at once.
+      const entered = z(); entered.focus(); entered.value = "-0.5"; entered.dispatchEvent(new Event("change", {bubbles: true}));
+      await until(() => !entered.isConnected); typing.push([entered.isConnected, z().value, d.mcad.enclosure.offset[2]]);
       WaffleMCADStep.attach(d, null); d.mcad.enclosure.digest = "0".repeat(16);
       H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));
       return {drawn, loaded, replaced, back, typing, lost: hud()};
     }, fs.readFileSync(path.join(repo, "tests/fixtures/mcad/tray.step"), "utf8"));
     assert.match(view.replaced, /other\.step · \d+ triangles/);
     assert.equal(view.back[0].replace(/ · [\d.]+ ms$/, ""), view.loaded.replace(/ · [\d.]+ ms$/, "")); assert.match(view.back[1], /tray\.step · \d+ triangles/);
-    assert.deepEqual(view.typing.slice(0, 2), [true, "3"]); assert.match(view.typing[2], /tray\.step · not loaded/); assert.match(view.typing[3], /tray\.step · \d+ triangles/);
+    for (const [held, value, note] of view.typing.slice(0, 2)) { assert.deepEqual([held, value], [true, "3"]); assert.match(note, /tray\.step · not loaded/); }
+    assert.match(view.typing[2], /tray\.step · \d+ triangles/); assert.deepEqual(view.typing[3], [false, "-0.5", -.5]);
     assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, / · enclosure tray\.step not loaded, not checked · /);
     assert.deepEqual(v.errors, []); await v.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
