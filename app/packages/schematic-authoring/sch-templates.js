@@ -80,18 +80,18 @@ globalThis.WaffleSchTemplates = (() => {
   // Three sections whose commands sit on their head rows; the custom fields are a flush table of in-cell editors whose
   // remove action shows on the row under the pointer or focus.
   async function open(host) {
-    const doc = host?.doc?.(), project = host?.project?.();
+    const doc = host?.doc?.();
     if (!doc || doc.kind !== "schematic") { host?.info?.("Open a schematic sheet first."); return null; }
     // The dialog edits the sheet and project it opened on, or nothing.
     const cmd = WaffleProjectSession.command(host);
     const K = WaffleUIKit;
     const stopEnter = e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); } };
 
-    const canDelete = id => list(project).some(t => t.id === id && t.source === "user");
+    const canDelete = id => list(cmd.project).some(t => t.id === id && t.source === "user");
     const tplSel = K.select([], {label: "Sheet template", onChange: () => { delBtn.disabled = !canDelete(tplSel.value); }});
     const delBtn = K.button("Delete", {variant: "quiet", size: "sm", run: () => { if (canDelete(tplSel.value)) { deleteUserTemplate(tplSel.value); refillTemplates(); } }});
     function refillTemplates(pickId) {
-      const all = list(project);
+      const all = list(cmd.project);
       tplSel.replaceChildren(...all.map(t => new Option(t.name + (t.builtin ? "" : t.source === "project" ? " (project)" : " (saved)"), t.id)));
       if (pickId && all.some(t => t.id === pickId)) tplSel.value = pickId;
       delBtn.disabled = !canDelete(tplSel.value);
@@ -105,7 +105,7 @@ globalThis.WaffleSchTemplates = (() => {
       const name = saveName.value.trim();
       if (!name) { saveName.setAttribute("aria-invalid", "true"); saveName.focus(); return; }
       saveName.removeAttribute("aria-invalid");
-      const tpl = saveUserTemplate(capture(doc, name));
+      const tpl = saveUserTemplate(capture(cmd.doc, name));
       saveName.value = ""; refillTemplates(tpl.id);
       host.info?.("Saved sheet template “" + tpl.name + "”.");
     };
@@ -113,7 +113,7 @@ globalThis.WaffleSchTemplates = (() => {
     saveName.addEventListener("keydown", e => { if (e.key === "Enter") { stopEnter(e); saveCurrent(); } });
     const saveSection = K.section("Save current sheet as template", {actions: [K.button("Save template", {variant: "quiet", size: "sm", run: saveCurrent})]}, K.propRow("Name", saveName));
 
-    const customFields = clone(doc.sheet?.customTitleBlock?.fields || DEFAULT_CUSTOM_FIELDS);
+    const customFields = clone(doc.sheet?.customTitleBlock?.fields || DEFAULT_CUSTOM_FIELDS), unchanged = WaffleProjectSession.holdValue(() => cmd.doc.sheet?.customTitleBlock);
     const table = el("table", null, "ui-table ui-sheet-fields"), headRow = el("tr"), rows = el("tbody"), thead = el("thead");
     headRow.append(el("th", "Caption"), el("th", "Value"), el("th"));
     thead.append(headRow); table.append(thead, rows);
@@ -134,7 +134,7 @@ globalThis.WaffleSchTemplates = (() => {
 
     refillTemplates();
     const applySelected = () => {
-      const tpl = list(project).find(t => t.id === tplSel.value), opts = {preserveTitle: preserve.checked};
+      const {project, doc} = cmd, tpl = list(project).find(t => t.id === tplSel.value), opts = {preserveTitle: preserve.checked};
       if (!tpl) return;
       if (scopeSel.value === "all") {
         let scopes = [];
@@ -146,7 +146,8 @@ globalThis.WaffleSchTemplates = (() => {
       }
     };
     const useCustom = () => {
-      const applied = cmd.edit(() => {
+      if (!unchanged()) { host.info?.("The sheet's title block changed. Reopen Sheet templates and title blocks."); return false; }
+      const {doc} = cmd, applied = cmd.edit(() => {
         if (!plain(doc.sheet)) doc.sheet = {};
         doc.sheet.titleBlock = "custom";
         doc.sheet.customTitleBlock = {width: doc.sheet.customTitleBlock?.width || 96, height: Math.max(16, Math.ceil(customFields.length / 2) * 8), fields: clone(customFields)};

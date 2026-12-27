@@ -16,7 +16,7 @@ globalThis.WaffleCalculatorPanel = (() => {
   const MODIFIERS = /^modifiers cu·board·plane·k$/, MODIFIER_NAMES = ["Copper", "Board", "Plane", "Conductivity"];
   let host, root, controls, observer, listeners = [], job, reader, ruleLoad;
   let current = "track_width", manual = {}, edits = {}, pinned = false, held, live, shown, manualPick = false;
-  let formKey, formTarget, outputKey, boardRead, reviewed;
+  let formKey, formTarget, outputKey, boardRead, reviewed, owner;
   try {
     const prefs = JSON.parse(localStorage.getItem("atrium-calculators") || "{}");
     if (specs.has(prefs.current)) current = prefs.current;
@@ -113,12 +113,14 @@ globalThis.WaffleCalculatorPanel = (() => {
     }));
     refresh(true);
   }
-  function sameTarget(a,b) { return !!a && !!b && a.project === b.project && a.doc === b.doc && a.selection === b.selection; }
+  function sameTarget(a,b) { return !!a && !!b && a.doc?.id === b.doc?.id && a.selection === b.selection; }
   function refresh(fresh = false, follow = false) {
     if (!reader) return;
+    // Another project or draft starts empty. The same one keeps what was typed, also when a workspace window's refresh
+    // brings it as new objects.
+    if (!owner?.()) { owner = G.WaffleProjectSession.capture(host,{object:false}); live = held = formTarget = null; edits = {}; calculations.clear(); }
     const next = reader.read({fresh,preferNet:host.highlightSelected()}), changed = !sameTarget(live,next);
     if (next === live && !fresh && !follow) return;
-    if (live?.project !== next.project) { held = null; edits = {}; calculations.clear(); }
     if (!pinned && changed) { edits = {}; manualPick = false; }
     live = next;
     if (pinned && (!held || sameTarget(held,next))) held = next;
@@ -288,7 +290,6 @@ globalThis.WaffleCalculatorPanel = (() => {
     }
     const detail = parts.join(" · ");
     controls.source.textContent = detail ? "· " + detail : "";
-    controls.source.title = detail || (matched ? "Live selection" : "Manual inputs");
     compute();
   }
   function evaluate(view) {
@@ -307,7 +308,7 @@ globalThis.WaffleCalculatorPanel = (() => {
     return result;
   }
   function rowText(r,unit) {
-    return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : r.text;
+    return r.unit === "mm" && unit === "mil" ? U.value(r.value,unit,4) + " mil" : U.told(r,"text",unit);
   }
   // The results under a Result head: each answer a headline row (a second unit under it), the rest read-only rows,
   // and the chart method's modifiers a closed section of their four factors.
@@ -326,7 +327,7 @@ globalThis.WaffleCalculatorPanel = (() => {
       } else rows.push(Kit().propRow(label,text));
     }
     if (rows.length) out.append(section("Result", {quiet: true}, ...rows));
-    for (const w of result.warnings) out.append(notice("calc-warn","warning",w).node);
+    for (const k of result.warnings.keys()) out.append(notice("calc-warn","warning",U.told(result.warnings,k,unit)).node);
   }
   function compute() {
     let result, error;
@@ -360,7 +361,7 @@ globalThis.WaffleCalculatorPanel = (() => {
         return;
       }
       const now = reader.read({fresh:true,preferNet:host.highlightSelected()});
-      if (!sameTarget(now,shown) || JSON.stringify(now.facts) !== JSON.stringify(shown.facts)) throw Error("The selection or design changed. Review the updated result.");
+      if (!owner() || !sameTarget(now,shown) || JSON.stringify(now.facts) !== JSON.stringify(shown.facts)) throw Error("The selection or design changed. Review the updated result.");
       const next = Context.plan(now,current,evaluate(now));
       if (!next || !G.WaffleProposal.equal(next,offered)) throw Error("The design changed. Review the updated result.");
       const count = G.WaffleProposal.applyChecked(now.project,offered.proposal,{validate:G.Waffle.validate,

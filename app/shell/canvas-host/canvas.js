@@ -33,7 +33,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // The board side a layer belongs to; inner, multi and mechanical layers take the side in view.
   const layerSide=(l,flip)=>/^bottom/i.test(l)?"Bottom":/^top/i.test(l)||l==="Silk"?"Top":flip?"Bottom":"Top";
-  const boardVisible=(i,opts)=>i.kind==="part" || PCB.visible(boardLayer(i),i,opts);
+  const boardVisible=(i,opts,regions=null)=>i.kind==="part" || PCB.visible(boardLayer(i),PCB.shown(i,null,regions),opts);
   const mayHaveViaMark=i=>i.kind==="via" && (i.backdrill || i.ipc4761 && i.ipc4761!=="none");
   // The copper layers an object names; for a part, those its footprint names too.
   // memo: footprint -> names, for one reading of a board or for as long as the library stands.
@@ -84,23 +84,25 @@ globalThis.WaffleCanvas = (() => {
     if(state?.kept)copperLists.set(doc,{state,version:state.version,list});else if(state)copperLists.delete(doc);
     return list;
   }
-  function canContact(item,parent,opts) {
+  function canContact(item,parent,opts,doc) {
+    item=PCB.shown(item,parent,PCB.paintRegions(doc));
     const declared=layerOf(parent,item);
     if(item.hidden || !PCB.visible(declared,item,opts))return false;
     if(!opts.routing)return true;
     const active=copperIndex(opts.layer);
     if(active<0 || opts.hidden?.has(opts.layer))return false;
+    if(item.landLayers && !item.landLayers.some(k=>copperIndex(k)===active))return false;
     if(item.kind==="via"){
       if(!item.fromLayer&&!item.toLayer)return true;
       const [from,to]=WaffleLayers.copperInterval(item.fromLayer,item.toLayer);
       return from>=0 && active>=from && active<=to;
     }
     if(item.drill>0 && (item.plated===false || WaffleResolvedLand.taken(item,item)))return false;
-    return declared===opts.layer || (declared==="Multi" && item.drill>0);
+    return declared===opts.layer || (declared==="Multi" && item.drill>0 && WaffleLayers.onLayer(declared,opts.layer,item));
   }
-  function filteredFootprint(item,g,opts){
+  function filteredFootprint(item,g,opts,regions){
     if(!g || (!opts.hidden?.size && opts.layerMode!=="single"))return g;
-    return {shapes:g.shapes.filter(s=>PCB.visible(shapeLayer(item,s),s,opts)),pads:g.pads.filter(p=>PCB.visible(layerOf(item,p),p,opts))};
+    return {shapes:g.shapes.filter(s=>PCB.visible(shapeLayer(item,s),s,opts)),pads:g.pads.filter(p=>PCB.visible(layerOf(item,p),PCB.shown(p,item,regions),opts))};
   }
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const localBox=PCB.localBounds, partBox=PCB.partBounds;
@@ -418,10 +420,10 @@ globalThis.WaffleCanvas = (() => {
     const net = i.kind === "netlabel", size=i.size || (pcb ? .75 : net ? 1.45 : 2.0);
     return {size,dx:0,dy:net ? (i.at==="below" ? 1.4*size : -.52*size) : 0,align:net ? "center" : "left"};
   }
-  const textProjects=new WeakMap(),textRevisions=new WeakMap();
+  const page=()=>globalThis.WaffleNavHost, textProjects=new WeakMap(),textRevisions=new WeakMap();
   function textProject(doc){
     const explicit=textProjects.get(doc);if(explicit)return explicit;
-    const active=globalThis.WaffleNavHost?.project?.();return active?.documents?.includes(doc)?active:null;
+    const active=page()?.project?.();return active?.documents?.includes(doc)?active:null;
   }
   function boardText(i,doc){
     if(i.sourceTextBox?.letterSet!=null && T)i=T.withLetters(i,doc);
@@ -698,7 +700,7 @@ globalThis.WaffleCanvas = (() => {
       // Via stacks: T-M-B and full-stack vias show the land of the active layer;
       // filled and back-drilled vias get a mark once the hole is visible.
       const VS=i.kind==="via"&&globalThis.WaffleViaStack;
-      drawPad(ctx,i,scale,selected || lit,true,null,opts);
+      drawPad(ctx,PCB.shown(i,null,PCB.paintRegions(doc)),scale,selected || lit,true,null,opts);
       if(VS&&opts.viaMarks!==false&&mayHaveViaMark(i))VS.paintMarks(ctx,i,scale,opts.recordViaMark);
       if (selected) pcb ? boardSelectionBox(ctx,A.bounds(A.itemPoints(i,null,doc.kind)),scale) : schBox(A.bounds(A.itemPoints(i,null,doc.kind)));
     } else if (i.kind==="junction") {
@@ -733,7 +735,7 @@ globalThis.WaffleCanvas = (() => {
   // items; -1 for a pour's, items.length for a batch's).
   let orderMet=null;
   function collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod,orderOnly=false){
-    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[], met=orderOnly?new Map():null;
+    const names=orderOnly?new Set():null, layers=orderOnly?null:new Map(), selectedParts=orderOnly?null:[], met=orderOnly?new Map():null, regions=PCB.paintRegions(doc);
     let at=-1;
     function bucket(layer){
       if(names){if(!names.has(layer)){names.add(layer);met.set(layer,at);}return;}
@@ -754,7 +756,7 @@ globalThis.WaffleCanvas = (() => {
       if(i.kind!=="part"){
         if(batched && !skip && !batches.special(i,batched,opts,scale))continue;
         const layer=boardLayer(i);
-        if(!names?.has(layer) && boardVisible(i,opts))bucket(layer)?.items.push(i);
+        if(!names?.has(layer) && boardVisible(i,opts,regions))bucket(layer)?.items.push(i);
         for(const opening of PCB.traceOpenings(i,layer))if(boardVisible(opening,opts))bucket(opening.layer)?.items.push(opening);
         continue;
       }
@@ -765,7 +767,7 @@ globalThis.WaffleCanvas = (() => {
       for(const group of groups){
         if(!PCB.visible(group.layer,null,opts))continue;
         bucket(group.layer)?.parts.push(i,group);
-        if(selectedParts)shown=shown || group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,p,opts));
+        if(selectedParts)shown=shown || group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,PCB.shown(p,i,regions),opts));
       }
       if(names){
         for(const layer of PCB.partTextLayers(doc,i,def))
@@ -785,6 +787,7 @@ globalThis.WaffleCanvas = (() => {
     return {ordered,selectedParts};
   }
   function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod){
+    const regions=PCB.paintRegions(doc);
     const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(opts.partBoxesOnly){
       for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
@@ -831,7 +834,8 @@ globalThis.WaffleCanvas = (() => {
           }else drawShape(ctx,shape,"pcb",scale,selected,true,ink,pass.layer);
         }
         if(group.pads.length)fade(see.pad);
-        for(const p of group.pads){
+        for(const pad of group.pads){
+          const p=PCB.shown(pad,i,regions);
           if(!PCB.visible(pass.layer,p,opts))continue;
           const lit=opts.highlight && (i.pinNets?.[p.number]??p.net)===opts.highlight;
           drawPad(ctx,p,scale,selected||lit,true,i,opts);
@@ -1014,7 +1018,7 @@ globalThis.WaffleCanvas = (() => {
       let def;({item:i,def}=resolvePart(i,doc,defs,opts?.project||textProject(doc),false));
       const g=A.geometries(def,doc.kind,i);
       const q=A.rotate([p[0]-i.x,p[1]-i.y],-(i.angle || 0));if(i.mirror)q[0]=-q[0];
-      const filtered=doc.kind==="pcb"?filteredFootprint(i,g,opts):g;
+      const filtered=doc.kind==="pcb"?filteredFootprint(i,g,opts,PCB.paintRegions(doc)):g;
       const bodyVisible=filtered && (filtered.shapes.length || filtered.pads?.length || filtered.pins?.length);
       if(doc.kind==="pcb" && T && filtered){
         // An inscription can extend far past every pad and shape anchor.
@@ -1877,9 +1881,10 @@ globalThis.WaffleCanvas = (() => {
     function lodFor(doc,candidates,opts,viewport){
       const c=cache;
       if(c?.doc!==doc || !(lodForce==null?canBatch(candidates.length,opts):lodForce && boardBatches()))return null;
-      if(!c.lod){
+      const regions=PCB.paintRegions(doc);
+      if(!c.lod||c.lod.regions!==regions){
         const b=c.bounds||[0,0,1,1],size=Math.max(1,Math.sqrt(Math.max(1,(b[2]-b[0])*(b[3]-b[1]))*600/Math.max(1,c.all.length)));
-        c.lod={size,chunks:new Map(),info:new Map(),layers:new Set()};
+        c.lod={size,chunks:new Map(),info:new Map(),layers:new Set(),regions};
         for(const i of c.all)batches.add(c.lod,i,c.defs,c.boxes.get(i),c.doc);
       }
       const chunks=[],skip=opts.hide&&new Set([...opts.hide].map(i=>c.lod.info.get(i)?.chunk));
@@ -2446,7 +2451,7 @@ globalThis.WaffleCanvas = (() => {
       // During a physical move, the copper graph is unsettled. Recompute once the
       // move commits; panning, zooming and highlighting reuse the same graph.
       // Board Planning mode (key 1): regions as tinted areas, bend lines dashed with labels.
-      if(pcb&&globalThis.WaffleStackup?.isPlanning?.()&&globalThis.WaffleRigidFlex)WaffleRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.selected},defs);
+      if(pcb&&globalThis.WaffleStackup?.isPlanning?.()&&globalThis.WaffleRigidFlex)WaffleRigidFlex.drawPlanning(ctx,doc,{scale,dpr,worldToScreen,selected:opts.planning?.selected},defs,page()?.units?.());
       if(doc.kind==="pcb" && opts.showUnrouted && !opts.transientGeometry && hasAirwireSource(sync(doc,defs))){F&&F.under(I,doc,opts,candidates.length);drawAirwires(doc,defs,viewport,opts.highlight,substrate,opts.netColors);}
       return candidates.length;
     }
@@ -2576,10 +2581,11 @@ globalThis.WaffleCanvas = (() => {
       // One object judged: its distance and rank where it is hit (distance > tol: not hit), whether it is
       // a part of the other side (other) and whether it is a hit on the current layer or Multi (strong).
       const J={distance:Infinity,priority:-1,other:false,strong:false};
+      const regions=doc.kind==="pcb"?PCB.paintRegions(doc):null;
       function judge(i){
         let distance=Infinity,priority=-1,hitLayer=null,ownLayer=null,other=false;
         if(doc.kind==="pcb"){
-          if(boardVisible(i,opts)){
+          if(boardVisible(i,opts,regions)){
             bodyHit=false;
             distance=hitDistance(i,p,defs,doc,tol,scale,opts);
             if(distance<=tol){
@@ -2606,7 +2612,7 @@ globalThis.WaffleCanvas = (() => {
         return J;
       }
       // skip: ids already offered (touch cycling). only: what may be hit, such as what the selection filter lets through.
-      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts))&&(!opts.only||opts.only(i));
+      const wanted=i=>!(kinds&&!kinds.has(i.kind)||opts.skip?.has(i.id))&&!(opts.contactOnly&&!canContact(i,null,opts,doc))&&(!opts.only||opts.only(i));
       // The best single hit on a board, judging the fewest objects: each object's best possible rank (its
       // layer's, or its openings') and least possible distance (to its box, less a pixel) are known before
       // it is judged, so the objects are judged best first and those that cannot beat the best found are
@@ -2648,7 +2654,7 @@ globalThis.WaffleCanvas = (() => {
           const i=nearby[n];
           const part=i.kind==="part";
           if(part&&partsFirst||!wanted(i))continue;
-          let upper=part?partPriority:boardVisible(i,opts)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
+          let upper=part?partPriority:boardVisible(i,opts,regions)?layerRank(boardLayer(i),opts,flipped)/101:-Infinity;
           const openings=part||opts.contactOnly?NO_OPENINGS:PCB.traceOpenings(i,boardLayer(i));
           for(const opening of openings)if(boardVisible(opening,opts))upper=Math.max(upper,layerRank(opening.layer,opts,flipped)/101);
           if(upper===-Infinity)continue;
@@ -2702,14 +2708,14 @@ globalThis.WaffleCanvas = (() => {
       }
       const nearby=elecOn ? query(doc,defs,expand([p[0],p[1],p[0],p[1]],distance)) : [];
       if(elecOn)for(const i of nearby){
-        if((doc.kind==="pcb"?!boardVisible(i,opts):!visible(i,opts.hidden)) || opts.hide?.has(i) || i.id===opts.exclude)continue;
+        if((doc.kind==="pcb"?!boardVisible(i,opts,PCB.paintRegions(doc)):!visible(i,opts.hidden)) || opts.hide?.has(i) || i.id===opts.exclude)continue;
         if(i.kind==="part"){
           const def=getDef(defs,i,doc),b=partBox(i,partGeom(def,doc.kind,i));
           if(p[0]<b[0]-distance || p[0]>b[2]+distance || p[1]<b[1]-distance || p[1]>b[3]+distance)continue;
           for(const pin of A.pins(i,def,doc.kind)) {
-            if(!pin.hidden && (doc.kind!=="pcb" || canContact(pin,i,opts)))consider(pin.at);
+            if(!pin.hidden && (doc.kind!=="pcb" || canContact(pin,i,opts,doc)))consider(pin.at);
           }
-        }else if(doc.kind==="pcb" && !canContact(i,null,opts))continue;
+        }else if(doc.kind==="pcb" && !canContact(i,null,opts,doc))continue;
         else if(i.kind==="wire" || i.kind==="track")i.points.forEach(consider);
         else if(["pad","via","junction","netlabel"].includes(i.kind))consider([i.x,i.y]);
         else if(globalThis.WaffleSchObjects?.KINDS.has(i.kind))WaffleSchObjects.hotspots(i).forEach(consider);
@@ -2719,7 +2725,7 @@ globalThis.WaffleCanvas = (() => {
       const segTol=elecRange!=null ? elecRange : 5/scale;
       // A junction dropped onto an existing segment must land on that segment.
       if(elecOn)for(const i of nearby){
-        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts)))continue;
+        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts,doc)))continue;
         for(let n=1;n<i.points.length;n++){
           const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
           if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
@@ -2733,11 +2739,12 @@ globalThis.WaffleCanvas = (() => {
       const kind=doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(item);
       if(kind && !WaffleMarkup.policy(doc,opts).hit({kind,id:item.id}))return false;
       if(doc.kind!=="pcb")return visible(item,opts.hidden) && !opts.hide?.has(item);
-      if(item.kind!=="part")return boardVisible(item,opts) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));
+      const regions=PCB.paintRegions(doc);
+      if(item.kind!=="part")return boardVisible(item,opts,regions) || PCB.traceOpenings(item,boardLayer(item)).some(o=>boardVisible(o,opts));
       if(!defs || (!opts.hidden?.size && opts.layerMode!=="single"))return true;
       const def=getDef(defs,item,doc);
       if(PCB.footprintLayers(item,def?.footprint).some(g=>PCB.visible(g.layer,null,opts) &&
-          (g.shapes.length || g.pads.some(p=>PCB.visible(g.layer,p,opts)))))return true;
+          (g.shapes.length || g.pads.some(p=>PCB.visible(g.layer,PCB.shown(p,item,regions),opts)))))return true;
       for(const layer of PCB.partTextLayers(doc,item,def))if(PCB.visible(layer,item,opts))return true;
       return false;
     }

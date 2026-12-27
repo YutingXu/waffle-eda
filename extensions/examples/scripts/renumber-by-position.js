@@ -26,4 +26,4 @@ await api.transaction("Renumber by position", tx => {
   for (const [p, ref] of renames) for (const id of [p.id, ...(linked.get(p.link) || [])]) tx.update(id, {ref});
 });
 console.log(renames.map(([p, ref]) => p.ref + " → " + ref).join(", "));
-return renames.length + " designators renumbered";
+return renames.length + (renames.length === 1 ? " designator" : " designators") + " renumbered";

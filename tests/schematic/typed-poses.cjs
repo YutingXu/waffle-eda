@@ -1,17 +1,19 @@
 "use strict";
-// A typed place, rotation or mirror on a sheet follows the rules of a drag whatever the route: Properties (one and
-// several), the List, a live value, edit_components and the scripting API give the same sheet, the wires follow and
-// the nets stay, or nothing changes and the reason is told. Then the API's layer on a board component (issue 631).
+// A typed place, rotation, mirror or size on a sheet follows the rules of a drag whatever the route: Properties (one and
+// several), the List, a live value, edit_components, the scripting API and the resize grip give the same sheet, the
+// lines follow and the nets stay, or nothing changes and the reason is told. A sweep over random sheets holds every
+// typed edit to that, and every wire a script draws to its dots (issue 862). Then the API's layer on a board component
+// (issue 631).
 const assert = require("node:assert/strict");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-harness", "hierarchy", "pcb-appearance", "stackup", "viastack",
-  "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",
+  "wire-edit", "auto-wire", "edit-selection", "sch-place", "sheet-sync", "paste-special", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",
   "query-fields", "calculators", "calculation-helpers", "calculation-records", "calculation-graph", "calculation-design", "calculations", "numeric-fields",
   "legacy-command-contract", "commands-headless", "erc", "proposal", "atrium-api", "ai"]);
 let AI;
 globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
 load(["ai-service"]);
-const A = Waffle, S = WaffleSchObjects, N = WaffleNumericFields, E = WafflePCBEdit, G = 2.54;
+const A = Waffle, S = WaffleSchObjects, N = WaffleNumericFields, E = WafflePCBEdit, WE = WaffleWireEdit, G = 2.54;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 let checks = 0;
 const failed = [];
@@ -24,7 +26,7 @@ const host = s => {
   return h;
 };
 const told = fn => { try { fn(); return ""; } catch (e) { return e.message; } };
-const LIST = {x: "x", y: "y", angle: "rotation", mirror: "mirrored"};
+const LIST = {x: "x", y: "y", angle: "rotation", mirror: "mirrored", w: "w", h: "h"}, sizes = key => key === "w" || key === "h";
 const ROUTES = {
   Properties(s, id, key, value) { const h = host(s); E.setField(h, [s.at(id)], key, value); return h.said; },
   List(s, id, key, value) { return E.resultText(WafflePCBList.apply(s.sch, s.defs, [id], LIST[key], key === "mirror" ? "Yes" : String(value), {unit: "mm"})); },
@@ -42,13 +44,23 @@ const ROUTES = {
   edit_components(s, id, key, value) {
     return s.at(id).kind !== "part" ? null : told(() => WaffleCommandsHeadless.run(s.p, "edit_components", {document_id: s.sch.id, changes: [{component_id: id, [key]: value}]}));
   },
-  "API update"(s, id, key, value) { return told(() => WaffleAPI.applyOps(s.p, [{op: "update", id, set: {[key]: value}}], s.sch.id)); },
+  // (A script writes a size as it is.)
+  "API update"(s, id, key, value) { return sizes(key) ? null : told(() => WaffleAPI.applyOps(s.p, [{op: "update", id, set: {[key]: value}}], s.sch.id)); },
   "API transform"(s, id, key, value) {
-    return s.at(id).kind !== "part" || key === "mirror" ? null : told(() => WaffleAPI.applyOps(s.p, [{op: "transform", id, set: {[key]: value}}], s.sch.id));
+    return s.at(id).kind !== "part" || key === "mirror" || sizes(key) ? null : told(() => WaffleAPI.applyOps(s.p, [{op: "transform", id, set: {[key]: value}}], s.sch.id));
   },
   "API move"(s, id, key, value) {
     if (key !== "x" && key !== "y") return null;
     return told(() => WaffleAPI.applyOps(s.p, [{op: "move", id, dx: 0, dy: 0, ["d" + key]: value - s.at(id)[key]}], s.sch.id));
+  },
+  grip(s, id, key, value) {
+    if (!sizes(key)) return null;
+    const i = s.at(id), k = key === "w" ? 0 : 1, {at} = S.grips(i).find(g => (key === "w" ? g.u : g.v) === 1 && (key === "w" ? g.v : g.u) === .5);
+    const size = S.resizeAt(i, at, .1, s.sch, s.defs), beforePolys = WE.wireSnapshot(s.sch, s.defs, [i]), by = value - i[key];
+    for (const part of [.5, 2, 1]) size.move(at.map((v, n) => n === k ? v + by * part : v), s.sch.grid);
+    const why = size.conflict();
+    if (why) size.cancel(); else { size.finish(); WE.finish(s.sch, s.defs, size.affected, {beforePolys}); }
+    return why;
   }
 };
 
@@ -64,6 +76,8 @@ const sheetOf = items => {
 // A resistor's pins are 2 steps from its centre.
 const between = [part("a", 10, 10), part("b", 22, 10), wire("w", [12, 10], [20, 10]), wire("v", [8, 10], [4, 10]), {id: "n", kind: "netlabel", x: 4 * G, y: 10 * G, text: "IN"}];
 const connector = {...S.make("harnessconnector", [8 * G, 8 * G], {w: 8 * G, h: 6 * G, harnessType: "SPI", side: "right", offset: 3 * G, entries: ["clk", "cs"].map((id, n) => ({id, name: id.toUpperCase(), side: "left", offset: (n + 1) * G, io: "input"}))}), id: "a"};
+const symbol = {...S.make("sheetsymbol", [10 * G, 10 * G], {name: "S"}), id: "a", sheet: "child", w: 10 * G, h: 8 * G, entries: [["l", "left", 2], ["r", "right", 2], ["q", "right", 4], ["d[0..3]", "right", 6]].map(([name, side, at]) => ({id: name[0], name, side, offset: at * G, io: "unspecified"}))};
+const sized = [symbol, part("b", 30, 12), part("c", 30, 14), wire("w", [10, 12], [4, 12]), wire("u", [20, 12], [28, 12]), wire("v", [20, 14], [28, 14]), {...wire("t", [20, 16], [24, 16]), kind: "bus"}];
 const SHEETS = {
   "wired resistor": {items: between, id: "a", set: [["angle", 90], ["angle", 180], ["angle", 270], ["mirror", true], ["x", 11 * G], ["x", 5 * G], ["y", 14 * G], ["y", 3 * G]]},
   "turned resistor": {items: [part("a", 10, 10, {angle: 90}), wire("w", [10, 12], [20, 12]), wire("v", [10, 8], [4, 8])], id: "a", set: [["angle", 0], ["angle", 270], ["mirror", true], ["x", 14 * G]]},
@@ -73,10 +87,15 @@ const SHEETS = {
   "power port": {items: [named("power", "a", 4, 4, "GND"), wire("w", [4, 4], [12, 4])], id: "a", set: [["x", 2 * G], ["y", 9 * G]]},
   port: {items: [named("port", "a", 4, 4, "P"), wire("w", [4, 4], [-6, 4])], id: "a", set: [["y", 9 * G], ["angle", 180]]},
   "sheet symbol": {items: [{...S.make("sheetsymbol", [10 * G, 10 * G], {name: "S"}), id: "a", sheet: "child", w: 10 * G, h: 8 * G, entries: [{id: "e", name: "E", side: "left", offset: 2 * G, io: "unspecified"}]}, wire("w", [10, 12], [4, 12])], id: "a", set: [["x", 12 * G], ["y", 13 * G]]},
-  "harness connector": {items: [connector, wire("w", [8, 9], [2, 9]), wire("v", [8, 10], [2, 10]), {id: "h", kind: "signalharness", points: [[16 * G, 11 * G], [24 * G, 11 * G]]}], id: "a", set: [["x", 10 * G], ["y", 12 * G], ["y", 3 * G]]},
+  "harness connector": {items: [connector, wire("w", [8, 9], [2, 9]), wire("v", [8, 10], [2, 10]), {id: "h", kind: "signalharness", points: [[16 * G, 11 * G], [24 * G, 11 * G]]}], id: "a", set: [["x", 10 * G], ["y", 12 * G], ["y", 3 * G], ["w", 6 * G], ["w", 11 * G], ["h", 3 * G]]},
+  "a symbol's size": {items: sized, id: "a", set: [["w", 13 * G], ["w", 8 * G], ["h", 12 * G], ["h", 5 * G]]},
+  "a symbol's size onto another net": {items: [...sized, part("e", 25, 14, {angle: 90})], id: "a", set: [["w", 15 * G]], refused: true},
   frame: {items: [...between, {...S.make("textframe", [2 * G, 6 * G], {}), id: "f", role: "frame", text: "F", w: 14 * G, h: 8 * G}], id: "f", set: [["y", 2 * G]]}
 };
 const nets = s => A.pinGroups(s.sch.items, s.defs);
+// Which contact of a box each end of a bus or signal harness is on.
+const held = s => s.sch.items.filter(i => i.kind === "bus" || i.kind === "signalharness").flatMap(line => [line.points[0], line.points.at(-1)].map(end =>
+  s.sch.items.filter(i => i !== line).map(i => i.id + S.hotspots(i).findIndex(at => A.same(at, end))).filter(at => !at.endsWith("-1")) + ""));
 // What is drawn, without the identity of what the edit added.
 const drawn = (s, was) => JSON.stringify(s.sch.items.map(i => Object.fromEntries(Object.entries({...i, id: was.has(i.id) ? i.id : "new"}).sort())).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
 const reason = text => /would (be joined|lose their connection)|long way round/.exec(text)?.[0] || text;
@@ -91,6 +110,7 @@ async function sameSheet() {
       results.set(route, now + reason(said));
       await check([name, key, value, route].join(" · "), () => {
         assert.ok(A.sameGroups(before, nets(s)), "the nets changed");
+        assert.deepEqual(held(s), held(sheetOf(items)), "a bus or signal harness was left behind");
         assert.equal(now === start, !!refused, refused ? "a refused edit changes nothing" : said || "nothing changed");
         if (refused) assert.match(said, /would be joined/);
         A.validate(s.p);
@@ -98,6 +118,30 @@ async function sameSheet() {
     }
     await check([name, key, value, "every route alike"].join(" · "), () => { for (const [route, r] of results) assert.equal(r, results.get("Properties"), route); });
   }
+}
+
+// ------------------------------------------------------------------ entries added to a symbol, which grows to hold them
+async function entries() {
+  const port = {...S.make("port", [0, 0], {text: "AN_ENTRY_WITH_A_LONG_NAME", io: "input"}), id: "p"}, wide = S.layoutEntries([{name: port.text, io: port.io}], symbol.entries);
+  const grown = S.fitSymbol({...symbol, entries: [...symbol.entries, ...wide]}).w / G, right = 10 + grown;
+  const WAYS = {
+    form: s => { const h = host(s); S.editEntries(h, s.at("a"), () => { s.at("a").entries.push(...A.clone(wide)); S.fitSymbol(s.at("a")); }); return h.said; },
+    "Sync entries": (s, child) => told(() => S.syncEntries(s.at("a"), child, s.sch, s.defs)),
+    sync_sheet_entries: s => told(() => WaffleCommandsHeadless.run(s.p, "sync_sheet_entries", {document_id: s.sch.id, id: "a"})),
+    "Synchronise dialog": s => told(() => WaffleSheetSync.apply(s.p, WaffleSheetSync.diff(s.p).rows.filter(r => r.kind === "missing-entry").map(r => ({...r, action: "add-entry"})))),
+    "Smart Paste": s => told(() => WafflePasteSpecial.smartBuild(s.p, s.sch, [port].map(({text, io}) => ({name: text, io})), s.defs, {targetKind: "sheetentries", symbol: s.at("a")}).apply()),
+  };
+  assert.ok(grown > 10, "the entry makes the symbol wider");
+  // The right side of the grown symbol meets a part's pin, or a wire of its own that waits for the new entry.
+  const free = [...sized.filter(i => !["b", "c"].includes(i.id)), part("b", 60, 12), part("c", 60, 14), wire("x", [10, 10 + wide[0].offset / G], [6, 10 + wide[0].offset / G])];
+  for (const [way, add] of Object.entries(WAYS)) for (const [name, items, refused] of [["room", free], ["onto another net", [...free, part("e", right, 14, {angle: 90})], true]]) await check(["entries", way, name].join(" · "), () => {
+    const s = sheetOf(items), child = {...A.sheet("schematic", "Child"), id: "child", items: [port]};
+    s.p.documents.push(child);
+    const said = add(s, child), lines = () => held(s).filter(Boolean);
+    if (refused) { assert.match(said, /Nothing moved: .* would be joined\.$/); assert.deepEqual(s.sch.items, items); return; }
+    assert.deepEqual([said, s.at("a").w / G, s.at("a").entries.length, lines()], ["", grown, 5, ["a3"]]);
+    for (const [id, entry] of [["u", 1], ["v", 2], ["x", 4]]) assert.ok(s.at(id).points.some(p => A.same(p, S.hotspots(s.at("a"))[entry])), id + " is on its entry");
+  });
 }
 
 // ------------------------------------------------------------------ several objects, and what is still being placed
@@ -283,6 +327,7 @@ async function locked() {
   };
   for (const [route, run] of Object.entries(ROUTES)) if (!route.startsWith("API")) for (const [key, value] of [["y", 14 * G], ["angle", 90]]) await check(["a locked part", route, key].join(" · "), async () => {
     const s = sheetOf(withLock("a")), before = JSON.stringify(s.sch.items), said = await run(s, "a", key, value);
+    if (said === null) return;
     assert.equal(JSON.stringify(s.sch.items), before);
     if (route !== "live value") assert.match(said, /A is locked/); // it waits for the unlock
   });
@@ -398,8 +443,74 @@ async function vertices() {
   });
 }
 
+// ------------------------------------------------------------------ every typed edit, and every drawn wire, on random sheets
+// Three parts and a sheet symbol, joined by wires that bend and cross at random.
+function randomSheet(rnd) {
+  const items = [], cells = new Set(), at = () => { for (;;) { const c = [4 + rnd(5) * 6, 4 + rnd(5) * 5]; if (!cells.has(c + "")) { cells.add(c + ""); return c; } } };
+  for (const id of ["a", "b", "c"]) items.push(part(id, ...at(), rnd(2) ? {angle: 90} : {}));
+  items.push({...symbol, ...Object.fromEntries(at().map((v, k) => ["xy"[k], v * G])), id: "s", w: 4 * G, h: 4 * G, entries: symbol.entries.slice(0, 3).map((e, n) => ({...e, offset: (n + 1) * G}))});
+  const s = sheetOf(items), ends = s.sch.items.flatMap(i => A.terminalContacts(i, s.defs)).map(p => p.map(v => Math.round(v / G))), end = () => ends[rnd(ends.length)];
+  for (let n = 1 + rnd(4); n--;) {
+    const a = end(), b = rnd(3) ? end() : a.map(v => v + rnd(9) - 4), m = a[0] + rnd(9) - 4;
+    const points = [[a, [a[0], b[1]], b], [a, [b[0], a[1]], b], [a, [m, a[1]], [m, b[1]], b]][rnd(3)].filter((p, n, all) => !n || p + "" !== all[n - 1] + "");
+    if (points.length > 1) s.sch.items.push(wire("w" + n, ...points));
+  }
+  WE.finish(s.sch, s.defs, s.sch.items.slice());
+  return s.sch.items;
+}
+// The length two wires share.
+function shared(a, b) {
+  const legs = w => w.points.slice(1).map((q, n) => [w.points[n], q]).filter(([p, q]) => !A.same(p, q));
+  return legs(a).reduce((sum, [p, q]) => {
+    const long = Math.hypot(q[0] - p[0], q[1] - p[1]), u = [(q[0] - p[0]) / long, (q[1] - p[1]) / long];
+    return sum + legs(b).reduce((sum, leg) => {
+      const [c, d] = leg.map(([x, y]) => [(x - p[0]) * u[0] + (y - p[1]) * u[1], Math.abs((x - p[0]) * u[1] - (y - p[1]) * u[0])]);
+      return sum + (c[1] > 1e-4 || d[1] > 1e-4 ? 0 : Math.max(0, Math.min(long, Math.max(c[0], d[0])) - Math.max(0, Math.min(c[0], d[0]))));
+    }, 0);
+  }, 0);
+}
+async function sweep(sheets) {
+  let seed = 862;
+  const rnd = n => { seed = seed * 1103515245 + 12345 & 0x7fffffff; return (seed >>> 8) % n; }, wrong = new Map(), done = {typed: 0, refused: 0, leads: 0};
+  const fault = (what, before, edit, after) => { if (!wrong.has(what)) wrong.set(what, []); wrong.get(what).push(JSON.stringify([before, edit, after])); };
+  const pins = (groups, i) => ["1", "2"].map(n => groups.get(i.id + "/" + n));
+  for (let n = 0; n < sheets; n++) {
+    const items = randomSheet(rnd), wires = items.filter(i => i.kind === "wire"), was = new Set(items.map(i => i.id)), step = () => (rnd(9) - 4 || 1) * G;
+    const moved = p => { const k = rnd(2); return p.map((v, n) => n === k ? v + step() : v); };
+    const w = wires[rnd(wires.length)], v = w && rnd(w.points.length), i = items[rnd(4)], side = i.kind === "part" ? [["angle", 90 * rnd(4)], ["mirror", !i.mirror]] : [["w", (2 + rnd(9)) * G], ["h", (4 + rnd(6)) * G]];
+    const typed = [...(w ? [[w.id, "vertex", [v, moved(w.points[v])]]] : []), ...["x", "y"].map(key => [i.id, key, i[key] + step()]), ...side];
+    for (const [id, key, value] of typed.map(e => e.length === 3 ? e : [i.id, ...e])) {
+      const s = sheetOf(items), h = host(s), before = nets(s);
+      E.setField(h, [s.at(id)], key, value);
+      const after = nets(s), wrongly = what => fault(what, items, [id, key, value], s.sch.items);
+      done.typed++;
+      if (h.said.startsWith("Nothing moved")) { done.refused++; if (JSON.stringify(s.sch.items) !== JSON.stringify(items)) wrongly("a refused edit changed the sheet"); continue; }
+      for (const i of items) if (i.kind === "part") { const [[a, b], [c, d]] = [before, after].map(g => pins(g, i)); if (a !== b && c === d) wrongly("a part was shorted"); }
+      if (key !== "vertex" && !h.said && !A.sameGroups(before, after)) wrongly("the nets changed");
+      const all = s.sch.items.filter(i => i.kind === "wire"), leads = all.filter(w => !was.has(w.id));
+      done.leads += leads.length;
+      if (leads.some(lead => all.some(w => w !== lead && shared(lead, w) > 1e-3))) wrongly("a wire the edit added lies on another");
+    }
+    // What a script draws has the dots that it would have when drawn by hand.
+    const end = p => p.map(v => v + step()), {points} = w || {points: [[0, 0], [G, 0]]};
+    for (const op of [...(w ? [{op: "update", id: w.id, set: {points: points.map((p, n) => n === v ? moved(p) : p)}}, {op: "update", id: w.id, set: {points: [points[0], end(points[0])]}}] : []),
+      {op: "add", item: {id: "new", kind: "wire", points: [points[0], end(points[0])]}}, {op: "add", item: {...part("new", 0, 0), x: points[0][0], y: points[0][1] + 2 * G}}, {op: "remove", id: items[rnd(4 + wires.length)].id}]) {
+      const s = sheetOf(items);
+      WaffleAPI.applyOps(s.p, [op], s.sch.id);
+      const {points} = op.item || op.set || {}, written = JSON.stringify(s.sch.items);
+      if (points && JSON.stringify(s.at(op.id || "new").points) !== JSON.stringify(points)) fault("a script's points were changed", items, op, s.sch.items);
+      WE.finish(s.sch, s.defs, s.sch.items.filter(i => i.kind !== "junction"));
+      if (JSON.stringify(s.sch.items) !== written) fault("a script left the dots unsettled", items, op, JSON.parse(written));
+    }
+  }
+  await check("random sheets", () => {
+    assert.deepEqual([...wrong].map(([what, cases]) => what + ": " + cases.length + ", such as " + cases.sort((a, b) => a.length - b.length)[0]), []);
+    assert.ok(done.refused > sheets / 20 && done.leads > sheets / 5, "the sweep reaches refusals and leads: " + JSON.stringify(done));
+  });
+}
+
 require("../support/async-suite.cjs")(async () => {
-  await sameSheet(); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides(); await vertices();
+  await sameSheet(); await entries(); await sweep(400); await several(); await angles(); await transactions(); await proposals(); await locked(); await sides(); await vertices();
   for (const f of failed) console.error("FAIL " + f);
   assert.equal(failed.length, 0, failed.length + " of " + checks + " checks failed");
   console.log("PASS typed-poses: " + checks + " checks, one sheet from every route");

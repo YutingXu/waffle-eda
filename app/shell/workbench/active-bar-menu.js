@@ -86,13 +86,16 @@ globalThis.WaffleActiveBarMenu = (() => {
     fly.addEventListener("mousedown", e => e.preventDefault());
     (D.getElementById("workbench") || D.body).append(fly);
     G.WaffleLayer?.watch?.(fly, button, () => { if (fly.isConnected) close(false, true); });
-    const r = button.getBoundingClientRect(), f = fly.getBoundingClientRect(), up = innerHeight - f.height - 4;
-    fly.style.left = Math.max(4, Math.min(r.left, innerWidth - f.width - 4)) + "px";
-    // Under the button, or raised to fit; a menu taller than the window hangs from the button and
-    // scrolls, as the other long menus do (WaffleContextMenu.fitMenu, lazy).
-    fly.style.top = (up < 4 ? r.bottom + 4 : Math.min(r.bottom + 4, up)) + "px";
-    const CM = G.WaffleContextMenu;
-    if (CM) CM.fitMenu(fly); else G.WaffleLazy?.need("WaffleContextMenu").then(m => { if (fly.isConnected) m.fitMenu(fly); }, () => {});
+    const menu = fly;
+    G.WaffleLayer.placed(menu, () => {
+      const r = button.getBoundingClientRect(), up = innerHeight - menu.offsetHeight - 4;
+      menu.style.left = Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4)) + "px";
+      // Under the button, or raised to fit; a menu taller than the window hangs from the button and
+      // scrolls, as the other long menus do (WaffleContextMenu.fitMenu, lazy).
+      menu.style.top = (up < 4 ? r.bottom + 4 : Math.min(r.bottom + 4, up)) + "px";
+      const CM = G.WaffleContextMenu;
+      if (CM) CM.fitMenu(menu); else G.WaffleLazy?.need("WaffleContextMenu").then(m => { if (menu.isConnected) m.fitMenu(menu); }, () => {});
+    });
     G.WaffleSurfaceMotion?.popover(fly, true, {instant:switching});
     fly.querySelector("button:enabled")?.focus();
   }

@@ -147,12 +147,12 @@ globalThis.WaffleMessages = (() => {
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
     const format = v.raw && K()?.formatter(v.source);
-    if (!format) return v.text;
+    if (!format) return WaffleFindings.text(v, unit);
     try {
       const message = format(v.raw, unit), original = v.member?.text;
       // Keep the limit attribution added by the merge while formatting the rule's measurements in the user's units.
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
-    } catch {return v.text;}
+    } catch {return WaffleFindings.text(v, unit);}
   }
   // A finding's text, object and point for the view are read from the finding when the view first reads them
   // (it keeps a row for every finding and paints the few in view): accessors the rows share, which a read or a
@@ -450,7 +450,9 @@ globalThis.WaffleMessages = (() => {
     const exportSummary = el("summary", "Export");
     exportMenu.append(exportSummary, exportItems);
     exportMenu.addEventListener("toggle", () => {
-      if (!exportMenu.open) return;
+      if (exportMenu.open) globalThis.WaffleLayer.placed(exportItems, placeExport);
+    });
+    function placeExport() {
       // Fixed positioning needs the summary's own coordinates when the dock header has scrolled.
       const anchor = exportSummary.getBoundingClientRect(), viewport = document.documentElement, gap = 4;
       const width = exportItems.offsetWidth, height = exportItems.offsetHeight;
@@ -464,7 +466,7 @@ globalThis.WaffleMessages = (() => {
       else globalThis.WaffleLazy?.need("WaffleContextMenu").then(menu => {
         if (exportMenu.open) menu.fitMenu(exportItems);
       }, error => state.ctx?.info?.(error.message));
-    });
+    }
     exportItems.append(button("Print…", () => {exportMenu.open = false; printReport("print");}), button("Export PDF…", () => {exportMenu.open = false; printReport("pdf");}),
       button("Report (.html)", () => {exportMenu.open = false; save("html");}), button("Spreadsheet (.csv)", () => {exportMenu.open = false; save("csv");}));
     const clearButton = button("Clear", () => clear(), null, "Remove all messages");

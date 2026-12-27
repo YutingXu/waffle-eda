@@ -89,10 +89,11 @@ globalThis.WaffleSignalsPanelUI = (() => {
       flipBtn, moreBtn);
     const create = el("div", null, "sig-create"); create.hidden = true;
     const input = el("div", null, "sig-input"); input.hidden = true;
-    const list = el("div", null, "sig-list pane-scroll"); list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Signals"); list.tabIndex = 0;
-    panel.append(head, tabs, tools, actionsBar, input, create, list, naming);
+    const list = el("div", null, "sig-list"), body = el("div", null, "sig-body pane-scroll"); list.setAttribute("role", "tree"); list.setAttribute("aria-label", "Signals"); list.tabIndex = 0;
+    body.append(create, list);
+    panel.append(head, tabs, tools, actionsBar, input, body, naming);
     nav.append(panel);
-    ui = {count, find, search, filter, list, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
+    ui = {count, find, search, filter, list, body, input, second: null, tabs, tools, actionsBar, flipBtn, naming, create};
     list.addEventListener("keydown", keys);
     const spec = {id: "signals", title: "Signals", element: panel, area: "right", action: "signals-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
@@ -110,6 +111,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
   function chip(text, cls, tone) { const c = el("span", text, (tone ? "ui-badge " : "ui-chip ") + (cls || "")); if (tone) c.dataset.tone = tone; return c; }
   function rowFor(r) {
     const li = el("div", null, "sig-row sig-" + r.type); li.setAttribute("role", "treeitem");
+    li.dataset.key = r.type + " " + (r.id || r.name);
     if (sel && sel.type === r.type && (sel.id || sel.name) === (r.id || r.name)) li.setAttribute("aria-selected", "true");
     if (r.type === "signal") {
       const open = state.open.has(r.id); li.setAttribute("aria-expanded", String(open));
@@ -180,6 +182,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     make.open = !make.open;
     if (make.open) { make.nets = new Set(selectedNets()); make.name = ""; make.query = ""; }
     paintCreate();
+    if (make.open) ui.body.scrollTop = 0; // the form is above the list
   }
   function paintCreate() {
     const box = ui.create;
@@ -242,7 +245,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     const out = [], X = G.WaffleNetIntentIndex, {project} = ctx();
     for (const o of X?.offers?.(project) || []) {
       const r = el("div", null, "sig-offer"), what = o.value ? o.value + " " + ({diff: "pair", bus: "bus"}[o.kind] || o.kind) : o.kind;
-      r.append(el("span", "You declined " + o.declined + " " + what + " suggestions and accepted none."),
+      r.append(el("span", "You declined " + o.declined + " " + what + (o.declined === 1 ? " suggestion" : " suggestions") + " and accepted none."),
         btn("Stop suggesting them", () => run(p => X.conventionEdits.stopSuggesting(p, o)), "Signals › Naming lists what is not suggested"), btn("Keep suggesting", () => run(p => X.conventionEdits.clearTally(p, o.key)), null, "sig-btn", "quiet"));
       out.push(r);
     }
@@ -284,7 +287,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
       const selected = b.dataset.view === state.view;
       b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1;
     }
-    ui.tools.hidden = ui.actionsBar.hidden = ui.list.hidden = naming; ui.naming.hidden = !naming;
+    ui.tools.hidden = ui.actionsBar.hidden = ui.body.hidden = ui.list.hidden = naming; ui.naming.hidden = !naming;
     if (ui.flipBtn) ui.flipBtn.hidden = !(sel?.type === "signal" && sel.kind === "diff");
     if (naming || !make.open) ui.create.hidden = true;
     if (naming) { paintNaming(); return; }
@@ -294,7 +297,7 @@ globalThis.WaffleSignalsPanelUI = (() => {
     try { list = rows(project, board, state); } catch (e) { ui.list.replaceChildren(el("p", e.message, "ui-empty sig-empty")); return; }
     const counted = String(list.length);
     if (ui.find.setCount) ui.find.setCount(counted); else ui.count.textContent = counted;
-    ui.list.replaceChildren(...(list.length ? withGroups(list.slice(0, 2000)) : [el("p", state.query ? "Nothing matches." : "No signals yet. Select two nets and choose Make diff, or accept a suggestion.", "ui-empty sig-empty")]));
+    G.WaffleUIKit.keepFocus(ui.list, () => ui.list.replaceChildren(...(list.length ? withGroups(list.slice(0, 2000)) : [el("p", state.query ? "Nothing matches." : "No signals yet. Select two nets and choose Make diff, or accept a suggestion.", "ui-empty sig-empty")])));
   }
   function keys(e) {
     const items = [...ui.list.querySelectorAll(".sig-row")], i = items.findIndex(x => x.getAttribute("aria-selected") === "true");

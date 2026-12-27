@@ -22,6 +22,8 @@ const run = async () => {
     const {library, report} = K.pair(files);
     const by = n => library.find(d => d.name === n);
     assert.ok(valid(library), "every component validates");
+    // A footprint file is read as a board with one footprint: that board's own summary is no note of the component.
+    for (const f of files.filter(f => /_mod$/.test(f.name))) assert.deepEqual(K.readFootprint(f.text, {file: f.name}).notes, [], f.path);
     const opa = by("OPA_DUAL");
     assert.deepEqual([opa.symbol.parts, opa.symbol.pins.length, opa.footprint.pads.length, opa.footprint.name], [3, 8, 8, "SOIC-8_Test"]);
     assert.equal(opa.state, "draft");

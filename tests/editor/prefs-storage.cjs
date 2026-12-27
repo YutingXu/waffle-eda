@@ -130,13 +130,14 @@ for(const k of registered)if(k!=="atrium.test.tool.v1"&&k!==gitSeenV1)assert.ok(
 // What the user saved, and every window of the profile holds a copy of, is written through WaffleShared (theme.js), so that
 // no window writes its copy over another's change. The other stores of the user's own are read again before each write.
 const SHARED={"atrium-keymap-v1":"keymap","atrium.prefs":"prefs","atrium.theme":"theme","atrium.themes.user":"theme-library","atrium.pcbView.v1":"pcb-appearance","atrium.selmem.v1":"selection-memory",
-  "atrium.clipboard.v1":"clip-history","atrium.kicad-model-folders.v1":"kicad-models","atrium.extensions.v1":"extensions","atrium.ext.storage.":"extensions","atrium.query.favourites.v1":"query-view","atrium.suppliers":"bom-optimiser"};
+  "atrium.clipboard.v1":"clip-history","atrium.kicad-model-folders.v1":"kicad-models","atrium.extensions.v1":"extensions","atrium.ext.storage.":"extensions","atrium.query.favourites.v1":"query-view","atrium.suppliers":"bom-optimiser",
+  "atrium.selectionFilter.v2":"pcb-edit","atrium.snap.v1":"pcb-edit"};
 const READ_FIRST=["atrium.fabProfiles.v1","waffle.drawingTemplates.v1","waffle.schTemplates.v1","atrium.scripts.v1","atrium.libraries.v1","atrium.library-folders.v1","atrium.camera.views.v1"];
 for(const [k,why] of Object.entries(LEFT_OUT))if(/user content|per-document content|this machine's folders/.test(why))assert.ok(k in SHARED||READ_FIRST.includes(k),k+": write it through WaffleShared");
 for(const [k,name] of Object.entries(SHARED)){
   const {file,src}=SOURCES.find(m=>m.file.endsWith("/"+name+".js"))||{},named=src&&/^[\w$]+$/.exec(new RegExp("([\\w$]+)\\s*=\\s*\""+k.replace(/\./g,"\\.")+"\"").exec(src)?.[1])?.[0];
   assert.ok(named,name+".js names "+k);
-  const uses=k==="atrium.ext.storage."?/key = STORE \+ dataKey\(e\)[^]*WaffleShared\(key,/:new RegExp("WaffleShared(?:\\?\\.)?\\("+named+",");
+  const uses=k==="atrium.ext.storage."?/key = STORE \+ dataKey\(e\)[^]*WaffleShared\(key,/:new RegExp("(?:WaffleShared|ctx\\.shared)(?:\\?\\.)?\\("+named+","); // (ctx.shared: the editor passes it to a script that also runs without a page)
   assert.match(src,uses,file+" writes "+k+" through WaffleShared");
   assert.doesNotMatch(src,new RegExp("(?:setItem|\\.set)\\("+named+"\\b"),file+" writes "+k+" in one way");
 }

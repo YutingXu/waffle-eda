@@ -44,6 +44,8 @@
     <Reference Include="System.Net.Http" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../app/shell/project-io-staging/export-types.json" LogicalName="export-types.json" />
+    <EmbeddedResource Include="../../app/shell/project-io-staging/import-types.json" LogicalName="import-types.json" />
     <Compile Remove="tests/**" />
     <None Remove="tests/**" />
   </ItemGroup>

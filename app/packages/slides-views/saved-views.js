@@ -83,7 +83,7 @@ globalThis.WaffleSavedViews = (() => {
     return [...source];
   }
   function step(project, ids, index, refs = []) {
-    if (!ids.length) return {status:"empty", index:null, total:0, current:null, previous:null, next:null};
+    if (!ids.length) return {status:"empty", message:"Save a view before presenting.", index:null, total:0, current:null, previous:null, next:null};
     const n = Math.max(0, Math.min(ids.length - 1, index)), docs = documentMap(project, refs);
     const entry = i => {
       const id = ids[i];
@@ -94,6 +94,21 @@ globalThis.WaffleSavedViews = (() => {
     const current = entry(n);
     return {status:current.status, index:n, total:ids.length, current, previous:entry(n - 1), next:entry(n + 1)};
   }
+
+  // What a view that was applied, or stepped to, does not show: {tone, label, text}, without a tone while it opens.
+  function problem(result) {
+    const view = result?.view ?? result?.current ?? result;
+    if (!view) return null;
+    if (view.status === "missing-document") return {tone:"danger", label:"Document missing", text:"This view's document is no longer in the project."};
+    if (view.status === "missing-view") return {tone:"danger", label:"View removed", text:"This saved view was removed."};
+    if (view.status === "loading-document") return {label:"Loading…", text:"Opening the view's document."};
+    const missing = view.missingSelection?.length ?? view.missingSelectionCount ?? 0, filter = view.filter?.status;
+    if (filter && filter !== "complete") return {tone:"warning", label:"Filter incomplete", text:"The saved filter couldn't finish, so nothing is dimmed."};
+    if (missing) return {tone:"warning", label:missing + " missing", text:missing + (missing === 1 ? " highlighted object is" : " highlighted objects are") + " no longer in the design."};
+    return null;
+  }
+  // The result of a command says so too, for who runs it from a key or Quick Search.
+  function told(result, found = problem(result)) { return found?.tone ? {...result, message:found.text} : result; }
 
   function edit(project, views, result) {
     return {result, ops:[{op:"set", target:"project", path:["savedViews"],
@@ -152,7 +167,7 @@ globalThis.WaffleSavedViews = (() => {
     }
     const query = context.mode === "write" ? queryResolver(context) : undefined, pages = [];
     const guard = () => {
-      if (context.signal?.aborted || context.isCurrent?.() === false) unavailable(stale.code, stale.message);
+      if (context.signal?.aborted || context.isCurrent?.() === false) unavailable(stale, "The design changed. Export again.");
     };
     for (const entry of entries) {
       guard();
@@ -190,12 +205,13 @@ globalThis.WaffleSavedViews = (() => {
       if (context.signal?.aborted) controller.abort();
     };
     const dispose = ["change","document","replace","selection"].map(event => host.on(event, stop));
-    const feature = options.feature;
-    if (feature) dispose.push(G.WafflePrefs.on("butter." + feature, stop));
+    const off = {aborted: false}, check = G.WaffleProjectSession.exportCheck(() => !controller.signal.aborted, {signal: off});
+    if (options.feature) dispose.push(G.WafflePrefs.on("butter." + options.feature, ({value}) => { off.aborted = value !== true; stop(); }));
     try {
       stop();
       return await G.WafflePrint.prepareDocument(host.project(),{...options, signal:controller.signal}, {}, consume);
-    } finally { for (const off of dispose) off?.(); }
+    } catch (error) { check(); throw error; }
+    finally { for (const off of dispose) off?.(); }
   }
 
   let transition = 0;
@@ -348,6 +364,6 @@ globalThis.WaffleSavedViews = (() => {
   }
 
   return Object.freeze({camera, restore, editor, refs, document, documentStatus, loadDocument, navigate, preparePDF, resolvePages, pageSourceLink, publishPDF,
-    captureLive, queryResolver, highlightRecords, resolveReturn, applyPlan, capture, find, describeMany, resolve, sequence, step, edit, rename, remove});
+    captureLive, queryResolver, highlightRecords, resolveReturn, applyPlan, capture, find, describeMany, resolve, sequence, step, problem, told, edit, rename, remove});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSavedViews;

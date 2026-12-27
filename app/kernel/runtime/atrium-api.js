@@ -372,7 +372,7 @@ globalThis.WaffleAPI = (() => {
         writable(where.get(item.id) || {d, item, at});
       isolated.add(d);
     }
-    // Removals, and what a script placed by itself, finish their wires once all operations are applied (WaffleWireEdit.finish).
+    // Removals, and what a script drew or placed by itself, finish their wires once all operations are applied (WaffleWireEdit.finish).
     const finishing = d => { let w = wired.get(d); if (!w) wired.set(d, w = {moved: [], before: []}); return w; };
     // A sheet this transaction moves or draws on: base, its objects (copies, by id) without those moves and drawings,
     // and drawn, the ids of those whose points it wrote.
@@ -518,6 +518,7 @@ globalThis.WaffleAPI = (() => {
           }
           checkItem(d, copy, n);
           where.set(copy.id, {d, item: copy, at: d.items.length, owned: true, fresh: true}); d.items.push(copy); added.push(copy.id);
+          if (WE && d.kind === "schematic" && copy.kind !== "junction") finishing(d).moved.push(copy);
           break;
         }
         case "remove": {
@@ -540,7 +541,10 @@ globalThis.WaffleAPI = (() => {
           const set = Object.entries(inKeys(d, op.set, label)), rest = set.filter(([k]) => !placed.includes(k));
           // Points are a drawing, as they are at the end; any other field holds from the start.
           const draws = d.kind === "schematic" && "points" in op.set && !hit.fresh, was = draws ? null : sheets.get(d)?.base.get(op.id);
-          if (draws) { sheetOf(d).drawn.add(op.id); poses.get(d)?.delete(op.id); }
+          if (draws) {
+            sheetOf(d).drawn.add(op.id); poses.get(d)?.delete(op.id);
+            if (WE) { const w = finishing(d); w.before.push(...WE.wireSnapshot(d, defs, [item])); w.moved.push(item); }
+          }
           for (const [k, v] of rest) {
             if (FROZEN.has(k)) throw Error(label + "the " + k + " of an object cannot change.");
             for (const i of was ? [item, was] : [item]) if (v === null || v === undefined) delete i[k]; else i[k] = JSON.parse(JSON.stringify(v));

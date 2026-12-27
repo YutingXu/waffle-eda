@@ -52,8 +52,10 @@ function equals(v) {
   if (empty.length && !v.waits) list.push(["a pour that filled to nothing is taken away", all, without(new Set(empty.map(i => i.id)))]);
   const owned = new Set(d.items.filter(i => live(i) && !i.powerPlane && filled.has(i.id)).map(i => i.id));
   if (owned.size && !empty.length && !v.waits) {
+    // (that a fill is hatched is a setting of its pour: signal integrity says so in a note)
+    const hatched = d.items.some(i => owned.has(i.id) && i.fillMode === "hatched");
     const q = without(new Set()), e = H.boardOf(q); e.items = e.items.filter(i => !owned.has(i.id)); H.orphan(e, r => owned.has(r.polygon));
-    list.push(["poured copper is kept without its pour", ["drop analysis", "signal integrity", "temperature map"], q]);
+    list.push(["poured copper is kept without its pour", ["drop analysis", ...(hatched ? [] : ["signal integrity"]), "temperature map"], q]);
   }
   const none = d.items.filter(i => live(i) && !i.net);
   if (none.length && !v.waits) list.push(["a pour of no net is taken away", ["signal integrity"], without(new Set(none.map(i => i.id)))]);

@@ -674,7 +674,7 @@
             if (options.missing === "skip") { warnings.push(name + ": no .subckt " + subName + "; left out of the simulation."); return; }
             fail(where + ": no .subckt " + subName + ".");
           }
-          if (def.ports.length !== nodesTk.length) fail(where + ": " + subName + " has " + def.ports.length + " pins; " + nodesTk.length + " were connected.");
+          if (def.ports.length !== nodesTk.length) fail(where + ": " + subName + " has " + def.ports.length + (def.ports.length === 1 ? " pin; " : " pins; ") + nodesTk.length + (nodesTk.length === 1 ? " was" : " were") + " connected.");
           const subP = Object.keys(def.defaults || {}).length || Object.keys(instOverrides).length
             ? resolveParams({...P, ...(def.defaults || {})}, instOverrides, evalOpts) : P;
           const m = new Map(def.ports.map((p, i) => [p.toLowerCase(), nodeOf(nodesTk[i])]));

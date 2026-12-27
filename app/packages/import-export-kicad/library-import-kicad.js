@@ -240,7 +240,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     // Hostile numbers (non-finite or absurd coordinates) drop the object, as in design imports.
     F()?.scrub?.({library: [def], notes: []}, o.fidelity);
     const graphics = t.filter(k => isL(k) && /^fp_/.test(k[0])), zones = S().all(t, "zone").filter(z => !S().one(z, "keepout")), models = S().all(t, "model");
-    const notes = board.notes.filter(n => !/^(Imported \d+ footprints|3D model references|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
+    const notes = board.notes.filter(n => !/^(Imported \d+ footprints?|3D model references|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
     if (graphics.some(k => S().val(k, "layer") === "Edge.Cuts")) notes.push("Board cut-outs (Edge.Cuts) in a footprint are not kept");
     if (zones.length) notes.push("Copper zones in a footprint are not kept");
     if (models.length > 1) notes.push("Only the first of several 3D models is kept");

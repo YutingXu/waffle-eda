@@ -288,7 +288,7 @@ globalThis.WaffleFrameMonitor = (() => {
   }
 
   let remove = null, opening = null;
-  function mount(kit) {
+  function mount(kit, focusMoved) {
     const doc = G.document, power = G.WafflePower;
     const frameClock = G.WaffleIdle;
     const value = label => kit.propRow(label, "—");
@@ -408,7 +408,7 @@ globalThis.WaffleFrameMonitor = (() => {
     publish({state: "paused"});
     doc.body.append(panel);
     setMenuChecked(true);
-    close.focus({preventScroll: true});
+    if (!focusMoved()) close.focus({preventScroll: true});
     visibility();
     return end;
   }
@@ -416,11 +416,11 @@ globalThis.WaffleFrameMonitor = (() => {
   async function toggle() {
     if (remove) return remove();
     if (opening) { opening = null; return; }
-    const ticket = {};
+    const ticket = {}, focusMoved = G.WaffleNavHost.watchFocus();
     opening = ticket;
     try {
       const kit = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit", {measure:false});
-      if (opening === ticket) remove = mount(kit);
+      if (opening === ticket) remove = mount(kit, focusMoved);
     } catch {
       if (opening === ticket) G.WaffleNavHost?.info?.(t("frame.load_failed"));
     } finally {

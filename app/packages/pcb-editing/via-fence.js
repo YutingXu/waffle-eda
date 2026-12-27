@@ -410,7 +410,7 @@ globalThis.WaffleViaFence = (() => {
     if (params.avoidOtherPours !== false) for (const k of spanned) for (const n of env.pours.byLayer.get(k)?.keys() || []) if (n !== net) { const ix = env.pours.get(k, n); if (ix) others.push(ix); }
     const margin = finite(params.pourMargin) ? params.pourMargin : 0.05;
     const minEdge = {value:0};
-    // Board regions without an end layer of the via and, unless the fence may enter flex, the Flex Via Keepout rule.
+    // Board regions the via would join fewer than two layers in and, unless the fence may enter flex, the Flex Via Keepout rule.
     const ask = params.avoidFlex === false ? () => null : (type, subject) => rules.ask([type], subject);
     const zones = W.limits?.vias(ask, net, lo, hi);
     function test(x, y) {
@@ -874,7 +874,10 @@ globalThis.WaffleViaFence = (() => {
     const keys = copperKeys(board, defs), order = new Map(keys.map((k, i) => [k, i]));
     const idxOf = k => order.has(k) ? order.get(k) : layerIdx(k);
     const fullSpan = [0, Math.max(keys.length - 1, 127)];
+    const regions = WaffleLayers.regionsOf(board);
     const spanOf = v => {
+      const here = WaffleLayers.holeLayers(v, null, board, regions);
+      if (here) return here.length ? [idxOf(here[0]), idxOf(here.at(-1))] : [0, -1];
       if (!v.fromLayer && !v.toLayer) return fullSpan;
       const i = idxOf(v.fromLayer || keys[0] || "Top"), j = idxOf(v.toLayer || keys.at(-1) || "Bottom");
       return i >= 0 && j >= 0 ? [Math.min(i, j), Math.max(i, j)] : fullSpan;
@@ -923,7 +926,7 @@ globalThis.WaffleViaFence = (() => {
   // Violations in the WaffleRules.drc shape (without rule fields).
   function returnPathCheck(board, defs, o = {}) {
     return returnPaths(board, defs, o).filter(c => !c.ok).map(c => ({id:c.id, title:"Via " + c.net + " (" + c.layers.join(" → ") + ")",
-      detail:"No return via of " + c.referenceNets.join("/") + " within " + c.required + " mm" + (c.nearest != null ? " (nearest " + c.nearest + " mm)" : ""),
+      detail:["No return via of " + c.referenceNets.join("/") + " within ", c.required, c.nearest != null ? [" (nearest ", c.nearest, ")"] : ""],
       what:"Return via distance", actual:c.nearest ?? Infinity, required:c.required, limit:"max", at:c.at}));
   }
   function planReturn(env, spec, P, fenceId, st, prev) {
@@ -1119,7 +1122,7 @@ globalThis.WaffleViaFence = (() => {
     const st = pv.stats;
     if (st && view.worldToScreen && pv.placed?.length) {
       const first = pv.placed[0], at = view.worldToScreen([first.x, first.y]), dpr = view.dpr || 1;
-      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + (+st.largestGap).toFixed(2) + " mm" : "");
+      const text = st.placed + " placed · " + st.skipped + " skipped" + (st.largestGap ? " · max gap " + Waffle.units.readout(+st.largestGap, pv.unit, 2) : "");
       g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.font = "500 11px ui-monospace, Menlo, monospace";
       const w = g.measureText(text).width + 12, x = at[0] + 14, y = at[1] - 26;
       g.fillStyle = "rgba(20,20,20,.86)"; g.fillRect(x, y, w, 18); g.fillStyle = st.skipped ? "#f0c040" : "#9fe0b0"; g.fillText(text, x + 6, y + 13); g.restore();

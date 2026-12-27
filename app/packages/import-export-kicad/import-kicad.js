@@ -942,12 +942,12 @@ globalThis.WaffleKiCadImport = (() => {
       if (applyBoardExpansions(doc, margins)) boardExpansions.set(doc, margins);
       if (audit) observeBoardSettings(audit, t, L, doc, marginFields);
     }
-    if (L.artwork.size) notes.add([...L.artwork.values()].reduce((a, b) => a + b) + " stored zone fill(s) on non-copper layers imported as artwork (" +
+    const films = [...L.artwork.values()].reduce((a, b) => a + b, 0);
+    if (films) notes.add(films + (films === 1 ? " stored zone fill" : " stored zone fills") + " on non-copper layers imported as artwork (" +
       [...L.artwork].map(([key, n]) => WaffleLayers.name(key) + " " + n).join(", ") + ")");
     for (const [key, names] of L.used) if (names.size > 1) notes.add("Objects on " + [...names].sort().join(" and ") + " import on one layer, " + WaffleLayers.name(key));
-    const knownPads = partsOf(doc).length;
-    notes.add("Imported " + knownPads + " footprints, " + doc.items.filter(i => i.kind === "track").length + " tracks, " +
-      doc.items.filter(i => i.kind === "via").length + " vias and " + doc.items.filter(i => i.kind === "polygon").length + " zones");
+    const counted = (n, noun) => n + " " + noun + (n === 1 ? "" : "s"), items = kind => counted(doc.items.filter(i => i.kind === kind).length, kind === "polygon" ? "zone" : kind);
+    notes.add("Imported " + counted(partsOf(doc).length, "footprint") + ", " + items("track") + ", " + items("via") + " and " + items("polygon"));
     joinPads(L.pours, padsOf, notes);
     padClearances.set(doc, clearances);
     // The project the board joins signs its stored fill, over the rules it gives it (pcb-pours.js keepSigned).
@@ -1941,7 +1941,7 @@ globalThis.WaffleKiCadImport = (() => {
       if (p && typeof p.pattern === "string" && typeof p.netclass === "string") project.patterns.push(p);
     if (sink) projectReports.set(project, {audit: observations(sink, name), json: j, classes: new Set(), assignments: new Set(), patterns: new Set(), variables: new Set()});
     const notes = [];
-    if (classes.length) notes.push(classes.length + " net class(es) read from the project settings");
+    if (classes.length) notes.push(classes.length + (classes.length === 1 ? " net class" : " net classes") + " read from the project settings");
     return {documents: [], library: [], notes, kicadProject: project};
   }
   // KiCad reads a net class pattern as a wildcard and as a regular expression over the whole name, with braces as
@@ -2034,7 +2034,7 @@ globalThis.WaffleKiCadImport = (() => {
   // KiCad's Track type covers arc tracks. Its == ignores case (hasNetclass does not): spelled(kind, name, exact)
   // gives the board's names for one. && beside || needs brackets here: KiCad's manual gives the two one
   // precedence, while KiCad 10 binds || first.
-  const CONDITION_KINDS={__proto__:null,via:'kind = "via"',track:'(kind = "track" or kind = "arc")',pad:'kind = "pad"',zone:'kind = "polygon"'};
+  const CONDITION_KINDS={__proto__:null,via:"via",track:"",pad:"pad",zone:"polygon"};
   const PAD_CONDITIONS={__proto__:null,memberoffootprint:"component.designator",pad_number:"pin.number"};
   function conditionTerms(condition,spelled) {
     const tokens=condition.match(/'[^'\\]*'|\|\||&&|[!=]=|[!()]|[AB]\.\w+|\S/gi)||[];
@@ -2049,7 +2049,7 @@ globalThis.WaffleKiCadImport = (() => {
       else{equal=take("==")||!need("!=");value=text();}
       if(name==="type"){
         const kind=CONDITION_KINDS[value.toLowerCase()]??fail();
-        return {side,query:(equal?"":"not ")+kind,via:equal&&kind===CONDITION_KINDS.via};
+        return {side,query:(equal?"":"not ")+(kind?'kind = "'+kind+'"':'(kind = "track" or kind = "arc")'),kind:equal&&kind};
       }
       const Q=globalThis.WaffleDesignQueryRecord, kind=name==="netclass"||exact?"netclass":name==="netname"?"net":null, own=PAD_CONDITIONS[name];
       // A wildcard, or a name an object without a net, footprint or number would have to answer for, has no exact native test.
@@ -2073,7 +2073,8 @@ globalThis.WaffleKiCadImport = (() => {
     function joined(terms,word) {
       if(terms.length===1)return terms[0];
       if(terms.some(t=>t.side!==terms[0].side))fail();
-      return {side:terms[0].side,some:terms.some(t=>t.some),query:"("+terms.map(t=>t.query).join(word)+")"};
+      const alone=terms.map(t=>t.query).join(word);
+      return {side:terms[0].side,some:terms.some(t=>t.some),alone,query:"("+alone+")"};
     }
     function any() {
       const operands=[unary()], word=tokens[at];
@@ -2094,10 +2095,12 @@ globalThis.WaffleKiCadImport = (() => {
       const own=terms.filter(t=>t.side===name);
       if(!own.length)return {kind:"all"};
       if(own.length===1&&own[0].selector)return own[0].selector;
-      const source="object where "+own.map(t=>t.query).join(" and ");
+      // One object type heads the query, as in Waffle's own ("pad where ..."): a rule saved and read again is the same.
+      const kinds=own.filter(t=>t.kind),head=kinds.length===1?kinds[0]:null,rest=own.filter(t=>t!==head);
+      const tests=rest.length===1?rest[0].alone??rest[0].query:rest.map(t=>t.query).join(" and "),source=(head?.kind??"object")+(tests&&" where "+tests);
       return source.length<=Q.sourceLimit?Q.create(source):null;
     };
-    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>!t.via);
+    const scope=side("A"),scope2=side("B"),rest=terms.filter(t=>t.kind!=="via");
     if(!scope||!scope2)return null;
     const single=scope2.kind==="all"&&(rest.length?rest.length===1&&rest[0].selector:{kind:"all"});
     return {scope,scope2,single:single||null,via:rest.length<terms.length};
@@ -2482,8 +2485,8 @@ globalThis.WaffleKiCadImport = (() => {
       part.sourceLink = part.link; part.link += "@" + place.id; part.channel = channel.id; linked++;
     }
     if (repeated.size) places[0].doc.notes.push("Sheets used more than once import as channels (multichannel): " +
-      [...repeated].map(([d, list]) => d.sourceName + " (" + list.length + " times)").join(", ") + ". " + channelParts +
-      " part(s) keep KiCad's per-channel references in instanceRefs; " + linked + " footprint(s) link to their channel. Waffle names channel parts with the project's channel naming.");
+      [...repeated].map(([d, list]) => d.sourceName + " (" + list.length + " times)").join(", ") + ". " + channelParts + (channelParts === 1 ? " part keeps" : " parts keep") +
+      " KiCad's per-channel references in instanceRefs; " + linked + (linked === 1 ? " footprint links to its" : " footprints link to their") + " channel. Waffle names channel parts with the project's channel naming.");
   }
 
   // Cross-file fixes once every file of a selection is read.
@@ -2578,7 +2581,7 @@ globalThis.WaffleKiCadImport = (() => {
         const classes = distinctClasses(board, project.classes, members, note => board.notes.push(note));
         board.notes.push(...setClassRules(board, classes, members, evidence, project.limits));
         classRecords(board, members);
-        board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + " net class(es).");
+        board.notes.push("Net classes became design rules: defaults from the Default class and " + Object.keys(members).length + (Object.keys(members).length === 1 ? " net class." : " net classes."));
         // KiCad fills zones the board's copper-to-edge clearance away from Edge.Cuts; Waffle's pour
         // reads that gap from the polygon (boardClearance), as for Altium's Board Outline Clearance.
         const {edgeClearance} = project.limits;

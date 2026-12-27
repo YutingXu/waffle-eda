@@ -211,7 +211,7 @@ globalThis.WaffleFabProfiles = (() => {
   function exportText(profiles) {return JSON.stringify({format:"atrium-fab", version:1, note:APPROX, profiles:(profiles || userProfiles()).map(p => cleanProfile({...p, builtin:undefined}))}, null, 2);}
   // Parses a .waffle-fab file. Returns the cleaned profiles (not yet saved).
   function importText(text) {
-    const raw = typeof text === "string" ? JSON.parse(text) : text;
+    const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "fab profile file") : text;
     if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("Choose a .waffle-fab file (format atrium-fab, version 1).");
     if (raw.profiles.length > 200) throw Error("The file holds too many profiles.");
     return raw.profiles.map(p => {const c = cleanProfile(p); if (BUILTIN.some(b => b.id === c.id)) c.id = "user-" + c.id; return c;});
@@ -388,10 +388,10 @@ globalThis.WaffleFabProfiles = (() => {
       row("silkWidth", "Silk to silk", q("silkToSilk", {net:""})?.gap, round(Math.max(p.silkWidth || 0, .1)))
     ].filter(r => r.profile != null && Number.isFinite(r.profile));
     // Capabilities the board relies on.
-    const capability = [], say = (level, text) => capability.push({level, text});
+    const capability = [], say = (level, text) => capability.push(Waffle.units.record({level, text}, "text")), L = mm => Waffle.units.length(mm);
     const n = copperCount(board, defs), th = thicknessOf(board, defs), VS = globalThis.WaffleViaStack;
     if (n != null && p.layers && (n < p.layers[0] || n > p.layers[1])) say("error", n + " copper layers; " + p.name + " builds " + p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") + ".");
-    if (th != null && p.thickness?.length && !p.thickness.some(t => Math.abs(t - th) <= Math.max(.1 * t, .05))) say("warning", "Board thickness " + round(th) + " mm is not a standard option (" + p.thickness.join(", ") + " mm).");
+    if (th != null && p.thickness?.length && !p.thickness.some(t => Math.abs(t - th) <= Math.max(.1 * t, .05))) say("warning", ["Board thickness ", L(th), " is not a standard option (", ...p.thickness.flatMap((t, k, all) => k < all.length - 1 ? [Waffle.units.length(t, 4, "#"), ", "] : [t]), ")."]);
     const used = {blind:0, buried:0, microvia:0, viaInPad:0, backdrill:0};
     let worst = null;
     if (VS) for (const v of board.items || []) {
@@ -418,7 +418,7 @@ globalThis.WaffleFabProfiles = (() => {
     const viaStack = VS ? VS.check(board, defs, {profile:p, project:o.project, annularRing:p.annularRing})
       .filter(r => r.code !== "aspect" && r.code !== "capability" && (r.code !== "ring" || r.mode !== "simple")) : [];
     const edge = edgeCheck(board, defs, p.edgeClearance, o.limit ?? 50), silk = silkCheck(board, defs, p);
-    if (edge.length) say("error", edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than " + round(p.edgeClearance) + " mm to the board edge.");
+    if (edge.length) say("error", [edge.length + (edge.length >= (o.limit ?? 50) ? "+" : "") + " copper object" + (edge.length === 1 ? " is" : "s are") + " closer than ", L(p.edgeClearance), " to the board edge."]);
     // Plated component holes against the PTH ring (when the profile sets one).
     if (p.pthRing > 0) {
       const kit = R().kit, PCB = globalThis.WafflePCBAppearance;
@@ -435,10 +435,10 @@ globalThis.WaffleFabProfiles = (() => {
           if (ring + EPS < p.pthRing) {thin++; least = Math.min(least, ring);}
         }
       }
-      if (thin) say("warning", thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below " + round(p.pthRing) + " mm (smallest " + round(least) + " mm).");
+      if (thin) say("warning", [thin + " plated component hole" + (thin === 1 ? " has" : "s have") + " an annular ring below ", L(p.pthRing), " (smallest ", L(least), ")."]);
     }
-    if (silk.thin) say("warning", silk.thin + " silkscreen line" + (silk.thin === 1 ? " is" : "s are") + " thinner than " + round(p.silkWidth) + " mm.");
-    if (silk.small) say("warning", silk.small + " silkscreen text" + (silk.small === 1 ? " is" : "s are") + " smaller than " + round(p.silkHeight) + " mm.");
+    if (silk.thin) say("warning", [silk.thin + " silkscreen line" + (silk.thin === 1 ? " is" : "s are") + " thinner than ", L(p.silkWidth), "."]);
+    if (silk.small) say("warning", [silk.small + " silkscreen text" + (silk.small === 1 ? " is" : "s are") + " smaller than ", L(p.silkHeight), "."]);
     const total = (drc?.total || 0) + edge.length + viaStack.length;
     return {profile:p, rows, capability, drc, byType, viaStack, edge, silk, layers:n, thickness:th, total};
   }
@@ -481,7 +481,7 @@ globalThis.WaffleFabProfiles = (() => {
       row.remove();
       if (ctx.isCurrent?.() === false) return;
       if (!name) {save.focus(); return;}
-      try {const p = saveUser(fromBoard(doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
+      try {const p = saveUser(fromBoard(ctx.doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
       catch (e) {fail(e); save.focus();}
     }
     const save = K.iconButton("plus", "Save current rules…", {size:"sm", run:saveRules});
@@ -511,7 +511,7 @@ globalThis.WaffleFabProfiles = (() => {
     const view = globalThis.WaffleFabPresets.manager(K, {heading:{title:"Profiles", actions:[save, load, write, remove]}}), right = view.detail;
     const lists = view.body.querySelector(".ui-manager-side-list");
     const rows = () => profiles.map(p => ({id:p.id, group:p.builtin ? p.vendor : "User profiles", title:p.name,
-      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
+      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:ctx.doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
     let p = null, mode = null, templates = null;
     function paintDetail() {
       p = get(current);
@@ -525,7 +525,7 @@ globalThis.WaffleFabProfiles = (() => {
         text:"Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."}),
         ...notes.map(n => el("p", n, "ui-section-note"))));
       let cmp = null;
-      try {cmp = compare(doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
+      try {cmp = compare(ctx.doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
       // Every checked rule, then the profile's other limits in its column.
       const t = el("table", null, "ui-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
       for (const [h, number] of [["Constraint"], ["Profile", true], ["Board rules", true], ["Status"]]) {const th = el("th", h, number ? "is-number" : null); th.scope = "col"; hr.append(th);}
@@ -533,7 +533,7 @@ globalThis.WaffleFabProfiles = (() => {
       const line = (...cells) => {const tr = el("tr"); for (let i = 0; i < 4; i++) {const td = el("td", null, i === 1 || i === 2 ? "is-number" : null); td.append(cells[i] ?? ""); tr.append(td);} tb.append(tr);};
       for (const r of cmp?.rows || []) line(r.label, fmt(r.profile), fmt(r.current), K.badge(...STATUS[r.status]));
       const facts = [["Max aspect ratio", p.maxAspect + ":1" + (p.microvia ? " · µvia " + p.microviaAspect + ":1" : "")], ["Copper layers", p.layers ? p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") : "—"],
-        ["Board thickness", (p.thickness || []).join(", ") + " mm"], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
+        ["Board thickness", (p.thickness || []).map(fmt).join(", ")], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
         ["Solder mask web", fmt(p.maskWeb)], ["Silkscreen", fmt(p.silkWidth) + " line · " + fmt(p.silkHeight) + " text"], ["Edge clearance", fmt(p.edgeClearance)],
         ["Via technology", FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(", ") || "Through vias only"]];
       for (const [k, v] of facts) line(k, v);
@@ -542,8 +542,8 @@ globalThis.WaffleFabProfiles = (() => {
       if (cmp) {
         const found = [];
         for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push(count + " × " + (R().types[type]?.title || type));
-        for (const c of cmp.capability) found.push(c.text);
-        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + cmp.viaStack[0].text);
+        for (const c of cmp.capability) found.push(U.told(c, "text", unit));
+        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + U.told(cmp.viaStack[0], "text", unit));
         check.firstChild.textContent = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
           ...(found.length ? found : ["No violations found."])].join(" · ");
       } else check.firstChild.textContent = "";
@@ -557,10 +557,10 @@ globalThis.WaffleFabProfiles = (() => {
     const pick = id => {current = id; view.paintList(rows(), current, pick); paintDetail();};
     function applySelected() {
       try {
-        const res = applyProfile(doc, p, {mode:mode.value, project:ctx.project, templates:templates.querySelector("input").checked});
+        const {doc, project} = ctx, res = applyProfile(doc, p, {mode:mode.value, project, templates:templates.querySelector("input").checked});
         // Fields of the board: its via templates and the profile's limits.
-        Waffle.editOrThrow(ctx, () => install(doc, res, ctx.project), undefined, [{doc, items: [], fields: true}]);
-        ctx.info?.(p.name + " applied · " + res.added.length + " rule types" + (res.templates.length ? " · " + res.templates.length + " via templates" : "") + " · values approximate");
+        Waffle.editOrThrow(ctx, () => install(doc, res, project), undefined, [{doc, items: [], fields: true}]);
+        ctx.info?.(p.name + " applied · " + res.added.length + (res.added.length === 1 ? " rule type" : " rule types") + (res.templates.length ? " · " + res.templates.length + (res.templates.length === 1 ? " via template" : " via templates") : "") + " · values approximate");
         pick(current);
         say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
       } catch (e) {fail(e);}

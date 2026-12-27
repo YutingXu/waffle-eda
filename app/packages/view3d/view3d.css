@@ -20,7 +20,7 @@
 .v3d-overlay .v3d-snap-label {font-size:var(--fs-11)}
 .v3d-2d {font-weight:600}
 /* The view options popover (a library popover) sits under the 3D view's bar and scrolls when the view is short. */
-.v3d-pop {position:absolute;top:40px;right:6px;inline-size:340px;max-height:calc(100% - 52px);overflow:auto}
+.v3d-pop {position:absolute;top:40px;right:6px;--ui-popover-room:100%;inline-size:340px;max-height:calc(100% - 52px);overflow:auto}
 .v3d-pop-actions {display:flex;flex-wrap:wrap;gap:var(--s-4)}
 .v3d-stats {margin-top:var(--s-8);padding-top:var(--s-6);border-top:1px solid var(--line);color:var(--faint);font-size:var(--fs-11);line-height:1.35}
 .v3d-hud {position:absolute;left:50%;bottom:8px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:2px 8px;border-radius:var(--r-sm);background:var(--bar-bg);color:var(--ink);

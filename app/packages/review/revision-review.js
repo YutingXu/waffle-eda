@@ -12,7 +12,7 @@ globalThis.WaffleRevisionReview = (() => {
   const keyOf = (...parts) => JSON.stringify(parts);
   const position = obj => [obj.x,obj.y];
   const isPoint = v => Array.isArray(v) && v.length===2 && v.every(n=>typeof n==="number");
-  const coordinate = v => "(" + v.join(", ") + ") mm";
+  const coordinate = (v,unit) => "(" + v.map(n => Waffle.units.value(n,unit)).join(", ") + ") " + unit;
   Object.assign(titles,{pcbDrawing:"Source PCB artwork",schRestored:"Restored sheet appearance",schDrawing:"Sheet appearance",frame:"Template primitives",sourceSha256:"Source SHA-256"});
   function countRecords(records){
     if(!object(records))return 0;
@@ -54,13 +54,13 @@ globalThis.WaffleRevisionReview = (() => {
     for(const k in b)if(Object.hasOwn(b,k)&&!Object.hasOwn(a,k))return false;
     return true;
   }
-  function show(v,key,defs){
+  function show(v,key,defs,unit){
     if(v===missing)return "Absent";
     if(v===null)return "null";
     if(v==="")return "Empty";
     if(key==="def" && defs.has(v))return defs.get(v)+" ("+v+")";
-    if(typeof v==="number")return v+(lengths.has(key)?" mm":key==="angle"?"°":"");
-    if(isPoint(v) && ["point","position","size"].includes(key))return coordinate(v);
+    if(typeof v==="number")return lengths.has(key) ? unit === "mm" ? v+" mm" : Waffle.units.format(v,unit) : v+(key==="angle"?"°":"");
+    if(isPoint(v) && ["point","position","size"].includes(key))return coordinate(v,unit);
     return typeof v==="object" ? JSON.stringify(v) : String(v);
   }
   function sourceRules(lines) {
@@ -134,7 +134,7 @@ globalThis.WaffleRevisionReview = (() => {
   }
   function *compareSteps(baseline,current,options={}){/*diff-engine*/
     yield* Waffle.validationSteps(baseline);
-    const rows=[],oldDefs=new Map(),newDefs=new Map(),result={rows,oldDefs,newDefs};
+    const rows=[],oldDefs=new Map(),newDefs=new Map(),result={rows,oldDefs,newDefs,unit:Waffle.units.normal(options.unit)}; // unit: of the lengths its rows say
     if(baseline===current)return result;
     yield* Waffle.validationSteps(current);
     // With options.match the engine's matching (id, designator, net + geometry, geometry) rewrites the
@@ -305,7 +305,7 @@ globalThis.WaffleRevisionReview = (() => {
       return;
     }
     const b=row.previous,a=row.next;
-    function value(label,key,before,after){return {label,before:show(before,key,result.oldDefs),after:show(after,key,result.newDefs)};}
+    function value(label,key,before,after){return {label,before:show(before,key,result.oldDefs,result.unit),after:show(after,key,result.newDefs,result.unit)};}
     if(a && b && a.doc!==b.doc)yield value("Document","",b.docName||missing,a.docName||missing);
     function *walk(label,key,left,right){
       if(left===right)return;

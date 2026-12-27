@@ -3,6 +3,7 @@
 // These mirror native/macos/main.swift and native/linux/waffle.py; keep them in step.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -43,23 +44,14 @@ namespace Waffle.Windows
         public static bool ProjectName(string path) => IsProjectExtension(Extension(path));
         public static bool IsProject(string path) => IsProjectExtension(Extension(path)) || Extension(path) == "prjpcb";
 
-        /// Files page code may ask the user to pick (read-only, through an open dialog).
-        public static readonly HashSet<string> ExchangeInputs = Set(
-            "waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "waffle", "schdoc", "pcbdoc",
-            "atrlib", "json", "waffle-keys", "waffle-fab", "csv", "dxf",
-            "png", "jpg", "jpeg", "svg", "webp", "bmp", "gif");
+        /// The types page code may save through a save dialog, and ask the user to pick (read-only) through an open dialog:
+        /// one list each for the three desktop hosts, built into this program.
+        public static readonly HashSet<string> ExportTypes = SharedTypes("export-types.json"), ImportTypes = SharedTypes("import-types.json");
 
-        /// Exchange files plus manufacturing outputs: reports, drawings, archives, Gerber layers
-        /// (Altium extensions, G1-G30 for inner layers) and Excellon drill files.
-        public static readonly HashSet<string> ExchangeOutputs = Outputs();
-
-        static HashSet<string> Outputs()
+        static HashSet<string> SharedTypes(string resource)
         {
-            var set = Set("waffle-block", "waffle-rules", "waffle-eco", "waffle-ai", "atrgroup", "rul", "kicad_pcb", "kicad_sch", "csv",
-                          "txt", "drl", "svg", "html", "zip", "xlsx", "pdf", "step", "stp", "glb",
-                          "gtl", "gbl", "gto", "gbo", "gts", "gbs", "gtp", "gbp", "gm1", "gko");
-            for (int layer = 1; layer <= 30; layer++) set.Add("g" + layer);
-            return set;
+            using (var reader = new StreamReader(typeof(Policy).Assembly.GetManifestResourceStream(resource)))
+                return Set(((List<object>)Json.Parse(reader.ReadToEnd())).ConvertAll(type => ((string)type).Substring(1)).ToArray());
         }
 
         static HashSet<string> Set(params string[] items) => new HashSet<string>(items, StringComparer.Ordinal);
