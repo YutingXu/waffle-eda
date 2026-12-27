@@ -443,6 +443,14 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
       assert(p.length > 2 && WaffleBoardShape.polyArea(p) > 1e-6 && !(WaffleGeometry.selfCrossing(p) > 1e-7), "a rim of " + r + " with a hole of " + hole);
     }
   }
+  // Arcs closer together than the chords' error turn the other way (the first) or cross each other, some only as fine chords
+  // and some only as those of a mesh: such a contour keeps its chords.
+  for (const [land, ...holes] of [[circle(3, 4, .7919), [2.9865, 3.9258, .8657]], [box(0, 0, 4, 4), [2, 2, .2149], [1.7826, 1.0171, .7932]],
+    [box(0, 0, 4, 4), [2, 2, .1783], [1.925, 3.0294, .8547]], [circle(3, 4, .72), [2.9284, 4.0682, .8174], [2.9949, 4.001, .7235]]])
+    for (const {outer, holes: openings} of M.carve([{outer: land, holes: []}], holes.map(h => circle(...h)))) for (const loop of [outer, ...openings]) for (const tol of [.0005, .0001]) {
+      const p = C.project(loop, tol, {closed: true}).slice(0, -1);
+      assert((loop !== outer || B.polyArea(p) > 0) && !(WaffleGeometry.selfCrossing(p) > 1e-7), "chords of " + tol + " beside " + holes);
+    }
   // Two circles that nearly touch have no crossing for the arcs to meet at: every contour that stays is closed all the same.
   const end = (e, last) => e.kind === "line" ? last ? e.b : e.a : WaffleBoardShape.pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
   for (const [r, ...holes] of [[.124, [3.1983, 3.8575, .367], [3.0001, 3.9956, .125]], [.208, [2.8885, 4.0286, .32], [3.0177, 3.9864, .187]]]) {

@@ -404,16 +404,17 @@ globalThis.WaffleGeometryMaterial = (() => {
         return arc(c, own.radius, angle(c, a), points.slice(1).reduce((sum, v, k) => sum + turn(c, points[k], v), turn(c, a, p) + turn(c, q, b)));
       });
     }
-    // The arcs count only where they draw the same contour: closed, as large as its chords, turning the same way and not
-    // crossing itself, exact or as the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
+    // The arcs count only where they draw the same contour: closed, turning the same way and not crossing itself, exact or as
+    // the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
     const {polyArea, pointAt} = G.WaffleBoardShape, end = (e, last) => e.kind === "line" ? last ? e.b : e.a : pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
     function sound(edges) {
-      const loop = restored(edges), chords = polygon(edges), size = polyArea(chords);
-      if (loop === edges || loop.some((e, i) => gap(end(loop.at(i - 1), true), end(e)) > slack)) return edges;
-      const slip = TOL * chords.reduce((sum, p, i) => sum + gap(p, chords.at(i - 1)), 0), whole = loop.length === 2 && sameCircle(...loop);
+      const loop = restored(edges);
+      if (loop === edges || loop.length === 2 && sameCircle(...loop)) return loop;
+      if (loop.some((e, i) => gap(end(loop.at(i - 1), true), end(e)) > slack)) return edges;
+      const way = Math.sign(polyArea(polygon(edges)));
       return [TOL / 10, TOL / 2].every(tol => {
-        const points = curves().project(loop, tol, {closed: true}).slice(0, -1), area = polyArea(points) * Math.sign(size);
-        return (whole || area > 0) && Math.abs(Math.abs(area) - Math.abs(size)) <= slip && !(selfCrossing(points) > 1e-7);
+        const points = curves().project(loop, tol, {closed: true}).slice(0, -1);
+        return polyArea(points) * way > 0 && !(selfCrossing(points) > 1e-7);
       }) ? loop : edges;
     }
     // What the rounding of the boolean leaves between two contours is no shape and no opening.
