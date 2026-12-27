@@ -265,12 +265,15 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   const enters = (a, b) => G.WaffleGeometry.inRingAt(a[0][0], a[0][1], b);
   const meets = (a, b) => G.WaffleGeometry.polylineDistance([...a, a[0]], [...b, b[0]], 2 * TOL) <= TOL;
-  // Whether closed contours lie apart: none meets another or lies inside one.
-  function apart(contours) {
-    const rings = contours.map(c => { const points = pointsOf(c); return {points, box: bounds(points)}; }), rest = G.WaffleSpatial.create(rings, r => r.box);
+  // Whether the cutouts of a contour lie inside it and apart: none meets the contour or another cutout, or lies inside one.
+  function cutoutsClear(contour, cutouts) {
+    const P = pointsOf(contour), rings = cutouts.map(c => { const points = pointsOf(c); return {points, box: bounds(points)}; });
+    const sides = G.WaffleSpatial.create(P.map((p, i) => [p, P[(i || P.length) - 1]]), bounds), rest = G.WaffleSpatial.create(rings, r => r.box);
     return rings.every(r => {
+      const near = extend(r.box, TOL);
       rest.remove(r);
-      return rest.query(extend(r.box, TOL)).every(({points}) => !meets(r.points, points) && !enters(points, r.points) && !enters(r.points, points));
+      return enters(r.points, P) && !sides.query(near).some(side => meets(r.points, side)) &&
+        !rest.query(near).some(({points}) => meets(r.points, points) || enters(points, r.points) || enters(r.points, points));
     });
   }
   // The board's material, or a drawn region's: its outline less its cutouts, as areas [{outer, holes}], the largest
@@ -278,9 +281,8 @@ globalThis.WaffleGeometryMaterial = (() => {
   // cutout is merged by the boolean (as subtract does). Loops are board-shape contours or point rings.
   function profile(contour, cutouts = [], builds) {
     const B = G.WaffleBoardShape, P = pointsOf(contour), H = cutouts.map(pointsOf);
-    const clear = apart(cutouts) && H.every(h => enters(h, P) && !meets(h, P));
     const loop = c => Array.isArray(c[0]) ? ring(c) : c;
-    if (clear && !crossed([contour, ...cutouts], builds)) return [{outer: loop(contour), holes: cutouts.map(loop)}];
+    if (cutoutsClear(contour, cutouts) && !crossed([contour, ...cutouts], builds)) return [{outer: loop(contour), holes: cutouts.map(loop)}];
     const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), size = a => Math.abs(B.polyArea(a.outline));
     return G.WafflePolygonPour.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
       .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
@@ -428,5 +430,5 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
 
   return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
-    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, apart, profile, simple, crossed, places, drillOf, split, carve, filmPieces: feature => filmArea(feature, true)});
+    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, cutoutsClear, profile, simple, crossed, places, drillOf, split, carve, filmPieces: feature => filmArea(feature, true)});
 })();

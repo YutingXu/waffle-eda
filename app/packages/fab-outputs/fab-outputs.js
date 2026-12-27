@@ -453,9 +453,9 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return {t: "stroke", points, width, ...attrs};
   }
-  // The writers need cutouts that lie apart. Where some meet or overlap, or one lies inside another, the ink is what
-  // none of them covers.
-  const inkAreas = ({outer, holes}) => holes.length < 2 || WaffleGeometryMaterial.apart(holes) ? [{outer, holes}] : WaffleGeometryMaterial.profile(outer, holes);
+  // The writers need cutouts that lie inside the outline and apart. Where one crosses the outline, or some meet, overlap
+  // or lie inside another, the ink is what none of them covers.
+  const inkAreas = ({outer, holes}) => !holes.length || WaffleGeometryMaterial.cutoutsClear(outer, holes) ? [{outer, holes}] : WaffleGeometryMaterial.profile(outer, holes);
   const corners = loop => Array.isArray(loop[0]) ? loop : loop.map(edge => edge.a);
   function regionPlot({outer, holes}, placement, signed = false) {
     const S = globalThis.WaffleBoardShape, C = globalThis.WaffleGeometryCurves;

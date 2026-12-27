@@ -239,11 +239,14 @@ function overlappingCutouts() {
   const cases = [
     {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5)], open:[[4.5,4],[2.5,4]]},
     {cutouts:[rect(2,2,5,5), rect(4,4,7,6)], open:[[4.5,4.5],[3,3],[6,5]]},
-    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5), rect(0,3,1,5)], open:[[4.5,4],[2.5,4],[.5,4]]}];
-  const ink = [[1.5,1],[8.5,4],[4.5,7]], drawn = [4.5,5.5], samples = [];
-  board.outline = rect(0, 0, 90, 40);
-  for (const [row, layer] of ["Top", "Silk"].entries()) for (const [column, {cutouts, open}] of cases.entries()) for (const curved of [false, true]) {
-    const [x, y] = [2 + 14 * (2 * column + curved), 2 + 12 * row], move = ([px, py]) => [px + x, py + y], id = [layer,column,curved].join("-");
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5), rect(0,3,1,5)], open:[[4.5,4],[2.5,4],[.5,4]]},
+    {cutouts:[rect(2,5,7,9)], open:[[4.5,6],[4.5,8.5]], ink:[[1.5,1],[8.5,4]]},
+    {cutouts:[rect(-1,3,1,5)], open:[[.5,4],[-.5,4]]},
+    {cutouts:[rect(6,3,13.5,5)], open:[[7,4],[13.3,4]], ink:[[1.5,1],[4.5,7]]}];
+  const solid = [[1.5,1],[8.5,4],[4.5,7]], drawn = [4.5,5.5], samples = [];
+  board.outline = rect(0, 0, 200, 40);
+  for (const [row, layer] of ["Top", "Silk"].entries()) for (const [column, {cutouts, open, ink = solid}] of cases.entries()) for (const curved of [false, true]) {
+    const [x, y] = [2 + 16 * (2 * column + curved), 2 + 12 * row], move = ([px, py]) => [px + x, py + y], id = [layer,column,curved].join("-");
     const sides = lines(rect(0,0,9,8).map(move)), contour = curved ? [S.line(move([0,0]), move([9,0])), S.arc(move([9,4]), 4, 90, 270, false), ...sides.slice(2)] : sides;
     const points = S.flattenContour(contour);
     board.items.push({id:id + "-line", kind:"graphic", layer, width:.2, points:[[4,5.5],[5,5.5]].map(move)},
@@ -257,7 +260,7 @@ function overlappingCutouts() {
   const {result, model} = verify(project, board), step = result.steps.get("pcb");
   G.WafflePCBTextRich.setGlyphSource(null);
   const logo = model.layers.get("Silk").at(-1).points, [left, top] = [0, 1].map(k => Math.min(...logo.map(p => p[k])));
-  samples.push({id:"logo", layer:"Silk", open:cases[0].open.map(([x, y]) => [left + x, top + y]), ink:ink.map(([x, y]) => [left + x, top + y])});
+  samples.push({id:"logo", layer:"Silk", open:cases[0].open.map(([x, y]) => [left + x, top + y]), ink:solid.map(([x, y]) => [left + x, top + y])});
   for (const [name, odbName] of [["Top","top"],["Silk","silk_top"]]) {
     const film = F.gerberLayers(model).find(row => row.key === name), gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
     for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get(odbName)]]) {
@@ -268,7 +271,7 @@ function overlappingCutouts() {
   }
   const ipc = G.WaffleIPC2581.build(project, board, {date, origin:"absolute", model}).content;
   const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
-  assert.equal(copper.match(/<Cutout>/g).length, 6, "IPC-2581 has one cutout for each region");
+  assert.equal(copper.match(/<Cutout>/g).length, 6, "IPC-2581 has one cutout for each region that holds its cutouts");
 }
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {
