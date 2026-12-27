@@ -871,9 +871,8 @@ globalThis.WaffleAutoplace = (() => {
   }
 
   // ------------------------------------------------------------------ WaffleAPI feature (AI Assistant)
-  // feature(kind, project, docId, defs, o): edits the forked project (atrium-api change()),
-  // returning a report; dryRun leaves it alone. kind: place | route | planes.
-  const LABELS = {place: "Auto place (proposal)", route: "Route plan (proposal)", planes: "Power planes (proposal)"};
+  // feature(kind, project, docId, defs, o): edits the forked project (plan-calls.js), returning a report and, for
+  // place, the moves it made; dryRun leaves it alone. kind: place | route | planes.
   // What feature(kind) needs loaded first: the plane planner's calculators (WafflePlanePlanner.ready) and, to pour the
   // planes on `board`, the modules its copper rules need.
   const ready = (kind, board, project) => (kind === "planes" ? Promise.resolve(globalThis.WafflePlanePlanner?.ready())
@@ -886,8 +885,9 @@ globalThis.WaffleAutoplace = (() => {
       const r = propose(project, doc, defs, opts), chosen = Math.min(o.alternative ?? 0, r.alternatives.length - 1), alt = r.alternatives[chosen];
       r.refOf = id => doc.items.find(i => i.id === id)?.ref;
       const out = summary(r, chosen, {limit: 100});
-      if (!o.dryRun && alt?.moves.length) { preview.show(doc, defs, alt.moves); applyMoves(doc, project, alt.moves, defs); }
-      return {report: out};
+      if (o.dryRun || !alt?.moves.length) return {report: out};
+      applyMoves(doc, project, alt.moves, defs);
+      return {report: out, moves: alt.moves};
     }
     if (kind === "route") {
       const RP = globalThis.WaffleRoutePlanner || fail("Route planning is unavailable in this build.");
@@ -941,7 +941,7 @@ globalThis.WaffleAutoplace = (() => {
     }).filter(Boolean);
   }
 
-  return Object.freeze({STRATEGIES, LABELS, propose, applyMoves, stale, headless, ready, feature, summary, preview,
+  return Object.freeze({STRATEGIES, propose, applyMoves, stale, headless, ready, feature, summary, preview,
     isPower, isGround, ORDER, boxesFor, round, norm, bbox, // ORDER to bbox: shared with autoplace-ui.js
     _internal: {prepare, localBoxes, rotBox, mst, scoreOf}});
 })();

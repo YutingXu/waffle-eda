@@ -395,7 +395,7 @@ globalThis.WaffleLazy = (() => {
     WaffleSwap: {scripts: ["packages/library/component-swap.js"], deps: ["WaffleBoardEdit"]},
     WaffleExtensionPaletteDeclarations: {scripts:["shell/extension-host/extension-palette-declarations.js"]},
     WaffleExtensionPalette: {scripts:["shell/extension-host/extension-palette.js"],deps:["WaffleExtensionPaletteDeclarations"]},
-    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64", "WafflePCBEdit"]},
+    WaffleExtensions: {scripts: ["kernel/runtime/atrium-api.js", "extensions/manifests.js", "packages/history-diff-merge/diff-props.js", "shell/project-io-staging/external-tools.js", "shell/extension-host/extensions.js", "shell/extension-host/extension-page.js", "shell/commands-keymap/scripting.js"], css: ["packages/history-diff-merge/diff-props.css", "shell/extension-host/extensions.css"], deps: ["WaffleAPICalls", "WaffleProposal", "WaffleMultichannel", "WaffleSHA256", "WaffleBase64", "WafflePCBEdit"]},
     WaffleTeardrops: {scripts: ["packages/pcb-editing/teardrops.js"], deps: ["WaffleRouter"]},
     WaffleAbout: {scripts: ["shell/workbench/about.js"], deps: ["WaffleCanvasGPUPref"]},
     WaffleInputDiagnostics: {scripts:["shell/canvas-host/input-diagnostics.js"]},
@@ -514,6 +514,12 @@ globalThis.WaffleLazy = (() => {
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
   register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
+  register("WaffleDesignSession", {scripts: ["shell/project-io-staging/design-copy.js", "shell/project-io-staging/design-session.js"], deps: ["WaffleJobHost", "WaffleTranslatorClient", "WaffleUndoStore", "WaffleRules", "WaffleSignals"]});
+  // The engine calls of WaffleAPI: what each package registers, and their worker.
+  register("WaffleAPICalls", {scripts: ["kernel/runtime/api-calls.js", ...["drc/drc", "erc/erc", "bom/bom", "annotate/annotate", "connectivity/connectivity", "fab-outputs/output", "pcb-routing/length",
+    "pcb-stackup/stackup", "pcb-pours/pour", "pcb-autorouter/autorouter", "pcb-placement/plan", "si/channel"].map(name => "packages/" + name + "-calls.js")], deps: ["WaffleJobs"]});
+  register("WaffleEngineCalls", {scripts: ["shell/extension-host/engine-calls.js"], deps: ["WaffleDesignSession"]});
+  register("WaffleExtensionJobs", {scripts: ["shell/extension-host/extension-jobs.js"], deps: ["WaffleAPICalls", "WaffleDesignSession"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});

@@ -5,11 +5,12 @@
 //   done resolves to {value, revision}, the revision being the one given at the start; error.cancelled marks a cancel
 //   ask(kind, input, {signal, progress(detail)}) -> the value of one run, which signal cancels. progress hears what
 //   the worker says; what it throws ends the run
-//   open({init}) -> {run, fresh(), close()}   a session: its runs share one worker, which is kept between them. A run
+//   open({init, worker}) -> {run, fresh(), close()}   a session, in the kinds' own worker unless one is given: its runs share one worker, which is kept between them. A run
 //   ends the one before it. init() gives the parts of what every run reads (an iterable), sent to each new worker of
 //   the session before its first request; it hears how long, in ms, sending the last part took. fresh() ends the kept
 //   worker, so that the next run starts a new one; close() ends the session, its run too.
-// A kind's worker is {source() -> text or nothing, file}, one of the two at least, and may say for all kinds that have it:
+// A kind's worker is {source() -> text or nothing, file}, one of the two at least, or {make() -> a worker that is not the
+// page's own, such as an extension's in its sandbox}, and may say for all kinds that have it:
 //   most        how many run at once (all): the next jobs wait their turn. Read whenever one begins or ends
 //   idleMs      how long one that has nothing to do is kept for the next job (0). One that answered with an error is
 //               not kept: it can be out of memory
@@ -92,8 +93,8 @@ globalThis.WaffleJobHost = (() => {
       take(run.home, kept); adopt(run, kept);
       run.ready = kept; run.span?.start(); send(run); return;
     }
-    const {source, file} = run.worker;
-    run.ways = [() => { const text = source(); return text && WaffleWorkerPool.blobWorker(text); }, () => file && WaffleWorkerPool.script(file)];
+    const {source, file, make} = run.worker;
+    run.ways = make ? [make] : [() => { const text = source(); return text && WaffleWorkerPool.blobWorker(text); }, () => file && WaffleWorkerPool.script(file)];
     run.timer = setTimeout(() => {
       run.timer = setTimeout(() => unstarted(run), GIVE_UP - SECOND_WAY);
       startNext(run);
@@ -186,10 +187,10 @@ globalThis.WaffleJobHost = (() => {
     run.span?.end(state === "done" ? "completed" : state);
   }
   function run(kind, input, options) { return begin(kind, input, options, homeOf(J.workerOf(kind))); }
-  function begin(kind, input, options, home) {
+  function begin(kind, input, options, home, worker = J.workerOf(kind)) {
     // Null unless someone records performance.
     const words = J.wordsOf(kind), span = WaffleDiagnostics.performance?.queue(words.record, "compute");
-    const run = {id: 0, worker: J.workerOf(kind), words, span, home, placed: false, workers: new Set(), ready: null, waits: false, failed: false, parts: null, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
+    const run = {id: 0, worker, words, span, home, placed: false, workers: new Set(), ready: null, waits: false, failed: false, parts: null, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
     const done = new Promise((resolve, reject) => { run.resolve = resolve; run.reject = reject; });
     const act = J.start(kind, input, options);
     run.id = act.id; runs.set(run.id, run);
@@ -215,14 +216,14 @@ globalThis.WaffleJobHost = (() => {
     catch (error) { throw fault || (error.cancelled ? cancelled() : error); }
     finally { signal?.removeEventListener("abort", job.cancel); }
   }
-  function open({init} = {}) {
+  function open({init, worker} = {}) {
     const own = home({idleMs: Infinity}, init);
     let current = null;
     const fresh = () => { for (const worker of own.idle.keys()) letGo(own, worker); };
     return Object.freeze({
       run(kind, input, options) {
         if (!own.idleMs) throw Error("The session is closed.");
-        const mine = current = begin(kind, input, {...options, key: own}, own), over = () => { if (current === mine) current = null; };
+        const mine = current = begin(kind, input, {...options, key: own}, own, worker), over = () => { if (current === mine) current = null; };
         mine.done.then(over, over);
         return mine;
       },

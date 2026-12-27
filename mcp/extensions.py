@@ -22,6 +22,7 @@ HOST_MODULES = (
     "extension-manifests",
     "extension-bundled",
     "extensions",
+    "extension-jobs",
     "extension-widgets",
     "model",
     "parts",

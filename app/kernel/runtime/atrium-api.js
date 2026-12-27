@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleAPICalls && typeof require === "function") require("./api-calls.js");
 // WaffleAPI v1: the single stable facade that scripts, extensions and the MCP
 // headless runner program against. The same object shape is built in three places:
 //
@@ -12,7 +13,7 @@
 // Every read returns a copy. Writes are collected as transaction operations and
 // applied in one ctx.edit (one undo step), then checked with Waffle.validate.
 globalThis.WaffleAPI = (() => {
-  const VERSION = 1;
+  const VERSION = 1, C = globalThis.WaffleAPICalls, {fork, documentById, pinRows, plain, toPlain} = C;
 
   // ------------------------------------------------------------------ facade
   // invoke(method, args) returns a value (editor, headless) or a Promise (worker).
@@ -146,6 +147,7 @@ globalThis.WaffleAPI = (() => {
       simulation: {get: m("simulation.get"), model: m("simulation.model"), channel: m("simulation.channel"), fieldSolve: m("simulation.fieldSolve")},
       // Bytes bundled in the extension's own package (for example a .wasm module), as an ArrayBuffer.
       assets: {read: m("assets.read")},
+      jobs: {run: m("jobs.run")},
       // run:external: tools the user installed and chose in Preferences › External Tools (desktop app only).
       external: {tools: m("external.tools"), run: m("external.run"), cancel: m("external.cancel"), configure: m("external.configure")},
       // Mark an ArrayBuffer or typed array to be moved, not copied, in the next message.
@@ -323,7 +325,6 @@ globalThis.WaffleAPI = (() => {
   // ------------------------------------------------------------ operations
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad"]);
   const FROZEN = new Set(["id", "kind"]);
-  const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
   function jsonSafe(v, depth = 0) {
     if (depth > 32) throw Error("Values nest too deeply.");
     if (v === null || typeof v === "string" || typeof v === "boolean") return true;
@@ -641,75 +642,9 @@ globalThis.WaffleAPI = (() => {
   }
 
   // ---------------------------------------------------------- feature table
-  // One place that knows how each optional module is called. Missing modules are
-  // reported by features.list() and fail with a clear message.
-  const modules = {
-    bom: () => globalThis.WaffleBOM,
-    drc: () => globalThis.WaffleDRC?.batch || (!globalThis.WaffleLazy && globalThis.WaffleRules?.checkBoard),
-    erc: () => globalThis.WaffleERC?.run,
-    annotate: () => globalThis.WaffleAnnotate?.plan,
-    pour: () => globalThis.WafflePolygonPour,
-    outputs: () => globalThis.WaffleFabOutputs?.build,
-    length: () => globalThis.WaffleLength?.lengths,
-    route: () => globalThis.WaffleAutorouter?.routeBoard,
-    fanout: () => globalThis.WaffleFanout?.plan,
-    stackup: () => globalThis.WaffleStackup?.stored,
-    connectivity: () => globalThis.WaffleConnectivity?.inspect,
-    rules: () => globalThis.WaffleRules?.query
-  };
-  // The global each feature lives in, for editors that load feature modules on first use (app/lazy.js).
-  const FEATURE_GLOBALS = {bom: "WaffleBOM", drc: "WaffleDRC", erc: "WaffleERC", annotate: "WaffleAnnotate", pour: "WafflePolygonPour",
-    outputs: "WaffleFabOutputs", length: "WaffleLength", route: "WaffleAutorouter", fanout: "WaffleFanout", stackup: "WaffleStackup",
-    connectivity: "WaffleConnectivity", rules: "WaffleRules"};
-  function need(name) { const f = modules[name](); if (!f) throw Error("The " + name + " feature is unavailable in this build."); return f; }
-
-  // Maps, Sets and typed arrays become JSON-friendly values for scripts and MCP. A Map entry is
-  // {key, ...value} when its value is a plain record without its own `key` field, otherwise
-  // [key, value], so every key survives. BigInts become decimal text and a cycle becomes null.
-  // `json` also turns typed arrays into arrays, for results sent as JSON text.
-  // JSON writes an object once for every place that refers to it, so a few shared objects can
-  // stand for an enormous result. The walk is bounded as JSON would expand it: at most
-  // `limits.values` values (objects, array elements and fields) and `limits.text` characters of
-  // text, and it stops at `limits.deadline` (a Date.now() time). Past a bound it throws.
-  const PLAIN_VALUES = 2e7, PLAIN_TEXT = 2.5e8;
-  const plainRecord = x => plain(x) && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null) && !Object.prototype.hasOwnProperty.call(x, "key");
-  function toPlain(v, json = false, limits = {}) {
-    const maxValues = limits.values ?? PLAIN_VALUES, maxText = limits.text ?? PLAIN_TEXT, deadline = limits.deadline ?? Infinity;
-    const path = new Set();
-    let values = 0, text = 0, checkAt = 1024;
-    const tooLarge = () => { throw Error("The result is too large to return: as JSON it has more than " + (text > maxText ? maxText + " characters of text" : maxValues + " values") + ". An object it refers to more than once counts each time."); };
-    function walk(v, depth) {
-      if (++values > maxValues) tooLarge();
-      if (typeof v === "string") { if ((text += v.length) > maxText) tooLarge(); return v; }
-      if (typeof v === "bigint") return String(v);
-      if (v == null || typeof v !== "object") return typeof v === "function" || typeof v === "symbol" ? undefined : v;
-      if (depth > 40 || path.has(v)) return null;
-      if (values >= checkAt) { checkAt = values + 1024; if (Date.now() > deadline) throw Error(limits.late || "Preparing the result took too long."); }
-      path.add(v);
-      try {
-        const d = depth + 1;
-        if (v instanceof Map) {
-          const out = [];
-          for (const [k, x] of v) out.push(plainRecord(x) ? {key: walk(k, d), ...walk(x, d)} : [walk(k, d), walk(x, d)]);
-          return out;
-        }
-        if (v instanceof Set) { const out = []; for (const x of v) out.push(walk(x, d)); return out; }
-        if (ArrayBuffer.isView(v)) {
-          const wide = typeof BigInt64Array === "function" && (v instanceof BigInt64Array || v instanceof BigUint64Array);
-          if (!json && !wide) return v;
-          const list = v instanceof DataView ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : v;
-          if ((values += list.length) > maxValues) tooLarge();
-          return wide ? Array.from(list, String) : Array.from(list);
-        }
-        if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
-        if (Array.isArray(v)) { const out = new Array(v.length); for (let i = 0; i < v.length; i++) out[i] = walk(v[i], d); return out; }
-        const out = {};
-        for (const k of Object.keys(v)) { const x = walk(v[k], d); if (x !== undefined) out[k] = x; }
-        return out;
-      } finally { path.delete(v); }
-    }
-    return walk(v, 0);
-  }
+  // What features.list() names, and the call that each stands for (api-calls.js).
+  const FEATURES = {bom: "bom", drc: "drc", erc: "erc", annotate: "annotate.plan", pour: "pour", outputs: "outputs.build", length: "length", route: "route",
+    fanout: "fanout", stackup: "stackup", connectivity: "query.connectivity", rules: "rules.query"};
   const clone = v => (v === undefined ? undefined : typeof structuredClone === "function" ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
   function cleanBinaryPayload(value, label = "Binary payload") {
     const isShared = buf => typeof SharedArrayBuffer === "function" && buf instanceof SharedArrayBuffer;
@@ -809,16 +744,25 @@ globalThis.WaffleAPI = (() => {
         checkDeadline();
       }};
     }
-    function withFeature(name, use, request) {
-      const f = modules[name]();
-      if (f) return request?.denied() || use(f);
-      const L = globalThis.WaffleLazy, g = FEATURE_GLOBALS[name];
-      if (typeof L?.need !== "function" || !g || typeof L.modules === "function" && !L.modules().includes(g)) return use(need(name));
-      const current = !request && capture();
-      return Promise.resolve(L.need(g)).then(() => {
-        if (!request) checkRead(current);
-        return request?.denied() || use(need(name));
-      });
+    // An engine call (api-calls.js), for the document with this id or the whole project. Its engine, and what else the
+    // call needs, load on first use. options.engines runs it away from this thread and answers later; without it the
+    // answer is here at once. A read gives its answer; an edit what it proposes, for conclude() below. The document is
+    // named, so the user may open another one meanwhile; an answer about a design that changed is refused.
+    const loadable = name => !!globalThis.WaffleLazy?.modules?.().includes(name);
+    const usable = method => { const call = C.find(method); return !!call && (!!globalThis[call.engine] || loadable(call.engine)); };
+    const engineOf = call => globalThis[call.engine] || globalThis.WaffleLazy.need(call.engine);
+    function ask(method, args, id, {request, draft} = {}) {
+      const call = C.find(method), feature = Object.keys(FEATURES).find(k => FEATURES[k] === method) || method;
+      if (!call || !globalThis[call.engine] && !globalThis.WaffleLazy?.need) throw Error("The " + feature + " feature is unavailable in this build.");
+      const current = !request && capture({document: false}), go = f => request?.denied() || (request || checkRead(current), f());
+      const design = () => { const p = project(); return {project: p, defs: defs(), doc: id ? documentById(p, id) : null}; };
+      return then(engineOf(call), () => go(() =>
+        then(call.ready?.(globalThis[call.engine], design(), args), () => go(() => {
+          const input = {document: id, options: args, tool: ext.id, draft};
+          if (call.lookup) return C.compute(method, input, design());
+          if (options.engines) return options.engines(method, input).catch(error => go(() => { throw error; })); // the caller checks an answer
+          return globalThis.WaffleJobs.runNow("api." + method, {...input, project: project(), defs: defs()});
+        }))));
     }
     const docOf = id => {
       const p = project();
@@ -891,8 +835,7 @@ globalThis.WaffleAPI = (() => {
       const [d, item] = find(id);
       if (!item || item.kind !== "part") throw Error("Expected a component id.");
       const def = defs().get(item.def);
-      return A.pins(item, def, d.kind).map(p => ({number: p.number, name: p.name, x: p.at[0], y: p.at[1], w: p.w, h: p.h,
-        shape: p.shape, layer: d.kind === "pcb" ? WaffleLayers.padLayer(item, p) : p.layer, angle: (p.angle || 0) + (item.angle || 0), ...(typeof p.fn === "string" && p.fn ? {fn: p.fn} : {}), net: d.kind === "pcb" ? item.pinNets?.[p.number] ?? p.net ?? "" : undefined}));
+      return pinRows(d, item, def);
     }
     function pcbNets(d) {
       const counts = new Map(), add = n => { if (n) counts.set(n, (counts.get(n) || 0) + 1); };
@@ -904,13 +847,6 @@ globalThis.WaffleAPI = (() => {
     // validated, diffed into a proposal, approved (consent / review in the editor),
     // then applied to the live project in one edit, i.e. one undo step. Applying
     // re-checks every guard, so a change drafted against stale data is refused.
-    function fork(live, touched, library) {
-      const out = {...live, documents: live.documents.map(d => (touched === "all" || touched.has(d.id) ? JSON.parse(JSON.stringify(d)) : d)),
-        library: library ? JSON.parse(JSON.stringify(live.library)) : live.library};
-      // si-sim: project-level fields are copied too, so a dry run never writes through to the live project.
-      if (touched === "all") for (const k of Object.keys(out)) if (k !== "documents" && k !== "library" && out[k] !== null && typeof out[k] === "object") out[k] = JSON.parse(JSON.stringify(out[k]));
-      return out;
-    }
     // The checkpoint and the captured proposal never cross the worker boundary.
     const drafts = new Map();
     const DRAFT = Symbol(), MAX_DRAFT_BYTES = 8 * 1024 * 1024;
@@ -962,25 +898,14 @@ globalThis.WaffleAPI = (() => {
       return () => current() && !host.editInProgress?.() && (unchanged && unchanged() || project() === live &&
         docs.length > 0 && docs.every((d, i) => stamps[i] && globalThis.WaffleProposal.equal(stamps[i], stamp(d))));
     }
-    function change(label, mutate, touched, {mode, work, moved, current}) {
-      if (!allowed("edit")) throw Error(ext.id + " needs the propose:edits or write:edits permission to change the design.");
-      const live = project(), after = work || fork(live, touched, false);
-      const out = mutate(after) || {};
-      try { A.validate(after); } catch (e) { throw Error("The edit would leave the project invalid: " + e.message); }
-      const P = globalThis.WaffleProposal;
-      if (!P) throw Error("Proposals are unavailable in this build.");
-      let itemPairs;
-      if (moved?.size) {
-        const order = new Map(live.documents.map((d,n) => [d.id,n]));
-        itemPairs = [...moved].sort(([,a],[,b]) => order.get(a.d.id)-order.get(b.d.id) || a.at-b.at);
-      }
-      const {proposal} = P.build(live, after, {allowV1: false, tool: ext.id, summary: String(label), itemPairs});
+    // What becomes of a proposed change of the touched documents: kept for review (DRAFT), or reviewed and applied.
+    function conclude(label, {proposal, out}, touched, {mode, current}) {
       if (!proposal) return {applied: 0, ...out};
       if (mode === DRAFT) {
         const text = JSON.stringify(proposal);
         if (text.length > MAX_DRAFT_BYTES) throw Error("The proposed edit is too large to hold for review. Choose fewer objects.");
         while (drafts.size >= 32 || draftBytes + text.length > MAX_DRAFT_BYTES) forget(drafts.keys().next().value);
-        const id = A.id(), rows = P.inspect(proposal, live, 2000);
+        const id = A.id(), live = project(), rows = globalThis.WaffleProposal.inspect(proposal, live, 2000);
         drafts.set(id, {proposal, rows, label, valid: guardRevision(live, touched), epoch: options.editEpoch?.(), bytes: text.length});
         draftBytes += text.length;
         return {handle: id, total: proposal.ops.length, changes: rows.slice(0, 100).map(r => ({label: r.label.slice(0, 512), detail: r.detail.slice(0, 512)})), ...out};
@@ -1068,7 +993,12 @@ globalThis.WaffleAPI = (() => {
       // Schematic transforms can also reroute wires; mixed and structural edits use the full diff.
       const moved = ops.length <= 32 && ops.every(o => o?.op === "move") && work.documents.every(d => !docs.has(d.id) || d.kind === "pcb") ? new Map() : null;
       const active = host.documentId?.(), current = select && capture({revision: false});
-      const r = ops.length ? change(label, after => applyOps(after, ops, active, true, moved), docs, {mode, work, moved}) : {applied: 0, added: [], removed: 0};
+      const made = () => {
+        const out = applyOps(work, ops, active, true, moved), order = moved?.size && new Map(live.documents.map((d, n) => [d.id, n]));
+        const itemPairs = order ? [...moved].sort(([, a], [, b]) => order.get(a.d.id) - order.get(b.d.id) || a.at - b.at) : undefined;
+        return {proposal: C.proposal(live, work, {tool: ext.id, label, itemPairs}), out};
+      };
+      const r = ops.length ? conclude(label, made(), docs, {mode}) : {applied: 0, added: [], removed: 0};
       return then(r, res => {
         if (select && (res.applied || !ops.length) && current() && host.documentId?.() === active)
           host.select?.(select.filter(id => typeof id === "string"));
@@ -1082,9 +1012,8 @@ globalThis.WaffleAPI = (() => {
         const ops = o.ops.map(op => op?.op === "add" && op.item && !op.item.id ? {...op, item: {...op.item, id: A.id()}} : op);
         return commit(String(o.label || "Proposed edit"), ops, null, DRAFT);
       }
-      if (!["annotate.apply", "pour", "route", "fanout", "autoplace", "routePlan", "planes"].includes(action))
-        throw Error("Unknown proposal planner.");
-      return runFeature(action, {...o, dryRun: false}, DRAFT);
+      if (!C.find(action)?.plan) throw Error("Unknown proposal planner.");
+      return planned(action, {...o, dryRun: false}, DRAFT);
     }
     function reviewDraft(id) {
       const draft = drafts.get(id);
@@ -1168,27 +1097,20 @@ globalThis.WaffleAPI = (() => {
       if (!proposal) return {applied: 0, unchanged: true};
       return settle(proposal, label, {review: true});
     }
-    // AI placement, routing and plane proposals (autoplace.js): dryRun reports, else review.
-    function aiPlan(kind, o, request) {
-      const M = globalThis.WaffleAutoplace || globalThis.WaffleLazy?.need?.("WaffleAutoplace") || Promise.reject(Error("AI planning is unavailable in this build."));
-      return then(M, () => then(globalThis.WaffleAutoplace.ready(kind, o.dryRun ? null : docOf(o.doc), project()), () => {
+    // An edit that an engine plans. It depends on the whole design, including objects outside the selected rows.
+    function planned(method, o, mode) {
+      const call = C.find(method), request = editRequest({mode, current: capture({document: false})}), id = call?.whole ? null : board(o.doc).id;
+      return then(ask(method, id ? {...o, doc: id} : o, id, {request, draft: mode === DRAFT}), made => {
         const denied = request.denied();
-        if (denied) return denied;
-        const P = globalThis.WaffleAutoplace, id = o.doc;
-        if (o.dryRun) { const copy = JSON.parse(JSON.stringify(project())); return toPlain(P.feature(kind, copy, id, defs(), o)); }
-        return Promise.resolve().then(() => request.denied() || change(P.LABELS[kind],
-          after => toPlain(P.feature(kind, after, id, defs(), o)), new Set([id]), request)).finally(() => P.preview.clear());
-      }));
+        if (denied || !("proposal" in made)) return denied || made;
+        const off = made.shown && call.show(globalThis[call.engine], {defs: defs(), doc: docOf(id)}, made.shown);
+        const done = conclude(call.label, made, id ? new Set([id]) : "all", request);
+        if (off) Promise.resolve(done).then(off, off); // silent: the caller has the error
+        return done;
+      });
     }
-    function runFeature(action, o, mode) {
-      const request = editRequest({mode});
-      if (action !== "annotate.apply") o = {...o, doc:board(o.doc).id};
-      return featureEdits[action](o, request);
-    }
-    function writeFeature(name, label, request, doc, plan) {
-      return withFeature(name, f => change(label, after => plan(f, after, doc && documentById(after, doc)),
-        doc ? new Set([doc]) : "all", request), request);
-    }
+    // These answer later in every host unless the call only asks for a report.
+    const aiPlan = (method, o) => o.dryRun ? planned(method, o) : Promise.resolve().then(() => planned(method, o));
     // Schematic netlist: JSON for tools, SPICE text for simulators. Nets with the same name
     // join across sheets; ground names map to SPICE node 0. Models and subcircuits are the
     // simulator's job: X lines name the component value as the subcircuit.
@@ -1232,12 +1154,12 @@ globalThis.WaffleAPI = (() => {
     // ---- si-sim: read-only signal-integrity calls (simulation.*) for the Signal Integrity extension and
     // any other. The routed copper, stack-up and via data of one net; the field solver; IBIS models the
     // project stores in project.simulation (written only through reviewed proposals).
-    const SIM_LIMITS = {models: 64, neighbours: 5, tracks: 20000, neighbourTracks: 4000, neighbourWork: 2e7}; // neighbourWork: segment-pair tests on the UI thread
+    const MAX_MODELS = 64;
     const simRoot = () => { const s = project().simulation; return plain(s) ? s : {}; };
     const own = (o, k) => plain(o) && Object.prototype.hasOwnProperty.call(o, k);
     function simulationGet() {
       const s = simRoot(), models = plain(s.models) ? s.models : {};
-      const list = Object.keys(models).filter(k => /^[\w.-]{1,80}$/.test(k) && plain(models[k]) && typeof models[k].text === "string").slice(0, SIM_LIMITS.models).map(key => {
+      const list = Object.keys(models).filter(k => /^[\w.-]{1,80}$/.test(k) && plain(models[k]) && typeof models[k].text === "string").slice(0, MAX_MODELS).map(key => {
         const m = models[key];
         return {key, name: String(m.name || key).slice(0, 200), kind: String(m.kind || "ibis").slice(0, 20), size: m.text.length,
           sha256: typeof m.sha256 === "string" ? m.sha256.slice(0, 64) : null, added: typeof m.added === "string" ? m.added.slice(0, 40) : null,
@@ -1252,128 +1174,6 @@ globalThis.WaffleAPI = (() => {
       if (typeof key !== "string" || !own(models, key) || !plain(models[key]) || typeof models[key].text !== "string") return null;
       const m = models[key];
       return {key, name: String(m.name || key).slice(0, 200), kind: String(m.kind || "ibis").slice(0, 20), text: m.text};
-    }
-    // One net's routed copper with what a channel model needs. Modules load on first use.
-    function simulationChannel(name, o = {}) {
-      if (typeof name !== "string" || !name) throw Error("simulation.channel expects a net name.");
-      const d = board(o.doc), need = ["WaffleStackup", "WaffleImpedance", "WaffleRules", "WaffleNetIntent", "WaffleSignals"].filter(g => !globalThis[g]);
-      const go = () => channelOf(d, name, o);
-      const L = globalThis.WaffleLazy, wantStubs = !globalThis.WaffleViaStubs && L?.modules?.().includes("WaffleViaStubs");
-      if (L?.need && (need.length || wantStubs)) {
-        const current = capture();
-        return (need.length ? Promise.resolve(L.need(need)) : Promise.resolve())
-          .then(() => (wantStubs && !globalThis.WaffleViaStubs ? L.need("WaffleViaStubs").catch(() => null) : null))
-          .then(() => { checkRead(current); return go(); });
-      }
-      return go();
-    }
-    function channelOf(d, name, o) {
-      const D = defs(), ST = globalThis.WaffleStackup, IM = globalThis.WaffleImpedance, NI = globalThis.WaffleNetIntent;
-      const round = x => Math.round(x * 1e6) / 1e6;
-      let stackup = null;
-      if (ST) {
-        if (!NI) throw Error("simulation.channel needs the net intent module (net-intent.js) for the reference layers.");
-        // (each layer's references: the layers that carry return copper on either side, as si_analysis reads them)
-        const st = ST.get(d, D), layers = st.layers || [], copper = ST.referenceCopper(WaffleCopper.regions(d), d.items, NI.isSupply, d.outline);
-        let z = 0, er = 0, h = 0;
-        const out = [];
-        for (const l of layers) {
-          const t = Number(l.thickness) || 0;
-          if (l.type === "Signal" || l.type === "Plane") {
-            const g = IM?.geometry ? IM.geometry(layers, l.key, ST.references(layers, l.key, copper)) : null;
-            out.push({key: l.key, name: l.name, type: l.type, z: round(z + t / 2), t, geometry: g ? toPlain(g) : null});
-          } else if (l.type === "Dielectric" || l.type === "Adhesive") { er += (Number(l.dk) || 4.2) * t; h += t; }
-          z += t;
-        }
-        stackup = {thickness: round(z), er: h > 0 ? round(er / h) : 4.2, derived: !!st.derived, layers: out};
-      }
-      const items = d.items, tracks = [], vias = [], parts = [];
-      for (const i of items) {
-        if (i.kind === "track" && i.net === name && Array.isArray(i.points)) tracks.push({id: i.id, layer: i.layer, width: i.width || 0, points: i.points.map(p => [p[0], p[1]])});
-        else if (i.kind === "via" && i.net === name) vias.push({id: i.id, x: i.x, y: i.y, drill: i.drill || 0, diameter: i.diameter || 0, from: i.fromLayer || "Top", to: i.toLayer || "Bottom",
-          backdrill: plain(i.backdrill) ? toPlain(i.backdrill) : null});
-      }
-      if (tracks.length > SIM_LIMITS.tracks) throw Error("Net " + name + " has more than " + SIM_LIMITS.tracks + " tracks.");
-      // The Width rule's impedance profile per track: its cross-section as DRC and the Layer Stack Manager solve it
-      // (the profile's references, etch and coplanar ground gap), in stackup.profiles[id][layer]; track.profile = id.
-      const RL = globalThis.WaffleRules;
-      let diffPair = null;
-      if (RL?.diffPairs) {
-        try {
-          const pairs = RL.diffPairs(d, {project: project()}) || [];
-          const hit = pairs.find(x => x && (x.positive === name || x.negative === name));
-          if (hit) diffPair = {name: hit.name, mate: hit.positive === name ? hit.negative : hit.positive, role: hit.positive === name ? "P" : "N"};
-        } catch { diffPair = null; }
-      }
-      if (stackup && ST.profileValues && RL?.resolver && tracks.length) {
-        const profiles = {};
-        let q = null; try { q = RL.resolver(d, {project: project()}); } catch { q = null; }
-        for (const t of tracks) {
-          let id = null;
-          try {
-            id = (diffPair ? q?.("diffPairsRouting", {pairName: diffPair.name, layer: t.layer})?.impedance?.profile : null)
-              || q?.("width", {net: name, layer: t.layer})?.impedance?.profile || null;
-          } catch { id = null; }
-          if (!id) continue;
-          if (!profiles[id] || !(t.layer in profiles[id])) {
-            let v = null; try { v = ST.profileValues(d, id, t.layer, D); } catch { v = null; }
-            const {w, s, ...geom} = v?.geom || {};
-            (profiles[id] ||= {})[t.layer] = v?.geom ? toPlain(geom) : null;
-          }
-          if (profiles[id][t.layer]) t.profile = id;
-        }
-        if (tracks.some(t => t.profile)) stackup.profiles = profiles;
-      }
-      const VS = globalThis.WaffleViaStubs;
-      if (VS && vias.length) {
-        try {
-          const rows = new Map(VS.report(d, D).rows.map(r => [r.id, r]));
-          for (const v of vias) {
-            const r = rows.get(v.id);
-            if (r) v.stub = {top: r.stubTop, bottom: r.stubBottom, residual: r.residual ?? null, residualTop: r.residualTop ?? null, residualBottom: r.residualBottom ?? null, used: r.used || [], status: r.status};
-          }
-        } catch {}
-      }
-      const SG = globalThis.WaffleSignals;
-      if (!SG) throw Error("simulation.channel needs the signal model (signals.js) for the pin pairs of series parts.");
-      const pads = [];
-      for (const i of items) {
-        if (i.kind !== "part") continue;
-        const pn = i.pinNets ? Object.values(i.pinNets) : [];
-        if (!pn.includes(name)) continue;
-        const def = D.get(i.def), pins = partPins(i.id);
-        // series: the pin pairs a signal passes through, by the rule length tuning and xSignals follow (not `through`,
-        // a per-xSignal choice). rails: the pairs that end on a rail, with the rail's voltage where its net gives one
-        // (0 for a ground), so that a model need not read either from the net's name.
-        const pairs = SG.channelPairs(i, A.placedDefinition(D, i, d), project().signals);
-        const volts = n => (NI?.isGround?.(n) ? 0 : NI?.voltage?.(n) ?? null);
-        parts.push({id: i.id, ref: i.ref, value: i.value || "", def: i.def, defName: def?.name || "", parameters: plain(i.parameters) ? toPlain(i.parameters) : {},
-          pins: pins.map(p => ({pin: String(p.number), name: p.name || "", net: p.net || "", x: p.x, y: p.y, layer: p.layer, w: p.w, h: p.h})),
-          series: pairs.series.map(([a, b]) => [String(a), String(b)]),
-          rails: pairs.rails.map(([a, b]) => ({signal: String(a), rail: String(b), volts: volts(i.pinNets?.[b])}))});
-        for (const p of pins) if (p.net === name) pads.push({part: i.id, ref: i.ref, pin: String(p.number), name: p.name || "", x: p.x, y: p.y, w: p.w, h: p.h, layer: p.layer, shape: p.shape});
-      }
-      const neighbours = [];
-      let work = 0, truncated = false;
-      const reach = Math.max(0, Math.min(SIM_LIMITS.neighbours, Number(o.neighbours) || 0));
-      if (reach > 0 && tracks.length) {
-        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
-        for (const t of tracks) for (const [x, y] of t.points) { bx0 = Math.min(bx0, x); by0 = Math.min(by0, y); bx1 = Math.max(bx1, x); by1 = Math.max(by1, y); }
-        const own2 = tracks.map(t => ({layer: t.layer, w: t.width, pts: t.points}));
-        const segD = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
-        const close = (t, w) => own2.some(s => s.layer === t.layer && s.pts.some((p, k) => k > 0 && t.points.some((q, j) => {
-          if (++work > SIM_LIMITS.neighbourWork) { truncated = true; return true; }
-          const lim = reach + (s.w + w) / 2;
-          if (segD(q, s.pts[k - 1], p) <= lim) return true;
-          return j > 0 && (segD(s.pts[k - 1], t.points[j - 1], q) <= lim || segD(p, t.points[j - 1], q) <= lim);
-        })));
-        for (const i of filterItems({doc: d.id, kind: "track", bounds: [bx0 - reach - 1, by0 - reach - 1, bx1 + reach + 1, by1 + reach + 1], count: true})) {
-          if (i.net === name || !i.net || !Array.isArray(i.points) || neighbours.length >= SIM_LIMITS.neighbourTracks) continue;
-          if (truncated) break;
-          if (close(i, i.width || 0) && !truncated) neighbours.push({net: i.net, id: i.id, layer: i.layer, width: i.width || 0, points: i.points.map(p => [p[0], p[1]])});
-        }
-      }
-      return {net: name, ...(diffPair ? {diffPair} : {}), doc: {id: d.id, name: d.name}, stackup, tracks, vias, pads, parts, neighbours, neighboursTruncated: truncated, clearance: Number(o.clearance) > 0 ? Number(o.clearance) : 0.25};
     }
     // The 2D field solver for one cross-section (WaffleFieldSolver, in its own worker). Results are cached
     // for the session; at most a few solves are queued per caller.
@@ -1570,41 +1370,6 @@ globalThis.WaffleAPI = (() => {
       if (ui?.decorate) ui.decorate(ext, d.id, list);
       return {document: d.id, count: list.length};
     }
-    function runDRC(o = {}) {
-      const doc = board(o.doc), current = capture();
-      return withFeature("drc", batch => {
-        const rules = o.rules || globalThis.WaffleRules?.stored(doc, project()) || undefined;
-        return then(globalThis.WaffleDRC?.prepare?.(rules), () => {
-          checkRead(current);
-          return toPlain(batch(board(doc.id), defs(), rules, {project:project(), types:o.types, limit:o.limit}));
-        });
-      });
-    }
-    const featureEdits = {
-      "annotate.apply": (o, request) => writeFeature("annotate", "Annotate", request, null, (f, after) => {
-        const plan = f(after, o);
-        return {report: toPlain(WaffleAnnotate.apply(after, plan, o)), ...(request.mode === DRAFT ? {annotation: plan.rows.filter(r => r.changed).slice(0, 200).map(r => ({id:r.id, sheet:r.sheetName, current:r.current, proposed:r.proposed}))} : {})};
-      }),
-      "pour": (o, request) => withFeature("pour", P => {
-        const context = {project: project()}, board = docOf(o.doc);
-        // The modules the board's copper rules need are loaded first.
-        return then(P.queryPending(board, context) ? P.queryReady(board, context) : undefined, () => writeFeature("pour", "Repour polygons", request, o.doc,
-          (f, after, d) => ({report: toPlain(f.apply(d, defs(), {...o, project: after}))})));
-      }, request),
-      "route": (o, request) => writeFeature("route", "Autoroute", request, o.doc, (f, after, d) => {
-        const plan = f(d, defs(), {...o, project: after});
-        WaffleAutorouter.apply(d, plan);
-        return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
-      }),
-      "fanout": (o, request) => writeFeature("fanout", "Fanout", request, o.doc, (f, after, d) => {
-        const plan = f(d, defs(), {...o, project: after});
-        d.items.push(...plan.add);
-        return {report: toPlain(plan.report ?? {added: plan.add?.length ?? 0})};
-      }),
-      "autoplace": (o, request) => aiPlan("place", o, request),
-      "routePlan": (o, request) => aiPlan("route", o, request),
-      "planes": (o, request) => aiPlan("planes", o, request),
-    };
     const handlers = {
       "project.info": [R, () => {
         const p = project();
@@ -1654,11 +1419,11 @@ globalThis.WaffleAPI = (() => {
       }],
       "query.connectivity": [R, (o = {}) => {
         const d = docOf(o.doc);
-        if (d.kind === "pcb") return withFeature("connectivity", f => toPlain(f(d, defs())));
+        if (d.kind === "pcb") return ask("query.connectivity", o, d.id);
         const c = A.connectivity(d, defs());
         return {nets: c.nets, byPin: Object.fromEntries(c.byPin), byWire: Object.fromEntries(c.byWire), byTag: Object.fromEntries(c.byTag)};
       }],
-      "rules.query": [R, (type, o = {}) => withFeature("rules", f => toPlain(f(board(o.doc), type, o, {project: project()})))],
+      "rules.query": [R, (type, o = {}) => ask("rules.query", {type, where: o}, board(o.doc).id)],
       "rules.get": [R, (o = {}) => { const d = docOf(o.doc); return globalThis.WaffleRules?.stored(d, project()) || globalThis.WaffleRules?.defaults() || null; }],
       "transaction.commit": [E, commit],
       "proposals.draft": [E, draft],
@@ -1743,45 +1508,34 @@ globalThis.WaffleAPI = (() => {
       "files.pickText": [U, pickText],
       "simulation.get": [R, simulationGet],
       "simulation.model": [R, simulationModel],
-      "simulation.channel": [R, simulationChannel],
+      "simulation.channel": [R, (net, o = {}) => {
+        if (typeof net !== "string" || !net) throw Error("simulation.channel expects a net name.");
+        return ask("simulation.channel", {...o, net}, board(o.doc).id);
+      }],
       "simulation.fieldSolve": [R, simulationFieldSolve],
+      "jobs.run": [N, (id, args = null) => { if (!options.job) throw Error("Only an extension can run the jobs it declares."); return options.job(String(id), args); }],
       "assets.read": [N, path => { if (!options.assets) throw Error("This context has no bundled assets."); return options.assets(String(path)); }],
       "external.tools": [X, () => (options.external ? options.external.tools(ext) : {available: false, reason: EXTERNAL_UNAVAILABLE, tools: []})],
       "external.run": [X, (tool, o = {}) => { const run = cleanExternalRun(tool, o); if (!options.external) throw Error(EXTERNAL_UNAVAILABLE); return options.external.run(ext, run); }],
       "external.cancel": [X, runId => (options.external ? options.external.cancel(ext, String(runId ?? "")) : false)],
       "external.configure": [X, tool => { if (!options.external) throw Error(EXTERNAL_UNAVAILABLE); return options.external.configure(ext, String(tool ?? "")); }],
-      "features.list": [N, () => Object.keys(modules).filter(k => modules[k]() || globalThis.WaffleLazy?.modules?.().includes(FEATURE_GLOBALS[k]))],
-      "bom": [R, (settings = {}) => withFeature("bom", bom => {
-        const p = project(), current = capture();
-        return then(bom.prepare(p, settings), () => {
-          checkRead(current);
-          // For a script, board names the board the project's BOM is compared with.
-          return toPlain(bom.report(p, {...settings, board: undefined, pair: settings.board}));
-        });
-      })],
-      "drc": [R, runDRC],
-      "erc": [R, (o = {}) => withFeature("erc", f => toPlain(f(project(), o)))],
-      "annotate.plan": [R, (o = {}) => withFeature("annotate", f => toPlain(f(project(), o)))],
-      "annotate.apply": [E, (o = {}) => runFeature("annotate.apply", o)],
-      "pour": [E, (o = {}) => runFeature("pour", o)],
-      "route": [E, (o = {}) => runFeature("route", o)],
-      "fanout": [E, (o = {}) => runFeature("fanout", o)],
-      "autoplace": [E, (o = {}) => runFeature("autoplace", o)],
-      "routePlan": [E, (o = {}) => runFeature("routePlan", o)],
-      "planes": [E, (o = {}) => runFeature("planes", o)],
-      "length": [R, (o = {}) => withFeature("length", f => {
-        const d = board(o.doc), opts = {...o};
-        delete opts.doc;
-        const r = toPlain(f(d, defs(), opts));
-        // Per-segment detail is large; it is returned only on request.
-        const rows = Array.isArray(r) ? r.map(e => (Array.isArray(e) ? {net: e[0], ...e[1]} : {...e, net: e.net ?? e.key})) : r;
-        if (Array.isArray(rows) && !o.segments) for (const e of rows) if (Array.isArray(e.segments)) { e.segmentCount = e.segments.length; delete e.segments; }
-        return Array.isArray(rows) && o.nets ? rows.filter(e => o.nets.includes(e.net)) : rows;
-      })],
-      "stackup": [R, (o = {}) => toPlain(globalThis.WaffleStackup?.stored?.(board(o.doc)) ?? null)],
-      "outputs.build": [R, (o = {}) => withFeature("outputs", build => { const r = build(project(), board(o.doc).id, o); return {name: r.name, warnings: toPlain(r.warnings), files: r.files.map(f => ({name: f.name, kind: f.kind, title: f.title, content: f.content}))}; })],
-      "outputs.gerber": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /gerber|copper|mask|paste|silk|outline|mech/i.test(f.kind + " " + f.name) && !/drill|\.drl|\.xln/i.test(f.name)); return r; })],
-      "outputs.drill": [R, (o = {}) => then(handlers["outputs.build"][1](o), r => { r.files = r.files.filter(f => /drill|\.drl|\.xln/i.test(f.kind + " " + f.name)); return r; })]
+      "features.list": [N, () => Object.keys(FEATURES).filter(k => usable(FEATURES[k]))],
+      "bom": [R, (settings = {}) => ask("bom", settings)],
+      "drc": [R, (o = {}) => ask("drc", o, board(o.doc).id)],
+      "erc": [R, (o = {}) => ask("erc", o)],
+      "annotate.plan": [R, (o = {}) => ask("annotate.plan", o)],
+      "annotate.apply": [E, (o = {}) => planned("annotate.apply", o)],
+      "pour": [E, (o = {}) => planned("pour", o)],
+      "route": [E, (o = {}) => planned("route", o)],
+      "fanout": [E, (o = {}) => planned("fanout", o)],
+      "autoplace": [E, (o = {}) => aiPlan("autoplace", o)],
+      "routePlan": [E, (o = {}) => aiPlan("routePlan", o)],
+      "planes": [E, (o = {}) => aiPlan("planes", o)],
+      "length": [R, (o = {}) => ask("length", o, board(o.doc).id)],
+      "stackup": [R, (o = {}) => ask("stackup", o, board(o.doc).id)],
+      "outputs.build": [R, (o = {}) => ask("outputs.build", o, board(o.doc).id)],
+      "outputs.gerber": [R, (o = {}) => ask("outputs.gerber", o, board(o.doc).id)],
+      "outputs.drill": [R, (o = {}) => ask("outputs.drill", o, board(o.doc).id)]
     };
     // Throws unless the extension holds the permission `method` needs (the host checks this
     // before size work that only a permitted caller may ask for).
@@ -1825,7 +1579,7 @@ globalThis.WaffleAPI = (() => {
     // design, the view or the selection, or run a command that does, and is refused.
     const OWN = new Set(["proposals.discard", "proposals.fields", "motion.inspect", "units.get", "features.list", "settings.get", "events.subscribe",
       "commands.register", "commands.unregister", "commands.list", "storage.get", "storage.set", "storage.delete", "storage.keys",
-      "files.export", "files.pickText", "assets.read", "external.tools", "external.run", "external.cancel", "external.configure",
+      "files.export", "files.pickText", "assets.read", "jobs.run", "external.tools", "external.run", "external.cancel", "external.configure",
       "ui.showMessage", "ui.setStatus", "ui.clearStatus", "ui.registerPanel", "ui.setPanel", "ui.showPanel", "ui.closePanel",
       "ui.addMenuItem", "ui.addActiveBarButton", "ui.showInputBox", "ui.showQuickPick", "ui.confirm", "ui.decorations.clear"]);
     // A folder project loads its members and definitions on demand. A call that reads or edits the project
@@ -1889,13 +1643,6 @@ globalThis.WaffleAPI = (() => {
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
     return {api, call, commandCurrent, assertAllowed, registry, handlers, env};
-  }
-
-  // The v1 wire format uses IDs. A deleted ID must not bind to a namesake.
-  function documentById(project, id) {
-    const d = project.documents.find(d => d.id === id);
-    if (!d) throw Error("Unknown document " + id + ".");
-    return d;
   }
 
   // ------------------------------------------------------------ headless host

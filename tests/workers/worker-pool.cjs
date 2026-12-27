@@ -93,8 +93,7 @@ require("../support/async-suite.cjs")(async () => {
   delete globalThis.WafflePower;
   const logged = [], told = [];
   globalThis.WaffleDiagnostics = {get performance() { return diagnostics.performance; },
-    record: (kind, type) => logged.push(kind + ":" + type)};
-  globalThis.WaffleNavHost = {info: m => told.push(m)};
+    record: (kind, type, notice) => { logged.push(kind + ":" + type); if (notice) told.push(notice); }};
   let localRuns = 0;
   const dog = W.create("hang-test", () => "", {size: 1, watchdogMs: 40, local: x => { localRuns++; return x; }});
   assert.equal(W.WATCHDOG_MS > 0, true, "pools have a watchdog by default");
@@ -190,7 +189,7 @@ require("../support/async-suite.cjs")(async () => {
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();
-  delete globalThis.WaffleDiagnostics; delete globalThis.WaffleNavHost;
+  delete globalThis.WaffleDiagnostics;
 
   // Real solver entry: blob construction rejects, the file worker is the fallback, cancel
   // rejects, and the object URL stays until 30000 ms. A successful sibling releases too.

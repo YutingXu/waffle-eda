@@ -19,7 +19,9 @@
 //   worker → main  ready   call {rid, ext, method, args}   done {cid, ok, value, error}
 //                  log {ext, level, text}   beat {busy}
 // The host binds every message to the worker it came from; `ext` fields are informational.
-globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, facade, config, port) {
+// With config.job the worker runs one declared job (contributes.jobs) and speaks the job host's protocol instead
+// (job-host.js); `place` is WaffleDesignCopy.place, which puts the parts of its input together.
+globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, facade, config, port, place) {
   "use strict";
   config = config || {};
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -251,28 +253,32 @@ globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, 
     const fn = new Function(...params, ...SHADOW, '"use strict";\n' + source);
     return fn(...values, ...SHADOW.map(() => undefined));
   }
-  async function activate(m) {
-    const entry = context(m.ext);
-    // A small CommonJS loader over the package's own .js/.json files.
-    const files = m.files || {}, cache = new Map();
+  // A small CommonJS loader over the package's own .js/.json files, with these names in each file's scope. `main` may
+  // come apart from the files, as `source`.
+  function loader(files, main, source, names = {}) {
+    const cache = new Map();
     const dir = path => path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
     const resolve = (from, spec) => {
       if (!/^\.{1,2}\//.test(spec)) throw Error("Extensions can only require files from their own package (" + spec + ").");
       const parts = (dir(from) + spec).split("/"), out = [];
       for (const part of parts) { if (part === "..") out.pop(); else if (part && part !== ".") out.push(part); }
       const path = out.join("/");
-      for (const p of [path, path + ".js", path + "/index.js"]) if (own(files, p) || p === m.main) return p;
+      for (const p of [path, path + ".js", path + "/index.js"]) if (own(files, p) || p === main) return p;
       throw Error("Cannot find " + spec + " from " + from + ".");
     };
-    const load = (path, source) => {
+    const load = path => {
       if (cache.has(path)) return cache.get(path).exports;
       if (/\.json$/.test(path)) { const v = JSON.parse(files[path]); cache.set(path, {exports: v}); return v; }
       const module = {exports: {}};
       cache.set(path, module);
-      evaluate(source ?? files[path], ["exports", "module", "require", "api", "console"], [module.exports, module, spec => load(resolve(path, spec)), entry.api, entry.console]);
+      evaluate(path === main && source !== undefined ? source : files[path], ["exports", "module", "require", ...Object.keys(names)], [module.exports, module, spec => load(resolve(path, spec)), ...Object.values(names)]);
       return module.exports;
     };
-    entry.module = load(m.main || "main.js", m.source);
+    return load(main);
+  }
+  async function activate(m) {
+    const entry = context(m.ext);
+    entry.module = loader(m.files || {}, m.main || "main.js", m.source, {api: entry.api, console: entry.console});
     const ctx = Object.freeze({extensionId: m.ext.id, settings: m.settings || {}, subscriptions: entry.subscriptions});
     if (typeof entry.module.activate === "function") await entry.module.activate(entry.api, ctx);
     return {commands: [...entry.env.commands.keys()]};
@@ -379,6 +385,26 @@ globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, 
       case "script": return settle(m.cid, () => script(m));
       case "event": return event(m);
     }
+  }
+  if (config.job) {
+    const given = {};
+    const solve = async (id, {entry, files, args, resultBytes}) => {
+      let said = -Infinity;
+      // At most 20 a second reach the editor; the last one before a pause may be left out.
+      const progress = value => { if (now() - said >= 50) { said = now(); post({type: "progress", id, value: toPlain(value)}); } };
+      const run = loader(files, entry.replace(/^\.\//, "")).run;
+      if (typeof run !== "function") throw Error("A job's entry file must export run(input, {progress}).");
+      const text = JSON.stringify(toPlain(await run({...given.input, args}, Object.freeze({progress}))) ?? null);
+      if (text.length > resultBytes) throw Error("The job's result is larger than its limit of " + resultBytes + " bytes.");
+      return text;
+    };
+    const fail = (id, error) => post({type: "error", id, message: errorOf(error).message});
+    listen(({data: m}) => {
+      if (m?.type === "init") { place(given, m.part); post({type: "more", id: m.id}); }
+      else if (m?.type === "solve") solve(m.id, m.job).then(value => post({type: "result", id: m.id, value}), error => fail(m.id, error));
+    });
+    post({type: "ready"});
+    return;
   }
   listen(e => { enter(); for (const m of e.data?.batch || []) handle(m); });
   send({t: "ready"});

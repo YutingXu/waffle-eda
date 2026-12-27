@@ -118,15 +118,18 @@ globalThis.WaffleDiagnostics = (() => {
     }
     return totals;
   }
+  function say(text) {
+    try { G.WaffleNavHost?.info?.(text); }
+    catch { /* the editor may be starting */ }
+  }
   function notify(at = now()) {
     if (at - lastNotice < 30000) return;
     lastNotice = at;
-    try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash diagnostics."); }
-    catch { /* the editor may be starting */ }
+    say("Internal error. See Help › Troubleshooting › Crash diagnostics.");
   }
   // An error marked quiet is an expected refusal: a command that lets one through is answered with its reason.
   function refusal(error) {
-    if (error?.quiet) G.WaffleNavHost?.info?.(error.message);
+    if (error?.quiet) say(error.message);
     return !!error?.quiet;
   }
   function noteError(error, handled = false) {
@@ -167,7 +170,9 @@ globalThis.WaffleDiagnostics = (() => {
     clearFailures,
     failed,
     autosaveFailure(kind) { if (autosaveKinds.has(kind)) increment("autosaveFailures"); },
-    record(kind) {
+    // notice: what the user hears of it, if anything.
+    record(kind, name, notice) {
+      if (notice) say(notice);
       const key = workerKinds.get(kind);
       if (!key) return false;
       increment(key);

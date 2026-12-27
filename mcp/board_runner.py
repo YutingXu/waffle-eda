@@ -52,6 +52,11 @@ class ModuleTable(dict):
         raise TypeError(f"Register engine module {name!r} with MODULES[name] = entry; setdefault would hide a second entry.")
 
 
+API_CALLS = {name + "-calls": "packages/" + path for name, path in {
+    "drc": "drc/drc-calls", "erc": "erc/erc-calls", "bom": "bom/bom-calls", "annotate": "annotate/annotate-calls",
+    "connectivity": "connectivity/connectivity-calls", "output": "fab-outputs/output-calls", "length": "pcb-routing/length-calls",
+    "stackup": "pcb-stackup/stackup-calls", "pour": "pcb-pours/pour-calls", "autorouter": "pcb-autorouter/autorouter-calls",
+    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls"}.items()}
 MODULES = ModuleTable({
     "headless": (HERE / "headless.js", (), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
@@ -251,6 +256,9 @@ MODULES = ModuleTable({
     "command-rows": _app("shell/commands-keymap/command-rows"),
     "keymap": _app("shell/commands-keymap/keymap", "theme", "command-rows"),
     "extensions": _app("shell/extension-host/extensions", "keymap", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "job-host": _app("shell/loader-workers/job-host", "worker-pool", "jobs", "diagnostics"),
+    "worker-pool": _app("shell/loader-workers/worker-pool"),
+    "extension-jobs": _app("shell/extension-host/extension-jobs", "job-host", "design-copy", "api-calls"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("kernel/records/table-data", "source-file"),
@@ -374,9 +382,12 @@ MODULES = ModuleTable({
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
-    # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
-    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+    # The design's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
+    "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
+    # What the worker with a copy of the open design can run: a release, and the engine calls of WaffleAPI.
+    "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -413,8 +424,14 @@ MODULES = ModuleTable({
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),
     "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "region-limits", "fanout", optional=True),
+    "autoplace": _app("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape", "board-edit", optional=True),
+    "route-planner": _app("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router", optional=True),
+    "plane-planner": _app("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
-    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
+    # Each package's calls of WaffleAPI (api-calls.js). They load without their engine, which they name; a caller lists it.
+    "api-calls": _app("kernel/runtime/api-calls", "model", "jobs", "proposal"),
+    **{name: _app(path, "api-calls") for name, path in API_CALLS.items()},
+    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),

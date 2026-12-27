@@ -30,7 +30,7 @@ for (const file of ["query-exchange", "parts", "undo-store", "finding-table", "l
   "translator-table", "translator-registry", "base64", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "link-record", "format-2-model", "folder-project"]) require(appFile(file + ".js"));
 from("release.js"); from("import-worker-client.js");
 G.WaffleDiagnostics = {performance: null}; G.WaffleNavHost = {afterWorkspaceGesture: copy => copy()};
-for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.release, "shell/loader-workers/job-host.js", "packages/translator-worker/translator-jobs.js"]) require(path.join(app, file));
+for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.design, "shell/loader-workers/job-host.js", "packages/translator-worker/translator-jobs.js"]) require(path.join(app, file));
 require(path.join(app, "drc-worker-source.js"));
 G.WaffleWorkerPool = {
   script: name => script(name.startsWith("file:") ? fileURLToPath(name) : path.join(app, name)),
@@ -94,7 +94,7 @@ test("the worker of a release", async () => {
   const b = design(), set = {name: "Release", board: b.doc.id, folder: "Out", outputs: [{id: "x", kind: "ipc2581", enabled: true, options: {}}]};
   const options = {date, revision: "A", force: true, git: {available: false}};
   const make = async () => {
-    const host = WaffleJobHost.open({init: () => WaffleReleaseJobs.design(b.project, {files: WaffleTranslatorWorkerModules.release, settings: WaffleTranslatorClient.userSettings()})});
+    const host = WaffleJobHost.open({init: () => WaffleDesignCopy.design(b.project, {files: WaffleTranslatorWorkerModules.design, settings: WaffleTranslatorClient.userSettings()})});
     try {
       const {value} = await host.run("release.package", {ref: set, options, given: [], drawn: []}).done, file = value.files.find(f => /ipc.*xml|\.xml/i.test(f.name));
       return {notes: value.packages[0].report.outputs[0].warnings, text: typeof file.data === "string" ? file.data : new TextDecoder().decode(file.data)};

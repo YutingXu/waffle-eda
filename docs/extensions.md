@@ -194,6 +194,37 @@ VS Code language extension uses an interpreter path:
 - Only the desktop app runs programs (macOS; the Linux and Windows hosts carry the same code but
   are not yet tested). In the browser, `api.external.tools()` reports `available: false`.
 
+### Long work
+
+A calculation that can take more than a moment is declared as a job. It runs in a worker of its own, so your commands
+and the editor stay free, and after a second the user sees its progress with **Cancel**. `extensions/examples/teardrop-audit` has one.
+
+```json
+"contributes": {"jobs": [{"id": "audit", "title": "Teardrop audit", "entry": "audit.js",
+                          "input": {"tracks": ["items.list", {"kind": "track", "fields": ["id", "points", "net"]}]},
+                          "merge": "replace", "limits": {"ms": 120000}, "progress": true}]}
+```
+
+`api.jobs.run("audit", args)` starts it and resolves to its result. The entry file exports the work:
+
+```js
+exports.run = function ({tracks, args}, {progress}) {   // may be async
+  progress({done: 1, total: tracks.length, label: "Checking tracks"});
+  return {count: tracks.length};
+};
+```
+
+- `input` names the API reads that the editor makes for the job when it starts, each as `[method, ...arguments]`, with your
+  extension's own permissions. The job has no `api` and no network: only these, `args`, and `require` for the package's own files.
+  When the design changes before a job with an `input` ends, its answer is refused as every read's is.
+- `merge` says what a second run does while one is at work: `replace` ends it (the default), `queue` waits for it, and `join`
+  gives its answer to a run with the same `args`; one with other `args` waits.
+- `limits`: `ms` for the whole run (60,000 when left out, at most 600,000), `silenceMs` without progress (30,000, at most 60,000)
+  and `resultBytes` for the result as JSON (1,000,000, at most 8,000,000). More than the most counts as the most.
+- `progress: true` says that the job reports how far it is. Without it the bar has no measure.
+- Your command's own time limit stands still while it waits for a job, and for the editor's engines (`api.drc()`, `api.route()`
+  and the like). Stopping or disabling the extension, and closing the project, end the job too.
+
 ### Panel UI kit
 
 Panels are declarative: `heading`, `text`, `code`, `kv`, `button`, `buttons`, `list`, `table`,
@@ -237,6 +268,6 @@ HTML view type: extension text is always shown as text.
 
 - [ ] Fewest permissions; no `write:edits` unless direct edits are the point.
 - [ ] Any `network:` host is named in the README, with what is sent there.
-- [ ] Work stays well under the 5 s command limit, or you set `timeoutMs` and `"worker": "dedicated"`.
+- [ ] Work stays well under the 5 s command limit, or is a declared job (section 4, Long work).
 - [ ] Subscriptions are pushed into `context.subscriptions` so they are disposed.
 - [ ] No secrets in `project.extensions` or in example projects.

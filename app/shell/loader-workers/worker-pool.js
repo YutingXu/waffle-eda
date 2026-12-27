@@ -52,14 +52,11 @@ globalThis.WaffleWorkerPool = (() => {
   class Crashed extends Error { constructor(name) { super("The background task " + name + " crashed in two workers."); this.crashed = true; } }
   const told = new Map();
   function report(kind, name) {
-    try { globalThis.WaffleDiagnostics?.record?.(kind, name); } catch { /* no log */ }
-    const now = Date.now();
-    if (now - (told.get(kind + name) || -Infinity) < 60000) return;
-    told.set(kind + name, now);
-    try {
-      globalThis.WaffleNavHost?.info?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
-        : "A background task (" + name + ") stopped. Waffle restarted it; the editor kept running.");
-    } catch { /* no editor */ }
+    const now = Date.now(), again = now - (told.get(kind + name) || -Infinity) < 60000;
+    if (!again) told.set(kind + name, now);
+    const notice = kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
+      : "A background task (" + name + ") stopped. Waffle restarted it; the editor kept running.";
+    try { globalThis.WaffleDiagnostics?.record?.(kind, name, again ? "" : notice); } catch { /* no log */ }
   }
   // One trusted Blob launch. The object URL lives for 30s after it is created, including when
   // Worker construction throws, then it is revoked. undefined: Blob workers are blocked here.

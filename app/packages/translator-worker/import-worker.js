@@ -1,6 +1,6 @@
 "use strict";
 
-// The worker of the page's translations and releases (WaffleJobHost), as a file and embedded for the desktop.
+// The worker of the page's translations and releases, and of extensions' engine calls (WaffleJobHost), as a file and embedded for the desktop.
 // Every script name below comes from the packaged build. Selected files are always data.
 (() => {
   const loaded = new Set();
@@ -75,17 +75,25 @@
     exporting = model; if (!same) exports++;
     try { return run(); } finally { exporting = null; }
   }
-  // A release's own worker: the open design comes in parts, then each request is a work on it.
+  // The worker of a release, or of extensions' engine calls: the open design comes in parts, then each request is a work on it.
   // It loads the scripts that the page has, so that a check here is the page's check.
   // Its design stays as it is between requests, so they share one journal version, but for the revision record.
-  let release = null;
+  const pageScripts = files => { const have = new Set(files); scripts(WaffleTranslatorWorkerModules.design.filter(name => have.has(name))); };
   function take(part) {
-    if (part.files) { const have = new Set(part.files); scripts(WaffleTranslatorWorkerModules.release.filter(name => have.has(name))); release = WaffleReleaseJobs; settings = part.settings; apply(); }
-    release.take(part);
+    if (part.files) { pageScripts(part.files); settings = part.settings; apply(); exports++; }
+    WaffleDesignCopy.take(part);
   }
   function releaseWork(work, job, progress) {
     if (work === "release.freeze") modules(["revision-store"]);
-    return journalled(release.project(), () => release.compute(work, job, progress), release.sameRecord(job.revision));
+    return journalled(WaffleDesignCopy.project(), () => WaffleReleaseJobs.compute(work, job, progress), WaffleReleaseJobs.sameRecord(job.revision));
+  }
+  // An engine call of an extension on the same copy. files: the scripts that the page has now, which may be more than then.
+  let defs = null, defsOf = null;
+  function apiCall(method, {files, ...input}, progress) {
+    pageScripts(files);
+    const project = WaffleDesignCopy.project();
+    if (defsOf !== project) { defs = WaffleAPICalls.defsOf(project); defsOf = project; }
+    return journalled(project, () => WaffleAPICalls.compute(method, input, {project, defs}, progress), true);
   }
   function translate(data, progress) {
     negation = data.negation; letterText();
@@ -126,7 +134,7 @@
     try {
       if (type === "init") { take(part); self.postMessage({type: "more", id}); return; }
       const progress = value => self.postMessage({type: "progress", id, value});
-      answer(id, work === "translate" ? translate(job, progress) : releaseWork(work, job, progress));
+      answer(id, work === "translate" ? translate(job, progress) : work.startsWith("api.") ? apiCall(work.slice(4), job, progress) : releaseWork(work, job, progress));
     } catch (error) {
       const code = error?.code;
       self.postMessage({type: "error", id, ...(typeof code === "string" && {code}),
