@@ -173,6 +173,28 @@ A save that freezes a revision writes new packs of the chunks no kept pack holds
 
 Releases 0.8.0 to 0.8.7 keep these settings as unknown settings byte for byte through their own edits, and their closure carries the packs. The settings are not named `revisions`: those releases read a `revisions` setting as their own and refuse a project whose chunks they cannot see.
 
+### Product assemblies
+
+A product made of boards of other projects is an ordinary project with more project settings, one for each row (a beta feature, `butter.assemblies`). The other projects, its children, are referenced and never copied. The key of a row is `assembly.<uuid>` or `interface.<uuid>`, so rows added on two branches stay apart. Rows have no order.
+
+```json
+{"format":"waffle-assembly-1","type":"source","name":"Card","project":{"id":"…","path":"../Card/Card.waffle"},"pcb":"…","revision":{"id":"…","root":"9f8d6373…","letter":"A"}}
+{"format":"waffle-assembly-1","type":"instance","name":"Left","source":"…","variant":null,"pose":{"datum":null,"on":{"instance":"…","contact":"…"},"at":[0,0,3350000],"turn":[180,0,0]}}
+{"format":"waffle-assembly-1","type":"mate","name":"Bay 1","from":["…","…"],"to":["…","…"],"pins":[{"from":"…","to":"…","via":"…"}],"harness":{"name":"Lead","parts":[{"id":"…","comment":"1k","footprint":"0603","mpn":"…","manufacturer":"…","quantity":1}]}}
+{"format":"waffle-interface-1","name":"Edge","pcb":"…","contacts":[{"id":"…","name":"P3","role":"identification","required":true,"ownerId":"…","terminal":"3","land":true}]}
+```
+
+| Row | What it holds |
+|---|---|
+| `source` | One board of a child at one revision. `project.id`, `pcb` and `revision` (`id` and `root`, or `"working"` for the saved design) say which. `project.path` is relative to the product's folder. It is a hint for finding the project and grants no access. `letter` and `name` are labels for a child that cannot be read. |
+| `instance` | One installed board: its `source`, and the `variant` that is installed, by ID, or `null` for the base design. The child's active variant is not followed. `pose` is optional: the contact `datum` of this board (`null` for its origin) is put on a contact of another instance (`on`, `null` for the product's origin), moved by `at` in nanometres and turned by `turn` in degrees about X, then Y, then Z. |
+| `mate` | A connection of two interfaces, each named as `[instance, interface]`. `pins` pairs their contacts by ID. Without `harness` the boards touch. With it a cable joins them, and `via` names the part of `harness.parts` that a wire runs through. |
+| `interface` | The contacts one board offers, kept in the child and frozen with its revisions. A contact is a pad by its owner (`ownerId`) and pad number (`terminal`), or a free pad by `ownerId` alone. `land` marks bare copper that stays when the part is not fitted. With `project`, the ID of a child, the row is kept in the product, for a board that was released without one. |
+
+A reader checks each row on its own. A damaged row, or one over a limit (64 sources, 200 instances, 500 mates, 64 interfaces for a board, 2,000 contacts for an interface), is reported and the project still opens. Keep unknown fields of a row that is edited. A row with another `format` or `type` is from a newer version: keep it as it is, and do not edit the assembly. Releases without this feature keep all these rows as unknown settings.
+
+The record of a product's release is an ordinary `release` row with the job `Assembly` and one more field, `build`: the `quantity`, a hash of the connection `report`, and for each installed board its project, board, revision, variant and, when its files are the same, the ID of the child's own release.
+
 ## Rule scopes
 
 The first Apricot build stores native query language version 1 in format **2.0**. Each manifest `rule` owns `value.scope` and its stable ID. Clearance, same-net clearance, short-circuit, creepage, return-path via, parallel-segment, component-clearance and relative-delay rules also own a required `value.scope2`. Both sides keep their original roles. A single-scope rule omits the second side. Named rule-set templates use the same scope values. The ordinary manifest header contains `"formatVersion":"2.0"`.
