@@ -264,7 +264,7 @@ globalThis.WaffleAssemblyRelease = (() => {
       if (wrong.length) rows.push(row("variant-unbuilt/" + name, LABEL["variant-unbuilt"], "warn", name + " is not built. It has " + count(wrong.length, "error") + ": " + wrong[0].text, {items: wrong.slice(0, 50).map(f => ({text: f.text, level: "warn", ends: f.ends})), more: Math.max(0, wrong.length - 50)}));
     }
     // What is worked on beyond the revisions used is not in this release.
-    for (const step of Tree.ladder(product, children).ahead) rows.push(row("child-ahead/" + step.project, LABEL["child-ahead"], "warn", step.name + " has changes after its last released revision. This release uses Rev " + step.letter + "."));
+    for (const step of Tree.ladder(product, children).ahead) rows.push(row("child-ahead/" + step.project, LABEL["child-ahead"], "warn", (step.ahead ? step.name + " has changes after its last released revision." : "Whether " + step.name + " has changes after its last released revision is not known. " + step.uncompared) + " This release uses Rev " + step.letter + "."));
     const full = (product.releases?.length ?? 0) - R.MAX_RECORDS + 1, [oldest] = product.releases ?? [];
     if (full > 0) rows.push(row("records", "Release records", "warn", "A project keeps " + R.MAX_RECORDS + " releases. This one takes the place of " + oldest.name + " of " + String(oldest.date).slice(0, 10) + "."));
     // Nobody can make a cable that is not told in full. One that is bought ready has its number for that.
@@ -317,9 +317,8 @@ globalThis.WaffleAssemblyRelease = (() => {
   function taken(product, children) {
     const {takes} = Tree.ladder(product, children);
     if (!takes.length) return {product, children, takes};
-    const next = pinned(product, takes), kids = new Map(children);
-    for (const {source} of takes) kids.set(Tree.keyOf(next["assembly." + source]), children.get(Tree.keyOf(product["assembly." + source])));
-    return {product: next, children: kids, takes};
+    const next = pinned(product, takes);
+    return {product: next, children: Tree.beside(children, takes.map(({source}) => [Tree.keyOf(next["assembly." + source]), children.get(Tree.keyOf(product["assembly." + source]))])), takes};
   }
   function pinned(product, takes) {
     const next = {...product};
@@ -356,8 +355,10 @@ globalThis.WaffleAssemblyRelease = (() => {
       return sourceBoards.map(d => ({...d, items: d.items.filter(i => i.kind === "part" && fitted(i)).map(shown)}));
     }));
   }
-  const models = (product, children, options) => jobsOf(...takenPair(product, children), options.build, options).jobs.filter(job => showsModels(job, options))
-    .flatMap(job => unreadModels(job).map(({slot: {model: {sha256, byteLength}}}) => ({child: job.child, sha256, byteLength})));
+  function models(product, children, options) {
+    const [given, kids] = takenPair(product, children), own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
+    return jobsOf(given, kids, options.build, options).jobs.filter(job => showsModels(job, options)).flatMap(job => unreadModels(job).map(({slot: {model: {sha256, byteLength}}}) => ({child: own(job.child), sha256, byteLength})));
+  }
   // The release a child made of this revision itself: the newest one whose files are the ones made here.
   function ownRelease({owner, pcb, revision}, packages) {
     const found = R.list(owner).filter(r => r.revision === revision.letter && (r.board ?? pcb) === pcb && packages.every(p => {
@@ -466,6 +467,6 @@ globalThis.WaffleAssemblyRelease = (() => {
     R.add(product, record);
     return {keys: [...pins.map(([key]) => key), ...(frozen ? ["revision", "revisions", "revisionStore"] : []), "releases"]};
   }
-  return Object.freeze({LABEL, builds: buildsOf, quantities, plan, tables, gate, models, freeze, release, finish, apply});
+  return Object.freeze({LABEL, builds: buildsOf, quantities, plan, tables, gate, models, taken, freeze, release, finish, apply});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRelease;

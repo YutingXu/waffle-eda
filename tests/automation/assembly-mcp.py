@@ -29,6 +29,19 @@ SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring", "h
           "footprint": {"name": "Spring", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 2, "shape": "rect", "angle": 0, "drill": 0, "layer": "Top"}], "shapes": []}}
 
 
+def kind(check):
+    """What a check is about. One that speaks of a cause has its fingerprint after it."""
+    return check["id"].split("/")[0]
+
+
+class ANY(str):
+    """Equal to every check of this kind."""
+    __hash__ = str.__hash__
+
+    def __eq__(self, other):
+        return str(other).split("/")[0] == str(self)
+
+
 ASSEMBLY = {"assembly_report", "edit_assembly", "release_assembly"}
 HOST, CARD = "../Host/Host.waffle", "../Card/Card.waffle"
 BUILD = [
@@ -197,7 +210,7 @@ class Assembly(Client, unittest.TestCase):
             self.edit([{"op": "update_revision", "id": "Card", "revision": "working", "instances": ["Right"]}], "write")
             self.assertEqual({b["name"]: b["letter"] for b in self.report(section="instances")["items"] if b["name"] != "Host"}, {"Port": "A", "Right": None})
             out = self.report()
-            self.assertEqual((out["complete"], [f["kind"] for f in out["items"]]), (True, ["child-unreleased"]))
+            self.assertEqual((out["complete"], [f["kind"] for f in out["items"]]), (True, ["child-unreleased", "two-revisions"]))
             # An interface kept here for a board without one, which only the working design shows.
             self.edit([{"op": "publish", "id": "Host", "name": "Test", "contacts": [{"object": "X6", "role": "probe", "required": False}]}], "write")
             kept, = [f for f in self.report(section="interfaces")["items"] if f["kept_in"] == "product"]
@@ -387,7 +400,7 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual((out["cables"][0]["spans"][0]["needs"], out["cables"][0]["proposals"][0]["needs"]), (100, [100]))
             dry = self.call("release_assembly", {"build": 1, "dry_run": True})
             self.assertFalse(dry["ready"])
-            self.assertIn(("cable-length", "fail"), [(c["id"], c["status"]) for c in dry["untrusted_design_text"]["checks"]])
+            self.assertIn(("cable-length", "fail"), [(kind(c), c["status"]) for c in dry["untrusted_design_text"]["checks"]])
             # An FFC on this header does not fit, and what is wrong with an edit is said at its place.
             for entry, why in ((dict(join, plugs=[{"on": ["Main"]}, {"on": ["Rear"]}]), "edits[0].plugs[1].on: There is no installed board \"Rear\""), ({"op": "set_cable", "id": "RC11", "cable": {"note": "x"}}, "edits[0].id: There is no cable \"RC11\""),
                                ({"op": "remove", "id": "RC10"}, "RC10 is used by W1"), (dict(join, plugs=[{"on": ["Main"], "end": 2}, {"on": ["Panel"]}]), "Leave end out"), ({"op": "connect_cable", "name": "W2", "like": "W1"}, "what the copy is plugged into"),
@@ -408,7 +421,7 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("There is no connection \"Bay 9\"", self.edit([dict(seat, connection="Bay 9")], error=True))
             self.assertIn("edits[0].height: set does not take it", self.edit([{"op": "set", "id": "Left", "name": "L", "height": 3}], error=True))
             plan = lambda: self.call("release_assembly", {"build": 1, "dry_run": True})  # noqa: E731
-            row = lambda: [(c["id"], c["status"]) for c in plan()["untrusted_design_text"]["checks"] if c["id"] in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
+            row = lambda: [(kind(c), c["status"]) for c in plan()["untrusted_design_text"]["checks"] if kind(c) in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
             self.assertEqual(row(), [("fit", "skip")], "a product without positions is not checked for them")
             # The card on the springs of its bay. The other card has no position yet.
             self.edit([*touch, {"op": "place", "id": "Host", "pose": {}}, seat], "write")
@@ -420,7 +433,7 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual(row(), [("fit-unchecked", "warn")], "what was not looked at does not pass")
             dry = plan()
             self.assertEqual((dry["ready"], dry["complete"]), (True, False), "nothing stops the release, but a board was not looked at")
-            self.assertRegex(next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if c["id"] == "fit-unchecked"), r"^1 board is not checked for clearance: Right has no position\. And 1 more")
+            self.assertRegex(next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if kind(c) == "fit-unchecked"), r"^1 board is not checked for clearance: Right has no position\. And 1 more")
             for extra in ({"section": "clearance"}, {"section": "clearance", "gap": 2}, {"gap": 2}):
                 self.assertIn("try: It compares the contacts and connections, not the clearance", self.call("assembly_report", {"try": {"id": "Card", "revision": "A"}, **extra}, error=True))
             self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 30]}}], "write")
@@ -436,7 +449,7 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual(self.report()["blocking"], 0)
             self.assertIn(("boards-collide", "fail"), row())
             self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
-            overrides = [{"check": "boards-collide", "reason": "The cards are not fitted together"}]
+            overrides = [{"check": c["id"], "reason": "The cards are not fitted together"} for c in plan()["untrusted_design_text"]["checks"] if kind(c) == "boards-collide"]
             made = self.call("release_assembly", {"build": 1, "overrides": overrides})
             self.assertEqual((made["ok"], made["complete"]), (True, True))
             self.edit([{"op": "place", "id": "Right", "pose": None}], "write")
@@ -581,18 +594,26 @@ class Assembly(Client, unittest.TestCase):
                 self.assertEqual(hashlib.sha256(Path(f["path"]).read_bytes()).hexdigest(), f["sha256"])
             self.assertEqual([r["id"] for r in self.call("list_releases")["recorded"]], [made["release"]])
             record, = read_design(self.path)["releases"]
-            self.assertEqual((record["build"]["quantity"], [(i["name"], i["revision"]["letter"]) for i in record["build"]["instances"]]), (5, [("Host", "A"), ("Left", "A"), ("Right", "A")]))
+            (built,), things = record["build"]["variants"], record["build"]["things"]
+            self.assertEqual((built["quantity"], [(name, things[n]["letter"]) for _, name, n in things[built["thing"]]["holds"]]), (5, [("Host", "A"), ("Left", "A"), ("Right", "A")]))
             # A failed check needs a reason, and an unreleased board is never released.
             self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
             stopped = self.call("release_assembly", {"build": 1}, error=True)
             self.assertIn("Not released", stopped)
-            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"], ["contact-open"])
-            overrides = [{"check": "contact-open", "reason": "The card has no ID here"}]
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"], [ANY("contact-open")])
+            overrides = [{"check": self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"][0], "reason": "The card has no ID here"}]
             self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})["blocking"], 0)
             self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
             self.edit([{"op": "update_revision", "id": "Card", "revision": "working"}], "write")
-            plan = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": [*overrides, {"check": "child-unreleased", "reason": "Not asked"}]})
-            self.assertEqual((plan["ready"], plan["blocking"], plan["untrusted_design_text"]["blocking"]), (False, 1, ["child-unreleased"]))
+            # The saved design is that of Rev A, so the release takes Rev A.
+            taken = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})
+            self.assertEqual((taken["ready"], {j["folder"] for j in taken["untrusted_design_text"]["jobs"]}), (True, {"Host-A", "Card-A"}))
+        with self.server(self.root / "Card/Card.waffle", "--allow-write"):
+            self.command("new_revision", {"letter": "B"})
+            self.command("publish_interface", {"name": "More", "contacts": [{"object": "l1"}]})
+        with self.product("--allow-write"):
+            plan = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": [*overrides, {"check": "child-ahead", "reason": "Not asked"}]})
+            self.assertEqual((plan["ready"], plan["blocking"], plan["untrusted_design_text"]["blocking"]), (False, 1, [ANY("child-unreleased")]))
             self.assertIn("Not released", self.call("release_assembly", {"build": 1, "overrides": overrides}, error=True))
             self.assertEqual(len(read_design(self.path)["releases"]), 2)
 
@@ -645,20 +666,25 @@ class Assembly(Client, unittest.TestCase):
             made = self.call("release_assembly", {"build": 1, "date": date, "overrides": accept(plan)})
             self.assertTrue(any("import" in note for note in made["untrusted_design_text"]["notes"]), made["untrusted_design_text"]["notes"])
 
-    def test_a_product_at_a_released_revision_is_released(self):
+    def test_a_product_is_released_with_its_next_revision(self):
         with self.product("--allow-write"):
             self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
-            frozen = self.command("release_revision", {"letter": "A"})["untrusted_design_text"]
-            self.assertIn("3 installed boards of other projects", next(c["summary"] for c in frozen["checks"] if c["id"] == "assembly"))
-            self.assertEqual(frozen["outputs"]["tool"], "release_assembly")
-            step = frozen["outputs"]["args"]
-            self.assertEqual(self.call(frozen["outputs"]["tool"], step)["untrusted_design_text"]["blocking"], ["contact-open"], "the step it names checks the boards")
-            made = self.call("release_assembly", dict(step, dry_run=False, overrides=[{"check": "contact-open", "reason": "The card has no ID here"}]))
+            # The revision of a product is released with its boards, which are not checked by the command for one project.
+            self.assertIn("release_assembly with freeze", self.command("release_revision", {"letter": "A"}, error=True))
+            step = {"build": 1, "freeze": {"letter": "A", "notes": "First"}}
+            blocking = self.call("release_assembly", dict(step, dry_run=True))["untrusted_design_text"]["blocking"]
+            self.assertEqual(blocking, [ANY("contact-open")])
+            made = self.call("release_assembly", dict(step, overrides=[{"check": blocking[0], "reason": "The card has no ID here"}]))
             self.assertRegex(made["name"], r"^Instrument-A-")
             self.assertEqual([r["id"] for r in self.call("list_releases")["recorded"]], [made["release"]])
             self.assertIn("released", self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write", error=True), "the design stays as it was released")
+            # The same revision can be built again.
+            again = self.call("release_assembly", {"build": 2, "overrides": [{"check": blocking[0], "reason": "The card has no ID here"}]})
+            self.assertRegex(again["name"], r"^Instrument-A-.*-2$")
         design = read_design(self.path)
-        self.assertEqual(([r["letter"] for r in design["revisions"]], design["revision"]["status"], len(design["releases"])), (["A"], "released", 1))
+        entry, = design["revisions"]
+        self.assertEqual((entry["letter"], entry["notes"], design["revision"]["status"], len(design["releases"])), ("A", "First", "released", 2))
+        self.assertEqual({r["revision"] for r in design["releases"]}, {"A"})
 
     def test_nothing_is_written_when_a_board_changes_during_the_release(self):
         from server import Server
@@ -685,14 +711,14 @@ class Assembly(Client, unittest.TestCase):
     def test_a_product_with_revisions_is_still_saved_after_its_children_were_read(self):
         # The reader of the product must not be the one that last read a child: the next save is planned against it.
         with self.product("--allow-write"):
-            self.command("release_revision", {"letter": "A", "overrides": []})
+            self.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}})
             self.assertTrue(self.report()["complete"])
             self.assertIn("released", self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write", error=True))
             self.command("new_revision", {"letter": "B"})
             self.assertTrue(self.report()["complete"])
             self.edit([{"op": "set", "id": "Left", "name": "Port"}], "write")
             self.assertTrue(self.report()["complete"])
-            self.command("release_revision", {"letter": "B", "overrides": []})
+            self.call("release_assembly", {"build": 1, "freeze": True})
         letters = [r["letter"] for r in read_design(self.path)["revisions"]]
         self.assertEqual(letters, ["A", "B"])
 

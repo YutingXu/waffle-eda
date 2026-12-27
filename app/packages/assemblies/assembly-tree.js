@@ -13,7 +13,8 @@
 //
 // children: Map(key -> {owner, saved?} | {missing: reason, text}). The key (keyOf) is the project and the root of its revision, or the
 // project and its folder for "working", so one revision at five places is read once. owner is the child project with its revisions
-// and the chunks of the chosen one, or the saved project for "working". saved: the saved project beside a revision, for ladder.
+// and the chunks of the chosen one, or the saved project for "working". compared: it was read for ladder, with saved, the saved project
+// beside the revision, or uncompared, why that one cannot be read.
 //
 // path: the row IDs from the top to a place, joined by "/". A board installed by the product itself has the ID of its row, so
 // nothing is different for a product without products in it. A path is never stored in a row.
@@ -47,6 +48,8 @@ globalThis.WaffleAssemblyTree = (() => {
   const keyOf = ({project, revision}, folder = "") => project.id + "@" + (revision === "working" ? joined(folder, project.path ?? "") : revision.root);
   // The decoded revisions of one set of loaded children, kept as long as the caller keeps the set.
   const decoded = new WeakMap(), designsOf = children => add(decoded, children, () => new Map());
+  // The same set with more keys. What is decoded stays decoded.
+  function beside(children, more) { const kids = new Map([...children, ...more]); decoded.set(kids, designsOf(children)); return kids; }
   // The design of one loaded child at a stored revision ({id}), or its saved one.
   function designAt(children, {owner}, revision) {
     if (revision === "working") return owner;
@@ -334,7 +337,7 @@ globalThis.WaffleAssemblyTree = (() => {
   /** The released revision that is newer than this one, or undefined. */
   const newerThan = ({revisions: all = []}, entry) => { const mine = {...entry, status: "released"}, last = Store.releasedOf({revisions: all.map(r => r === entry ? mine : r)}).at(-1); return last === mine ? undefined : last; };
   const brief = r => r && {id: r.id, root: r.root, letter: r.letter};
-  // Step: {key, project, name, path, state, letter: the revision used or compared with | null, after?: [name], reason?, text?, newer?, ahead?: true, take?: revision}
+  // Step: {key, project, name, path, state, letter: the revision used or compared with | null, after?: [name], reason?, text?, newer?, ahead?: true, uncompared?: text, take?: revision}
   //   state, in the way of a release: "never" released, "changed" since letter, "merged" (changed though it is released), "waits" for others,
   //   "unreleased" (a frozen revision that is only a draft), "unpinned" (it does not say which revision of a child it holds), "unread".
   //   Not in the way: "used" (the pinned revision), "same" (the working design is the newest released revision: take), "obsolete" (a release asks for a reason).
@@ -366,6 +369,7 @@ globalThis.WaffleAssemblyTree = (() => {
     function pinned(source, child, folder, below) {
       const entry = child.owner.revisions.find(r => r.id === source.revision.id), newer = newerThan(child.owner, entry), last = Store.releasedOf(child.owner).at(-1), more = {letter: entry.letter, ...(newer && {newer: brief(newer)})};
       if (child.saved && last && !Store.matchesDesign(child.saved, designAt(children, child, last))) more.ahead = true;
+      if (child.uncompared) more.uncompared = child.uncompared;
       if (!["released", "obsolete"].includes(entry.status)) return {...more, state: "unreleased"};
       const design = source.pcb === null ? designAt(children, child, source.revision) : null, loose = design ? usedBy(design).filter(s => s.revision === "working") : [];
       if (loose.length) return {...more, state: "unpinned", after: loose.map(s => s.name)};
@@ -374,8 +378,8 @@ globalThis.WaffleAssemblyTree = (() => {
     }
     const top = used(product, "", [product.id]), rows = Rows.read(product).sources, steps = list.filter(s => IN_WAY.has(s.state));
     const takes = [...rows.values()].flatMap(s => { const step = s.revision === "working" && found.get(keyOf(s) + " " + (s.pcb === null)); return step?.take ? [{source: s.id, name: s.name, revision: step.take}] : []; });
-    return {steps, used: list.filter(s => !IN_WAY.has(s.state)), newer: list.filter(s => s.newer), ahead: list.filter(s => s.ahead), takes, ready: !steps.length && top.length > 0};
+    return {steps, used: list.filter(s => !IN_WAY.has(s.state)), newer: list.filter(s => s.newer), ahead: list.filter(s => s.ahead || s.uncompared), takes, ready: !steps.length && top.length > 0};
   }
-  return Object.freeze({LIMIT, REASON, keyOf, joined, folderOf, designsOf, designAt, refused, refusal, reasonOf, newerThan, flat, needs, outline, table, why, ladder});
+  return Object.freeze({LIMIT, REASON, keyOf, joined, folderOf, designsOf, beside, designAt, refused, refusal, reasonOf, newerThan, flat, needs, outline, table, why, ladder});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyTree;

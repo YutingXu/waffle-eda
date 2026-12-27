@@ -22,11 +22,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const quote = v => JSON.stringify(v);
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
-  let children = new Map(), asked = null;
+  let children = new Map(), asked = null, lids = new Map(); // lids: the boards whose enclosures are still to be read, for enclosure()
   // The decoded children go, and what was read of their STEP files (part-models.js) with them.
   function letGo(ctx) {
     children = new Map();
     asked = null;
+    lids = new Map();
     G.WafflePartModels?.forget(ctx.project());
     G.WafflePartModels?.clear();
   }
@@ -51,7 +52,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const wide = p => S.select(p, children, {variant: null, all: true});
   // {id, name, interfaces, connector} of an installed board or product, or why it cannot be read.
   function chosen(p, ref, arg) {
-    const {selected, missing, connector, flat: {model}} = wide(p), at = one(model.places.size ? model.places.values() : model.instances.values(), ref, arg, "installed board", LISTED) , id = at.path ?? at.id;
+    const {selected, missing, connector, flat: {model}} = wide(p), at = one([...model.places.values()].map(x => ({...x, id: x.path})), ref, arg, "installed board", LISTED), {id} = at;
     const inside = model.modules.get(id), hit = selected.find(s => s.path[0] === id), why = missing.find(m => m.instance === id) || missing.find(m => m.source === at.source);
     if (!inside && !hit) fail(arg + ": The contacts of " + at.name + " cannot be read. " + (why?.text || ""));
     return {id, name: at.name, product: !!inside, interfaces: inside ? [...inside.faces.keys()].map(face => connector([id, face])?.face).filter(Boolean) : hit.interfaces};
@@ -106,7 +107,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // ------------------------------------------------------------------ the projects to read
   // key: as in children (assembly-tree.js), or the path an add_board edit gives. revisions: the ones to read, by ID or letter. newest: also the newest
   // released one. also: other paths that lead to it. Names and paths are followed through the edits, since a later one may use what an earlier one gave.
-  const wanted = ({key, project, revision, also}, work) => ({key, path: project.path, ...(also && {also}), revisions: revision === "working" ? [] : [revision.id], working: revision === "working" || work, newest: work});
+  const wanted = ({key, project, revision, also}, work) => ({key, path: project.path, ...(also && {also}), revisions: revision === "working" ? [] : [revision.id], working: revision === "working", newest: work});
   function sources({edits = [], attempt, work = false}, ctx) {
     const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
     letGo(ctx);
@@ -154,16 +155,23 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies. Those checks
   // also tell which models the files would lack, so a dry run reads the same as the release.
   function models({release, variant, ...a}, ctx) {
-    const p = ctx.project(), PM = G.WafflePartModels, files = new Map(), enclosures = new Map(), D = G.WaffleAssemblyRelease;
+    const PM = G.WafflePartModels, files = new Map(), enclosures = new Map(), D = G.WaffleAssemblyRelease;
+    // A child at its saved design is released at the revision that is the same, and read from its folder under the key it was given.
+    const {product: p, children: kids} = release ? D.taken(ctx.project(), children) : {product: ctx.project(), children}, own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
     const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
-    const reads = (release ? D.builds(p, a.build).map(b => b.id) : [ownVariant(p, variant)]).map(v => S.select(p, children, {variant: v}));
+    const reads = (release ? D.builds(p, a.build).map(b => b.id) : [ownVariant(p, variant)]).map(v => S.select(p, kids, {variant: v}));
+    lids = new Map();
     for (const {selected, flat: {model}} of reads) for (const {path, project, board} of selected) {
-      const {source, pose} = model.instances.get(path[0]), {key} = model.sources.get(source), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
+      const {source, pose} = model.instances.get(path[0]), key = own(model.sources.get(source).key), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
       if (!pose && !(release && PM.measured(project, doc))) continue;
       for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
-      if (e?.digest && typeof e.text !== "string") enclosures.set(key + " " + board, {key, pcb: board, digest: e.digest});
+      if (e?.digest && typeof e.text !== "string") {
+        const row = {key, pcb: board, digest: e.digest}, at = Object.values(row).join(" ");
+        enclosures.set(at, row);
+        lids.set(at, (lids.get(at) ?? new Set()).add(doc));
+      }
     }
-    if (release) for (const {child, ...ref} of D.models(p, children, a)) ask(child, ref, "text");
+    if (release) for (const {child, ...ref} of D.models(ctx.project(), children, a)) ask(child, ref, "text");
     return {models: [...files.values()], enclosures: [...enclosures.values()]};
   }
   const bytes = body => G.WaffleBase64.decode(body);
@@ -182,8 +190,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     })};
   }
   function enclosure({key, pcb, digest}, ctx, body) {
-    const M = G.WaffleMCADStep, step = new TextDecoder().decode(bytes(body)), docs = new Set();
-    for (const v of [null, ...G.Waffle.variants.list(ctx.project()).map(v => v.id)]) { const {selected, flat: {model}} = S.select(ctx.project(), children, {variant: v}); for (const s of selected) if (s.board === pcb && model.places.get(s.path[0]).key === key) docs.add(s.project.documents.find(d => d.id === pcb)); }
+    const M = G.WaffleMCADStep, step = new TextDecoder().decode(bytes(body)), docs = lids.get([key, pcb, digest].join(" ")) ?? [];
     if (M.digest(step) !== digest) return {};
     for (const doc of docs) try { M.attach(doc, M.enclosure(step, G.WaffleMCAD.peek(doc).enclosure)); } catch {} // silent: probe. The clearance names an enclosure that was not read.
     return {};
@@ -318,7 +325,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (set.revision !== undefined) values.revision = own ? revisionOf(loadedOf(own, at + ".revision"), set.revision, at + ".revision") : set.revision;
       if (set.variant !== undefined && own) values.variant = installedVariant(model, row, {...own, ...(values.revision && {revision: values.revision})}, set.variant, at);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
-      return S.edit(p, {op: "choose", id: row.id, variant: ownVariant(p, which, at + ".in"), ...(Object.keys(values).length && {values}), clear}, children);
+      return S.edit(p, {op: "choose", id: row.id, variant: ownVariant(p, which, at + ".in"), ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
     connect(p, {id, name, from, to, pins, harness}, at) {
@@ -416,9 +423,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   const OPS = {
     assembly_sources: sources, assembly_more: more,
-    assembly_child: ({keys, working, manufacturing, newest, path, notes = []}) => {
+    assembly_child: ({keys, working, manufacturing, newest, uncompared, path, notes = []}) => {
       const child = G.WaffleMCPFolder.child({working, manufacturing});
-      keep(keys, {...child, path, working: !!working, ...(newest && {compared: true, saved: child.owner}), notes: [...(child.notes || []), ...notes]});
+      keep(keys, {...child, path, working: !!working, ...(newest && {compared: true, ...(uncompared ? {uncompared} : {saved: child.owner})}), notes: [...(child.notes || []), ...notes]});
       return {imported: !!child.provenance?.length};
     },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
