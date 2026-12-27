@@ -311,11 +311,15 @@ globalThis.WaffleFlexDRC = (() => {
   // coverlayLeft, of flexBuild: true checks only how much coverlay the openings leave, which takes every opening; false all but that.
   // ---------------------------------------------------------------- flexLayers, of holes
   function holes(doc, defs, R, api) {
-    const {geo, first, flag} = api, {inside, boxesMeet, meets, circleIn} = RF().geometry, S = globalThis.WaffleStackup, index = S.copperIndex, all = S.copperLayers(doc, defs);
+    const {geo, first, flag} = api, {segSegDist, boxesMeet, meets, circleIn} = RF().geometry, S = globalThis.WaffleStackup, index = S.copperIndex, all = S.copperLayers(doc, defs);
     const missing = R.regions.filter(g => g.copperIndex.size < all.length), place = h => Waffle.inFootprint(h), label = i => globalThis.WaffleRules.layerLabel(layerKey(i));
     if (!missing.length) return;
     const boardVias = new Set(geo.vias.map(v => v.item)), plated = h => h.what !== "Pad" || h.plated;
     const met = (g, [a, b]) => (g?.copper ?? all).filter(k => index(k) >= a && index(k) <= b);
+    // Whether a hole or land (a core about its place, a radius) that reaches g has nothing in it: `at`, the region that holds
+    // the place, comes before g where they overlap, and the whole shape stays in it.
+    const covers = (at, g, core, r) => !!at && R.ranked.indexOf(at) < R.ranked.indexOf(g) &&
+      at.points.every((p, i) => segSegDist(core[0], core.at(-1), p, at.points[(i + 1) % at.points.length]) > r - EPS);
     const tell = (h, check, g, at, title, detail) => {
       const r = first("flexLayers", h);
       if (r) flag(r, {id:h.id, check, also:R.saved([g.id]), place:g.id + "|" + at, title, detail, at:h.at});
@@ -339,13 +343,13 @@ globalThis.WaffleFlexDRC = (() => {
       if (!own || !joined.length) continue;
       const rad = (v.item.diameter > 0 ? v.item.diameter : 0) / 2, ends = [joined[0], joined.at(-1)].map(index);
       for (const g of missing) {
-        if (g === at || inside(v.at, g.points) || !boxesMeet(pointBox(v.at, rad), g.box) || !circleIn(v.at, rad, g.points)) continue;
+        if (!boxesMeet(pointBox(v.at, rad), g.box) || !circleIn(v.at, rad, g.points) || covers(at, g, [v.at], rad)) continue;
         const gone = ends.filter(i => !g.copperIndex.has(i));
         if (gone.length) tell(v, "via", g, gone, v.label + " in " + g.name, "Via ends on " + gone.map(label).join(", ") + ", absent from region " + g.name);
       }
     }
     for (const h of geo.holes) if (plated(h)) {
-      const own = met(R.regionAt(h.at), h.span).join(), g = R.regions.find(g => boxesMeet(h.box, g.box) && !inside(h.at, g.points) && met(g, h.span).join() !== own && meets(h.core, h.radius, g.points));
+      const at = R.regionAt(h.at), own = met(at, h.span).join(), g = R.regions.find(g => boxesMeet(h.box, g.box) && met(g, h.span).join() !== own && meets(h.core, h.radius, g.points) && !covers(at, g, h.core, h.radius));
       if (g) tell(h, "bore", g, place(h), h.what + " hole " + h.label, "The plated hole crosses into region " + g.name + ", which has other copper layers");
     }
   }

@@ -321,7 +321,7 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       if (!zoneMasks.has(key)) {
         const mask = new Uint8Array(N2);
         for (const z of zones) {
-          const free = (x, y) => z.free?.some(f => ptCore(x, y, f) - f.r <= 0);
+          const free = (x, y) => z.free?.find(f => !f.c || ptCore(x, y, f) - f.r <= 0)?.free;
           cellsNear(z, z.clr + (z.hole ? nets[n].vh : nets[n].vd) / 2, cell => { if (!free(ox + cell % W * g, oy + Math.floor(cell / W) * g)) mask[cell] = 1; });
         }
         zoneMasks.set(key, mask);
@@ -1612,7 +1612,7 @@ globalThis.WaffleAutorouter = (() => {
   // ---------------------------------------------------------------- job
   // What board regions and bends forbid (region-limits.js) as router shapes, or null when nothing is. tracks:
   // areas a track's centre line keeps clr from, whatever its width; vias(net, lo, hi): zones a via keeps clr plus
-  // its land's (hole: its hole's) radius from, unless it stands in one of its free areas; viaDenial says why a via may not stand at a point.
+  // its land's (hole: its hole's) radius from, unless the first area of `free` it stands in is free; viaDenial says why a via may not stand at a point.
   function regionLimits(doc, defs, rules, maskOf) {
     const limits = globalThis.WaffleRegionLimits.of(doc, defs);
     if (!limits) return null;
@@ -1620,7 +1620,7 @@ globalThis.WaffleAutorouter = (() => {
     return {
       denial: limits.denial,
       tracks: limits.tracks.map(t => ({...shape(t.points), lm: maskOf(t.layers), net: 0, clr, centre: true, blockVia: false})).filter(t => t.lm),
-      vias: (net, lo, hi) => limits.vias(rules.query, net, lo, hi).map(z => ({...shape(z.points), clr: z.r - clr, hole: z.hole, free: z.free?.map(points => shape(points))})),
+      vias: (net, lo, hi) => limits.vias(rules.query, net, lo, hi).map(z => ({...shape(z.points), clr: z.r - clr, hole: z.hole, free: z.free?.map(g => ({...(g.points && shape(g.points)), free: g.free}))})),
       viaDenial: (net, at, diameter, drill, [lo, hi]) => limits.viaDenial(limits.vias(rules.query, net, lo, hi), at, diameter / 2, drill / 2)
     };
   }

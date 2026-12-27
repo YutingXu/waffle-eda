@@ -251,6 +251,23 @@ test("a hole is reported when its region leaves it nothing to join, and not when
   assert.deepEqual(says([via("through", 45, 5), pad("pin", 45, 12)], {flex: ["Inner 1"]}), ["through"], "a pad on a one-layer flex is a pad on one layer");
   assert.deepEqual(says([via("bare", 45, 5, {fromLayer: "Top", toLayer: "Inner 1"})], {flex: ["Bottom"]}), ["bare"]);
 });
+test("a hole on the line between two regions, or near the edge of an overlap, is reported as one beside it, whichever side lacks the layers", () => {
+  const left = rect(0, 0, 30, 30), right = rect(30, 0, 60, 30), slant = [[[0, 0], [25, 0], [35, 30], [0, 30]], [[25, 0], [60, 0], [60, 30], [35, 30]]];
+  const says = (item, regions) => found(board([item], {regions}), "flexLayers").map(v => v.check).sort();
+  const sides = {right: [["main", left], ["flex", right]], left: [["flex", left], ["main", right]], above: [["main", rect(0, 0, 60, 15)], ["flex", rect(0, 15, 60, 30)]], below: [["flex", rect(0, 0, 60, 15)], ["main", rect(0, 15, 60, 30)]],
+    slanted: [["main", slant[0]], ["flex", slant[1]]]};
+  for (const [side, regions] of Object.entries(sides)) for (const way of [regions, regions.slice().reverse()])
+    assert.deepEqual([via("h", 30, 15), pad("h", 30, 15), comp("h", "PTH", 30, 15), pad("h", 30, 15, {slotLength: 2, w: 3, h: 1})].map(i => says(i, way)), [["bore", "via"], ["bore"], ["bore"], ["bore"]], "flex " + side);
+  // The rigid part lies 2 mm over the flex and holds what both have: the edge of the flex under it is nothing to a hole there.
+  const over = [["main", rect(0, 0, 32, 30)], ["flex", right]];
+  assert.deepEqual([30, 31, 31.65, 31.8, 31.9, 32, 32.1, 32.2].map(x => says(via("h", x, 15), over)), [[], [], [], ["via"], ["bore", "via"], ["bore", "via"], ["bore"], []]);
+  assert.deepEqual([30.5, 31.1].map(x => says(pad("h", x, 15, {slotLength: 2, w: 3, h: 1}), over)), [[], ["bore"]], "a slot by its whole length");
+  // A flex under the whole board: the hole beside the rigid part stays in the flex, and still reaches the part that holds before it.
+  const under = [["flex", rect(0, 0, 60, 30)], ["main", right]];
+  assert.deepEqual([29.5, 29.9, 30.2, 30.4].map(x => says(via("h", x, 15), under)), [[], ["bore"], ["via"], []]);
+  // Board area that no region covers has the main stack.
+  assert.deepEqual([25, 29.75, 29.9, 30.2].map(x => says(via("h", x, 15), [["flex", rect(0, 0, 20, 30)], ["flex", right]])), [[], ["via"], ["bore", "via"], []]);
+});
 test("a via of a component that its region leaves no layer is reported once, and the rings of a via are those of its region's layers", () => {
   const blind = {id: "BLIND", name: "BLIND", prefix: "U", pins: [{number: "1", name: "1", x: 0, y: 0, side: "left"}], shapes: [], footprint: {name: "BLIND", shapes: [], pads: [{number: "1", kind: "via", layer: "Multi", x: 0, y: 0, w: .6, h: .6, diameter: .6, drill: .3, fromLayer: "Top", toLayer: "Inner 1"}]}};
   const says = flex => { const b = board([comp("U", "BLIND", 45, 15)], {flex, library: [...LIBRARY, blind]}); return check(b).filter(v => ["annularRing", "flexLayers"].includes(v.type)).map(v => v.type); };
@@ -403,6 +420,28 @@ test("a new via is refused where its land would hang over a part without a layer
     }
     for (const x of [28, 29.2, 29.5, 29.75, 29.95, 30.05]) if (limits.viaDenial(zones, [x, 15], .3, .15) === "") assert.equal(reported(left, x), false, left.join(" and ") + " at " + x);
   }
+});
+test("no router puts a via on the line between two regions, or beside a flex in board area that no region covers", () => {
+  const book = b => { const k = copy(rules(b)); k.list.find(r => r.type === "flexVias").allowInFlex = true; WaffleRules.store(b.d, b.p, k); S.touch(b.d); return b; };
+  const sides = x => [["main", "flex"], ["flex", "main"]].map(([a, z]) => [[a, rect(0, 0, x, 30)], [z, rect(x, 0, 60, 30)]]), gap = [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 60, 30)]];
+  const OUTER = ["Top", "Inner 1", "Bottom"]; // the ends of the main stack: a land may lie over it
+  const places = [...sides(30).flatMap(r => [r, r.slice().reverse()]).map(r => [r, 30, false]), [[["main", rect(0, 0, 32, 30)], ["flex", rect(30, 0, 60, 30)]], 31.9, false], [gap, 29.75, false], [gap, 29.9, false], [gap, 25, true], [gap, 30.4, true],
+    [gap, 29.75, true, OUTER], [gap, 29.9, false, OUTER]];
+  for (const [regions, x, free, flex] of places) {
+    const said = JSON.stringify([regions, flex]) + " at " + x, b = book(board([], {regions, flex})), limits = WaffleRegionLimits.of(b.d, b.defs), zones = limits.vias(() => null, "N", 0, 127), cell = new Uint8Array(1);
+    const s = WaffleRouter.begin(b.d, b.defs, {project: b.p, net: "N", layer: "Inner 1", start: [36, 15], width: .2, mode: "walkaround"}); s.move([x, 15]);
+    limits.stamp(zones, .3, .15, {x0: x, y0: 15, pitch: 1, nx: 1, ny: 1}, cell, 1);
+    assert.deepEqual([s.addVia().ok, limits.viaDenial(zones, [x, 15], .3, .15) === "", cell[0] === 0, !found(book(board([via("v", x, 15)], {regions, flex})), "flexLayers").length], [free, free, free, free], said);
+  }
+  // The autorouter, where tracks leave room for a via at one x alone.
+  const vias = (x, more) => {
+    const b = book(board([...[-.7, .7].map(d => track("w" + d, "Inner 1", "W" + d, [[x + d, .3], [x + d, 29.7]])), pad("a", x, 12, {layer: "Inner 1", drill: 0, w: .4, h: .4}, "N"), pad("b", x + 5, 18, {layer: more.flex?.at(-1) || "Inner 2", drill: 0}, "N")], more));
+    return WaffleAutorouter.routeBoard(b.d, b.defs, {project: b.p, fanout: false}).add.filter(i => i.kind === "via").map(v => v.x);
+  };
+  const [x] = vias(32, {one: true}); assert.ok(Math.abs(x - 32) < .1);
+  for (const regions of sides(x)) assert.deepEqual(vias(32, {regions}).filter(at => Math.abs(at - x) < 1e-6), [], JSON.stringify(regions));
+  const mixed = {regions: [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 50, 30)], ["inner", rect(50, 0, 60, 30)]], flex: OUTER, stacks: {flex: OUTER, inner: INNER}};
+  assert.deepEqual([vias(29.8, {regions: gap}).length, vias(28, {regions: gap}).length, vias(29.85, mixed).length], [0, 1, 1], "in no region");
 });
 test("the wall of a hole over the seam stops routed, autorouted and tuned tracks on the layers without a land", () => {
   // The hole, a Top track in its bore, and one that only a land on Top would stop.

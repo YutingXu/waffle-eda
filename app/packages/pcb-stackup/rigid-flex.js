@@ -729,7 +729,8 @@ globalThis.WaffleRigidFlex = (() => {
       const n = Array.isArray(st?.[key]) ? st[key].filter(r => r != null).length - read.length : 0;
       return n && n + " " + noun + (n === 1 ? "" : "s");
     }).filter(Boolean).join(", ");
-    const value = {regions:regs, bends:bl, stiffeners, regionAt, coverlayGrowth:project => coverlayGrowth(doc, project), stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
+    // ranked: the regions in the order they are asked for a place.
+    const value = {regions:regs, ranked, bends:bl, stiffeners, regionAt, coverlayGrowth:project => coverlayGrowth(doc, project), stacks:subs.map(s => s.id), unreadable:lost ? S().unreadable(doc) : "", skipped,
       // unplaced: the regions resolved with the main stack because theirs is not on the board.
       unplaced:lost ? [] : unplaced([st?.regions ?? []].flat(), facts).map(r => r.name || r.id),
       // saved(ids): those the stack stores. The whole board as one region and a piece cut by a new outline have none.

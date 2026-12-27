@@ -88,7 +88,9 @@ globalThis.WaffleRegionLimits = (() => {
         " at a wrong angle, " + (one ? "" : "up to ") + worst.off.toFixed(0) + "° from perpendicular (limit " + worst.limit + "°)";
     }
     // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, free, why}]. Its
-    // land (hole: its hole) keeps r from points, unless it stands in a region of `free`. ask(type, subject) gives the design rule for a subject.
+    // land (hole: its hole) keeps r from points, unless the first of `free`, [{points, free}], that it stands in is free (without
+    // points: no region). Where regions overlap any may come first: one with other layers has a zone for the hole itself.
+    // ask(type, subject) gives the design rule for a subject.
     // drilled: the via of the board, if there is one: it joins nothing on the layers its back-drills take away.
     const sets = new Map();
     function vias(ask, net, lo, hi, drilled) {
@@ -102,18 +104,24 @@ globalThis.WaffleRegionLimits = (() => {
         // A via joins the layers of the region its centre lies in (WaffleLayers.holeLayers), and it needs two. The land of
         // one beside a region does not hang over it where an end of the layers it joins is missing, and its hole does not
         // cross into a region where it would join others.
-        const has = list => regions.map((_, i) => list.filter(layer => !lacking[i].includes(layer))), joined = has(kept), met = has(spanned), where = (test, of = joined) => regions.filter((_, j) => test(of[j])).map(g => g.points);
+        const has = list => regions.map((_, i) => list.filter(layer => !lacking[i].includes(layer))), joined = has(kept), met = has(spanned);
+        // `free` of a zone, or null for one that stops no via. A via in no region has the main stack.
+        const where = (test, of, main) => {
+          const free = regions.map((g, i) => ({points:g.points, free:test(of[i])}));
+          if (!resolved.coverage.ok) free.push({points:null, free:test(main)});
+          return free.every(g => g.free) ? null : free;
+        };
         regions.forEach((r, i) => {
           const missing = spanned.filter(layer => lacking[i].includes(layer)), left = joined[i], {points} = r;
           if (missing.length && left.length < 2) zones.push({points, r:0, hole:false, why:"A via would join fewer than two layers here: board region " + r.name + " has no " + missing.join(", ") + "."});
           else if (missing.length) {
             // (The ends are those it joins in the region it stands in, which may lack an end of the span.)
-            const free = where(on => left.includes(on[0]) && left.includes(on.at(-1)));
-            const within = free.length < regions.length && globalThis.WaffleLandContours.offsetPoly(points, -GAP);
+            const free = where(on => left.includes(on[0]) && left.includes(on.at(-1)), joined, kept);
+            const within = free && globalThis.WaffleLandContours.offsetPoly(points, -GAP);
             if (within) zones.push({points:within, r:GAP, hole:false, free, why:"The land of a via would hang over board region " + r.name + ", which has no " + missing.join(", ") + "."});
           }
-          const same = where(on => on.join() === met[i].join(), met);
-          if (same.length < regions.length) zones.push({points, r:0, hole:true, free:same, why:"The hole of a via would cross into board region " + r.name + ", which has other copper layers."});
+          const same = where(on => on.join() === met[i].join(), met, spanned);
+          if (same) zones.push({points, r:0, hole:true, free:same, why:"The hole of a via would cross into board region " + r.name + ", which has other copper layers."});
           if (banned && r.flex) zones.push({points, r:0, hole:false, why:"The Flex Via Keepout rule allows no vias in flex region " + r.name + "."});
         });
         // GAP more than the rule asks: a stored position is rounded.
@@ -123,7 +131,7 @@ globalThis.WaffleRegionLimits = (() => {
       return sets.get(key);
     }
     function stops(zone, reach, x, y) {
-      return distance(zone.points, x, y) < reach && !zone.free?.some(points => distance(points, x, y) === 0);
+      return distance(zone.points, x, y) < reach && !zone.free?.find(g => !g.points || distance(g.points, x, y) === 0)?.free;
     }
     // Why such a via may not stand at a point: a sentence or its parts (Waffle.units), or "".
     function viaDenial(zones, at, landRadius, holeRadius) {
