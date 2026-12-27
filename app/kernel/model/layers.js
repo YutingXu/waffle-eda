@@ -413,6 +413,9 @@ globalThis.WaffleLayers = (() => {
     const span=here&&holeSpan(item,parent);
     return span?copper.filter(k=>{const i=index(k);return i>=span[0]&&i<=span[1]&&!here.includes(k)&&!backdrillOn(item,k);}):[];
   }
+  // Whether the lands of a pad or via are apart, each there to a rule by layer on its own layer alone: they may differ along
+  // the stack, or its board region has not all of its layers (`here`). Any other is one piece on every layer of its span.
+  const landsApart=(p,here)=>here!==null||!!(p.stackMode&&p.stackMode!=="simple"||p.backdrill||p.kind==="via"&&p.shape&&p.shape!=="round");
   // The span of a pad's or via's copper, [first, last], as narrow as the layers it meets where it lies (holeLayers):
   // `span` itself where they are all of it, and null for none. Between the two a layer may be missing: no copper is there.
   function spanHere(span,item,parent,board,regions){
@@ -442,5 +445,5 @@ globalThis.WaffleLayers = (() => {
   const isKeepout=item=>!!item&&(item.keepout===true||item.layer==="Keepout"||/^keep-?out/i.test(item.layer||""))&&item.kind!=="part"&&item.kind!=="label";
   return Object.freeze({index,copperExtension,name,keys,key,boardKey,keyed,keyedList,readFields,withLayers,footprintWith,read,keep,readDefinition,SETTINGS,readSettings,BOOKS,readRules,readProject,
     itemAsWritten,settingsAsWritten,definitionAsWritten,documentAsWritten,projectAsWritten,spellingsOf,named,asWritten,signed,unknownNotes,
-    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,regionsFrom,splitStack,regionsOf,holeLayers,holeBeyond,spanHere,stackHere,onLayer,throughSpan,partialSpan,isKeepout});
+    padLayer,boardLayer,overlay,shapeLayer,copperInterval,copperSpan,holeSpan,BACKDRILL_OVERSIZE,backdrillOn,holeOn,regionsFrom,splitStack,regionsOf,holeLayers,holeBeyond,landsApart,spanHere,stackHere,onLayer,throughSpan,partialSpan,isKeepout});
 })();

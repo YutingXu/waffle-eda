@@ -846,12 +846,12 @@ globalThis.WaffleGerberDiff = (() => {
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
-      // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
+      // A move in the hand goes back first; a drop that waits for the router lands, which is a new revision to hold.
       host?.putMoveBack?.();
       current = target[sideKey] = U().captureTarget();
-      const own = U().openBoard(host, opts), project = own.project || state.project;
+      const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
-      const doc = own.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
+      const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {

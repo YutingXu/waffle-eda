@@ -358,11 +358,10 @@ globalThis.WaffleGerberOverlay = (() => {
   async function loadFromPCB(current = beginLoad()) {
     await G.WaffleLazy?.need?.(["WaffleFabOutputs", "WaffleGerberParser"]);
     if (!current()) return [];
-    // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
-    const { host } = activeDocAndProject();
+    const { host, project, doc } = activeDocAndProject();
+    // A move in the hand goes back first; a drop that waits for the router lands, which is a new revision to hold.
     host?.putMoveBack?.();
     target = U().captureTarget();
-    const { project, doc } = U().openBoard(host, activeDocAndProject());
     if (!project || !doc) {
       G.WaffleNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
       return [];
