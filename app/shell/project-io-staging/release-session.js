@@ -93,6 +93,8 @@ globalThis.WaffleReleaseSession = (() => {
     // set: the outputs that it will be asked for. Those that show the shape of parts, and checks that measure it, need their STEP files.
     async function worker(project, signal, checks, set) {
       await WaffleLazy.need("WaffleImportWorkerSource");
+      // The saved enclosures, which the checks and the DRC reports read (a check of its boards has them by now).
+      await WaffleLazy.enclosures(project.documents);
       const M = WafflePartModels, folder = WaffleNavHost.folderProject();
       const shapes = !!folder && (WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d)));
       const models = shapes && !(session && shaped && told === state()) ? await M.read(project, null, folder, {signal}) : [];

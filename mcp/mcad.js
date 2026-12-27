@@ -21,6 +21,7 @@ globalThis.WaffleMCADHeadless = (() => {
     if (body) {
       const ST = need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js"), e = MC.peek(d)?.enclosure;
       const enc = ST.enclosure(String(body), {offset: a.offset || e?.offset, rz: a.rz ?? e?.rz});
+      if (!a.offset && !e) ST.place(enc, {offset: ST.originOffset(p, d, enc)});
       const r = ST.clearance(p, d, enc, {gap: a.gap ?? e?.gap ?? 1});
       out.clearance = {gap: r.gap, triangles: enc.triangles, bbox: enc.bbox, stats: r.stats, findings: r.findings.slice(0, 500).map(f => ({id: f.id, kind: f.kind, distance: f.distance, at3d: f.at3d})),
         untrusted_design_text: {designators: r.findings.slice(0, 500).map(f => f.ref)}};

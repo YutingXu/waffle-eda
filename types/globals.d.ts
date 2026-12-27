@@ -1048,6 +1048,7 @@ declare var WaffleMathFont: WaffleGen<"WaffleMathFont">; // app/math-font.js
 declare var WaffleMathPDF: WaffleGen<"WaffleMathPDF">; // app/math-pdf.js
 declare var WaffleMathTex: WaffleGen<"WaffleMathTex">; // app/math-tex.js
 declare var WaffleMCAD: WaffleGen<"WaffleMCAD">; // app/mcad.js
+declare var WaffleMCADEnclosure: WaffleGen<"WaffleMCADEnclosure">; // app/packages/mcad-dxf/mcad-enclosure.js
 declare var WaffleMCADPanel: WaffleGen<"WaffleMCADPanel">; // app/mcad-panel.js
 declare var WaffleMCADStep: WaffleGen<"WaffleMCADStep">; // app/mcad-step.js
 declare var WaffleMerge3: WaffleGen<"WaffleMerge3">; // app/merge3.js
@@ -1281,6 +1282,7 @@ declare var WaffleSTEPImport: WaffleGen<"WaffleSTEPImport">; // app/step-import.
 declare var WaffleSTEPJobs: WaffleGen<"WaffleSTEPJobs">; // app/step-jobs.js
 declare var WafflePartModels: WaffleGen<"WafflePartModels">; // app/packages/mcad-dxf/part-models.js
 declare var WaffleSTEPSolids: WaffleGen<"WaffleSTEPSolids">; // app/packages/mcad-dxf/step-solids.js
+declare var WaffleSTEPCurves: WaffleGen<"WaffleSTEPCurves">; // app/packages/mcad-dxf/step-curves.js
 declare var WaffleSTEPTriangulation: WaffleGen<"WaffleSTEPTriangulation">; // app/packages/mcad-dxf/step-triangulation.js
 declare var WaffleStress: WaffleGen<"WaffleStress">; // app/stress.js
 declare var WaffleStrokeFont: WaffleGen<"WaffleStrokeFont">; // app/stroke-font.js

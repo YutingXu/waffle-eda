@@ -17,7 +17,7 @@
 globalThis.WaffleMCADPanel = (() => {
   const G = globalThis, MC = () => G.WaffleMCAD, ST = () => G.WaffleMCADStep;
   const t = G.WaffleI18n?.define({ "mcad.export.closed_outline": "Define a closed board outline before exporting to MCAD." }); // i18n-ignore: explicit key
-  const MAX_XML = 64 * 1048576, MAX_STEP = 32 * 1048576, EMBED = 2 * 1048576;
+  const MAX_XML = 64 * 1048576, MAX_STEP = 32 * 1048576;
   let host = null, panel = null, ui = null, hover = null, paintTimer = 0, read = null;
   const hasDOM = () => !!G.document?.createElement;
   G.WaffleI18n?.scope?.(".panel-mcad", ["mcad"]); // scripts/i18n-extract.py extracts this file's literals under "mcad"
@@ -162,26 +162,19 @@ globalThis.WaffleMCADPanel = (() => {
     else say(file + ": " + (n ? plural(n, "proposal") + " to review in the MCAD panel" : "the board already matches") + ".");
     return r;
   }
-  async function importFile(selected, files, options, fromStore = false) {
+  async function importFile(selected, files, options) {
     if (!files || !selected.current()) return null;
     if (options) say("Reading " + (options.mode ? "" : "the enclosure ") + files[0].name + "…");
     const client = await translator();
     if (!selected.current()) return null;
     const result = await client.import(files, options);
-    return adoptTranslation(result, files, {target:selected, fromStore});
+    return adoptTranslation(result, files, {target:selected});
   }
   async function importChanges() {
     return importFile(target(), await readFile([".idx", ".xml", ".emn", ".idf", ".brd", ".emp"], MAX_XML, "MCAD file", true));
   }
   async function importStepOutline() {
     return importFile(target(), await readFile([".step", ".stp"], MAX_STEP, "STEP file"), {translator:"step", mode:"outline"});
-  }
-  function storedEnclosure(d) {
-    const e = MC().peek(d)?.enclosure;
-    if (!e) return null;
-    if (e.text) return {name:e.name, bytes:new TextEncoder().encode(e.text)};
-    const entry = (G.WaffleImportReports?.provenance() || []).findLast(p => p.enclosure?.documentId === d.id && p.enclosure.digest === e.digest);
-    return entry?.files?.find(f => (f.path || f.name) === entry.enclosure.file) || null;
   }
   async function adoptTranslation(result, files, options = {}) {
     const owner = options.target;
@@ -192,27 +185,36 @@ globalThis.WaffleMCADPanel = (() => {
     else if (mesh) {
       const txt = new TextDecoder().decode(source.bytes), prev = MC().peek(d)?.enclosure;
       const enc = ST().enclosure(mesh, {name, digest:ST().digest(txt), offset:prev?.offset, rz:prev?.rz});
+      if (!prev) ST().place(enc, {offset:ST().originOffset(host.project(), d, enc)});
       enc.bytes = source.bytes.byteLength;
-      if (options.fromStore && (!prev || prev.digest && prev.digest !== enc.digest)) throw Error("Stored enclosure does not match this board.");
-      if (!options.fromStore) {
-        if (host.edit(() => {
-          MC().store(d).enclosure = {name, digest:enc.digest, bytes:enc.bytes, offset:enc.offset, rz:enc.rz, gap:prev?.gap ?? 1};
-        }, "Import enclosure " + name, record(d)) === false) { say(host.lastInfo()); return null; }
-        result.provenance.enclosure = {documentId:d.id, digest:enc.digest, file:source.path || name};
-      }
+      if (host.edit(() => {
+        MC().store(d).enclosure = {name, digest:enc.digest, bytes:enc.bytes, offset:enc.offset, rz:enc.rz, gap:prev?.gap ?? 1};
+      }, "Import enclosure " + name, record(d)) === false) { say(host.lastInfo()); return null; }
+      result.provenance.enclosure = {documentId:d.id, digest:enc.digest, file:source.path || name};
       ST().attach(d, enc);
       refresh3D(d);
       toggle(true);
       runClearance();
-      say("Enclosure " + name + " · " + plural(enc.triangles, "triangle") + (enc.bytes > EMBED ? " · select the source again after reopening" : "") + ".");
+      say("Enclosure " + name + " · " + plural(enc.triangles, "triangle") + (!prev && enc.offset.some(v => v) ? " · placed from the board's origin" : "") + ".");
       value = enc;
     } else throw Error("The translation contains no mechanical reference or proposals.");
-    if (value && !options.fromStore) await host.showImportReport(result, [d.id], result.provenance.files.map(f => f.name));
+    if (value) await host.showImportReport(result, [d.id], result.provenance.files.map(f => f.name));
     return value;
   }
-  async function importEnclosure(fromStore) {
-    const selected = target(), stored = fromStore && storedEnclosure(selected.board), f = fromStore ? stored && [stored] : await readFile([".step", ".stp"], MAX_STEP, "enclosure STEP");
-    return importFile(selected, f, {translator:"step"}, fromStore);
+  async function importEnclosure() {
+    return importFile(target(), await readFile([".step", ".stp"], MAX_STEP, "enclosure STEP"), {translator:"step"});
+  }
+  // The board's saved enclosure, from the STEP file kept with the project. lost: the boards whose project has no such file.
+  const lost = new WeakMap();
+  async function loadEnclosure() {
+    const {board: d, current} = target(), {name, digest} = MC().peek(d).enclosure;
+    say("Reading the enclosure " + name + "…");
+    const enc = await G.WaffleMCADEnclosure.restore(d);
+    if (!enc) lost.set(d, digest);
+    if (!current()) return;
+    if (enc) runClearance();
+    say("Enclosure " + name + (enc ? " · " + plural(enc.triangles, "triangle") : ": its STEP file is not in this project. Import it again") + ".");
+    schedule();
   }
 
   // ---------------------------------------------------------------- enclosure clearance
@@ -417,8 +419,8 @@ globalThis.WaffleMCADPanel = (() => {
     const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
-    box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : storedEnclosure(d) ? " · stored, not loaded" : " · import it again to view")));
-    if (!enc && storedEnclosure(d)) box.append(btn("Load", "mcad-btn", () => current() && run(() => importEnclosure(true))));
+    box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
+    if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
     const num = (label, key, idx, step) => {
       const l = el("label", "mcad-field"), i = el("input", "ui-field"); i.type = "number"; i.dataset.numericUnit = key === "rz" ? "deg" : "mm"; i.step = String(step);
       const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
@@ -509,7 +511,7 @@ globalThis.WaffleMCADPanel = (() => {
       // A stored enclosure loads with the panel.
       try {
         const d = board();
-        if (!ST()?.current(d) && storedEnclosure(d)) run(() => importEnclosure(true));
+        if (MC().peek(d)?.enclosure && !ST().current(d) && !lost.has(d)) run(loadEnclosure);
       } catch (e) { host.info(e.message); }
       paint();
     } else { hover = null; host?.invalidate?.(); }

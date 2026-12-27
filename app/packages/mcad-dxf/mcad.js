@@ -678,7 +678,8 @@ globalThis.WaffleMCAD = (() => {
   }
   // Which hole of the board each hole and hole-shaped cutout of the design is: the one its identifier names, else one at
   // its place. Whatever the order of the file's holes, the best fits are paired first.
-  // Returns {design: without the cutouts that are holes, keyOf(hole), near, holeGrid}.
+  // Returns {design: without the cutouts that are holes, keyOf(hole), found: the keys of the board's holes the design has,
+  // near, holeGrid}.
   function matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating}) {
     // A grid of the board's holes keeps position matching linear (spatial hashing, Teschner et al. 2003);
     // query returns hits in snapshot order, so the first match is the one a linear scan finds.
@@ -699,7 +700,7 @@ globalThis.WaffleMCAD = (() => {
     const complete = snap.pinHoles && snap.vias, add = (boxes, names) => {
       if (!complete && (boxes.length || names.size)) for (const h of addHoles(project, doc, snap, boxes, names)) grid?.insert(h, snap.holes.length);
     };
-    const keys = new Map(), take = (h, key) => { keys.set(h, key); seen.add(key); }, names = new Set();
+    const keys = new Map(), found = new Set(), take = (h, key) => { keys.set(h, key); seen.add(key); found.add(key); }, names = new Set();
     for (const i of [...(design.holes || []).map(h => h.ident), ...(design.removed || [])]) if (i?.number && !keyOf(doc, i, snap)) {
       const key = (i.scope || SCOPE) === SCOPE ? i.number : idKeys(doc, snap).get(identKey(i.scope, i.number));
       if (key) names.add(key);
@@ -747,7 +748,7 @@ globalThis.WaffleMCAD = (() => {
       if (drop.has(i)) return;
       const [x, y] = centroid(c), on = h => h.slot ? samePoly(c, ring(h), tol) : Math.hypot(h.x - x, h.y - y) <= tol && c.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol);
       const hits = snap.holes.filter(h => !seen.has(h.key) && on(h)), hit = hits.find(h => !inner(h)) || hits[0];
-      if (hit) { seen.add(hit.key); drop.add(i); }
+      if (hit) { seen.add(hit.key); found.add(hit.key); drop.add(i); }
     });
     if (!complete) {
       holesAsCutouts();
@@ -776,7 +777,7 @@ globalThis.WaffleMCAD = (() => {
       if (moved.length) design = {...design, holes, board: {...design.board, cutouts: [...design.board.cutouts, ...moved]}};
     }
     place(design.holes || [], Infinity);
-    return {design, keyOf: h => keys.get(h), near: around, holeGrid};
+    return {design, keyOf: h => keys.get(h), found, near: around, holeGrid};
   }
   // The thickness of the board a file's heights count from: its own, else the one MCAD was sent.
   const fileThickness = (doc, design, snap) => design.board?.thickness || design.source === "idx" && peek(doc)?.baseline?.thickness || snap.board.thickness;
@@ -861,6 +862,7 @@ globalThis.WaffleMCAD = (() => {
     const add = (kind, key, ident, label, before, after, extra, byKey) => { out.push({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra}); if (!extra?.choice) byKey?.set(key, out.at(-1)); };
     // What the file has but could not be read is not gone.
     for (const {ident} of design.unread || []) { const key = keyOf(doc, ident, snap); if (key) seen.add(key); }
+    if (design.source === "step" && design.full) design = atOrigin(doc, design, snap, tol);
     const matched = matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating: opts.ignorePlating}), {near, holeGrid} = matched;
     design = matched.design;
     const unlike = partOfTheWay(doc, design, snap, {seen, tol, ...matched});
@@ -909,7 +911,10 @@ globalThis.WaffleMCAD = (() => {
       const within = h => [holeGrid().query([h.x - reach, h.y - reach, h.x + reach, h.y + reach]), slots].some(list => list.some(o => o !== h && seen.has(o.key) &&
         ends(h).every(p => A().nearSegment(p, ...ends(o)) + h.d / 2 <= o.d / 2 + slip(o))));
       // MCAD may have a hole as a cutout: with one that could not be read, none is known to be gone.
-      if (design.scope?.holes !== false && design.holes && design.board?.cutouts !== null) for (const h of freeHoles) if (!seen.has(h.key) && !within(h)) gone.add(h.key);
+      if (design.scope?.holes !== false && design.holes && design.board?.cutouts !== null) {
+        const missing = freeHoles.filter(h => !seen.has(h.key) && !within(h)), kept = design.source === "step" ? unstated(design.holes, matched, snap, missing, add) : null;
+        for (const h of missing) if (!kept?.has(h)) gone.add(h.key);
+      }
       // A pin or via hole was in the file sent (its key is in the baseline) and is not in this one. The IDX reader leaves it to the board.
       const lost = design.source !== "idx" || !design.holes ? 0 : snap.holes.filter(h => (h.owner || h.via) && !seen.has(h.key) && !gone.has(h.key) && Object.hasOwn(peek(doc)?.baseline?.objects || {}, h.key) && !within(h)).length;
       if (lost) add("info", null, null, "MCAD's file does not have " + lost + (lost === 1 ? " footprint or via hole" : " footprint or via holes") + " sent before (not applied; edit the board if intended).", null, null);
@@ -919,7 +924,7 @@ globalThis.WaffleMCAD = (() => {
       const cur = snap.index.get(key);
       if (!cur) continue;
       if (cur.owner) add("info", key, identOf(doc, key), "MCAD removed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null);
-      else if (cur.d != null) add("hole-remove", key, identOf(doc, key), "Remove " + (cur.slot ? holeDesc(cur) : "hole Ø" + fmt(cur.d) + " mm") + " at " + fmt(cur.x) + ", " + fmt(cur.y), holePayload(cur), null);
+      else if (cur.d != null) add("hole-remove", key, identOf(doc, key), "Remove " + (cur.slot ? holeDesc(cur) : (cur.via ? "via Ø" : "hole Ø") + fmt(cur.d) + " mm") + " at " + fmt(cur.x) + ", " + fmt(cur.y), holePayload(cur), null);
       else if (cur.points) add("keepout-remove", key, identOf(doc, key), "Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(cur.points).map(fmt).join(", "), areaState(cur), null);
       else if (cur.ref != null || cur.a || cur.area) add("info", key, identOf(doc, key), "MCAD removed " + (cur.ref ?? key.split(":")[0] + " " + cur.name) + " (not applied; delete it in Waffle if intended).", null, null);
     }
@@ -947,6 +952,43 @@ globalThis.WaffleMCAD = (() => {
     const id = design.board?.document, ids = new Set((objects || []).map(i => String(i.number).split("/")[0]));
     const found = project.documents.find(d => d !== doc && d.kind === "pcb" && (id ? d.id === id : (d.items || []).some(i => ids.has(i.id))));
     return found || id && ![doc.id, peek(doc)?.baseline?.board].includes(id) && !known ? String(found?.name || design.board?.name || id) : null;
+  }
+  // Another tool can measure a STEP file from an origin of its own: Altium from the board's, which Waffle keeps, KiCad from
+  // the drill origin when asked. The design in the board's coordinates: moved when its outline or its holes only then fit.
+  // Waffle's own file is in the board's coordinates, so there an outline that no hole goes with is one that MCAD moved.
+  function atOrigin(doc, design, snap, tol) {
+    const file = design.board, now = file && materialOf(file.outline, file.cutouts || []).outline, was = boardMaterial(snap).outline;
+    if (!now || samePoly(now, was, tol)) return design;
+    const corner = P => P.reduce(([a, b], [x, y]) => [Math.min(a, x), Math.min(b, y)], [Infinity, Infinity]), a = corner(now), b = corner(was), moved = (P, [dx, dy]) => P.map(([x, y]) => [r4(x + dx), r4(y + dy)]);
+    const grid = G.WaffleSpatial.create(snap.holes, h => [h.x, h.y, h.x, h.y], 1);
+    const held = ([dx, dy]) => (design.holes || []).filter(h => grid.query([h.x + dx - tol, h.y + dy - tol, h.x + dx + tol, h.y + dy + tol]).some(o => Math.abs(o.d - h.d) <= 0.01)).length, here = held([0, 0]);
+    const proven = by => held(by) > here, fits = by => proven(by) || !here && !design.ours && samePoly(moved(now, by), was, tol);
+    const own = Array.isArray(doc.origin) && doc.origin.every(fin) && doc.origin.some(v => v) && fits(doc.origin), by = own ? doc.origin : [b[0] - a[0], b[1] - a[1]];
+    if (!own && !(samePoly(moved(now, by), was, tol) && fits(by))) return design;
+    const shift = fmt(by[0]) + ", " + fmt(by[1]) + " mm", from = own ? "the board's origin" : "an origin of its own";
+    const all = list => list?.map(c => moved(c, by));
+    return {...design, board: {...file, outline: moved(file.outline, by), cutouts: all(file.cutouts), pockets: all(file.pockets), edges: all(file.edges)}, holes: design.holes?.map(h => ({...h, x: r4(h.x + by[0]), y: r4(h.y + by[1])})),
+      notes: [...(design.notes || []), proven(by) ? "The file is measured from " + from + ": it was moved by " + shift + " to compare."
+        : "The outline in the file has the board's shape at another place, and no hole tells why. The file is taken to be measured from " + from + " and was moved by " + shift + " to compare; if MCAD moved the board, move it in Waffle."]};
+  }
+  // Which of the board's holes missing in a STEP file it only leaves out, as an export without vias, without holes or with
+  // a smallest drill does: those of a size it has none of, or next to none, when it lacks every smaller size too. Vias are
+  // judged by the vias, as the pins may be there without them; the other holes by all that the file has.
+  function unstated(holes, {keyOf, found}, snap, missing, add) {
+    const lost = new Set(missing), more = holes.filter(h => !keyOf(h)); // one that moved is a new hole of the file
+    const leftOut = (list, all) => {
+      const sizes = new Map(), at = h => { const d = r4(h.d); if (!sizes.has(d)) sizes.set(d, {d, has: 0, lacks: 0}); return sizes.get(d); };
+      for (const h of all) at(h).has += found.has(h.key);
+      for (const h of list) at(h).lacks += lost.has(h);
+      const bySize = [...sizes.values()].sort((a, b) => a.d - b.d);
+      for (const h of more) { const n = bySize.find(n => Math.abs(n.d - h.d) <= 0.01); if (n) n.has++; }
+      const known = bySize.find(n => n.has * 10 > n.lacks)?.d ?? Infinity;
+      return list.filter(h => lost.has(h) && r4(h.d) < known);
+    };
+    const vias = snap.holes.filter(h => h.via), kept = [...leftOut(vias, vias), ...leftOut(missing.filter(h => !h.via), snap.holes)];
+    for (const [one, many, list] of [["via", "vias", kept.filter(h => h.via)], ["hole", "holes", kept.filter(h => !h.via)]]) if (list.length)
+      add("info", null, null, "The file leaves out " + list.length + " " + (list.length === 1 ? one : many) + " (" + [...new Set(list.map(h => "Ø" + fmt(h.d)))].slice(0, 5).join(", ") + " mm), as an export without them does (not applied; delete in Waffle if intended).", null, null);
+    return new Set(kept);
   }
   // What a STEP file shows otherwise than the board has it, so that it is no change made in MCAD: a hole outside the
   // material shows nowhere; slots and holes that meet each other, a cutout or the edge are one opening.
@@ -991,7 +1033,7 @@ globalThis.WaffleMCAD = (() => {
   // A STEP file shows blind and buried holes and back-drills by openings that go only part of the way through the board: round
   // ones (holes marked partial), others where several holes meet (board.pockets), and an outline that is notched at some depths
   // (board.edges). The board's holes in them are seen. Returns the middle of each opening that no holes of the board make up.
-  function partOfTheWay(doc, design, snap, {seen, tol, keyOf, holeGrid}) {
+  function partOfTheWay(doc, design, snap, {seen, tol, keyOf, found, holeGrid}) {
     const {pockets = [], edges = []} = design.board || {}, round = (design.holes || []).filter(h => h.partial && !keyOf(h)), W = G.WaffleGeometry;
     if (!pockets.length && !edges.length && !round.length) return [];
     let vias = null; // by id, for their back-drills
@@ -1000,7 +1042,7 @@ globalThis.WaffleMCAD = (() => {
     const left = round.filter(h => !holeGrid().query([h.x - tol, h.y - tol, h.x + tol, h.y + tol]).some(o => bores(o).some(d => Math.abs(d - h.d) <= tol))).map(h => [h.x, h.y]);
     for (const area of pockets) {
       const inside = holeGrid().query(A().bounds(area)).filter(h => holeRing(h).every(p => holds(area, p)));
-      for (const h of inside) seen.add(h.key);
+      for (const h of inside) { seen.add(h.key); found.add(h.key); }
       if (!area.every(p => inside.some(h => bores(h).some(d => off(p, h, d))) || snap.board.cutouts.some(c => polyDist(p, c) <= tol))) left.push(centroid(area));
     }
     if (edges.length) for (const h of snap.holes) if (!seen.has(h.key)) {

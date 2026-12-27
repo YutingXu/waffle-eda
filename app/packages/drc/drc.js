@@ -6,8 +6,8 @@
 globalThis.WaffleDRC = (() => {
   const R=()=>globalThis.WaffleRules;
 
-  // The modules an editor-thread check of these rules needs: the rule query compiler and the
-  // optional rule modules (WaffleRules.modulesFor). Undefined when everything is loaded. An optional
+  // What an editor-thread check of these rules needs: the rule query compiler, the optional rule modules
+  // (WaffleRules.modulesFor) and the board's saved enclosure. Undefined when everything is loaded. An optional
   // module that fails to load is not asked for again: its rules are checked without it and the
   // result notes the missing module, so a check never waits on it twice.
   const unavailable = new Set();
@@ -17,7 +17,8 @@ globalThis.WaffleDRC = (() => {
     const query = !globalThis.WaffleDesignQuery && lazy.needsRuleQuery?.(rules, "pcb") ? lazy.need("WaffleDesignQuery") : null;
     const optional = (R()?.modulesFor?.(rules, doc) || []).filter(name => !unavailable.has(name)).map(name =>
       lazy.need(name).then(() => {if (!globalThis[name]) unavailable.add(name);}, () => {unavailable.add(name);}));
-    if (query || optional.length) return Promise.all([query, ...optional]);
+    const enclosure = doc?.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(doc) && lazy.enclosures([doc]);
+    if (query || optional.length || enclosure) return Promise.all([query, ...optional, enclosure]);
   }
 
   function batch(doc, defs, rules, options) {

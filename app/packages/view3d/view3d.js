@@ -859,8 +859,7 @@ void main(){
     if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
   }
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
-  const refreshQueue = new Set();
-  let refreshTimer = 0;
+  const refreshQueue = new Set(); let refreshTimer = 0;
   function refreshSoon(d) {
     refreshQueue.add(d);
     if (!refreshTimer) refreshTimer = setTimeout(() => {
@@ -869,6 +868,7 @@ void main(){
       for (const view of [...viewers.values()]) if (docs.has(view.doc?.())) view.refresh();
     }, 16);
   }
+  const enclosureSoon = (d, ctx) => WaffleLazy.need("WaffleMCADEnclosure").then(E => E.once(d)).then(enc => { if (enc) refreshSoon(d); }, e => ctx.info?.(e.message));
   let cssLoaded = false, optionsId = 0;
   function ensureCSS() {
     if (cssLoaded || !globalThis.document) return; cssLoaded = true;
@@ -1052,12 +1052,13 @@ void main(){
       coll.findings = res.findings; coll.ids = new Set(res.findings.flatMap(f => [f.a.id, f.b?.id].filter(Boolean)));
       const n = res.findings.length;
       const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
-      const encGap = C.hasEnclosure?.(d) ? (d.mcad?.enclosure?.gap ?? 1) : 0;
+      const missing = res.stats.missingEnclosure, encGap = C.hasEnclosure?.(d) && !missing ? (d.mcad?.enclosure?.gap ?? 1) : 0;
       const what = r ? "closer than " + r.gap + " / " + r.vertical + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       coll.text = (n ? n + " " + noun + " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "") + ": " +
         res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
         : "No collisions (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "")) + " · " + res.stats.ms.toFixed(0) + " ms";
+      if (missing) coll.text = "Enclosure " + missing + " is not loaded and was not checked · " + coll.text;
       colorsDirty = true; hudText(); invalidate();
     }
     function setCollisions(on) {
@@ -1113,8 +1114,7 @@ void main(){
     function foldedParts(c, d, project, layers) {
       foldSrc = {c, d, project, layers, placement: globalThis.WaffleMCADStep?.current?.(d)?.matrix};
       const all = [...c.meshed.parts, ...(layers || [])], F = globalThis.WaffleFlexFold, ref3d = globalThis.WaffleMCADStep?.sceneParts?.(d) || []; // the MCAD enclosure (mcad-step.js) never folds
-      let has = false;
-      try { has = !!F?.hasBends(d); } catch { has = false; }
+      let has = false; try { has = !!F?.hasBends(d); } catch { has = false; }
       foldBoard(d, project, has);
       if (!has || !(fold.t > 0)) return all.concat(ref3d);
       try { return F.fold(all, {doc: d, project, t: fold.t}).concat(ref3d); }
@@ -1245,8 +1245,7 @@ void main(){
     }
     function stopJournalWait() {
       if (journalIdle) globalThis.WaffleIdle?.cancel(journalIdle);
-      clearTimeout(journalTimer);
-      journalIdle = journalTimer = 0;
+      clearTimeout(journalTimer); journalIdle = journalTimer = 0;
     }
     function waitForJournal() {
       if (journalTimer) return;
@@ -1419,6 +1418,7 @@ void main(){
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
         externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
+        if (d.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(d)) enclosureSoon(d, ctx);
         const curUnit = displayUnit();
         if (curUnit !== lastUnit) {
           lastUnit = curUnit;

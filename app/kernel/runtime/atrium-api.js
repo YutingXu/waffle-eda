@@ -1570,7 +1570,7 @@ globalThis.WaffleAPI = (() => {
       const doc = board(o.doc), current = capture();
       return withFeature("drc", batch => {
         const rules = o.rules || globalThis.WaffleRules?.stored(doc, project()) || undefined;
-        return then(globalThis.WaffleDRC?.prepare?.(rules), () => {
+        return then(globalThis.WaffleDRC?.prepare?.(rules, doc), () => {
           checkRead(current);
           return toPlain(batch(board(doc.id), defs(), rules, {project:project(), types:o.types, limit:o.limit}));
         });
