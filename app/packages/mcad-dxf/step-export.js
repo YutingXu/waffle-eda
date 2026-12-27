@@ -865,7 +865,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const {view, copper} = artwork;
     const requested = o.layerKeys ? new Set(o.layerKeys) : null;
     const material = globalThis.WaffleGeometryMaterial;
-    const index = o.copper && bores.length ? material.cutterIndex(bores) : null;
+    const index = o.copper && bores.length ? material.cutterIndex(bores) : null, drillOf = places && material.drillOf(view);
 
     // zOf gives the layer's height in one stack: a feature across regions of different stacks is cut at their seam.
     const main = {copper: datum.copper, body: datum.substrate, foil: {Top: "Top", Bottom: "Bottom"}, cover}, stacks = places?.list || [main];
@@ -875,7 +875,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       // The viewport tints covered copper by what covers it, so there it is cut where that changes.
       const heightOf = o.maskOpenings && kind === "copper" ? s => { const z = zOf(s); return z && s.cover ? [...z, s.cover] : z; } : zOf;
       const lost = new Set(), tint = (z, prisms) => { if (z[2]) for (const p of prisms) p.cover = z[2]; return prisms; };
-      const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf).flatMap(({area, z}) => {
+      const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf, drillOf(feature)).flatMap(({area, z}) => {
         if (!z) lost.add(feature);
         return z ? tint(z, areaPrisms(area, cut, z.slice(0, 2), undefined, artwork)) : [];
       }) : tint(heightOf(main), areaPrisms(area, cut, zOf(main), undefined, artwork));
@@ -912,8 +912,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       for (const cover of new Set(prisms.map(p => p.cover))) layers.push({name, key, kind, side, color, cover, prisms: prisms.filter(p => p.cover === cover)});
       if (lost.size && everywhere) {
         // The land of a drill is on every layer the board has where it is; any other shape is missing something.
-        const keyOf = ({owner, member}) => JSON.stringify([owner, member]), drilled = new Set([...view.bores()].map(b => keyOf(b.key)));
-        const n = [...lost].filter(f => !(f?.key.role === "land" && drilled.has(keyOf(f.key)))).length;
+        const n = [...lost].filter(f => !drillOf(f)).length;
         if (n) note(name + ": " + n + " shape" + (n === 1 ? " lies" : "s lie") + " partly or wholly in a region whose stack has no such layer and " + (n === 1 ? "is" : "are") + " omitted there.");
       }
     }

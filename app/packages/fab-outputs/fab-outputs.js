@@ -545,6 +545,8 @@ globalThis.WaffleFabOutputs = (() => {
     const cu = outputCopper(project, doc, defs, options);
     const {physical, stack, pours, missing, layerIssues} = admitCopper(doc, defs, cu);
     const material = globalThis.WaffleGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));
+    // A hole of a rigid-flex board has the copper of the region it lies in (WaffleLayers.holeLayers).
+    const regions = WaffleLayers.regionsOf(doc), hereOf = (p, parent) => WaffleLayers.holeLayers(p, parent, doc, regions)?.filter(l => stackIndex.has(l)) ?? null;
     let boreCopper;
     let pairInfo;
     const getDrillPairs = () => pairInfo ??= drillPairsFor(doc, defs, physical.resolved);
@@ -581,19 +583,24 @@ globalThis.WaffleFabOutputs = (() => {
       note("Drilled objects with an unresolved layer span were treated as through holes.");
       return [0, stack.length - 1];
     }
+    // `stated`: the first and last layer its region has of those the hole is drilled through (`span`), where that is not all
+    // of them. The layers it was drawn on have no say: every hole of a drill file must give the same two.
     function drillOperations(pad, parent, span, meta) {
       if (options?.collectDrills === false || !(pad.drill > 0)) return;
       boreCopper ??= material.datum(doc, defs).copper;
       let laser;
+      const here = hereOf({kind:"via",x:pad.x,y:pad.y,fromLayer:stack[span[0]],toLayer:stack[span[1]]}, parent);
+      const stated = keys => keys?.length ? {stated: [stackIndex.get(keys[0]), stackIndex.get(keys.at(-1))]} : null;
       material.visitPad(pad, parent, stack, boreCopper, [], null, (_, bore, operation) => {
         const {at,endpoints,via} = operation, d = bore.cutter.diameter;
         if (bore.operation === "primary") {
           laser = operation.laser;
-          addDrill({at,d,...(endpoints && {endpoints}),plated:bore.plated,span,via,...(via && {laser}),...meta,...drawingTool(pad,parent)});
+          addDrill({at,d,...(endpoints && {endpoints}),plated:bore.plated,span,...stated(here),via,...(via && {laser}),...meta,...drawingTool(pad,parent)});
           return;
         }
-        const a = stackIndex.get(bore.from), b = stackIndex.get(bore.to);
-        if (a != null && b != null) addDrill({at,d,plated:bore.plated,span:[a,b],via:true,
+        const a = stackIndex.get(bore.from), b = stackIndex.get(bore.to), left = here?.filter(l => stackIndex.get(l) >= a && stackIndex.get(l) <= b);
+        if (left?.length === 0) return; // (The region has none of the layers it takes away.)
+        if (a != null && b != null) addDrill({at,d,plated:bore.plated,span:[a,b],...stated(left),via:true,
           backdrill:operation.side,stop:operation.stop,stub:operation.stub,
           ...(meta?.sourceId != null ? {sourceId: meta.sourceId} : {}),
           viaSpan: span});
@@ -603,6 +610,11 @@ globalThis.WaffleFabOutputs = (() => {
       return laser;
     }
     const spanLayers = s => stack.slice(s[0], s[1] + 1);
+    // left: the layers of its lands that the board region of a hole has.
+    function noteJoins(here, left, via) {
+      if (here && left.length < (via ? 2 : 1)) note(via ? "Vias that join fewer than two copper layers of their board region were drilled. Check them with the design rule check."
+        : "Pad holes in a board region without any of their copper layers were drilled without a land. Check them with the design rule check.");
+    }
     // Footprint shapes (frame = part) and board graphics (frame = null).
     function authoredGraphic(layer, s, frame, fallbackWidth) {
       if (layer === "Drill drawing" && /^\.(?:legend|drilltable)$/i.test(String(s.text || "").trim())) { placedDrillTable = true; return; }
@@ -707,10 +719,11 @@ globalThis.WaffleFabOutputs = (() => {
     function via(v, at, parent) {
       const D = v.diameter || v.w, d = v.drill || 0;
       if (!(D > 0)) { note("Vias without a diameter were omitted."); return; }
-      const sp = span(v);
+      const sp = span(v), here = hereOf(v, parent);
       const fid = ++featureSeq;
       const plain = optionalLands && d > 0 && isPlainThrough(v,sp) && (!v.ipc4761 || v.ipc4761 === "none");
-      for (const l of spanLayers(sp)) {
+      noteJoins(here, here?.filter(l => !WaffleLayers.backdrillOn(v, l)), true);
+      for (const l of here ?? spanLayers(sp)) {
         const land = VS.padOn(v, l);
         if (land.diameter > 0 && !planeLayers.has(l)) {
           const shape = padShape(land.shape,land.diameter,land.diameter);
@@ -719,7 +732,7 @@ globalThis.WaffleFabOutputs = (() => {
         if (!planeLayers.has(l) && (land.diameter > D + 1e-6 || land.diameter > 0 && land.shape !== "round")) bigLands.push({v, parent, at, layer: l, land});
       }
       const maskSpan = sp.map(i => stack[i]);
-      for (const {mask,land} of M.maskSeeds(v,parent,M.FACES,maskRules,maskSpan))
+      for (const {mask,land} of M.seedsIn(M.regionOf(regions,v,parent),v,parent,maskRules,maskSpan))
         add(mask.face + " mask", {t: "flash", at, pad:land, mask, ruleDefault:maskRules?.defaultExpansion, use:"via", span:sp, sourceId:fid});
       const ipc = v.ipc4761 && v.ipc4761 !== "none" ? VS.ipcCode(v) : undefined;
       if (!(d > 0)) note("Vias without a drill size have no drill hit.");
@@ -738,7 +751,8 @@ globalThis.WaffleFabOutputs = (() => {
       const layer = WaffleLayers.padLayer(parent,p), net = PCB.padNet(p,parent);
       const npth = d > 0 && !PCB.padPlated(p,parent,layer);
       const sp = layer === "Multi" ? span(p) : null;
-      const cu = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [];
+      const here = hereOf(p, parent), drawn = sp ? spanLayers(sp) : copper(layer) ? (stackIndex.has(layer) ? [layer] : []) : [], cu = drawn.filter(l => !here || here.includes(l));
+      if (!npth && sp || drawn.some(l => WaffleLandContours.film(p,l,stack))) noteJoins(here, cu, false);
       if (!d && !cu.length && !layers.has(layer)) unplotted(layer);
       const plain = optionalLands && d > 0 && !npth && sp && isPlainThrough(p,sp);
       const fid = ++featureSeq;
@@ -759,7 +773,7 @@ globalThis.WaffleFabOutputs = (() => {
       // Pads explicitly drawn on artwork films are flashes on that film.
       if (nominal && !d && ["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"].includes(layer))
         add(layer,{t:"flash",at,pad:M.placedProfile(nominal,parent)});
-      for (const {mask,land} of M.maskSeeds(p,parent,M.padFaces(layer,d,copper(layer)),maskRules)) {
+      for (const {mask,land} of M.seedsIn(M.regionOf(regions,p,parent),p,parent,maskRules)) {
         if (!land.min && !(d > 0)) continue;
         add(mask.face + " mask", {t: "flash", at:L.place(land,parent).at, pad:M.placedProfile(land,parent), mask, ruleDefault:maskRules?.defaultExpansion, ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid});
       }
@@ -1614,7 +1628,7 @@ globalThis.WaffleFabOutputs = (() => {
     const cached = preparedDrills.get(model);
     if (cached) return cached;
     const groups = Object.freeze(collectDrillGroups(model).map(g => Object.freeze({...g,
-      hits:Object.freeze(g.hits), span:Object.freeze(g.span.slice()), pair:Object.freeze(g.pair),
+      hits:Object.freeze(g.hits), span:Object.freeze(g.span.slice()), stated:Object.freeze(g.stated.slice()), pair:Object.freeze(g.pair),
       region:g.region && Object.freeze({...g.region})})));
     preparedDrills.set(model,groups);
     return groups;
@@ -1624,19 +1638,21 @@ globalThis.WaffleFabOutputs = (() => {
     // Holes in a region of another substack (flex) go to their own file: they
     // are drilled through that substack's layers only.
     const main = mainStackOf(model), regionOf = h => { const g = model.flex?.regionAt?.(h.at); return g && g.stack !== main ? g : null; };
+    // A group is of one kind by the span its holes were drawn with. `stated`: the layers its file names, the first and last
+    // of that span its region has.
     for (const h of model.drills) {
-      const through = h.span[0] === 0 && h.span[1] === last, g = regionOf(h);
+      const through = h.span[0] === 0 && h.span[1] === last, g = regionOf(h), span = h.plated || h.backdrill ? h.span : [0, last];
       const key = (h.backdrill ? "BackDrill-" + h.backdrill + "-" + h.span.join("-") : h.laser ? "Microvia-" + h.span.join("-") : !h.plated ? "NonPlated" : through ? "Plated" : "Plated-" + h.span.join("-")) + (g ? "@" + g.stack : "");
-      if (!groups.has(key)) groups.set(key, {key, plated: h.plated, span: h.plated || h.backdrill ? h.span : [0, last], hits: [], backdrill: h.backdrill, laser: h.laser, region: g ? {stack: g.stack, name: g.stackName, copper: g.copper, layers: g.layers, thickness: g.thickness} : null});
+      if (!groups.has(key)) groups.set(key, {key, plated: h.plated, span, stated: h.stated ?? span, hits: [], backdrill: h.backdrill, laser: h.laser, region: g ? {stack: g.stack, name: g.stackName, copper: g.copper, layers: g.layers, thickness: g.thickness} : null});
       groups.get(key).hits.push(h);
     }
     // The layer stack's drill pair for each span (name, kind, defined).
     if (!groups.size) return [];
     const pairs = model.getDrillPairs?.() ?? drillPairsFor(model.doc,model.defs,model.physicalStack);
     for (const g of groups.values()) {
-      const from = model.stack[g.span[0]], to = model.stack[g.span[1]], e = pairs.get(from + "|" + to);
+      const from = model.stack[g.stated[0]], to = model.stack[g.stated[1]], e = pairs.get(model.stack[g.span[0]] + "|" + model.stack[g.span[1]]), whole = g.stated.join() === g.span.join();
       const kind = g.span[0] === 0 && g.span[1] === last ? "through" : g.span[0] === 0 || g.span[1] === last ? "blind" : "buried";
-      g.pair = {from, to, kind, name: e?.name || WaffleLayers.name(from) + " - " + WaffleLayers.name(to), defined: e ? !!e.defined : kind === "through"};
+      g.pair = {from, to, kind, name: whole && e?.name || WaffleLayers.name(from) + " - " + WaffleLayers.name(to), defined: e ? !!e.defined : kind === "through"};
     }
     // A substack's files sort with their kind: the key carries "@stack" after it.
     const order = k => (k = k.split("@")[0]) === "Plated" ? 0 : k === "NonPlated" ? 3 : k.startsWith("BackDrill") ? 2 : 1;
@@ -1648,7 +1664,7 @@ globalThis.WaffleFabOutputs = (() => {
     const seen = new Set();
     for (const g of groups) {
       const base = g.key.split("@")[0], kind = g.viaFill ? "ViaFill" : g.backdrill ? "BackDrill" : g.laser ? "Microvia" : base === "Plated" || base === "NonPlated" ? base : "Plated";
-      const name = (kind === base ? kind : kind + "-" + shortLayer(model.stack[g.span[0]]) + "-" + shortLayer(model.stack[g.span[1]])) + (g.region ? "-" + baseName(g.region.name).replace(/\s+/g, "") : "");
+      const name = (kind === base ? kind : kind + "-" + shortLayer(model.stack[g.stated[0]]) + "-" + shortLayer(model.stack[g.stated[1]])) + (g.region ? "-" + baseName(g.region.name).replace(/\s+/g, "") : "");
       g.fileKind = kind; g.fileTag = name;
       for (let n = 2; seen.has(g.fileTag.toLowerCase()); n++) g.fileTag = name + "-" + n;
       seen.add(g.fileTag.toLowerCase());
@@ -1671,10 +1687,10 @@ globalThis.WaffleFabOutputs = (() => {
   // X2 file function of a drill file. Back-drills are non-plated blind drills
   // from the outer layer they start at.
   function drillFunction(model, group) {
-    const n = model.stack.length, a = group.span[0] + 1, b = group.span[1] + 1;
+    const n = model.stack.length, a = group.stated[0] + 1, b = group.stated[1] + 1;
     if (group.viaFill) return "Other,ViaFill," + a + "," + b;
     return group.backdrill ? "NonPlated," + (group.backdrill === "top" ? a + "," + b : b + "," + a) + ",Blind,Drill"
-      : !group.plated ? "NonPlated,1," + n + ",NPTH" : group.key.split("@")[0] === "Plated" ? "Plated,1," + n + ",PTH" : "Plated," + a + "," + b + "," + (a === 1 || b === n ? "Blind" : "Buried") + (group.laser ? ",Drill" : "");
+      : !group.plated ? "NonPlated," + a + "," + b + ",NPTH" : group.key.split("@")[0] === "Plated" ? "Plated," + a + "," + b + ",PTH" : "Plated," + a + "," + b + "," + (group.span[0] === 0 || group.span[1] === n - 1 ? "Blind" : "Buried") + (group.laser ? ",Drill" : "");
   }
   // Tools are keyed on the printed size, so no two tools print alike. Files
   // with X2 drill functions keep vias apart from component holes; filled or
@@ -1726,7 +1742,7 @@ globalThis.WaffleFabOutputs = (() => {
       "; #@! TF.FilePolarity,Positive",
       ...(group.region ? [";SUBSTACK=" + comment(group.region.name) + " (copper " + group.region.copper.join(", ") + ")"] : []),
       ";TYPE=" + (group.plated ? "PLATED" : "NON_PLATED"),
-      ";LAYER_PAIR=" + model.stack[group.span[0]] + " - " + model.stack[group.span[1]],
+      ";LAYER_PAIR=" + model.stack[group.stated[0]] + " - " + model.stack[group.stated[1]],
       ...(pair && group.plated ? [";DRILL_PAIR=" + comment(pair.name) + " (" + pair.kind + (model.stackStored && !pair.defined ? ", not a drill pair of the layer stack" : "") + ")"] : []),
       ...(group.backdrill ? [";BACKDRILL=from " + group.backdrill + "; keep " + [...new Set(group.hits.map(h => h.stop))].join(", ") + "; max stub " + trim(Math.max(...group.hits.map(h => h.stub || 0)), 4) + " mm"] : []),
       ...(group.laser ? [";LASER=microvia"] : []),
@@ -1955,7 +1971,7 @@ globalThis.WaffleFabOutputs = (() => {
       const toolCount = new Set(mine.map(r => r.tool.code)).size;
       const sizeW = Math.max(12, ...mine.map(r => (r.sizeLabel || r.tool.label).length + 2));
       L.push("File: " + mine[0].file, "  X2 file function: " + drillFunction(model, g),
-        "  Layer pair: L" + (g.span[0] + 1) + "-L" + (g.span[1] + 1) + " " + (g.pair?.name || "") + " (" + (g.backdrill ? "back-drill from " + g.backdrill : g.laser ? "microvia" : g.pair?.kind || "") + ")" +
+        "  Layer pair: L" + (g.stated[0] + 1) + "-L" + (g.stated[1] + 1) + " " + (g.pair?.name || "") + " (" + (g.backdrill ? "back-drill from " + g.backdrill : g.laser ? "microvia" : g.pair?.kind || "") + ")" +
           (g.plated && model.stackStored && g.pair && !g.pair.defined ? " - not a drill pair of the layer stack" : "") + (g.region ? " in " + g.region.name : ""),
         "  " + "Tool".padEnd(6) + ("Size (" + unit + ")").padEnd(sizeW) + "Hits".padEnd(7) + "Plated".padEnd(8) + "Use".padEnd(26) + "Symbol");
       for (const r of mine) L.push("  " + r.tool.code.padEnd(6) + (r.sizeLabel || r.tool.label).padEnd(sizeW) + String((r.hits || r.tool.hits).length).padEnd(7) + (g.plated ? "yes" : "no").padEnd(8) + r.tool.use.padEnd(26) + drawingSymbol(r));
@@ -2150,9 +2166,9 @@ globalThis.WaffleFabOutputs = (() => {
     for (const g of drillGroups(model)) {
       const {name, kind, base} = drillFileName(model, g, o);
       const what = g.backdrill ? "Back-drill from " + g.backdrill : g.laser ? "Microvia laser drill" : (g.plated ? "Plated" : "Non-plated") + " drill";
-      files.push({name, kind: "drill", group: g, title: what + (g.region ? " in " + g.region.name : "") + (kind !== base ? " (" + model.stack[g.span[0]] + " – " + model.stack[g.span[1]] + ")" : "") + " · " + g.hits.length + " hit" + (g.hits.length === 1 ? "" : "s")});
+      files.push({name, kind: "drill", group: g, title: what + (g.region ? " in " + g.region.name : "") + (kind !== base ? " (" + model.stack[g.stated[0]] + " – " + model.stack[g.stated[1]] + ")" : "") + " · " + g.hits.length + " hit" + (g.hits.length === 1 ? "" : "s")});
     }
-    if (o.viaFill) for (const g of viaFillGroups(model)) files.push({name: drillFileName(model, g, o).name, kind: "drill", group: g, title: "Via fill (IPC-4761 plugged or filled vias, " + model.stack[g.span[0]] + " – " + model.stack[g.span[1]] + ") · " + g.hits.length + " hit" + (g.hits.length === 1 ? "" : "s")});
+    if (o.viaFill) for (const g of viaFillGroups(model)) files.push({name: drillFileName(model, g, o).name, kind: "drill", group: g, title: "Via fill (IPC-4761 plugged or filled vias, " + model.stack[g.stated[0]] + " – " + model.stack[g.stated[1]] + ") · " + g.hits.length + " hit" + (g.hits.length === 1 ? "" : "s")});
     const sourceDrill = o.drillDrawing || o.drillReport ?
       (prepared ? prepared.drillLayout(model) : sourceDrillLayout(model)) : null;
     if (model.drills.length && o.drillDrawing) files.push({name: board + ".GD1", kind: "drillmap", title: sourceDrill ? "Drill drawing (source tool symbols)" : "Drill drawing (symbols and drill table)"});
@@ -2445,7 +2461,7 @@ globalThis.WaffleFabOutputs = (() => {
       for (const g of groups) {
         let r;
         try { r = drill(model, g, temp); } catch (e) { failed = K.notice({tone: "danger", text: e.message}); break; }
-        files.push(K.row({title: (g.plated ? "Plated" : "Non-plated") + " · " + model.stack[g.span[0]] + " to " + model.stack[g.span[1]], role: "listitem",
+        files.push(K.row({title: (g.plated ? "Plated" : "Non-plated") + " · " + model.stack[g.stated[0]] + " to " + model.stack[g.stated[1]], role: "listitem",
           detail: r.tools.map(t => t.code + " " + trim(t.size, 4) + (temp.drillUnits === "mm" ? " mm" : " in") + " × " + t.hits).join(" · ")}));
       }
       panel.drill.replaceChildren(K.section("Files and format", {}, ...rows), K.section("Drill files", {},
@@ -2549,7 +2565,20 @@ globalThis.WaffleFabOutputs = (() => {
     return d;
   }
 
-  return Object.freeze({open, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  // Whether the copper at a point is open on a side of a rigid-flex board, or a panel of them, where it has no solder
+  // mask: the coverlay has an opening there, or there is no coverlay (rigid-flex.js fabLayers). Where the board has a
+  // solder mask, the flashes of its film say it. Where regions overlap or touch, the one that holds the point decides, as
+  // for the mask films. A panel has no regions of its own: each of its boards is of one stack.
+  // For the outputs that state whether a land can be reached.
+  function exposedAt(model, side) {
+    const open = (model.flex?.exposed?.[side] || []).map(({points, bare}) => ({points, bare, box: A.bounds(points)}));
+    return ([x, y]) => {
+      const region = open.length ? model.flex.regionAt?.([x, y]) : null;
+      if (region && (region.mask[side] || !region.coverlay[side])) return !region.mask[side];
+      return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+    };
+  }
+  return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

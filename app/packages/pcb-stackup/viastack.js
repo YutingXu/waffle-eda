@@ -263,11 +263,11 @@ globalThis.WaffleViaStack = (() => {
   }
 
   // ---------------------------------------------------------------- physical geometry
-  // Z positions from WaffleStackup, top surface = 0.
-  function physical(source, defs) {
-    const S = globalThis.WaffleStackup;
+  // Z positions from WaffleStackup, top surface = 0. With a via of the board: in the stack of the region it stands in.
+  function physical(source, defs, via) {
+    const S = globalThis.WaffleStackup, rows = via && source?.kind === "pcb" ? WaffleLayers.stackHere(via, null, source) : null;
     let stack = null;
-    try {stack = source?.kind === "pcb" && S ? S.get(source, defs) : source?.layers ? source : null;} catch {stack = null;}
+    try {stack = rows ? {layers:rows} : source?.kind === "pcb" && S ? S.get(source, defs) : source?.layers ? source : null;} catch {stack = null;}
     if (!stack) stack = S.build(["Signal", "Signal"]);
     const depths = S.layerDepths(stack);
     const layers = depths.map(({row, z}) => ({...row, z, t:row.thickness, copper:S.isCopper(row)}));
@@ -278,12 +278,14 @@ globalThis.WaffleViaStack = (() => {
   const backdrillStop = (bd, stop) => bd.side === "top" ? stop[1] + bd.stubMax : stop[0] - bd.stubMax;
   // Barrel length, aspect ratio and back-drill depth of a via on a board.
   function measure(via, source, defs) {
-    const P = physical(source, defs), [a, b] = spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
-    const top = A ? A.z : 0, bottom = B ? B.z + B.t : P.total, depth = round(bottom - top);
+    const P = physical(source, defs, via), here = source?.kind === "pcb" ? WaffleLayers.holeLayers(via, null, source) : null;
+    const [a, b] = here ? [here[0], here.at(-1)] : spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
+    const top = A ? A.z : 0, bottom = B ? B.z + B.t : here ? top : P.total, depth = round(bottom - top);
     // Microvia aspect ratio is dielectric thickness over hole diameter; others use the plated barrel.
-    const micro = isMicrovia(via, P.keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
-    const out = {depth, top, bottom, dielectric, aspect:via.drill > 0 ? round((micro ? dielectric : depth) / via.drill) : Infinity, physical:P, backdrill:null, backdrills:[], effectiveBarrel:depth};
-    const bds = drillSpans(via, P.keys).filter(s => s.role === "backdrill");
+    const keys = here ? physical(source, defs).keys : P.keys, micro = isMicrovia(via, keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
+    // keys: the board's copper layers. here: those the via meets where its board region has not all of its span, or null.
+    const out = {keys, here, depth, top, bottom, dielectric, aspect:via.drill > 0 ? round((micro ? dielectric : depth) / via.drill) : Infinity, physical:P, backdrill:null, backdrills:[], effectiveBarrel:depth};
+    const bds = drillSpans(via, keys).filter(s => s.role === "backdrill" && (!here || here.some(k => copperIndex(k) >= copperIndex(s.from) && copperIndex(k) <= copperIndex(s.to))));
     let zTopRem = top, zBotRem = bottom;
     for (const bd of bds) {
       const stop = P.copper.get(bd.stopLayer);
@@ -317,7 +319,7 @@ globalThis.WaffleViaStack = (() => {
   function validate(via, source, opt = {}) {
     const board = opt.board || (source?.kind === "pcb" ? source : null), msgs = [];
     const say = (level, code, text, layer) => msgs.push(Waffle.units.record({level, code, text, ...(layer ? {layer} : {})}, "text"));
-    const M = measure(via, source, opt.defs), keys = M.physical.keys, span = layersIn(via, keys), [a, b] = spanOf(via);
+    const M = measure(via, source, opt.defs), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
     const profile = opt.profile || board?.fabProfile || null, drill = via.drill || 0;
     if (!(drill > 0)) say("error", "drill", "The via has no drill size.");
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
@@ -326,7 +328,7 @@ globalThis.WaffleViaStack = (() => {
     if (ringMin == null) ringMin = ringRule(via, source, opt);
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
     const rings = [], least = globalThis.WaffleRules?.kit?.judgement(board).least ?? (v => v);
-    for (const k of span) {
+    for (const k of M.here ?? span) {
       const d = diameterOn(via, k);
       if (!d) {if (backdrilled(via, k)) rings.push({layer:k, ring:null, removed:true}); continue;}
       const ring = round((d - drill) / 2);
@@ -1152,7 +1154,7 @@ globalThis.WaffleViaStack = (() => {
   // heights scale proportionally from the stack so thin copper stays visible and
   // the via cross-section fills its vertical stage naturally.
   function section(via, source, defs, o = {}) {
-    const fmt = o.format || (v => round(v) + ""), P = physical(source, defs), M = measure(via, source, defs);
+    const fmt = o.format || (v => round(v) + ""), M = measure(via, source, defs), P = M.physical;
     const rows = P.layers.filter(l => l.t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
     const W = 340, X0 = 42, X1 = 200, cx = (X0 + X1) / 2, RX = 208;
     const dielTotal = rows.filter(l => !l.copper && l.type !== "Solder Mask").reduce((s, l) => s + l.t, 0) || 1;

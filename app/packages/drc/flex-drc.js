@@ -1,9 +1,14 @@
 "use strict";
 // Flex routing and flex construction checks (rule types flexRouting and flexBuild in
-// rules.js). WaffleRules.drc calls drc() on flex and rigid-flex boards, after the
-// rigid-flex checks in rigid-flex.js (layer availability, vias in flex, bend keepouts, bend
-// crossing, bend radius, hatched copper, stiffener placement).
+// rules.js), and what the regions leave of the holes (flexLayers). WaffleRules.drc calls drc() on flex and
+// rigid-flex boards, after the rigid-flex checks in rigid-flex.js (layer availability of other copper, vias in flex,
+// bend keepouts, bend crossing, bend radius, hatched copper, stiffener placement).
 //
+// flexLayers: a hole meets the copper of the region its centre lies in (WaffleLayers.holeLayers).
+//   - that leaves a via two layers to join, and a plated pad one to be on;
+//   - the land of a via does not hang over another region that lacks an end of them;
+//   - one drill makes one barrel: a plated hole does not cross into a region with other copper layers,
+//     whatever rule lets it be in flex.
 // flexRouting {requireTeardrops, staggerLayers, minStackRun, bendTermination}
 //   - a track that meets a pad or via inside a flex region has a teardrop there (teardrops.js
 //     tags: teardropTrack + teardropAnchor), unless the track is as wide as the land;
@@ -304,7 +309,53 @@ globalThis.WaffleFlexDRC = (() => {
   // Called by WaffleRules.drc on a flex board with {model (its resolved regions), geo, active(type), first(type, o),
   // flag(rule, v), paths (copperPaths), pairs, stackNets, coverlayLeft}. stackNets: a set of nets checks the stacks of those alone, null checks all but stacks.
   // coverlayLeft, of flexBuild: true checks only how much coverlay the openings leave, which takes every opening; false all but that.
+  // ---------------------------------------------------------------- flexLayers, of holes
+  function holes(doc, defs, R, api) {
+    const {geo, first, flag} = api, {segSegDist, boxesMeet, meets, circleIn} = RF().geometry, S = globalThis.WaffleStackup, index = S.copperIndex, all = S.copperLayers(doc, defs);
+    const missing = R.regions.filter(g => g.copperIndex.size < all.length), place = h => Waffle.inFootprint(h), label = i => globalThis.WaffleRules.layerLabel(layerKey(i));
+    if (!missing.length) return;
+    const boardVias = new Set(geo.vias.map(v => v.item)), plated = h => h.what !== "Pad" || h.plated;
+    const met = (g, [a, b]) => (g?.copper ?? all).filter(k => index(k) >= a && index(k) <= b);
+    // Whether a hole or land (a core about its place, a radius) that reaches g has nothing in it: `at`, the region that holds
+    // the place, comes before g where they overlap, and the whole shape stays in it.
+    const covers = (at, g, core, r) => !!at && R.ranked.indexOf(at) < R.ranked.indexOf(g) &&
+      at.points.every((p, i) => segSegDist(core[0], core.at(-1), p, at.points[(i + 1) % at.points.length]) > r - EPS);
+    const tell = (h, check, g, at, title, detail) => {
+      const r = first("flexLayers", h);
+      if (r) flag(r, {id:h.id, check, also:R.saved([g.id]), place:g.id + "|" + at, title, detail, at:h.at});
+    };
+    // A pad drawn on one copper layer has its land there alone, plated or not.
+    const lost = new Set();
+    for (const h of geo.holes) if (h.what === "Pad") {
+      const layer = WaffleLayers.keyed(WaffleLayers.padLayer(h.parent, h.item)), at = R.regionAt(h.at), land = index(layer) >= 0 && missing.includes(at) && !at.copper.includes(layer) && WaffleResolvedLand.geometry(h.item, layer);
+      if (!land || land.holeOnly || WaffleResolvedLand.taken(h.item, land)) continue;
+      lost.add(h);
+      tell(h, "hole", at, layer + place(h), h.label + " in " + at.name, "Layer " + label(index(layer)) + " does not exist in region " + at.name + " (" + at.stackName + ")");
+    }
+    for (const v of [...geo.vias, ...geo.holes.filter(h => plated(h) && !boardVias.has(h.item) && !lost.has(h))]) {
+      const own = boardVias.has(v.item), via = own || v.what === "Via", at = R.regionAt(v.at), span = own ? WaffleLayers.copperSpan(v.item) || [0, 127] : v.span;
+      const joined = met(at, span).filter(k => !WaffleLayers.backdrillOn(v.item, k));
+      if (missing.includes(at) && met(at, span).length < met(null, span).length && joined.length < (via ? 2 : 1)) {
+        tell(v, via ? "via" : "hole", at, joined + place(v), v.label + " in " + at.name,
+          (via ? "Via" : "Plated hole") + (joined.length ? " joins no other layer than " + label(index(joined[0])) : " meets no copper layer") + " in region " + at.name);
+        continue;
+      }
+      if (!own || !joined.length) continue;
+      const rad = (v.item.diameter > 0 ? v.item.diameter : 0) / 2, ends = [joined[0], joined.at(-1)].map(index);
+      for (const g of missing) {
+        if (!boxesMeet(pointBox(v.at, rad), g.box) || !circleIn(v.at, rad, g.points) || covers(at, g, [v.at], rad)) continue;
+        const gone = ends.filter(i => !g.copperIndex.has(i));
+        if (gone.length) tell(v, "via", g, gone, v.label + " in " + g.name, "Via ends on " + gone.map(label).join(", ") + ", absent from region " + g.name);
+      }
+    }
+    for (const h of geo.holes) if (plated(h)) {
+      const at = R.regionAt(h.at), own = met(at, h.span).join(), g = R.regions.find(g => boxesMeet(h.box, g.box) && met(g, h.span).join() !== own && meets(h.core, h.radius, g.points) && !covers(at, g, h.core, h.radius));
+      if (g) tell(h, "bore", g, place(h), h.what + " hole " + h.label, "The plated hole crosses into region " + g.name + ", which has other copper layers");
+    }
+  }
+
   const drc = (doc, defs, {model:R, ...api}) => RF().indexed(() => {
+    if (api.active("flexLayers")) holes(doc, defs, R, api);
     if (api.active("flexRouting")) routing(R, api);
     if (api.active("flexBuild")) build(doc, defs, R, api);
   });

@@ -61,8 +61,8 @@ globalThis.WaffleLandContours=(()=>{
     if (via && !WaffleLayers.copperSpan(p)) return [];
     // An unplated hole's land is copper of its pad's net too (connectivity.js, the DRC), so tracks reach
     // it and silk meets it like any land; none where the drill takes the whole land.
-    const keys = via ? (all && (p.fromLayer != null || p.toLayer != null || p.backdrill || p.stackMode && p.stackMode !== "simple")
-      ? copper() : [layer]) : PCB.padPlanes(p, layer, copper), out = [];
+    const keys = via && !copper.here(p, part) ? (all && (p.fromLayer != null || p.toLayer != null || p.backdrill || p.stackMode && p.stackMode !== "simple")
+      ? copper() : [layer]) : PCB.padPlanes(p, layer, copper, part), out = [];
     for (const key of keys) {
       const land = L.geometry(p, key === "Multi" ? undefined : key, all ? keys : undefined);
       if (land && !land.holeOnly) out.push({...L.place(land, part), land, layer: key ?? layer, radius: L.radius(land)});
@@ -146,10 +146,15 @@ globalThis.WaffleLandContours=(()=>{
     for (const [x,y] of [placed.at,a,b]) scale = Math.max(scale,Math.abs(x),Math.abs(y));
     return d-radius <= 8*Number.EPSILON*scale ? at : null;
   }
+  // The copper layers of a board, read once for all of a reader's pads and vias: call it for the list. `here` is
+  // WaffleLayers.holeLayers of a pad or via on that board: padPlanes and placedCopper need it to leave out the lands on
+  // layers the hole's region has not.
   function copperLookup(doc, defs) {
-    let keys;
-    return () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
+    let keys, regions;
+    const copper = () => keys ??= globalThis.WaffleStackup?.copperLayers?.(doc, defs) ||
       doc.stackup?.layers?.map(l => l.key).filter(k => WaffleLayers.index(k) >= 0) || ["Top", "Bottom"];
+    copper.here = (p, part) => WaffleLayers.holeLayers(p, part, doc, regions === undefined ? regions = WaffleLayers.regionsOf(doc) : regions);
+    return copper;
   }
   // ---- The net of a placed part's copper shapes
   // Footprint copper that names no net is the copper of the part's pad it reaches, directly or through the part's other
@@ -235,7 +240,8 @@ globalThis.WaffleLandContours=(()=>{
     const side = layer+"/"+on;let hit = sides.on.get(side);
     if (!hit || hit.layers && hit.layers !== copper().join()) {
       let asked = false;
-      const joins = joinedShapes(fp,{x:0,y:0,angle:0,layer},() => {asked = true;return copper();},on);
+      // (Of the footprint alone, wherever its parts lie: no region narrows a hole.)
+      const joins = joinedShapes(fp,{x:0,y:0,angle:0,layer},Object.assign(() => {asked = true;return copper();},{here:() => null}),on);
       sides.on.set(side,hit = {joins,layers:asked ? copper().join() : null}); // (layers: those of the board, where a pad has its own land on each)
     }
     return hit.joins;

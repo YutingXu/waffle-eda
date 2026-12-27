@@ -117,41 +117,43 @@ globalThis.WafflePinSwap = (() => {
     if (pairs.every(([x, y]) => netOf(part, x) === netOf(part, y))) fail("Gates " + letter(u1) + " and " + letter(u2) + " of " + part.ref + " carry the same nets.");
     return {kind: "gate", partId, ref: part.ref, units: [u1, u2], pairs, label: part.ref + letter(u1) + " ↔ " + part.ref + letter(u2)};
   }
-  function terminal(pad, part) {
+  // `regions`: WaffleLayers.regionsOf the board. Between the ends of a span a layer may be missing: no copper is there.
+  function terminal(pad, part, regions) {
     const r = Math.max(pad.w || 0, pad.h || 0, pad.diameter || 0) / 2 || .3;
     const kind = pad.kind === "via" ? "via" : "pad";
-    const span = pad.holeOnly || (pad.drill > 0 && pad.plated === false) ? null : copperSpan({...pad, kind}, part);
+    const span = pad.holeOnly || (pad.drill > 0 && pad.plated === false) ? null : spanHere({...pad, kind}, part, regions);
     return {at: pad.at || [pad.x, pad.y], r, span};
   }
   // Pads of the board (part pins and free pads) per net.
   function terminals(board, defs) {
-    const out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
+    const regions = WaffleLayers.regionsOf(board), out = new Map(), add = (net, t) => { if (!net) return; if (!out.has(net)) out.set(net, []); out.get(net).push(t); };
     for (const i of board.items) {
       if (i.kind === "part") {
         const d = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, board, i);
         if (!d?.footprint) continue;
-        for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i), partId: i.id, number: String(p.number)});
-      } else if (i.kind === "pad") add(i.net, terminal(i));
+        for (const p of A().pins(i, d, "pcb")) add(netOf(i, p.number) || p.net || "", {...terminal(p, i, regions), partId: i.id, number: String(p.number)});
+      } else if (i.kind === "pad") add(i.net, terminal(i, null, regions));
     }
     return out;
   }
   // The part's pads as terminals by number, placed once per call. Every pad of a repeated number is the
   // pin (pinNets gives them one net): a list, empty for a number with no pad.
-  function padsOf(defs, part) {
-    const d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
+  function padsOf(board, defs, part) {
+    const regions = WaffleLayers.regionsOf(board), d = A().placedDefinition(defs, part), pins = new Map(), made = new Map();
     if (d?.footprint) for (const p of A().pins(part, d, "pcb")) { const n = String(p.number); if (!pins.has(n)) pins.set(n, []); pins.get(n).push(p); }
-    return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part))); return made.get(n); };
+    return n => { n = String(n); if (!made.has(n)) made.set(n, (pins.get(n) || []).map(p => terminal(p, part, regions))); return made.get(n); };
   }
+  const spanHere = (item, part, regions) => {const span = copperSpan(item, part); return span && WaffleLayers.spanHere(span, item, part, null, regions);};
   const sharesLayer = (a, b) => a && b && a[0] <= b[1] && b[0] <= a[1];
   const touchesPad = (copper, pad) => sharesLayer(copper.span, pad.span) &&
     copper.points.some(q => near(q, pad.at) <= pad.r + TOL);
 
   // The board's tracks and vias by net, read once for the islands of several pads.
   function copperByNet(board) {
-    const out = new Map();
+    const out = new Map(), regions = WaffleLayers.regionsOf(board);
     for (const item of board.items) {
       if (item.kind !== "track" && item.kind !== "via") continue;
-      const span = copperSpan(item);
+      const span = item.kind === "via" ? spanHere(item, null, regions) : copperSpan(item);
       if (!span) continue;
       const via = item.kind === "via";
       if (!out.has(item.net)) out.set(item.net, []);
@@ -179,7 +181,7 @@ globalThis.WafflePinSwap = (() => {
   function applyBoard(board, defs, plan, terms = null, touched = null) {
     const part = board.items.find(i => i.id === plan.partId) || fail("The component is no longer on the board.");
     terms ||= terminals(board, defs);
-    const actions = [], pads = padsOf(defs, part), copper = copperByNet(board);
+    const actions = [], pads = padsOf(board, defs, part), copper = copperByNet(board);
     for (const [a, b] of plan.pairs) for (const [n, to] of [[a, netOf(part, b)], [b, netOf(part, a)]]) {
       const from = netOf(part, n), own = pads(n);
       if (!from || !own.length) { actions.push({n, to, copper: [], leads: false}); continue; }
@@ -260,7 +262,7 @@ globalThis.WafflePinSwap = (() => {
       if (part.kind !== "part" || (only && !only.has(part.id)) || part.locked) continue;
       const def = libDef(defs, part), I = info(def);
       if (!I.swappable) continue;
-      const pads = padsOf(defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
+      const pads = padsOf(board, defs, part), fixed = copper ? routedPads(copper, part, pads) : new Set();
       const at = new Map();
       for (const n of I.pins.keys()) for (const padNum of padsOfPin(def, n)) { const p = pads(padNum)[0]; if (p) at.set(padNum, p.at); }
       // Each pad's airwire for each net it may take, found and measured once (the cost table).
@@ -618,7 +620,7 @@ globalThis.WafflePinSwap = (() => {
     const rev = host.revision?.(), f = tool.frame;
     if (rev != null && f?.doc === d && f.defs === defs && f.rev === rev && f.part === tool.first?.part) return f;
     let terms = null;
-    return tool.frame = {doc: d, defs, rev, part: tool.first?.part, pads: tool.first ? padsOf(defs, tool.first.part) : null, terms: () => terms ||= terminals(d, defs)};
+    return tool.frame = {doc: d, defs, rev, part: tool.first?.part, pads: tool.first ? padsOf(d, defs, tool.first.part) : null, terms: () => terms ||= terminals(d, defs)};
   }
   function overlay(ctx, {scale}) {
     const px = 1 / scale, d = board(); if (!d) return;
