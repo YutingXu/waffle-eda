@@ -174,4 +174,11 @@ const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p
   // Saved and opened, the product is the same.
   assert.deepEqual(report(ids.us, D.reopen(copy(d.product))), report(ids.us));
 }
+{
+  // What a module says of itself is kept with its design, only while the children are the same ones: a board of it that is gone, and back.
+  const set = load(d.product, d.owners), before = report(null, d.product, set), source = Object.values(d.module).find(r => r?.type === "source" && r.project?.name === d.sensor.name) ?? Object.values(d.module).find(r => r?.type === "source");
+  const gone = T.beside(set, [[T.keyOf(source), {missing: "not-found", text: "There is nothing there."}]]), without = report(null, d.product, gone).findings.filter(f => f.kind === "child-unavailable");
+  assert.ok(without.length && without.every(f => f.owner?.project === d.module.id), "the module has it, not the top: " + JSON.stringify(without.map(f => f.text)));
+  assert.deepEqual(report(null, d.product, T.beside(gone, [...set])), before);
+}
 console.log("assembly-nested: ok");

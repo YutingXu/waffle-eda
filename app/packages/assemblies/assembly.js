@@ -223,13 +223,25 @@ globalThis.WaffleAssembly = (() => {
       modules: [...modules].map(([instance, {faces}]) => ({instance, interfaces: [...faces.values()].map(({id, name, contacts}) => ({id, name, contacts}))})),
       findings: folded(view, made.findings).sort((a, b) => rank[a.severity] - rank[b.severity] || order(a.key, b.key))};
   }
+  // What a product inside says of itself: finding key -> {reason, text}. A revision never changes, so its answer stays with its design for as long as
+  // the children are the very same ones.
+  const heard = new WeakMap();
+  function ownFindings({design, variant, folder, frozen}, given) {
+    const id = variant?.id ?? null, make = () => new Map(reported(open(design, given, {variant: id, folder, frozen})).findings.map(({key, reason, text}) => [key, {reason, text}]));
+    if (!frozen) return make();
+    const slot = add(heard, design, () => new Map()), tag = JSON.stringify([id, folder]), kids = [...given].flat(), had = slot.get(tag);
+    if (had?.kids.length === kids.length && kids.every((x, i) => x === had.kids[i])) return had.made;
+    const made = make();
+    slot.set(tag, {kids, made});
+    return made;
+  }
   // Findings that a product inside has in its own report belong to it, the deepest one that has them. Each is told once, with its places.
   // own false: of the positions, where what two boards of one product do to each other is always the matter of that product.
   function folded({modules, flat: f}, findings, own = true) {
     if (!modules.size) return findings;
     const tags = new Map(), reports = new Map(), out = [], told = new Map(), strings = v => Array.isArray(v) ? v.flatMap(strings) : typeof v === "string" ? [v] : [];
     for (const [path, {key}] of modules) add(tags, key, () => []).push(path);
-    const reportOf = ({design, key, variant, folder, frozen}) => add(reports, key + " " + (variant?.id ?? ""), () => new Map(reported(open(design, f.given, {variant: variant?.id ?? null, folder, frozen})).findings.map(x => [x.key, x])));
+    const reportOf = m => add(reports, m.key + " " + (m.variant?.id ?? ""), () => ownFindings(m, f.given));
     const inside = (v, path, key) => Array.isArray(v) ? v.map(x => inside(x, path, key)) : typeof v !== "string" ? v : v.startsWith(path + "/") ? v.slice(path.length + 1) : v.startsWith(key + "/") ? v.slice(key.length + 1) : v;
     for (const finding of findings) {
       const key = JSON.parse(finding.key), at = new Set(), all = strings(key.slice(1));

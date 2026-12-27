@@ -301,7 +301,7 @@ globalThis.WaffleAssemblyTree = (() => {
     const rows = Rows.read(product), variants = A.variants.list(product).map(({id, name}) => ({id, name}));
     const bom = p => [p?.comment, p?.manufacturer, p?.mpn].filter(Boolean).join(" ") || "nothing named";
     const sourceText = id => { const s = rows.sources.get(id); return !s ? "a revision that is gone" : s.revision === "working" ? "Working design" : "Rev " + s.revision.letter; };
-    const variantText = (r, id) => { if (id === null) return "Base design"; const s = rows.sources.get(r.source), child = s && children.get(keyOf(s)); try { return A.variants.find(designAt(children, child, s.revision), {id}).name; } catch { return "a variant that cannot be read"; } }; // silent: probe. The report says why.
+    const variantText = (r, id) => { if (id === null) return "Base design"; const s = rows.sources.get(r.source), child = s && children.get(keyOf(s)); try { return A.variants.find(designAt(children, child, s.revision), {id}).name; } catch { /* silent: probe. The report says why. */ return "a variant that cannot be read"; } };
     const say = (r, c) => [c.installed === false ? "Not installed" : c.installed === true && "Installed", c.source !== undefined && sourceText(c.source), c.variant !== undefined && variantText({...r, ...c}, c.variant), c.cable !== undefined && (rows.cables.get(c.cable)?.name ?? "a cable that is gone"),
       c.harness !== undefined && c.harness.name, c.part !== undefined && bom(c.part), c.quantity !== undefined && "× " + c.quantity, c.want !== undefined && "Own accepted wiring"].filter(Boolean).join(", ");
     const base = r => r.installed === false ? "Not installed" : {instance: () => say(r, {source: r.source, ...(r.variant !== null && {variant: r.variant})}), run: () => say(r, {cable: r.cable}), mate: () => r.harness?.name ?? "Direct", part: () => say(r, {part: r.part, ...(r.quantity > 1 && {quantity: r.quantity})})}[r.type]();
@@ -354,7 +354,7 @@ globalThis.WaffleAssemblyTree = (() => {
       const wrong = above.includes(source.project.id) ? {reason: "circle"} : refused(source, child);
       if (wrong) Object.assign(step, {state: "unread", reason: wrong.reason, text: refusal(source.name, wrong)});
       else try { Object.assign(step, source.revision === "working" ? open(source, child, folderOf(path), below) : pinned(source, child, folderOf(path), below)); }
-      catch (error) { Object.assign(step, {state: "unread", reason: reasonOf(error), text: refusal(source.name, {reason: reasonOf(error), detail: error.message})}); }
+      catch (error) { /* silent: probe. The step has the reason. */ Object.assign(step, {state: "unread", reason: reasonOf(error), text: refusal(source.name, {reason: reasonOf(error), detail: error.message})}); }
       list.push(step);
       return step;
     }
