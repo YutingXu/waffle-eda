@@ -5,7 +5,7 @@
 //   read(project, docs, folder, {signal}) -> Promise of [{key, bytes}]   on the page, from the folder (folder-project.js)
 //   keep(rows), then fill(project)                                       in a worker that writes files, on its own copy of the design
 //   learn(rows), then shape(slot)                                        where a design is checked: each file's shape, without its text
-//   lacking(project, doc), then on the page shapes(...)                  the same, read in the background when a check asks for it
+//   lacking(project, doc), then on the page send(...)                    the same, read in the background when a check asks for it
 //   meshes(project, doc, folder, SI, J)  -> the shapes for a check on the page: {modelMesh, reading}
 // The open project itself never gets the texts: they are most of the memory of a large board. A file that could not be
 // read stays a reference, and the readers of the shape say so (step-export.js components).
@@ -72,7 +72,7 @@ globalThis.WafflePartModels = (() => {
     if (ask && key && !known) asked.add(key);
     return known || null;
   }
-  /** The files that a check of this board went without and that have not been learnt since: [{key, at}], for shapes() on the
+  /** The files that a check of this board went without and that have not been learnt since: [{key, at}], for send() on the
    *  page. Lets go of the shapes of what the design no longer holds. */
   function lacking(project, doc) {
     for (const key of asked) if (shapes.has(key)) asked.delete(key);

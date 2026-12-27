@@ -116,7 +116,7 @@ globalThis.WaffleLivePourClient = (() => {
         open();
         const to = worker, give = (rows = [], buffers = []) => {
           if (worker !== to) return false;
-          for (const {key, bytes, shape} of rows) if (bytes || shape) known.add(key);
+          for (const {key, bytes, shape} of rows) if (bytes || shape && !shape.error) known.add(key);
           if (rows.length) worker.postMessage({type:"models", rows}, buffers);
           return true;
         };
