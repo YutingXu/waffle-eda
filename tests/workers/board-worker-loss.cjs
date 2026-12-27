@@ -108,6 +108,7 @@ require("../support/async-suite.cjs")(async () => {
       await refill(false);
       lose(m => m.type === "speculateRefill", how, answer);
       const ahead = client.speculate(doc, {overlay: [{id: item.id, item}], defs, project, journal: U});
+      const [row] = WaffleJobHost.lastings(); assert.deepEqual([row.id, row.running, row.letGo()], ["refill", true, false], "nobody lets go of it meanwhile");
       await until(() => !threads.left());
       assert.equal((await ended(ahead)).value, null); assert.ok(!(await ended(refill(false))).error);
     }

@@ -182,6 +182,24 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await b, "not wanted"); await pause(60);
     assert.equal(asked, 0);
   }
+  { // What holds a worker is listed, and one at rest can be let go from outside. That says nothing about failures.
+    let busy = false;
+    const {worker, faults, ios, alive} = make({busy: () => busy}), list = () => H.lastings().map(x => [x.id, x.owner, x.recovery, x.state, x.holds, x.running]);
+    assert.deepEqual(list(), [], "one that was never asked, or was closed, is not listed");
+    const from = Date.now(), a = worker.run("a"), [row] = H.lastings();
+    assert.deepEqual(list(), [["test", "test", "rebuild", "ready", true, true]]); assert.equal(row.letGo(), false, "one that runs is left alone");
+    await a; assert.ok(row.used >= from && row.used <= Date.now());
+    busy = true; assert.deepEqual([row.running, row.letGo(), alive()], [true, false, 1]);
+    busy = false; assert.deepEqual([row.running, row.letGo(), row.letGo(), row.holds, alive()], [false, true, false, false, 0]);
+    faults.push("dies", "dies"); assert.equal(await said(worker.run("b")), "service-failed");
+    assert.deepEqual([row.letGo(), row.state, H.lastings().length], [false, "failed", 1]);
+    worker.close(); assert.deepEqual(list(), []);
+    faults.push("dies"); assert.equal(await said(worker.run("c")), "c!");
+    assert.equal(ios.length, 5);
+    const kept = make({recovery: "replay", restarts: Infinity}); await kept.worker.run("a");
+    assert.deepEqual(H.lastings().map(x => [x.recovery, x.letGo()]), [["rebuild", true], ["replay", false]]);
+    kept.worker.close(); worker.close();
+  }
   console.warn = warn;
   console.log("lasting-worker: ok");
 });

@@ -47,7 +47,7 @@ globalThis.WaffleLivePourClient = (() => {
     let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0;
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, start, silenceMs,
-      idleMs:IDLE_MS, keep:() => !!specActive || !!keep?.(), revision:() => mirror?.seq
+      idleMs:IDLE_MS, busy:() => !!specActive, keep:() => !!keep?.(), revision:() => mirror?.seq
     });
     // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
     // reports that it started this request.
@@ -88,7 +88,7 @@ globalThis.WaffleLivePourClient = (() => {
     }
     function finishSpec(request, error, result) {
       if (specActive !== request) return;
-      specActive = null; clearTimeout(request.timer);
+      specActive = null; clearTimeout(request.timer); lasting.used();
       if (error) request.reject(error);
       else request.resolve(result);
     }

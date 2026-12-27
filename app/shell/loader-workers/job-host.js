@@ -24,6 +24,10 @@ if (!globalThis.WaffleFaults && typeof require === "function") require("../../ke
 // an input that is large and can be had again, give a function() -> {job, transfer}, or a promise of it: it is called for
 // each ask, and what it throws ends the job. The page then holds no copy while the worker works.
 //   lasting({service, start, restore, ...})   the one worker of a service that holds state: below
+//   lastings() -> [{id, owner, recovery, state, holds, running, used, letGo()}]   those that were used and not closed.
+//   holds: it has a worker, or one is starting. used: when it was last asked something or answered (Date.now()).
+//   letGo() ends a worker at rest and says whether it did: one that runs is left alone, and so is a "replay" one, whose
+//   owner would have to give it everything again. The next request starts another; a failed service stays failed
 // A job's error has code "worker-not-started", "worker-lost" (twice) or "worker-silent" when that is why it failed.
 globalThis.WaffleJobHost = (() => {
   const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace;
@@ -260,6 +264,7 @@ globalThis.WaffleJobHost = (() => {
       subscribe(fn) { if (over) return () => {}; watching.add(fn); if (progress) fn(progress); return () => watching.delete(fn); }
     });
   }
+  const lastings = new Set();
   /** One worker that is kept for what it holds, and replaced when it is lost: a service of WaffleFaults, which says
    *  whether it is started again. What waited is asked again then, each request alone, so that one which loses its worker
    *  again is known: it fails, and the others go on.
@@ -274,13 +279,24 @@ globalThis.WaffleJobHost = (() => {
    *    silenceMs(begun, ...args)   how long this request may go without an answer (0: for ever). Then it fails, and is
    *                 not asked again: it would most likely hang again
    *    idleMs, keep()   a worker that nothing was asked of for so long is let go, unless keep() says no
+   *    busy()       it works on something its owner sent beside the requests, and says with used() when that has ended
    *    revision()   the design's, for the record of failures
    *  -> {run(...args) -> promise with drop(error), which gives the request up; open() starts the worker ahead of its
-   *      first request; close(error) ends it with all that waits: the next request begins anew; state} */
-  function lasting({service, start, restore = () => null, told = () => false, silenceMs = () => 0, idleMs = Infinity, keep = () => false, revision}) {
+   *      first request; close(error) ends it with all that waits: the next request begins anew; used(); state} */
+  function lasting({service, start, restore = () => null, told = () => false, silenceMs = () => 0, idleMs = Infinity, keep = () => false, busy = () => false, revision}) {
     const F = globalThis.WaffleFaults, requests = new Set(), coded = (text, code, cause) => Object.assign(Error(text, {cause}), {code});
-    let key = 0, io = null, stands = null, started = 0, renewing = null, idle = 0, why = null, next = null;   // why, next: the last loss, and what was decided
-    function left(request) { clearTimeout(request.timer); const waited = requests.delete(request); rest(); return waited; }
+    let key = 0, io = null, stands = null, started = 0, renewing = null, idle = 0, why = null, next = null, at = 0;   // why, next: the last loss, and what was decided
+    const running = () => !!requests.size || !!renewing || busy();
+    const row = Object.freeze({id: service.id, owner: service.owner, recovery: service.recovery, get state() { return state(); },
+      get holds() { return !!io || !!renewing; }, get running() { return running(); }, get used() { return at; },
+      letGo() {
+        if (!io || running() || service.recovery === "replay") return false;
+        clearTimeout(idle); idle = 0; letGo();
+        return true;
+      }});
+    const state = () => key ? F.state(key) : "ready", used = () => { at = Date.now(); };
+    function begin() { used(); if (!key) { key = F.service(service); lastings.add(row); } }
+    function left(request) { clearTimeout(request.timer); const waited = requests.delete(request); if (waited) used(); rest(); return waited; }
     function done(request, value) { if (left(request)) request.resolve(value); }
     function fail(request, error) { if (left(request)) request.reject(error); }
     const failed = () => coded(service.says + " " + why.message, "service-failed", why);
@@ -365,15 +381,15 @@ globalThis.WaffleJobHost = (() => {
     }
     function rest() {
       if (!io || idle || renewing || requests.size || idleMs === Infinity) return;
-      idle = setTimeout(() => { idle = 0; if (keep()) rest(); else letGo(); }, idleMs);
+      idle = setTimeout(() => { idle = 0; if (busy() || keep()) rest(); else letGo(); }, idleMs);
       idle.unref?.();
     }
     function letGo(error) { const was = io; io = stands = null; was?.close(error); }
     return Object.freeze({
-      get state() { return key ? F.state(key) : "ready"; },
-      open() { if (!io) { key ||= F.service(service); io = launch(() => {}); } },
+      get state() { return state(); }, used,
+      open() { if (!io) { begin(); io = launch(() => {}); } },
       run(...args) {
-        key ||= F.service(service);
+        begin();
         if (F.state(key) === "failed") return Object.assign(Promise.reject(failed()), {drop() {}});
         const request = {args, asked: null, losses: 0, timer: 0}, answer = new Promise((resolve, reject) => { request.resolve = resolve; request.reject = reject; });
         requests.add(request); send();
@@ -385,7 +401,7 @@ globalThis.WaffleJobHost = (() => {
         letGo(error);
         clearTimeout(idle); idle = 0;   // (last: the end of a request starts it)
         if (key) F.close(key);
-        key = 0;
+        key = 0; lastings.delete(row);
       }
     });
   }
@@ -393,5 +409,5 @@ globalThis.WaffleJobHost = (() => {
   globalThis.WaffleFaults.on(({state}) => {
     if (state === "failed") globalThis.WaffleLazy.need("WaffleFaultNotice").then(N => N.show(), error => { globalThis.WaffleNavHost.info(error.message); });
   });
-  return Object.freeze({run, ask, open, task, lasting});
+  return Object.freeze({run, ask, open, task, lasting, lastings: () => [...lastings]});
 })();
