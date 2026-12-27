@@ -469,6 +469,15 @@ globalThis.WaffleSI = (() => {
       const dy = Math.abs(y - arc[1]), r = arc[2];
       return arc[0] + ((arc[3] & 1) ? 1 : -1) * Math.sqrt(Math.max(0, (r - dy) * (r + dy)));
     };
+    // Whether the quadrant-monotone arc's y(xr) lies strictly above yv, derived from edgeX
+    // so horizontal and vertical arc tangents stay consistent with corners(q).
+    const arcAbove = (arc, ax, ay, bx, by, xr, yv) => {
+      const loY = ay < by ? ay : by, hiY = ay < by ? by : ay;
+      if (yv < loY) return true;
+      if (yv >= hiY) return false;
+      const xAt = edgeX(arc, ax, ay, bx, by, yv);
+      return (ax < bx) === (ay < by) ? !(xr < xAt) : xr < xAt;
+    };
     const bandOf = y => Math.min(nb - 1, Math.max(0, Math.floor((y - y0) / H))), colOf = x => Math.min(nc - 1, Math.max(0, Math.floor((x - cx0) / W)));
     // (touched, cutTouched: the first nTouched and nCut of each count; emptied by the counts, so that a query makes nothing)
     const parity = new Uint8Array(regions), touched = [], cutParity = new Uint8Array(cutouts), cutTouched = [];
@@ -521,12 +530,7 @@ globalThis.WaffleSI = (() => {
         if (cyY && x < xcY && !(xr < xcY)) toggle(R ? R[e] : 0);
         if ((ax > xr) !== (bx > xr)) {
           if (arc) {
-            // Derive (yc > y) !== (yc > ym) from the exact same edgeX predicate corners(q) uses,
-            // preventing float64 ULP contradictions near horizontal/vertical arc tangents.
-            const inc = (ax < bx) === (ay < by);
-            const bY = cyY ? (inc ? !(xr < xcY) : (xr < xcY)) : ay > y;
-            const bM = (ay > ym) !== (by > ym) ? (inc ? !(xr < edgeX(arc, ax, ay, bx, by, ym)) : (xr < edgeX(arc, ax, ay, bx, by, ym))) : ay > ym;
-            if (bY !== bM) toggle(R ? R[e] : 0);
+            if (arcAbove(arc, ax, ay, bx, by, xr, y) !== arcAbove(arc, ax, ay, bx, by, xr, ym)) toggle(R ? R[e] : 0);
           } else {
             const yc = ay + (xr - ax) * (by - ay) / (bx - ax);
             if (yc > lo && !(yc > hi)) toggle(R ? R[e] : 0);

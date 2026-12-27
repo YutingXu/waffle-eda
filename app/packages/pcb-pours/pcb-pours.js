@@ -1355,14 +1355,10 @@ globalThis.WafflePCBPours=(()=>{
     const key=r=>(r.polygon??"")+"\u0000"+r.layer+"\u0000"+(r.net||""),groups=new Map();
     const kept=new Set(before||[]),group=k=>{let g=groups.get(k);if(!g)groups.set(k,g={old:[],now:[]});return g;};
     const fresh=[];
-    const regionHasArcs=r=>{const c=heldField(r,"arcs");return c?!!c.arcs:!!r.arcs?.length;};
     const sameRegionArcs=(a,b)=>{
-      const ha=regionHasArcs(a),hb=regionHasArcs(b);
-      if(!ha&&!hb)return true;
-      if(ha!==hb)return false;
       const ca=heldField(a,"arcs"),cb=heldField(b,"arcs");
-      if(ca&&cb)return ca===cb||ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>sameArcs(r.arcs,cb.runs[i].arcs));
-      return sameArcs(a.arcs,b.arcs);
+      if(ca&&cb)return ca===cb||!ca.arcs&&!cb.arcs||ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>sameArcs(r.arcs,cb.runs[i].arcs));
+      return !(ca?ca.arcs:a.arcs?.length)&&!(cb?cb.arcs:b.arcs?.length)||!ca&&!cb&&sameArcs(a.arcs,b.arcs);
     };
     for(const r of after||[])if(kept.has(r))kept.delete(r);else fresh.push(r);
     for(const r of kept)group(key(r)).old.push(r);
@@ -1374,17 +1370,9 @@ globalThis.WafflePCBPours=(()=>{
     // coordinates, and arcs); only the rings left over are walked edge by edge.
     const changes=[];
     const sameRing=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
-    const sameRingArcs=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!Object.is(a[i],b[i]))return false;return true;};
     const arcsByRing=(r,run)=>{
-      const out=new Map();
-      const add=(ri,i0,i1,cx,cy)=>{let l=out.get(ri);if(!l)out.set(ri,l=[]);l.push(i0,i1,cx,cy);};
-      if(run.run){
-        const a=run.run.arcs;
-        if(a)for(let j=0;j+4<a.length;j+=5)add(run.k0+a[j],a[j+1],a[j+2],a[j+3],a[j+4]);
-      }else if(r.arcs?.length){
-        const a=r.arcs;
-        for(let j=0;j+4<a.length;j+=5){const ri=a[j];if(ri>=run.k0&&ri<run.k1)add(ri,a[j+1],a[j+2],a[j+3],a[j+4]);}
-      }
+      const out=new Map(),a=run.run?run.run.arcs:r.arcs;
+      if(a?.length)for(let j=0;j+4<a.length;j+=5){const ri=run.run?run.k0+a[j]:a[j];if(run.run||ri>=run.k0&&ri<run.k1){let l=out.get(ri);if(!l)out.set(ri,l=[]);l.push(a[j+1],a[j+2],a[j+3],a[j+4]);}}
       return out;
     };
     for(const g of groups.values()){
@@ -1404,31 +1392,19 @@ globalThis.WafflePCBPours=(()=>{
         for(const l of runs.values())for(const {side,r,t,run,e} of l){
           const stored=ringsOf(e),byRing=arcsByRing(r,run);
           for(let k=run.k0;k<run.k1;k++){
-            const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0],rArcs=byRing.get(k)||[];
+            const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0],rArcs=byRing.get(k)||null;
             let b=rings.get(h);if(!b)rings.set(h,b=[]);
-            const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring)&&sameRingArcs(x.arcs,rArcs));
+            const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring)&&sameArcs(x.arcs,rArcs));
             if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,arcs:rArcs,n:ring.length>>1});
           }
         }
       }catch{return null;}
       // The rings left: directed edges and arc runs, cancelled pairwise; what remains is the changed boundary.
       const edges=new Map(),arcEdges=new Map();
-      for(const l of rings.values())for(const x of l){
-        const {role,side,ring,arcs:rArcs}=x,n=x.n;
-        for(let i=0;i<n;i++){
-          const j=(i+1)%n,e=[ring[2*i],ring[2*i+1],ring[2*j],ring[2*j+1]],id=role+":"+e.join(","),hit=edges.get(id);
-          if(hit&&hit.side!==side&&hit.n){hit.n--;if(!hit.n)edges.delete(id);}
-          else if(hit&&hit.side===side)hit.n++;
-          else edges.set(id,{e,side,n:1});
-        }
-        for(let j=0;j+3<rArcs.length;j+=4){
-          const i0=rArcs[j]%n,i1=rArcs[j+1]%n,cx=rArcs[j+2],cy=rArcs[j+3];
-          const ax=ring[2*i0],ay=ring[2*i0+1],bx=ring[2*i1],by=ring[2*i1+1];
-          const id=role+":"+ax+","+ay+","+bx+","+by+","+cx+","+cy,hit=arcEdges.get(id);
-          if(hit&&hit.side!==side&&hit.n){hit.n--;if(!hit.n)arcEdges.delete(id);}
-          else if(hit&&hit.side===side)hit.n++;
-          else arcEdges.set(id,{ax,ay,cx,cy,side,n:1});
-        }
+      const tally=(m,id,v)=>{const h=m.get(id);if(h&&h.side!==v.side&&h.n){if(!--h.n)m.delete(id);}else if(h&&h.side===v.side)h.n++;else m.set(id,v);};
+      for(const l of rings.values())for(const {role,side,ring,arcs:rArcs,n} of l){
+        for(let i=0;i<n;i++){const j=(i+1)%n,e=[ring[2*i],ring[2*i+1],ring[2*j],ring[2*j+1]];tally(edges,role+":"+e.join(","),{e,side,n:1});}
+        if(rArcs)for(let j=0;j+3<rArcs.length;j+=4){const i0=rArcs[j]%n,i1=rArcs[j+1]%n,cx=rArcs[j+2],cy=rArcs[j+3],ax=ring[2*i0],ay=ring[2*i0+1];tally(arcEdges,role+":"+ax+","+ay+","+ring[2*i1]+","+ring[2*i1+1]+","+cx+","+cy,{ax,ay,cx,cy,side,n:1});}
       }
       if(!edges.size&&!arcEdges.size)continue;
       // rings: the box of every ring left over, before and after. A ring drawn simplified (display LOD:
@@ -1440,10 +1416,7 @@ globalThis.WafflePCBPours=(()=>{
         for(let i=0;i<ring.length;i+=2){const x=ring[i],y=ring[i+1];if(x<b[0])b[0]=x;if(y<b[1])b[1]=y;if(x>b[2])b[2]=x;if(y>b[3])b[3]=y;}
         out.rings.push(b);
       }
-      for(const {ax,ay,cx,cy} of arcEdges.values()){
-        const rad=Math.hypot(ax-cx,ay-cy);
-        out.boxes.push([cx-rad,cy-rad,cx+rad,cy+rad]);
-      }
+      for(const {ax,ay,cx,cy} of arcEdges.values()){const rad=Math.hypot(ax-cx,ay-cy);out.boxes.push([cx-rad,cy-rad,cx+rad,cy+rad]);}
       changes.push(out);
       if(!edges.size)continue;
       // Many changed edges (a new island, a large outline): one box around them all.
