@@ -18,7 +18,7 @@ function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
   const log = [], faults = [], ios = [];
   let blocked = 0, retried = 0;
   const service = {id: "test", owner: "test", recovery, restarts, name: "test check", says: "Tests stopped.", retried: () => retried++};
-  const worker = H.lasting({service, start(heard, lost) {
+  const worker = H.lasting({service, holding: {bytes: () => 1e6}, start(heard, lost) {
     if (blocked) { blocked--; throw Error("Workers are blocked."); }
     const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, lost, waiting,
       die() { io.alive = false; for (const reject of [...waiting]) reject(lostError()); waiting.clear(); },

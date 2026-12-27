@@ -96,7 +96,7 @@ globalThis.WaffleReleaseSession = (() => {
       const files = WaffleLazy.loadedFiles(), now = state();
       if (!session || told !== now || checks && !(clean && scripts === files.length)) {
         session?.close();
-        session = WaffleJobHost.open({init: () => parts(project, files)}); told = now; scripts = files.length; checked = false;
+        session = WaffleJobHost.open({init: () => parts(project, files), holding: {id: "release", owner: "app", of: () => project, bytes: () => 40e6 + 4e3 * project.documents.reduce((n, d) => n + (d.items?.length || 0), 0)}}); told = now; scripts = files.length; checked = false;
       }
       clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
       return session;

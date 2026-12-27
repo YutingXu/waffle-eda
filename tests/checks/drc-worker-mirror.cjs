@@ -128,6 +128,11 @@ async function client() {
   G.setTimeout = (fn, ms) => {timers.set(++n, {fn, ms}); return n;};
   G.clearTimeout = id => timers.delete(id);
   const fire = ms => {for (const [id, t] of timers) if (t.ms === ms) {timers.delete(id); t.fn(); return true;} return false;};
+  // The wait of what is held (holdings-host.js), whatever is left of it, over.
+  const realNow = performance.now.bind(performance);
+  let later = 0;
+  const rest = () => {const wait = [...timers].find(([, t]) => t.ms > 20000 && t.ms <= 30000); later += 30000; timers.delete(wait?.[0]); wait?.[1].fn(); return !!wait;};
+  performance.now = () => realNow() + later;
   const workers = [];
   const factory = () => {
     const w = {posted:[], terminated:0, postMessage(m) {this.posted.push(m);}, terminate() {this.terminated++;}};
@@ -154,8 +159,8 @@ async function client() {
     started(workers[0]);
     assert.ok(has(90000) && !has(90000 + 180000), "a started online check has its own limit");
     reply(workers[0]); await p;
-    assert.ok(fire(30000)); assert.equal(workers[0].terminated, 0, "a kept worker is not retired when idle");
-    assert.ok(has(30000), "a kept worker is asked again after another idle period");
+    assert.ok(rest()); assert.equal(workers[0].terminated, 0, "a kept worker is not retired when idle");
+    assert.ok(rest(), "a kept worker is asked again after another idle period");
     // A newer check cancels the active one; the worker is not terminated.
     p = assert.rejects(check("online"), e => e.cancelled === true); await flush();
     const q = check("online"); await flush();
@@ -179,7 +184,7 @@ async function client() {
     p = check("online"); await flush();
     reply(workers[1]); await p;
     keep = false;
-    assert.ok(fire(30000)); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
+    assert.ok(rest()); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
     // A worker that cannot start is reported as unavailable, and the same client's next check tries again. After the
     // second start that failed in a row nothing is started until the user asks for it (again).
     let told = 0;

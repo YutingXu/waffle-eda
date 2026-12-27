@@ -514,8 +514,10 @@ globalThis.WaffleLazy = (() => {
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
   register("WaffleFaults", {scripts: ["kernel/faults/faults.js"]});
+  register("WaffleHoldings", {scripts: ["kernel/holdings/holdings.js"]});
+  register("WaffleHoldingsHost", {scripts: ["shell/loader-workers/holdings-host.js"], deps: ["WaffleHoldings"]});
   register("WaffleFaultNotice", {scripts: ["shell/problems-diagnostics/fault-notice.js"], css: ["shell/problems-diagnostics/fault-notice.css"], deps: ["WaffleUIKit", "WaffleFaults"]});
-  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs", "WaffleFaults"]});
+  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs", "WaffleFaults", "WaffleHoldingsHost"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});

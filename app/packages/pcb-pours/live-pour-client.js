@@ -3,7 +3,7 @@ if (!globalThis.WaffleJobHost && typeof require === "function") require("../../s
 // DRC and live refill both mirror a board at its committed journal position. A cold read
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.WaffleLivePourClient = (() => {
-  const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
+  const ROWS = 64, SLICE_MS = 4, TIMEOUT_MS = 120000;
   // A DRC request waits behind any rule pass already running on the mirror, which cannot be
   // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
@@ -15,6 +15,16 @@ globalThis.WaffleLivePourClient = (() => {
     Error.stackTraceLimit = 0;
     try { return Object.assign(Error("The board changed."), {cancelled:true}); } finally { Error.stackTraceLimit = limit; }
   };
+  const countItems = project => (project?.documents || []).reduce((n, d) => n + (d.items?.length || 0), 0);
+  // The length of a board's copper, counted once for each array of regions.
+  const copperSizes = new WeakMap();
+  function copperSize(doc) {
+    const pours = doc?.pcbDrawing?.pours;
+    if (!pours) return 0;
+    let size = copperSizes.get(pours);
+    if (size === undefined) copperSizes.set(pours, size = pours.reduce((n, region) => n + (globalThis.WafflePCBPours?.dataLength(region) ?? 0), 0));
+    return size;
+  }
   let workers = 0; // numbers every worker a client starts on this page
   const defer = () => new Promise(resolve => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
@@ -41,14 +51,20 @@ globalThis.WaffleLivePourClient = (() => {
   // One worker with its mirror of a board, for as long as the client is used: it is replaced when it is lost, and what was
   // asked is asked again, from the board as it is then (WaffleJobHost.lasting).
   //   createWorker()  the worker, or a promise of it; nothing where none can start
-  //   keep()          (optional) while it returns true, an idle worker and its mirror are not retired
+  //   needed()        (optional) while it returns true, what the window shows needs the worker and its mirror
   //   service         REFILL or DRC; retried() is called when the user has a failed one tried again
-  function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep, service = REFILL) {
-    let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0;
+  function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, needed, service = REFILL) {
+    let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0, held = {};   // held: {project, doc} of the board the worker is given
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, start, silenceMs,
-      idleMs:IDLE_MS, busy:() => !!specActive, keep:() => !!keep?.(), revision:() => mirror?.seq
+      holding:{of:() => held.project, bytes, needed}, busy:() => !!specActive, revision:() => mirror?.seq
     });
+    // A mirror with its indexes, and what the pours keep to be refilled in part. Fitted to boards of 400, 24,000 and
+    // 72,000 objects (heap and buffers of the worker, and of those it starts itself).
+    function bytes() {
+      const items = countItems(held.project);
+      return service.id === DRC.id ? 16e6 + 3e3 * items : 20e6 + 2.6e3 * items + 10 * copperSize(held.doc);
+    }
     // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
     // reports that it started this request.
     function silenceMs(begun, doc, defs, project, journal, still, command) {
@@ -214,7 +230,7 @@ globalThis.WaffleLivePourClient = (() => {
         if (gone) return;
         gone = error || moved();
         opened.terminate();
-        worker = null; mirror = null;
+        worker = null; mirror = null; held = {};
         if (specActive) finishSpec(specActive, null, null);
         if (active) finish(active, gone);
       }
@@ -352,6 +368,7 @@ globalThis.WaffleLivePourClient = (() => {
     }
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
+      held = {project, doc};
       const start = performance.now();
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
       const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = WaffleCopper.unverified(drawing);
@@ -483,14 +500,14 @@ globalThis.WaffleLivePourClient = (() => {
   }
   /** The worker that shows an edit's copper ahead of its refill (polygon-pour.js PourTiles). What it holds cannot be told
    *  again: when it is lost, what it was asked ends, and the pours' sessions are built again for the next edit.
-   *    source()  its source text;  lost()  what it held is gone;  retried()  as above
+   *    source()  its source text;  doc()  the board whose pours it holds;  needed()  as above;  lost()  what it held is gone;  retried()  as above
    *  -> {run(message, transfer, progress), clear() lets go of what it holds, close(), running, waiting, failed} */
-  function tiles({source, lost, retried}) {
+  function tiles({source, doc, needed, lost, retried}) {
     const waits = new Map();
     let worker = null, sequence = 0;
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{id:"tiles", owner:"pcb-pours", recovery:"discard", restarts:1, name:"pour preview worker", says:"Previews of polygon pours stopped working.", retried},
-      silenceMs:() => TIMEOUT_MS,
+      holding:{bytes:() => 2e6 + 2 * copperSize(doc()), needed}, silenceMs:() => TIMEOUT_MS,
       start(heard, gone) {
         const opened = WaffleWorkerPool.blobWorker(source());
         if (!opened) throw Error("The pour preview worker could not start.");
@@ -536,9 +553,9 @@ globalThis.WaffleLivePourClient = (() => {
     if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
     return worker;
   }
-  async function check(doc, defs, project, still, {copy,keep,retried,...options}, session) {
+  async function check(doc, defs, project, still, {copy,needed,retried,...options}, session) {
     const client = session?.worker ?? create(() => globalThis.WaffleDRCWorkerSource ? drcWorker() :
-      globalThis.WaffleLazy.need("WaffleDRCWorkerSource").then(drcWorker), copy, keep, {...DRC,retried});
+      globalThis.WaffleLazy.need("WaffleDRCWorkerSource").then(drcWorker), copy, needed, {...DRC,retried});
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));

@@ -282,20 +282,17 @@ globalThis.WaffleDRCView = (() => {
   // MCP, Node) have no page and use the engine in their own thread.
   const hosted = () => typeof window !== "undefined" && !!window.document;
   // Each board's worker mirror outlives check jobs and check-state resets. It stays warm while
-  // Online DRC is on and the board is visible; otherwise its idle timer retires it.
+  // Online DRC is on and the board is visible; otherwise it goes by the rule of WaffleHoldings.
   let sessions = new Map();
   function sessionFor(d) {
     let session = sessions.get(d);
     if (!session) {
       const project = checkedProject;
-      sessions.set(d, session = {keep:() => sessions.get(d) === session && checkedProject === project &&
+      sessions.set(d, session = {needed:() => sessions.get(d) === session && checkedProject === project &&
         enabled && !homeOpen() && visibleBoards().includes(d),
         retried:() => {if (checks.get(d)) checks.get(d).errorAt = null; schedule();}});
     }
     return session;
-  }
-  function closeSessions(keep = () => false) {
-    for (const [d, session] of sessions) if (!keep(d)) {sessions.delete(d); session.worker?.close();}
   }
   // A superseded job is cancelled, not terminated: the worker skips it if it has not started and
   // applies the edits queued behind it, so its mirror stays current.
@@ -321,7 +318,7 @@ globalThis.WaffleDRCView = (() => {
       if (operation === "batch") session.worker?.again();   // Run DRC tries again, whatever failed before.
       const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,retried:session.retried,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,needed:session.needed,retried:session.retried,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
@@ -329,7 +326,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
-    if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
+    if (resetProject) { sessions.clear(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
     restoreDrag();
     manual?.cancel?.();
     clearPublished(null);
@@ -1092,8 +1089,7 @@ globalThis.WaffleDRCView = (() => {
       const state = checks.get(d), job = state?.job;
       if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);
     }
-    // A board that left the view keeps its mirror until its worker has been idle for a time; one that left the project
-    // closes it.
+    // A board that left the view keeps its mirror for a while (sessionFor); one that left the project closes it.
     const documents = new Set(host.project().documents);
     for (const [d, session] of sessions) if (!documents.has(d)) {sessions.delete(d); session.worker?.close();}
     const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
@@ -1131,7 +1127,7 @@ globalThis.WaffleDRCView = (() => {
     if (enabled) { cancelChecks(); checks = new WeakMap(); if (host) { invalidateResults(); schedule(); bindAdaptiveSensors(); } }
     else {
       cancelPrecommit("disabled"); unbindAdaptiveSensors(); restoreDrag();
-      cancelChecks(); closeSessions(d => manual?.doc === d);
+      cancelChecks();
       for (const d of visibleBoards()) if (!batchCurrent(d)) { writeMarkers(d, null, null, null, true); publish(d); }
       host?.invalidate();
     }
@@ -1628,7 +1624,7 @@ globalThis.WaffleDRCView = (() => {
   return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview: restoreDrag,
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,
     refresh, setEnabled, enabled: () => enabled, budget: () => budget,
-    setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) { checks = new WeakMap(); schedule(); } },
+    setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); save(); if (host) { checks = new WeakMap(); schedule(); } },
     retype, violations: docId => liveMap(shown, docId), waived: docId => liveMap(waivedShown, docId),
     netWide: docId => { const d = visibleBoards().find(x => x.id === docId) || host?.docById?.(docId); return !d ? EMPTY : batchCurrent(d) ? netWideOf(d) : unwaived(d, onlineNetWide(d) || EMPTY); },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),

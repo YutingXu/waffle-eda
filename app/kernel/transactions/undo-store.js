@@ -2918,7 +2918,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   function clearState(verifiedProject = null) {
     owedHash = kept.root = trimOwed = null; lifted = new WeakSet(); framed = false;
-    root = null; log = []; base = 0; lastDropped = undefined; logBytes = 0;
+    root = null; log = []; logCopper = null; base = 0; lastDropped = undefined; logBytes = 0;
     dirty = settled = owed = later = open = uncompared = false; scope = only = null; told = []; warm = false;
     pending = null; cancelTimers(); branches.length = 0; liveAct = null; liveFrom = -1; H = F = null;
     motionSince = null; liveState = null; cleanFolder = verifiedProject; index = new Map();
