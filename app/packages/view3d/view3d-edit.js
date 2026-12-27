@@ -436,12 +436,22 @@ globalThis.WaffleView3DEdit = (() => {
     const normal = unit([nx, ny, nz]);
     const centroid = [cx / areaSum, cy / areaSum, cz / areaSum];
     const d = dot(normal, centroid);
+    // How far the face's own corners lie apart along a direction.
+    const spread = n => {
+      let lo = Infinity, hi = -Infinity;
+      for (const ti of triList) for (let k = 0; k < 3; k++) {
+        const i = I[ti * 3 + k] * 3, h = n[0] * W[i] + n[1] * W[i + 1] + n[2] * W[i + 2];
+        if (h < lo) lo = h; if (h > hi) hi = h;
+      }
+      return hi - lo;
+    };
     const basis = basisForNormal(normal);
     const loops = computeLoops ? clusterBoundaryLoops(triList, I, W, basis, centroid) : [];
     return {
       normal, d, centroid,
       area: Math.round(areaSum * 1e4) / 1e4,
       bounds,
+      spread,
       basis,
       boundary: loops[0] || [],
       loops,
@@ -775,6 +785,15 @@ globalThis.WaffleView3DEdit = (() => {
     return {origin: [at2D[0], -at2D[1], originZ], R, side, bottom, flipped: b !== body, originZ};
   }
 
+  // Whether a face is flat across a direction, whatever its normal says: the thin triangles of a STEP mesh turn the normal by
+  // up to 0.1° on faces that are flat to 1 µm. 2 µm is the step in which a face's triangles are gathered.
+  const squareTo = (face, n) => dot(face.normal, n) > 1 - 1e-4 && face.spread(n) <= face.spread(unit(face.normal)) + 2e-3;
+  // A face's normal, without that noise where the face is level or upright.
+  function faceNormal(face) {
+    const n = unit(face.normal), level = Math.abs(n[2]) > 0.5, plain = level ? [0, 0, Math.sign(n[2])] : unit([n[0], n[1], 0]);
+    return squareTo(face, plain) ? plain : n;
+  }
+
   // Compute exact rigid transform to snap/mate srcFace (on a component) to tgtFace (board, enclosure, or another STEP body).
   function computeFaceSnapTransform(srcFace, tgtFace, partCtx, opts = {}) {
     if (!srcFace?.normal || !tgtFace?.normal) return {ok: false, message: "Both source and target faces are required."};
@@ -790,7 +809,8 @@ globalThis.WaffleView3DEdit = (() => {
     const fmtU = (v, dp = unitName === "mil" ? 1 : 2) => (v * unitScale).toFixed(dp);
     const fmtSU = (v, dp = unitName === "mil" ? 1 : 3) => ((v * unitScale) >= 0 ? "+" : "") + (v * unitScale).toFixed(dp);
 
-    const nS = unit(srcFace.normal), nT = unit(tgtFace.normal);
+    let nS = faceNormal(srcFace);
+    const nT = faceNormal(tgtFace);
     const cS = srcFace.centroid.slice(), cT = tgtFace.centroid.slice();
     const dpST = dot(nS, nT);
 
@@ -801,6 +821,7 @@ globalThis.WaffleView3DEdit = (() => {
       else mode = dpST > 0.15 ? "flush" : "mate";
     }
     const nWant = mode === "flush" ? nT : neg(nT);
+    if (squareTo(srcFace, nWant)) nS = nWant;
 
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ, partCtx);
@@ -839,9 +860,7 @@ globalThis.WaffleView3DEdit = (() => {
     }
 
     // Case 2: Parallel horizontal faces (nS already matches nWant along ±Z -> pure Z standoff + optional XY centroid!).
-    // Within 0.003°, 2 µm over 40 mm: above the noise of 32-bit meshes, and rotationBetween takes less for none.
-    const level = 1 - 1e-9;
-    if (Math.abs(nS[2]) > level && Math.abs(nWant[2]) > level && dot(nS, nWant) > level) {
+    if (nS === nWant && Math.abs(nWant[2]) > 1 - 1e-4) {
       const shiftAlongN = dot(sub(cT, cS), nT) + gap;
       const dzWorld = nm(shiftAlongN * nT[2]);
       const dxWorld = alignCentroid ? nm(cT[0] - cS[0]) : 0;
@@ -918,10 +937,12 @@ globalThis.WaffleView3DEdit = (() => {
       };
     }
 
-    if (dot(nS, nWant) <= level && bodiesSrc?.some(b => b.type !== "step")) {
+    if (nS !== nWant && bodiesSrc?.some(b => b.type !== "step")) {
       return {
         ok: false, mode, kind: "3d-mate", partId: item.id, ref: item.ref,
-        message: (item.ref || "The component") + " has an extruded 3D body, which cannot be tilted. Choose a face that is parallel to the target."
+        message: (item.ref || "The component") + (squareTo(srcFace, neg(nWant))
+          ? " has an extruded 3D body, which cannot be turned over, and this face points the wrong way. Choose the opposite face, or switch to " + (mode === "flush" ? "Mate" : "Flush") + " (Tab)."
+          : " has an extruded 3D body, which cannot be tilted. Choose a face that is parallel to the target.")
       };
     }
 
