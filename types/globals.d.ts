@@ -678,6 +678,7 @@ declare var WaffleBoardEdit: WaffleGen<"WaffleBoardEdit">; // app/kernel/model/b
 declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/editor-tools/board-marks.js
 declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCableRoute: WaffleGen<"WaffleCableRoute">; // app/packages/assemblies/assembly-cable-route.js
+declare var WaffleCableSheet: WaffleGen<"WaffleCableSheet">; // app/packages/assemblies/assembly-cable-sheet.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
