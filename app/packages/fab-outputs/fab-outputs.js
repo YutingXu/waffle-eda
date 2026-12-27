@@ -779,7 +779,8 @@ globalThis.WaffleFabOutputs = (() => {
         add(layer + " paste",{t:"flash",...paste});
       if (d > 0) {
         if (d > Math.min(w, h) + 1e-6) note("Pads whose drill exceeds the pad size were drilled at the hole size.");
-        drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta,here);
+        // (One on a layer that is no copper is drilled as one on Multi: through all the layers its region has.)
+        drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta,sp || copper(layer) ? here : hereOf({x:p.x,y:p.y,drill:d,layer:"Multi"},parent));
       }
     }
 
