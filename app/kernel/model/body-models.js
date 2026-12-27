@@ -31,6 +31,18 @@ globalThis.WaffleBodyModels = (() => {
     for (const i of names.size ? items : []) if (i.bodies3d) i.bodies3d = i.bodies3d.map(b => names.has(b.modelId) ? {...b, modelId: names.get(b.modelId)} : b);
     if (added.length) doc.bodyModels = [...(doc.bodyModels || []), ...added];
   }
+  /**
+   * What the reader is told of the models that stay behind when `rows` (definitions, items, a clip) come to `project`, or "". A saved project refers to its STEP files,
+   * which are in its folder; another project does not have them.
+   */
+  function leftBehind(rows, project) {
+    const files = row => [row, row.footprint, ...(Array.isArray(row.footprints) ? row.footprints : [])].flatMap(o => o ? [o.model3d, ...(o.bodyModels || [])] : []).filter(m => m?.model?.sha256);
+    const named = rows.flatMap(files).filter(m => !m.stepText && !m.zlib);
+    if (!named.length) return "";
+    const here = new Set([...project.library, ...project.documents, ...project.documents.flatMap(d => d.items)].flatMap(files).map(m => m.model.sha256));
+    const names = [...new Set(named.filter(m => !here.has(m.model.sha256)).map(m => m.file || m.name || "without a name"))];
+    return names.length ? "3D models left behind in the folder of the project the parts come from: " + names.slice(0, 3).join(", ") + (names.length > 3 ? " and " + (names.length - 3) + " more" : "") + "." : "";
+  }
   /** The board's own bodies with the board placed by `pose` ({x, y, angle, layer} as a part has them). */
   function placed(bodies, pose) {
     const at = p => Waffle.world(p, pose), turn = pose.angle || 0;
@@ -40,5 +52,5 @@ globalThis.WaffleBodyModels = (() => {
         ...(b.contour && {contour: b.contour.map(g => g.kind === "arc" ? Waffle.transformArc(g, at, turn) : {...g, a: at(g.a), b: at(g.b)})})};
     });
   }
-  return Object.freeze({of, add, placed});
+  return Object.freeze({of, add, leftBehind, placed});
 })();

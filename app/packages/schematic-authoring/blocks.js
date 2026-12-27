@@ -126,7 +126,7 @@ globalThis.WaffleBlocks = (() => {
       }
       A.moveItem(item,point[0],point[1]);
     }
-    return {items:copies.items,library:newDefs,nets};
+    return {items:copies.items,library:newDefs,nets,left:WaffleBodyModels.leftBehind([...newDefs,...copies.items,block],project)};
   }
 
   function sizeLabel(size) {return size.map(n=>Number(n.toFixed(2))).join(" × ")+" mm";}
@@ -185,9 +185,10 @@ globalThis.WaffleBlocks = (() => {
   }
   // The block as a paste plan (paste-plan.js): the editor holds it on the cursor and a click places it.
   function placement(project,doc,defs,block,mapping) {
-    const {items,library}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
-    return {items,library,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
+    const {items,library,left}=prepare(project,block,[0,0],mapping),all=new Map([...defs,...library.map(d=>[d.id,d])]);
+    return {items,library,left,defs:all,bounds:A.docBounds({...doc,outline:[],items},all),commit(at){
       project.library.push(...library);
+      WaffleBodyModels.add(doc,items,block);
       for(const i of items){A.moveItem(i,at[0],at[1]);doc.items.push(i);}
       return items.map(i=>i.id);
     }};

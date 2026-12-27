@@ -226,6 +226,15 @@ async function run() {
   const savedDoc=stored.project.documents[0];
   assert.deepEqual(savedDoc.bodyModels.map(m=>[m.id,m.file]),doc.bodyModels.map(m=>[m.id,m.file]));
   assert.ok(savedDoc.bodyModels.every(m=>m.model?.sha256 && !m.stepText && !m.zlib));
+  // Parts that go from a saved project to another leave their files behind, and it is said; not in their own project, nor with the files loaded.
+  {
+    const from=stored.project,to=A.project("Other",[]),defs=p=>new Map(p.library.map(d=>[d.id,d])),part=savedDoc.items.find(i=>i.bodies3d?.some(b=>b.type==="step"));
+    const clip=p=>{const d=p.documents.find(d=>d.id===savedDoc.id)||p.documents[0];return WaffleEditSelection.capture(d,defs(p),new Set([d.items.find(i=>i.sourceRecord===part.sourceRecord).id]),false,p.blobs,p);};
+    const left=(p,c)=>WaffleEditSelection.prepare(p,p.documents.find(d=>d.kind==="pcb")||A.sheet("pcb","B"),c,defs(p)).left;
+    assert.match(left(to,clip(from)),/^3D models left behind in the folder of the project the parts come from: \S+/i);
+    assert.equal(left(from,clip(from)),""); assert.equal(left(to,clip(project)),"");
+    assert.match(WaffleBlocks.prepare(to,WaffleBlocks.capture(savedDoc,defs(from),[-1e4,-1e4],[1e4,1e4],"All"),[0,0]).left,/ and \d+ more\.$/);
+  }
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
   assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);

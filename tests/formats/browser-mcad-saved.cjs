@@ -146,9 +146,86 @@ async function main() {
     for (const what of ["files", "job", "panel", "rules", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
     assert.deepEqual(s.errors, []);
     await s.close();
+    await moved({project, open, save, host});
   } finally {
     await browser.close(); server.close();
     fs.rmSync(dir, {recursive: true, force: true});
   }
+}
+// A part with a STEP body, copied from an Altium board into a project, raised, and copied on to another project.
+async function moved({project, open, save, host}) {
+  // Into the project of this manifest, with the app's own commands; what the status line says once the part stands.
+  const paste = async (page, manifest, at) => {
+    host.pick(manifest);
+    await page.evaluate(() => { WaffleNavHost.act("open"); });
+    const there = () => page.evaluate(() => { const f = WaffleNavHost.folderProject(); return WaffleNavHost.project() !== pasteFrom.deref() && !!f?.hasPresented(f.activeId) && /^Opened /.test(document.getElementById("status").textContent); });
+    for (const end = Date.now() + 30000; !await there(); await page.waitForTimeout(50)) {
+      assert.ok(Date.now() < end, "the other project opens");
+      const leave = page.locator("dialog[open] button").filter({hasText: /don.t save|discard/i}).first();
+      if (await leave.isVisible()) await leave.click();
+    }
+    const [x, y] = await page.evaluate(async at => {
+      const H = WaffleNavHost, id = H.project().documents.find(d => d.kind === "pcb").id;
+      H.selectDocument(id);
+      while (!H.folderProject().hasPresented(id)) await new Promise(done => setTimeout(done, 20));
+      H.canvas().focus(); await H.act("paste");
+      for (let i = 0; i < 250 && H.tool() !== "paste"; i++) await new Promise(done => setTimeout(done, 20));
+      const box = H.canvas().getBoundingClientRect(), [sx, sy] = H.view().worldToScreen(at);
+      return [box.left + sx, box.top + sy];
+    }, at);
+    await page.mouse.move(x - 5, y - 5); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up();
+    await page.waitForFunction(() => WaffleNavHost.tool() !== "paste");
+    return page.evaluate(() => document.getElementById("status").textContent);
+  };
+  const copy = page => page.evaluate(async () => {
+    const H = WaffleNavHost, part = H.doc().items.find(i => i.bodies3d?.some(b => b.type === "step"));
+    globalThis.pasteFrom = new WeakRef(H.project());
+    H.select([part.id], part.id); await H.act("copy");
+  });
+  const raise = page => page.evaluate(async () => {
+    const H = WaffleNavHost, d = H.doc(), part = d.items.find(i => i.bodies3d);
+    if (part.locked) H.edit(() => { part.locked = false; }, "Unlock");
+    await WaffleLazy.need("WaffleView3DEdit");
+    return WaffleView3DEdit.setPartStandoff({doc: d, project: H.project(), edit: (...a) => H.edit(...a)}, new Set([part.id]), 1, {absolute: false}).ok;
+  });
+  const top = page => page.evaluate(async () => {
+    const H = WaffleNavHost, d = H.doc(), P = H.project(), {ref, bodies3d} = d.items.find(i => i.bodies3d), left = bodies3d.filter(b => b.type === "step").length;
+    const made = await WaffleTranslatorClient.export("step", P, {documentId: d.id, deterministic: true, timestamp: "2026-01-01T00:00:00"});
+    return [left, (made.details.notes || []).filter(n => n.includes(ref + ":")), WaffleSHA256.bytes(new Uint8Array(await new Blob([made.files[0].bytes ?? made.files[0].data ?? made.files[0].text]).arrayBuffer()))];
+  });
+  const manifest = project("pasted");
+  let s = await open(project("source"));
+  await s.page.evaluate(async bytes => {
+    const H = WaffleNavHost, was = H.project();
+    H.openFiles([new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], "PiDP11IOExpander.PcbDoc")]);
+    while (H.project() === was || H.doc()?.kind !== "pcb" || !H.doc().items.length) await new Promise(done => setTimeout(done, 20));
+  }, fs.readFileSync(path.join(ROOT, "tests/fixtures/altium/pidp11-io-expander/PiDP11IOExpander.PcbDoc")).toString("base64"));
+  await copy(s.page);
+  assert.equal(await paste(s.page, manifest, [33, 33]), "1 placed");
+  assert.equal(await raise(s.page), true);
+  const shape = await top(s.page);
+  assert.ok(shape[0] > 0); assert.deepEqual(shape[1], []);
+  // A block that is placed from its dialog brings the STEP files of its bodies too.
+  const block = await s.page.evaluate(async () => {
+    await WaffleLazy.need("WaffleBlocks");
+    const H = WaffleNavHost, P = H.project(), fresh = Waffle.sheet("pcb", "Other"), click = text => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent.trim() === text).click();
+    const made = WaffleBlocks.capture(H.doc(), H.defs(), [-500, -500], [500, 500], "All");
+    await WaffleBlocks.open({project: {...P, library: [...P.library], layoutBlocks: [made]}, doc: fresh, defs: H.defs(), info() {}, placePlan: plan => plan.commit([0, 0])});
+    click("Place"); click("Choose position");
+    return [fresh.items.flatMap(i => i.bodies3d || []).filter(b => b.type === "step").map(b => b.modelId), (fresh.bodyModels || []).map(m => [m.id, !!(m.stepText || m.zlib)])];
+  });
+  assert.deepEqual(block[1], [...new Set(block[0])].map(id => [id, true])); assert.ok(block[0].length);
+  assert.deepEqual((await save(s.page))[0], true, "a pasted and raised STEP body saves");
+  assert.deepEqual(s.errors, []); await s.close();
+  s = await open(manifest);
+  assert.deepEqual(await top(s.page), shape, "the reopened project has the shape of before the save");
+  assert.equal(await raise(s.page), true);
+  assert.deepEqual((await save(s.page))[0], true, "raised after a save");
+  // Only this project's folder has the file: the paste into another says so.
+  await copy(s.page);
+  const said = await paste(s.page, project("onward"), [33, 33]);
+  assert.match(said, /^1 placed\. 3D models left behind in the folder of the project the parts come from: \S.*\.$/);
+  assert.deepEqual((await save(s.page))[0], true);
+  assert.deepEqual(s.errors, []); await s.close();
 }
 if (require.main === module) main().then(() => console.log("mechanical data of saved projects: ok"), error => { console.error(error); process.exit(1); });

@@ -174,6 +174,7 @@ globalThis.WafflePalettePersonal = (() => {
       const plan = selection.prepare(project,doc,clip,h.defs());
       let ids, wired = [];
       if (h.edit(() => { ids = plan.commit(point); wired = G.WafflePastePlan?.finish(doc, h, ids) || []; }, undefined, () => G.WafflePastePlan?.touched(doc, ids, plan, wired)) === false) return;
+      if (plan.left) h.info(plan.left);
       h.select(ids); h.canvas()?.focus();
     }
     const pending=selection.demand(clip);
@@ -182,6 +183,7 @@ globalThis.WafflePalettePersonal = (() => {
   function placeBlock(block, context) {
     const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
     if (h.edit(() => {h.project().library.push(...plan.library); WaffleBodyModels.add(doc, plan.items, block); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items, fields: ["bodyModels"]}, {library: plan.library}]) === false) return;
+    if (plan.left) h.info(plan.left);
     h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
   }
   const saved = clip => clip.pinned && clip.custom;

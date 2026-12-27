@@ -86,8 +86,8 @@ globalThis.WafflePastePlan = (() => {
     });
     const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
     const media=globalThis.WaffleClipboardMedia,transfer=media?.binding(clip);
-    // library: the definitions commit adds to the project.
-    return {items,defs:defsForPreview,bounds,library:newDefs,cancel(){if(transfer)media.cancel(transfer);},commit(at){
+    // library: the definitions commit adds to the project. left: what to tell of the 3D models that do not come along.
+    return {items,defs:defsForPreview,bounds,library:newDefs,left:WaffleBodyModels.leftBehind([...newDefs,...clip.items,clip],project),cancel(){if(transfer)media.cancel(transfer);},commit(at){
       checkImages();
       if(transfer)media.commit(clip,doc,transfer);
       for(const def of newDefs)project.library.push(def);
