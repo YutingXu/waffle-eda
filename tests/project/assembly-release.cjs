@@ -4,7 +4,7 @@
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "assembly-fit", "assembly-release"]) require(appFile(name + ".js"));
+for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-fit", "assembly-release"]) require(appFile(name + ".js"));
 const S = globalThis.WaffleAssembly, X = globalThis.WaffleAssemblyRelease, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, A = globalThis.Waffle, B = globalThis.WaffleBOM,
   L = globalThis.WaffleRelease, J = globalThis.WaffleOutputJobs, uuid = globalThis.WaffleUUID.next;
 const {boardOf, idOf, load} = D, DATE = "2026-12-26T12:00:00Z";
@@ -104,6 +104,25 @@ const shape = (p, children = demo.children, build = 5) => {
   q["assembly." + extra] = {...row, name: "Twin"};
   q["assembly." + uuid()] = {...q["assembly." + idOf(q, "instance", "Large")], name: "Twin 1", source: extra};
   assert.deepEqual(X.plan(q, load(q, [two]), 3).jobs.map(j => j.quantity), [6, 3]);
+}
+
+// ---- the STEP files that a child only refers to: listed for the host when a file of the release holds them, and named while they are not read
+{
+  const post = D.component("Post", ["1"]), ref = {sha256: "a".repeat(64), byteLength: 9}, PM = globalThis.WafflePartModels;
+  post.footprint.model3d = {file: "post.step", model: {mediaType: "model/step", ...ref}, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const tall = D.project("Tall", [D.placed(post, "H1", 5, 5, {})], [post]), p = A.project("Holder");
+  J.save(tall, {name: "Mechanical", outputs: [{kind: "step"}]});
+  J.save(tall, {name: "Tables", outputs: [{kind: "bom"}]});
+  install(p, tall, "Tall", D.release(tall, "A"));
+  const children = load(p, [tall]), [key] = X.plan(p, children, 1).jobs.map(j => j.key), ask = set => ({build: 1, date: DATE, jobs: {[key]: set}, overrides: reasons(p, children, {jobs: {[key]: set}})});
+  assert.deepEqual(X.models(p, children, ask("Tables")), []);
+  assert.deepEqual(X.models(p, children, ask("Mechanical")), [{source: sourceOf(p, "Tall"), ...ref}]);
+  const lost = set => X.release(p, children, ask(set)).notes.filter(n => n.includes("could not be read"));
+  assert.deepEqual(lost("Tables"), []);
+  assert.deepEqual(lost("Mechanical"), ["Tall-A: 1 3D model could not be read: post.step. The files show a body drawn from the footprint instead, or none."]);
+  PM.keep([{key: ref.sha256 + "/" + ref.byteLength, bytes: new TextEncoder().encode("not STEP.")}]);
+  assert.deepEqual(lost("Mechanical"), []);
+  PM.clear();
 }
 
 // ---- the thickness of a flexible board is that of each of its stacks

@@ -26,7 +26,7 @@ from foreign_design import resolve_workspace_path
 
 MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "folder-project-mcp", "revision-store"), False)
 MODULES["assembly-fit"] = (APP / "packages/assemblies/assembly-fit.js", ("assembly", "collision-3d", "geometry-material", "part-models"), False)
-MODULES["assembly-release"] = (APP / "packages/assemblies/assembly-release.js", ("assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom"), False)
+MODULES["assembly-release"] = (APP / "packages/assemblies/assembly-release.js", ("assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"), False)
 ENGINE = ("assembly-mcp",)
 FIT = (*ENGINE, "assembly-fit", "mcad-step")
 
