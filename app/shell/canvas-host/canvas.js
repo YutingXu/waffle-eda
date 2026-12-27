@@ -1166,7 +1166,8 @@ globalThis.WaffleCanvas = (() => {
   function unchanged(i,s){return s!==undefined && snapshot(i)===s;}
   // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   function hashInto(h,v,depth){
-    if(typeof v==="number"){f64[0]=v;return Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);}
+    // (The turn brings the sign down: two signs that change in one edit, as in an outline mirrored, must not cancel out.)
+    if(typeof v==="number"){f64[0]=v;h=Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);return h^h>>>15;}
     if(typeof v==="string"){h=Math.imul(h^v.length,FNV);for(let n=0;n<v.length;n++)h=Math.imul(h^v.charCodeAt(n),FNV);return h;}
     if(typeof v!=="object" || v===null || depth>12)return Math.imul(h^(v===true?1:v===false?2:v===null?3:4),FNV);
     if(Array.isArray(v)){h=Math.imul(h^v.length^0x54,FNV);for(let n=0;n<v.length;n++)h=hashInto(h,v[n],depth+1);return h;}

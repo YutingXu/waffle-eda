@@ -9,6 +9,10 @@
    "count": 3,
    "why": "Segments of a contour and the region they bound, not rows."
   },
+  "kernel/geometry/copper.js": {
+   "count": 1,
+   "why": "A polygon of a board that a host writes whole (asSaved)."
+  },
   "kernel/geometry/land-contours.js": {
    "count": 3,
    "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."

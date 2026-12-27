@@ -303,7 +303,7 @@ globalThis.WafflePCBPours=(()=>{
         const before=publication&&[H[0],H[1]];
         text("scoped source copper");
         if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
-          const inputs=yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,keepItemHashes:publication?.keepItemHashes},chunk);
+          const inputs=yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,signatureVersion:5},chunk);
           if(verify&&Object.values(inputs).includes(null))return null; // A rule that cannot be asked verifies nothing.
           value(inputs);
         }else if(verify)return null;

@@ -178,7 +178,23 @@ globalThis.WaffleHeadless = (() => {
   // itself once the operation edits it (mutable).
   const design = () => S.work || S.base || fail("Load the saved project first.");
   const project = () => edit.inPlace ? design() : reading(design());
-  const scratch = () => JSON.parse(JSON.stringify(design()));
+  const scratch = () => { look(); return JSON.parse(JSON.stringify(design())); };
+  // Copper that an earlier build signed is asked for on the saved project, before anything reads an edited one
+  // (polygon-pour.js priorSignatureSteps). The host loads the pour engine with such a project.
+  let looked = null;
+  function look() {
+    if (!S.base || looked === S.base) return;
+    looked = S.base;
+    globalThis.WafflePolygonPour?.look(S.base, defsOf(S.base));
+  }
+  // A project as a file or a proposal is to keep it (polygon-pour.js asSaved).
+  function asSaved(p) {
+    const documents = p.documents.map(d => WaffleCopper.asSaved(d, p));
+    if (documents.every((d, i) => d === p.documents[i])) return p;
+    const saved = {...p, documents};
+    globalThis.WaffleSignals?.attach?.(saved);
+    return saved;
+  }
   // The first read of an imported board finishes its copper (WafflePolygonPour.adopt): it links the fill the source file
   // stored, or pours an Eagle board, whose file stores none. Reads do that on a copy of the board, kept until the design
   // changes, so a read never changes what is saved, proposed or released.
@@ -225,7 +241,7 @@ globalThis.WaffleHeadless = (() => {
     edit.inPlace = true;
     return S.work;
   }
-  function touched() { S.version++; S.cache.clear(); S.views.delete(S.work); S.fab = null; S.checkedButter = null; }
+  function touched() { S.version++; S.cache.clear(); S.views.delete(S.work); S.fab = null; S.checkedButter = null; if (S.work) look(); }
   // An operation that moved objects of a board: what hangs off them follows, as after an edit in the editor.
   function settled(p, doc) { WaffleBoardEdit.settle(doc, p, defsOf(p)); touched(); }
   function cached(key, make, p = project()) {
@@ -1629,9 +1645,10 @@ globalThis.WaffleHeadless = (() => {
   }
   function proposal(a) {
     if (!S.work) return [{ops: 0}];
-    if (!S.checkedButter) Waffle.validate(S.work);
-    const built = WaffleProposal.build(S.base, S.work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
-      allowV1:S.checkedButter ? false : a.allow_v1, ops:S.checkedButter?.ops});
+    const work = asSaved(S.work), checked = work === S.work ? S.checkedButter : null;
+    if (!checked) Waffle.validate(work);
+    const built = WaffleProposal.build(S.base, work, {source_sha256: S.digest, tool: a.tool, summary: a.summary ?? null,
+      allowV1:checked ? false : a.allow_v1, ops:checked?.ops});
     if (!built.proposal) return [{ops: 0}];
     const refused = built.proposal.version === 1 ? null : unsaved(built.proposal.ops);
     if (refused) return [refused];
@@ -1646,17 +1663,18 @@ globalThis.WaffleHeadless = (() => {
     const mode = folder.manifest.project.atriumCompat;
     if (mode) S.work.atriumCompat = {...mode};
     else delete S.work.atriumCompat;
-    if (!S.checkedButter) Waffle.validate(S.work);
-    const ops = S.checkedButter?.ops ?? WaffleProposal.diff(S.base, S.work);
+    const work = asSaved(S.work), checked = work === S.work ? S.checkedButter : null;
+    if (!checked) Waffle.validate(work);
+    const ops = checked?.ops ?? WaffleProposal.diff(S.base, work);
     if (!ops.length) return [{ops: 0}];
     let plan;
-    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, S.work, a.manifest, ops, S.checkedButter?.itemPositions);}
+    try {plan = need("WaffleMCPFolderSave", "folder-save.js").plan(folder, S.base, work, a.manifest, ops, checked?.itemPositions);}
     catch (error) {
       if (error.code === "read-only-format") return [{read_only_format:error.message}];
       if (error.code !== "read-only-revision" && error.code !== "read-only") throw error;
       return [{read_only_revision: error.message}];
     }
-    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!S.checkedButter?.incremental}, JSON.stringify(plan)];
+    return [{ops: ops.length, summary: WaffleProposal.summarize(ops), warnings: editWarnings({ops}), incremental:!!checked?.incremental}, JSON.stringify(plan)];
   }
   // A revision's snapshot is the design as a save would leave it (revision-store.js): the saved files with this design's
   // edits written as folder-save.js plans them, nothing renumbered or rewritten that a save would not touch. Null where
@@ -1664,13 +1682,13 @@ globalThis.WaffleHeadless = (() => {
   const designFiles = p => {
     const folder = globalThis.WaffleMCPFolder?.saved?.(), Save = globalThis.WaffleMCPFolderSave;
     if (!folder?.version || !Save?.designFiles || !S.base || folder.version !== S.digest || !folder.files) return null;
-    if (p === project()) return Save.designFiles(folder, S.base, design());
+    if (p === project()) return Save.designFiles(folder, S.base, asSaved(design()));
     // A command's own copy: its new pins and pads take the IDs their records are saved under, so that a proposal of a
     // release carries the definitions as its frozen copy holds them.
     for (const {library} of [p, ...(p.layoutBlocks || [])]) for (const def of library)
       for (const terminal of [...(def.symbol?.pins || []), ...(def.footprint?.pads || [])])
         if (!terminal.nativeId || (terminal.nativeIdOwner ?? def.id) !== def.id) Object.assign(terminal, {nativeId: Waffle.id(), nativeIdOwner: def.id});
-    return Save.designFiles(folder, S.base, p);
+    return Save.designFiles(folder, S.base, asSaved(p));
   };
   // The frozen revisions' chunks the folder reader read on demand (folder-project.js revision_pack) join the session's
   // project as its saved state, not an edit: the working copy and the saved base share them.
@@ -1689,7 +1707,7 @@ globalThis.WaffleHeadless = (() => {
   }
   function commit(a) {
     if (!S.work) fail("There are no changes to keep.");
-    S.base = S.work; S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
+    S.base = asSaved(S.work); S.work = null; S.digest = a.digest; S.baseCache.clear(); touched();
     return {digest: S.digest, calculationDocuments:calculationSheets(S.base)};
   }
   function commitButter(a, body) {

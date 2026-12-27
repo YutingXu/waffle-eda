@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {reopenAltium}=require("../support/altium-folder.cjs"),{exactRows}=require("../support/exact-values.cjs");
-const end=require("../support/import-worker.cjs")({client:true});
+const realms=[], end=require("../support/import-worker.cjs")({client:true,configureWorker:realm=>realms.push(realm)});
 require(require("../support/app-source-paths.cjs").appFile("pcb-edit.js"));
 const C=WaffleTranslatorClient;
 const name="PiDP11IOExpander.PcbDoc";
@@ -155,6 +155,31 @@ async function pairedRepour() {
     await assert.rejects(()=>wider(older,polygon.layer),refused);
     assert.deepEqual((await wider(older,other)).files[0].bytes,(await wider(saved.model,other)).files[0].bytes);
     assert.deepEqual((await copy(older,saved.retained)).files[0].bytes,warm.files[0].bytes);
+  }
+  {
+    // Both pours refilled, one of them by a build with another signature: the copy is the same, also after a look at the board.
+    const all=pcb.items.filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved).map(i=>i.id), both=structuredClone(saved.model), b=board(both), index=new Map(both.library.map(d=>[d.id,d]));
+    WaffleSignals.attach(both);
+    WafflePolygonPour.apply(b,index,{project:both,only:all});
+    // Where this session has the signatures of the pours, a copy signs the board once, to write it.
+    const realm=realms.at(-1), engine=realm.WafflePolygonPour;
+    let signed=0;
+    realm.WafflePolygonPour={...engine,polygonSignatures(...args){signed++;return engine.polygonSignatures(...args);}};
+    const known=(await copy(both,saved.retained)).files[0].bytes;
+    assert.equal(signed,1);
+    realm.WafflePolygonPour=engine;
+    delete b.pcbDrawing.pourSignatures; delete b.pcbDrawing.pourSignatureVersion;
+    const bytes=(await copy(both,saved.retained)).files[0].bytes;
+    assert.deepEqual(known,bytes);
+    const words=WafflePolygonPour.polygonSignatures(b,index,{project:both,signatureVersion:5});
+    const row=b.items.find(i=>i.id===polygon.id);
+    row.copperBasis={...row.copperBasis,inputs:words[row.id]};
+    for (const looked of [false,true]) {
+      const mixed=structuredClone(both);
+      WaffleSignals.attach(mixed);
+      if (looked) assert.deepEqual(WafflePolygonPour.stale(board(mixed),index,{project:mixed}),[]);
+      assert.deepEqual((await copy(mixed,saved.retained)).files[0].bytes,bytes,looked?"looked at":"not looked at");
+    }
   }
   for (const key of ["inputs","contours"]) {
     const changed=structuredClone(saved.model), p=board(changed).items.find(i=>i.id===polygon.id);

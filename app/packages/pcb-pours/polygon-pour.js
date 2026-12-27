@@ -7725,12 +7725,15 @@ globalThis.WafflePolygonPour=(()=>{
     const a=Math.imul(H[0]^x,0x9e3779b1),b=Math.imul(H[1]+x|0,0x85ebca6b);
     H[0]=a^a>>>15;H[1]=b<<13|b>>>19;
   }
-  function fastHasher(projectPrecision=false,seed){
+  // The step until version 6 of the pours' signatures. It carries bits only upward: the signs of two numbers that change
+  // together cancel out in both words, so a ring mirrored about an axis kept its hash. It reads only what such a build signed.
+  function foldWord5(H,x){H[0]=Math.imul(H[0]^x,16777619);H[1]=Math.imul(H[1],33)^x;}
+  function fastHasher(projectPrecision=false,seed,old=false){
     // The two running words, in a typed array: as variables of this closure every mix would make a
     // heap number of each (a 32-bit value that is no small integer is boxed there), and a signing
     // pass mixes about a million words a refill on a large board.
     const H=new Int32Array(2);H[0]=seed?seed[0]:2166136261;H[1]=seed?seed[1]:5381;
-    const mix=x=>{H[0]=Math.imul(H[0]^x,16777619);H[1]=Math.imul(H[1],33)^x;};
+    const mix=old?x=>foldWord5(H,x):x=>foldWord(H,x);
     function value(v){
       if(typeof v==="number"){F64[0]=projectPrecision&&globalThis.Waffle?.projectNumber?(Waffle.projectNumber(v)||0):v;mix(U32[0]);mix(U32[1]);}
       else if(typeof v==="string"){mix(0x73000000|v.length);for(let i=0;i<v.length;i++)mix(v.charCodeAt(i));}
@@ -7753,7 +7756,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(v!==null&&typeof v==="object"){out.push(0x7b7b7b7b);for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){record(k,out);record(v[k],out);}out.push(0x7d7d7d7d);}
       else out.push(v===true?1:v===false?2:v===null?3:4);
     }
-    return {mix,value,points,record,words:()=>[H[0]>>>0,H[1]>>>0],hex:()=>(H[0]>>>0).toString(16).padStart(8,"0")+(H[1]>>>0).toString(16).padStart(8,"0")};
+    return {mix,value,points,record,term:old?wordsTerm5:wordsTerm,words:()=>[H[0]>>>0,H[1]>>>0],hex:()=>(H[0]>>>0).toString(16).padStart(8,"0")+(H[1]>>>0).toString(16).padStart(8,"0")};
   }
   const geometryFields=["kind","id","x","y","angle","points","outline","arc","fillRect","sourcePour","number","ref","slotLength","slotAngle","holeOnly","roundrectRadiusRatio","w","h","width","diameter","drill","shape","layer","fromLayer","toLayer","plated","net","pinNets","closed","fill","size","text","keepout","cutout","planeVoid","keepoutRestrictions","stackMode","padStack","backdrill","tent","ipc4761"];
   function landExtent(p){
@@ -7799,11 +7802,13 @@ globalThis.WafflePolygonPour=(()=>{
     const margin=Math.max(1,clearanceReach(s,reach)*2+reliefReach(s,reach)+s.boardClearance+s.arcApproximation+1);
     return [pb[0]-margin,pb[1]-margin,pb[2]+margin,pb[3]+margin];
   }
-  const SIGNATURE_VERSION=5,regionHashes=new WeakMap();
+  const SIGNATURE_VERSION=6,regionHashes=new WeakMap();
   // Per-item signature cache (object -> its hash words, box and layer), checked against one number
   // of the content of every geometry field (rowWord), so a hit equals a fresh hash, also after an
   // in-place change. Undo's new objects simply miss.
-  const itemSigs=new WeakMap(),signatureCerts=new WeakMap();
+  // Version 5 keeps entries of its own, for the two that sign in it again and again: the stamp of an import, for as long
+  // as the import's own fill stands (options.sourceInputs), and the editor where an earlier build left copper stale (keptSigning).
+  const itemSigs={rows:new WeakMap(),certs:new WeakMap()},itemSigs5={rows:new WeakMap(),certs:new WeakMap()};
   // The undo journal certifies a board (what it records changed since a point is all that changed) only
   // when the board, as it is now, is a committed member of the chain it records: a document of the
   // project it records, with no edit, sync or pending change in progress (documentVersions answers
@@ -7815,10 +7820,10 @@ globalThis.WafflePolygonPour=(()=>{
     try{if(editorDrag()?.before)return false;}catch{return false;}
     return true;
   }
-  function fpWords(fps,defs,i,projectPrecision){
+  function fpWords(fps,defs,i,projectPrecision,old){
     const g=partFp(defs,i);
     if (!fps.has(g)) {
-      const q = fastHasher(projectPrecision);
+      const q = fastHasher(projectPrecision,null,old);
       // Native row identities are for record links and do not change copper geometry.
       const pads = g?.pads || [];
       const geometry = globalThis.Waffle?.terminalGeometry;
@@ -7844,9 +7849,9 @@ globalThis.WafflePolygonPour=(()=>{
     });
     return out;
   }
-  // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature
-  // words cannot stand for it: they are the same for an object at (x, y) and at (-x, -y), whose boxes
-  // differ, and they round. The shifts carry a number's sign and high bits down before the next one enters.
+  // An item's geometry fields as one number, in two lanes of multiply and shift. The item's signature words cannot stand
+  // for it: they round, and those of version 5 are the same for an object at (x, y) and at (-x, -y), whose boxes differ.
+  // The shifts carry a number's sign and high bits down before the next one enters.
   function rowWord(i){
     const A=2654435761,B=1540483477;let a=1,b=2;
     for(let k=0;k<geometryFields.length;k++){
@@ -7903,7 +7908,8 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // Hash of a region's edges that reach into `area` (both end points). key: the area as text, when
   // the caller has it (it asks for one area against many regions).
-  function regionWords(r,area,key=area.join(",")){
+  function regionWords(r,area,key=area.join(","),old=false){
+    if(old)key="5|"+key;
     let entry=regionHashes.get(r);
     if(!entry||entry.data!==dataKey(r)||entry.count!==r.count||entry.layer!==r.layer||entry.net!==r.net){
       entry={data:dataKey(r),count:r.count,layer:r.layer,net:r.net,areas:new Map()};regionHashes.set(r,entry);
@@ -7911,11 +7917,11 @@ globalThis.WafflePolygonPour=(()=>{
     const m=entry.areas;
     let w=m.get(key);
     if(!w){
-      const h=fastHasher();h.value(r.layer||"");h.value(r.net||"");
+      const h=fastHasher(false,null,old);h.value(r.layer||"");h.value(r.net||"");
       let rs;try{rs=rings(r);}catch{rs=[];h.value(r.data||"");}
       // Order-free sum of per-edge hashes: ring start and ring order vary
       // between pours of the same copper.
-      let s1=0,s2=0,occupied=false;
+      const E=new Int32Array(2),fold=old?foldWord5:foldWord;let s1=0,s2=0,occupied=false;
       for(const g of rs){
         const n=g.length>>1;
         for(let i=0,j=n-1;i<n;j=i++){
@@ -7924,18 +7930,18 @@ globalThis.WafflePolygonPour=(()=>{
           if((y1>area[1])!==(y2>area[1])&&area[0]<x1+(area[1]-y1)*(x2-x1)/(y2-y1))occupied=!occupied;
           if((x1<x2?x2:x1)<area[0]||(x1<x2?x1:x2)>area[2]||(y1<y2?y2:y1)<area[1]||(y1<y2?y1:y2)>area[3])continue;
           // (the four coordinates in turn, without a list of them for each edge)
-          let a=2166136261,c=5381;
-          for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;a=Math.imul(a^U32[0],16777619);a=Math.imul(a^U32[1],16777619);c=(Math.imul(c,33)^U32[0])|0;c=(Math.imul(c,33)^U32[1])|0;}
-          s1=(s1+(a>>>0))>>>0;s2=(s2+(c>>>0))>>>0;
+          E[0]=2166136261;E[1]=5381;
+          for(let q=0;q<4;q++){F64[0]=q===0?x1:q===1?y1:q===2?x2:y2;const lo=U32[0],hi=U32[1];fold(E,lo);fold(E,hi);}
+          s1=(s1+(E[0]>>>0))>>>0;s2=(s2+(E[1]>>>0))>>>0;
         }
       }
       h.mix(s1);h.mix(s2);h.value(occupied);w=h.words();if(m.size>16)m.clear();m.set(key,w);
     }
     return w;
   }
-  // Fingerprints of board inputs at the precision of a saved project (version 5, sums over each pour's
-  // rows: sumBasisSteps; packed copper edges keep their exact doubles). Copper saved with version 4 is
-  // verified once in that version (version4Steps); stamps of any other version are stale.
+  // Fingerprints of board inputs at the precision of a saved project (sums over each pour's rows:
+  // sumBasisSteps; packed copper edges keep their exact doubles). Copper saved with version 5 or 4 is
+  // judged in that version (priorSignatureSteps); stamps of any other version are stale.
   // polygonSignatureSteps yields every `chunk` items and after each polygon (live pours run it in
   // idle slices); polygonSignatures drains it, so both give the same signatures.
   function polygonSignatures(doc,defs,options={}){const g=polygonSignatureSteps(doc,defs,options);let r=g.next();while(!r.done)r=g.next();return r.value;}
@@ -7946,56 +7952,62 @@ globalThis.WafflePolygonPour=(()=>{
     if(!options.sourceInputs)yield* priorSignatureSteps(doc,defs,options,out,chunk);
     return out;
   }
-  // ---- Copper saved with version 4 (each pour's rows hashed in their order). The first pass that signs
-  // such a board signs it once more with version 4: a pour whose version 4 signature still holds is
-  // current, and takes the version 5 signature of that same moment, kept against the stored map
-  // (storedSignatures); any other pour of it reads stale. The next refill writes version 5.
-  const fromVersion4=new WeakMap();
-  function storedSignatures(d){
-    if(!d?.pourSignatures)return {};
-    if(d.pourSignatureVersion===SIGNATURE_VERSION)return d.pourSignatures;
-    if(d.pourSignatureVersion===4)return fromVersion4.get(d.pourSignatures)||{};
-    return {};
-  }
-  const readableVersion=d=>!d?.pourSignatures||d.pourSignatureVersion===SIGNATURE_VERSION||d.pourSignatureVersion===4;
-  function* version4Steps(doc,defs,options,now,chunk=Infinity){
-    const d=doc.pcbDrawing;
-    if(options.signatureVersion===4||d?.pourSignatureVersion!==4||!d.pourSignatures||fromVersion4.has(d.pourSignatures))return;
-    const out={},v4={...options,signatureVersion:4,area:undefined,keepBasis:undefined,keepItemHashes:undefined};
-    const take=old=>{for(const [id,sig] of Object.entries(d.pourSignatures))if(old?.[id]===sig&&now[id]!=null)out[id]=now[id];};
-    const old=yield* polygonSignatureSteps(doc,defs,v4,chunk);
-    if(polygons(doc).some(p=>now[p.id]===null||old[p.id]===null))return; // (A rule cannot be asked: it is asked again.)
-    take(old);
-    if(Object.keys(d.pourSignatures).some(id=>now[id]!=null&&!out[id]))take(yield* writtenSteps(doc,defs,v4,chunk));
-    fromVersion4.set(d.pourSignatures,out);
-  }
+  const readableVersion=d=>!d?.pourSignatures||d.pourSignatureVersion>3;
+  const storedSignatures=d=>readableVersion(d)&&d?.pourSignatures||{};
   // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). A board with
   // such a signature is signed once more with those names: one that holds there stands for the one of the same objects in
   // keys (WaffleLayers.signed, which also says when a signature is worth asking for).
-  const signatureHolds=WaffleLayers.signed.holds;
+  const signatureHolds=WaffleLayers.signed.holds,basisHolds=(basis,now)=>signatureHolds(evidenceOf(basis),now);
   // The signatures of the board as its files name the layers, or null when they name them by key. The rows with other
   // names are copies made for this pass, and a part is signed with its footprint's names: nothing kept by row is read.
   function* writtenSteps(doc,defs,options,chunk){
     const project=copperProject(doc,options),written=WaffleLayers.asWritten(doc,defs,project);
     return written&&(yield* polygonSignatureSteps(written.doc,written.defs,{...options,project,rules:written.rules(pourRules(doc,options)),traced:true,
-      area:undefined,keepBasis:undefined,keepItemHashes:undefined,itemHashes:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
+      area:undefined,keepBasis:undefined,keepItemHashes:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
   }
-  // An earlier build traced the scopes of a board whose signatures now end with BY_ROW: one of its is signed once more so.
+  // The end of a signature that holds each row's own answers where the board's scopes would else be traced.
   const BY_ROW="r";
-  function* namedSteps(doc,defs,options,now,chunk){
-    if(options.signatureVersion===4||options.traced)return;
-    const list=polygons(doc),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),byRow=list.some(p=>now[p.id]?.endsWith(BY_ROW));
-    if(!named&&!byRow)return;
-    const {signed}=WaffleLayers,stored=storedSignatures(doc.pcbDrawing);
-    const all=list.flatMap(p=>[[p.id,p.copperBasis?.inputs],[p.id,stored[p.id]]]).filter(([,signature])=>typeof signature==="string");
-    const open=all.filter(([id,signature])=>now[id]!=null&&(named||!signature.endsWith(BY_ROW))&&signed.open(signature,now[id],doc)),old=[];
-    if(open.length&&named)old.push(yield* writtenSteps(doc,defs,options,chunk));
-    if(open.length&&byRow)old.push(yield* polygonSignatureSteps(doc,defs,{...options,traced:true,area:undefined,keepBasis:undefined,keepItemHashes:undefined},chunk));
-    for(const [id,signature] of open)signed.settle(signature,now[id],old.some(o=>o?.[id]===signature));
-    signed.release(doc,all.map(([,signature])=>signature));
+  // ---- Copper signed by an earlier build ("5:", "4:"). foldWord5 takes some mirrored boards for the same one, so such a
+  // signature is judged once, by the words of its own version. One that holds stands from then on for the signature of the
+  // board as it is at that moment (WaffleLayers.signed): the next edit, mirrored or not, ends it. The file and the board
+  // keep it until the pour is filled.
+  const EARLIER=/^[45]:/;
+  // What a basis is known by there. Two boards that are mirrored can have the same old signature, and not the same copper.
+  const evidenceOf=({inputs,contours})=>EARLIER.test(inputs)?inputs+"|"+contours:inputs;
+  const earlierPours=doc=>polygons(doc).filter(p=>EARLIER.test(p.copperBasis?.inputs));
+  // Copper signed by an earlier build, or over names, is read before staleFromSignatures compares it. What a pass finds
+  // while a drag moves the board's objects in place is not of a board that anyone has made: it counts for that place alone.
+  function* priorSignatureSteps(doc,defs,options,now,chunk){
+    if(options.signatureVersion||options.traced)return;
+    const {signed}=WaffleLayers,named=WaffleLayers.named(doc,defs,copperProject(doc,options)),stored=storedSignatures(doc.pcbDrawing),passing=!!options.passing||!!editorDrag()?.before;
+    // (Version 5 never read a basis of version 4: that copper is stale.)
+    const all=polygons(doc).flatMap(({id,copperBasis:b})=>[[id,b?.inputs?.startsWith("4:")?null:b?.inputs,b&&evidenceOf(b)],[id,stored[id],stored[id]]])
+      .filter(([,signature])=>typeof signature==="string"&&(named||EARLIER.test(signature)));
+    const open=all.filter(([id,signature,key])=>now[id]!=null&&signed.open(key,now[id],doc,EARLIER.test(signature),passing));
+    if(open.length){
+      const held=yield* heldSteps(doc,defs,options,open,chunk,row=>signed.open(row[2],now[row[0]],doc,false,passing));
+      for(const row of open)signed.settle(row[2],now[row[0]],held.has(row),passing);
+    }
+    if(named&&all.length)signed.release(doc,all.map(([,,key])=>key));
   }
-  // Copper signed by an earlier build is read before staleFromSignatures compares it.
-  function* priorSignatureSteps(...a){yield* version4Steps(...a);yield* namedSteps(...a);}
+  // Those of these signatures ([pour, signature], of whichever version) that the build which wrote them would find true.
+  // deep(row): whether an un-narrowed fallback pass (over written names, or tracing every scope) is due for row.
+  function* heldSteps(doc,defs,options,open,chunk,deep=()=>true){
+    const held=new Set(),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined,earlier:undefined};
+    const waits=(version,extra)=>open.some(row=>!held.has(row)&&row[1].startsWith(version+":")&&(!extra||extra(row)));
+    const take=was=>{for(const row of open)if(was?.[row[0]]===row[1])held.add(row);};
+    if(named&&waits(SIGNATURE_VERSION,deep))take(yield* writtenSteps(doc,defs,whole,chunk));
+    for(const signatureVersion of [5,4])if(waits(signatureVersion)){
+      const as={...whole,signatureVersion},keep=signatureVersion===5?options.earlier?.():null,reuse=keep?{...as,keepSigs:true}:as;
+      take(yield* polygonSignatureSteps(doc,defs,keep?{...as,area:keep.area,keepItemHashes:keep.keepItemHashes}:as,chunk));
+      keep?.done();
+      if(named&&waits(signatureVersion,deep))take(yield* writtenSteps(doc,defs,reuse,chunk));
+      // (An earlier build of version 5 traced every scope, also where a signature now holds each row's own answers.)
+      if(signatureVersion===5&&waits(5,row=>!row[1].endsWith(BY_ROW)&&deep(row))&&rowScopes(pourRules(doc,options)))
+        take(yield* polygonSignatureSteps(doc,defs,{...reuse,traced:true},chunk));
+    }
+    return held;
+  }
   // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
   // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
   // mirror replaces a row it edits, so an entry holds for as long as its row is there.
@@ -8025,7 +8037,7 @@ globalThis.WafflePolygonPour=(()=>{
   const holeWords=new WeakMap(); // by a pour's words, the same object while nothing near it changed, with the regions they were read for
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const regions=boardRegions(doc,defs)?.regions,holes=[...basis.holes.values()].flat();if(!holes.length&&!regions)return;
-    const h=fastHasher(true),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
+    const h=fastHasher(true,null,basis.version<6),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
     const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>C.altium().has(r.id)&&["pad","via"].some(kind=>K.wallGap(r,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
     const scoped=()=>(compiledFor(doc,defs,options)?.byType.clearance||[]).some(r=>!K.allScope(r.scope)||!K.allScope(r.scope2));
     // (The last reading is of the lands the board's regions leave, as the copper is: padOnLayer.)
@@ -8119,7 +8131,7 @@ globalThis.WafflePolygonPour=(()=>{
   const absentWords=new WeakMap(); // by a pour's words (as holeWords), with the regions they were read for
   function* signAbsentSteps(basis,doc,defs,options,chunk){
     const B=boardRegions(doc,defs);if(!B?.regions)return; // (Where they cannot be read, layerEnds keeps the pour from filling.)
-    const h=fastHasher(true),{boxes}=basis,{memo}=options.byLayer;let connect;
+    const h=fastHasher(true,null,basis.version<6),{boxes}=basis,{memo}=options.byLayer;let connect;
     for(const b of basis)if(b.words)try{
       let kept=absentWords.get(b.words);
       if(kept?.regions!==B){
@@ -8142,7 +8154,7 @@ globalThis.WafflePolygonPour=(()=>{
           if(d?.style==="relief")reach=Math.max(reach,Math.hypot(pc.w,pc.h)/2+d.airGap+Math.max(d.spokeWidth,d.airGap)+.05);
           reach=1.1*reach+P.arcApproximation;
           if(!within(P.outline,pc,reach)||!has.some(r=>within(r.points,pc,reach)))continue;
-          const w=[];h.record([(part||p).id,index,...pc.center,...wall],w);sumAdd(S,wordsTerm(w),1);
+          const w=[];h.record([(part||p).id,index,...pc.center,...wall],w);sumAdd(S,h.term(w),1);
         }
         absentWords.set(b.words,kept={regions:B,S:S.n?S:null});
         if(chunk!==Infinity)yield;
@@ -8185,12 +8197,12 @@ globalThis.WafflePolygonPour=(()=>{
       else if(ids.size)for(const row of doc.items)if(ids.has(row.id))read(row);
     }else{
       let n=0;for(const row of doc.items||[]){if(++n%chunk===0)yield;read(row);}
-      if(basis.version!==4)area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
+      area?.basis?.set(SIGNED_INK,{lettering,rows,texts:memo.texts});
     }
     if(!rows.size)return;
-    const h=fastHasher(true);
+    const h=fastHasher(true,null,basis.version<6);
     for(const b of basis)if(b.words)try{
-      const net=b.net||"",S=sumOf(),add=value=>{const w=[];h.record(value,w);sumAdd(S,wordsTerm(w),1);},near=new Set();
+      const net=b.net||"",S=sumOf(),add=value=>{const w=[];h.record(value,w);sumAdd(S,h.term(w),1);},near=new Set();
       let gap=null;
       for(const list of rows.values())for(const t of list){
         if(!WaffleLayers.onLayer(t.layer,b.p.layer)||missesSignatureArea(t.box,0,b.area))continue;
@@ -8230,18 +8242,16 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function* rowBasisSteps(doc,defs,options,chunk){
     const list=polygons(doc),basis=[];if(!list.length)return basis;
-    // version 5 sums each pour's rows (SIGNATURE_VERSION); version 4, the hash of its rows in order,
-    // is read only to verify copper saved with it (options.signatureVersion 4, nothing kept).
-    const version=options.signatureVersion===4?4:SIGNATURE_VERSION,projectPrecision=true;
-    // Source artwork verification and publication can share their per-item inputs.
-    const reuse=options.itemHashes&&options.itemHashes.source===doc.items&&options.itemHashes.length===doc.items.length?options.itemHashes:null;
-    const mirrored=options.mirrorSignatures??mirrorBoards.get(doc)??null;
+    // A signature sums each pour's rows. Those of earlier builds are read only to verify copper saved with them
+    // (options.signatureVersion): version 5 mixed with foldWord5, version 4 hashed its rows in order.
+    const version=options.signatureVersion||SIGNATURE_VERSION,projectPrecision=true,weak=version<6;
+    const sigs=weak?itemSigs5:itemSigs,mirrored=!weak?options.mirrorSignatures??mirrorBoards.get(doc)??null:options.sourceInputs||options.area||options.keepSigs?null:new WeakMap();
     // A board mirror keeps the rows' table between passes (with what it signed, options.area.basis):
     // the rows, their boxes, words and layers, the page boxes. While the holder says the list is the
     // one it was but for rows replaced where they were (area.order, a stamp it changes when a row
     // is added, removed or moved in the list; area.position(id), a row's place in doc.items), a pass
     // reads the changed rows alone into it instead of every row of the board.
-    const mine=mirrored&&!reuse&&options.area?.basis&&options.area.order!=null&&typeof options.area.position==="function"?options.area:null;
+    const mine=mirrored&&options.area?.basis&&options.area.order!=null&&typeof options.area.position==="function"?options.area:null;
     const table=mine?.basis.get(SIGNED_ROWS);
     let held=table&&table.order===mine.order&&table.count===doc.items.length&&mine.narrowed&&mine.changedItems instanceof Set?table:null;
     // The rows that changed, by their place in the table. A row that enters or leaves the table (a
@@ -8253,28 +8263,28 @@ globalThis.WafflePolygonPour=(()=>{
       if((k>=0)!==(row.kind!=="netlabel"&&!(row.kind==="polygon"&&!row.cutout))){held=null;break;}
       if(k>=0){marked.push(k);rowsNow.push(row);}
     }
-    // What the changed rows were in the table (version 5 takes them out of the sums it keeps): the row,
+    // What the changed rows were in the table (they are taken out of the sums that are kept): the row,
     // its box, its two words and its layer.
-    const oldRows=held&&version===5?marked.map(k=>held.items[k]):null,oldVals=oldRows?new Float64Array(6*marked.length):null,oldLayers=oldRows?new Array(marked.length):null;
+    const oldRows=held&&version>4?marked.map(k=>held.items[k]):null,oldVals=oldRows?new Float64Array(6*marked.length):null,oldLayers=oldRows?new Array(marked.length):null;
     if(oldRows)for(let q=0;q<marked.length;q++){const k=marked[q];for(let c=0;c<4;c++)oldVals[6*q+c]=held.boxes[4*k+c];oldVals[6*q+4]=held.words[2*k];oldVals[6*q+5]=held.words[2*k+1];oldLayers[q]=held.layerOf[k];}
     // gen: a stamp of the table's rows, moved each time a pass writes them (a pass may stop before it
     // signs; sums kept against an earlier stamp are not taken apart by difference).
     const genBefore=held?held.gen||0:0;
     if(held){held.gen=genBefore+1;for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];}
-    const items=reuse?reuse.items:held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
+    const items=held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
     // The words of each footprint: read in this pass, but for the ones the editor's kept signing
     // hands over (keptSigning: footprints of the project's own library, whose every change the
     // journal counts).
-    const fps=options.area?.footprints||new Map(),from=reuse||held;
-    const boxes=from?from.boxes:new Float64Array(items.length*4),words=from?from.words:new Uint32Array(items.length*2),layerOf=from?from.layerOf:new Array(items.length);
+    const fps=options.area?.footprints||new Map();
+    const boxes=held?held.boxes:new Float64Array(items.length*4),words=held?held.words:new Uint32Array(items.length*2),layerOf=held?held.layerOf:new Array(items.length);
     // The drills an earlier pour may have read otherwise (signedHoles), by the place of the row that brings them.
-    const holes=from?from.holes:new Map();
-    if(options.keepItemHashes)options.keepItemHashes({source:doc.items,length:(doc.items||[]).length,items,boxes,words,layerOf,holes});
+    const holes=held?held.holes:new Map();
+    if(options.keepItemHashes)options.keepItemHashes({items,boxes});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
     // without a field check (its footprint words are still compared), so Undo and Redo after a small
     // edit check only what they changed. Whatever the journal cannot vouch for is checked as before
     // (journalCovers: the journal vouches only for committed boards of the project it records).
-    const J=!mirrored&&!reuse&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&signatureCerts.get(doc);
+    const J=!mirrored&&Array.isArray(doc.items)&&journalCovers(doc)?journalOf():null,cert=J&&sigs.certs.get(doc);
     const now=J?.recordedChanges?.(doc)?.seq,since=cert&&cert.items===doc.items&&now!=null?J.recordedChanges(doc,cert.seq,4096):null;
     const certified=since?.ids?i=>!since.ids.has(i.id):null;
     // The editor's kept signing (keptSigning) goes by what the journal says changed. An item it did
@@ -8283,21 +8293,21 @@ globalThis.WafflePolygonPour=(()=>{
     const named=!mirrored&&options.area?.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     let unreported=false;
     // A kept table reads its changed rows; the others are as they were.
-    for(let q=reuse?items.length:0,n=held?marked.length:items.length;q<n;q++){
+    for(let q=0,n=held?marked.length:items.length;q<n;q++){
       if(q&&q%chunk===0)yield;
       const k=held?marked[q]:q,row=items[k];
       let entry=mirrored?.get(row);
       if(!entry){
         // (A packed row's fields are read once.)
         const i=globalThis.WafflePackedBoard.plain(row);
-        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision):null,old=mirrored?null:itemSigs.get(row);
+        const fpw=i.kind==="part"?fpWords(fps,defs,i,projectPrecision,weak):null,old=mirrored?null:sigs.rows.get(row);
         // Ordinary editor rows can be mutated in place; mirror rows are replaced by journal messages.
         if(old&&(certified?.(i)&&(fpw?fpw[0]:0)===old.f0&&(fpw?fpw[1]:0)===old.f1||sigValid(old,i,fpw)))entry=old;
         else{
           const box=itemBox(i,defs);
           // Single-layer copper only reaches pours on its layer.
           const layer=(i.kind==="track"||i.kind==="graphic"||i.kind==="label")&&!i.keepout&&COPPER.test(i.layer||"")?i.layer:null;
-          const h=fastHasher(projectPrecision);
+          const h=fastHasher(projectPrecision,null,weak);
           for(const f of geometryFields){
             const n=f==="points"?flatPoints(row,FLAT):-1;
             if(n>=0){h.value(f);h.points(FLAT,n);}
@@ -8307,17 +8317,17 @@ globalThis.WafflePolygonPour=(()=>{
           if(fpw){h.mix(fpw[0]);h.mix(fpw[1]);}
           const w=h.words();
           if(mirrored){entry={box,layer,w0:w[0],w1:w[1]};mirrored.set(row,entry);}
-          else{entry=sigEntry(i,fpw,box,layer,w);itemSigs.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
+          else{entry=sigEntry(i,fpw,box,layer,w);sigs.rows.set(row,entry);if(named&&!named.has(i.id))unreported=true;}
           const own=signedHoles(i,defs);if(own)entry.holes=own;
         }
       }
       boxes.set(entry.box,4*k);layerOf[k]=entry.layer;words[2*k]=entry.w0;words[2*k+1]=entry.w1;
       if(entry.holes)holes.set(k,entry.holes);else holes.delete(k);
     }
-    if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)signatureCerts.set(doc,{seq:now,items:doc.items});
+    if(J&&now!=null&&now===J.recordedChanges?.(doc)?.seq)sigs.certs.set(doc,{seq:now,items:doc.items});
     // A pass the journal does not cover (a board in a drag) writes entries of items as they are now. The drag may
     // end with nothing recorded, so the next pass checks every entry instead of taking the journal's word.
-    else if(!J&&!mirrored&&!reuse)signatureCerts.delete(doc);
+    else if(!J&&!mirrored)sigs.certs.delete(doc);
     const paged=list.length>=8&&items.length>=128,pageSize=paged?16:items.length;
     let pages=null;
     if(paged&&held?.pages&&held.pageSize===pageSize){
@@ -8337,12 +8347,12 @@ globalThis.WafflePolygonPour=(()=>{
       mine.basis.set(SIGNED_ROWS,{order:mine.order,count:doc.items.length,items,boxes,words,layerOf,holes,pages,pageSize,at,changedAt:new Uint8Array(items.length),marks:[],gen:0});
     }else if(held){held.pages=pages;held.pageSize=pageSize;}
     const rules=pourRules(doc,options);
-    const base=fastHasher(projectPrecision);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);WafflePCBPours.signScopeLayers(v=>base.value(v),rules);
+    const base=fastHasher(projectPrecision,null,weak);base.value(doc.outline||null);{const ch=globalThis.WaffleBoardShape?.holes?.(doc);if(ch?.length)base.value(ch);}base.value(rules);WafflePCBPours.signScopeLayers(v=>base.value(v),rules);
     const reach=options.ruleReach;
     if(reach.override!=null)base.value(["clearance",reach.override]);
     scopeDependencies(base,doc,rules,options,defs,true);
     // (A board's source stamp, and a signature of an earlier build, trace them all: options.traced.)
-    const byRow=version===5&&!options.sourceInputs&&!options.traced&&rowScopes(rules);
+    const byRow=version>4&&!options.sourceInputs&&!options.traced&&rowScopes(rules);
     const queryClearance=!byRow&&needsScopeTrace(rules,"clearance")&&!finite(options.clearance)&&!options.clearanceFor;
     const common=base.words(),connectRules=projectPrecision&&hasConnectRules(rules),autoRules=projectPrecision&&hasConnectRules(rules,"auto");
     // Older fills could use a native rule list's serialized mirror after a scoped miss.
@@ -8360,7 +8370,7 @@ globalThis.WafflePolygonPour=(()=>{
     //  - otherwise each nearby row that did not change keeps the connect decisions and the scoped
     //    clearance gaps it gave, and only the changed rows are read through the rules again.
     // Automatic connect styles read the rest of a net, so those polygons are always read in full.
-    const kept=version===4?null:options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
+    const kept=options.area?.basis||null,changedIds=kept&&!unreported&&options.area.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     const changedRow=changedIds?.size?row=>changedIds.has(row.id):null,tally=options.area?.stats||null;
     let changedAt=null;
     if(changedRow&&held){
@@ -8390,10 +8400,10 @@ globalThis.WafflePolygonPour=(()=>{
       // (With this much board clearance an earlier build signed holes that it did not look far enough to cut around.)
       if(keepsHoleCell(s,reach)&&(s.boardClearance+s.arcApproximation>=1||[...holes.values()].some(own=>own.some(q=>q.bare&&!q.part&&!missesSignatureArea(q.box,0,area)))))holed.add(p.id);
     };
-    if(version===5)return yield* sumBasisSteps({doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
+    if(version>4)return yield* sumBasisSteps({version,doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,
       connect,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table:mine?.basis.get(SIGNED_ROWS)||null});
     for(const p of list){
-      const own=settings(p),s=edged(own,p,doc,defs,options),h=fastHasher(projectPrecision),area=signatureArea(own,reach);
+      const own=settings(p),s=edged(own,p,doc,defs,options),h=fastHasher(projectPrecision,null,weak),area=signatureArea(own,reach);
       const targets=projectPrecision&&variableConnections(s,connectRules)?[]:null;
       const nearby=queryClearance&&replacingClearance(s)==null?[]:null;
       h.mix(version);h.mix(common[0]);h.mix(common[1]);
@@ -8435,7 +8445,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return basis;
   }
-  // ---- Version 5: a pour's signature is its head (version, board inputs, its settings) and three sums
+  // ---- Versions 5 and 6: a pour's signature is its head (version, board inputs, its settings) and three sums
   // over rows, so a refill pays for the rows that changed, not every row near the pour:
   //   A  the rows in its signature area on its layer: each row's two content words mixed to 53 bits;
   //   D  (connect rules or automatic styles) each such pad, via or part's connect decisions;
@@ -8453,14 +8463,16 @@ globalThis.WafflePolygonPour=(()=>{
     return (a>>>0)*2097152+((b>>>0)>>>11);
   }
   // The term of the words h.record gave for one row's values.
-  function wordsTerm(M){
+  const TERM=new Int32Array(2);
+  function wordsTerm(M){TERM[0]=0x811c9dc5^M.length;TERM[1]=0x9e3779b9;for(let i=0;i<M.length;i++)foldWord(TERM,M[i]);return rowTerm(TERM[0],TERM[1]);}
+  function wordsTerm5(M){
     let a=0x811c9dc5^M.length,b=0x9e3779b9;
     for(let i=0;i<M.length;i++){const x=M[i];a=Math.imul(a^x,16777619);b=Math.imul((b<<5|b>>>27)^x,0x9e3779b1);}
     return rowTerm(a,b);
   }
-  // The term of a value. h.value folds words without turning them, so a change of the top bits of two numbers can
-  // cancel out in it: a ring mirrored about an axis, a line moved from 0 to 2. In a term it does not.
-  function termOf(v,h=fastHasher()){const words=[];h.record(v,words);return wordsTerm(words);}
+  // The term of a value, the same in every version, for the signatures of earlier builds hold such terms. One of its two
+  // words is turned at each step, so a change of the top bits of two numbers does not cancel out in it as in foldWord5.
+  function termOf(v,h=fastHasher()){const words=[];h.record(v,words);return wordsTerm5(words);}
   const sumOf=()=>({n:0,lo:0,hi:0});
   function sumAdd(S,x,sign){const lo=x%SUM_SPLIT;S.n+=sign;S.lo+=sign*lo;S.hi+=sign*((x-lo)/SUM_SPLIT);}
   function sumMix(h,tag,S){h.mix(tag);h.mix(S.n|0);h.mix(S.lo>>>0);h.mix(Math.floor(S.lo/4294967296)|0);h.mix(S.hi>>>0);h.mix(Math.floor(S.hi/4294967296)|0);}
@@ -8469,7 +8481,7 @@ globalThis.WafflePolygonPour=(()=>{
   function* rowTerms(h,rows,compute){
     const words=new Map();
     if(rows.length)yield* compute(rows,(row,value)=>{let w=words.get(row);if(!w)words.set(row,w=[]);h.record(value,w);});
-    const out=new Map();for(const [row,w] of words)out.set(row,wordsTerm(w));
+    const out=new Map();for(const [row,w] of words)out.set(row,h.term(w));
     return out;
   }
   // A pour's kept row terms (its connect decisions D, its scoped gaps G): {rows, terms, extra}, the rows
@@ -8507,7 +8519,7 @@ globalThis.WafflePolygonPour=(()=>{
     return {terms:{rows,terms,extra},S};
   }
   function* sumBasisSteps(c){
-    const {doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
+    const {version,doc,defs,options,list,basis,noteEnds,items,boxes,words,layerOf,pages,pageSize,reach,common,connectRules,autoRules,queryClearance,changedFallback,kept,changedIds,changedRow,changedAt,dirty,held,marked,oldRows,oldVals,oldLayers,tally,chunk,genBefore,table}=c;
     let connect=c.connect;
     const targetKind=row=>row.kind==="part"||row.kind==="pad"||row.kind==="via";
     // A rule that fails for the copper near one pour takes that pour's signature alone: the pour asks it too, and fails.
@@ -8517,8 +8529,8 @@ globalThis.WafflePolygonPour=(()=>{
     function* sign(p){
       const own=settings(p),s=edged(own,p,doc,defs,options),area=signatureArea(own,reach);
       const targets=!!variableConnections(s,connectRules),nearby=!!(queryClearance&&(replacingClearance(s)==null||keepsHoleCell(s,reach)));
-      const h=fastHasher(true);
-      h.mix(5);h.mix(common[0]);h.mix(common[1]);
+      const h=fastHasher(true,null,version<6);
+      h.mix(version);h.mix(common[0]);h.mix(common[1]);
       if(changedFallback&&replacingClearance(s)==null&&!finite(options.clearance)&&!options.clearanceFor)h.value("native clearance fallback");
       const {id,...rest}=s;h.value(rest);if(s.clearanceMode)h.value(reach.minimum);noteEnds(p,s,area);
       const head=h.words(),auto=autoConnections(s,autoRules);
@@ -8601,7 +8613,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(nearby){const r=yield* keptTerms(h,N,changedRow,reuse?.Gt,gaps);Gt=r.terms;G=r.S;}
         if(tally)tally.signed++;
       }
-      const f=fastHasher(true,head);
+      const f=fastHasher(true,head,version<6);
       sumMix(f,0x41,A);
       if(D)sumMix(f,0x44,D);
       if(G){f.value("scoped-clearance");sumMix(f,0x47,G);}
@@ -8651,11 +8663,11 @@ globalThis.WafflePolygonPour=(()=>{
     for(const {p,net,necks,area,words,regionGap,holes,bare,absent,ink} of basis){
       out[p.id]=null;
       if(!words)continue;
-      const h=fastHasher(true,words),areaKey=regions?area.join(","):null;
+      const old=basis.version<6,h=fastHasher(true,words,old),areaKey=regions?area.join(","):null;
       // Only earlier copper on this layer that reaches the polygon enters the signature.
       const clears=(r,upstream)=>{
         if(regionGap)h.value(regionGap(r.net||"","poly",upstream));
-        const w=regionWords(r,area,areaKey);h.mix(w[0]);h.mix(w[1]);
+        const w=regionWords(r,area,areaKey,old);h.mix(w[0]);h.mix(w[1]);
       };
       for(const r of clearedArtwork(p,net,artwork))if(reachesArea(r.bounds,area))clears(r,r);
       if(regions||regionGap)earlier.each(p.layer,regions&&area,({q,r})=>{
@@ -8922,7 +8934,7 @@ globalThis.WafflePolygonPour=(()=>{
   const ringHashes=new WeakMap();
   function ringWords(ring){
     let w=ringHashes.get(ring);
-    if(!w){let a=2166136261,b=5381;for(let i=0;i<ring.length;i++){F64[0]=ring[i];const x=U32[0],y=U32[1];a=Math.imul(a^x,16777619);a=Math.imul(a^y,16777619);b=(Math.imul(b,33)^x)|0;b=(Math.imul(b,33)^y)|0;}w=[a>>>0,b>>>0,ring.length];ringHashes.set(ring,w);}
+    if(!w){const h=fastHasher();for(let i=0;i<ring.length;i++)h.value(ring[i]);w=[...h.words(),ring.length];ringHashes.set(ring,w);}
     return w;
   }
   function earlierKey(rc,P,earlier){
@@ -9908,7 +9920,6 @@ globalThis.WafflePolygonPour=(()=>{
     const P=globalThis.WafflePCBPours,list=polygons(doc),out={sig:null,basis},queue=[];
     const base=(function*(){
       const drawing=doc.pcbDrawing,project=copperProject(doc,options);
-      let itemHashes;
       // Custom geometry/rule options have their own input basis. A normal edit
       // can use the verdict already established for the exact editor revision.
       const ordinary=Object.keys(options).every(k=>["project","only","signal","budgetMs","concurrency"].includes(k));
@@ -9916,14 +9927,13 @@ globalThis.WafflePolygonPour=(()=>{
       if(check && check.revision===revisionOf(live.host)){out.publication=check;out.basis=check.basis;out.sig=check.sig;}
       else if(drawing?.sourceFill&&P?.signatureSteps){
         const saved=doc.sourcePourSignature??drawing.sourceHatchSignature;
-        const publication={drawing,saved,keepItemHashes:value=>{itemHashes=value;}};
+        const publication={drawing,saved};
         publication.verified=!!(yield* P.heldStampSteps(saved,doc,defs,project,true,options.rules,publication,SLICE_CHUNK));
         out.publication=publication;
         out.sig=publication.sig;
       }
       if(!canPlanCommit(doc,options))return;
-      out.basis||=yield* polygonBasisSteps(doc,defs,{...options,itemHashes},SLICE_CHUNK);
-      itemHashes=null;
+      out.basis||=yield* polygonBasisSteps(doc,defs,options,SLICE_CHUNK);
       if(!out.sig&&P?.signatureSteps){
         const view=drawing?.sourceFill?{...doc,pcbDrawing:{...drawing,sourceFill:false}}:doc;
         out.sig=yield* P.signatureSteps(view,defs,SLICE_CHUNK,project,false,options.rules);
@@ -9962,7 +9972,8 @@ globalThis.WafflePolygonPour=(()=>{
       rev=revisionOf(H);let basis=null;
       const rev0=rev,up=await driveSlices(currentSteps(doc,defs,options,value=>{basis=value;}),still);
       if(!owned())return;
-      if(up?.value&&rev0===revisionOf(H)){info("Polygon pours are up to date");return;}
+      const before=earlierPours(doc).length;
+      if(up?.value&&!before&&rev0===revisionOf(H)){info("Polygon pours are up to date");return;}
       // This run fills every pour. A live refill beside it would fill them all twice, and its commit
       // would start this run again: the live refill is stopped, none starts until this run is over
       // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
@@ -10004,7 +10015,7 @@ globalThis.WafflePolygonPour=(()=>{
         REUSE.last={doc:doc.id,ms,main,commit,restarts,worker:(pool?.stats?.().workerMs||0)-w0,solved:REUSE.stats.solved-s0.solved,
           inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,stage1Hits:REUSE.stats.stage1Hits-s0.stage1Hits,joined:REUSE.stats.joined-s0.joined,at:Date.now()};
         try{A?.end?.(token,{committed:true});}catch{/* display only */}
-        info(repouredText(applied,"Polygon pours repoured",doc,currentDefs));
+        info(repouredText(applied,repouredAll(doc,before),doc,currentDefs));
         return applied;
       }
     }catch(e){
@@ -10121,7 +10132,7 @@ globalThis.WafflePolygonPour=(()=>{
   // earlier for this exact document state (live pours).
   function apply(doc,defs,options={},preparedSource){
     if(!rulesReadyForEdit(doc,options))throw Error(ruleDependency(doc,options)==="WaffleRigidFlex"?NO_REGIONS:"Load the design rules before repouring polygons.");
-    const publication=preparedSource||{keepItemHashes:value=>{publication.itemHashes=value;}};
+    const publication=preparedSource||{};
     if(doc?.pcbDrawing?.sourceFill)adopt(doc,defs,options,false,publication);
     const result=options.result||runSync(repourSteps(doc,defs,options)),previous=doc.pcbDrawing?.pours||[];
     const repoured=filledBy(doc,options,result),imported=importedStamp(doc,defs,options);
@@ -10132,7 +10143,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     // options.plan (live pours): what commitPlanSteps() computed for exactly this result.
     const plan=options.plan&&options.plan.result===result&&!result.removedTracks?options.plan:
-      runSync(storedPlanSteps(doc,defs,{...options,result,itemHashes:publication.itemHashes??options.itemHashes,boardSig:result.removedTracks?undefined:publication.sig}));
+      runSync(storedPlanSteps(doc,defs,{...options,result,boardSig:result.removedTracks?undefined:publication.sig}));
     const {kept,signatures}=plan,all=[...kept,...result.regions],drawing=doc.pcbDrawing;
     result.droppedImported=artworkOf(previous).length-kept.length;
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
@@ -10258,19 +10269,51 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return out;
   }
+  // The same for a file. A pour that is not filled keeps the basis an earlier build wrote for the copper and the board of now.
+  function savedBases(doc, inputs, ids) {
+    const bases = copperBases(doc, inputs, ids);
+    for (const {id, copperBasis} of earlierPours(doc)) {
+      const now = bases.get(id);
+      if (now?.contours === copperBasis.contours && basisHolds(copperBasis, now.inputs)) bases.set(id, copperBasis);
+    }
+    return bases;
+  }
+  // What a file is to say of the pours an earlier build signed, by pour: its own evidence. But where that held here and
+  // does not since an edit that its version cannot see, the next reader would take it for true again: then the signature
+  // that it stood for, which holds again when the edit is taken back. shown: only of pours that this very board was seen
+  // current with, so that nothing found out on another copy of the design is written into it.
+  const seenCurrent = new WeakMap(), misled = new WeakMap();
+  WaffleCopper.savedAs(function priorBases(doc, project, shown) {
+    const seen = seenCurrent.get(doc), stoodFor = p => WaffleLayers.signed.standsFor(evidenceOf(p.copperBasis));
+    const before = earlierPours(doc).filter(p => stoodFor(p) && (!shown || seen?.has(evidenceOf(p.copperBasis))));
+    if (!before.length) return [];
+    // (The editor's own list of definitions: its report is then the one it keeps.)
+    const H = live.host, defs = H?.project?.() === project && H.defs?.() || new Map(project.library.map(d => [d.id, d])), {stale} = inspectCopper(doc, defs, {project});
+    if (before.some(p => stale.includes(p.id)) && !misled.has(stale)) {
+      const open = earlierPours(doc).filter(p => stoodFor(p) && stale.includes(p.id)).map(p => [p.id, p.copperBasis.inputs]);
+      misled.set(stale, new Set([...runSync(heldSteps(doc, defs, {project, earlier: keptSigning5(doc, defs, project)}, open))].map(([id]) => id)));
+    }
+    return before.map(p => [p.id, misled.get(stale)?.has(p.id) ? {...p.copperBasis, inputs: stoodFor(p)} : p.copperBasis]);
+  });
+  // Asks for the copper of an earlier build on a project's boards, for a host that edits boards it does not show.
+  function look(project, defs) {
+    for (const doc of project.documents) if (doc.kind === "pcb" && (earlierPours(doc).some(p => !WaffleLayers.signed.standsFor(evidenceOf(p.copperBasis))) || doc.pcbDrawing?.pourSignatureVersion < SIGNATURE_VERSION)) inspectCopper(doc, defs, {project});
+  }
   function writeBases(doc, bases) {
     if (bases.size) for (const p of doc.items) if (bases.has(p.id)) p.copperBasis = bases.get(p.id);
   }
   // The pours whose basis names the inputs they have now: it says which copper goes with those.
   const basisNames = (doc, now) => polygonRows(doc).filter(p => typeof p.copperBasis?.contours === "string" &&
-    signatureHolds(p.copperBasis.inputs, now[p.id]));
+    basisHolds(p.copperBasis, now[p.id]));
   // A live refill leaves the basis of a pour as the last repour, import or save wrote it: a basis of other inputs
   // says nothing of the copper there is now. But an object put back brings its inputs back, and the fill made for
   // them can differ from that copper (the import's own, or one solved before a save rounded the board). The pour
   // would read stale behind each refill, without end, so the refill replaces the basis with that of its own copper.
+  // The basis of an earlier build goes with any fill.
   function replacedBases(doc, now, filled) {
-    const named = basisNames(doc, now).filter(p => filled.has(p.id)), bases = copperBases(doc, now, named.map(p => p.id));
-    for (const p of named) if (bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
+    const named = basisNames(doc, now).filter(p => filled.has(p.id)), before = earlierPours(doc).filter(p => filled.has(p.id));
+    const bases = copperBases(doc, now, [...named, ...before].map(p => p.id));
+    for (const p of named) if (!before.includes(p) && bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
     return bases;
   }
   function storedInputs(doc, now) {
@@ -10316,6 +10359,11 @@ globalThis.WafflePolygonPour=(()=>{
   // What a repour writes, for the edit that commits it (the undo journal's hint): the copper basis of the
   // pours it fills (those named, else every pour) and the board's poured copper with its signatures.
   const repourHint=(doc,only)=>[{doc,items:only||polygons(doc).map(p=>p.id),fields:["pcbDrawing","sourcePourSignature"]}];
+  // A pour that only an earlier build signed can be wrong and read as current: Repour All fills it too, and says so.
+  const repouredAll=(doc,before)=>{
+    const n=before-earlierPours(doc).length;
+    return "Polygon pours repoured"+(n>0?", including "+n+" last filled by an earlier version of Waffle":"");
+  };
   function repour(doc,defs,options={},edit,info){
     if(!(doc.items||[]).some(i=>i.kind==="polygon"))return info("This board has no polygon pours.");
     // An edit can restart the solver. A different draft or document cannot inherit the request.
@@ -10343,12 +10391,13 @@ globalThis.WafflePolygonPour=(()=>{
       }
       return start();
     }
-    if(current(doc,defs,options))return info(repouredText(null,"Polygon pours are up to date",doc,defs));
+    const before=earlierPours(doc).length;
+    if(!before&&current(doc,defs,options))return info(repouredText(null,"Polygon pours are up to date",doc,defs));
     specOnChange();
     const t0=now(),s0={...REUSE.stats};let res=null;
     edit(()=>{res=apply(doc,defs,options);});restamp(doc,res?.stats?.reuseSeq);
     const ms=now()-t0;REUSE.last={ms,main:ms,worker:0,solved:REUSE.stats.solved-s0.solved,inputHits:REUSE.stats.inputHits-s0.inputHits,taskHits:REUSE.stats.taskHits-s0.taskHits,joined:0,at:Date.now()};
-    info(repouredText(res,"Polygon pours repoured",doc,defs));
+    info(repouredText(res,repouredAll(doc,before),doc,defs));
     return res;
   }
   // The physical verdict is a read. It never starts a load, adopts source
@@ -10467,7 +10516,9 @@ globalThis.WafflePolygonPour=(()=>{
     keep.done();
     return {signatures,stats:{...keep.area.stats}};
   }
-  function keptSigning(doc,defs,project,rules,environment){
+  // The same for version 5, which keeps its own (heldSteps): for copper of an earlier build that stays stale over the edits.
+  const keptSigning5=(doc,defs,project)=>()=>keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleUndoStore),true);
+  function keptSigning(doc,defs,project,rules,environment,old=false){
     const J=journalOf();
     if(!J?.recordedChanges||!J.projectDocumentVersions||!Array.isArray(project?.documents)||!journalCovers(doc))return null;
     const versions=J.projectDocumentVersions(project,true),at=J.recordedChanges(doc)?.seq,mine=project.documents.indexOf(doc);
@@ -10475,11 +10526,11 @@ globalThis.WafflePolygonPour=(()=>{
     // Not the assembly version (it counts part edits, which are item changes), and the board's other
     // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
     const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
-    let st=(pageSigning||=new WeakMap()).get(doc);
+    const by=(pageSigning||=[new WeakMap(),new WeakMap()])[+old];let st=by.get(doc);
     if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
         st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
       st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
-      pageSigning.set(doc,st);
+      by.set(doc,st);
     }
     const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
     const ids=since?.ids?new Set(since.ids):null;
@@ -10584,7 +10635,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(fromLive)all=c.all;
         else{
           const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
-          const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)};
+          const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null),
+            // (The first look at copper of an earlier build keeps nothing: most of it holds.)
+            ...(keep&&m?{earlier:keptSigning5(doc,defs,project)}:null)};
           all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing));
           keep?.done();
         }
@@ -10603,6 +10656,8 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of report.verified)owners[id]="poured";
     for(const value of [report.stale,report.verified,report.unpoured,report.imported,owners])if(value)Object.freeze(value);
     Object.freeze(report);
+    const held=report.verified.length&&!H?.drag?.()?.before?earlierPours(doc).filter(p=>owners[p.id]==="poured"):[];
+    if(held.length){if(!seenCurrent.has(doc))seenCurrent.set(doc,new Set());for(const p of held)seenCurrent.get(doc).add(evidenceOf(p.copperBasis));}
     if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo.set(doc,{doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
       items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours});
@@ -11070,13 +11125,13 @@ globalThis.WafflePolygonPour=(()=>{
       return answer;
     };
   }
-  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet,probe}){
+  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet,probe,passing}){
     const drawing=doc.pcbDrawing;
     // Source hatches and the old format's verified artwork can require changes to items.
     // The usual source-adoption path handles those edits with its provenance checks.
     if(drawing?.sourceFill||drawing?.pourSignatureVersion===3||
       (doc.items||[]).some(i=>i.sourcePour!=null))return {unsupported:true};
-    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
+    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet,passing}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));
@@ -13029,7 +13084,7 @@ globalThis.WafflePolygonPour=(()=>{
       reset(){specOnChange();SPEC.run=null;SPEC.stats={intents:{},started:0,completed:0,stopped:0,skippedPower:0,skippedFresh:0,poursSolved:0,used:0,wasted:0,cpuMs:0,usedMs:0,wastedMs:0};}}),
     connections,thermals,padMemo,connectContext,currents:currentsOf,ipcWidth,
     signature: (doc,defs,project,rules) => WafflePCBPours.signature(doc,defs,project,false,rules),
-    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
+    copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,basisHolds,savedBases,look,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
