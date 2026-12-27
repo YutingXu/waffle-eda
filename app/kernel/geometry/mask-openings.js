@@ -89,16 +89,17 @@ globalThis.WaffleMaskOpenings = (() => {
 
   // The faces a pad or via can open the mask on where it lies, each with the copper layer whose land shows there:
   // [face, layer]. `region` is the one of a rigid-flex board that holds its centre (regionOf), or null. A face opens only
-  // where the region has a mask on it, and over the outer layer the region has there. `cover`, for a reader of all that is
+  // where the region has a mask on it, and over the outer layer the region has there. A drilled pad on a layer that is no
+  // copper opens the faces it opens on a board of one stack: its hole goes through. `cover`, for a reader of all that is
   // open over copper: also where the region has a coverlay and no mask, as [face, face, true]. The coverlay opens for the
   // land of the face as drawn (rigid-flex.js coverlayOpenings), and its film is written there.
   const regionOf=(regions,item,parent)=>regions&&regions.regionAt(PCB.padCenter(item,parent));
   function facesIn(region,item,parent,cover=false){
-    const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),faces=via?FACES:padFaces(layer,item.drill,WaffleLayers.index(layer)>=0);
+    const via=item.kind==="via",layer=WaffleLayers.padLayer(parent,item),copper=WaffleLayers.index(layer)>=0,faces=via?FACES:padFaces(layer,item.drill,copper);
     if(!region)return faces.map(face=>[face,face]);
     const coverlay=face=>cover&&!region.mask[face]&&region.coverlay[face]&&faces.includes(face);
     return FACES.filter(face=>region.mask[face]||coverlay(face)).map(face=>[face,face==="Top"?region.copper[0]:region.copper.at(-1)])
-      .filter(([face,outer])=>outer===face?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item))
+      .filter(([face,outer])=>outer===face||!via&&!copper&&layer!=="Multi"?faces.includes(face):outer&&WaffleLayers.onLayer(via?"Multi":layer,outer,item))
       .map(open=>coverlay(open[0])?[open[0],open[0],true]:open);
   }
   // The opening of a coverlay in place of a mask's, grown by `growth` (the Flex Build rule's), or null where the pad or via
@@ -110,8 +111,10 @@ globalThis.WaffleMaskOpenings = (() => {
       if(coverlay){for(const {mask,land} of maskSeeds(item,parent,[face],rules)){const open=inCoverlay(mask,growth);if(open)yield {mask:open,land};}continue;}
       if(outer===face){yield* maskSeeds(item,parent,[face],rules,span);continue;}
       if(item.kind!=="via"){const mask=pad(item,parent,face,rules);if(mask)yield {mask,land:padLand(item,outer)};continue;}
-      const diameter=L.geometry(item,outer)?.w;
-      if(diameter>0)yield* maskSeeds({...globalThis.WafflePackedBoard.plain(item),diameter,fromLayer:"Top",toLayer:"Bottom",stackMode:undefined,padStack:undefined,backdrill:undefined},parent,[face],rules);
+      // A back-drill that takes the outer land away leaves its own hole to open over, as on the main stack (maskOpening).
+      const back=WaffleLayers.backdrillOn(item,outer),diameter=back?back.drill:L.geometry(item,outer)?.w;
+      const backdrill=back?{from:sideOf(face),toLayer:face==="Top"?"Bottom":"Top",diameter}:undefined;
+      if(diameter>0)yield* maskSeeds({...globalThis.WafflePackedBoard.plain(item),diameter,fromLayer:"Top",toLayer:"Bottom",stackMode:undefined,padStack:undefined,backdrill},parent,[face],rules);
     }
   }
 
