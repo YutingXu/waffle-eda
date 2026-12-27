@@ -213,8 +213,16 @@ require("../support/async-suite.cjs")(() => (async () => {
     let release;
     held = new Promise(r => { release = r; });
     d = await F.open(ctx);
+    // An export that waits long shows the fill in the footer. Its Cancel ends the fill and the export, not the dialog.
+    const cancelled = press(d, "Export fab ZIP");
+    for (let i = 0; i < 5000 && !d.querySelector(".ui-foot-job"); i++) await wait(1);
+    assert.equal(d.querySelector(".ui-foot-job").textContent, "Filling copper poursCancel"); // (one pour: no count)
+    dom.button(d.querySelector(".ui-foot-job"), "Cancel").click();
+    await cancelled;
+    assert.deepEqual([d.open, status(d), !!d.querySelector(".ui-foot-job"), saved.length, H.edits], [true, "Export cancelled.", false, 1, 1]);
+
     const pending = press(d, "Export fab ZIP");
-    for (let i = 0; i < 400 && !/Filling copper pours: 0 of/.test(status(d)); i++) await wait(1);
+    await wait(20);
     d.close();
     release(); held = null;
     await pending;
