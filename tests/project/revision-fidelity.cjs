@@ -10,6 +10,7 @@
 //    never saved.
 // Run: node tests/project/revision-fidelity.cjs
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 for (const m of ["uuid-v7", "model", "project-session", "parts", "bom", "source-file", "sexpr", "zip", "zipjs-deflate", "format-2-models", "translator-provenance", "format-2-codec", "format-2-upgrades",

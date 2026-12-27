@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "kernel/runtime/project-session", "parts", "sch-objects", "sch-object-tools", "hierarchy", "stackup", "viastack", "hdi",
   "find-replace", "rooms", "pcb-draw", "arrange", "legacy-command-contract", "proposal", "commit", "headless-keeper", "sheet-followers", "commands-headless", "spatial", "pcb-appearance", "pcb-pours", "polygon-pour",

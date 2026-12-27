@@ -911,7 +911,7 @@ globalThis.WaffleExtensions = (() => {
     if (w === true) return true;
     if (w === "ask") {
       // While queued behind another prompt the user may already have decided.
-      const answer = await ask({kind: "write", manifest: e.manifest, target:targetName(), label, rows, total:proposal?.ops?.length ?? rows.length}, e,
+      const answer = await ask({kind: "write", manifest: e.manifest, target:targetName(), label, rows, proposal, total:proposal?.ops?.length ?? rows.length}, e,
         () => e.perms["write:edits"] === true ? "once" : e.perms["write:edits"] === false ? "never" : undefined);
       if (exts.get(e.id) !== e || !e.enabled || safeMode()) return {cancelled:true};
       if (writeTarget() !== bound) return {stale:true};
@@ -925,7 +925,7 @@ globalThis.WaffleExtensions = (() => {
     if (e.perms["propose:edits"] === true) return review(e, label, rows, proposal);
     return false;
   }
-  const review = (e, label, rows, proposal) => ask({kind: "review", manifest: e.manifest, label, rows, total:proposal?.ops?.length ?? rows.length, summary: proposal?.summary ?? null}, e).then(v => { if (!v) dismissed(e); return v; });
+  const review = (e, label, rows, proposal) => ask({kind: "review", manifest: e.manifest, label, rows, proposal, total:proposal?.ops?.length ?? rows.length, summary: proposal?.summary ?? null}, e).then(v => { if (!v) dismissed(e); return v; });
   // run:external (external-tools.js): only tools the manifest declares, through the desktop host,
   // which runs the program the user chose and shows each new program's command for approval. Runs
   // are cancelled when the extension stops, is paused, or loses the permission.

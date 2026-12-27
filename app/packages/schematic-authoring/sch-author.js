@@ -359,7 +359,7 @@ globalThis.WaffleSchAuthor = (() => {
       const targets = d.items.filter(i => ids.has(i.id)), CH = d.channelGroups?.length ? globalThis.WaffleSchChannels : null;
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
-      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. Only the editor can unlink " + own.channel.label + ".");
+      if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. To take it out of " + own.channel.label + " alone, remove it in a script (run_script): that unlinks " + own.channel.label + ".");
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
       removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }

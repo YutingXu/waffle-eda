@@ -2,6 +2,7 @@
 // The rule of locked objects (Waffle.locks in app/kernel/model/model.js) and what the undo journal and the hosts
 // without one say an edit did to them. tests/editor/browser-object-locks.cjs holds the editor to it, action by action.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const fs = require("node:fs"), path = require("node:path");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");

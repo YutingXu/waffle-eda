@@ -378,10 +378,10 @@ globalThis.WaffleCommandsHeadless = (() => {
         plan.commit([clip.origin[0] + dx * n, clip.origin[1] + dy * n]);
         if (doc.kind === "schematic") schPlaced.push(...plan.items);
         const shown = plan.items.filter(i => !A()?.isImplicitWire?.(i));
-        for (const i of shown.length ? shown : plan.items) added.push(i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id});
+        added.push(...shown.length ? shown : plan.items);
       }
       if (schPlaced.length) globalThis.WaffleWireEdit?.finish?.(doc, defsOf(p), schPlaced, {allowSplit: count === 1});
-      return {document_id: doc.id, added: added.length, ids: newIds(added), items: added.slice(0, 500)};
+      return () => ({document_id: doc.id, added: added.length, ids: newIds(added), items: added.slice(0, 500).map(i => i.kind === "part" ? {id: i.id, ref: i.ref} : {id: i.id})});
     }},
 
     // ---------------------------------------------------------------- objects
@@ -934,7 +934,10 @@ globalThis.WaffleCommandsHeadless = (() => {
     list_component_classes: {run: (p, a) => need("WaffleComponentClasses", "packages/pcb-editing/component-classes.js").headless(p, {...a, op: "list"})},
     component_classes: {run: (p, a) => need("WaffleComponentClasses", "packages/pcb-editing/component-classes.js").headless(p, a)},
     list_dynamic_connectors: {run: (p, a) => need("WaffleDynamicSymbol", "packages/schematic-authoring/dynamic-symbol.js").headless(p, {op: "list"})},
-    dynamic_symbol: {run: (p, a) => need("WaffleDynamicSymbol", "packages/schematic-authoring/dynamic-symbol.js").headless(p, a)},
+    dynamic_symbol: {run(p, a) {
+      const D = need("WaffleDynamicSymbol", "packages/schematic-authoring/dynamic-symbol.js"), r = D.headless(p, a);
+      return () => D.settledRow(p, r);
+    }},
 
     // ---------------------------------------------------------------- HDI build-up (viastack.js, hdi.js); hdi-mcp
     hdi_report: {run(p, a) {
@@ -991,15 +994,9 @@ globalThis.WaffleCommandsHeadless = (() => {
     const command = COMMANDS[name];
     return command.readWhen?.(args) || read.includes(name) ? "read" : "edit";
   }
-  // A command that edits is one change of the design (WaffleCommit). host.commit(change): how a host with a working copy
-  // of its own makes it; change takes the design to edit. Else the project given is changed where it stands.
-  // (A released design is judged by what the command did: a revision command may change it.)
-  const committed = project => change => {
-    const keeper = {...WaffleHeadlessKeeper.inPlace(project, WaffleProposal.changedDocuments),
-      released: ({was}) => WaffleProposal.editsRelease(was, project) ? WaffleRevisionRecord.message(was) : ""};
-    const {refused} = WaffleCommit.run(keeper, () => change(project));
-    if (refused) fail(refused.code === "locked" ? A().locks.headlessMessage(refused.items) : refused.reason);
-  };
+  // A command that edits is one change of the design (WaffleCommit). host.commit(change): the host's own commit, which
+  // hands change the design to edit. A command whose answer names what a follower may change gives a function, called
+  // once the edit has settled.
   function run(project, name, args, host) {
     const operation = kind(name, args);
     if (!operation) fail("Unknown command " + name + ".");
@@ -1015,7 +1012,8 @@ globalThis.WaffleCommandsHeadless = (() => {
     if (!outer) L.begin();
     if (args?.include_locked) L.automatic("asked");
     try {
-      if (operation === "read" || outer) change(project); else (host?.commit || committed(project))(change);
+      if (operation === "read" || outer) change(project); else host.commit(change);
+      if (typeof result === "function") result = result();
       // The locked objects that went along with what moved did not stay, so they are not among the skipped.
       const followed = L.followed().map(i => i.id).filter(id => !(args?.include_locked && args.ids?.includes(id)));
       if (followed.length && !Array.isArray(result))

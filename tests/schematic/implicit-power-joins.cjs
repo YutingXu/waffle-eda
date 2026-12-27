@@ -3,6 +3,7 @@
 // rotate, mirror, swap, copy/paste, undo and delete with their owning part without
 // stealing wires shared with stationary contacts.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
   "model", "project-session", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",

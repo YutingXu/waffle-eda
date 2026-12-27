@@ -4,6 +4,7 @@
 // same fields, objects on the grid stay on it, and what the fab outputs draw afterwards is what they drew before,
 // turned or mirrored, on the layer of the other side.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 globalThis.performance ||= {now: () => Date.now()};

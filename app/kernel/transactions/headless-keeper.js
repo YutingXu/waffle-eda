@@ -1,6 +1,6 @@
 "use strict";
 // WaffleHeadlessKeeper: how WaffleCommit (commit.js) reads, marks and puts back a design on a host with no journal: the
-// MCP server, its commands and scripts. The editor has its undo store and does not load this file.
+// MCP server, and the scripts and extensions it runs. The editor has its undo store and does not load this file.
 globalThis.WaffleHeadlessKeeper = (() => {
   /** A copy of plain data, as saving and reading it gives. (Many times faster than by way of its text.) kept: gets each
    *  object followed by its copy. */
@@ -30,5 +30,20 @@ globalThis.WaffleHeadlessKeeper = (() => {
     documents: ({was}) => differ(was, project)
   });
 
-  return Object.freeze({copyOf, inPlace});
+  /** What a commit has to say to the agent that made the edit: what its followers noted (result.notes), and one line for
+   *  objects of a board that did not fit what they hang on before the edit either, as another program can leave them.
+   *  was: the design before the edit. */
+  function notes(was, result) {
+    const B = globalThis.WaffleBoardEdit, out = [...result.notes];
+    for (const {doc, teardrops, followed} of result.followed.get("board") || []) {
+      const settled = new Set([...teardrops, ...followed.map(i => i.id)]), before = settled.size && was.documents.find(d => d.id === doc.id);
+      if (!before) continue;
+      const plan = B.followPlan(before, was), n = new Set([...plan.stale, ...plan.changed.map(i => i.id)].filter(id => settled.has(id))).size;
+      if (n) out.push(n + (n === 1 ? " teardrop or attached dimension of " : " teardrops and attached dimensions of ") + (doc.name || "the board") +
+        (n === 1 ? " was out of place before this edit and is" : " were out of place before this edit and are") + " settled with it.");
+    }
+    return out;
+  }
+
+  return Object.freeze({copyOf, inPlace, notes});
 })();

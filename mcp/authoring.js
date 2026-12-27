@@ -191,17 +191,18 @@ globalThis.WaffleAuthorV2 = (() => {
       }
     }
     // Check the result: every listed pin should now be on the net (a pin already on another named net shows as a conflict).
-    const graph = A.connectivity(doc, defs), conflicts = [];
-    for (const x of pins) {
-      const part = W.pinAt(p, doc, x.designator, x.pin).part, pinNo = A.pins(part, defs.get(part.def), "schematic").find(q => String(q.number) === String(x.pin) || up(q.name) === up(x.pin))?.number;
-      const got = graph.byPin.get(part.id + "/" + pinNo) || "";
-      if (got !== net) conflicts.push({designator: x.designator, pin: String(x.pin), net: got});
-    }
-    const bad = graph.nets.filter(n => n.conflict && (n.name === net || conflicts.some(c => c.net === n.name))).map(n => n.name);
+    // The check waits until the edit has settled: in a Master the labels take the channel's name of the net.
+    const parts = pins.map(x => W.pinAt(p, doc, x.designator, x.pin)), told = {net, pins: made.map(m => m.designator + "-" + m.pin)};
+    ctx.afterwards(() => {
+      const graph = A.connectivity(doc, ctx.defsOf(p)), on = parts.map(({part, pin}) => graph.byPin.get(part.id + "/" + pin.number) || "");
+      told.net = doc.items.find(i => i.kind === "netlabel" && i.id === made[0].id)?.text ?? net;
+      told.conflicts = pins.flatMap((x, n) => on[n] === told.net ? [] : [{designator: x.designator, pin: String(x.pin), net: on[n]}]);
+      told.merged_names = graph.nets.filter(n => n.conflict && (n.name === told.net || told.conflicts.some(c => c.net === n.name))).map(n => n.name);
+    });
     // Labels and stubs keep the pins' exact mm: ERC's offGrid check names any that are off the sheet grid.
     const ids = new Set(made.flatMap(m => [m.id, m.wire_id])), warning = globalThis.WaffleERC.offGridWarning(doc, doc.items.filter(i => ids.has(i.id)), defs);
     return {document_id: doc.id, style, pins: made.length, objects: made.map(({designator, pin, ...r}) => r),
-      untrusted_design_text: {net, pins: made.map(m => m.designator + "-" + m.pin), conflicts, merged_names: bad, ...(warning ? {warnings: [warning]} : {})}};
+      untrusted_design_text: Object.assign(told, warning && {warnings: [warning]})};
   }
 
   // ---------------------------------------------------------------- netlists

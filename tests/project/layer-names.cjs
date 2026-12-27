@@ -4,6 +4,7 @@
 // connectivity are the ones of the layer's own key. A file that names its layers so opens unchanged, and what was
 // signed over those names (stored copper, waivers, a release) still holds.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const path = require("node:path"), app = path.join(__dirname, "../../app");
 const {appFile, appFileFrom} = require("../support/app-source-paths.cjs");
 globalThis.performance ??= {now: () => Date.now()};

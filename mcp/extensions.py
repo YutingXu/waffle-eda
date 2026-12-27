@@ -58,6 +58,9 @@ HOST_MODULES = (
     "multichannel",
     "rooms",
     "blocks",
+    "teardrops",  # with the next two, the code of what follows an edit (WaffleCommit)
+    "channels",
+    "dynamic-symbol",
 )
 
 

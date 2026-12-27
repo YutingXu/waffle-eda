@@ -4,6 +4,7 @@
 // variant (BOM, pick and place, assembly drawing, STEP) and per revision (title block, {rev}),
 // the released read-only gate, compare between revisions, and the headless commands.
 const assert = require("node:assert/strict"), fs = require("node:fs");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
   "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",

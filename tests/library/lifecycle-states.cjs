@@ -3,6 +3,7 @@
 // release gate, catalogue search/facets, obsolete placement blocking (UI + API + MCP),
 // placed obsolete part preservation with ERC/DRC/BOM/health/inspector warnings, and group-library compatibility.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 for (const m of [

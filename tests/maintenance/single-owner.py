@@ -356,7 +356,7 @@ ADAPTERS.update({
         "app/packages/library/library-panel-ui.js"),
     "LA10": adapter_sites("WaffleElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
         "app/packages/calculators/calculators.js app/packages/stress/stress.js"),
-    "BR05": adapter_sites("S.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
+    "BR05": adapter_sites("WaffleScripting.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
     "PF04": {
         **adapter_sites("WaffleRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
         **adapter_sites("WaffleRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/packages/pcb-pours/polygon-pour.js"),

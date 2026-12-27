@@ -1,6 +1,7 @@
 "use strict";
 // Assembly variants (app/packages/editor-tools/variants.js) and the outputs that follow them.
 const assert=require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 require("../../app/kernel/model/model.js");
 // Opening a project must not depend on having opened the assembly editor first.
 {

@@ -4,6 +4,7 @@
 // and secondary edit/transform/drop/paste paths (numeric-fields, pcb-edit, pcb-list,
 // smart-guides, sch-place, sch-author, commands-headless, library-panel, generic-parts).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf, wire, nl} = require("./support/helpers.cjs");
 
 load([

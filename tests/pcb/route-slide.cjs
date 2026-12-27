@@ -2,6 +2,7 @@
 // Sliding a routed track segment (WaffleRouter.slideSession, headless slide_track). Clearances are checked with the
 // independent geometry checker, connectivity with WaffleConnectivity (no airwires on the net).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {audit} = require("../support/placed-route-clearance.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "connectivity", "rules", "drc", "router", "diffpair"]) require(appFile(m + ".js"));

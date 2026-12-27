@@ -38,10 +38,10 @@ globalThis.WaffleScripting = (() => {
   }
   /**
    * runHeadless(project, code, {timeoutMs, documentId, selection, args, write, storage})
-   * → Promise<{ok, project, log, result, error, transactions, steps, readOnly, ms}>
+   * → Promise<{ok, project, log, result, error, transactions, steps, notes, readOnly, ms}>
    * `project` may be an object or JSON text; it is never modified. The returned
    * project is the edited copy (identical to the input when nothing changed).
-   * readOnly: an edit was refused because the open revision is read-only.
+   * notes: what followed the edits (a linked channel was unlinked). readOnly: an edit was refused because the open revision is read-only.
    */
   function runHeadless(project, code, options = {}) {
     // Never evaluate script text in the editor's realm: there, scripts run in the sandbox worker.
@@ -73,7 +73,7 @@ globalThis.WaffleScripting = (() => {
       let result;
       try { result = WaffleAPI.toPlain(value, true, {values: 5e6, text: 1e8, deadline: started + timeoutMs, late: "The script exceeded its " + timeoutMs + " ms time limit while preparing its result."}) ?? null; }
       catch (e) { return failed({message: e.message}); }
-      return out({ok: true, project: h.project, result, error: null, transactions: h.steps.length, steps: h.steps, readOnly: h.readOnly});
+      return out({ok: true, project: h.project, result, error: null, transactions: h.steps.length, steps: h.steps, notes: h.notes, readOnly: h.readOnly});
     }, failed);
   }
   // Script line of an error, when the engine reports one (the wrapper adds 2 lines).

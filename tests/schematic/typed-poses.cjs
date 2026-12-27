@@ -5,6 +5,7 @@
 // typed edit to that, and every wire a script draws to its dots (issue 862). Then the API's layer on a board component
 // (issue 631).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-harness", "hierarchy", "pcb-appearance", "stackup", "viastack",
   "wire-edit", "auto-wire", "edit-selection", "sch-place", "sheet-sync", "paste-special", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",

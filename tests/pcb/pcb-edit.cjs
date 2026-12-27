@@ -4,6 +4,7 @@
 // and the selection filter; object snap and HUD (with per-move benchmarks); teardrops;
 // the flipped board camera (canvas.js, once integrated).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection", "smart-guides", "via-fence", "pcb-edit", "teardrops", "sch-author"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("./dense-board.js");
 const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, T = WaffleTeardrops;

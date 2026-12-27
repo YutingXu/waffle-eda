@@ -1007,7 +1007,7 @@ test("commands-headless diffpair_retrace and diffpair_gloss invalidate router wo
   try {
     require(appFile("proposal.js"));require(appFile("commit.js"));require(appFile("headless-keeper.js"));
     require(appFile("commands-headless.js"));
-    const H = globalThis.WaffleCommandsHeadless;
+    const H = require("../support/command-host.cjs");
     const doc = {id:"pcb1", kind:"pcb", items:[
       {id:"tp", kind:"track", points:[[0, 0], [10, 0]], width:.2, layer:"Top", net:"USB_P"},
       {id:"tn", kind:"track", points:[[0, .5], [10, .5]], width:.2, layer:"Top", net:"USB_N"},

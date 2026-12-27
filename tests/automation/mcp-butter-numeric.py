@@ -192,6 +192,15 @@ class NumericMCP(unittest.TestCase):
         fresh = self.open_server("--read-only", manifest=manifest, engine=engine)
         self.assertEqual(run(fresh, "inspect", grid)["value"], 22)
         self.assertEqual(run(fresh, "evaluate", grid, expression)["value"], 22)
+        # A field of a locked object keeps its value, and refuses nothing.
+        design = read_design(manifest)
+        item = lambda project, ident: next(i for d in project["documents"] for i in d["items"] if i["id"] == ident)
+        item(design, "v")["locked"] = True
+        held = write_design(self.root.parent / (engine + "-held") / "Project.waffle", design)
+        edit = self.open_server("--allow-write", enable=False, manifest=held, engine=engine)
+        self.tool(edit, "run_command", {"command": "edit_components", "args": {"document_id": "timing", "changes": [{"component_id": "r5", "value": "33 kΩ"}]}, "mode": "write"})
+        after = read_design(held)
+        self.assertEqual([item(after, "r5")["value"], item(after, "v")["x"], item(after, "d")["points"]], ["33 kΩ", 22, item(design, "d")["points"]])
 
     def test_flag_unit_diagnostic_scoped_writes_and_reopen(self):
         target = {"scope": "item", "documentId": "timing", "itemId": "r5", "path": ["value"]}

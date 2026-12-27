@@ -1070,7 +1070,8 @@ class Automation:
                   mode=ai_mode, source_sha256=SHA), (), "edit")
         tool("run_script", "Run script code headlessly against a copy of the project in a fresh, isolated JavaScript context with a time limit. "
              "The code is the body of an async function receiving api (WaffleAPI v1), console and args; edits made through api.transaction are proposed. "
-             "Returns the log and the returned value.",
+             "What hangs on an edited object follows in the same transaction (attached dimensions, teardrops, linked channels, dynamic connectors). "
+             "Returns the log, the returned value and, under untrusted_design_text, notes of what followed.",
              dict(code={"type": "string", "minLength": 1, "maxLength": 200000}, args={"type": ["object", "array", "string", "number", "boolean", "null"]},
                   timeout_ms={"type": "integer", "minimum": 100, "maximum": 60000}, **edit), ["code"], "edit")
         tool("list_translators", "List the design translators shared by the editor, command line and MCP. Shows format IDs, filename extensions and supported directions. "
@@ -1671,6 +1672,10 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
+            # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
+            told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
+            told["notes"] = [*(told.get("notes") or []), *notes]
         return refused(head), raw
 
     # ------------------------------------------------------------ dispatch
@@ -3203,6 +3208,8 @@ class Automation:
             raise ToolError(invalid, "tool_failed")
         refused(result)
         result["ms"] = round((time.perf_counter() - started) * 1000)
+        if notes := result.pop("notes", None):  # what followed its edits: design text
+            result["untrusted_design_text"] = {"notes": notes}
         if "unchanged" in result:
             unchanged = result.pop("unchanged")
             transactions = result.get("transactions")
