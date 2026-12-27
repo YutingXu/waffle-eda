@@ -106,9 +106,11 @@ globalThis.WaffleRegionLimits = (() => {
         regions.forEach((r, i) => {
           const missing = spanned.filter(layer => lacking[i].includes(layer)), left = joined[i], {points} = r;
           if (missing.length && left.length < 2) zones.push({points, r:0, hole:false, why:"A via would join fewer than two layers here: board region " + r.name + " has no " + missing.join(", ") + "."});
-          else if (missing.includes(kept[0]) || missing.includes(kept.at(-1))) {
-            const within = globalThis.WaffleLandContours.offsetPoly(points, -GAP);
-            if (within) zones.push({points:within, r:GAP, hole:false, free:where(on => left.includes(on[0]) && left.includes(on.at(-1))), why:"The land of a via would hang over board region " + r.name + ", which has no " + missing.join(", ") + "."});
+          else if (missing.length) {
+            // (The ends are those it joins in the region it stands in, which may lack an end of the span.)
+            const free = where(on => left.includes(on[0]) && left.includes(on.at(-1)));
+            const within = free.length < regions.length && globalThis.WaffleLandContours.offsetPoly(points, -GAP);
+            if (within) zones.push({points:within, r:GAP, hole:false, free, why:"The land of a via would hang over board region " + r.name + ", which has no " + missing.join(", ") + "."});
           }
           const same = where(on => on.join() === met[i].join(), met);
           if (same.length < regions.length) zones.push({points, r:0, hole:true, free:same, why:"The hole of a via would cross into board region " + r.name + ", which has other copper layers."});
