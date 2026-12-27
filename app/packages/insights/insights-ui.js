@@ -16,11 +16,11 @@
 //   - Dismissals are design edits (undo restores them) kept with the project (project.insights), so
 //     collaborators share them.
 // Runs only after an edit, debounced and on idle, in slices of a few milliseconds, and abandons a
-// run when a newer edit arrives; nothing runs while the document is unchanged. The one check
-// service for the work after an edit (WaffleFollow) runs it, after the layout rules of the same edit (client "insights"). In
-// Efficiency mode (WafflePower) the debounce is longer and the heavy checks (pour necks, return
-// paths, crosstalk) wait until the editor has been quiet for a while. Motion follows Preferences ›
-// Appearance › Animations (CSS motion tokens; data-motion off shows the card at once).
+// run when a newer edit arrives; nothing runs while the document is unchanged. WaffleFollow (client
+// "insights") runs it after the layout rules of the same edit. In Efficiency mode (WafflePower) the
+// debounce is longer and the heavy checks (pour necks, return paths, crosstalk) wait until the editor
+// has been quiet for a while. Motion follows Preferences › Appearance › Animations (CSS motion tokens;
+// data-motion off shows the card at once).
 globalThis.WaffleInsightsUI = (() => {
   const G = globalThis, doc = G.document, E = () => G.WaffleInsights, C = () => G.WaffleNavCommon;
   const canvasHover = G.WaffleCanvasHover;

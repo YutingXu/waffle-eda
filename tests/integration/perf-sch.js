@@ -195,7 +195,7 @@ async function schProbe(options) {
     }
     const pass = globalThis.WaffleInsightsUI?.lastPass?.();
     checks.insights = pass && {mode: pass.mode, why: pass.why, ms: Math.round(pass.ms)};
-    checks.scheduler = WaffleFollow.stats();
+    checks.follow = WaffleFollow.stats();
     return {metrics, checks, env: {refreshHz, ua: navigator.userAgent, dpr: devicePixelRatio, canvas: [cv().width, cv().height]}};
   }
 

@@ -691,13 +691,13 @@ globalThis.WaffleNavigatorPanel = (() => {
   }
   const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host);
   const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleUndoStore?.unrecorded?.();
-  function scheduleRefresh(phase) {
+  function scheduleRefresh(rank) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {
       cancelRefresh = null;
       if (panel.hidden || !dirty) return;
       if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {refreshWorker(true); return;}
-      if (host.drag?.()?.before || (phase === "check" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
+      if (host.drag?.()?.before || (rank === "check" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
       // The undo recorder may be queued separately. Certify this generation once
       // here so Navigator and the live check can share the compiled result.
       const journal = globalThis.WaffleUndoStore;
@@ -706,8 +706,8 @@ globalThis.WaffleNavigatorPanel = (() => {
       refresh();
       if (!projectLoad) runPendingProbe();
     };
-    phase ??= (usesWorker() ? canRequestWorker() : canRefreshAfterFrame()) ? "check" : "idle";
-    cancelRefresh = WaffleFollow.stage(phase, "navigator:model", current => {if (current()) run();}).cancel;
+    rank ??= (usesWorker() ? canRequestWorker() : canRefreshAfterFrame()) ? "check" : "idle";
+    cancelRefresh = WaffleFollow.stage(rank, "navigator:model", run).cancel;
   }
   function changed(preserveProbe = false) {
     cancelRefresh?.(); cancelRefresh = null;

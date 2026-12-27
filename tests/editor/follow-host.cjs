@@ -62,6 +62,25 @@ const check = (h, log, over = {}) => { const done = new Map(); F.client({id: "ru
     await task(); assert.equal(idles.size, 1); [...idles.values()][0]({}); idles.clear(); release();
     assert.equal(ran.at(-1), "after the limit");
   }
+  { // A frame that was asked for before the window was hidden does nothing once it shows again; its work comes after the next one.
+    F.reset(); frames.length = 0; const ran = [], waiting = F.stage("view", "projection", () => ran.push("lines"));
+    const [old] = frames.splice(0);
+    F.show(false); F.stage("derive", "tiles", () => ran.push("tiles"));
+    assert.equal(frames.length, 0, "hidden work does not wake up");
+    F.show(true); old();
+    assert.deepEqual([ran, waiting.current()], [[], true]);
+    frame(); await task(); assert.deepEqual(ran, ["lines", "tiles"]);
+  }
+  { // An idle call that was already delivered when a hold begins does nothing. The last work staged runs once, at the last release.
+    F.reset(); frames.length = 0; idles.clear(); const ran = [], hold = owner => F.hold("idle", {owner, reason: "the camera moves"});
+    F.stage("idle", "online", () => ran.push("old")); frame();
+    const [delivered] = idles.values(), first = hold("3D"), second = hold("another pane");
+    delivered({}); F.stage("idle", "online", () => ran.push("current")); F.stage("check", "urgent", () => ran.push("urgent"));
+    frame(); await task(); assert.deepEqual(ran, ["urgent"]);
+    first(); first(); assert.deepEqual([frames.length, idles.size], [0, 0], "waiting for another pane asks for nothing");
+    second(); await task(); for (const [, fn] of [...idles]) fn({}); idles.clear();
+    assert.deepEqual(ran, ["urgent", "current"]);
+  }
   { // Work reads the journal from its own last position: replacing it loses no change.
     F.reset(); const U = globalThis.WaffleUndoStore, doc = {id: "board", items: [{id: "first", x: 0}, {id: "second", x: 0}]}, project = {documents: [doc]}, seen = [];
     U.mark(project);
