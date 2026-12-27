@@ -71,7 +71,7 @@ def drc_files():
     """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
     return list(dict.fromkeys([*(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
-                               "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/mcad-dxf/part-models.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
+                               "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/mcad-dxf/part-models.js", "packages/drc/drc-bodies.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():

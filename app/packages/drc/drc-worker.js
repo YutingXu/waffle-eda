@@ -80,14 +80,19 @@ globalThis.WaffleDRCWorker = (() => {
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
     const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
-    if (operation === "certificates") {
-      let slice = performance.now();
-      for (const _ of engine.buildStore()) {
-        if (performance.now() - slice < 50) continue;
+    // Runs an iterator of idle work, a slice of `ms` at a time. -> what it returns, or undefined when it was stopped.
+    const inSlices = async (steps, ms) => {
+      let slice = performance.now(), step;
+      while (!(step = steps.next()).done) {
+        if (performance.now() - slice < ms) continue;
         await pause();
-        if (stopped()) break;
+        if (stopped()) return;
         slice = performance.now();
       }
+      return step.value;
+    };
+    if (operation === "certificates") {
+      await inSlices(engine.buildStore(), 50);
       features.release();
       return {};
     }
@@ -95,6 +100,14 @@ globalThis.WaffleDRCWorker = (() => {
     const storedRules = WaffleRules.stored(doc,project), rules = storedRules || (defaultRules ??= WaffleRules.defaults());
     // Pass `rules` only when storedRules exists; omitting it lets compiled() see `rules === source` (null === null) and keep its cache.
     const compiled = () => WaffleRules.compiled(doc,{defs,project,...(storedRules ? {rules} : null),store:changes?.reader});
+    const models = globalThis.WafflePartModels, bodies = globalThis.WaffleDRCBodies;
+    if (operation === "bodies") {
+      const v = version, key = v ? [v.floor,v.outer - (v.meanders || 0),v.project,v.parameters,v.library].join("/") : request.outer;
+      const made = await inSlices((state.bodies ??= bodies.session()).steps(doc,defs,rules,{project,journal:changes?.reader,version:v,key,enclosure:enc,order:engine.board(doc,v?.seq)?.order}), 16);
+      if (made === undefined) return {};
+      // (again: the heights that the online check reported may be others, now that files have been read)
+      return {...made,lacking:models.lacking(project,doc),again:online("componentHeight") && state.learnt !== models.learnt()};
+    }
     if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(enc ? {enclosure:enc} : null)})};
     if (operation === "nets") {
       const nets = Array.isArray(request.nets) ? request.nets : request.net ? [request.net] : [];
@@ -103,6 +116,10 @@ globalThis.WaffleDRCWorker = (() => {
       return {result, netWide: result.netWide ?? engine.netWide?.(), nets: result.nets, checkedNets: result.checkedNets};
     }
     if (operation === "online") {
+      if (state.learnt !== models?.learnt()) engine.recheck(["componentHeight"]);
+      state.learnt = models?.learnt();
+      const clears = !!bodies?.checks(doc,rules);
+      if (!clears) state.bodies = void state.bodies?.drop();
       const result = engine.update(doc,defs,rules,hint), board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
         WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
@@ -118,7 +135,9 @@ globalThis.WaffleDRCWorker = (() => {
       features.release();
       return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
-        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+        // (a "bodies" request is due: bodies to judge against each other, or files that a height was read without)
+        wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null},
         [["violations","serials"],["pours","pourSerials"]],true);
     }
     options.compiled = compiled();
