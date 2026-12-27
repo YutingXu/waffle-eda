@@ -1120,13 +1120,13 @@ class Automation:
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
                   "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, kicad-sym, kicad-mod, libraries), date, or variant."},
                   "source_sha256": SHA, "report_page": REPORT_PAGE}, ["translator"], "output")
-        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
+        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one). 3D models go into a .3dshapes folder beside the board.",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_altium", "Preview: export the project as an Altium Designer project in ASCII form (.PrjPcb with ASCII .SchDoc and .PcbDoc files). "
              "Written from public format knowledge and checked by re-importing into Waffle; not verified in Altium Designer.",
              {"output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_step", "Export a PCB layout as a 3D model: STEP AP214 (board solid with true-arc holes and cutouts, one product per designator) "
-             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d) or extruded bodies from the body or courtyard outline.",
+             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d), models that KiCad parts name (from the folders in ATRIUM_LIBRARY_FOLDERS), or extruded bodies from the body or courtyard outline.",
              {"document_id": {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."},
               "format": {"enum": ["step", "glb"]}, "components": BOOL, "generated_bodies": BOOL, "copper": BOOL, "silkscreen": BOOL,
               "vias": {"type": "boolean", "description": "Drill vias through the board body (default true; false keeps files small)."},

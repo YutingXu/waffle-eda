@@ -738,7 +738,7 @@ void main(){
   // One line for all the files of KiCad's folders that are not there: a board can name hundreds.
   function tellMissing(c) {
     const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
-    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found, and bodies drawn from the footprints stand in for them. First: " : "A body drawn from the footprint stands in for a 3D model. ") + why;
+    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found. " + why + " Bodies drawn from the footprints stand in for them." : why + " A body drawn from the footprint stands in for it.");
     for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.

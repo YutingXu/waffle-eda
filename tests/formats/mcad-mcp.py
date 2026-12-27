@@ -10,6 +10,7 @@
 Usage: python3 tests/formats/mcad-mcp.py [-v]
 """
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -171,6 +172,67 @@ class MCADTools(unittest.TestCase):
         status = self.call("mcad_status", {})
         self.assertEqual(status["changes_since_baseline"], {"added": 1, "changed": 0, "removed": 0})
         self.assertEqual(status["untrusted_design_text"]["received"][0]["refused"], told)
+
+    def test_kicad_models(self):
+        """A model that a KiCad part only names is read from the folders the server was given, and from no other."""
+        library = self.dir / "libraries" / "R0603.wlib"
+        lines = [json.loads(row) for row in library.read_text().splitlines()]
+        link, own = "${KICAD10_3DMODEL_DIR}/Box.3dshapes/tray.step", "${KIPRJMOD}/tray.step"
+        for row in lines:
+            if row["kind"] == "librarySettings":
+                row["value"]["footprint"]["model3d"] = {"file": link, "offset": [0, 0, 2000000], "rotation": [0, 0, 0], "source": "kicad", "more": [{"modelId": "k2", "offset": [0, 0, 0], "rotation": [0, 0, 0]}]}
+                row["value"]["footprint"]["bodyModels"] = [{"id": "k2", "file": "tray.step", "link": own}]
+        library.write_text("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in lines))
+        with tempfile.TemporaryDirectory(prefix="atrium-kicad-models-") as folder:
+            models = Path(folder).resolve()
+            (models / "3dmodels" / "Box.3dshapes").mkdir(parents=True)
+            shutil.copy(FIX / "tray.step", models / "3dmodels" / "Box.3dshapes" / "tray.step")
+            def run(granted):
+                self.server.stop()
+                before = os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
+                if granted:
+                    os.environ["ATRIUM_LIBRARY_FOLDERS"] = str(models)
+                try:
+                    self.server = Server(self, self.path, True)
+                finally:
+                    os.environ.pop("ATRIUM_LIBRARY_FOLDERS", None)
+                    if before is not None:
+                        os.environ["ATRIUM_LIBRARY_FOLDERS"] = before
+                step = self.call("export_step", {"copper": False, "silkscreen": False})
+                kicad = self.call("export_kicad", {"document_id": "pcb1"})
+                idx = self.call("export_idx", {"kind": "baseline", "date": DATE})
+                return step, kicad, Path(idx["files"][0]["path"]).read_text()
+            step, kicad, near = run(False)
+            self.assertTrue(any(link + " was not found in a KiCad 3D model folder" in note for note in step["notes"]), step["notes"])
+            self.assertFalse(any(own in note for note in step["notes"]), step["notes"])
+            whole, again, far = run(True)
+            self.assertFalse(any("was not found" in note for note in whole["notes"]), whole["notes"])
+            self.assertGreater(whole["bytes"], step["bytes"], "the model of KiCad's folder is in the file")
+            tall = "<property:Value>13</property:Value>"  # the tray is 11 mm high, and KiCad's stands 2 mm over the board
+            self.assertEqual((tall in near, tall in far), (False, True), "the height of the part comes from it too")
+            for out in (kicad, again):
+                board = next(Path(f["path"]) for f in out["files"] if f["name"].endswith(".kicad_pcb"))
+                self.assertEqual([f["name"] for f in out["files"] if f["name"].endswith(".step")], ["Board.3dshapes/tray.step"])
+                self.assertEqual((board.parent / "Board.3dshapes" / "tray.step").read_bytes(), (FIX / "tray.step").read_bytes())
+                self.assertIn('(model "' + link + '"', board.read_text())
+                self.assertIn('(model "${KIPRJMOD}/Board.3dshapes/tray.step"', board.read_text())
+            # The saved project keeps the names, not the files.
+            self.assertNotIn("stepText", library.read_text())
+
+    def test_kicad_model_paths(self):
+        """A name in a board opens no file outside the folder it stands for."""
+        import kicad_models
+        from types import SimpleNamespace
+        project = self.dir / "project"
+        project.mkdir()
+        shutil.copy(FIX / "tray.step", self.dir / "outside.step")
+        shutil.copy(FIX / "tray.step", project / "inside.step")
+        (project / "way-out.step").symlink_to(self.dir / "outside.step")
+        automation = SimpleNamespace(server=SimpleNamespace(path=project / "Board.waffle"))
+        self.assertTrue(kicad_models.read(automation, "${KIPRJMOD}/inside.step"))
+        for link in ("${KIPRJMOD}/../outside.step", "${KIPRJMOD}/way-out.step", "${KIPRJMOD}//" + str(self.dir / "outside.step"),
+                     "${KIPRJMOD}/Board.waffle", "${HOME}/outside.step", str(self.dir / "outside.step")):
+            self.assertIsNone(kicad_models.read(automation, link), link)
 
     def test_refusals(self):
         (self.dir / "bad.idx").write_text('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>')

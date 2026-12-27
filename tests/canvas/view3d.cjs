@@ -833,6 +833,23 @@ async function viewerLifetime(){
       }
     }
     {
+      // Models that KiCad finds in folders of its own. Without a chosen folder nothing is read and one line tells; then a body from the footprint
+      // stands in for the file that is not there, through edits, and only for that one.
+      let chosen=false,read=[];const heard={};install("addEventListener",(type,fn)=>{(heard[type]||=[]).push(fn);});const link=k=>"${KICAD10_3DMODEL_DIR}/A.3dshapes/"+k+".step";
+      install("WaffleKiCadModels",{known:()=>chosen,read:async l=>{read.push(l);if(!chosen)throw Error("No folder is chosen for KICAD10_3DMODEL_DIR under KiCad 3D model folders.");if(l===link("b"))throw Error("The KiCad 3D model "+l+" was not found.");return new Uint8Array(1);}});
+      let sent=[];install("WaffleSTEPJobs",{async readAssets(assets,o,receive){for(const a of assets){sent.push(a.link);let r=mesh();try{await o.readModel(a);}catch(e){r={parts:[],stats:{},notes:[],error:e.message};}receive(a,r);}}});
+      const b=boardOf(["a","b","b"].map(k=>({footprint:{model3d:{file:link(k),offset:[0,0,0],rotation:[0,0,0]}}}))),hud=()=>b.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      const seen=()=>b.view.scene().parts.filter(x=>x.id&&!x.boundsOnly).length;
+      await settle();
+      assert.deepEqual([sent,seen()],[[],3],"nothing is sent to the STEP reader, and every part has a body");assert.match(hud(),/2 KiCad 3D models were not found\. No folder is chosen for KICAD10_3DMODEL_DIR/);
+      chosen=true;read=[];for(const fn of heard["atrium-kicad-models-change"])fn();await settle();
+      assert.deepEqual([read.sort(),seen()],[[link("a"),link("b")],3]);
+      assert.match(hud(),/The KiCad 3D model .*b\.step was not found\. A body drawn from the footprint stands in for it\./);assert.doesNotMatch(hud(),/2 KiCad 3D models/);
+      read=[];await b.edit(()=>{b.d.items[0].x+=1;});
+      assert.deepEqual([read,seen()],[[],3],"an edit reads neither again");assert.match(hud(),/b\.step was not found/);
+      b.view.close();run(timers);
+    }
+    {
       // A lost WebGL context: nothing is drawn, also when the part under the pointer changes colour, until the context is back.
       const b=boardOf([{}]);await settle();b.view.camera({yaw:-90,pitch:90});await settle();
       const send=(type,more)=>{for(const fn of b.view.canvas.listeners[type]||[])fn({type,preventDefault(){},stopPropagation(){},...more});};

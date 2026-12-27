@@ -68,11 +68,11 @@ globalThis.WaffleKiCadModels = (() => {
     await forgetUnused(removed);
   }
   async function read(link, projectId) {
-    const lost = why => Error("The KiCad 3D model " + link + " was not found. " + why);
+    const lost = why => Error(why + " The KiCad 3D model " + link + " was not found.");
     const ref = resolve(link), key = ref && folderOf(ref.variable, projectId), root = mappings[key];
-    if (!ref) throw lost("Its path leads out of the folders that Waffle reads, or it is not a STEP file.");
+    if (!ref) throw lost("The path leads out of the folders that Waffle reads, or the file is not a STEP file.");
     if (!root) throw lost("No folder is chosen for " + ref.variable + " under KiCad 3D model folders.");
-    const gone = "It is not in the folder " + root.name + ".", large = "The file is larger than 32 MB.";
+    const gone = "There is no such file in the folder " + root.name + ".", large = Error("The KiCad 3D model " + link + " is larger than 32 MB.");
     let bytes;
     if (root.kind === "native") {
       const [result] = await globalThis.WaffleHost.libraryFolderRead(root.grant, [ref.path]);
@@ -87,10 +87,10 @@ globalThis.WaffleKiCadModels = (() => {
         for (const part of p) handle = await handle.getDirectoryHandle(part);
         selected = await (await handle.getFileHandle(name)).getFile();
       } catch (e) { throw lost(e?.name === "NotAllowedError" ? "Choose the folder " + root.name + " again." : gone); }
-      if (selected.size > MAX_BYTES) throw lost(large);
+      if (selected.size > MAX_BYTES) throw large;
       bytes = new Uint8Array(await selected.arrayBuffer());
     }
-    if (bytes.byteLength > MAX_BYTES) throw lost(large);
+    if (bytes.byteLength > MAX_BYTES) throw large;
     return bytes;
   }
   return Object.freeze({resolve, supported, known, choose, remove, read, list: () => Object.entries(mappings)});

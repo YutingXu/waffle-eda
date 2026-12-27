@@ -1,0 +1,76 @@
+"use strict";
+// The 3D models that a KiCad board names, as a user meets them: the board opens with bodies drawn from the footprints and a line
+// that says why, the folder is chosen in the dialog, the 3D view then has the models, and the STEP file has the same ones.
+// The chosen folders are the browser's own private ones, so that no system window opens. SHOTS=<folder> keeps pictures.
+const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const {createStaticServer} = require("../support/browser-app-server.cjs");
+const {openDocument} = require("../support/open-document.cjs");
+const {StepModel} = require("../support/step-model.cjs");
+const box = size => { const m = new StepModel(); m.product(m.shape([m.cube(size, [-size / 2, -size / 2, 0])]), "Body"); return m.text(); };
+const model = (file, z) => `(model "${file}" (offset (xyz 0 0 ${z})) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))`;
+const print = (ref, x, models) => `(footprint "Own:Part" (layer "F.Cu") (uuid "0000000${ref.slice(1)}-0000-4000-8000-000000000000") (at ${x} 20) (property "Reference" "${ref}" (at 0 0) (layer "F.SilkS"))
+  (pad "1" smd rect (at 0 0) (size 2 2) (layers "F.Cu") (uuid "0000000${ref.slice(1)}-0000-4000-8000-000000000001")) ${models})`;
+const BOARD = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-4000-8000-0000000000aa"))
+  ${print("U1", 15, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.wrl", 0) + model("${KIPRJMOD}/parts/lid.step", 6))} ${print("U2", 40, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/gone.step", 0))})`;
+
+module.exports = async function kicadModels(browser) {
+  const server = createStaticServer({root: path.join(__dirname, "../../app"), decode: true, requireFile: true});
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  const context = await browser.newContext({viewport: {width: 1440, height: 900}, acceptDownloads: true}), page = await context.newPage(), errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(30000);
+  const shot = name => process.env.SHOTS && page.screenshot({path: path.join(process.env.SHOTS, name + ".png")});
+  const hud = () => page.locator(".v3d-hud:visible").textContent();
+  try {
+    await page.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+    await page.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+    await page.evaluate(async ({board, body, lid}) => {
+      const root = await navigator.storage.getDirectory();
+      const put = async (folders, name, text) => {
+        let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+        const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+      };
+      await put(["3dmodels", "Own.3dshapes"], "body.step", body); await put(["own-project", "parts"], "lid.step", lid);
+      globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+      await WaffleNavHost.openFiles([new File([board], "Own.kicad_pcb")]);
+    }, {board: BOARD, body: box(5), lid: box(3)});
+    await page.waitForFunction(() => WaffleNavHost.project()?.documents.some(d => d.kind === "pcb"));
+    await openDocument(page, {kind: "pcb"});
+    await page.evaluate(() => WaffleNavHost.act("view-3d"));
+    await page.waitForFunction(() => /KiCad 3D models were not found/.test(document.querySelector(".v3d-hud")?.textContent));
+    assert.match(await hud(), /3 KiCad 3D models were not found\. No folder is chosen for KICAD8_3DMODEL_DIR under KiCad 3D model folders\..*Bodies drawn from the footprints stand in for them\./);
+    await shot("1-no-folder");
+
+    // The folders, chosen as a user does.
+    await page.evaluate(async () => (await WaffleLazy.need("WaffleLibrarySourcesUI")).modelFolders());
+    const dialog = page.getByRole("dialog", {name: "KiCad 3D model folders"}), choose = async (folder, variable) => {
+      await page.evaluate(name => { globalThis.folderToPick = name; }, folder);
+      await dialog.getByRole("textbox", {name: "Path variable"}).fill(variable);
+      await dialog.getByRole("button", {name: "Choose folder…", exact: true}).click();
+    };
+    await choose("3dmodels", "KICAD10_3DMODEL_DIR");
+    await dialog.getByRole("listitem").filter({hasText: "KICAD10_3DMODEL_DIR"}).waitFor();
+    await choose("own-project", "kiprjmod");
+    await dialog.getByRole("listitem").filter({hasText: "KIPRJMOD (this project)"}).waitFor();
+    await shot("2-folders");
+    await dialog.getByRole("button", {name: "Close", exact: true}).last().click();
+    await dialog.waitFor({state: "detached"});
+    await page.waitForFunction(() => /A body drawn from the footprint stands in for it\./.test(document.querySelector(".v3d-hud")?.textContent));
+    assert.match(await hud(), /^There is no such file in the folder 3dmodels\. The KiCad 3D model \S+gone\.step was not found\./);
+    await shot("3-models");
+
+    // The STEP file: the body and the lid of U1, a footprint body for U2, and the missing file by name.
+    const made = await page.evaluate(async () => {
+      const H = WaffleNavHost, C = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
+      const r = await C.export("step", H.project(), {documentId: H.doc().id, copper: false, silkscreen: false}), f = r.files[0];
+      await WaffleLazy.need("WaffleSTEPImport");
+      return {box: WaffleSTEPImport.ensure(f.text ?? new TextDecoder().decode(f.bytes ?? f.data)).bbox, notes: r.details.notes || r.details.warnings, saved: JSON.stringify(H.project()).includes("ISO-10303-21")};
+    });
+    assert.ok(Math.abs(made.box[5] - (1.6 + 6 + 3)) < .1, "the lid stands 6 mm over the board: " + made.box);
+    assert.ok(made.notes.some(n => /U2.*gone\.step was not found/.test(n)) && !made.notes.some(n => /lid|body\.step/.test(n)), made.notes.join("\n"));
+    assert.equal(made.saved, false, "the project keeps the names, not the files");
+    assert.deepEqual(errors, []);
+    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view and the STEP file");
+  } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
+};
