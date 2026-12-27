@@ -8,5 +8,5 @@ const parts = await api.items.list({doc: doc.id, kind: "part", fields: ["id", "r
 const hits = parts.filter(p => String(defs.get(p.def)?.footprint || "").toLowerCase().includes(size.toLowerCase()));
 // Selecting is a UI action: the console may, a headless run (MCP run_script) has no selection to set.
 try { await api.selection.set(hits.map(p => p.id)); } catch (e) { console.warn("Not selected here: " + e.message); }
-console.log(hits.length + " parts with " + size + " footprints: " + hits.map(p => p.ref).join(", "));
+console.log(hits.length + (hits.length === 1 ? " part" : " parts") + " with " + size + " footprints: " + hits.map(p => p.ref).join(", "));
 return hits.map(p => p.ref);

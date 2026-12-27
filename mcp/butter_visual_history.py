@@ -16,7 +16,7 @@ MODULES = {
     "butter-history-session": module("packages/history-diff-merge/history-session", "butter-history-list", "butter-history-edits",
                                      "butter-history-visual", "butter-history-nav", "model", "proposal"),
     "butter-clipboard-selection": module("shell/workbench/selection-clipboard", "model"),
-    "butter-clipboard-history": module("packages/editor-tools/clip-history", "butter-clipboard-selection"),
+    "butter-clipboard-history": module("packages/editor-tools/clip-history", "butter-clipboard-selection", "theme"),  # theme: WaffleShared
     "butter-visual-history": (None, ("headless", "butter", "butter-history-session",
                                "edit-selection", "butter-clipboard-history"), False),
 }

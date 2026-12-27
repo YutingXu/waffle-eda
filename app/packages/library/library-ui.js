@@ -62,8 +62,8 @@ globalThis.WaffleLibraryRows = (() => {
       : [o.used ? o.used + " placed" : "", o.detail ?? (metaText || def.category || "")].filter(Boolean).join(" · ");
     const badges = k.el("span", "ui-row-meta lib-badges");
     if (o.issues) {
-      const d = k.dot("warning", {label: o.issues + " issue(s)"});
-      d.title = o.issues + " issue(s)";
+      const d = k.dot("warning", {label: plural(o.issues, "issue")});
+      d.title = plural(o.issues, "issue");
       badges.append(d);
     }
     const lifeBadge = k.badge(life.label, life.tone);
@@ -485,7 +485,7 @@ globalThis.WaffleLibraryFacetsUI = (() => {
     }
     fill(body, clearBtn, key, getCounts?.() || {}, refresh, onlyFacet);
     document.body.append(pop);
-    position(pop, trigger);
+    globalThis.WaffleLayer.placed(pop, () => position(pop, trigger));
     trigger.setAttribute("aria-expanded", "true");
     const onDown = e => { if (!pop.contains(e.target) && !trigger.contains(e.target)) close(); };
     // (With the keyboard in a dialog or a field elsewhere the key is theirs.)
@@ -897,8 +897,8 @@ globalThis.WaffleLibraryDockUI = (() => {
     const touched = [];
     const go = ids => run(() => {
       const r = api.updateParts(project(), def, {sources: ids, touched});
-      ctx.info?.("Updated " + r.parts + " part(s): " + r.retargeted + " retargeted, " + r.rewired + " wire end(s) followed moved pins, " + (r.stubs ? r.stubs + " stub(s) kept connections, " : "") +
-        r.dropped + " stale pin net(s) cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
+      ctx.info?.("Updated " + WaffleI18n.plural(r.parts, "part") + ": " + r.retargeted + " retargeted, " + WaffleI18n.plural(r.rewired, "wire end") + " followed moved pins, " + (r.stubs ? WaffleI18n.plural(r.stubs, "stub") + " kept connections, " : "") +
+        WaffleI18n.plural(r.dropped, "stale pin net") + " cleared" + (r.disconnected.length ? " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "") : "") + ".");
     }, undefined, () => touched.length ? touched : NOTHING, ctx);
     const older = api.similar(project(), def);
     if (!older.length) go([]); else api.chooseCopies(def, older, go);
@@ -1029,7 +1029,7 @@ globalThis.WaffleLibraryDockUI = (() => {
           def: null, emptyText: emptySourceText,
           beforeEmpty: hostNode => {
             const title = el("div", "lib-detail-title");
-            title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + " components"));
+            title.append(el("strong", null, lib.name), el("small", null, (lib.kind === "group" ? "Local group copy" : lib.path || "library file") + " · " + lib.defs.length.toLocaleString("en") + (lib.defs.length === 1 ? " component" : " components")));
             hostNode.append(title);
             if (showGroupButton && lib.kind === "group") {
               hostNode.append(k.button("Group library…", {size: "sm", run: () => api.groupUI(u => u.dialog(ctx, lib.id))}));
@@ -1116,7 +1116,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       // the command on access so pending dialogs keep their original guard.
       get ctx() {
         if (ctx.isCurrent && !ctx.isCurrent() && N.project() === project()) {
-          ctx = {...ctx, ...WaffleProjectSession.command(N), folderProject: N.folderProject()};
+          ctx = Object.defineProperties({...ctx}, Object.getOwnPropertyDescriptors(Object.assign(WaffleProjectSession.command(N), {folderProject: N.folderProject()})));
           needsRender = true;
         }
         return ctx;

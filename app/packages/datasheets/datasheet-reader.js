@@ -161,7 +161,7 @@ globalThis.WaffleDatasheetReader = (() => {
       ui.library.replaceChildren(K.empty({title: "No datasheets", text: "Open a supplier PDF to add it to this project, or follow a part's datasheet link from its Properties.", actions: [openPdf]}));
     } else {
       const rows = list.map(r => {
-        const row = K.row({title: r.title || "Datasheet", detail: [r.version && "Rev " + r.version, r.pageCount && r.pageCount + " pages", r.asset ? "Embedded" : "Local copy"].filter(Boolean).join(" · "),
+        const row = K.row({title: r.title || "Datasheet", detail: [r.version && "Rev " + r.version, r.pageCount && WaffleI18n.plural(r.pageCount, "page"), r.asset ? "Embedded" : "Local copy"].filter(Boolean).join(" · "),
           icon: "book", meta: r.asset ? K.badge("Embedded") : undefined});
         row.tabIndex = 0; row.dataset.id = r.id;
         row.addEventListener("click", () => void show(r.id));
@@ -919,6 +919,7 @@ globalThis.WaffleDatasheetReader = (() => {
       (ui.snip?.offsetParent ? ui.snip : ui.pages)?.focus({preventScroll: true});
     }});
     Object.assign(card.style, {position: "absolute", zIndex: "var(--z-popover)"});
+    card.style.setProperty("--ui-popover-room", "100%");
 
     const position = () => {
       if (!card.isConnected || !mark.isConnected) return;

@@ -21,7 +21,6 @@
   "packages/drc/drc-online.js|WaffleDRCPours": 1,
   "packages/drc/drc-online.js|WaffleGeometryReceipts": 1,
   "packages/drc/drc-view.js|WaffleConnectivityLive": 1,
-  "packages/drc/drc-view.js|WaffleDRC": 2,
   "packages/drc/drc-view.js|WaffleDRCPours": 2,
   "packages/drc/drc-view.js|WaffleDRCWaivers": 6,
   "packages/drc/drc-view.js|WaffleLivePourClient": 1,

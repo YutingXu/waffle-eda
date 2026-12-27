@@ -61,7 +61,7 @@ module.exports = async function run(browser) {
     const dialog = page.locator("dialog[open]").filter({hasText: "Logo creator"});
     await dialog.locator('input[type="file"]').setInputFiles(path.join(__dirname, "../../app/brand/waffle-mark-butter.svg"));
     await dialog.getByRole("button", {name: "Place", exact: true}).click();
-    await page.waitForFunction(() => /Click to place the logo \(\d+ regions/.test(document.body.textContent));
+    await page.waitForFunction(() => /Click to place the logo \(\d+ regions?/.test(document.body.textContent));
     await page.keyboard.press("Escape");
 
     await place("Icon", [10, 10]);

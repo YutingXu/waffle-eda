@@ -222,6 +222,7 @@
     }
     if (!driver) driver = pickAutoDriver(live);
     if (!driver) throw Error("No pin on the net can drive it. Assign an output or I/O IBIS model, or choose the driver.");
+    if (!driver.canDrive) throw Error("Pin " + driver.ref + "." + driver.pin + " cannot drive the net: its model " + driver.model.name + " is " + driver.model.type + ". Choose another driver.");
     const receivers = live.filter(e => e !== driver);
     return {nets: [...names], net: recs[0].net, graph: g, endpoints, driver, receivers, series, shunts, warnings, ideal: input.ideal || null, generic: input.generic || {}};
   }

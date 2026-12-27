@@ -495,11 +495,11 @@ globalThis.WaffleAltiumStackup = (() => {
     const mm = globalThis.WaffleAltiumRecords.tickMM, id = v => String(v ?? "").trim().toUpperCase(), quoted = v => "\"" + String(v ?? "").slice(0, 80) + "\"";
     const subs = collectIndexed(fields, /^LAYERSUBSTACK_V8_(\d+)(.+)$/), named = new Set(rows.map(r => id(r.p.LAYERSTACKID)).filter(Boolean));
     const members = named.size ? subs.filter(s => named.has(id(s.ID))) : subs, unused = subs.filter(s => !members.includes(s));
-    const bent = rows.some(r => Number(r.p.BENDINGLINECOUNT) > 0);
-    if (!bent && !members.some(s => parseBool(s.ISFLEX)) && !(named.size && members.length > 1)) return null;
+    const bendLines = rows.reduce((n, r) => n + (Number(r.p.BENDINGLINECOUNT) || 0), 0);
+    if (!bendLines && !members.some(s => parseBool(s.ISFLEX)) && !(named.size && members.length > 1)) return null;
     const fail = why => ({stackup: null, notes: ["The rigid-flex stack was not imported (" + why + "). The board keeps one stack for its whole area; the file holds " +
-      members.length + " substack(s): " + members.map(s => quoted(s.NAME)).join(", ") + ", " + rows.length + " board region(s) and " +
-      rows.reduce((n, r) => n + (Number(r.p.BENDINGLINECOUNT) || 0), 0) + " bending line(s)."]});
+      members.length + (members.length === 1 ? " substack: " : " substacks: ") + members.map(s => quoted(s.NAME)).join(", ") + ", " + rows.length + (rows.length === 1 ? " board region and " : " board regions and ") +
+      bendLines + (bendLines === 1 ? " bending line." : " bending lines.")]});
     if (!legacy) return fail("the board's own layer list could not be read");
     let parsed;
     try { parsed = read(fields, new Set(members.map(s => id(s.ID)))); } catch (error) { return fail(error.message.replace(/\.$/, "")); }
@@ -512,12 +512,12 @@ globalThis.WaffleAltiumStackup = (() => {
       const points = row.points || (rows.length === 1 && outline?.length >= 3 ? outline : null);
       const keys = Object.keys(p).filter(k => /^BENDINGLINE\d+$/.test(k)).sort((a, b) => a.slice(11) - b.slice(11));
       const missing = (Number(p.BENDINGLINECOUNT) || 0) - keys.length;
-      if (missing > 0) unread.push(missing + " bending line(s) of region " + name + " that the record counts but does not hold");
+      if (missing > 0) unread.push(missing + (missing === 1 ? " bending line" : " bending lines") + " of region " + name + " that the record counts but does not hold");
       if (!points) {
-        unread.push("board region " + name + (keys.length ? " and its " + keys.length + " bending line(s)" : "") + " (no readable outline: " + row.why.replace(/\.$/, "") + ")");
+        unread.push("board region " + name + (keys.length ? " and its " + keys.length + (keys.length === 1 ? " bending line" : " bending lines") : "") + " (no readable outline: " + row.why.replace(/\.$/, "") + ")");
         return;
       }
-      if (row.holes) unread.push(row.holes + " hole(s) in board region " + name);
+      if (row.holes) unread.push(row.holes + (row.holes === 1 ? " hole" : " holes") + " in board region " + name);
       if (!stack) unread.push("the substack " + quoted(p.LAYERSTACKID) + " of board region " + name + ", which takes the main stack");
       regions.push({id: "region-" + (i + 1), name, stack: stack || "main", fixed: parseBool(p.LOCKED3D), points});
       const xs = points.map(q => q[0]), ys = points.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -546,8 +546,8 @@ globalThis.WaffleAltiumStackup = (() => {
     const context = rowsOf.filter(l => members.some(s => !["", "0", "1"].includes(contextOf(l, id(s.ID)))));
     if (context.length) unread.push("the CONTEXT setting of " + quotedNames(context) + ", whose meaning is not known");
     const idle = rowsOf.filter(l => Object.keys(l).some(k => k.startsWith("_{")) && !subs.some(s => isMember(l, id(s.ID))) && (l.DIELHEIGHT != null || l.COPTHICK != null));
-    if (idle.length) unread.push("the layer(s) " + quotedNames(idle) + ", which no substack uses");
-    if (unused.length) unread.push(unused.length + " substack(s) no board region uses");
+    if (idle.length) unread.push((idle.length === 1 ? "the layer " : "the layers ") + quotedNames(idle) + ", which no substack uses");
+    if (unused.length) unread.push(unused.length + (unused.length === 1 ? " substack" : " substacks") + " no board region uses");
     notes.unshift("Rigid-flex data imported: " + globalThis.WaffleFlexTransfer.summary(stackup) + "." +
       (bends.length ? " Check the side each bend folds to: Altium's documentation does not say which side a positive angle means." : ""));
     if (unread.length) notes.push("Rigid-flex data not imported: " + unread.join("; ") + ".");

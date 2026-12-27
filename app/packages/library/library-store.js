@@ -833,10 +833,7 @@ globalThis.WaffleLibraryStore = (() => {
     return out;
   }
 
-  function autoMapSpicePins(pins, ports, commentHints) {
-    if (globalThis.WaffleSpiceVendor?.suggestPinMap) {
-      return globalThis.WaffleSpiceVendor.suggestPinMap(pins, ports, commentHints || {}).pinMap;
-    }
+  function autoMapSpicePins(pins, ports) {
     const uniquePins = uniqueSymbolPins(pins);
     const map = {}, usedPins = new Set(), usedPorts = new Set();
     const list = (ports || []).map(x => String(x ?? "").trim()).filter(Boolean);

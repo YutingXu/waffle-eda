@@ -9,7 +9,7 @@ globalThis.WaffleFindSimilarDialog = (() => {
     const item = spec.item();
     if (!item) return null;
     // The matches select in the project, draft and document the object came from.
-    const current = WaffleProjectSession.capture(ctx, {document: true});
+    const current = WaffleProjectSession.capture(ctx, {document: true, object: false});
     const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = K.el;
     if (!current()) return null;
     const rows = el("div"), within = K.checkbox("Only within the current selection"), box = within.firstElementChild;

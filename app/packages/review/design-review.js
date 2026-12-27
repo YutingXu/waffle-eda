@@ -18,6 +18,7 @@ globalThis.WaffleDesignReview = (() => {
       el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),
       ...result.sourceNotes.map(note=>el("p",note)));
     const unrouted=K.checkbox("Show unrouted connections",{checked:ctx.showUnrouted(),onChange:(on,box)=>{ctx.toggleUnrouted();box.checked=ctx.showUnrouted();}});
+    const unfollow=globalThis.WaffleNavHost.on("unrouted",()=>{unrouted.querySelector("input").checked=ctx.showUnrouted();});
     function locate(id,at){d.close();ctx.locate(id,at);}
     function pair(issue,label){
       // (a short through copper of no net names that copper alone)
@@ -31,9 +32,10 @@ globalThis.WaffleDesignReview = (() => {
       row.addEventListener("dblclick",e=>{if(!e.target.closest("button"))first.click();});
       return row;
     }
+    const owner=()=>ctx.project||globalThis.WaffleNavHost?.project?.();
     function paint(){
       const rawQ=search.value.trim(),q=rawQ.toLowerCase(),rows=[];let found=0;
-      const qf=rawQ?globalThis.WaffleQueryFilter?.compile?.(rawQ,ctx.project||globalThis.WaffleNavHost?.project?.(),ctx.doc,{domain:"nets"}):null;
+      const qf=rawQ?globalThis.WaffleQueryFilter?.compile?.(rawQ,owner(),ctx.doc,{domain:"nets"}):null;
       const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
       function match(values,nets){
         if(!rawQ)return true;
@@ -41,16 +43,16 @@ globalThis.WaffleDesignReview = (() => {
         return values.join(" ").toLowerCase().includes(q);
       }
       for(const s of result.shorts){if(match([...s.nets,s.fromLabel,s.toLabel],s.nets)&&++found<=100)rows.push(pair(s,"Short · "+s.nets.join(" / ")));}
-      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel],[a.net])&&++found<=100)rows.push(pair(a,a.net+" · "+Number(a.distance.toFixed(2))+" mm"));}
+      for(const a of result.airwires){if(match([a.net,a.fromLabel,a.toLabel],[a.net])&&++found<=100)rows.push(pair(a,a.net+" · "+Waffle.units.format(a.distance,owner()?.units,2)));}
       if(!found)list.replaceChildren(q?K.empty({text:"No matching connections."}):K.empty({title:"No shorts or unrouted connections",text:"All named copper is connected within the checked geometry."}));
       else list.replaceChildren(K.list(rows,{label:"Shorts and unrouted connections"}),...found>100?[el("p","Showing 100 of "+found+" connections. Search to narrow the list.")]:[]);
     }
-    const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:()=>ctx.project||globalThis.WaffleNavHost?.project?.(),doc:()=>ctx.doc,onReady:paint,onAccept:paint});
+    const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:owner,doc:()=>ctx.doc,onReady:paint,onAccept:paint});
     search.oninput=paint;paint();
     // Enter in the filter commits nothing; Escape closes, as before.
     d=globalThis.WaffleShell.dialog({title:"Board connectivity · "+ctx.doc.name,frame:"banded",toolbar:[WaffleUI.searchField(search)],body:[list,coverage],
       footStart:[unrouted],status:count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection"),
-      initialFocus:search,onClose:()=>disposeQF?.(),actions:[{label:"Close",role:"primary",default:false}]});
+      initialFocus:search,onClose:()=>{unfollow();disposeQF?.();},actions:[{label:"Close",role:"primary",default:false}]});
   }
   // Export design: the choices (documents, format) beside the export notes, the counts or the work under way as the
   // footer's status. Enter in the format select exports, as before.
@@ -174,7 +176,7 @@ globalThis.WaffleDesignReview = (() => {
     const write={label:"Export",role:"primary",disabled:true,async run(){
       if(!output || saving || !current())return false;
       const binary=format.value==="altium", ticket=request;
-      if(reviewedVersion!==version()){if(binary)await prepare();else await preview();return false;}
+      if(reviewedVersion!==version()){await(binary?prepare():preview());if(output)setStatus("The design changed. Review the export again.");return false;}
       saving=true;format.disabled=true;select.disabled=true;choose.disabled=true;
       for(const {cb} of checkRows)cb.disabled=true;
       try{

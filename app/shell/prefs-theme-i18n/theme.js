@@ -68,7 +68,7 @@ globalThis.WaffleShared = (key, {read, text, changed, after, storage = () => glo
   function change(fn, ms = TURN) {
     sync(); fn();
     if (at()) own = [...own.slice(-999), {fn}];
-    if (!ms) return store();
+    if (!ms || !globalThis.setTimeout) return store(); // (an MCP host has no timers)
     later(ms); return stored() !== undefined;
   }
   globalThis.addEventListener?.("storage", e => {

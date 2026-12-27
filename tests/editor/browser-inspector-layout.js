@@ -41,7 +41,7 @@ async function inspectorControls(page, {touch = false} = {}) {
   await classes.getByRole("button", {name:"New class", exact:true}).click();
   await classes.getByLabel("New class name").fill("Fixture members");
   await classes.getByLabel("New class name").press("Enter");
-  assert.match(await classes.getByRole("status").textContent(), /1 selected components/);
+  assert.match(await classes.getByRole("status").textContent(), /1 selected component\./);
   await closeTab(page, "component-classes", {touch}); // a tool closes from its dock tab
   await page.evaluate(({included, excluded}) => WaffleNavHost.select([included, excluded]), fixture);
   const filterToggle = inspector.locator(".pcb-edit-filter-section .section-toggle");

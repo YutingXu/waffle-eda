@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),crypto=require("node:crypto"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");require("../../app/kernel/geometry/board-shape-core.js");
+require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/import-export-kicad/kicad-export.js");require("../../app/kernel/geometry/board-shape-core.js");require("../../app/packages/translator-worker/board-shape-sources.js");
 const A=Waffle,K=WaffleKiCad;
 function parse(text){
   const tokens=text.match(/\(|\)|"(?:\\.|[^"\\])*"|[^()\s]+/g),stack=[[]];
@@ -75,8 +75,10 @@ assert.throws(()=>K.exportBoard(synthetic,synthetic.documents[0]),/PCB layout/);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"atrium-kicad-"));
 // A board of these items, exported: its records, its notes, and (with KICAD_CLI) the DRC violations KiCad finds in it.
 const box=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
-const holed=(outer,...holes)=>{const S=WaffleBoardShape,edges=p=>p.map((a,i)=>({kind:"line",a,b:p[(i+1)%p.length]}));
-  return {points:outer,closed:true,fill:true,regionShape:{version:1,contour:edges(outer),cutouts:holes.map(edges),sig:S.signature(outer)}};};
+// A region as an import keeps it: its points join the holes to the outline by a cut.
+const holed=(outer,...holes)=>{const S=WaffleBoardShape,edges=p=>p.map((a,i)=>({kind:"line",a,b:p[(i+1)%p.length]})),contour=edges(outer),cutouts=holes.map(edges);
+  const points=holes.length?WaffleBoardShapeSources.cutInContours(contour,cutouts).map(e=>e.a):outer;
+  return {points,closed:true,fill:true,regionShape:{version:1,contour,cutouts,sig:S.signature(points)}};};
 let probes=0;
 function probe(items,footprints=[],patch={},project={}){
   const p=A.project("Probe"),d=A.sheet("pcb","Probe");

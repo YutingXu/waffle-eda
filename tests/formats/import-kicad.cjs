@@ -1003,7 +1003,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   assert.deepEqual([covers("A", [7, 30.5]), covers("B", [7, 30.5]), covers("A", [12, 30.5]), covers("B", [12, 30.5])], [false, true, true, false]);
   // Zones off copper are their stored fill, as artwork.
   assert.deepEqual([drawn("graphic", "Silk").length, drawn("graphic", "Top mask").filter(i => !i.strokeOutline).length], [1, 2]);
-  assert.ok(board.notes.some(n => /^3 stored zone fill\(s\) on non-copper layers imported as artwork \(Top Solder 2, Top Overlay 1\)|^3 stored zone fill\(s\).*\(Top Overlay 1, Top Solder 2\)/.test(n)), "the kept fills, per layer");
+  assert.ok(board.notes.some(n => /^3 stored zone fills on non-copper layers imported as artwork \(Top Solder 2, Top Overlay 1\)|^3 stored zone fills.*\(Top Overlay 1, Top Solder 2\)/.test(n)), "the kept fills, per layer");
   assert.ok(board.notes.some(n => /Zones on F\.Paste without a stored fill were omitted/.test(n)));
   if (process.env.KICAD_CLI) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-kicad-films-")), source = path.join(temp, "films.kicad_pcb");
@@ -1201,7 +1201,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
     for (const [files, n] of [[line("1e308"), 1], [kicad('0.5 (offset 1e308 0)) (layers "*.Cu" "*.Mask")'), 3], [kicad('0.5) (layers "*.Cu" "*.Mask") (padstack (mode front_inner_back) (layer "Inner" (shape circle) (size 1 1)) (layer "B.Cu" (shape circle) (size 1 1) (offset 1e308 0)))'), 1],
       [altium(full("1e999")), 1], [altium(full("-1e999")), 1], [altium(tmb), 1], [easy, 12]]) {
       const [r] = I.readSet(files); valid([r]);
-      assert.ok(r.documents[0].notes.includes(n + " mask, paste or land value(s) that are no usable number were left out."), files[0].name + " " + r.documents[0].notes.join(" / "));
+      assert.ok(r.documents[0].notes.includes(n + (n === 1 ? " mask, paste or land value that is no usable number was" : " mask, paste or land values that are no usable number were") + " left out."), files[0].name + " " + r.documents[0].notes.join(" / "));
       const pads = [...r.documents[0].items, ...r.library.flatMap(d => d.footprint?.pads || [])].filter(p => p.kind === "pad" || p.w > 0);
       assert.ok(pads.length);
       for (const p of pads) for (const land of Object.values(p.padStack || {})) assert.deepEqual([land.w, land.h, land.x ?? 0], [p.w, p.h, 0]);

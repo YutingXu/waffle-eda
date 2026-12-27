@@ -4,6 +4,7 @@
 // the project's state (a change subscription), not from a "Next" click. Also: the live key map in
 // the instructions, the Altium/KiCad tracks, pause on another project, resume, and the string table.
 const assert = require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 for (const m of ["project-session", "model", "parts", "sch-objects", "hierarchy", "net-ties", "connectivity", "altium-rules", "pcb-appearance", "pcb-draw", "component-classes",
   "query", "stackup", "viastack", "polygon-pour", "rooms", "rules", "spatial", "drc-pours", "pcb-edit", "eco", "sch-author", "annotate", "messages", "multichannel", "erc",
   "router", "diffpair", "autorouter", "library-panel", "footprint-wizard", "starter-library", "templates", "zip", "pcb-pours", "variants", "bom", "rigid-flex",
@@ -55,10 +56,11 @@ const run = async () => {
       assert.ok(shown, file + " has a button " + label);
     }
   }
+  const shim = globalThis.WaffleI18n;
   globalThis.WaffleI18n = {t: k => k === "tutorial.title" ? "Ma première carte" : k};
   assert.equal(T.t("title"), "Ma première carte", "routes through WaffleI18n.t when present");
   assert.equal(T.t("intro.start"), "Start", "falls back to the table");
-  delete globalThis.WaffleI18n;
+  globalThis.WaffleI18n = shim;
 
   // ---- keys come from the live key map and follow rebinding and presets
   WaffleKeymap.useStorage(memory());

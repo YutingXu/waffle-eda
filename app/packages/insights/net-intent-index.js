@@ -34,13 +34,13 @@ globalThis.WaffleNetIntentIndex = (() => {
     "intent.done.rail": "{net} confirmed as a rail",
     "intent.done.ground": "{net} confirmed as a ground",
     "intent.done.declined": "Suggestion {name} declined; it will not be suggested again",
-    "intent.done.restored": "{count} declined suggestions will be suggested again",
+    "intent.done.restored_one": "{count} declined suggestion will be suggested again", "intent.done.restored": "{count} declined suggestions will be suggested again",
     "intent.done.saved": "Naming conventions saved",
-    "intent.done.imported": "Naming conventions imported: {count} changes",
+    "intent.done.imported_one": "Naming conventions imported: {count} change", "intent.done.imported": "Naming conventions imported: {count} changes",
     "intent.done.group_on": "Using naming conventions from {group}, revision {rev}",
     "intent.done.group_off": "Group naming conventions turned off",
     "intent.group.unavailable": "Approve naming conventions in the group library first.",
-    "intent.done.tagged": "Tagged {count} nets {tag}",
+    "intent.done.tagged_one": "Tagged {count} net {tag}", "intent.done.tagged": "Tagged {count} nets {tag}",
     "intent.import.bad": "This is not a Waffle naming conventions file.",
     "intent.import.newer": "These naming conventions were saved by a newer Waffle.",
     "intent.create.two": "Choose two nets for a differential pair, or more nets named as pairs.",
@@ -727,7 +727,7 @@ globalThis.WaffleNetIntentIndex = (() => {
     return t(g.kind === "ground" ? "intent.done.ground" : "intent.done.rail", {net: g.net});
   }
   const accept = (project, g) => S().edit(project, st => acceptInto(st, g));
-  const acceptAll = (project, list) => S().edit(project, st => { let n = 0; for (const g of list) { acceptInto(st, g); n++; } return n + " suggestions accepted"; });
+  const acceptAll = (project, list) => S().edit(project, st => { let n = 0; for (const g of list) { acceptInto(st, g); n++; } return n + (n === 1 ? " suggestion" : " suggestions") + " accepted"; });
   function declineInto(st, g) {
     st.declined = {...(plain(st.declined) ? st.declined : {}), [g.key]: {date: today(), kind: g.kind, name: String(g.name || "").slice(0, 120), ...(g.pattern ? {pattern: g.pattern} : {})}};
     count(st, g, 1);
@@ -739,7 +739,7 @@ globalThis.WaffleNetIntentIndex = (() => {
       const d = {...(plain(st.declined) ? st.declined : {})}, keys = key ? [key] : Object.keys(d);
       for (const k of keys) delete d[k];
       if (Object.keys(d).length) st.declined = d; else delete st.declined;
-      return t("intent.done.restored", {count: keys.length});
+      return t(keys.length === 1 ? "intent.done.restored_one" : "intent.done.restored", {count: keys.length});
     });
   }
   // fn(conventions) edits a copy of the stored conventions; empty parts are dropped.
@@ -911,7 +911,7 @@ globalThis.WaffleNetIntentIndex = (() => {
   function importConventions(project, data, o = {}) {
     const plan = planImport(project, data, o);
     if (!plan.applies) return t("intent.done.imported", {count: 0});
-    return setConventions(project, c => { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, JSON.parse(JSON.stringify(plan.merged))); return t("intent.done.imported", {count: plan.applies}); });
+    return setConventions(project, c => { for (const k of Object.keys(c)) delete c[k]; Object.assign(c, JSON.parse(JSON.stringify(plan.merged))); return t(plan.applies === 1 ? "intent.done.imported_one" : "intent.done.imported", {count: plan.applies}); });
   }
 
   // ------------------------------------------------------------------ Create from nets (Signals panel)
@@ -960,7 +960,7 @@ globalThis.WaffleNetIntentIndex = (() => {
           else Object.defineProperty(st.nets, n, {value: {...(r || {}), tags: [...new Set([...(r?.tags || []), tag])]},
             enumerable: true, writable: true, configurable: true});
         }
-        return t("intent.done.tagged", {count: nets.length, tag});
+        return t(nets.length === 1 ? "intent.done.tagged_one" : "intent.done.tagged", {count: nets.length, tag});
       });
     }
     return S().edit(project, st => plan.map(g => acceptInto(st, g)).join("; "));

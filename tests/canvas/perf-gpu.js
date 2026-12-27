@@ -114,10 +114,10 @@ globalThis.waffleGpuBench = async function (o = {}) {
       H().select([]); await settle(300);
       // Edit to pixels: a via moved (as a property edit or a nudge), input to the frame after the render.
       const via = vias[0];
-      split(); R[name + "Edit"] = await once(8, i => H().edit(() => { via.x += i % 2 ? -.1 : .1; }), () => settle(150)); R[name + "Edit"].split = split();
+      split(); R[name + "Edit"] = await once(8, i => H().edit(() => { via.x += i % 2 ? -.1 : .1; }, "Move via", [via]), () => settle(150)); R[name + "Edit"].split = split();
       // Synchronous: the edit call, then the render with a flush.
       const call = [], rep = [];
-      for (let i = 0; i < 10; i++) { call.push(T(() => H().edit(() => { via.y += i % 2 ? -.1 : .1; }))); rep.push(T(exact)); }
+      for (let i = 0; i < 10; i++) { call.push(T(() => H().edit(() => { via.y += i % 2 ? -.1 : .1; }, "Move via", [via]))); rep.push(T(exact)); }
       R[name + "EditSync"] = {call50: pct(call, .5), repaint50: pct(rep, .5), repaint95: pct(rep, .95)};
       if (m === "gpu") R[name + "GpuStats"] = GPU().stats();
     }

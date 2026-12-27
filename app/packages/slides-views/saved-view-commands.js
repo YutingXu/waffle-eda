@@ -25,12 +25,12 @@
     if (!position.current) return position;
     if (position.status !== "ready" && position.status !== "loading-document") {
       if (mode === "write") services.state.set("sequence", {ids, index:position.index});
-      return position;
+      return V.told(position);
     }
     const plan = publishView(position.current.id, context);
     const finish = view => {
       if (mode === "write") services.state.set("sequence", {ids, index:position.index});
-      return {...V.step(project, ids, position.index, V.refs(context)), status:view.status, view};
+      return V.told({...V.step(project, ids, position.index, V.refs(context)), status:view.status, view});
     };
     return plan?.then ? plan.then(finish) : finish(plan);
   }
@@ -48,7 +48,7 @@
     if (context.mode !== "write") return {result:{name, pageCount:ids.length, viewIds:ids}};
     const notes = [];
     const presentation = await V.resolvePages(context, positions, {purpose:"Saved views PDF",
-      stale:{code:"stale_view", message:"The project changed during PDF preparation."}}, async (record, options) => {
+      stale:"stale_view"}, async (record, options) => {
       const view = await V.resolve(project, record.id, options);
       if (!view.camera) fail("missing_document", "A saved view's document is unavailable.");
       if (view.filter && view.filter.status !== "complete") notes.push(view.name + ": the saved filter could not finish.");

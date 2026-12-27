@@ -3,10 +3,15 @@
 .gp-main {display:grid;grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:minmax(0,1fr);gap:var(--s-16)}
 .gp-form {min-block-size:0;overflow:auto}
 .gp-preview {display:flex;flex-direction:column;gap:var(--s-8);min-block-size:0}
-.gp-preview > .ui-section {display:flex;flex-direction:column;flex:1 1 0;min-block-size:0}
+.gp-preview > .ui-section {display:flex;flex-direction:column;flex:1 1 0;min-block-size:auto}
 /* A well takes its share of the column and the stage sizes its canvas to it. */
 .gp-well {flex:1 1 0;min-block-size:160px}
 .gp-well > canvas {block-size:100%}
+/* Beside the family list, the wells go under the form where the dialog has no room for three columns. */
+@container ui-split (max-width:754px) {
+  .gp-main {grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,max-content)}
+  .gp-form {overflow:visible}
+}
 /* Properties: the value's E-series neighbours, as small buttons. */
 .gp-snaps {display:flex;gap:4px;flex-wrap:wrap}
 .gp-snaps:empty {display:none}

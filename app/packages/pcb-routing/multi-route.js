@@ -45,7 +45,7 @@ globalThis.WaffleMultiRoute = (() => {
     let gap = 0;
     for (let i = 0; i < nets.length; i++) for (let j = i + 1; j < nets.length; j++) gap = Math.max(gap, rules.clearance(nets[i], nets[j], layer));
     if (finite(o.gap)) {
-      if (o.gap + 1e-9 < gap) fail("The gap " + o.gap + " mm is below the clearance rule between these nets (" + r6(gap) + " mm).");
+      if (o.gap + 1e-9 < gap) fail("The gap " + Waffle.units.format(o.gap, o.unit) + " is below the clearance rule between these nets (" + Waffle.units.format(gap, o.unit) + ").");
       gap = o.gap;
     }
     // The router walks a hair outside the exact clearance boundary, so the ends get a micrometre of slack.
@@ -183,12 +183,12 @@ globalThis.WaffleMultiRoute = (() => {
     if (!current()) { host.info("The board changed while the end point was picked. Run Interactive Multi-Routing again."); return; }
     try {
       const starts = startsFrom(d, ids, to), layer = host.activeLayer?.();
-      const r = plan(d, host.defs(), {starts, to, layer: R6Layer(layer, starts), project: host.project()});
+      const r = plan(d, host.defs(), {starts, to, layer: R6Layer(layer, starts), project: host.project(), unit: host.units?.()});
       if (!r.routed) { host.info("No track of the bus could be routed to that point (" + (r.members[0]?.status || "blocked") + ")."); return; }
       const touched = []; host.edit(() => { RT().apply(d, r.plan, touched); }, undefined, () => RT().planHint(d, r.plan, touched));
       RT().invalidate?.(d);
       const failed = r.members.filter(m => !m.ok).map(m => m.net);
-      host.info("Multi-routed " + r.routed + " of " + r.members.length + " nets at " + r.width + " mm, gap " + r.gap + " mm" + (failed.length ? " · not routed: " + failed.join(", ") : "") + ".");
+      host.info("Multi-routed " + r.routed + " of " + r.members.length + " nets at " + Waffle.units.format(r.width, host.units?.()) + ", gap " + Waffle.units.format(r.gap, host.units?.()) + (failed.length ? " · not routed: " + failed.join(", ") : "") + ".");
     } catch (e) { host.info(e.message); }
   }
   const R6Layer = (layer, starts) => RT().core.layerIndex(layer) >= 0 ? layer : starts.find(s => s.layer)?.layer || "Top";

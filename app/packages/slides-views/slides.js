@@ -129,7 +129,7 @@ globalThis.WaffleSlides = (() => {
   }
 
   function presenter(project, deck, now = clock(), refs) {
-    if (!deck) return {status:list(project).length ? "inactive" : "empty", index:null, total:0, current:null,
+    if (!deck) return {status:list(project).length ? "inactive" : "empty", message:"No slide presentation is running.", index:null, total:0, current:null,
       next:null, notes:"", elapsedMs:0, canGoPrevious:false, canGoNext:false};
     const entry = index => {
       const id = deck.ids[index];
@@ -144,6 +144,14 @@ globalThis.WaffleSlides = (() => {
       canGoPrevious:index > 0, canGoNext:index < ids.length - 1};
   }
 
+  function problem(result) {
+    const status = (result?.view ?? result?.current ?? result)?.status;
+    if (status === "missing-slide") return {tone:"danger", label:"Slide removed", text:"This slide was removed."};
+    if (status === "missing-frame" || status === "invalid-frame") return {tone:"danger", label:"Frame removed", text:"This slide's frame is no longer on the sheet. Change the slide's source to keep it."};
+    if (status === "missing-view") return {tone:"danger", label:"View removed", text:"This slide's saved view was removed. Change the slide's source to keep it."};
+    return V.problem(result);
+  }
+
   function summary(plan) {
     const {filter, missingSelection, ...value} = plan;
     return {...value, ...(missingSelection ? {missingSelectionCount:missingSelection.length} : {}),
@@ -151,6 +159,6 @@ globalThis.WaffleSlides = (() => {
   }
 
   return Object.freeze({list, find, describeMany, resolve, add, update, remove, sequence, reorder, start, advance, presenter,
-    paper, summary, timerLimit});
+    paper, problem, summary, timerLimit});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSlides;

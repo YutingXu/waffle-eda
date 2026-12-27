@@ -84,6 +84,13 @@ async function browserChannels(browser) {
     assert.ok(rows.length >= 6, "card is built from property rows");
     for (let i = 1; i < rows.length; i++) assert.ok(rows[i][0] >= rows[i - 1][1] - 0.5, "property row " + i + " does not overlap the row above it");
 
+    // The card is no part of the right side bar: folding that away leaves the card's width alone.
+    const cardWidth = () => card.evaluate(n => n.offsetWidth);
+    const openWidth = await cardWidth();
+    await page.evaluate(() => WaffleNavHost.act("toggle-right"));
+    assert.equal(await cardWidth(), openWidth, "the card keeps its width without the side bar");
+    await page.evaluate(() => WaffleNavHost.act("toggle-right"));
+
     // Choosing an option with the mouse keeps the card open; Escape with the list open closes only the list.
     const naming = card.locator('select[aria-label="Designator naming"]');
     const optionList = page.locator(".ui-select-list");

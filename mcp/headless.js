@@ -2444,7 +2444,7 @@ globalThis.WaffleHeadless = (() => {
     const [head, raw] = Array.isArray(out) ? out : [out];
     const modules = h.op !== "settlement" && before !== S.version ? settlementModules(S.work) : [];
     if (modules.length) head.settlementModules = modules;
-    return raw == null ? JSON.stringify(head) : JSON.stringify(head) + "\n" + raw;
+    return raw == null ? Waffle.units.plain(head) : Waffle.units.plain(head) + "\n" + raw;
   }
   return Object.assign(WaffleHeadless, {readOnly});
 })();

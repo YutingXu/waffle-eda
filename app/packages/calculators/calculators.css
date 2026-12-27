@@ -45,6 +45,10 @@
   .calc-row {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
   .calc-label {white-space:normal}
 }
+@container (max-width:219px) {
+  .calc-out .ui-prop-row {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
+  .calc-out .ui-prop-row > :is(.ui-prop-value,.ui-prop-help) {grid-column:1;padding-inline-start:0}
+}
 @supports (text-box: trim-both cap alphabetic) {
   .calc-mode-label,.calc-board {text-box:trim-both cap alphabetic;padding-block:calc((1lh - 1cap) / 2)}
 }

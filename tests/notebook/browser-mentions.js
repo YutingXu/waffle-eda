@@ -193,8 +193,8 @@ const { chromium } = require("../support/playwright.cjs");
     assert.ok(swOptBox && swOptBox.height <= 30, "desktop mention option keeps compact height, got " + swOptBox?.height);
     await page.keyboard.press("Enter");
     assert.match(await itemField.inputValue(), /@R42/);
-    const linkVal = await swDlg.getByLabel("Linked object").first().inputValue();
-    assert.ok(linkVal.includes(setup.r1Id), "auto-populates r.link when picking part mention: " + linkVal);
+    // (the editor draws the pick with the change it made, a frame later)
+    await page.waitForFunction(id => document.querySelector('dialog.sw-editor[open] select[aria-label="Linked object"]')?.value.includes(id), setup.r1Id);
 
     const assigneeField = swDlg.getByLabel("Assignee").first();
     await assigneeField.fill("");

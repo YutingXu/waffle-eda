@@ -9,7 +9,7 @@ if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix. The check in the editor: dfm-live.js.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks, cache}) -> {issues, counts, byCheck, ms, notes}
-//   WaffleDFM.messages(result, doc)          Messages panel rows
+//   WaffleDFM.messages(result, doc, unit)    Messages panel rows
 //   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
 //   WaffleDFM.cacheFor(doc)                  the board's kept cache, for a run in the app
 //   WaffleDFM.CHECKS                         [{id, title, fix}]
@@ -48,7 +48,6 @@ globalThis.WaffleDFM = (() => {
   const M = globalThis.WaffleMaskOpenings, PCB = globalThis.WafflePCBAppearance;
   const MASK_CHECKS = ["maskWeb", "maskSliver", "maskTrace", "silkPad"];
   const r4 = v => Math.round(v * 1e4) / 1e4;
-  const mm = v => r4(v) + " mm";
 
   // ---------------------------------------------------------------- geometry
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -365,6 +364,7 @@ globalThis.WaffleDFM = (() => {
     if (want.has("panel")) panels(doc, F, L, add, o, notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
+    for (const i of issues) A().units.record(i, "text");
     issues.sort((a, b) => (a.level === b.level ? 0 : a.level === "error" ? -1 : 1) || order[a.check] - order[b.check]);
     const byCheck = {};
     for (const i of issues) byCheck[i.check] = (byCheck[i.check] || 0) + 1;
@@ -376,21 +376,21 @@ globalThis.WaffleDFM = (() => {
   function singleChecks(f, L) {
     const out = [], add = (check, level, text, id, at, extra) => out.push({check, level, text, id, at, extra});
     for (const h of f.holes) {
-      if (h.plated && h.d + EPS < (L.minHole ?? 0)) add("minHole", "error", h.label + ": plated hole " + mm(h.d) + " is below the " + mm(L.minHole) + " minimum.", h.id, h.at, A().about(h));
-      if (!h.plated && h.d + EPS < (L.npthMin ?? 0)) add("minHole", "error", h.label + ": non-plated hole " + mm(h.d) + " is below the " + mm(L.npthMin) + " minimum.", h.id, h.at, A().about(h));
-      if (L.maxHole && h.d - EPS > L.maxHole) add("minHole", "error", h.label + ": hole " + mm(h.d) + " is above the " + mm(L.maxHole) + " maximum.", h.id, h.at, A().about(h));
+      if (h.plated && h.d + EPS < (L.minHole ?? 0)) add("minHole", "error", [h.label + ": plated hole ", h.d, " is below the ", L.minHole, " minimum."], h.id, h.at, A().about(h));
+      if (!h.plated && h.d + EPS < (L.npthMin ?? 0)) add("minHole", "error", [h.label + ": non-plated hole ", h.d, " is below the ", L.npthMin, " minimum."], h.id, h.at, A().about(h));
+      if (L.maxHole && h.d - EPS > L.maxHole) add("minHole", "error", [h.label + ": hole ", h.d, " is above the ", L.maxHole, " maximum."], h.id, h.at, A().about(h));
     }
     for (const t of f.text) {
-      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", t.label + ": height " + mm(t.size) + " is below " + mm(L.silkHeight) + ".", t.id, t.core[0], A().about(t));
-      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is below " + mm(L.silkWidth) + ".", t.id, t.core[0], A().about(t));
-      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", t.label + ": stroke " + mm(t.stroke) + " is thinner than 1:" + L.silkRatio + " of the height.", t.id, t.core[0], A().about(t));
+      if (L.silkHeight && t.size + EPS < L.silkHeight) add("text", "warning", [t.label + ": height ", t.size, " is below ", L.silkHeight, "."], t.id, t.core[0], A().about(t));
+      else if (L.silkWidth && t.stroke + EPS < L.silkWidth) add("text", "warning", [t.label + ": stroke ", t.stroke, " is below ", L.silkWidth, "."], t.id, t.core[0], A().about(t));
+      else if (L.silkRatio && t.stroke + EPS < t.size / L.silkRatio) add("text", "warning", [t.label + ": stroke ", t.stroke, " is thinner than 1:" + L.silkRatio + " of the height."], t.id, t.core[0], A().about(t));
     }
     if (L.silkWidth) {
       const thin = f.silk.find(s => !s.text && s.width > 0 && s.width + EPS < L.silkWidth);
-      if (thin) add("text", "warning", thin.label + ": line " + mm(thin.width) + " is below " + mm(L.silkWidth) + ".", thin.id, thin.core[0]);
+      if (thin) add("text", "warning", [thin.label + ": line ", thin.width, " is below ", L.silkWidth, "."], thin.id, thin.core[0]);
     }
     const sliverMin = Math.min(L.copperSliver ?? Infinity, L.track ?? Infinity);
-    for (const c of f.copper) if (c.kind === "track" && c.width > 0 && c.width + EPS < sliverMin) { add("sliver", "error", c.label + ": copper " + mm(c.width) + " wide is below " + mm(sliverMin) + ".", c.id, c.core[0]); break; }
+    for (const c of f.copper) if (c.kind === "track" && c.width > 0 && c.width + EPS < sliverMin) { add("sliver", "error", [c.label + ": copper ", c.width, " wide is below ", sliverMin, "."], c.id, c.core[0]); break; }
     return out;
   }
 
@@ -458,7 +458,7 @@ globalThis.WaffleDFM = (() => {
         if (!k) at = [r[0], r[1]];
       });
       if (per > 0 && area > 0 && 2 * area / per + EPS < min / 2)
-        add("sliver", "warning", "Poured copper on " + (g.layer || "copper") + " averages " + mm(2 * area / per) + " wide (minimum " + mm(min) + ").", g.polygon || null, at);
+        add("sliver", "warning", ["Poured copper on " + (g.layer || "copper") + " averages ", 2 * area / per, " wide (minimum ", min, ")."], g.polygon || null, at);
     }
   }
   // Annular rings: below the fab minimum, and (plated component holes) breaking out at drill tolerance.
@@ -472,8 +472,8 @@ globalThis.WaffleDFM = (() => {
       if (!ringError && !breakout) continue;
       const subject = {ring: h.ring};
       if (h.parent) Object.assign(subject, {padIndex: h.padIndex}, A().footprintPadKeys(h.def, h.item, h.padIndex, h.padCount));
-      if (ringError) add("ring", "error", h.label + ": annular ring " + mm(h.ring) + " is below the " + mm(min) + " " + (h.via ? "via" : "PTH") + " minimum.", h.id, h.at, {actual: h.ring, required: min, subject});
-      else add("ring", "warning", h.label + ": the ring " + mm(h.ring) + " breaks out at drill tolerance (+" + mm(L.drillTolPlus) + " oversize, ±" + mm(L.holePosition) + " position).", h.id, h.at, {subject});
+      if (ringError) add("ring", "error", [h.label + ": annular ring ", h.ring, " is below the ", min, " " + (h.via ? "via" : "PTH") + " minimum."], h.id, h.at, {actual: h.ring, required: min, subject});
+      else add("ring", "warning", [h.label + ": the ring ", h.ring, " breaks out at drill tolerance (+", L.drillTolPlus, " oversize, ±", L.holePosition, " position)."], h.id, h.at, {subject});
     }
   }
   // Copper wholly inside a hole (round or slotted) is measured to the hole wall, as the DRC
@@ -501,12 +501,12 @@ globalThis.WaffleDFM = (() => {
           const g = inHole(hf, c) ?? gap(hf, c);
           if (g + EPS < need && (!worst || g < worst.g)) worst = {g, c, need};
         }
-        if (worst) add("drillCopper", "error", h.label + " hole to " + worst.c.label + (worst.c.net ? " (" + worst.c.net + ")" : "") + ": " + mm(worst.g) + ", minimum " + mm(worst.need) + ".", h.id, h.at, A().about(h, worst.c));
+        if (worst) add("drillCopper", "error", [h.label + " hole to " + worst.c.label + (worst.c.net ? " (" + worst.c.net + ")" : "") + ": ", worst.g, ", minimum ", worst.need, "."], h.id, h.at, A().about(h, worst.c));
       }
       if (want.has("drillEdge") && edges.length && L.holeToEdge > 0) {
         let g = Infinity;
         for (const e of edges) if (boxGap(hf.box, e.box) < L.holeToEdge) g = Math.min(g, gap(hf, e));
-        if (g + EPS < L.holeToEdge) add("drillEdge", "warning", h.label + ": hole edge " + mm(g) + " from the board edge (minimum " + mm(L.holeToEdge) + ").", h.id, h.at, A().about(h));
+        if (g + EPS < L.holeToEdge) add("drillEdge", "warning", [h.label + ": hole edge ", g, " from the board edge (minimum ", L.holeToEdge, ")."], h.id, h.at, A().about(h));
       }
     }
     if (want.has("holeToHole") && L.holeToHolePad > 0) {
@@ -514,7 +514,7 @@ globalThis.WaffleDFM = (() => {
       for (const a of pads) for (const b of g.near(a.box, L.holeToHolePad)) {
         if (b.n <= a.n || b.own === a.own) continue;
         const d = gap(a, b);
-        if (d + EPS < L.holeToHolePad) add("holeToHole", "error", a.label + " ↔ " + b.label + ": holes " + mm(d) + " apart (minimum " + mm(L.holeToHolePad) + ").", a.id, a.at, {...A().about(a, b), actual: d, required: L.holeToHolePad});
+        if (d + EPS < L.holeToHolePad) add("holeToHole", "error", [a.label + " ↔ " + b.label + ": holes ", d, " apart (minimum ", L.holeToHolePad, ")."], a.id, a.at, {...A().about(a, b), actual: d, required: L.holeToHolePad});
       }
     }
   }
@@ -528,14 +528,14 @@ globalThis.WaffleDFM = (() => {
           if (done.has(k)) continue;
           done.add(k);
           const d = gap(o, q);
-          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", "Mask web " + mm(d) + " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o, q), o.id, o.at, {...A().about(o, q), maskSide: o.side, actual: d, required: L.maskWeb});
+          if (d > EPS && d + EPS < L.maskWeb) add("maskWeb", "warning", ["Mask web ", d, " between " + o.label + " and " + q.label + " on the " + o.side + " (minimum ", L.maskWeb, ")." + openedBy(o, q)], o.id, o.at, {...A().about(o, q), maskSide: o.side, actual: d, required: L.maskWeb});
         }
       }
     }
     if (want.has("maskSliver") && L.maskWeb > 0 && edges.length) for (const o of openings) {
       let d = Infinity;
       for (const e of edges) if (boxGap(o.box, e.box) < L.maskWeb) d = Math.min(d, gap(o, e));
-      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", "Mask sliver " + mm(d) + " between " + o.label + " and the board edge on the " + o.side + " (minimum " + mm(L.maskWeb) + ")." + openedBy(o), o.id, o.at, {...A().about(o), maskSide: o.side, actual: d, required: L.maskWeb});
+      if (d > EPS && d + EPS < L.maskWeb) add("maskSliver", "warning", ["Mask sliver ", d, " between " + o.label + " and the board edge on the " + o.side + " (minimum ", L.maskWeb, ")." + openedBy(o)], o.id, o.at, {...A().about(o), maskSide: o.side, actual: d, required: L.maskWeb});
     }
     if (want.has("maskTrace") && L.maskToTrace > 0) for (const o of openings) {
       if (o.via) continue;
@@ -543,7 +543,7 @@ globalThis.WaffleDFM = (() => {
       for (const c of copperGrid.near(o.box, L.maskToTrace)) {
         if (c.kind !== "track" || c.span[0] !== k || c.net && c.net === o.net) continue;
         const d = gap(o, c);
-        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(d) + " from the " + o.side + " mask opening of " + o.label + " (minimum " + mm(L.maskToTrace) + ")." + openedBy(o), c.id, o.at, {...A().about(c, o), maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
+        if (d + EPS < L.maskToTrace) { add("maskTrace", "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", d, " from the " + o.side + " mask opening of " + o.label + " (minimum ", L.maskToTrace, ")." + openedBy(o)], c.id, o.at, {...A().about(c, o), maskSide: o.side, actual: d, required: L.maskToTrace}); break; }
       }
     }
   }
@@ -558,7 +558,7 @@ globalThis.WaffleDFM = (() => {
         const d = gap(s, o);
         if (d + EPS >= need) continue;
         done.add(k);
-        add("silkPad", "warning", s.label + (d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : " is " + mm(d) + " from the mask opening of " + o.label + " (minimum " + mm(need) + ").") + openedBy(o), s.id, s.core[0], {...A().about(s, o), actual: d, required: need, maskSide: o.side});
+        add("silkPad", "warning", [s.label, d <= EPS ? " overlaps the mask opening of " + o.label + ": it will be clipped." : [" is ", d, " from the mask opening of " + o.label + " (minimum ", need, ")."], openedBy(o)], s.id, s.core[0], {...A().about(s, o), actual: d, required: need, maskSide: o.side});
       }
     }
   }
@@ -574,7 +574,7 @@ globalThis.WaffleDFM = (() => {
         if (d < w) w = d;
       }
       if (n === 4) { const a = dist(ring[0], ring[1]), b = dist(ring[1], ring[2]); w = Math.min(w, a, b); }
-      if (w + EPS < L.npthSlotMin) add("slot", "error", "Board cutout " + mm(w) + " wide is below the " + mm(L.npthSlotMin) + " minimum unplated slot.", null, ring[0]);
+      if (w + EPS < L.npthSlotMin) add("slot", "error", ["Board cutout ", w, " wide is below the ", L.npthSlotMin, " minimum unplated slot."], null, ring[0]);
     }
   }
   function thermals(doc, defs, L, add, notes, o) {
@@ -585,7 +585,7 @@ globalThis.WaffleDFM = (() => {
     const need = L.thermalSpokes || 2;
     for (const t of list) {
       const min = Math.min(Math.max(t.minEntries || 0, need), t.entries || need);
-      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + " relief spokes reach the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
+      if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + (t.entries === 1 ? " relief spoke" : " relief spokes") + (t.entries === 1 || t.connected === 1 ? " reaches" : " reach") + " the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
     }
   }
   // Copper near the panel's V-score lines or mouse-bite tabs (panels that place this board).
@@ -613,16 +613,16 @@ globalThis.WaffleDFM = (() => {
         // The worst edge: a V-score line before a mouse-bite edge, then the closest.
         let w = null;
         for (const x of edges) if (boxGap(c.box, x.e.box) < x.need) { const d = gap(c, x.e); if (d + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && d < w.d)) w = {...x, d}; }
-        if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", c.label + (c.net ? " (" + c.net + ")" : "") + " is " + mm(w.d) + " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum " + mm(w.need) + ").", c.id, c.core[0]); }
+        if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", w.d, " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum ", w.need, ")."], c.id, c.core[0]); }
       }
       if (edges.some(x => !x.v)) notes.push("Mouse-bite clearance is checked along the whole board edge of panel " + name + "; tabs sit on part of it.");
     }
   }
 
   // ---------------------------------------------------------------- Messages, gate
-  function messages(result, doc) {
+  function messages(result, doc, unit) {
     const rows = result.issues.map(i => ({class: i.level === "error" ? "Error" : "Warning", source: "DFM · " + i.title, document: doc?.name || "", documentId: doc?.id,
-      objectId: i.id || undefined, point: i.at || undefined, text: i.text + " Fix: " + i.fix}));
+      objectId: i.id || undefined, point: i.at || undefined, text: A().units.told(i, "text", unit) + " Fix: " + i.fix}));
     rows.push({class: "Info", source: "DFM", document: doc?.name || "", text: (result.limits?.name ? "Limits from " + result.limits.name + ". " : "") + result.counts.error + " error" + (result.counts.error === 1 ? "" : "s") + ", " +
       result.counts.warning + " warning" + (result.counts.warning === 1 ? "" : "s") + " in " + result.ms + " ms." + (result.notes.length ? " " + result.notes.join(" ") : "")});
     return rows;
@@ -661,8 +661,8 @@ globalThis.WaffleDFM = (() => {
       counts.error += r.counts.error;
       counts.warning += r.counts.warning;
       for (const message of r.skippedTraces) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
-      for (const i of r.issues) items.push({text: i.title + ": " + i.text + (artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""),
-        level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}});
+      for (const i of r.issues) items.push(A().units.record({text: [i.title + ": ", i.said?.text || i.text, artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""],
+        level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}}, "text"));
     }
     if (!names.size) return null;
     const presets = [...names].join(", ");

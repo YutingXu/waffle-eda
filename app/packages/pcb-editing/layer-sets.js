@@ -77,7 +77,7 @@ globalThis.WaffleLayerSets = (() => {
     for (const k of [...U.copper.map(c => c.key), ...U.other]) {if (keep.has(k)) hidden.delete(k); else hidden.add(k);}
     active.set(d.id, id);
     refresh();
-    host.info("Layer set: " + label(id) + " · " + keep.size + " layers shown");
+    host.info("Layer set: " + label(id) + " · " + WaffleI18n.plural(keep.size, "layer") + " shown");
     return true;
   }
   function refresh() {
@@ -104,7 +104,7 @@ globalThis.WaffleLayerSets = (() => {
     if (host.edit(() => {d.layerSets = [...list, set];}, undefined, SETS(d)) === false) return;
     active.set(d.id, "custom:" + name);
     refresh();
-    host.info("Saved layer set " + name + " (" + set.shown.length + " layers)");
+    host.info("Saved layer set " + name + " (" + WaffleI18n.plural(set.shown.length, "layer") + ")");
   }
   function remove(name) {
     const d = host.doc(), list = custom(d).filter(s => s.name !== name);
@@ -134,7 +134,7 @@ globalThis.WaffleLayerSets = (() => {
     const rowOf = id => [...list.children].find(r => r.dataset.id === id);
     function paint(focusId) {
       const d = host.doc(), cur = active.get(d.id);
-      const sets = [...BUILTIN.map(([id, name]) => ({id, name, meta:"Built in"})), ...custom(d).map(s => ({id:"custom:" + s.name, name:s.name, meta:s.shown.length + " layers"}))];
+      const sets = [...BUILTIN.map(([id, name]) => ({id, name, meta:"Built in"})), ...custom(d).map(s => ({id:"custom:" + s.name, name:s.name, meta:WaffleI18n.plural(s.shown.length, "layer")}))];
       list.replaceChildren(...sets.map(s => {
         const saved = s.id.startsWith("custom:");
         const row = K.row({title:s.name, meta:s.meta, selected:s.id === cur,

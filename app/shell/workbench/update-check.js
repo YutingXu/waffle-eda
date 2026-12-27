@@ -430,8 +430,9 @@ globalThis.WaffleUpdate = (() => {
     // Once the host answers "restarting", Waffle is quitting: nothing may start a second check or install.
     let restarting = false;
     const now = K.button("Check now", {variant: "quiet", size: "sm", disabled: !enabled(), title: "Turn on update checks first. Nothing is sent until you do."});
-    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); now.disabled = !on || restarting; }});
-    toggle.querySelector("input").id = "update-check-auto";
+    const toggle = K.switchRow("Check daily", {checked: enabled(), hideLabel: true, onChange: on => { G.WafflePrefs?.set?.(PREF, on); }}), box = toggle.querySelector("input");
+    box.id = "update-check-auto";
+    const off = G.WafflePrefs?.on?.(PREF, () => { if (toggle.isConnected) { box.checked = enabled(); now.disabled = !enabled() || restarting; } else off?.(); });
     // Checking…, the answer or an error; a check that cannot run is a warning notice.
     const status = el("div", null, "update-status"), result = el("div", null, "update-result");
     status.setAttribute("role", "status");

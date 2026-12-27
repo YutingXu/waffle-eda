@@ -90,7 +90,7 @@ globalThis.WaffleBoardReport = function(requestText, committed, saved) {
   const definitions = new Map(library.map(d=>[d.id,d]));
   if(tool === "board_connectivity")return JSON.stringify(WaffleConnectivity.inspect(document,definitions,undefined,{project}));
   if(tool === "check_board_rules")
-    return JSON.stringify({...WaffleRules.check(document,definitions,projectRules ? WaffleRules.stored(document,project) : WaffleRules.defaults()),
+    return Waffle.units.plain({...WaffleRules.check(document,definitions,projectRules ? WaffleRules.stored(document,project) : WaffleRules.defaults()),
       rules_source:projectRules?"project":"defaults"});
   throw Error("Unknown board inspection.");
 };

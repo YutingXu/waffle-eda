@@ -69,7 +69,7 @@ globalThis.WaffleZClearance = (() => {
       const d = Math.hypot(Math.max(0, g.d), dz), key = Math.min(a.obj, b.obj) + ":" + Math.max(a.obj, b.obj);
       const v = {r, ...Waffle.about(a, b), title: a.label + " ↔ " + b.label + " (Z: " + name(la) + "–" + name(lb) + ")", actual: d, required: r.gap, limit: "min", subject: kit.subjectNets(a, b),
         at: g.at || a.at, otherAt: g.at || b.at, layers: [la, lb], dielectric: dz, lateral: Math.max(0, g.d),
-        detail: "Z-axis clearance " + d.toFixed(4) + " mm (lateral " + Math.max(0, g.d).toFixed(4) + " mm, dielectric " + dz.toFixed(4) + " mm) is below " + r.gap + " mm."};
+        detail: ["Z-axis clearance ", d, " (lateral ", Math.max(0, g.d), ", dielectric ", dz, ") is below ", r.gap, "."]};
       const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);
     });
     if (pours) count += pourPass(doc, Z, F, ctx, rulesFor, found);
@@ -170,7 +170,7 @@ globalThis.WaffleZClearance = (() => {
         const d = Math.hypot(g[0], dz), key = f.obj + ":pour" + n;
         const v = {r, ...Waffle.about(f, {id: P.reg.polygon || null}), title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min", subject: kit.subjectNets(f, P),
           at: [g[1], g[2]], otherAt: [g[1], g[2]], layers: [lf, P.layer], dielectric: dz, lateral: g[0], pour: true,
-          detail: "Z-axis clearance to poured " + P.net + " copper " + d.toFixed(4) + " mm (lateral " + g[0].toFixed(4) + " mm, dielectric " + dz.toFixed(4) + " mm) is below " + r.gap + " mm."};
+          detail: ["Z-axis clearance to poured " + P.net + " copper ", d, " (lateral ", g[0], ", dielectric ", dz, ") is below ", r.gap, "."]};
         const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);
       }
     }
@@ -193,7 +193,7 @@ globalThis.WaffleZClearance = (() => {
         const r = Math.max(v.required, 6 * px);
         ctx.beginPath(); ctx.arc(at[0], at[1], r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(at[0] - r * .7, at[1]); ctx.lineTo(at[0] + r * .7, at[1]); ctx.moveTo(at[0], at[1] - r * .7); ctx.lineTo(at[0], at[1] + r * .7); ctx.stroke();
-        const text = "Z " + v.actual.toFixed(3) + " < " + v.required + " mm · " + (v.layers || []).map(name).join("–") + " · ε " + (v.dielectric ?? 0).toFixed(3);
+        const text = "Z " + Waffle.units.reading(v.actual, host?.units?.()) + " < " + Waffle.units.format(v.required, host?.units?.()) + " · " + (v.layers || []).map(name).join("–") + " · ε " + (v.dielectric ?? 0).toFixed(3);
         ctx.fillStyle = "#ff3df2"; ctx.fillText(text, at[0] + r + 3 * px, at[1] - 2 * px); ctx.fillStyle = "rgba(255,61,242,.18)";
       }
       ctx.restore();

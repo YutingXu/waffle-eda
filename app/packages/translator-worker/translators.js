@@ -169,7 +169,7 @@ globalThis.WaffleTranslators = (() => {
       const result = {version: 1, translator: descriptor.id, ...(members?.length > 1 ? {translators: members} : {}), direction,
         kinds: Array.from(rows.values(), ({row}) => row).sort((a, b) => a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0),
         modelObjects: Array.from(producedRows.values(), ({row}) => row),
-        notes: [...notes, ...(budget < keptFloor ? ["This design has more objects than the report lists. The last ones are counted without their place in the file."] : []), ...(omitted ? [omitted + " additional translator notes."] : [])]};
+        notes: [...notes, ...(budget < keptFloor ? ["This design has more objects than the report lists. The last ones are counted without their place in the file."] : []), ...(omitted ? [omitted + (omitted === 1 ? " additional translator note" : " additional translator notes") + "."] : [])]};
       if (page != null) result.referencePage = R.referencePage(result, page);
       return result;
     }
