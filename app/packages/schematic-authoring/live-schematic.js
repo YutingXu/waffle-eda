@@ -73,13 +73,14 @@ globalThis.WaffleLiveSchematic = (() => {
   }
 
   // from: the result of an earlier check that the caller still holds, so that only the findings that differ are sent.
-  // Its answer comes during a drag too: the caller (WaffleFollow's client) keeps it for the drop.
-  async function check(host, {signal, calculationSnapshot, from} = {}) {
+  // stands(): whether what a check reads is as it was. It alone decides, over an edit of anything else and in a drag, for
+  // which the caller (WaffleFollow's client) keeps the answer.
+  async function check(host, {signal, calculationSnapshot, from, stands}) {
     if (signal?.aborted) throw cancelled();
-    const state = stateOf(host), pass = ++passes, isCurrent = () => current(host, state);
-    const {result} = await G.WaffleDesignWorker.run(host, "schematic-live", {check: true, calculationSnapshot, pass, from: from?.pass}, {signal, isCurrent, inDrag: true});
-    if (signal?.aborted || !isCurrent()) throw cancelled();
-    return {...G.WaffleSchematicWire.restoreERC(state.project, result, from?.messages), pass};
+    const project = host.project(), pass = ++passes;
+    const {result} = await G.WaffleDesignWorker.run(host, "schematic-live", {check: true, calculationSnapshot, pass, from: from?.pass}, {signal, stands});
+    if (signal?.aborted || !stands()) throw cancelled();
+    return {...G.WaffleSchematicWire.restoreERC(project, result, from?.messages), pass};
   }
 
   function peek(host) {

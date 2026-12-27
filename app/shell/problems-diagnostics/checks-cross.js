@@ -222,6 +222,7 @@ globalThis.WaffleChecksCross = (() => {
         const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
         const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk;
         const F = G.WaffleECOFindings, findings = [], fresh = [], controller = new AbortController();
+        let failed = null;
         try {
           for (const b of F?.boards ? F.boards(p) : []) {
             const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
@@ -240,9 +241,12 @@ globalThis.WaffleChecksCross = (() => {
               if (E?.planAsync && !plan) return WaffleFollow.again(); // (a drag or an edit stopped it)
               if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
             } catch (e) { result = {error:e.message}; }
-            // (Without one board's comparison the pass has nothing whole to show: the findings of the last one stay.)
-            if (result?.error) throw Error(b.name + ": " + result.error);
-            if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
+            // A board that cannot be compared keeps the findings of its last comparison, and the pass fails once the others are listed.
+            if (result?.error) {
+              failed ??= Error(b.name + ": " + result.error);
+              const last = plans.get(b);
+              result = last?.project === p ? {findings:last.findings || F.forBoard(p, b, last.plan)} : null;
+            } else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
             for (const row of result?.findings || []) findings.push(row);
           }
           if (!current()) return WaffleFollow.again();
@@ -254,8 +258,9 @@ globalThis.WaffleChecksCross = (() => {
           if (!current() || versions != null && versions !== versionsOf(p)) return WaffleFollow.again();
           for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
           const r = run(p, {}, {findings, conflicts, hierarchy});
-          state = {project:p, versions:versionsOf(p), disk};
           K().publish("project", "cross", r.list, x => x);
+          if (failed) throw failed; // (still due: the next edit tries again)
+          state = {project:p, versions:versionsOf(p), disk};
           return r;
         } finally { controller.abort(); }
       }});
