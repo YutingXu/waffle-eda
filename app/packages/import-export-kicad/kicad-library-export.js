@@ -27,9 +27,9 @@ globalThis.WaffleKiCadLibraryExport = (() => {
   const GENERATOR_VERSION = "1.0";
   const ANGLED = {precision: 4};
 
-  const extractDefs = (input, field) => {
+  const extractDefs = (input, field, project = Array.isArray(input) ? null : input) => {
     const raw = Array.isArray(input) ? input : (input?.library || []);
-    if (field === "footprint") return raw.filter(d => d && !d.mirrorOf && footprintsOf(d).length > 0);
+    if (field === "footprint") return raw.filter(d => d && !d.mirrorOf && footprintsOf(d).length > 0).map(A.pcbMirror.libraryDrawings(project));
     return raw.filter(d => d && !d.mirrorOf && d[field]);
   };
   const finOr = (v, fallback) => Number.isFinite(v) ? v : fallback;
@@ -455,7 +455,7 @@ globalThis.WaffleKiCadLibraryExport = (() => {
 
   function exportModLib(input, options = {}) {
     const project = Array.isArray(input) ? options.project || null : input;
-    const defs = extractDefs(input, "footprint");
+    const defs = extractDefs(input, "footprint", project);
     if (!defs.length) throw Error("No PCB footprints are available to export.");
     const notes = notebook(), report = notes.add, onFeature = options.onFeature;
     const libName = safeName(options.name || project?.name || "Library", "Library");

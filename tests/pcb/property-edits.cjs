@@ -288,6 +288,21 @@ check("a layer that only a component's chosen footprint draws on is one of the b
   part.footprintName = "Alternate";
   assert.equal(set(), 1);
 });
+check("another footprint takes the place of the body, the height and the pads of the old one", () => {
+  for (const route of ["Properties", "Properties, several"]) {
+    const s = scene("part"), def = s.defs.get(R.id), [pad] = def.footprint.pads;
+    def.footprints = [{name: "Small", pads: [{...pad, w: pad.w / 2}], shapes: []}];
+    Object.assign(s.own, {height: 7, bodies3d: [{type: "extruded", side: "Top", minZ: 0, maxZ: 7}], pinNets: {[pad.number]: "A", gone: "B"}});
+    const was = A.clone(s.own), said = ROUTES[route](s, {key: "footprintName", value: "Small"});
+    assert.deepEqual(s.own, {...A.clone(ITEMS.part), id: "own", footprintName: "Small", pinNets: {[pad.number]: "A"}}, route);
+    assert.match(said, /Removed the 3D body or height that R1 had of its own/, route);
+    ROUTES[route](s, {key: "footprintName", value: def.footprint.name});
+    assert.equal(s.own.footprintName, undefined, "the default footprint needs no name");
+    Object.assign(s.own, was);
+    assert.equal(ROUTES[route](s, {key: "footprintName", value: def.footprint.name}), "");
+    assert.deepEqual([s.own.height, s.own.bodies3d.length], [7, 1], "the footprint it has already");
+  }
+});
 const flashes = text => (text.match(/D03\*/g) || []).length;
 check("a keep-out on one copper layer draws no copper", () => {
   for (const name of ["keepout", "keepline"]) {

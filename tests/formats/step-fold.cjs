@@ -110,11 +110,12 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   // It lies on the face of the coverlay: under the copper and coverlay the board's own solid leaves out.
   const L=RF.regionsResolved(doc,new Map()).regions[0].layers,base=L.filter(l=>l.type==="Dielectric").at(-1).z1;
   near(before.bbox[2]-flat.bbox[2],L.at(-1).z1-base+.3,1e-5,"below the board");assert.ok(L.at(-1).z1-base>.05);
-  // A hole across its edge cuts the stiffener as it cuts the board.
+  // A hole across its edge cuts the stiffener as it cuts the board, with a true arc in both.
+  const solid=()=>vol(S.mesh(S.model(p,doc,{}),{tolerance:1e-4})),whole=solid();
   doc.items.push({id:"v",kind:"via",x:48.3,y:6,diameter:1.6,drill:1,layer:"Multi",net:"S"});
-  const cut=S.build(p,doc,{deterministic:true});checkStepShell(S.parse(cut.text),{folded:true});
+  assert.equal(checkStepShell(S.parse(S.build(p,doc,{deterministic:true}).text),{folded:true}).cyl,3);
   const past=Math.acos(-.3/.5)*.25+.3*Math.sqrt(.25-.09); // the part of the hole over the stiffener, whose edge is 0.3 mm left of its centre
-  near(vol(flat)-vol(SI.tessellate(cut.text)),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
+  near(whole-solid(),Math.PI*.25*L.find(l=>l.type==="Dielectric").thickness+past*.3,2e-3,"the hole in the board and in the stiffener");
   assert.ok(folded.bbox[5]-folded.bbox[2]>20,"folded: "+box(folded));
 }
 
@@ -254,4 +255,25 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
   doc.boardShape={version:1,contour:line(doc.outline),cutouts:[line([[70,-2],[80,-2],[80,32],[70,32]])],source:"test",sig:WaffleBoardShape.signature(doc.outline)};
   const out=SI.tessellate(S.build(p,doc,{deterministic:true}).text);doc.boardShape=undefined;
   const whole=SI.tessellate(S.build(p,doc,{deterministic:true}).text);assert.ok(vol(out)<vol(whole)-10*30,vol(out)+" of "+vol(whole));
+}
+// Every 3D body goes with the board under it, the same way in the 3D view, the file and the collision check: the bodies of
+// a part with the part, wherever the maker put their origin, and a body of the board itself where its outline lies.
+{
+  const {project:p,doc}=project([{a:[50,0],b:[50,30],angle:90,radius:3,name:"B1"}]),{StepModel}=require("../support/step-model.cjs");
+  const s=new StepModel();s.product(s.shape([s.cube(2,[0,0,0])]),"Cube");
+  const step=(modelId,at)=>({type:"step",layer:"Mechanical 13",side:"Top",ownerSide:"Top",sourceRecord:modelId,identifier:modelId,modelId,at,angle:0,dz:0,minZ:0,maxZ:2,rotation:[0,0,0],rings:[]});
+  const block=(name,x)=>({...step(name,[0,0]),type:"extruded",modelId:"",rings:[[[x,10],[x+4,10],[x+4,20],[x,20]]]});
+  doc.bodyModels=[{id:"cube",file:"cube.step",stepText:s.text()}];
+  // U2's second body stands over the bend's other side. U1's comes back to its pads from an origin on that side.
+  doc.items.find(i=>i.id==="u1").bodies3d=[step("cube",[60,0])];doc.items.find(i=>i.id==="u2").bodies3d=[step("cube",[0,0]),step("cube",[-60,0])];
+  doc.bodies3d=[block("left",10),block("right",85),step("cube",[8,15]),step("cube",[90,15])];
+  const under=[[15,15],[85,15],[85,15],[12,15],[87,15],[8,15],[90,15]],P=F.plan(doc,new Map(p.library.map(d=>[d.id,d])));
+  const modelMesh=asset=>SI.ensure(asset.stepText),matrices=(scene,t=1)=>F.fold(S.mesh(scene,{modelMesh}).parts,{doc,project:p,t}).filter(q=>q.kind==="component").map(q=>[...q.matrix]);
+  const at=(M,q)=>[0,1,2].map(k=>M[k]*q[0]+M[k+4]*q[1]+M[k+8]*q[2]+M[k+12]),options={copper:false,silk:false};
+  const flat=S.model(p,doc,options),file=S.model(p,doc,{...options,fold:"folded"}),view=matrices(flat);
+  const placed=q=>q.model?[0,1,2].map(k=>at(q.matrix,q.model.placement.matrix.slice(12,15))[k]):q.matrix.slice(12,15);
+  // In the order of the model: the board's own bodies first.
+  const wanted=[...under.slice(3),...under.slice(0,3)].map((q,i)=>at(F.matrixAt(P,q,1),placed(flat.parts[i])));
+  assert.equal(file.parts.length,7);assert.equal(new Set(under.map(q=>F.matrixAt(P,q,1).join())).size,2,"on either side of the bend");
+  for(const [i,want] of wanted.entries())for(let k=0;k<3;k++){near(placed(file.parts[i])[k],want[k],1e-6,"file, body "+i);near(view[i][12+k],want[k],1e-4,"3D view, body "+i);}
 }

@@ -4,11 +4,12 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
-  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "import-worker-client"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
+  "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs", "edit-selection", "paste-plan", "board-edit", "blocks", "selection-clipboard", "panel", "drop-receiver", "drop-data", "proposal"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
-const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, V = Waffle3D, U = WaffleUndoStore;
+const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore;
+const background = require("../support/inline-worker.cjs")();
 const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", original = new Uint8Array(fs.readFileSync(path.join(dir, name)));
 const enc = new TextEncoder(), fmt = WaffleImportFormats;
@@ -39,42 +40,20 @@ function nativeBodySignature(content) {
 }
 
 async function checkBodyWorker() {
-  const globals = ["Worker","Blob","URL","DecompressionStream","WaffleWorkerPool"], saved = globals.map(k => globalThis[k]);
-  const counts = {start:0, stop:0, sent:[]};
-  globalThis.Blob = class {constructor(parts) {this.source = parts.join("");}};
-  globalThis.URL = {createObjectURL:blob => blob.source, revokeObjectURL() {}};
-  // The asset reader starts its worker through WaffleWorkerPool.blobWorker. This stand-in launches
-  // the same Blob worker without the pool's 30 s URL timer, which would outlive the stubbed URL.
-  globalThis.WaffleWorkerPool = {blobWorker: source => new Worker(URL.createObjectURL(new Blob([source])))};
-  globalThis.DecompressionStream ||= class {};
-  globalThis.Worker = class {
-    constructor(source) {
-      counts.start++;
-      this.read = new Function("postMessage", "let onmessage;" + source + ";return onmessage;")(data => {
-        Promise.resolve().then(() => { if (!this.stopped) this.onmessage?.({data}); });
-      });
-    }
-    postMessage(batch) {counts.sent.push(batch.length); Promise.resolve().then(() => this.read({data:batch}));}
-    terminate() {counts.stop++; this.stopped = true;}
-  };
-  try {
-    const text = fs.readFileSync(path.join(__dirname,"../fixtures/mcad/tray.step"),"utf8");
-    const asset = n => ({stepText:text + "\n/* " + n + " */"});
-    const inputs = Array.from({length:10}, (_, i) => asset(i)), results = [];
-    await I.readAssets(inputs, {}, (input, result) => {assert.equal(input, inputs[results.length]); results.push(result);});
-    assert.deepEqual(counts, {start:1,stop:1,sent:[8,2]});
-    const expected = I.tessellate(text);
-    for (const result of results) assert.deepEqual(result.parts, expected.parts);
-    await I.readAssets(inputs, {}, (input, result) => assert.equal(result, I.cachedAsset(input)));
-    assert.equal(counts.start, 1, "reopening the identical assets needs no worker");
-    const abort = new AbortController(), cancelled = [asset("first"),asset("second")], received = [];
-    await assert.rejects(() => I.readAssets(cancelled, {signal:abort.signal}, input => {received.push(input);abort.abort();}), /cancelled/);
-    assert.deepEqual(received, [cancelled[0]]);
-    assert.equal(I.cachedAsset(cancelled[1]), null);
-    assert.equal(counts.stop, 2, "the unfinished request terminates only its own worker");
-  } finally {
-    globals.forEach((k, i) => { if (saved[i] === undefined) delete globalThis[k]; else globalThis[k] = saved[i]; });
-  }
+  const text = fs.readFileSync(path.join(__dirname,"../fixtures/mcad/tray.step"),"utf8");
+  const asset = n => ({stepText:text + "\n/* " + n + " */"}), sent = () => background.started.flatMap(w => w.asked.filter(m => m.work === "step.read").map(m => m.job.length));
+  const inputs = Array.from({length:10}, (_, i) => asset(i)), results = [];
+  await J.readAssets(inputs, {}, (input, result) => {assert.equal(input, inputs[results.length]); results.push(result);});
+  assert.deepEqual(sent().slice(-2), [8,2], "small bodies go to the worker together");
+  const expected = I.tessellate(text), asked = sent().length;
+  for (const result of results) assert.deepEqual(result.parts, expected.parts);
+  await J.readAssets(inputs, {}, (input, result) => assert.equal(result, I.cachedAsset(input)));
+  assert.equal(sent().length, asked, "reopening the identical assets needs no worker");
+  const abort = new AbortController(), cancelled = [asset("first"),asset("second")], received = [];
+  await assert.rejects(() => J.readAssets(cancelled, {signal:abort.signal}, input => {received.push(input);abort.abort();}), /cancelled/);
+  assert.deepEqual(received, [cancelled[0]]);
+  assert.equal(I.cachedAsset(cancelled[1]), null);
+  assert.ok(background.started.at(-1).stopped, "the unfinished request ends its worker");
 }
 
 // A damaged body costs that body, and the notes name it. The board and its other bodies stay.
@@ -156,6 +135,69 @@ function checkBodyTurn() {
   }
 }
 
+// The STEP models of placed bodies go with the parts: to another board, another project, a block and a panel.
+function carriedModels(project, doc) {
+  const E = WaffleEditSelection, defsOf = p => new Map(p.library.map(d => [d.id, d])), P = WafflePanel;
+  const part = doc.items.find(i => i.bodies3d?.some(b => b.type === "step")), modelsOf = (p, d) => S.model(p, d, {}).parts.filter(q => q.source === "model");
+  const wanted = modelsOf(project, doc).filter(q => q.id === part.id).length;
+  assert.ok(wanted);
+  const clip = E.capture(doc, defsOf(project), new Set([part.id]), false, project.blobs, project);
+  const wire = WaffleSelectionClipboard.decode(WaffleSelectionClipboard.encode(clip, "t").data);
+  const other = A.project("Other", []), board = other.documents.find(d => d.kind === "pcb") || (other.documents.push(A.sheet("pcb", "B")), other.documents.at(-1));
+  board.outline = [[0, 0], [90, 0], [90, 90], [0, 90], [0, 0]];
+  // Another model with the same id is there already, as another board has it.
+  const [first] = clip.bodyModels, cube = S.export(other, board, {components: false});
+  board.bodyModels = [{id: first.id, file: "cube.step", stepText: cube}];
+  board.items.push({...A.clone(part), id: "there", bodies3d: A.clone(part.bodies3d).filter(b => b.type === "step").map(b => ({...b, modelId: first.id})), def: "here"});
+  other.library.push({...A.clone(defsOf(project).get(part.def)), id: "here"});
+  for (const [n, given] of [clip, clip, wire].entries()) {
+    const ids = E.prepare(other, board, given, defsOf(other)).commit([20 * n, 40]), got = modelsOf(other, board);
+    assert.equal(got.filter(q => ids.includes(q.id)).length, wanted, "pasted into another project");
+    assert.ok(got.filter(q => ids.includes(q.id)).every(q => q.model.text !== cube), "with their own model");
+    assert.ok(got.filter(q => q.id === "there").every(q => q.model.text === cube), "and the part that was there keeps its own");
+  }
+  assert.equal(board.bodyModels.length, 1 + clip.bodyModels.length, "each model once");
+  const block = WaffleBlocks.capture(doc, defsOf(project), [-1e4, -1e4], [1e4, 1e4], "All"), empty = A.project("Block", []), at = empty.documents.find(d => d.kind === "pcb") || (empty.documents.push(A.sheet("pcb", "B")), empty.documents.at(-1));
+  const plan = WaffleBlocks.prepare(empty, block, [0, 0]);
+  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, block); at.items.push(...plan.items); at.outline = doc.outline;
+  assert.equal(modelsOf(empty, at).length, modelsOf(project, doc).length, "a block brings the models of its parts");
+  // A panel of two boards that name different models with one id, turned over and rotated: each body where its board has it.
+  const own = A.clone(project), left = own.documents.find(d => d.id === doc.id);
+  left.bodies3d = A.clone(part.bodies3d);
+  const right = {...A.clone(board), id: "right", stackup: left.stackup};
+  own.documents.push(right); own.library.push(...other.library);
+  const panel = P.create(own, {board: left.id, rows: 2, cols: 2, name: "P"}); own.documents.push(panel);
+  panel.panel = P.normalize({...panel.panel, cells: {"0,1": {mirror: true}, "1,0": {rotation: 90}, "1,1": {board: right.id, rotation: 180}}});
+  const flat = P.stepInput(own, panel, {}), whole = S.model(flat.project, flat.doc, {}), layout = P.layout(own, panel);
+  const singles = new Map([left, right].map(d => [d.id, S.model(own, d, {})]));
+  // Some points of a body, on the board or the panel.
+  const mul = (M, [x, y, z]) => [0, 1, 2].map(k => M[k] * x + M[k + 4] * y + M[k + 8] * z + M[k + 12]);
+  const points = q => (q.body ? q.body.loops[0].flatMap(s => s.a ? [[...s.a, q.body.z0], [...s.a, q.body.z1]] : []) : [[0, 0, 0], [3, 0, 0], [0, 2, 0], [0, 0, 1]].map(v => mul(q.model.placement.matrix, v))).map(v => mul(q.matrix, v));
+  const free = whole.parts.filter(q => q.id === flat.doc.id), expected = [], close = (a, b) => a.length === b.length && a.every(v => b.some(w => Math.hypot(v[0] - w[0], v[1] - w[1], v[2] - w[2]) < 1e-3));
+  for (const inst of layout.instances) for (const q of singles.get(inst.board.id).parts.filter(q => q.model || q.id === inst.board.id)) {
+    const t = singles.get(inst.board.id).board.thickness, moved = points(q).map(([x, y, z]) => { const [X, Y] = inst.transform.at([x, -y]); return [X, -Y, inst.mirror ? t - z : z]; });
+    expected.push([q, moved, inst]);
+  }
+  assert.equal(expected.length, whole.parts.filter(q => q.model).length + free.filter(q => !q.model).length);
+  for (const [q, moved] of expected) assert.ok(whole.parts.some(o => !!o.model === !!q.model && (!q.model || o.model.text === q.model.text) && close(points(o), moved)),
+    q.ref + " " + q.source + " stands where its board has it");
+}
+
+// A STEP file attached to a part is what every output shows, whatever bodies the import gave the part or its footprint.
+function attachedModel(given) {
+  const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def), routes = {}, saved = globalThis.WaffleButter;
+  globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
+  try { require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
+  const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}), users = doc.items.filter(i => i.def === def.id);
+  users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
+  def.footprint.bodies3d = A.clone(part.bodies3d);
+  const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
+  WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
+  A.validate(project);
+  const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
+  assert.deepEqual(shown.map(p => p.model?.text === text), users.map(() => true));
+}
+
 async function run() {
   checkDamagedBodies();
   checkBodyTurn();
@@ -214,7 +256,7 @@ async function run() {
   assert.equal(records(copyBoard).length, 23); assert.equal(inflations, 0);
   const legacy = {...doc, bodyModels: assets.map(({checksum,...a}) => a)};
   assert.deepEqual(WaffleSourceCopy.prepare(legacy, project.library, original).bytes, copy.bytes, "earlier imports keep the source checksums");
-  await V.loadBodyMeshes(cache, I);
+  await V.loadBodyMeshes(cache, J);
   assert.equal(cache.pendingBodies.size, 0); assert.ok(cache.bodyBytes > 0);
   assert.equal(new Set(cache.meshed.parts.filter(p => p.bodyRecord).map(p => p.bodyRecord)).size, 23);
   const scene = V.buildScene(cache.meshed);
@@ -235,7 +277,7 @@ async function run() {
     assert.equal(WaffleSourceFile.sha256(enc.encode(recovered.stepText)),recovered.model.sha256);
   }
   const prior = inflations;
-  for (const asset of reopened.documents[0].bodyModels) assert.equal(await I.loadAsset(asset), I.cachedAsset(asset));
+  for (const asset of reopened.documents[0].bodyModels) assert.equal(await J.loadAsset(asset), I.cachedAsset(asset));
   assert.equal(inflations, prior, "native reopen reuses geometry from identical source bytes");
   const opts = {deterministic: true, generated: false};
   const out = S.build(project, doc, opts), repeated = inflations;
@@ -270,10 +312,9 @@ async function run() {
   assert.equal(sidecars.length, 8); assert.equal(records(ascii.documents[0]).length, 23);
   const indices = d => records(d).map(b => [b.sourceRecord, b.shapeRecord, b.modelId].join(" ")).sort();
   assert.deepEqual(indices(ascii.documents[0]), indices(doc));
-  const restoreWorker = require("../support/import-worker.cjs")();
+  require("../support/import-worker.cjs")();
   const opened = {n: 0};
   await WaffleImport.attachBodyModels([ascii], [{name: board.name}], sidecars.map(f => file(f, opened)), {check() {}});
-  restoreWorker();
   assert.equal(opened.n, 8); assert.ok(ascii.documents[0].bodyModels.every(a => a.stepText));
   const refs = new Map(ascii.documents[0].bodyModels.map(a => [a.id, a]));
   for (const a of assets) assert.deepEqual(sidecars.find(f => f.name === refs.get(a.id).file).bytes, fmt.stepBytes(a));
@@ -288,7 +329,7 @@ async function run() {
     body + "|MODELID=external|MODEL.MODELTYPE=1|MODEL.FILENAME=models/tray.step|MODEL.2D.X=10mm|MODEL.2D.Y=10mm|MODEL.2D.ROTATION=90|MODEL.3D.ROTZ=90|MODEL.3D.DZ=0.8mm" + outline].join("\r\n");
   const ext = WaffleIO.read("p.PcbDoc", enc.encode(source)), ed = ext.documents[0], ep = projectFor(ext), owner = ed.items.find(i => i.kind === "part");
   const unresolved = S.model(ep, ed, opts);
-  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /Unresolved STEP body/);
+  assert.equal(unresolved.parts.length, 1); assert.match(unresolved.notes.join(" "), /^U1: the 3D model models\/tray\.step is not in the project\. It is left out\.$/);
   const prism = unresolved.parts[0]; assert.equal(prism.side, "Bottom"); assert.equal(prism.body.loops.length, 2);
   near(prism.body.z0, -2.4); near(prism.body.z1, -.4);
   const solid = S.mesh(unresolved).parts.find(p => p.bodyRecord);
@@ -318,7 +359,7 @@ async function run() {
   const resolved = S.model(ep, ed, opts), modelBody = resolved.parts.find(p => p.source === "model");
   assert.equal(modelBody.side, "Bottom"); near(modelBody.model.placement.origin[2], .8);
   const combined = S.step({...resolved, board: {...resolved.board, bodies: []}}, opts);
-  assert.equal((combined.match(new RegExp("atrium:" + owner.id, "g")) || []).length, 1, "one STEP occurrence owns both bodies");
+  assert.equal((combined.match(new RegExp("'Waffle ID','" + owner.id + "'", "g")) || []).length, 1, "one STEP occurrence owns both bodies");
   const backMesh = I.ensure(combined); assert.ok(backMesh.stats.solids >= 2);
   const nativeMesh = V.buildScene({parts:S.mesh(resolved).parts.filter(p => p.bodyRecord)});
   backMesh.bbox.forEach((v,k) => near(v, nativeMesh.box[k], .001));
@@ -339,7 +380,17 @@ async function run() {
   const duplicates = S.model(ep, ed, opts).parts.filter(p => p.model);
   assert.equal(duplicates[0].model.asset, duplicates[1].model.asset);
   assert.equal(duplicates[0].model.data, duplicates[1].model.data);
-  assert.equal((await S.buildAsync(ep, ed, opts)).data, S.build(ep, ed, opts).data);
+  assert.equal((await J.build(ep, ed, opts)).data, S.build(ep, ed, opts).data);
+  // A saved project holds references: the files are read for the export, and one that cannot be read is told.
+  const saved = JSON.parse(JSON.stringify(ep)), files = new Map();
+  for (const a of saved.documents[0].bodyModels) if (a.stepText) {
+    a.model = {mediaType: "model/step", sha256: WaffleSourceFile.sha256(enc.encode(a.stepText)), byteLength: enc.encode(a.stepText).length};
+    files.set(a.model.sha256, enc.encode(a.stepText)); delete a.stepText;
+  }
+  const readModel = async a => files.get(a.model.sha256) || assert.fail("no such file");
+  assert.ok(files.size);
+  assert.equal((await J.build(saved, saved.documents[0], {...opts, readModel})).data, S.build(ep, ed, opts).data);
+  assert.match((await J.build(saved, saved.documents[0], {...opts, readModel: async () => { throw Error("The folder is gone."); }})).notes.join("\n"), /could not be read \(The folder is gone\)/);
   assert.equal(WaffleAltiumExport.exportProject(ep).files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const collision = JSON.parse(JSON.stringify(ep)), collisionDoc = collision.documents[0];
   const other = {...collisionDoc.bodyModels[0], id: "different-payload", file: "another/TRAY.STEP"};
@@ -374,13 +425,13 @@ async function run() {
   assert.equal(libModels[0].model.asset, libModels[1].model.asset);
   assert.deepEqual(new Set(libModels.map(p => p.side)), new Set(["Top", "Bottom"]));
   const libCache = V.meshFor(restored, restored.documents[0], 0, false);
-  assert.equal(libCache.pendingBodies.size, 1); await V.loadBodyMeshes(libCache, I);
+  assert.equal(libCache.pendingBodies.size, 1); await V.loadBodyMeshes(libCache, J);
   assert.equal(V.buildScene(libCache.meshed).parts.length, 4);
   const exportLibrary = WaffleAltiumExport.exportProject(restored);
   assert.equal(exportLibrary.files.filter(f => /\.step$/i.test(f.name)).length, 1);
   const boardFile = exportLibrary.files.find(f => /\.PcbDoc$/i.test(f.name));
   assert.equal(records(WaffleIO.read(boardFile.name, boardFile.bytes).documents[0]).length, 4);
-  assert.equal((await S.buildAsync(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
+  assert.equal((await J.build(restored, restored.documents[0], opts)).data, S.build(restored, restored.documents[0], opts).data);
   const broken = {...assets[0], zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA"};
   assert.throws(() => fmt.stepBytes(broken), /checksum|compressed/i);
   // A part's own model that cannot be read gives way to its generated body, with one note, however the file is made.
@@ -388,16 +439,19 @@ async function run() {
     const p = structuredClone(ep), d = p.documents[0], bad = {file: "part.step", zlib: assets[0].zlib.slice(0, -8) + "AAAAAAAA", model: {sha256: "0".repeat(64), byteLength: 9}};
     p.library.push({id: "own", name: "own", prefix: "J", pins: [], footprint: {name: "F", height: 2, pads: [{number: "1", x: 0, y: 0, w: 4, h: 4, shape: "rect"}], shapes: [], model3d: bad}});
     d.items.push({id: "own1", kind: "part", def: "own", ref: "J901", x: 0, y: 0, angle: 0, layer: "Bottom"});
-    const made = S.build(p, d, {...opts, generated}), later = await S.buildAsync(p, d, {...opts, generated});
+    const made = S.build(p, d, {...opts, generated}), later = await J.build(p, d, {...opts, generated});
     assert.equal(/PRODUCT\('J901'/.test(later.data), generated);
     assert.equal(later.data, made.data);
-    const notes = r => r.notes.filter(n => /component model/i.test(n));
+    // Why it cannot be read, in brackets, is in the words of whoever unpacked it: the worker's host, or the page.
+    const notes = r => r.notes.filter(n => /3D model could/.test(n)).map(n => n.replace(/\(.*\)/, "(why)"));
     assert.deepEqual(notes(later), notes(made)); assert.equal(notes(later).length, 1);
-    assert.match(notes(later)[0], generated ? /could not be read \(.*\); a generated body was used\./ : /could not be read \(.*\); the component was omitted\./);
+    assert.match(notes(later)[0], generated ? /^J901: the 3D model could not be read \(.*\)\. A body drawn from the footprint stands in for it\.$/ : /^J901: the 3D model could not be read \(.*\)\. The part is left out\.$/);
   }
+  carriedModels(project, doc);
+  attachedModel(project);
   const cancelled = {aborted: true};
-  await assert.rejects(() => I.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
-  await assert.rejects(() => S.buildAsync(project, doc, opts, cancelled), /cancelled/);
+  await assert.rejects(() => J.loadAsset(assets[0], {signal: cancelled}), /cancelled/);
+  await assert.rejects(() => J.build(project, doc, opts, cancelled), /cancelled/);
   await checkBodyWorker();
   console.log("PASS Altium 3D bodies: binary and ASCII, native reopen, lazy edit/Undo, supplied assets, bottom-side geometry, holes, STEP assembly.");
 }

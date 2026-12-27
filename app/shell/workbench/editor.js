@@ -744,8 +744,8 @@
     if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
     const restored=UNDO?UNDO.root():JSON.parse(saved.project);
-    // The display units stay as they were: a change the restore did not make, declared as such.
-    const unitsKept=restored.units!==units0;
+    // The display units and what MCAD was sent stay as they were: changes the restore did not make, declared as such.
+    const kept=restored.units!==units0?[{fields:["units"]}]:[];
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
     if(newSession){if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
@@ -756,7 +756,7 @@
     if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;endModes();navEmit("replace");}
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools(switching?undefined:branch);
     const needsFit=switching && !restoreDocumentView(false);
-    change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
+    kept.push(...globalThis.WaffleMCADPanel?.keepSent(project)??[]);change({source:"undo",touched:kept.length?kept:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
     if(needsFit)fit();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");

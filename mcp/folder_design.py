@@ -56,7 +56,7 @@ def _model_slots(project):
     owners = list(project["documents"])
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
-            owners.extend((definition, definition.get("footprint") or {}))
+            owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))
     for owner in owners:
         for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])):
             ref = slot.get("model") if isinstance(slot, dict) else None

@@ -93,7 +93,7 @@ MODULES = ModuleTable({
     "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
-    "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
+    "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "body-models", "notebook", "calculations"),
     "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
     "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
     "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
@@ -146,7 +146,8 @@ MODULES = ModuleTable({
     "altium-rule-conversion": _app("packages/drc/altium-rule-conversion", "rules", "altium-rules", "query-exchange"),
     # Signals and tags (format 1.4, app/kernel/model/signals.js): validates project.signals and keeps the legacy mirror.
     "signals": _app("kernel/model/signals", "geometry", "model", "net-intent", "edit-summary"),
-    "blocks": _app("packages/schematic-authoring/blocks", "placement"),
+    "blocks": _app("packages/schematic-authoring/blocks", "placement", "body-models"),
+    "body-models": _app("kernel/model/body-models", "model"),
     "net-ties": _app("kernel/model/net-ties", "geometry"),
     # Rust/WebAssembly kernels (app/engine-core.js); connectivity.js falls back to JS without them.
     "engine-core": _app("engine-core", optional=True),
@@ -178,7 +179,7 @@ MODULES = ModuleTable({
     "bom": _app("packages/bom/bom", "part-choices", "hierarchy", "zip", "query-filter"),
     "bom-optimiser": _app("packages/bom/bom-optimiser", "bom", optional=True),
     "component-match": _app("packages/library/component-match"),
-    "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match"),
+    "eco": _app("packages/eco-netlist/eco", "model", "hierarchy", "component-match", "board-edit"),
     # Design authoring (place_part, add_wire, ...) and ECO v2 (update_pcb).
     "board-edit": _app("kernel/model/board-edit", "model", "geometry", "pcb-appearance", "stackup", "pcb-draw"),
     "pcb-edit": _app("packages/pcb-editing/pcb-edit", "model", "pcb-appearance", "wire-edit", "board-edit", optional=True),
@@ -204,13 +205,17 @@ MODULES = ModuleTable({
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
     "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
-    "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
+    "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape", "spatial"),
     "flex-transfer": _app("packages/pcb-stackup/flex-transfer", "model", "stackup"),  # rigid-flex wording and drawing for other tools' files
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),
     "step-triangulation": _app("packages/mcad-dxf/step-triangulation", optional=True),
-    "step-import": _app("packages/mcad-dxf/step-import", "step-triangulation", optional=True),
-    "step-export": _app("packages/mcad-dxf/step-export", "sexpr", "step-import", "model", "stackup", "board-shape", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
+    "step-curves": _app("packages/mcad-dxf/step-curves", optional=True),
+    "step-import": _app("packages/mcad-dxf/step-import", "step-triangulation", "step-curves", optional=True),
+    "step-solids": _app("packages/mcad-dxf/step-solids"),
+    "part-models": _app("packages/mcad-dxf/part-models", "sexpr"),
+    "part-body": _app("packages/mcad-dxf/part-body", "model", "geometry"),
+    "step-export": _app("packages/mcad-dxf/step-export", "part-body", "sexpr", "step-import", "step-solids", "model", "stackup", "board-shape-sources", "rigid-flex", "fab-outputs", "flex-fold", "variants"),
     "kicad-schematic": _app("packages/import-export-kicad/kicad-schematic", "kicad-records", "schematic-output", "kicad-export", "kicad-library-export", "sch-objects"),
     "spatial": _app("kernel/model/spatial", "geometry"),
     "sch-appearance": _app("packages/schematic-authoring/sch-appearance", "model"),
@@ -350,7 +355,8 @@ MODULES = ModuleTable({
     "more-rules": _app("packages/drc/more-rules", "rules", "mask-openings", optional=True),
     "flex-drc": _app("packages/drc/flex-drc", "rigid-flex", "rules", "mask-openings", optional=True),
     "flex-fold": _app("packages/view3d/flex-fold", "rigid-flex", optional=True),
-    "collision-3d": _app("packages/view3d/collision-3d", "geometry", "step-export", "flex-fold", "step-import", optional=True),
+    "mesh-distance": _app("packages/view3d/mesh-distance", "geometry", optional=True),
+    "collision-3d": _app("packages/view3d/collision-3d", "mesh-distance", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
     "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
@@ -366,7 +372,8 @@ MODULES = ModuleTable({
     # Design diff (diff_designs and the run_command diff commands); signals: model-level signal and tag diffs (format 1.4).
     "diff": _app("packages/history-diff-merge/diff", "base64", "geometry", "model", "sch-objects", "hierarchy", "multichannel", "component-match", "board-shape", "signals", "waivers", "net-intent", "notebook"),
     "fab-profiles": _app("packages/fab-outputs/fab-profiles", "rules", "fab-presets-jlcpcb", optional=True),  # JLC profiles are the sourced presets
-    "panel": _app("packages/panelize/panel", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
+    "panel-geometry": _app("packages/panelize/panel-geometry", "board-shape", "pcb-text", optional=True),
+    "panel": _app("packages/panelize/panel", "panel-geometry", "board-edit", "body-models", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
     "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
@@ -375,7 +382,7 @@ MODULES = ModuleTable({
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
     # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
-    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
@@ -420,7 +427,7 @@ MODULES = ModuleTable({
     "component-families": _app("packages/library/component-families", "model"),
     "library-pairing": _app("packages/library/library-pairing"),
     "library-store": _app("packages/library/library-store", "layers", "sha256", "library-pairing"),  # content hashes, 3D blob table, health checks (library-management)
-    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance"),
+    "library": _app("packages/library/library-panel", "model", "parts", "component-families", "library-store", "wire-edit", "pcb-appearance", "board-edit"),
     # Package families for the wizard (footprint-packages.js installs into whichever loads second).
     "footprint-packages": _app("packages/library/footprint-packages", "spatial", optional=True),
     "footprint-wizard": _app("packages/library/footprint-wizard", "library", "footprint-packages"),

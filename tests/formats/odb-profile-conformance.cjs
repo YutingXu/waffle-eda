@@ -79,7 +79,8 @@ function boardShape(board,cutouts) {
 function tabPanel(cutout) {
   const {project,board} = synthetic();
   if (cutout) boardShape(board,[circle()]);
-  const panel = P.create(project,{board:board.id,rows:1,cols:2,cells:{"0,1":{rotation:90}},...(cutout ? {mill:{radius:.5}} : {})});
+  // The legend is small enough to stand between the marks of this short rail.
+  const panel = P.create(project,{board:board.id,rows:1,cols:2,text:{size:.4},cells:{"0,1":{rotation:90}},...(cutout ? {mill:{radius:.5}} : {})});
   project.documents.push(panel);
   const panelOptions = {...options,panelId:panel.id};
   const {bytes} = ODB.build(project,board.id,panelOptions), result = R.read(bytes), pcb = result.steps.get("pcb"), step = result.steps.get("panel");

@@ -319,11 +319,10 @@ function cylinderModel(r=2,h=5){
     deep.add(`STYLED_ITEM('',(${style}),${cube})`);
     assert.equal(SI.tessellate(deep.text()).stats.faces,6);
   }
-  // load() never throws: errors come back as a result for the bounding-box fallback.
-  let got=null;SI.load("not a step").then(x=>{got=x;});
-  setTimeout(()=>{assert.ok(got&&got.error,"load reports the error");},0);
+  // ensure() never throws: errors come back as a result for the bounding-box fallback.
+  assert.match(SI.ensure("not a step").error,/not an ISO 10303-21/i);
   // The export's own model reader is capped too.
-  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/);
+  assert.throws(()=>S.readModel("garbage"),/not an ISO 10303-21/i);
 }
 // Duplicate STEP instance numbers must not change the source geometry.
 {
@@ -413,8 +412,77 @@ for(const bound of ["none","vertex","seam"]){
   assert.equal(r.stats.spherical,1,bound);assert.equal(r.stats.skipped,0,bound);near(vol(r),4/3*Math.PI*.25**3,1e-3,bound);
   assert.deepEqual([r.bbox[2],r.bbox[5]].map(v=>+v.toFixed(3)),[0,.5],bound);
 }
+// Surfaces a curve makes when it moves along a vector or turns about an axis, and hyperbola and parabola edges.
+{
+  const P=Math.PI,solid=(f,faces)=>{f.shape([f.solid(faces)]);return SI.tessellate(f.text(),{tolerance:.002});},whole=(r,want,name)=>{near(vol(r),want,want*.004,name);assert.equal(r.stats.skipped+r.stats.flat+r.stats.chords,0,name);};
+  const vector=(f,d)=>f.add(`VECTOR('',${f.dir(d)},2.)`),moved=(f,c)=>f.add(`SURFACE_OF_LINEAR_EXTRUSION('',${c},${vector(f,[0,0,1])})`);
+  const turned=(f,c)=>f.add(`SURFACE_OF_REVOLUTION('',${c},${f.add(`AXIS1_PLACEMENT('',${f.point([0,0,0])},${f.dir([0,0,1])})`)})`);
+  const ring=(f,v,r,z)=>f.edge(v,v,f.circle(r,[0,0,z])),down=(f,z)=>f.plane([0,0,z],[0,0,-1]);
+  // A wall between two equal closed curves, from z 0 to 5.
+  const tube=(curve,from,surface)=>{
+    const f=new StepModel(),a=[...from,0],b=[...from,5],v=f.vertex(a),w=f.vertex(b),c=curve(f,0),low=f.edge(v,v,c),high=f.edge(w,w,curve(f,5)),seam=f.edge(v,w,f.line(a,b));
+    return solid(f,[f.face(surface(f,c),[f.loop([low,seam,"-"+high,"-"+seam])]),f.face(down(f,0),[f.loop(["-"+low])]),f.face(f.plane([0,0,5]),[f.loop([high])])]);
+  };
+  const circle=(f,z)=>f.circle(6,[0,0,z]);
+  whole(tube((f,z)=>f.add(`ELLIPSE('',${f.axes([0,0,z])},10.,4.)`),[10,0],moved),P*40*5,"a moved ellipse");
+  whole(tube(circle,[6,0],moved),P*36*5,"a moved circle");
+  whole(tube(circle,[6,0],f=>turned(f,f.line([6,0,0],[6,0,5]))),P*36*5,"a turned line");
+  // A surface that is not read is drawn flat or left out, and the result says so.
+  const offset=tube(circle,[6,0],f=>f.add(`OFFSET_SURFACE('',${f.add(`CYLINDRICAL_SURFACE('',${f.axes()},5.)`)},1.,.F.)`));
+  assert.equal(offset.stats.flat+offset.stats.skipped,1);
+  {
+    const f=new StepModel(),c=f.add(`OFFSET_SURFACE('',${f.plane()},1.,.F.)`);f.shape([f.sheet([f.face(c,[f.polygon([[0,0,0],[1,0,0],[1,1,0]])])])]);const r=SI.tessellate(f.text());
+    assert.equal(r.stats.flat,1);assert.match(r.notes.join(),/1 OFFSET_SURFACE could not be followed; the faces on them are drawn flat/);
+  }
+  // Half an ellipsoid: the curve crosses the axis, and the seam tells which of its halves is meant.
+  for(const side of [1,-1]){
+    const f=new StepModel(),v=f.vertex([6*side,0,0]),top=f.vertex([0,0,3]),base=f.edge(v,v,f.circle(6,[0,0,0],[0,0,1],[side,0,0])),c=f.add(`ELLIPSE('',${f.axes([0,0,0],[0,-side,0],[side,0,0])},6.,3.)`),seam=f.edge(v,top,c);
+    whole(solid(f,[f.face(turned(f,c),[f.loop([base,seam,"-"+seam])]),f.face(down(f,0),[f.loop(["-"+base])])]),2/3*P*36*3,"half an ellipsoid");
+  }
+  // Tori whose tube just reaches the axis, and goes past it.
+  {
+    const f=new StepModel(),v=f.vertex([4,0,0]),w=f.vertex([2,0,2]),big=ring(f,v,4,0),small=ring(f,w,2,2),seam=f.edge(v,w,f.circle(2,[2,0,0],[0,-1,0]));
+    whole(solid(f,[f.face(f.add(`TOROIDAL_SURFACE('',${f.axes()},2.,2.)`),[f.loop([big,seam,"-"+small,"-"+seam])]),f.face(down(f,0),[f.loop(["-"+big])]),f.face(f.plane([0,0,2]),[f.loop([small])])]),P*(8+16/3+2*P*2),"a horn torus");
+    const g=new StepModel(),z=Math.sqrt(21),[low,high]=[-z,z].map(z=>g.vertex([0,0,z])),out=g.edge(low,high,g.circle(5,[2,0,0],[0,-1,0]));
+    // By Pappus, half of the tube's section on either side of its widest circle, less what lies past the axis.
+    let want=0;for(let i=0,n=20000;i<n;i++){const h=5*(i+.5)/n,q=Math.sqrt(25-h*h);want+=2*P*((2+q)**2-(h>z?(2-q)**2:0))*5/n;}
+    whole(solid(g,[g.face(g.add(`DEGENERATE_TOROIDAL_SURFACE('',${g.axes()},2.,5.,.T.)`),[g.loop([out,"-"+out])])]),want,"a spindle torus");
+  }
+  // A bead round a rod, its rims splines of 16 arcs as many tools write a circle: as many triangles as its shape needs.
+  {
+    const f=new StepModel(),n=16,k=4/3*Math.tan(P/n/2),at=(r,z,i,t=0)=>{const a=2*P*i/n;return [r*(Math.cos(a)-t*Math.sin(a)),r*(Math.sin(a)+t*Math.cos(a)),z];};
+    const rim=(r,z)=>f.add(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${[at(r,z,0),...Array.from({length:n},(_,i)=>[at(r,z,i,k),at(r,z,i+1,-k),at(r,z,i+1)]).flat()].map(p=>f.point(p))}),.UNSPECIFIED.,.T.,.F.,(${Array.from({length:n+1},(_,i)=>i%n?3:4)}),(${Array.from({length:n+1},(_,i)=>i+".")}),.UNSPECIFIED.)`);
+    const [v,w]=[-.4,.4].map(z=>f.vertex([3.3,0,z])),low=f.edge(v,v,rim(3.3,-.4)),high=f.edge(w,w,rim(3.3,.4)),c=f.circle(.5,[3,0,0],[0,-1,0]),seam=f.edge(v,w,c);
+    f.shape([f.solid([f.face(turned(f,c),[f.loop([low,seam,"-"+high,"-"+seam])]),f.face(down(f,-.4),[f.loop(["-"+low])]),f.face(f.plane([0,0,.4]),[f.loop([high])])])]);
+    let want=0;for(let i=0;i<2000;i++)want+=P*(3+Math.sqrt(.25-(-.4+.8*(i+.5)/2000)**2))**2*.8/2000;
+    const r=SI.tessellate(f.text());near(vol(r),want,want*.01,"a bead");assert.equal(r.stats.skipped,0);assert.ok(r.stats.triangles<600,"a bead takes "+r.stats.triangles+" triangles");
+  }
+  // A cone cut by a plane beside its axis, and a wall bent like a parabola, whichever way the edge says it runs.
+  {
+    const f=new StepModel(),x=Math.sqrt(32),a=f.vertex([x,2,0]),b=f.vertex([-x,2,0]),arc=f.edge(a,b,f.circle(6)),cut=f.edge(a,b,f.add(`HYPERBOLA('',${f.axes([0,2,8],[0,1,0],[0,0,-1])},${8/3},2.)`)),base=f.edge(b,a,f.line([-x,2,0],[x,2,0]));
+    whole(solid(f,[f.face(f.add(`CONICAL_SURFACE('',${f.axes([0,0,0],[0,0,-1])},6.,${Math.atan(.75)})`),[f.loop([arc,"-"+cut])]),f.face(down(f,0),[f.loop(["-"+arc,"-"+base])]),f.face(f.plane([0,2,0],[0,-1,0]),[f.loop([base,cut])])]),64.0999,"a cone cut by a plane");
+    const g=new StepModel(),at=[[6,0,0],[-6,0,0],[6,0,5],[-6,0,5]],v=at.map(p=>g.vertex(p)),bow=z=>g.add(`PARABOLA('',${g.axes([0,9,z],[0,0,-1],[0,-1,0])},1.)`);
+    const p=[g.edge(v[0],v[1],bow(0)),g.edge(v[2],v[3],bow(5))],l=[[1,0],[3,2],[0,2],[1,3]].map(([i,j])=>g.edge(v[i],v[j],g.line(at[i],at[j])));
+    whole(solid(g,[g.face(moved(g,bow(0)),[g.loop([p[0],l[3],"-"+p[1],"-"+l[2]])]),g.face(g.plane([0,0,0],[0,-1,0]),[g.loop([l[0],l[2],"-"+l[1],"-"+l[3]])]),g.face(down(g,0),[g.loop(["-"+p[0],"-"+l[0]])]),g.face(g.plane([0,0,5]),[g.loop([p[1],l[1]])])]),360,"a parabolic wall");
+  }
+}
+// Damaged records: a coordinate past single precision costs its faces, a list that is none costs its items.
+{
+  const f=new StepModel();f.shape([f.solid([f.face(f.plane(),[f.polygon([[0,0,0],[1,0,0],[1,1,0]])]),f.face(f.plane(),[f.polygon([[0,0,0],[1e300,0,0],[1,1,0]])])])]);const r=SI.tessellate(f.text());
+  assert.equal(r.stats.skipped,1);assert.deepEqual(r.bbox,[0,0,0,1,1,0]);assert.match(r.notes.join(),/1 faces could not be read/);
+  const g=new StepModel(),shell=/(#\d+)=CLOSED/.exec((g.solid([g.face(g.plane(),[g.polygon([[0,0,0],[1,0,0],[1,1,0]])])]),g.lines.join("\n")))[1];
+  const top=g.shape([g.add(`SHELL_BASED_SURFACE_MODEL('',${shell})`),g.add(`BREP_WITH_VOIDS('',${shell},${shell})`),...g.mapped(g.add(`SHAPE_REPRESENTATION('',${shell},#2)`),[0,0,0])]);g.product(top,"part");
+  assert.equal(SI.tessellate(g.text()).stats.faces,1);
+}
 // The byte cap bounds a real file, not the entity cap: a 23.6 MB board model holds 430,000 entities (55 bytes each).
 assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is not refused for its entity count");
+// Every model of a board is read once, however many it has: a check over 100 models finds them all read by the one before.
+{
+  const texts=Array.from({length:100},(_,i)=>{const f=new StepModel();f.shape([f.cube(1+i/100)]);return f.text();});
+  const first=texts.map(t=>SI.ensure(t));
+  assert.ok(first.every(r=>r.parts.length));
+  assert.ok(texts.every((t,i)=>SI.cached(t)===first[i]&&SI.ensure(t)===first[i]),"no result was dropped for another");
+}
 // 6. Speed: a 400-hole plate.
 {
   const doc=A.sheet("pcb","Big");doc.outline=[[0,0],[200,0],[200,200],[0,200]];

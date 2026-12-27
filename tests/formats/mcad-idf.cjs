@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const {pointSeg} = require("../support/segment-distance.cjs");
 require("../support/app-source-paths.cjs").need("WaffleMCAD", "WafflePCBEdit");
 require("./mcad-board.js");
-const MC = WaffleMCAD, F = WaffleIDF;
+// Most cases read the board file alone. A library without packages stands in, so that only the case below meets the note on a missing one.
+const MC = WaffleMCAD, F = {...WaffleIDF, read: (emn, emp = "\n", trace) => WaffleIDF.read(emn, emp, trace)};
 const DATE = "2026-11-19T12:00:00Z";
 {
   const p = mcadBoard(), d = p.documents[0];
@@ -34,9 +35,9 @@ const DATE = "2026-11-19T12:00:00Z";
   assert.match(w.emn.text, /\n0 55 0 90\n|\n0 60 -5 -90\n|\n0 55 0 -90\n|\n0 60 -5 90\n/, "the rounded corner is an arc record");
   assert.match(w.emn.text, /3\.2 4 -36 NPTH BOARD MTG ECAD/);
   assert.match(w.emn.text, /"R0603" "res_0\.5" "R1"\n10 -10 0 0 TOP PLACED/);
-  assert.match(w.emn.text, /"QFN16" "qfn_0\.9" "U1"\n40 -12 0 270 BOTTOM PLACED/);
+  assert.match(w.emn.text, /"QFN16" "qfn_0\.9" "U1"\n40 -12 0 90 BOTTOM PLACED/);
   assert.match(w.emn.text, /"JST-2" "conn_6" "J1"\n45 -32 0 180 TOP ECAD/, "a locked part is ECAD-owned");
-  assert.match(w.emn.text, /\.PLACE_KEEPOUT ECAD\nBOTH 2\.5\n/); assert.match(w.emn.text, /\.ROUTE_KEEPOUT ECAD\nTOP\n/);
+  assert.match(w.emn.text, /\.PLACE_KEEPOUT ECAD\nBOTH 0\n/, "an area from the board up to 2.5 mm leaves no part room"); assert.match(w.emn.text, /\.ROUTE_KEEPOUT ECAD\nTOP\n/);
   assert.match(w.emp.text, /\.ELECTRICAL\n"QFN16" "qfn_0\.9" MM 0\.9\n0 /);
   const copy = mcadBoard();
   assert.deepEqual(F.write(copy, copy.documents[0], {date: DATE}).emn.text, w.emn.text, "deterministic");
@@ -44,13 +45,13 @@ const DATE = "2026-11-19T12:00:00Z";
   const des = F.read(w.emn.text, w.emp.text);
   assert.equal(des.parts.length, 3); assert.equal(des.board.cutouts.length, 1); assert.ok(Math.abs(des.board.thickness - 1.6) < 0.01);
   assert.deepEqual(MC.compare(p, d, des).map(x => x.label), []);
-  // An MCAD edit: R1 moved and turned, U1 flipped to the top, a new mounting hole, the board 2 mm taller, the keep-out 4 mm high.
+  // An MCAD edit: R1 moved and turned, U1 flipped to the top, a new mounting hole, the board 2 mm taller, the keep-out only for parts over 4 mm.
   const edited = w.emn.text
     .replace("10 -10 0 0 TOP PLACED", "11 -9 0 45 TOP PLACED")
-    .replace("40 -12 0 270 BOTTOM PLACED", "40 -12 0 0 TOP PLACED")
+    .replace("40 -12 0 90 BOTTOM PLACED", "40 -12 0 0 TOP PLACED")
     .replace(".END_DRILLED_HOLES", "2.5 30 -2 NPTH BOARD MTG MCAD\n.END_DRILLED_HOLES")
     .replace(/\n0 0 -40 0\n/g, "\n0 0 -42 0\n").replace(/\n0 60 -40 0\n/g, "\n0 60 -42 0\n")
-    .replace("BOTH 2.5\n", "BOTH 4\n");
+    .replace("BOTH 0\n", "BOTH 4\n");
   const {proposals} = MC.receive(p, d, F.read(edited, w.emp.text), {file: "x.emn"});
   const kinds = proposals.map(x => x.kind + ":" + (x.ref || "")).sort();
   assert.deepEqual(kinds, ["hole-add:", "keepout-change:", "outline:", "place:R1", "place:U1"], JSON.stringify(kinds));
@@ -58,10 +59,22 @@ const DATE = "2026-11-19T12:00:00Z";
   for (const x of proposals) MC.accept(p, d, x.id);
   assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(x => x.label), [], "the board matches the edited IDF");
   assert.ok(d.outline.some(q => q[1] === 42));
-  assert.deepEqual(d.items.find(i => i.id === "k1").mcadZ, [0, 4]);
+  assert.deepEqual(d.items.find(i => i.id === "k1").mcadZ, [4, null]);
   // A hole removed in MCAD is proposed for removal (IDF is a full data set).
   const removed = F.write(p, d, {date: DATE}).emn.text.replace(/\n3\.2 4 -36 NPTH BOARD MTG ECAD/, "");
   assert.deepEqual(MC.compare(p, d, F.read(removed)).map(x => x.kind), ["hole-remove"]);
+}
+// A cutout cut short is not one MCAD removed, nor is a slot, which IDF has as a cutout.
+{
+  const p = mcadBoard(), d = p.documents[0];
+  d.items.push({id: "s1", kind: "pad", number: "", x: 10, y: 34, w: 4, h: .8, drill: .8, slotLength: 4, shape: "round", layer: "Multi", net: "", plated: false});
+  const w = F.write(p, d, {date: DATE});
+  for (const [loop, cut] of [["1", () => ""], ["2", () => ""], ["1", (l, n) => n === 2 ? l.replace(/ \S+$/, "") : l]]) {
+    let n = 0;
+    const text = w.emn.text.split("\n").map(l => !new RegExp("^" + loop + " \\S+ \\S+ \\S+$").test(l) || ++n < 2 ? l : cut(l, n)).join("\n"), labels = MC.compare(p, d, F.read(text, w.emp.text)).map(x => x.label);
+    assert.ok(n > 1 && labels.length === 1, labels.join("|"));
+    assert.match(labels[0], /^A cutout of the board could not be read, so the board keeps its own cutouts, and holes missing/);
+  }
 }
 // A stray line in .PLACEMENT is skipped alone: it must not pair with the next component's name record.
 {
@@ -261,6 +274,27 @@ const DATE = "2026-11-19T12:00:00Z";
   area("a1", 2, "other", [0, 3]); area("a2", 8, "component", [2, 5]); area("a3", 14, "via", [0, 1]); area("a4", 20, "keepin", [1, 4]);
   p.library.find(x => x.id === "conn").footprint.pads.push({number: "3", x: 0, y: -1.5, w: 2, h: 1, drill: .6, slotLength: 1.6, shape: "oval"});
   for (const o of [{}, {pinHoles: true, vias: true}]) { const w = F.write(p, d, {date: DATE, ...o}); assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), []); }
+}
+// A keep-in is a .PLACE_OUTLINE. The area of a named group of components is none; an unnamed one is a keep-in of Waffle 0.8.7.
+{
+  const p = mcadBoard(), d = p.documents[0], ring = "0 50 -10 0\n0 55 -10 0\n0 55 -5 0\n0 50 -10 0\n";
+  Object.assign(d.items.find(i => i.id === "k1"), {mcadKind: "keepin", mcadZ: [0, 5]});
+  const w = F.write(p, d, {date: DATE});
+  assert.match(w.emn.text, /\.PLACE_OUTLINE ECAD\nBOTH 5\n0 /); assert.doesNotMatch(w.emn.text, /PLACE_REGION/);
+  assert.deepEqual(MC.compare(p, d, F.read(w.emn.text)), []);
+  const region = first => MC.compare(p, d, F.read(w.emn.text.replace(".PLACEMENT", ".PLACE_REGION MCAD\n" + first + "\n" + ring + ".END_PLACE_REGION\n.PLACEMENT"))).map(x => x.label);
+  assert.deepEqual(region('TOP "POWER"'), ["Areas for groups of components were not read: POWER."]);
+  assert.deepEqual(region('TOP "" 4'), ["New keep-in up to 4 mm"]);
+  // An area that can't be read is no removal.
+  assert.deepEqual(MC.compare(p, d, F.read(w.emn.text.replace(/(\.PLACE_OUTLINE ECAD\nBOTH 5\n)[^.]*?(\.END)/, "$10 5 -5 0\n0 9 -5 0\n$2").replace(/(BOTH 5\n)[\s\S]*?(\.END_PLACE_OUTLINE)/, "$10 5 -5 0\n0 9 -5 0\n$2"))).map(x => x.kind), ["info"]);
+  // The board file alone says that heights were not compared.
+  assert.match(MC.compare(p, d, WaffleIDF.read(w.emn.text)).map(x => x.label).join(), /^Component heights are in the library file \(\.emp\)/);
+}
+// Two boards of one name get files of their own.
+{
+  const p = mcadBoard(), e = {...mcadBoard().documents[0], id: "pcb2"};
+  p.documents.push(e);
+  assert.deepEqual([F.write(p, p.documents[0], {date: DATE}).emn.name, WaffleIDX.baseline(p, e, {date: DATE}).name], ["Board-pcb1.emn", "Board-pcb2-baseline.idx"]);
 }
 // A tool that writes curves as short lines, or some as arcs and some as lines: runs of lines are fitted, the file's arcs stay.
 {

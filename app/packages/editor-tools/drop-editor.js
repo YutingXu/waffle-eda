@@ -135,17 +135,24 @@ globalThis.WaffleDropEditor = (() => {
     catch (error) {report(host,error); return false;}
   }
 
-  async function prepareModel(host, hit, input, signal) {
+  // file: what was dropped, when it can be read again.
+  async function prepareModel(host, hit, input, signal, file) {
     const def = host.defs().get(hit.item.def);
     const client = await L.need("WaffleTranslatorClient");
-    const result = await client.import([input],{translator:"step",transferInput:true,signal});
+    const result = await client.import([file ? await client.open(file, input.bytes) : input],{translator:"step",signal});
     const read = result.provenance?.files?.[0], mesh = result.provenance?.mechanical?.mesh;
     if (!read?.bytes || mesh?.error) throw Error(mesh?.error || "The STEP model could not be read.");
     const data = G.WaffleDropData || await L.need("WaffleDropData");
-    const next = data.model(def.footprint.model3d,input.name,new TextDecoder().decode(read.bytes));
+    const next = data.model(def.model3d || def.footprint.model3d,(await client.read(input.name,read.bytes)).modelFile);
     const step = await L.need("WaffleSTEPImport");
-    if (mesh) step.remember(next.stepText,mesh);
-    return editPlan(()=>host.edit(()=>{def.footprint.model3d = next;},"Attach STEP model",[{library:[def]}]));
+    if (mesh && next.stepText) step.remember(next.stepText,mesh);
+    return editPlan(()=>{
+      const rows = data.attach(host.project(),def,next), docs = [...new Set(rows.slice(1).map(row=>row.doc))].filter(Boolean);
+      return host.edit(()=>{for (const {owner,path,after} of rows) {
+        const at = path.slice(0,-1).reduce((value,key)=>value[key],owner), key = path.at(-1);
+        if (after) at[key] = after; else delete at[key];
+      }},"Attach STEP model",[{library:[def]},...docs.map(doc=>({doc,items:rows.filter(row=>row.doc === doc).map(row=>row.owner)}))]);
+    });
   }
 
   async function prepareLibrary(host,doc,point,file,signal,check,load) {
@@ -262,7 +269,7 @@ globalThis.WaffleDropEditor = (() => {
       "open-pdf":openDatasheet,
       "insert-image":media,
       "place-library":({signal,check})=>prepareLibrary(host,doc,hit.point,files[0],signal,check,load),
-      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal),
+      "attach-model":({inputs,signal})=>prepareModel(host,hit,inputs[0],signal,!load && files[0]),
       "import-table":async ({inputs})=>{
         const data = G.WaffleDropData || await L.need("WaffleDropData");
         const item = hit.item, prepared = data.table(item,inputs[0].bytes);

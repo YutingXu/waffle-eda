@@ -480,14 +480,7 @@ globalThis.WaffleInspectorHost = (() => {
             const footprint = parent => {
               const fp = activeFp(), fps = A.footprintsOf(def);
               if (fps.length > 1) {
-                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => {
-                  if (pcbEdit && !pcbEdit.guardLocked([item.id], "Change footprint")) { inspect(); return; }
-                  editItem(() => {
-                    const isDef = def.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(v).trim().toUpperCase();
-                    if (isDef) delete item.footprintName; else item.footprintName = v;
-                    if (item.pinNets) { const next = A.resolveFootprint(def, item); const keep = new Set((next?.pads || []).map(p => String(p.number))); item.pinNets = Object.fromEntries(Object.entries(item.pinNets).filter(([k]) => keep.has(k))); }
-                  });
-                }, {values: fps.map(f => f.name)});
+                const fpSel = field(parent, "Footprint", fp?.name || fps[0].name, v => set("footprintName", v), {values: fps.map(f => f.name)});
                 fpSel.dataset.partFootprint = "1";
               } else row(parent, "Footprint", fp?.name || def.name);
               return parent.lastChild;
@@ -553,7 +546,7 @@ globalThis.WaffleInspectorHost = (() => {
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (item.kind === "track") inspectMeander(panel, d, [item]);
         if (item.kind === "part") {
-          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, info: h.info, group, definition: i => defs.get(i.def)});
+          const extend = (inspector, target) => inspector.extend(target, item, def, {pcb, unit: h.unit(), edit: editItem, set, info: h.info, group, definition: i => defs.get(i.def)});
           if (G.WafflePartInspector) bound(() => extend(G.WafflePartInspector, s));
           else { if (formBuilding) formBuilding.ok = false; G.WaffleLazy?.appendOnLoad("WafflePartInspector", s, extend, h.info); }
           if (board) last = () => bound(() => G.WaffleSupportPlaceUI?.inspect?.(panel, item));

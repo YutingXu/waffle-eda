@@ -449,14 +449,21 @@ def validate(schema, value, where="arguments", *, butter=False):
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
 
+# The translators that write the shape or the height of a part (part-models.js writers).
+MODEL_WRITERS = ("step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad")
+# The tools whose checks measure the bodies of parts where a rule or an enclosure asks for it.
+MODEL_CHECKS = ("run_drc", "check", "release")
+MEASURES = (b'"componentClearance"', b'"componentHeight"', b'"enclosure"')
+
+
 def export_needs_models(name, args):
-    if name == "export_altium" or name == "export_step":
+    if name in ("export_altium", "export_step", "export_kicad", "export_idx", "mcad_status", "import_mcad_changes"):
         return True
     if name != "export_design":
         return False
     translator = args.get("translator")
     if translator not in ("step", "glb"):
-        return translator == "altium"
+        return translator in MODEL_WRITERS
     options = args.get("options", {})
     # A step with references receives full schema validation after they are resolved.
     if not isinstance(options, dict) or set(options) == {"$ref"}:
@@ -475,6 +482,7 @@ class Automation:
         self.loaded = None  # (digest, worker generation) held by the engine
         self.calculation_documents = set()
         self.loaded_models = False
+        self.measures_models = False
         self.revisions_loaded = None  # self.loaded when the frozen revisions' chunks joined the engine's project
         self.pipeline = None
         self.butter_enabled = getattr(server, "butter_enabled", frozenset())
@@ -885,7 +893,7 @@ class Automation:
         tool("panelize", "Create or update a panel document (an embedded array that references a board, so board edits flow into it): rows x columns, spacing, "
              "rotation, rails, mouse-bite tab routing or V-score, fiducials, tooling holes and rail text. Returns the layout and an approximate panel check "
              "(tab and mouse-bite spacing, V-score copper clearance, minimum panel size for the fab profile). generate also writes the panel Gerber, drill "
-             "(mouse bites as NPTH, V-score on GM2) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
+             "(mouse bites as NPTH, V-score on its own mechanical layer) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
              dict(document_id=DOC, panel_id={"type": "string", "maxLength": 256, "description": "Update this panel (ID or name) instead of creating one."},
                   name={"type": "string", "maxLength": 120}, rows={"type": "integer", "minimum": 1, "maximum": 30}, cols={"type": "integer", "minimum": 1, "maximum": 30},
                   spacing={"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between boards in mm (0 for V-score)."},
@@ -1566,6 +1574,7 @@ class Automation:
         self.loaded = None
         self.loaded_size = 0
         self.loaded_models = False
+        self.measures_models = False
         self.calculation_documents = set()
         self.tools = self.build_tools()
 
@@ -1619,6 +1628,7 @@ class Automation:
         if src is not None and (self.loaded is None or self.loaded[0] != server.digest or needs_models):
             self.loaded = None
             self.loaded_size = len(src)
+            self.measures_models = any(mark in src for mark in MEASURES)
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
@@ -1728,6 +1738,8 @@ class Automation:
         reuse = butter_binding is not None and (butter_binding[1]["kind"] == "edit" or butter_binding[2] in ("read", "plan"))
         scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
+        if self.server.folder and name in MODEL_CHECKS and self.measures_models and not self.loaded_models:
+            runner = self.sync(**{**scope, "models": True})
         self.check_source(args)
         is_pure_query_read = (
             butter_binding is not None
@@ -2562,8 +2574,9 @@ class Automation:
             options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
-        if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
-                "export_design", {"translator": translator, "options": options}):
+        if self.server.folder and not self.loaded_models and (
+                any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None
+                else export_needs_models("export_design", {"translator": translator, "options": options})):
             body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
@@ -3458,8 +3471,11 @@ class Automation:
             if not refs[i]:
                 validate(self.schema(step["tool"]), args, "steps[%d].args" % i)
         models = any(export_needs_models(step["tool"], step.get("args", {})) for step in steps)
+        checks = any(step["tool"] in MODEL_CHECKS for step in steps)
         scope = {"models": models, "write": a.get("mode") == "write"} if self.server.folder else {}
         runner = self.sync(**scope)
+        if self.server.folder and checks and self.measures_models and not self.loaded_models:
+            runner = self.sync(**{**scope, "models": True})
         self.check_source(a)
         self.pipeline = []
         results = []

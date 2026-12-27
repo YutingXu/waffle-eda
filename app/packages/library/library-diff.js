@@ -175,15 +175,18 @@ globalThis.WaffleLibraryDiff = (() => {
     const all = !refs || users.every(u => !u.variant && refs.includes(u.item.ref));
     if (all) return {...Lib.updateFromLibrary(project, def, lib, src, {touched}), def: def.id};
     const pick = new Set(refs), selected = users.filter(u => !u.variant && pick.has(u.item.ref));
-    const bottom = selected.find(u => u.mirrored), B = globalThis.WaffleBoardEdit;
+    const bottom = selected.some(u => u.doc.kind === "pcb" && u.item.layer === "Bottom"), B = globalThis.WaffleBoardEdit;
     if (bottom && !B) throw Error("The bottom-side footprint could not be prepared.");
     const next = JSON.parse(JSON.stringify(src));
     next.id = A().id(); delete next.rev;
     next.libraryRef = Lib.libraryRefFor(lib, src);
     Lib.replaceDef(project, next, {touched});
-    const mirrors = [], mirrored = bottom && B.counterpart(project, next, null, {inner: B.innerCount(bottom.doc, new Map(project.library.map(x => [x.id, x]))), library: mirrors});
+    const mirrors = [];
+    for (const u of selected) {
+      if (bottom && u.doc.kind === "pcb") B.redefine(u.doc, project, u.item, next, mirrors); else u.item.def = next.id;
+      touched?.push({doc: u.doc, items: [u.item], ...(u.doc.pcbDrawing?.annotations?.[u.item.sourceRecord] && {fields: ["pcbDrawing"]})});
+    }
     if (mirrors.length) touched?.push({library: mirrors});
-    for (const u of selected) { u.item.def = u.mirrored ? mirrored.id : next.id; touched?.push({doc: u.doc, items: [u.item]}); }
     return {...Lib.updateParts(project, next, {oldDef: def, touched}), def: next.id, split: true};
   }
   const revs = (def, src) => "rev " + (def.libraryRef?.rev || 1) + " → rev " + (src.rev || 1);
@@ -295,6 +298,7 @@ globalThis.WaffleLibraryDiff = (() => {
     const apply = selectedOnly => d => {
       const chosen = entries.filter(e => !keep.has(e));
       let done = 0, lost = 0, joined = 0;
+      const bodies = [];
       const label = many ? "Update " + chosen.length + " components from library" : "Update " + first.def.name + " (" + revs(first.def, first.src) + ")";
       try {
         if (project() !== owner || revision !== ctx.revision?.() || o.current && !o.current()) throw Error("The project or library changed. Reopen the update review.");
@@ -312,11 +316,11 @@ globalThis.WaffleLibraryDiff = (() => {
             const refs = refsOf(e);
             if (refs && !refs.length) continue;
             const r = applyUpdate(project(), live, e.lib, e.src, refs, touched);
-            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0;
+            done++; lost += r.disconnected?.length || 0; joined += r.joinedNets?.length || 0; bodies.push(...r.bodies);
           }
         }, label, () => touched.length ? touched : [{fields: []}]);
       } catch (err) { return fail(d, err); }
-      ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") : "Nothing was updated.");
+      ctx.info?.(done ? label + (lost ? " · ⚠ " + lost + " pin(s) now unconnected" : "") + (joined ? " · ⚠ " + joined + " net merge(s)" : "") + (bodies.length ? " · " + WaffleBoardEdit.lostBodies(bodies) : "") : "Nothing was updated.");
       o.done?.();
     };
     return WaffleShell.dialog({

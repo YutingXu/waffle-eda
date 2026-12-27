@@ -306,18 +306,7 @@ globalThis.WafflePartInspector = (() => {
     const ownFootprints = fps.length > 1 && !section.querySelector('select[data-part-footprint]');
     if (ownFootprints) {
       const currentName = activeFp?.name || fps[0].name || "";
-      const onChange = nextName => edit(p => {
-        const isDef = def?.footprint && String(def.footprint.name || "").trim().toUpperCase() === String(nextName).trim().toUpperCase();
-        if (isDef) delete p.footprintName;
-        else p.footprintName = nextName;
-        if (pcb && p.pinNets) {
-          const nextFp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, p) : null;
-          if (nextFp) {
-            const keep = new Set((nextFp.pads || []).map(pad => String(pad.number)));
-            p.pinNets = Object.fromEntries(Object.entries(p.pinNets).filter(([k]) => keep.has(k)));
-          }
-        }
-      });
+      const onChange = name => ctx.set("footprintName", name);
       const K = globalThis.WaffleUIKit;
       if (K?.select && K?.propRow) {
         const sel = K.select(fps.map(f => [f.name, f.name]), {value: currentName, label: "Footprint", onChange});

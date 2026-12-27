@@ -301,10 +301,12 @@ globalThis.WaffleDrawing = (() => {
         const b = shown(view);
         if (!b) return null;
         const s = sig(b), hit = cache.iso.get(b.id);
-        if (hit && hit.sig === s && hit.project === project) return hit.I;
-        let I = null;
-        try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
-        cache.iso.set(b.id, {sig: s, I, project});
+        let I = hit && hit.sig === s && hit.project === project ? hit.I : undefined;
+        if (I === undefined) {
+          try { I = V().isometric(project, b, {variant: o.variant}); } catch (e) { I = null; ctx.problem?.("3D view: " + e.message); }
+          cache.iso.set(b.id, {sig: s, I, project});
+        }
+        for (const note of I?.notes || []) ctx.problem?.("3D view: " + note);
         return I;
       },
       // Component heights for section views (from the 3D export), per board revision.

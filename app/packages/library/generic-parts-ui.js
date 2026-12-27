@@ -174,6 +174,7 @@ globalThis.WaffleGenericPartsUI = (() => {
     const touched = GP().touching(host.project(), part);
     let r = null;
     try { ctx.edit(() => { r = fn(host.project()); }, label, () => touched(r === true || !!r && !r.regenerated, r?.library)); } catch (e) { ctx.info?.(e.message); }
+    if (r?.bodies?.length) ctx.info?.(WaffleBoardEdit.lostBodies(r.bodies));
     return r;
   }
   // Place Generic Component and Place Placeholder: the families as radio rows in the side list, the chosen family's

@@ -123,7 +123,7 @@ function scratch(){
   const sR=sch.items.find(i=>i.ref==="R1"),bR=parts(pcb).find(i=>i.ref==="R1");
   sR.ref="R7";sR.value="4k7";sR.parameters={TOLERANCE:"1%"};
   const big={...A.clone(p.library.find(d=>d.id==="std-r")),id:"r-1206",name:"Resistor 1206"};big.footprint.name="R_1206";big.footprint.pads.forEach(q=>q.x*=2);p.library.push(big);
-  sR.def="r-1206";
+  sR.def="r-1206";bR.height=7;
   for(const l of sch.items)if(l.kind==="netlabel"&&l.text==="VOUT")l.text="SENSE";
   pcb.items.push({id:"t1",kind:"track",points:[[1,1],[2,1]],width:.25,layer:"Top",net:"VOUT"});
   pcb.items.push({id:"x1",kind:"part",def:"std-tp",ref:"TP9",value:"",link:"zz",x:5,y:5,angle:0,pinNets:{"1":"OLD"}});
@@ -141,7 +141,7 @@ function scratch(){
   assert.ok(plan.issues.some(i=>/Net OLD/.test(i)&&/kept/.test(i)));
   assert.equal(E.plan(p,{board:pcb.id,removeExtras:true}).changes.find(x=>x.action==="removeComponent").selected,true);
   const r=E.execute(p,plan);assert.equal(r.failed,0,JSON.stringify(r.rows.filter(x=>x.state==="failed")));
-  assert.equal(bR.ref,"R7");assert.equal(bR.def,"r-1206");assert.equal(bR.parameters.TOLERANCE,"1%");assert.equal(bR.pinNets["2"],"SENSE");
+  assert.equal(bR.ref,"R7");assert.equal(bR.def,"r-1206");assert.equal(bR.height,undefined,"the height of the old package goes with it");assert.equal(bR.parameters.TOLERANCE,"1%");assert.equal(bR.pinNets["2"],"SENSE");
   assert.equal(pcb.items.find(i=>i.id==="t1").net,"SENSE","routed copper follows a renamed net");
   assert.ok(pcb.items.some(i=>i.id==="x1"),"unticked removal keeps the footprint");
   assert.ok(pcb.items.some(i=>i.id==="x2"));
@@ -290,6 +290,19 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   const d=p.library.find(x=>x.id===bR.def);assert.equal(d.mirrorOf,"r-1206");assert.equal(bR.layer,"Bottom");
   assert.equal(byAction(E.plan(p,{board:pcb.id}),"footprint").length,0);
 }
+// A bottom part of an imported board has its footprint turned over top to bottom, the new one is turned over left to
+// right: the part gets another angle, and its pads stay where they are.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const bR=parts(pcb).find(i=>i.ref==="R1"),std=p.library.find(d=>d.id==="std-r"),half=q=>({...q,x:0-q.x,y:0-q.y,angle:((q.angle||0)+180)%360});
+  const big={...A.clone(std),id:"r-new",name:"R new"};big.footprint.name="R_new";
+  const over=A.pcbMirror.footprint(std.footprint);p.library.push(big,{...A.clone(std),id:"r-below",name:"R below",footprint:{...over,pads:over.pads.map(half)}});
+  Object.assign(bR,{def:"r-below",layer:"Bottom",angle:30});
+  const pads=()=>p.library.find(d=>d.id===bR.def).footprint.pads.map(q=>[q.number,...A.world([q.x,q.y],bR).map(v=>+v.toFixed(6))]),was=pads();
+  sch.items.find(i=>i.ref==="R1").def="r-new";
+  E.execute(p,E.plan(p,{board:pcb.id}));
+  assert.equal(p.library.find(d=>d.id===bR.def).mirrorOf,"r-new");assert.deepEqual(pads(),was);assert.equal(bR.angle,210);
+}
 // M2. Pad rows against a new footprint wait for the footprint change.
 {
   const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
@@ -378,6 +391,31 @@ console.log("PASS v2: schematic from scratch to board in one ECO, dependencies, 
   load(["paste-plan","edit-selection","pcb-edit"]);
   assert.throws(()=>W.deleteItems(p,{designators:["R1"]}),/Name the document/);
   assert.equal(W.deleteItems(p,{designators:["R1"],document:p.documents[0].id}).removed.length,1);
+}
+// A footprint drawn with its pads on the bottom for a part on the top (a contact, a socket) is used as drawn there, and
+// turned over for a part on the bottom.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const [bR,bC]=["R1","C1"].map(ref=>parts(pcb).find(i=>i.ref===ref)),std=p.library.find(d=>d.id==="std-r"),contact={...A.clone(std),id:"contact",name:"Contact"};
+  contact.footprint.name="CONTACT";for(const q of contact.footprint.pads){q.layer="Bottom";q.y=1;}
+  p.library.push(contact);WaffleBoardEdit.flip(pcb,p,[bC.id]);
+  for(const i of sch.items)if(["R1","C1"].includes(i.ref))i.def="contact";
+  E.execute(p,E.plan(p,{board:pcb.id}));
+  const lands=i=>[...new Set(p.library.find(d=>d.id===i.def).footprint.pads.map(q=>q.layer))];
+  assert.equal(bR.def,"contact");assert.deepEqual(lands(bR),["Bottom"]);
+  assert.equal(bC.layer,"Bottom");assert.equal(p.library.find(d=>d.id===bC.def).mirrorOf,"contact");assert.deepEqual(lands(bC),["Top"]);
+}
+// The other way, the component made for the schematic has the footprint as its library draws it, not as an imported bottom part lies.
+{
+  const {p,sch,pcb}=scratch();E.update(p,{board:pcb.id});
+  const bR=parts(pcb).find(i=>i.ref==="R1"),std=p.library.find(d=>d.id==="std-r"),fp={...A.clone(std.footprint),name:"R_board"};for(const q of fp.pads){q.layer="Top";q.y=.25;}
+  const over=A.pcbMirror.footprint(fp);
+  p.library.push({id:"r-below",name:"R below",prefix:"R",category:"KiCad footprints",footprint:{...over,pads:over.pads.map(q=>({...q,x:0-q.x,y:0-q.y,angle:((q.angle||0)+180)%360}))}});
+  Object.assign(bR,{def:"r-below",layer:"Bottom"});
+  const plan=E.plan(p,{board:pcb.id,direction:"sch"}),change=plan.changes.find(c=>c.action==="footprint");assert.ok(change.cloneOf);
+  E.execute(p,plan,[change.id]);
+  const made=p.library.find(d=>d.id===sch.items.find(i=>i.ref==="R1").def);
+  assert.equal(made.footprint.name,"R_board");assert.deepEqual(made.footprint.pads.map(q=>[q.number,q.x,q.y,q.layer]),fp.pads.map(q=>[q.number,q.x,q.y,q.layer]));
 }
 // M4. A board with 2,000 parts and 20,000 tracks validates within the test budget.
 {

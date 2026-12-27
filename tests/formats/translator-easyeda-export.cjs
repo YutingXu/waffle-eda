@@ -336,7 +336,7 @@ async function usedRulesInFirstSave() {
     assert.equal((await prepare(noRules,"pro")).report.kinds.some(k=>k.kind==="Board design rules"),false);
     assert.equal(observations,src.provenance.classRuleDefaults);
     console.log("PASS actual first Save counts only sourced or authored EasyEDA rule dimensions, using typed scopes, historical source and native storage reopens");
-  }finally{C.cancel();cleanup();}
+  }finally{cleanup();}
 }
 // A pour cutout is a hole, shelved or not, a shelved pour has no copper, and filled copper that no pour makes is reported.
 {

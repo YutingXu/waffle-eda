@@ -905,7 +905,10 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.ok([...WaffleIO.streams(sch5.bytes).values()].some(v => holds(v, "|MODELNAME=" + cjkName + "|")), "the symbol library links to the footprint by the plain name");
   assert.equal(WaffleIO.read(sch5.name, sch5.bytes).library[0].footprintName, "基板_Ω_テスト", "and is read back with the footprint's own name");
   const botBack = pcb5Back.library.find(d => d.footprint.name === "BotOrig");
-  assert.equal(botBack.footprint.bodies3d[0].side, "Bottom", "imported Bottom-side PcbDoc -> PcbLib keeps body on Bottom aligned with Bottom pad");
+  // A library footprint is drawn as seen from the top, also one whose only part lies on the bottom of an imported board.
+  const botPad = botBack.footprint.pads[0], botBody = botBack.footprint.bodies3d[0];
+  assert.deepEqual([botPad.layer, botBody.side], ["Top", "Top"], "imported Bottom-side PcbDoc -> PcbLib turns pad and body back together");
+  assert.ok(nearP([botPad.x, botPad.y], [1, -2], 1e-2) && nearP(botBody.at, [1, -2], 1e-2), "the body stays over its pad");
   const topBack = pcb5Back.library.find(d => d.footprint.name === "TopOrig");
   assert.equal(topBack.footprint.bodies3d.length, 1, "mirrorOf Bottom-only placement preserves 3D body on canonical Top footprint");
   assert.equal(topBack.footprint.bodies3d[0].side, "Top", "mirrorOf body is X-reflected back to Top");
@@ -1011,7 +1014,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   const hidRead = WaffleIO.read("hid.SchLib", X.exportSchLib([hidSym]).bytes);
   assert.equal(hidRead.library[0].symbol.shapes.filter(s => s.kind === "path").length, 1, "visible pin retains its lead when overlapping hidden pin precedes it");
 
-  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps body unflipped, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
+  // Round-3 polish checks: Bottom-side TH (no Bottom silk) keeps its body over its pins, same-named footprints with colliding b.modelId + distinct bodyModels do not false-dedup, empty-ring STEP does not embed orphan stream
   const p7 = A.project("Round3Edge");
   p7.library.push(
     {id: "bot-th", name: "BotTH", prefix: "J", value: "TH", footprint: {name: "BotTH", pads: [{number: "1", x: 2.54, y: 0, w: 1.8, h: 1.8, drill: 1.0, layer: "Multi"}], shapes: []}},
@@ -1033,7 +1036,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.equal(pcb7.counts.models, 2, "empty-ring STEP body does not embed an orphan model stream");
   const back7 = WaffleIO.read(pcb7.name, pcb7.bytes);
   const botThBack = back7.library.find(d => d.footprint.name === "BotTH").footprint;
-  assert.equal(botThBack.bodies3d[0].side, "Bottom", "Bottom-side TH footprint without Bottom silk keeps 3D body on Bottom");
+  assert.equal(botThBack.bodies3d[0].side, "Top", "Bottom-side TH footprint without Bottom silk is drawn as seen from the top, its 3D body too");
   assert.ok(nearP(botThBack.bodies3d[0].at, [2.54, 0], 1e-2), "Bottom-side TH footprint does not X-reflect 3D body away from its pins");
 
   // 3g. Round-2 Reviewer B regressions (B3: ASCII export resolveFootprint/displayModes/RECORD=45; B6: PcbLib primary model3d/height gating & footprints-only defs)
@@ -1225,7 +1228,7 @@ const sampleStep = fs.readFileSync(path.join(__dirname, "../fixtures/mcad/tray.s
   assert.deepEqual(settings([{mask: .1}, {mask: .2}, {mask: .2}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .1}, {}, {}]), [[null, null], "Top", 1]);
-  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Bottom", 1]);
+  assert.deepEqual(settings([{mask: .1, below: true}, {mask: .2, below: true}, {mask: .2, below: true}]), [[.2, .2], "Top", 1]);
   assert.deepEqual(settings([{mask: .2}, {mask: .2, below: true}]), [[.2, .2], "Top", 0]);
   // Tenting changes sides with the part.
   const covered = [{}, {below: true, tent: {bottom: true}}, {below: true, tent: {bottom: true}}];

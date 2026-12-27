@@ -192,30 +192,23 @@ globalThis.WaffleAltiumLibraryExport = (() => {
   function collectBoardFootprintExtras(project) {
     const byDef = new Map();
     if (!project?.documents) return byDef;
-    const defsById = new Map((project.library || []).filter(Boolean).map(d => [d.id, d]));
+    const defsById = new Map((project.library || []).filter(Boolean).map(d => [d.id, d])), M = A().pcbMirror, lies = M.lying(project);
     for (const d of project.documents) {
       if (d?.kind !== "pcb") continue;
       const docModels = new Map((d.bodyModels || []).map(a => [a.id, a]));
       for (const item of d.items || []) {
         if (item.kind !== "part" || !item.def) continue;
-        const rawDef = defsById.get(item.def);
+        const rawDef = defsById.get(item.def), below = item.layer === "Bottom", drawn = own => M.bodiesDrawn(own, rawDef, defsById, below);
         const isMirrored = !!rawDef?.mirrorOf;
         const canonId = rawDef?.mirrorOf || item.def;
-        const itemSide = item.layer === "Bottom" ? "Bottom" : "Top";
         const existing = byDef.get(canonId);
         const hasPayload = Boolean(item.bodies3d?.length || item.model3d);
         if (existing && (existing._hasPayload && (!existing._fromMirror || isMirrored || !hasPayload))) continue;
         if (item.bodies3d?.length) {
-          // Reflect a body iff its coordinate frame disagrees with the canonical definition's frame:
-          // mirrorOf parts have X-reflected pads relative to canonId, while WaffleBoardEdit.flip leaves
-          // item.bodies3d in its pre-flip ownerSide frame (so bodyFlippedFromItem cancels isMirrored).
-          const bodies3d = item.bodies3d.map(b => {
-            const bodyFlippedFromItem = Boolean(b.ownerSide && b.ownerSide !== itemSide);
-            return isMirrored !== bodyFlippedFromItem ? A().pcbMirror.body(b) : b;
-          });
-          byDef.set(canonId, {bodies3d, bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
+          const twin = lies(defsById.get(canonId)) === "Bottom" ? M.mechanicalTwin(rawDef, d.layerNames) : layer => layer;
+          byDef.set(canonId, {bodies3d: drawn({bodies3d: item.bodies3d}).bodies3d.map(b => ({...b, layer: twin(b.layer)})), bodyModels: docModels, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (item.model3d) {
-          byDef.set(canonId, {model3d: isMirrored ? A().pcbMirror.halfTurn(item.model3d) : item.model3d, height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
+          byDef.set(canonId, {...drawn({model3d: item.model3d}), height: item.height ?? existing?.height, _fromMirror: isMirrored, _hasPayload: true});
         } else if (!existing && Number.isFinite(item.height)) {
           byDef.set(canonId, {height: item.height, _fromMirror: isMirrored, _hasPayload: false});
         }
@@ -223,32 +216,28 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     }
     return byDef;
   }
-  // How many placed parts of a project have each footprint, and the definitions a board file holds, one for each of its
-  // parts: those of them that lie on the bottom are stored as they lie there (below).
+  // How many placed parts of a project have each footprint, and which definitions a board file holds, one for each of its parts.
+  const useKey = (def, fp) => def.id + "\u0000" + (fp.name || "");
   function footprintUse(project) {
-    const defs = new Map((project?.library || []).filter(Boolean).map(d => [d.id, d])), parts = new Map(), below = new Set();
+    const defs = new Map((project?.library || []).filter(Boolean).map(d => [d.id, d])), parts = new Map();
     const boards = (project?.documents || []).filter(d => d?.kind === "pcb"), files = new Set(boards.map(d => d.sourceName).filter(Boolean));
     for (const d of boards) for (const item of d.items || []) {
       if (item.kind !== "part") continue;
       const placed = defs.get(item.def), def = placed?.mirrorOf && defs.get(placed.mirrorOf) || placed, fp = def && A().resolveFootprint(def, item);
       if (!fp) continue;
-      parts.set(fp, (parts.get(fp) || 0) + 1);
-      if (files.has(def.sourceName) && (item.layer === "Bottom") !== (placed !== def)) below.add(def);
+      parts.set(useKey(def, fp), (parts.get(useKey(def, fp)) || 0) + 1);
     }
-    return {parts, below, ofBoard: def => files.has(def.sourceName)};
+    return {parts: row => parts.get(useKey(row.def, row.fp)) || 0, ofBoard: def => files.has(def.sourceName)};
   }
   // The copy of a footprint that a board file holds for one part: `key`, a text that is the same for every part of one
-  // library footprint, and `finish`, the mask, paste and tenting of its pads and shapes, in the order of `parts`. A part
-  // on the bottom is turned back over about its x axis, as Altium turned it. What belongs to the placed part is left out
-  // of the key: its 3D bodies and height, its mask and paste openings, the place of lettering that is turned to be read,
+  // library footprint, and `finish`, the mask, paste and tenting of its pads and shapes, in the order of `parts`. What belongs to the placed part is left out of the key: its 3D bodies and height, its mask and paste openings, the place of lettering that is turned to be read,
   // the mechanical layer of its side, and where and in which direction a line or ring starts.
   const FINISH = ["tent", "maskExpansion", "pasteExpansion"];
   const OF_PART = new Set([...FINISH, "style", "mirrored", "justify", "regionShape"]);
-  function placedSignature(fp, below) {
-    const own = below ? A().pcbMirror.footprint(fp) : fp, sign = below ? -1 : 1, turn = below ? 180 : 0; // about y, then half a turn
+  function placedSignature(fp) {
     // To a micrometre, as turning a part rounds; the steps lie between the points of a grid in mil or mm.
-    const near = v => Math.floor(v * 1000 + .49) / 1000 + 0, at = (x, y) => [near(sign * x), near(sign * y)];
-    const angle = (a, full = 360) => mod(near((a || 0) + turn), full);
+    const near = v => Math.floor(v * 1000 + .49) / 1000 + 0, at = (x, y) => [near(x), near(y)];
+    const angle = (a, full = 360) => mod(near(a || 0), full);
     const text = o => JSON.stringify(stripInstanceNoise(o, OF_PART));
     const pad = p => text({...p, at: at(p.x || 0, p.y || 0), x: 0, y: 0,
       angle: p.shape === "round" && p.w === p.h ? 0 : angle(p.angle, p.poly || p.padStack ? 360 : 180)});
@@ -275,7 +264,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     };
     const order = (a, b) => a < b ? -1 : +(a > b), finish = o => JSON.stringify(stripInstanceNoise(FINISH.map(k => o[k] ?? null)));
     const keyed = (list, key) => (list || []).map(o => ({o, key: key(o), finish: finish(o)})).sort((a, b) => order(a.key, b.key) || order(a.finish, b.finish));
-    const pads = keyed(own.pads, pad), shapes = keyed(own.shapes, shape), parts = [...pads, ...shapes];
+    const pads = keyed(fp.pads, pad), shapes = keyed(fp.shapes, shape), parts = [...pads, ...shapes];
     return {key: JSON.stringify([pads, shapes].map(list => list.map(p => p.key))), finish: parts.map(p => p.finish).join(), parts: parts.map(p => p.o)};
   }
   // `row` with the mask, paste and tenting of `from`, the row of another part with the same footprint.
@@ -323,10 +312,11 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       if (Array.isArray(def.footprints)) for (const alt of def.footprints) pushFp(alt, !def.footprint && !list.length);
       return list;
     };
-    const rows = defs.flatMap((def, idx) => allFor(def).map(({fp, primary}, fi) => {
+    const drawn = A().pcbMirror.libraryDrawings(project);
+    const rows = defs.map(own => ({own, def: drawn(own)})).flatMap(({own, def}, idx) => allFor(def).map(({fp, primary}, fi) => {
       const name = String(fp.name || (primary ? def.name : "") || "Footprint_" + (idx + 1) + (fi ? "_" + (fi + 1) : "")).trim();
       const base = AR.plainName(name) || "Footprint_" + (idx + 1);
-      return {def, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
+      return {def, below: def !== own, fp, primary, name, base, baseKey: base.toLowerCase(), extra: primary ? boardExtras.get(def.id) : null};
     }));
     const bases = new Map(); // The rows of one name, in lower case.
     for (const row of rows) { const list = bases.get(row.baseKey); if (list) list.push(row); else bases.set(row.baseKey, [row]); }
@@ -358,13 +348,13 @@ globalThis.WaffleAltiumLibraryExport = (() => {
     for (const [baseKey, same] of bases) {
       const placed = same.some(row => use.ofBoard(row.def)), variants = new Map();
       for (const row of same) {
-        const below = row.primary && use.below.has(row.def);
-        if (placed && same.length > 1) row.copy = placedSignature(row.fp, below);
+        if (placed && same.length > 1) row.copy = placedSignature(row.fp);
         const sig = row.copy?.key ?? (same.length < 2 ? "" : signature(row));
         let variant = variants.get(sig);
-        if (!variant) variants.set(sig, variant = {rows: [], parts: 0, shown: row, below});
-        else if (variant.below && !below) Object.assign(variant, {shown: row, below});
-        variant.rows.push(row); variant.parts += use.parts.get(row.fp) || 0;
+        if (!variant) variants.set(sig, variant = {rows: [], parts: 0, shown: row});
+        // A part on the top lies as the library has it, on the layers of the library.
+        else if (variant.shown.below && !row.below) variant.shown = row;
+        variant.rows.push(row); variant.parts += use.parts(row);
       }
       // Of the footprints a board file has under one name, the one of most parts is the library's.
       const list = placed ? [...variants.values()].sort((a, b) => b.parts - a.parts) : [...variants.values()], numbered = [];
@@ -373,13 +363,12 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         const finishes = new Map();
         for (const row of variant.rows) {
           const finish = finishes.get(row.copy.finish) || {row, parts: 0};
-          finish.parts += use.parts.get(row.fp) || 0;
+          finish.parts += use.parts(row);
           finishes.set(row.copy.finish, finish);
         }
         if (finishes.size < 2) continue;
         const {row} = [...finishes.values()].sort((a, b) => b.parts - a.parts)[0];
-        // Only a part on the top lies as the library has it: it takes the values. Where all lie below, the row itself is shown.
-        variant.shown = variant.below ? row : withFinish(variant.shown, row);
+        variant.shown = withFinish(variant.shown, row);
         mixed = true;
       }
       if (mixed) report?.("Parts with the footprint \"" + list[0].shown.base + "\" have different solder mask, paste mask or tenting settings. The library has those that most of them use.");

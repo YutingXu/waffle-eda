@@ -4,9 +4,9 @@
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os"), crypto = require("node:crypto");
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const m of ["model", "source-file", "altium-ids", "pcb-pours", "pcb-import", "sexpr", "io", "board-shape", "step-import", "step-export", "undo-store", "view3d"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "source-file", "altium-ids", "pcb-pours", "pcb-import", "sexpr", "io", "board-shape", "step-import", "step-export", "undo-store", "view3d", "jobs", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const corpus = require("./fixtures.json").projects, requested = process.argv[2], root = process.argv[3] || path.join(os.homedir(), ".cache/waffle/altium-fidelity");
-require("../support/3d-geometry.cjs");
+require("../support/3d-geometry.cjs"); require("../support/inline-worker.cjs")();
 const options = {deterministic: true, generated: false}, A = Waffle, S = WaffleSTEP, V = Waffle3D, U = WaffleUndoStore;
 async function measure(fixture) {
   const member = fixture.assets.flatMap(a => a.members || a).find(f => /\.pcbdoc$/i.test(f.path || ""));
@@ -24,14 +24,14 @@ async function measure(fixture) {
   U.jump(history, future, U.mark(project), -1); U.record(project, {doc, items: [track]});
   assert.equal(V.meshFor(project, doc, 2, false), cache); assert.equal(cache.bodyBytes, 0);
   const records = doc.items.flatMap(i => i.bodies3d || []).concat(doc.bodies3d || []);
-  await V.loadBodyMeshes(cache, WaffleSTEPImport);
+  await V.loadBodyMeshes(cache, WaffleSTEPJobs);
   const built = V.buildScene(cache.meshed);
   const physical = built.parts.filter(p => p.bodyRecord);
   assert.equal(new Set(physical.map(p => p.bodyRecord)).size, records.length);
   assert.ok(physical.every(p => !p.boundsOnly));
   const model = S.model(project, doc, options), step = S.step(model, options);
   assert.equal(model.parts.filter(p => p.bodyRecord).length, records.length);
-  assert.ok(!model.notes.some(n => /Unresolved STEP body|STEP body .*omitted/.test(n)));
+  assert.ok(!model.notes.some(n => /3D model .*(not in the project|could not be read)/.test(n)));
   const storedBytes = sources.reduce((n, a) => n + Buffer.from(a.zlib, "base64").byteLength, 0);
   const expandedBytes = sources.reduce((n, a) => n + WaffleImportFormats.stepBytes(a).byteLength, 0);
   const countFaces = key => sources.reduce((n, a) => n + WaffleSTEPImport.cachedAsset(a).stats[key], 0);
@@ -58,11 +58,11 @@ require("../support/async-suite.cjs")(async () => {
       }
       const count = library.reduce((n,d) => n + (d.footprint?.bodies3d?.length || 0), 0);
       const c = V.meshFor(project, placed, 0, false);
-      await V.loadBodyMeshes(c, WaffleSTEPImport);
+      await V.loadBodyMeshes(c, WaffleSTEPJobs);
       const physical = V.buildScene(c.meshed).parts.filter(p => p.bodyRecord);
       assert.equal(physical.length, count);
-      const out = await S.buildAsync(project, placed, options);
-      assert.ok(!out.notes.some(n => /Unresolved STEP body|STEP body .*omitted/.test(n)));
+      const out = await WaffleSTEPJobs.build(project, placed, options);
+      assert.ok(!out.notes.some(n => /3D model .*(not in the project|could not be read)/.test(n)));
       console.log(JSON.stringify({board:p.id, library:path.basename(member.path), inlineBodies:count, placedBodies:physical.length, outputSTEPBytes:Buffer.byteLength(out.data)}));
     }
   }

@@ -66,6 +66,7 @@ globalThis.WaffleDRCWorker = (() => {
     globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
+    globalThis.WafflePartModels?.fill(project);
     let state = boards.get(doc);
     // (request.shorts and .unrouted false: the editor takes the board's shorts and un-routed nets from its own connectivity)
     const shorts = request.shorts !== false, unrouted = request.unrouted !== false;

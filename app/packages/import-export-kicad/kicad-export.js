@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionHoles,notebook,model,placedModels,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
   const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
@@ -620,9 +620,24 @@ globalThis.WaffleKiCad = (() => {
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
       return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
+    // The 3D models of a part by name: a board file holds no model. What it cannot place is in the notes and the report.
+    // spun: the footprint is written half a turn round.
+    function models3d(item,def,fp,spun){
+      const {models,extruded,nameless,below}=placedModels(item,def,fp,doc,defs);
+      const say=(row,kind,status,reason,count=1)=>{if(count){if(reason)notes.add(reason,item.ref);observer?.observed(doc,{id:item.id+"/3d/"+row},kind,status,reason);}};
+      say("shapes","3D body","dropped","KiCad has no record for a 3D body that is drawn instead of read from a file.",extruded);
+      say("nameless","3D body","dropped","A 3D model without a file name was left out.",nameless);
+      say("below","3D body","dropped","A 3D model on the other side of the board than its part was left out.",below);
+      models.forEach((m,i)=>say(i,"3D model",m.asset?"approximated":"kept",m.asset?"The 3D model is named, but its file is not part of a KiCad board. KiCad shows it once the file is where the name says.":undefined));
+      return models.map(m=>model(spun?A.pcbMirror.halfTurn(m):m));
+    }
     const usedRefs=new Set(doc.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase()));
     let freeIndex=0;
     function footprint(item,g,wrapper=false,source,isPrimary=false){
+      const def=defs.get(item.def),given=item,drawn=g,appearance=globalThis.WafflePCBAppearance,rows0=appearance?.sourceLabelRows(doc,item);
+      // KiCad holds a bottom footprint turned over top to bottom, and its orientation goes with that drawing.
+      const stands=A.pcbMirror.framed(rows0&&rows0!==item.boardLabels?{...WafflePackedBoard.plain(item),boardLabels:rows0}:item,g,def,defs),spun=stands.spun;
+      if(spun)({item,footprint:g}=stands);
       // KiCad footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const mirror=item.mirror===true,{item:frame,footprint:local}=A.pcbMirror.placed(item,g),flip=p=>p&&mirror?[-p[0],p[1]]:p;
       g=local;
@@ -630,9 +645,9 @@ globalThis.WaffleKiCad = (() => {
       if(!["Top","Bottom"].includes(raw)){addNote("Footprints with unresolved component side omitted.");return;}
       const side=raw==="Top"?"F.":"B.";
       // A footprint read from KiCad keeps its library identity ("Library:Name", import-kicad.js source.entry).
-      const def=defs.get(item.def),entry=isPrimary&&def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
+      const entry=isPrimary&&def?.source?.kind==="kicad-footprint"&&/^[^:\x00-\x1f]+:[^:\x00-\x1f]+$/.test(def.source.entry||"")?def.source.entry:null;
       const fk=KR.keyOf(item,repeated);
-      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper?undefined:observer?.precision?.angle(item))];
+      const lines=["(footprint "+q(entry||footprintId(g.name))+lock(item)+" (layer "+q(side+"Cu")+") "+own(item,fk+"/footprint"),"  "+at([item.x,item.y],item.angle,wrapper||spun?undefined:observer?.precision?.angle(given))];
       const path=item.link&&boardLinkCounts.get(item.link)===1&&symbolPath(item.link);
       if(path)lines.push("  (path "+q(path)+")");
       else if(!wrapper&&schematicLinks.has(item.link))addNote("Ambiguous schematic links omitted from footprint paths.");
@@ -640,14 +655,15 @@ globalThis.WaffleKiCad = (() => {
       else if(!wrapper&&!schematicLinks.size&&/^(\/[0-9a-f-]{1,64})+$/i.test(item.kicadPath||"")&&boardLinkCounts.get(item.link)===1)lines.push("  (path "+q(item.kicadPath)+")");
       if(!wrapper&&def?.description)lines.push("  (descr "+q(def.description)+")");
       if(!wrapper&&def?.parameters?.Keywords)lines.push("  (tags "+q(def.parameters.Keywords)+")");
-      const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],localRef=flip(item.refAt)||[(box[0]+box[2])/2,box[1]-.7],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,box[3]+1];
+      const box=A.bounds(A.symbolPoints(g))||[0,0,0,0],above=spun?box[3]+.7:box[1]-.7,below=spun?box[1]-1:box[3]+1;
+      const localRef=flip(item.refAt)||[(box[0]+box[2])/2,above],localValue=flip(item.valueAt)||[(box[0]+box[2])/2,below];
       if(wrapper)lines.push("  (attr exclude_from_bom exclude_from_pos_files)");
       else{
         lines.push(...[...attributes(item,g,def),...netTies(def,g)].map(row=>"  "+row));
         // The part's own fields (manufacturer, supplier, footprint filters ...), as the importer reads them.
         for(const [k,v] of Object.entries(item.parameters||{}))if(k!=="Board only"&&!/^(Reference|Value|Footprint|Datasheet|Description)$/.test(k)&&typeof v==="string"&&v)lines.push("  (property "+q(k)+" "+q(v)+")");
       }
-      const appearance=globalThis.WafflePCBAppearance, native=appearance?.sourceLabels(doc,item);
+      const native=appearance?.sourceLabels(doc,item);
       const placer=globalThis.WaffleDesignators,placed=item.designator && placer?.label(item,defs.get(item.def));
       const fields=new Map([...(item.boardLabels||[]),...(item.hiddenBoardLabels||[])]
         .filter(a=>typeof a.upright==="boolean").map(a=>[a.field,a]));
@@ -690,6 +706,7 @@ globalThis.WaffleKiCad = (() => {
         if(!tokens.length && wrapper)return;
         for(const token of tokens)lines.push("  "+token);
       }
+      if(!wrapper)lines.push(...models3d(given,def,drawn,spun).map(row=>"  "+row));
       lines.push(")");rows.push(lines.join("\n  "));counts.footprints++;if(wrapper)counts.standalonePads++;else counts.components++;
     }
     // An outline edge's UUID follows from where it runs (no two edges run alike), so a board read back writes the same.
@@ -734,6 +751,10 @@ globalThis.WaffleKiCad = (() => {
     if(flexLoss){
       addNote(flexLoss+(flexDrawing.length?" Their outlines and bend lines are drawn on Dwgs.User for reference.":""));
       observer?.observed(doc,{id:"rigid-flex"},"Rigid-flex data","dropped",flexLoss);
+    }
+    for(const [i,b] of (doc.bodies3d||[]).entries()){
+      const reason="A 3D body that belongs to no part was left out: KiCad has 3D models on footprints only.";
+      notes.add(reason);observer?.observed(doc,{id:doc.id+"/"+(b.sourceRecord||b.id||i)},"3D body","dropped",reason);
     }
     // Stored pour fills that belong to no polygon (read-only Altium pours) become zones
     // around their outer ring, with their copper as the stored fill.

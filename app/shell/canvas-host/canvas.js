@@ -945,11 +945,6 @@ globalThis.WaffleCanvas = (() => {
     const [a,b]=S.ends(arc);
     return Math.min(gap(p,a),gap(p,b));
   }
-  function contourContains(contour,p) {
-    const arc=contour.length===1 && contour[0];
-    if(arc?.kind==="arc" && Math.abs(A.arcSweep(arc))===360)return gap(p,arc.c)<arc.r;
-    return WaffleBoardShape.crossings(contour,p);
-  }
   function distanceToWireHop(i,p,doc,wireHops) {
     let last,distance=Infinity;
     // Measure the path emitted by the wire painter, including its replaced straight spans.
@@ -984,7 +979,7 @@ globalThis.WaffleCanvas = (() => {
         const contours=[region.contour,...region.cutouts];
         let filled=false,distance=Infinity;
         for(const contour of contours){
-          if(i.fill && contourContains(contour,p))filled=!filled;
+          if(i.fill && WaffleBoardShape.crossings(contour,p))filled=!filled;
           for(const segment of contour)distance=Math.min(distance,segment.kind==="arc"
             ?distanceToArc(p,segment):A.nearSegment(p,segment.a,segment.b));
         }
@@ -997,7 +992,7 @@ globalThis.WaffleCanvas = (() => {
         if(i.fill){
           const [a,b]=WaffleBoardShape.ends(arc);
           const contour=Math.abs(A.arcSweep(arc))===360?[arc]:[arc,{kind:"line",a:b,b:a}];
-          if(contourContains(contour,p))return tol;
+          if(WaffleBoardShape.crossings(contour,p))return tol;
         }
         const width=doc.kind==="pcb"?PCB.boardStrokeWidth(i):schematicStrokeWidth(i);
         return distanceToArc(p,arc)-(width===null?0:Math.max(1/scale,width)/2);

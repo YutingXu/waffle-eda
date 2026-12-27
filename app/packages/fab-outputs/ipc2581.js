@@ -165,6 +165,9 @@ globalThis.WaffleIPC2581 = (() => {
       if (film) ensureSurface(film[2] === "coverlay" ? "Coverlay" : "Stiffener", film[1] === "Bottom");
       else addLayer(L.key, ident(L.key).toUpperCase(), /region/i.test(L.key) ? "DOCUMENT" : "OTHER", "TOP");
     }
+    // V-score lines and the mechanical films, as the Gerber job plots them.
+    for (const L of FO.gerberLayers(model)) if (L.group === "Mechanical" && L.count && !L.optIn)
+      addLayer(L.key, L.fileFunction === "Vcut" ? "V_CUT" : ident(L.key).toUpperCase(), L.fileFunction === "Vcut" ? "V_CUT" : "DOCUMENT", "ALL");
     // IPC separates routed slots from round holes on the same drill span.
     const groups = FO.drillGroups(model).flatMap(g => {
       const slots = g.hits.filter(h => h.endpoints);
@@ -215,6 +218,10 @@ globalThis.WaffleIPC2581 = (() => {
     }
     const lineRef = width => tag("LineDescRef", {id: line(width)});
     const rotation = a => { const r = norm360(a); return r ? tag("Xform", {rotation: trim(r, 4)}) : ""; };
+    const placing = ({item, def, side}) => {
+      const r = globalThis.Waffle.pcbMirror.rotation(item, model.defs, def);
+      return side === "Bottom" ? tag("Xform", {rotation: trim(norm360(180 - r), 4), mirror: "true"}) : rotation(r);
+    };
 
     // ---- geometry
     const poly = (pts, el = "Polygon") => {
@@ -273,6 +280,10 @@ globalThis.WaffleIPC2581 = (() => {
       const shape = model.boardShape;
       if (shape && globalThis.WaffleBoardShape) {
         const p = shapeLoop(shape.contour, "Polygon");
+        for (const r of WaffleBoardShape.profileCutouts(shape)) if (r.cutouts.length) {
+          warnings.push("An IPC-2581 profile has no islands: a cutout with an island is one outline there, with a line of no width joining the two.");
+          break;
+        }
         if (p) return p + (shape.cutouts || []).map(c => shapeLoop(c, "Cutout")).join("");
       }
       if (model.outline.length) return poly(model.outline);
@@ -325,9 +336,10 @@ globalThis.WaffleIPC2581 = (() => {
     };
     function packageOf(part) {
       // A part's mirror flag reflects its footprint (pcb-appearance.js); the reflected footprint is its own package.
-      const mirror = part.item.mirror === true, key = part.def.id + (mirror ? "/mirror" : "");
+      // A package is the footprint as its library draws it: a bottom part's Xform turns it and then mirrors it.
+      const M = A.pcbMirror, mirror = part.item.mirror === true, key = M.original(part.def, model.defs).id + "/" + (part.fp.name || "") + (mirror ? "/mirror" : "");
       if (packages.has(key)) return packages.get(key);
-      const fp = A.pcbMirror.placed(part.item, part.fp).footprint;
+      const fp = M.placed(part.item, M.drawing(part.fp, part.def, model.defs, part.side === "Bottom")).footprint;
       let name = ident(fp.name || part.def.footprintName || part.def.name || part.def.id) + (mirror ? "_MIRRORED" : "");
       while (pkgNames.has(name)) name += "_" + (pkgNames.size + 1);
       pkgNames.add(name);
@@ -388,7 +400,8 @@ globalThis.WaffleIPC2581 = (() => {
     stats.components = comps.length; stats.packages = packages.size;
 
     // ---- nets
-    const logical = new Map(), refOf = new Map(comps.map(c => [c.part.item, c.ref])), compByRef = new Map(comps.map(c => [c.ref, c]));
+    // Pads name their part as the design does, before a duplicate was renamed above.
+    const logical = new Map(), compOf = new Map([...comps].reverse().map(c => [c.part.item.ref, c]));
     for (const c of comps) {
       const it = c.part.item, seen = new Set();
       for (const p of c.part.fp.pads || []) {
@@ -412,7 +425,7 @@ globalThis.WaffleIPC2581 = (() => {
     if (options.impedance && globalThis.WaffleRules?.resolver) {
       try {
         const resolve = WaffleRules.resolver(doc, {project});
-        zOf = (net, layer) => { try { return resolve("width", {net, layer})?.impedance || null; } catch { return null; } };
+        zOf = (net, layer) => { try { return resolve("width", {net: model.boardNets?.get(net) ?? net, layer})?.impedance || null; } catch { return null; } };
       } catch { warnings.push("Design rules could not be read; impedance Specs were left out."); }
     }
     const impedanceSpec = (z, width) => {
@@ -465,8 +478,8 @@ globalThis.WaffleIPC2581 = (() => {
           const g = FO.plotPad(f, o);
           if (!g) { options.plottedFeature?.(f, false, L.key); continue; }
           const at = xy(f.at), id = prim({...g, angle: 0}), use = cu ? useOf(f) : null;
-          const pin = cu && f.use === "pad" && !f.thermalVia && f.ref != null ? compByRef.get(f.ref)?.pkg.pinFor.get(f.pin == null ? "" : String(f.pin)) : null;
-          const pinRef = pin ? tag("PinRef", {componentRef: f.ref, pin}) : "";
+          const pin = cu && f.use === "pad" && !f.thermalVia && f.ref != null ? compOf.get(f.ref)?.pkg.pinFor.get(f.pin == null ? "" : String(f.pin)) : null;
+          const pinRef = pin ? tag("PinRef", {componentRef: compOf.get(f.ref).ref, pin}) : "";
           set("pad|" + net + "|" + use, clear ? {polarity: "NEGATIVE"} : {net: net || undefined, padUsage: use || undefined}).pads.push("<Pad>" + rotation(-g.angle) + tag("Location", at) + tag("StandardPrimitiveRef", {id}) + pinRef + "</Pad>");
           stats.pads++;
           if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {
@@ -679,13 +692,13 @@ globalThis.WaffleIPC2581 = (() => {
       const it = c.part.item;
       out.push(tag("Component", {refDes: c.ref, packageRef: c.pkg.name, layerRef: partLayer(c.part.side === "Bottom" ? "Bottom" : "Top"), part: c.oem,
         mountType: c.pkg.thru ? "THMT" : c.pkg.pins.length ? "SMT" : "OTHER", height: revC ? posStr(c.height) : undefined},
-        rotation(-(it.angle || 0)) + tag("Location", xy([it.x, it.y]))));
+        placing(c.part) + tag("Location", xy([it.x, it.y]))));
     }
     for (const [net, pins] of [...logical].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)) out.push(tag("LogicalNet", {name: net}, pins.map(p => tag("PinRef", p)).join("")));
     if (phy.size) out.push(tag("PhyNetGroup", {name: "PHYNETS"}, [...phy].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([net, pts]) => tag("PhyNet", {name: net}, pts.join(""))).join("")));
     out.push(...featureXML);
     out.push("</Step></CadData></Ecad></IPC-2581>", "");
-    void refOf; void _m;
+    void _m;
     if (o.tentVias) stats.tentedVias = true;
     return {name: FO.baseName(doc.name) + ".ipc2581.xml", content: out.join("\n"), stats, warnings, revision: specRevision, model};
   }

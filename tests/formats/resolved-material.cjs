@@ -403,4 +403,42 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   checkFresh(afterReset);
   U.reset();
 }
+// Contours cut from an area: what meets nothing stays as given, and what is merged keeps its arcs. The ground left is that
+// of one boolean over everything, whether the contours overlap, hold each other, cross an edge or split the area.
+{
+  const M = WaffleGeometryMaterial, C = WaffleGeometryCurves, B = WaffleBoardShape;
+  const circle = (x, y, r) => [0, 180].map(start => ({kind: "arc", center: [x, y], radius: r, start, sweep: 180}));
+  const box = (x, y, w, h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map((a, i, all) => ({kind: "line", a, b: all[(i + 1) % 4]}));
+  const points = loop => C.project(loop, 1e-5, {closed: true}).slice(0, -1), size = p => Math.abs(B.polyArea(p));
+  const ground = area => area.reduce((sum, i) => sum + size(points(i.outer)) - i.holes.reduce((n, h) => n + size(points(h)), 0), 0);
+  const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), back = p => directed(p).slice().reverse();
+  const whole = (area, cuts) => WafflePolygonPour.boolean([area.flatMap(i => [directed(points(i.outer)), ...i.holes.map(h => back(points(h)))]), cuts.map(c => directed(points(c)))],
+    w => w[0] !== 0 && w[1] === 0, 1e7).reduce((sum, r) => sum + size(r.outline) - r.holes.reduce((n, h) => n + size(h), 0), 0);
+  const board = [{outer: box(0, 0, 40, 20), holes: [circle(5, 5, 2)]}], far = [circle(20, 5, 1.6), circle(30, 5, .2)], arcs = loop => loop.filter(e => e.kind === "arc").length;
+  // A slot over a round hole, a hole over the edge, one inside an opening and one beside it by less than a micrometre.
+  const cuts = [...far, circle(10, 12, 1), box(10, 11.5, 4, 1), circle(0, 15, .5), circle(5, 5, .5), circle(20, 15, 1), circle(22.0005, 15, 1)];
+  const [only, ...rest] = M.carve(board, cuts);
+  assert.equal(rest.length, 0);
+  for (const loop of [...far, board[0].holes[0]]) assert(only.holes.includes(loop), "a contour that meets nothing is untouched");
+  assert.equal(only.holes.length, 6);
+  assert.deepEqual(only.holes.map(arcs).sort(), [1, 2, 2, 2, 2, 2], "the merged holes keep their arcs");
+  assert.equal(only.outer.length, 6);
+  assert(Math.abs(Math.abs(only.outer.find(e => e.kind === "arc").sweep) - 180) < 1e-3);
+  let seed = 7;
+  const random = (a, b) => a + (b - a) * ((seed = seed * 16807 % 2147483647) / 2147483647);
+  for (let n = 0; n < 60; n++) {
+    const area = [{outer: n % 3 ? box(0, 0, 40, 20) : circle(20, 10, 14), holes: [circle(12, 9, 2.5), box(24, 6, 6, 6)]}, {outer: box(25, 7, 4, 4), holes: []}];
+    const cuts = Array.from({length: 14}, (_, i) => i % 3 ? circle(random(0, 40), random(0, 20), random(.2, 3)) : box(random(-2, 36), random(-2, 18), random(.3, 9), random(.3, 9)));
+    assert(Math.abs(ground(M.carve(area, cuts)) - whole(area, cuts)) < .08, "case " + n + ": " + ground(M.carve(area, cuts)) + " for " + whole(area, cuts));
+  }
+  // Of a land no wider than its hole nothing is left, not a ring as thin as the clearing of a cut that touches a side.
+  const land = (r, hole) => M.carve([{outer: circle(3, 4, r), holes: []}], [[{kind: "arc", center: [3, 4], radius: hole, start: 0, sweep: 360}]]).map(i => i.holes.length);
+  assert.deepEqual([land(.7874, .7874), land(.7, .7874), land(.8, .7874)], [[], [], [1]]);
+  // A notch leaves the board's round corners round.
+  const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
+  const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];
+  for (const s of outline) if (s.kind === "arc" && s.c[1]) [s.start, s.end, s.ccw] = [s.end, s.start, false];
+  const [notched] = M.profile(outline, [[[18,-1],[22,-1],[22,4],[18,4]]]);
+  assert.equal(notched.outer.filter(e => e.kind === "arc" && e.radius === 3).length, 4);
+}
 console.log("Resolved material: authored fabrication, native bytes, independent STEP cap and viewer triangles, slots and physical depth, unknown span, panel repeats");

@@ -15,7 +15,7 @@
   "kernel/format2/format-2-model.js|packages/notebook-authoring/notebook-image-format.js": 1,
   "kernel/geometry/board-shape-core.js|WaffleBoardShapeUI": 4,
   "kernel/geometry/geometry-material.js|WafflePCBAppearance": 1,
-  "kernel/geometry/geometry-material.js|WafflePolygonPour": 3,
+  "kernel/geometry/geometry-material.js|WafflePolygonPour": 2,
   "kernel/geometry/geometry-material.js|WaffleStackup": 2,
   "kernel/geometry/geometry-material.js|WaffleViaStack": 2,
   "kernel/geometry/geometry-material.js|packages/pcb-pours/polygon-pour.js": 1,
