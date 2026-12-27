@@ -23,6 +23,7 @@ const adapt = x => ({...x, objects: x.objects.map(id => ({id, doc: x.doc}))});
 const made = new Set();
 const boards = Object.fromEntries(["b1", "b2"].map(doc => [doc, Object.assign(x => (made.add(x), adapt(x)), {doc, tally: x => plain.includes(x.check) ? x.severity : null})]));
 const adapter = (doc, source) => source.startsWith("drc") && boards[doc] || adapt;
+const kind = source => source === "drc-waived" ? {waived: true} : {};
 let checked = 0, changed = 0;
 for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
   let seed = seed0;
@@ -49,18 +50,18 @@ for (const [size, steps, seed0] of [[12, 400, 3], [2500, 60, 9]]) {
       const list = was.filter(x => !gone.includes(x)).concat(fresh);
       const kept = list.find(x => was.includes(x));
       const change = rnd(8) ? {from: was, gone: [...gone, finding(doc, source)], added: kept ? [...fresh, kept] : fresh} : {from: list.slice(), gone: [], added: []};
-      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source), {}, change); changed++;
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source), kind(source), change); changed++;
       steady = rnd(3) > 0;
     }
     else if (op === 1 && lists.has(key)) {
       // The same findings again in a new list, and a list with one finding more.
       const list = rnd(2) ? lists.get(key).slice() : [...lists.get(key), finding(doc, source)];
-      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source));
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source), kind(source));
     } else {
       const list = Array.from({length: rnd(size) + 1}, () => finding(doc, source));
       // One engine's finding twice over (two acid traps on one track): it counts twice.
       if (rnd(3) === 0 && list.length) list.push({...list[0], key: source + ":" + serial++});
-      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source));
+      lists.set(key, list); K.publish(doc, source, list, adapter(doc, source), kind(source));
     }
     if (!steady && rnd(4)) continue;
     steady = false;

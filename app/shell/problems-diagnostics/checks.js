@@ -46,10 +46,7 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.open": "{summary}. Open Problems.",
-    "checks.pref.title": "Design checks",
-    "checks.pref.layout": "Layout checks",
-    "checks.pref.courtyard": "Report footprints without a courtyard",
-    "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard."
+    "checks.pref.title": "Design checks"
   });
   const efficient = () => { try { return !!G.WafflePower?.efficient?.(); } catch { return false; } };
 
@@ -76,7 +73,7 @@ globalThis.WaffleChecks = (() => {
   // change: what the list changed from the one this layer last published ({from, gone, added}: from, that
   // list; gone, the items it took out (others are passed over); added, those it put in, the items it had
   // among them passed over too). A report then counts what the publication changed (regroup), not the
-  // whole list.
+  // whole list. meta.waived: the layer lists what was waived, not problems.
   function publish(scope, source, raw, adapt, meta = {}, change = null) {
     const k = scope + "|" + source, old = layers.get(k), list = Array.isArray(raw) ? raw : [];
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
@@ -136,14 +133,14 @@ globalThis.WaffleChecks = (() => {
     return true;
   }
   // f.merge: one finding per object for the questions DRC, DFM and the insights share (Problems, MCP check).
-  // Waived board violations (the "drc-waived" layer) are left out unless f.waived or f.source asks for them.
+  // Waived findings (meta.waived) are left out unless f.waived or f.source asks for them; f.waived "only": those alone.
   function violations(f = {}) {
     let out = [];
     const pre = f.merge ? {...f, check: undefined, checks: undefined} : f;
     for (const l of layers.values()) {
       if (f.scope != null && l.scope !== f.scope) continue;
       if (f.scopes && !f.scopes.has(l.scope)) continue;
-      if (l.source === "drc-waived" && !f.waived && f.source !== "drc-waived") continue;
+      if (l.meta?.waived ? !f.waived && f.source !== l.source : f.waived === "only") continue;
       if (f.source && l.source !== f.source) continue;
       if (f.sources && !f.sources.includes(l.source)) continue;
       for (const v of listOf(l)) if (match(v, pre)) out.push(v);
@@ -156,16 +153,17 @@ globalThis.WaffleChecks = (() => {
   // one of those layers was published or cleared (shadow.read). shadowVersion() changes when what
   // was read differs from before: a reader of hints (insights-ui.js) keeps its list until then, so
   // neither the insights' own publication nor a check that reports the same findings again costs it.
+  const bySpot = check => { const c = F.check(check); return !!c?.spot && c.hides !== "object"; };
   function shadows() {
     if (shadow.read) return shadow.set;
     const set = new Set();
     for (const l of layers.values()) {
-      // (Waived board violations shadow nothing, as violations() leaves them out.)
-      if (l.source === "insights" || l.source === "drc-waived") continue;
+      // (Waived findings shadow nothing, as violations() leaves them out.)
+      if (l.source === "insights" || l.meta?.waived) continue;
       for (const x of merging(l)) {
         const check = F.mergedId(x.check);
         if (x.source === "insights" || !F.mergesOf(check)) continue;
-        if (F.check(check)?.spot) set.add(F.groupKeyOf(x, check));
+        if (bySpot(check)) set.add(F.groupKeyOf(x, check));
         else for (const o of x.objects) set.add(check + "|" + o.id);
       }
     }
@@ -179,7 +177,7 @@ globalThis.WaffleChecks = (() => {
     const m = v && F.mergedId(v.check);
     if (!v || m === v.check) return false;
     const set = shadows();
-    return F.check(m)?.spot ? set.has(F.groupKeyOf(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
+    return bySpot(m) ? set.has(F.groupKeyOf(v, m)) : v.objects.some(o => set.has(m + "|" + o.id));
   }
   function summary(f = {}) {
     const c = {fatal: 0, error: 0, warning: 0, hint: 0, total: 0, revision};
@@ -232,7 +230,7 @@ globalThis.WaffleChecks = (() => {
     if (projected.revision === revision) return projected.docs;
     const inputs = new Map();
     for (const layer of layers.values()) {
-      if (layer.source === "drc-waived") continue;
+      if (layer.meta?.waived) continue;
       for (const doc of docsOf(layer)) {
         if (!inputs.has(doc)) inputs.set(doc, []);
         inputs.get(doc).push(layer);
@@ -323,14 +321,10 @@ globalThis.WaffleChecks = (() => {
       get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
       total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
   }
+  // Whether what is published settles a waiver's check on its document, so one with no finding is stale.
   function coveredBy(doc, rule) {
-    const check = rule.check || "";
-    if (check.startsWith("cross.")) return layers.has("project|cross");
-    if (check.startsWith("schematic.")) return layers.has("project|erc");
-    if (check.startsWith("layout.fab.")) return layers.has(doc + "|dfm");
-    if (F.check(check)?.netWide) return !!meta(doc, "drc-net")?.batch;
-    const drc = meta(doc, "drc");
-    return !!drc && !drc.pending;
+    const id = rule.check || "", source = F.engineOf(id), covers = engines.get(source)?.covers;
+    return covers ? covers(doc, F.check(id)) : layers.has("project|" + source) || layers.has(doc + "|" + source);
   }
   // What the waivers and dismissals are read from: the journal's count of changes outside the
   // objects where it holds this project and nothing is unrecorded (an edit of objects leaves it), else their text.
@@ -347,7 +341,7 @@ globalThis.WaffleChecks = (() => {
     let active, waived;
     const report = {revision, project, stamp,
       get active() {return active ??= scopes.flatMap(entry => entry.findings);},
-      get waived() {return waived ??= violations({source:"drc-waived"});},
+      get waived() {return waived ??= violations({waived:"only"});},
       stale:[], total:0, bad:false};
     if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length))) {
       const findings = report.active, priorWaived = report.waived;
@@ -639,22 +633,22 @@ globalThis.WaffleChecks = (() => {
 
   // ---------------------------------------------------------------- going to a problem (both editors)
   const need = names => { const L = G.WaffleLazy; const miss = [].concat(names).filter(n => !G[n] && L?.modules?.().includes(n)); return miss.length && L?.need ? L.need(miss) : Promise.resolve(); };
-  // The problems F8 / Shift+F8 step through on a document: a board's online DRC markers, a sheet's ERC problems.
+  // The problems F8 / Shift+F8 step through on a document: the list of an engine that reads its kind and has one (a
+  // board's markers), else those marked on the sheet.
   function navigable(docId, h = scheduler.host()) {
     const d = h?.docById?.(docId) || (h?.doc?.()?.id === docId ? h.doc() : null);
-    if (d?.kind === "pcb") return (G.WaffleDRCView?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt));
+    for (const e of engines.values()) if (e.navigable && F.engine(e.id).reads.includes(d?.kind)) return e.navigable(docId);
     const rows = G.WaffleSchMarkers?.list?.(docId) || [];
     return rows.slice().sort((a, b) => F.RANK[a.severity === "hint" ? "warning" : a.severity] - F.RANK[b.severity === "hint" ? "warning" : b.severity] ||
       (a.at[0]?.point?.[1] ?? 0) - (b.at[0]?.point?.[1] ?? 0) || (a.at[0]?.point?.[0] ?? 0) - (b.at[0]?.point?.[0] ?? 0));
   }
-  // The Violation inspector for a problem (drc-inspector.js; DRC problems with their own violation object).
+  // The Violation inspector for a problem (drc-inspector.js), or for a board's violation by its own object.
   function inspect(h, v, o = {}) {
-    const x = v?.source === "drc" && v.raw ? v.raw : v;
     const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
-    return need("WaffleDRCInspector").then(() => current() && G.WaffleDRCInspector?.open?.(h, x, o), e => { if (current()) h.info?.(e.message); });
+    return need("WaffleDRCInspector").then(() => current() && G.WaffleDRCInspector?.open?.(h, v, o), e => { if (current()) h.info?.(e.message); });
   }
-  // Go to a problem: its document, the camera on it, its objects selected (not for DRC: the marker is
-  // pinned instead), and the inspector; an insight opens its own card.
+  // Go to a problem: its document, then the engine's own way (go), or the camera on it, its objects selected and the
+  // inspector; an insight opens its own card.
   function focus(h, v) {
     if (!h || !v) return;
     if (v.origin?.kind === "calculation" && G.WaffleCalculationChecks) {
@@ -662,17 +656,11 @@ globalThis.WaffleChecks = (() => {
         instanceId: v.detail?.instanceId, span: v.detail?.span}).catch(e => h.info?.(e.message));
     }
     if (v.doc && h.currentId?.() !== v.doc && h.docById?.(v.doc)) h.selectDocument?.(v.doc);
-    if (v.source === "drc" && v.raw) {
-      const current = G.WaffleProjectSession.capture(h, {document:true, revision:true});
-      need(["WaffleDRCMarkers"]).then(() => current() && G.WaffleDRCMarkers?.zoom?.(h, v.raw), () => {});
-      G.WaffleDRCView?.focus?.(v.raw);
-      inspect(h, v);
-      return;
-    }
+    const engine = v.raw && engines.get(v.source);
+    if (engine?.go) { engine.go(h, v); return; }
     const p = v.at.find(a => a.doc === v.doc)?.point || v.at[0]?.point;
     if (p) { const m = h.doc?.()?.kind === "pcb" ? 2 : 8; h.zoomTo?.([p[0] - m, p[1] - m, p[0] + m, p[1] + m]); }
-    const open = v.raw && engines.get(v.source)?.open;
-    if (open) { open(v.raw); return; }
+    if (engine?.open) { engine.open(v.raw); return; }
     const ids = v.objects.filter(o => o.doc === v.doc || o.doc == null).map(o => o.id);
     if (ids.length) h.select?.(ids, ids[0]);
     G.WaffleSchMarkers?.focus?.(v);
@@ -680,9 +668,8 @@ globalThis.WaffleChecks = (() => {
   }
 
   // ---------------------------------------------------------------- Check Design (Tools)
-  // Every check: batch DRC on each board (online results seeded from it), Compile (ERC at the configured
-  // severity) and DFM on boards with a fab preset, then Problems. Compile (C C) and Design Rule Check
-  // (T D R) are the same run filtered to one domain.
+  // Every check: each engine's part, those of the whole project first (Compile), then on each board the design rules
+  // and DFM, then Problems. Compile (C C) and Design Rule Check (T D R) are the same run filtered to one domain.
   async function checkDesign(h, o = {}) {
     const p = h.project(), domains = o.domains || ["schematic", "layout"], t0 = now();
     // The batch itself visits several boards. Only follow those selections,
@@ -695,14 +682,15 @@ globalThis.WaffleChecks = (() => {
     // The page side of every engine: one whose file failed to load is asked for again, not left out.
     if (L) try { await L.need("WaffleChecks"); } catch (e) { report(e); return; }
     if (!current()) return;
-    const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id).per === per);
+    const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id).per === per)
+      .sort((a, b) => F.engine(a.id).order - F.engine(b.id).order);
     for (const {id, check} of partsOf("project")) {
       if (!p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
       await check({...ctx, isCurrent: current});
       if (!current()) return;
     }
     if (domains.includes("layout")) {
-      await need(["WaffleDRCView", "WaffleDRC", "WaffleMessages"]);
+      await need("WaffleMessages");
       if (!current()) return;
       for (const b of p.documents.filter(d => d.kind === "pcb")) {
         if (target !== b) {
@@ -710,8 +698,6 @@ globalThis.WaffleChecks = (() => {
           await h.selectDocument(b.id);
           if (!current()) return;
         }
-        try { await G.WaffleDRCView.run({focusMoved: ctx.focusMoved}); } catch (e) { report(e); }
-        if (!current()) return;
         for (const e of partsOf("document")) {
           await e.check({...ctx, isCurrent: current}, b);
           if (!current()) return;
@@ -844,15 +830,8 @@ globalThis.WaffleChecks = (() => {
   // ---------------------------------------------------------------- preferences
   function prefsPage(P) {
     P.registerPage({id: "checks", title: t("checks.pref.title"), order: 2.65, keywords: "drc erc compile live checking hints severity problems waivers online courtyard",
-      render(c, api) {
-        for (const e of engines.values()) e.preferences?.(c, api, P);
-        api.row(api.group(c, t("checks.pref.layout")), "checks.courtyard", t("checks.pref.courtyard"), t("checks.pref.courtyard_help"), {keywords: "missing courtyard footprint"});
-      }});
-    P.on?.("checks.", ({key}) => {
-      // Missing Courtyard on or off: its findings join or leave the current DRC results; nothing else is checked again.
-      if (key === "checks.courtyard") G.WaffleDRCView?.retype?.("courtyard");
-      for (const e of engines.values()) e.preference?.(key);
-    });
+      render(c, api) { for (const e of engines.values()) e.preferences?.(c, api, P); }});
+    P.on?.("checks.", ({key}) => { for (const e of engines.values()) e.preference?.(key); });
   }
   function registerPrefs() { const P = G.WafflePrefs; if (!P?.registerPage) return false; prefsPage(P); return true; }
 
@@ -860,14 +839,20 @@ globalThis.WaffleChecks = (() => {
   // What an engine brings to the page beside its checks (F.provide), all of it optional; registered as its file loads:
   //   attach(host)   its clients of the scheduler    state() → the last result, for the checks that read it (checks-cross.js)
   //   domain, check(context, board)   its run in Check Design, when that covers the domain and a document it reads: once,
-  //                  or for an engine that runs per document on each board, after the design rules
-  //   open(raw)      goes to a finding the engine's own way
+  //                  or for an engine that runs per document on each board, in the engines' order
+  //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
+  //   status()       why its findings are not today's ("Checking…", or what failed), else null; loading(): on its way
+  //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
+  //   go(host, finding)    goes to a finding, camera and all; open(raw): opens it once the camera is there
+  //   text(raw, unit)      a finding's line with its values in the user's unit; undefined until its module is loaded
   //   preferences(container, api, prefs), preference(key)   its rows on the Design checks page; one of its keys changed
   const engines = new Map();
   function engine(spec) {
     engines.set(spec.id, spec);
     if (attachedTo) spec.attach?.(attachedTo);
   }
+  const status = () => { for (const e of engines.values()) { const s = e.status?.(); if (s) return s; } return null; };
+  const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   function attach(h) {
     if (!h || attachedTo === h) return;
@@ -878,21 +863,20 @@ globalThis.WaffleChecks = (() => {
     h.registerAction?.("check-design", () => checkDesign(h));
     h.registerAction?.("show-problems", () => G.WaffleMessages?.open(h.messageContext?.(), {view:"problems", domain:null, fab:false, waived:false}));
     if (typeof document !== "undefined") {
-      const status = document.getElementById("status-problems");
-      if (status) {
-        const dot = status.querySelector?.(".status-problems-dot");
-        const textNode = status.querySelector?.(".status-problems-label") || status;
+      const line = document.getElementById("status-problems");
+      if (line) {
+        const dot = line.querySelector?.(".status-problems-dot");
+        const textNode = line.querySelector?.(".status-problems-label") || line;
         const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
-          const cold = !G.WaffleDRCView && G.WaffleLazy?.pending?.("WaffleDRCView");
-          const drc = G.WaffleDRCView?.status?.() || ((cold || G.WaffleMessages?.drcPending?.()) ? "Checking…" : null);
-          const busy = drc === "Checking…" || !drc && !total && scheduler.pending("insights", h.doc?.());
-          const state = busy ? "checking" : drc ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
-          const label = drc || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
-          if (status.dataset.state !== state) {
-            status.dataset.state = state;
-            status.setAttribute("aria-busy", String(busy));
+          const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
+          const busy = told === "Checking…" || !told && !total && scheduler.pending("insights", h.doc?.());
+          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
+          const label = told || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
+          if (line.dataset.state !== state) {
+            line.dataset.state = state;
+            line.setAttribute("aria-busy", String(busy));
             if (dot) {
               const tone = TONES[state];
               if (tone) dot.dataset.tone = tone; else delete dot.dataset.tone;
@@ -901,7 +885,7 @@ globalThis.WaffleChecks = (() => {
           }
           if (textNode.textContent !== label) {
             textNode.textContent = label;
-            status.setAttribute("aria-label", t("checks.status.open", {summary:label}));
+            line.setAttribute("aria-label", t("checks.status.open", {summary:label}));
           }
         };
         on(paint);
@@ -909,10 +893,10 @@ globalThis.WaffleChecks = (() => {
         // After an edit the status is painted once in its frame: by the store's notification when the edit's
         // checks publish or plan anything (they do in that frame), else here.
         h.on?.("change", () => queueMicrotask(() => { if (!notifying) paint(); }), {frame: true});
-        document.addEventListener("atrium-messages-changed", e => {if (e.detail === "DRC") paint();});
+        document.addEventListener("atrium-messages-changed", () => paint()); // (loading() can follow a log's status)
         paint();
         // The count toggles Problems, as in VS Code: a second press closes the panel it opened.
-        status.addEventListener("click", e => {
+        line.addEventListener("click", e => {
           const M = G.WaffleMessages, panel = document.querySelector('[data-dock-panel="messages"]');
           if (!M?.isOpen() || M.view?.() !== "problems" || !panel?.getClientRects().length || panel.classList.contains("dock-inactive")) return;
           e.stopPropagation(); M.close();
@@ -926,6 +910,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    scheduler, attach, engine, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
+    scheduler, attach, engine, status, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));
