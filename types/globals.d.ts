@@ -1010,6 +1010,8 @@ declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
 declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
 declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
+declare var WaffleFollow: WaffleGen<"WaffleFollow">; // app/kernel/jobs/follow.js
+declare var WaffleFollowHost: WaffleGen<"WaffleFollowHost">; // app/shell/workbench/follow-host.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
