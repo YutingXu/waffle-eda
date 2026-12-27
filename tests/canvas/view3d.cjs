@@ -330,25 +330,41 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderTo
 }
 {
   // Shadows are baked on the first frame that shows a side and kept: turning the camera or colouring a part costs
-  // nothing, a part that moves bakes them again. A context that cannot draw to a texture shows the scene without them.
-  for(const renderToTexture of [true,false]){
-    const mk=mockGL(2,{renderToTexture}),R=V.createRenderer({getContext:()=>mk.gl});
+  // nothing, a part that moves bakes them again once it rests. A context that cannot draw to a texture, or cannot make
+  // the programs, shows the scene without them.
+  for(const [renderToTexture,compiles] of [[true,true],[false,true],[true,false]]){
+    const mk=mockGL(2,{renderToTexture}),warned=[],warn=console.warn;
+    if(!compiles)mk.gl.getShaderParameter=s=>s.id<4;
+    console.warn=m=>warned.push(m);
+    const shaded=renderToTexture&&compiles,R=V.createRenderer({getContext:()=>mk.gl});
     const scene=V.buildScene(S.mesh(S.model(proj,board,{}))),count=k=>[...mk.live.values()].filter(v=>v===k).length;
     const colour=c=>{for(const b of scene.batches){for(const x of b.instances)x.rgba=[c,c,c,1];R.instances(b,b.instances);}};
-    const frame=side=>{const before=mk.log.draws;R.draw({w:10,h:10,bg:[0,0,0],m:M.matrices({target:[0,0,0],dist:10,yaw:0,pitch:30*side,fov:30},1,null),light:M.lightOver(side),hemi:[0,0,side],
-      shade:{box:scene.box,floor:.8},clip:null,edge:0,core:[1,1,1,1],opaque:scene.batches,blend:[]});return mk.log.draws-before-scene.batches.length;};
+    const frame=(side,dragging=false)=>{const before=mk.log.draws;R.draw({w:10,h:10,bg:[0,0,0],m:M.matrices({target:[0,0,0],dist:10,yaw:0,pitch:30*side,fov:30},1,null),light:M.lightOver(side),hemi:[0,0,side],
+      shade:{box:scene.box,floor:.8},dragging,clip:null,edge:0,core:[1,1,1,1],opaque:scene.batches,blend:[]});return mk.log.draws-before-scene.batches.length;};
     R.upload(scene);colour(1);
-    const bare=R.bytes(),baked=renderToTexture?2*scene.batches.length:0;
+    const bare=R.bytes(),baked=shaded?2*scene.batches.length:0;
     assert.equal(frame(1),baked,"heights and shade are drawn once per body");assert.equal(frame(1),0,"the next frame keeps them");
     colour(.5);assert.equal(frame(1),0,"a colour keeps them");
     assert.equal(frame(-1),baked,"the other side has its own");assert.equal(frame(1),0);
-    assert.equal(count("texture"),renderToTexture?2:0);assert.equal(count("framebuffer")+count("renderbuffer"),0,"only the shade stays on the GPU");
-    assert.equal(R.bytes()>bare,renderToTexture,"the budget counts it");
+    assert.equal(count("texture"),shaded?2:0);assert.equal(count("framebuffer")+count("renderbuffer"),0,"only the shade stays on the GPU");
+    assert.equal(R.bytes()>bare,shaded,"the budget counts it");
     const part=scene.batches.find(b=>b.kind==="component").instances[0];
     part.matrix=Float32Array.from(part.matrix);part.matrix[12]+=1;colour(.5);
-    assert.equal(R.bytes(),bare,"a moved part drops both sides");assert.equal(frame(1),baked,"and bakes them again");
+    assert.equal(frame(1,true),0,"a part on the move keeps its shadow");assert.equal(frame(1),baked,"at rest it is baked again");
+    assert.equal(count("texture"),shaded?1:0,"a move drops both sides");
+    console.warn=warn;assert.equal(warned.length,compiles?0:1,"programs that cannot be made are told once");
     R.dispose();assert.equal(mk.live.size,0,"dispose frees the shade and its programs");
   }
+}
+{
+  // What is drawn as metal: bare copper, and the greys and pale golds of a model that has other colours too.
+  const box=()=>({positions:new Float32Array(9),normals:new Float32Array(9),indices:Uint32Array.of(0,1,2),matrix:Float32Array.of(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)});
+  const metals=(...colors)=>V.buildScene({parts:colors.map((color,i)=>({kind:"component",id:"a",sub:i>0,color,...box()}))}).batches.map(b=>b.metal);
+  const dark=[.3,.3,.3];
+  for(const c of [[.734,.773,.797],[.792,.82,.933],[.753,.753,.753],[.898,.918,.929],[.859,.738,.496],[.957,.898,.655],[.83,.68,.32]])assert.deepEqual(metals(dark,c),[false,true],c+" beside a dark body is metal");
+  for(const c of [[.8,.6,.2],[1,.745,.085],[1,.6,0],[1,1,0],[.812,.788,.71],[.99,.99,.99],[.5,.5,.5]])assert.deepEqual(metals(dark,c),[false,false],c+" is plastic or ceramic");
+  assert.deepEqual(metals([.55,.55,.57]),[false],"a generated box");assert.deepEqual(metals([.62,.62,.64],[.62,.62,.64]),[false,false],"a model that names no colours");
+  assert.deepEqual(V.buildScene({parts:["opening","barrel","copper"].map(kind=>({kind,color:[.83,.68,.32],...box()}))}).batches.map(b=>b.metal),[true,true,false]);
 }
 {
   let allocations=0;

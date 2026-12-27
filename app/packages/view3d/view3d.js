@@ -194,8 +194,18 @@ globalThis.Waffle3D = (() => {
   // ---------------------------------------------------------------- scene
   // Batches of instances that share one body. Board, stiffener and layer meshes are
   // single instances with an identity matrix; components group by shared arrays.
+  // Bare copper is metal. A body only has a colour: greys, also bluish ones, and pale golds are what models give leads,
+  // shields and contacts; white, black, yellow and orange are plastics. Models that name no colours are all one grey, and
+  // so are generated boxes, so a part of a single colour says nothing. shown: the colours of the body's part.
+  function isMetal(kind, color, shown) {
+    if (kind === "opening" || kind === "barrel") return true;
+    if (!color || !(shown?.size > 1)) return false;
+    const [red, green, blue] = color, hi = Math.max(...color), lo = Math.min(...color);
+    if (hi - lo < (blue === hi ? 0.15 : 0.06)) return hi > 0.55 && hi < 0.94;
+    return hi > 0.6 && hi - lo > 0.25 && lo > hi / 3 && red === hi && blue === lo && green > (hi + lo) / 2;
+  }
   function buildScene(meshed) {
-    const batches = [], byArray = new Map(), parts = [];
+    const batches = [], byArray = new Map(), parts = [], colors = new Map(), owner = x => x.id ?? x.ref;
     let triangles = 0, cpuBytes = 0;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], grow = b => { for (let k = 0; k < 3; k++) { box[k] = Math.min(box[k], b[k]); box[k + 3] = Math.max(box[k + 3], b[k + 3]); } };
     for (const p of meshed.parts) {
@@ -209,9 +219,14 @@ globalThis.Waffle3D = (() => {
       const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
+      if (p.color && p.kind === "component") {
+        if (!colors.has(owner(inst))) colors.set(owner(inst), new Set());
+        colors.get(owner(inst)).add(String(p.color));
+      }
       if (p.kind === "component" && !p.sub) parts.push(inst);
       grow(inst.box);
     }
+    for (const b of batches) b.metal = isMetal(b.kind, b.instances[0].color, colors.get(owner(b.instances[0])));
     return {batches, parts, box, sphere: sphereOf(box), triangles, cpuBytes};
   }
   // Copper and silk are 15-35 µm prisms: their walls and the caps facing the board are
@@ -306,7 +321,10 @@ void main(){
   for(int i=0;i<16;i++){
     float k=(float(i)+0.5)/16.0,r=0.1+5.0*k*k,a=2.39996*float(i),h=max(0.0,height(vW.xy+vec2(cos(a),sin(a))*r,r*0.7)-z);
     hidden+=h/sqrt(h*h+r*r);
-    k=float(i+1)/16.0;r=run*k*k;float w=0.1+r*0.22;
+  }
+  // Finer steps towards the lamp: with fewer, the shadow of a tall part has stairs in its side.
+  for(int i=0;i<64;i++){
+    float k=float(i+1)/64.0,r=run*k*k,w=0.1+r*0.22;
     lit=min(lit,1.0-smoothstep(0.0,w,height(vW.xy+uLight.xy*r,w*0.6)-z-uLight.z*uHeight.z*r-0.08));
   }
   hidden=1.0-hidden/16.0;hidden*=hidden;gl_FragColor=vec4(hidden,lit,hidden,lit);
@@ -321,7 +339,7 @@ void main(){
     const drawInst = (count, indexType, n) => version === 2 ? gl.drawElementsInstanced(gl.TRIANGLES, count, indexType, 0, n) : inst.drawElementsInstancedANGLE(gl.TRIANGLES, count, indexType, 0, n);
     const live = new Set(), sizes = new Map();
     const shaders = [], programs = [], shades = new Map();
-    let main, relief, shade, samples, stencilAvailable, batches = [];
+    let main, relief, shade, samples, stencilAvailable, batches = [], moved = false, shadeless = false;
     const buffer = (target, data, usage = gl.STATIC_DRAW) => {
       const b = gl.createBuffer(); live.add(b); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); sizes.set(b, data.byteLength); return b;
     };
@@ -383,8 +401,8 @@ void main(){
       }
       release(); batches = scene.batches;
     }
-    // Instance data: 16 floats of matrix and 4 of colour per visible instance. A body that came, went or moved
-    // leaves the shade out of date; a colour does not.
+    // Instance data: 16 floats of matrix and 4 of colour per visible instance. A body that came or went leaves the
+    // shade out of date, and so does one that moved, once it rests (draw); a colour does not.
     function instances(b, list) {
       const n = list.length, g = b.gl;
       if (!g.data || g.data.length < n * 20) g.data = new Float32Array(Math.max(20, n * 20));
@@ -394,7 +412,7 @@ void main(){
       for (let i = 0; i < n; i++) {
         const x = list[i], start = i * 20;
         if (!changed) {
-          for (let k = 0; k < 16; k++) if (D[start + k] !== Math.fround(x.matrix[k])) { changed = true; dropShades(); break; }
+          for (let k = 0; k < 16; k++) if (D[start + k] !== Math.fround(x.matrix[k])) { changed = moved = true; break; }
           for (let k = 0; k < 4; k++) if (D[start + 16 + k] !== Math.fround(x.rgba[k])) { changed = true; break; }
         }
         if (changed) { D.set(x.matrix, start); D.set(x.rgba, start + 16); }
@@ -445,6 +463,15 @@ void main(){
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
       return texture;
     }
+    // The programs that bake the shade. A context that cannot make them draws without shadows, and says so once.
+    function shadeReady() {
+      if (shade || shadeless) return !shadeless;
+      try {
+        relief = program(RELIEF_FS, "uVP", "uHeight");
+        shade = program(SHADE_FS, "uVP", "uHeight", "uLight", "uRelief", "uArea", "uTexels");
+      } catch (error) { shadeless = true; console.warn("3D view without shadows: " + error.message); }
+      return !shadeless;
+    }
     // Bakes the shade of one side (1 above, -1 below) for draw: once for a scene, on the first frame that shows the
     // side. floor: half the board's thickness. Its texture is null where the context cannot draw to one.
     function bakeShade({box, floor, light}, side, list) {
@@ -452,10 +479,10 @@ void main(){
       const n = 2 ** Math.max(8, Math.min(11, Math.round(Math.log2(width * 10)))), x = (box[0] + box[3] - width) / 2, y = (box[1] + box[4] - width) / 2;
       const area = [x, y, 1 / width, 1 / width], k = 2 / width, d = -side / span, solids = list.filter(b => b.gl?.count && ["board", "stiffener", "component"].includes(b.kind));
       const vp = new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, d, 0, -1 - x * k, -1 - y * k, -floor * d, 1]);
+      if (!shadeReady()) return {texture: null, area, floor: 0};
       const frame = gl.createFramebuffer(), depth = gl.createRenderbuffer();
       const pass = bodies => { for (const b of bodies) { bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); } };
       const use = ({p, U}) => { gl.useProgram(p); gl.uniformMatrix4fv(U.uVP, false, vp); gl.uniform3f(U.uHeight, floor, span, side); };
-      relief ||= program(RELIEF_FS, "uVP", "uHeight"); shade ||= program(SHADE_FS, "uVP", "uHeight", "uLight", "uRelief", "uArea", "uTexels");
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
       gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, n, n);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
@@ -467,7 +494,8 @@ void main(){
         gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         use(relief); pass(solids); gl.generateMipmap(gl.TEXTURE_2D);
         texture = target(n); gl.bindTexture(gl.TEXTURE_2D, heights);
-        gl.clearColor(0.75, 0.75, 0.75, 0.75); gl.clear(gl.COLOR_BUFFER_BIT);
+        // Off the board, where copper may stick out over its edge, is in full light.
+        gl.clearColor(1, 1, 0.75, 0.75); gl.clear(gl.COLOR_BUFFER_BIT);
         use(shade); gl.uniform3fv(shade.U.uLight, light); gl.uniform4fv(shade.U.uArea, area); gl.uniform1f(shade.U.uTexels, n / width);
         // Part tops where they are the highest, then the board's whole face, under the parts too.
         gl.colorMask(false, false, true, true); pass(solids.filter(b => b.kind === "component"));
@@ -482,12 +510,13 @@ void main(){
     }
     function dropShades() {
       for (const {texture} of shades.values()) if (texture) { sizes.delete(texture); gl.deleteTexture(texture); }
-      shades.clear();
+      shades.clear(); moved = false;
     }
-    // f: {w, h, bg, m (matrices), shade: {box, floor} (bakeShade) or null for light without shadows, light, hemi, clip [nx,ny,nz,d] or null, edge, core, opaque: [batch], blend: [batch]}
+    // f: {w, h, bg, m (matrices), shade: {box, floor} (bakeShade) or null for light without shadows, dragging: a part is on the move and keeps the shadow it had, light, hemi, clip [nx,ny,nz,d] or null, edge, core, opaque: [batch], blend: [batch]}
     function draw(f) {
       let calls = 0;
       const side = f.hemi[2], {U} = main;
+      if (moved && !f.dragging) dropShades();
       if (f.shade && !shades.has(side)) shades.set(side, bakeShade({...f.shade, light: f.light}, side, f.opaque));
       const shadow = f.shade ? shades.get(side) : null;
       gl.viewport(0, 0, f.w, f.h);
@@ -508,7 +537,7 @@ void main(){
           // Closed solids: cull back faces unless a section shows their insides.
           if (clipped || blend && b.kind !== "board") gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
           gl.uniform4fv(U.uCore, b.kind === "board" && f.core ? f.core : [0, 0, 0, 0]);
-          gl.uniform1f(U.uMetal, metal(b) ? 1 : 0);
+          gl.uniform1f(U.uMetal, b.metal ? 1 : 0);
           bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); calls++;
         }
       };
@@ -558,15 +587,6 @@ void main(){
   // mask hides it). Bare copper is left only where the mask opens (kind "opening").
   const COPPER = [0.83, 0.68, 0.32];
   const coveredCopper = mask => mask.map(v => Math.sqrt(v * v * (1.6 - 0.67 * v * v) + 0.006));
-  // Bare copper is metal. A STEP body only has a colour: the greys and golds that models give leads, shields and
-  // contacts count as metal; white, black and coloured plastics do not.
-  function metal(b) {
-    if (b.kind === "opening" || b.kind === "barrel") return true;
-    const c = b.kind === "component" || b.kind === "preview" ? b.instances[0].color : null;
-    if (!c) return false;
-    const hi = Math.max(...c), lo = Math.min(...c);
-    return hi - lo < 0.06 ? hi > 0.55 && hi < 0.9 : hi > 0.6 && hi - lo > 0.25 && c[0] === hi && c[2] === lo && c[1] > (hi + lo) / 2;
-  }
   const reducedMotion = () => {
     try { const M = globalThis.WaffleMotion; if (M?.level) return M.level() !== "full"; } catch {}
     const m = globalThis.document?.documentElement?.getAttribute("data-motion");
@@ -1686,7 +1706,7 @@ void main(){
       const opaque = [], blend = [], openings = [];
       for (const b of scene.batches) (b.translucent ? blend : b.kind === "opening" ? openings : opaque).push(b);
       for (const b of openings) opaque.push(b);
-      lastStats.draws = R.draw({w, h, bg: background(), m, light: lightOver(side), hemi: [0, 0, side], shade: shaded ? {box: scene.box, floor: scene.thickness / 2} : null,
+      lastStats.draws = R.draw({w, h, bg: background(), m, light: lightOver(side), hemi: [0, 0, side], shade: shaded ? {box: scene.box, floor: scene.thickness / 2} : null, dragging: !!editCtrl?.isDragging?.(),
         clip: clipPlane(), edge: opt.edge ? 0.38 : 0, core: [0.78, 0.71, 0.5, 1], opaque, blend});
       renderedSize = cssSize; renderedDpr = dpr;
       lastStats.ms = now() - t; v.lastMatrices = m; dirty = false;
