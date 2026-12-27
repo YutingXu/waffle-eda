@@ -283,7 +283,7 @@ globalThis.WaffleDragReroute = (() => {
     const restOf = c => [c.cut.at, ...c.pts.slice(c.cut.next)];
     function rebuild() {
       sc.reset(); W.n = W.nPersist; W.pn = pn0;
-      for (const f of shiftFeats) C.copyFeature(W, f, dx, dy);
+      C.moveFeatures(W, shiftFeats, dx, dy);
       for (const ch of rigidChains) for (const x of ch.items) sc.addLine(x.item.points.map(p => [p[0] + dx, p[1] + dy]), (x.item.width || 0) / 2, C.layerIndex(x.item.layer), C.layerIndex(x.item.layer), W.owners[x.owner].net);
       for (const c of conns) { const r = restOf(c); if (r.length > 1) sc.addLine(r, c.hw, c.li, c.li, c.net); }
       for (const u of order) for (const c of u.conns) if (c.res?.path && c.res.path.length > 1 && c.res.status !== "rubber") sc.addLine(c.res.path, c.hw, c.li, c.li, c.net);

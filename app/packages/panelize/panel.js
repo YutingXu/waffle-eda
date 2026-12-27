@@ -857,7 +857,7 @@ globalThis.WafflePanel = (() => {
       if (!flexLayers.has(key)) flexLayers.set(key, WaffleRigidFlex.filmLayer(key, drawing));
       if (!layers.has(key)) layers.set(key, []);
     }
-    const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: flexNotes(project, G, modelOf, drawing), coverOpenings: {}} : null;
+    const flex = flexLayers.size ? {layers: [...flexLayers.values()], notes: flexNotes(project, G, modelOf, drawing), coverOpenings: {}, exposed: {Top: [], Bottom: []}} : null;
     // A side has a solder mask film when any board has a solder mask there.
     if (flex) for (const side of ["Top", "Bottom"]) if (G.instances.every(i => modelOf(i.board).flex?.coverOpenings[inSide(i, side)])) flex.coverOpenings[side] = [];
     const drills = [], parts = [], dnp = new Set();
@@ -879,9 +879,11 @@ globalThis.WafflePanel = (() => {
           target.push(placed);
         }
       }
-      if (flex) for (const [side, open] of Object.entries(flex.coverOpenings)) for (const f of m.flex.coverOpenings[inSide(inst, side)]) open.push({...xf(f, inst.transform), instance: inst.index});
+      if (flex) for (const list of ["coverOpenings", "exposed"]) for (const [side, open] of Object.entries(flex[list]))
+        for (const f of m.flex?.[list][inSide(inst, side)] || []) open.push({...xf(f, inst.transform), instance: inst.index});
       for (const h of m.drills) drills.push({...h, at: inst.T(h.at), instance: inst.index,
         ...(inst.mirror && {span: [m.stack.length - 1 - h.span[1], m.stack.length - 1 - h.span[0]],
+          ...(h.stated && {stated: [m.stack.length - 1 - h.stated[1], m.stack.length - 1 - h.stated[0]]}),
           ...(Array.isArray(h.viaSpan) ? {viaSpan: [m.stack.length - 1 - h.viaSpan[1], m.stack.length - 1 - h.viaSpan[0]]} : {}),
           ...(h.backdrill && {backdrill: h.backdrill === "top" ? "bottom" : "top", stop: inst.transform.layer(h.stop)})}),
         ...(h.endpoints ? {endpoints: h.endpoints.map(inst.T)} : {}),

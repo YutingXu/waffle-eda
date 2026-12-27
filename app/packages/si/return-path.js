@@ -300,6 +300,11 @@ globalThis.WaffleReturnPath = (() => {
     } catch { /* rules optional */ }
     const pairOf = new Map();
     for (const p of pairs) if (p.positive && p.negative) { pairOf.set(p.positive, {name: p.name, mate: p.negative}); pairOf.set(p.negative, {name: p.name, mate: p.positive}); }
+    // The span of a hole, narrower where its board region has not all of the layers (WaffleLayers.holeLayers).
+    const holeRegions = globalThis.WaffleLayers.regionsOf(doc), holeSpan = (i, part, span) => {
+      const here = globalThis.WaffleLayers.holeLayers(i, part, doc, holeRegions);
+      return here ? here.length ? spanOf(here[0], here.at(-1)) : [0, -1] : span;
+    };
     const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeGrid = new Map();
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const addHole = h => {
@@ -317,16 +322,16 @@ globalThis.WaffleReturnPath = (() => {
           if (net) push(tracksByNet, net, s);
         }
       } else if (i.kind === "via" && Number.isFinite(i.x) && Number.isFinite(i.y)) {
-        const v = {id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: (!i.fromLayer && !i.toLayer) ? [0, keys.length - 1] : spanOf(i.fromLayer, i.toLayer)};
+        const v = {id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: holeSpan(i, null, (!i.fromLayer && !i.toLayer) ? [0, keys.length - 1] : spanOf(i.fromLayer, i.toLayer))};
         vias.push(v); addHole(v);
       } else if (i.kind === "pad" && i.drill > 0 && i.plated !== false && !i.holeOnly && Number.isFinite(i.x) && Number.isFinite(i.y)) {
-        addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: [0, keys.length - 1]});
+        addHole({id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0, +i.drill || 0, +i.slotLength || 0) / 2, span: holeSpan(i, null, [0, keys.length - 1])});
       } else if (i.kind === "part") {
         if (/^C\d/i.test(i.ref || "") && i.pinNets) caps.push({id: i.id, ref: i.ref, at: [i.x, i.y], nets: new Set(Object.values(i.pinNets).filter(Boolean))});
         const res = partPins(i, defs);
         if (res) for (const p of res.pins) {
           if (p.drill > 0 && p.plated !== false && !p.holeOnly && p.at && p.net) {
-            addHole({id: i.id, net: p.net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: [0, keys.length - 1]});
+            addHole({id: i.id, net: p.net, at: p.at, r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0, +p.drill || 0, +p.slotLength || 0) / 2, span: holeSpan(p, i, [0, keys.length - 1])});
           }
         }
       }
