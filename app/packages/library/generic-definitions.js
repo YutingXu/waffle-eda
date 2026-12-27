@@ -143,6 +143,9 @@ globalThis.WaffleGenericDefinitions = (() => {
   globalThis.WaffleCommit?.follower({id: "generic-definitions", title: "Generic parts", stage: "library", needs: ["WaffleGenericDefinitions"],
     reads: (project, docs) => docs.some(d => d.items?.some(i => i.kind === "part")) && project.library.some(isGeneric),
     before(work) { work.generics = before(work.project, work.journal); },
-    settle: ({project, touched, doc, journal, generics}) => ({did: settle(project, touched, doc, journal, generics)})});
+    settle({project, touched, doc, journal, generics}) {
+      const did = settle(project, touched, doc, journal, generics);
+      return {did, ...(did.length ? {touched: [{library: did}]} : {})};
+    }});
   return Object.freeze({fnv, hash, canonical, digestOf, digestInKeys, isGeneric, customised, removable, before, settle});
 })();

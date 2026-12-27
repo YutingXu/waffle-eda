@@ -5,7 +5,7 @@
 // tests/automation/browser-commit-hosts.cjs compares the editor, scripts, MCP and proposals.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "sch-objects", "hierarchy", "net-intent", "signals", "rules", "router",
-  "edit-selection", "pcb-edit", "pcb-draw", "proposal", "commit", "headless-keeper", "board-followers", "sheet-followers", "generic-definitions", "channels", "edit-summary", "sch-author", "teardrops"]) require(appFile(m + ".js"));
+  "edit-selection", "pcb-edit", "pcb-draw", "proposal", "commit", "headless-keeper", "board-followers", "sheet-followers", "generic-definitions", "channels", "edit-summary", "sch-author", "teardrops", "command-broker"]) require(appFile(m + ".js"));
 require("../../mcp/headless.js");
 const A = Waffle, C = WaffleCommit, T = WaffleTeardrops, clone = v => JSON.parse(JSON.stringify(v)), json = JSON.stringify;
 let passed = 0;
@@ -117,7 +117,7 @@ test("a locked object refuses an MCP operation whole", () => {
 });
 
 // An operation whose number fields cannot be worked out did not succeed either: the settlement that fails takes it back.
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {p, board, track} = sample(), N = globalThis.WaffleNumericFields;
   globalThis.WaffleNumericFields = {settle: async () => { throw Error("formula failed"); }, stored: () => null};
   try {
@@ -131,5 +131,55 @@ test("a locked object refuses an MCP operation whole", () => {
     assert.equal(r.error, "formula failed"); assert.equal(design(), start, "the edit is taken back");
   } finally { globalThis.WaffleNumericFields = N; }
   console.log("ok - an MCP operation whose number fields fail leaves nothing");
-  console.log("PASS commit: " + (passed + 1) + " tests");
-})().catch(e => { console.error(e); if (typeof process !== "undefined") process.exit(1); throw e; });
+
+  // Async Butter command: job deleted before a locked refusal (no leak across >16 refusals, no commit during cancel
+  // or microtask window), and job kept across followModules until retry.
+  const SPEC = {id: "removeTrack", kind: "edit", replayable: false,
+    contract: {modes: ["plan", "write"], defaultMode: "write", surfaces: ["mcp"],
+      schema: {type: "object", properties: {doc: {type: "string"}, id: {type: "string"}}, required: ["doc", "id"], additionalProperties: false}}};
+  let releaseTrack = null;
+  WaffleButter.register("commitTest", {
+    async removeTrack({doc, id}, {project}) {
+      await new Promise(r => { releaseTrack = r; });
+      const d = project.documents.find(x => x.id === doc), item = d.items.find(i => i.id === id);
+      return {result: {id}, ops: [{op: "remove", target: "item", document: doc, id, before: item}]};
+    }
+  });
+  const b = sample(), tr = b.board.items.find(i => i.id === b.track);
+  const call = digest => headless("butter_command", {feature: "commitTest", spec: SPEC, args: {doc: b.board.id, id: b.track},
+    mode: "write", allowWrite: true, sourceRevision: digest, enabled: ["commitTest"], nested: {}, pipeline: false});
+  const finishTrack = async () => { const r = releaseTrack; releaseTrack = null; r?.(); for (let n = 0; n < 5; n++) await null; };
+  tr.locked = true;
+  headless("load", {digest: "e"}, json(b.p));
+  const held = design();
+  for (let k = 0; k < 18; k++) {
+    const id = call("e").head.pendingButter;
+    assert.ok(id, "pending butter job on attempt " + k);
+    await null;
+    assert.equal(headless("butter_result", {id}).head.pendingButter, id, "stays pending until job.result is ready");
+    await finishTrack();
+    assert.throws(() => headless("butter_result", {id}), /locked/);
+    assert.equal(design(), held); assert.equal(headless("proposal", {tool: "t"}).head.ops, 0);
+    assert.equal(headless("butter_result", {id}).head.code, "unsupported_command", "job deleted before refusal");
+  }
+  delete tr.locked;
+  headless("load", {digest: "f"}, json(b.p));
+  const clean = design(), cid = call("f").head.pendingButter;
+  await null;
+  headless("butter_result", {id: cid, cancel: true});
+  await finishTrack();
+  assert.equal(design(), clean, "cancelled butter job does not commit");
+  delete globalThis.WaffleTeardrops;
+  let fid;
+  try {
+    fid = call("f").head.pendingButter;
+    await finishTrack();
+    assert.deepEqual(headless("butter_result", {id: fid}).head, {followModules: ["teardrops"]});
+  } finally { globalThis.WaffleTeardrops = T; }
+  let res = headless("butter_result", {id: fid}).head;
+  for (let k = 0; res.pendingButter && k < 10; k++) { await null; res = headless("butter_result", {id: fid}).head; }
+  assert.equal(res.changes, 1); assert.equal(on(JSON.parse(design()).documents.find(d => d.id === b.board.id), b.track), 0);
+  assert.equal(headless("butter_result", {id: fid}).head.code, "unsupported_command");
+  console.log("ok - an async Butter command deletes its job before refusal and keeps it across followModules");
+  console.log("PASS commit: " + (passed + 2) + " tests");
+});

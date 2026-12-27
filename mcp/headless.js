@@ -1586,13 +1586,14 @@ globalThis.WaffleHeadless = (() => {
       return B.invoke(feature,spec,args,{source:"macro",surface:"mcp-macro",mode:"plan",scope,sourceRevision,revision,isCurrent:current,signal,enabled,
         project:input.project ?? p,documentId:input.documentId,selection:input.selection}, B.requireSuccess);
     }
-    let follow = null;
+    let follow = null, asyncJob = false, pendingApply = null;
     function complete(done, output) {
       const {command, result, mode} = done, {ops, file, commit, failure} = output;
       if (!current()) return {error:"The design revision changed during this Butter command.", code:"stale_source"};
       if (failure?.code === "read_only" && WaffleRevisionRecord.locked(p)) return readOnly(p); // a field of a released design
       if (a.pipeline && failure) return {error:failure.message, code:failure.code};
       const head = {result, changes:ops?.length ?? 0};
+      let apply = null;
       if (ops?.length) {
         const plan = P.guarded(p, command, ops), prepared = P.prepare(p, plan, Waffle.validate);
         if (P.editsRelease(p, prepared.project)) return readOnly(p); // dispatch judges what is kept, and a plan keeps nothing
@@ -1605,13 +1606,17 @@ globalThis.WaffleHeadless = (() => {
           // The command ran, and runs once: it waits here for the code of what follows its edit.
           const needs = follows ? [...new Set([...WaffleCommit.needs(p), ...WaffleCommit.needs(now)])] : [];
           if (needs.length) return new Promise((resolve, reject) => { follow = {needs, resolve, reject}; }).then(() => complete(done, output));
-          if (!follows) S.work = now;
-          else try { P.apply(mutable(), plan); } catch (error) { opened = null; keeper.putBack(); throw error; }
-          touched();
-          if (!a.pipeline && p === S.base && !follows)
-            S.checkedButter = {ops, itemPositions:prepared.itemPositions,
-              incremental:!!prepared.itemPositions && ops.every(op => !P.equal(op.before, op.after) &&
-                (op.target === "item" || op.target === "project" && op.path.length === 1 && op.path[0] === "name"))};
+          apply = () => {
+            if (!current()) return {error:"The design revision changed during this Butter command.", code:"stale_source"};
+            if (!follows) S.work = now;
+            else try { P.apply(mutable(), plan); } catch (error) { opened = null; keeper.putBack(); throw error; }
+            touched();
+            if (!a.pipeline && p === S.base && !follows)
+              S.checkedButter = {ops, itemPositions:prepared.itemPositions,
+                incremental:!!prepared.itemPositions && ops.every(op => !P.equal(op.before, op.after) &&
+                  (op.target === "item" || op.target === "project" && op.path.length === 1 && op.path[0] === "name"))};
+            commit();
+          };
         }
       }
       let body;
@@ -1625,9 +1630,11 @@ globalThis.WaffleHeadless = (() => {
           body = parts.join("");
         } else body = payload;
       }
-      commit();
+      if (!apply) commit();
       if (mode === "read") B.report(scope,a.spec,a.args,{command,result,mode});
-      return body === undefined ? head : [head, body];
+      const value = body === undefined ? head : [head, body];
+      if (asyncJob) { pendingApply = apply; return value; }
+      return apply?.() ?? value;
     }
     try {
       if (butterJobs.size >= 16) return {error:"Too many pending Butter commands.", code:"resource_limit"};
@@ -1636,7 +1643,10 @@ globalThis.WaffleHeadless = (() => {
       const out = B.invoke(a.feature, a.spec, a.args, {project:p, revision, source:"mcp", mode:a.mode, scope,
         sourceRevision, allowWrite:a.allowWrite === true, signal, isCurrent:current, native, enabled, plan:planNested}, complete);
       if (!out?.then) return out;
-      const id = ++nextButterJob, job = {signal,loads,ready,unavailable,media,get follow() { return follow; }};
+      asyncJob = true;
+      const id = ++nextButterJob, job = {signal,loads,ready,unavailable,media,
+        get follow() { return follow; }, clearFollow() { follow = null; },
+        takeApply() { const fn = pendingApply; pendingApply = null; return fn; }};
       butterJobs.set(id, job);
       out.then(value => {job.result = value;}, error => {job.result = butterError(error);});
       return butterPending(id, job);
@@ -1687,12 +1697,14 @@ globalThis.WaffleHeadless = (() => {
     if (job.follow) {
       const missing = job.follow.needs.filter(name => !globalThis[name]);
       if (missing.length) return {followModules: followModules(missing)}; // (the same request comes again with them)
-      job.follow.resolve();
+      const resume = job.follow;
+      job.clearFollow();
+      resume.resolve();
     }
     if (!job.result && typeof globalThis.drainMicrotasks === "function") globalThis.drainMicrotasks();
     if (!job.result) return butterPending(id, job);
     butterJobs.delete(id);
-    return job.result;
+    return job.takeApply()?.() ?? job.result;
   }
 
   // ---------------------------------------------------------------- results

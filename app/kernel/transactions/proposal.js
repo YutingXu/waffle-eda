@@ -542,7 +542,7 @@ globalThis.WaffleProposal = (() => {
       if (!content) continue;
       if (o.target === "item") on(o.document).items.push(content);
       else if (o.target === "library") library.push({id: o.id, ...content});
-      else if (o.target === "document") { if (o.op === "add") documents.set(content.id, content); else Object.assign(on(o.id), content); }
+      else if (o.target === "document") { if (o.op === "add") documents.set(content.id, {...content, items: [...(content.items || [])]}); else Object.assign(on(o.id), content); }
     }
     return {documents: [...documents.values()], library};
   }

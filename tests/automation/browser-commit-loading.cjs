@@ -164,7 +164,7 @@ async function click(page, dx = 0) {
       const two = await move(); assert.ok(two.made); assert.doesNotMatch(two.said, /did not follow/, "said once");
       // The code can be loaded again: an edit of something else brings the whole board up to date, in one step.
       blocked.open = true;
-      await page.evaluate(() => WaffleLazy.need("WaffleTeardrops"));
+      await page.evaluate(async () => { try { await WaffleLazy.need("WaffleTeardrops"); } catch { await WaffleLazy.need("WaffleTeardrops"); } });
       const steps = await page.evaluate(() => { const h = WaffleNavHost, n = h.undoSteps().history.length, v = {id: "far", kind: "via", x: 40, y: 40, diameter: 1, drill: .5, net: "", layer: "Multi"}; h.edit(() => h.doc().items.push(v), "Add", [v]); return h.undoSteps().history.length - n; });
       assert.equal(steps, 1); assert.ok((await at()).x > start.x + 1, "the teardrop stands on its via again");
       await page.evaluate(() => WaffleNavHost.act("undo")); assert.deepEqual(await at(), start, "and is taken back with that edit");

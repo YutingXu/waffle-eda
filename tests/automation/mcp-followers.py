@@ -152,7 +152,24 @@ class Followers(Client, unittest.TestCase):
         drop = lambda: [i for i in self.items("board") if i.get("teardrop")]
         before = drop()
         self.assertEqual(len(before), 1)
-        self.start("--enable-butter", "macros", "--enable-butter", "numericFields")  # an engine that has not made a teardrop yet
+        # Create two tables on the channelled sheet and lock one: table-commands.js does not pre-check item.locked, so
+        # butter.tables.configure enters butterResult, loads channels, deletes its job and is refused by WaffleCommit.
+        self.start("--enable-butter", "tables")
+        self.command("butter.tables.create", {"documentId": "sheet", "x": 10, "y": 50, "rows": 2, "columns": 1, "title": "Locked"})
+        self.command("butter.tables.create", {"documentId": "sheet", "x": 60, "y": 50, "rows": 2, "columns": 1, "title": "Open"})
+        t_locked = next(i["id"] for i in self.items("sheet") if i.get("text") == "Locked")
+        t_open = next(i["id"] for i in self.items("sheet") if i.get("text") == "Open")
+        self.write("run_script", {"code": f"await api.transaction('Lock', tx => tx.update({t_locked!r}, {{locked: true}}));"})
+        self.start("--enable-butter", "macros", "--enable-butter", "numericFields", "--enable-butter", "tables")  # fresh engine
+        cfg = lambda ident, banded, error=False: self.command("butter.tables.configure", {"documentId": "sheet", "itemId": ident, "banded": banded}, error)
+        self.assertRegex(cfg(t_locked, True, error=True), "(?i)locked")
+        self.assertFalse(self.item("sheet", t_locked)["widget"]["state"]["banded"])
+        self.assertRegex(cfg(t_locked, True, error=True), "(?i)locked")  # same refused request sent again
+        cfg(t_open, True)
+        self.assertTrue(self.item("sheet", t_open)["widget"]["state"]["banded"])
+        self.write("run_script", {"code": f"await api.transaction('Unlock', tx => tx.update({t_locked!r}, {{locked: false}}));"})
+        cfg(t_locked, True)  # same request sent again once unlocked
+        self.assertTrue(self.item("sheet", t_locked)["widget"]["state"]["banded"])
         width = lambda ident, value, error=False: self.command("butter.macros.set-track-width", {"documentId": "board", "ids": [ident], "width": value}, error)
         self.assertRegex(width("held", .5, error=True), "(?i)locked")
         self.command("butter.numericFields.set", {"target": {"scope": "item", "documentId": "board", "itemId": "v4", "path": ["x"]}, "source": "60.25 mm"})
@@ -162,6 +179,12 @@ class Followers(Client, unittest.TestCase):
         after = drop()
         self.assertEqual(len(after), 1)
         self.assertNotEqual(after[0]["points"], before[0]["points"])
+        # A non-Butter request refused on a locked object succeeds when sent again after unlocking.
+        self.assertRegex(self.write("delete_items", {"document_id": "board", "ids": ["held"]}, error=True), "(?i)locked")
+        self.assertIsNotNone(self.item("board", "held"))
+        self.write("run_script", {"code": "await api.transaction('Unlock', tx => tx.update('held', {locked: false}));"})
+        self.write("delete_items", {"document_id": "board", "ids": ["held"]})
+        self.assertIsNone(self.item("board", "held"))
 
     def test_an_extension_settles_as_every_other_edit(self):
         # tests/automation/browser-commit-hosts.cjs has the edits; here: what a plan lists, and the notes.
