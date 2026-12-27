@@ -37,6 +37,7 @@ function product(boards) {
       return keys.map(k => k.slice(9)).find(id => p["assembly." + id].type === "run");
     },
     describe: (name, facts) => q.edit({op: "set_connector", on: q.on(name), ...facts}),
+    place(name, at, turn = [0, 0, 0]) { q.edit({op: "place", instance: q.id(name), pose: {datum: null, on: null, at, turn}}); return q; },
     report: () => S.report(p, q.children), row: id => p["assembly." + id]
   };
   return q;
