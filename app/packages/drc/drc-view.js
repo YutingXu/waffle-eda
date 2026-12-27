@@ -476,7 +476,7 @@ globalThis.WaffleDRCView = (() => {
   function needsCheck(d) {
     const s = stateFor(d), key = stamp(d);
     if (s.errorAt === key) return false;
-    if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays()) && !(s.job?.operation === "online" && s.job.key === key);
+    if (hosted()) return s.onlineAt !== key && !(manual?.doc === d && manual.stays());
     const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
     return s.engine.at() == null || !a || !b || a.seq < b.floor || a.seq > b.seq || a.items !== b.items || outerOf(a) !== outerOf(b) ||
@@ -666,7 +666,16 @@ globalThis.WaffleDRCView = (() => {
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
       onDocument:bindProject,
       *start(d, slice) {
-        if (hosted()) return yield check(slice,d,true);
+        if (hosted()) {
+          const run = check(slice, d, true, {});
+          if (!run) return null;
+          let landed, checked;
+          stateFor(d).landing = new Promise(done => {landed = done;});
+          try {
+            try {checked = yield run.answer;} catch (e) {return run.lost(e);}
+            return run.land(checked);
+          } finally {landed();}
+        }
         const work = {};
         try {
           for (;;) {
@@ -902,12 +911,13 @@ globalThis.WaffleDRCView = (() => {
     const key = stamp(d), reportFailure = error => {if (checks.get(d) === state && key === stamp(d) && visibleBoards().includes(d)) unavailable(d, error);};
     if (!holdsBatch(state, key) && (!current(d) || needsCheck(d))) pending(d);
     if (hosted()) {
-      if (state.job?.operation === "online" && state.job.key === key) return state.job.promise;
       if (state.onlineAt === key) return scheduled ? null : {mode:"none",violations:state.published,complete:state.errorAt !== key,dirty:0,ms:0};
-      const running = workerCheck(d,"online",{checkPours:state.poursAt !== key},
+      const answer = state.job?.operation === "online" && state.job.key === key ? state.job.promise : workerCheck(d,"online",{checkPours:state.poursAt !== key},
         () => enabled && !homeOpen() && visibleBoards().includes(d) && manual?.doc !== d);
-      return state.job.promise = running.then(checked => {
+      // Shown when it lands: for WaffleFollow that is when nothing holds the check any more.
+      const land = checked => {
         if (checks.get(d) !== state || stamp(d) !== key || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
+        if (state.onlineAt === key) return checked;
         const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
         state.onlineAt = key; state.wantsStore = checked.wantsStore;
         if (checked.netWide !== undefined) state.netWide = checked.netWide;
@@ -918,11 +928,13 @@ globalThis.WaffleDRCView = (() => {
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         refreshMessages(d);
         return checked;
-      }, e => {
+      };
+      const lost = e => {
         if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
-      });
+      };
+      return work ? {answer, land, lost} : answer.then(land, lost);
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
     const L = globalThis.WaffleLazy;
@@ -1059,7 +1071,7 @@ globalThis.WaffleDRCView = (() => {
       const still = () => state.preference === ticket && checks.get(d) === state && stamp(d) === key;
       // A run already in flight can have captured the previous preference.
       // Apply the new selection to its published result as soon as it finishes.
-      Promise.resolve(state.job?.promise).catch(() => {}).then(async () => {
+      Promise.allSettled([state.job?.promise, state.landing]).then(async () => {
         if (!still()) return;
         const on = R().checkSelected(d,type,onlineMode) || (batchCurrent(d) && R().checkSelected(d,type,last.options));
         const findings = on ? (await workerCheck(d,"extra",{extra:type},still)).findings : [];

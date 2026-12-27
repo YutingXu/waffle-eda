@@ -537,6 +537,25 @@ test("un-routed findings publish while the board worker has sent no net-wide lis
   });
 }));
 
+test("a hold covers the answer of the check that is under way: it is shown at the release, and nothing is asked twice", async () => withClean(async () => {
+  const {project, doc, defs} = makeBoardProject("Held answer", [], {items: [track("t1", "N1", [[0, 0], [6, 0]])], ruleCheckSelection: {batch: [], online: ["short", "unrouted"]}}, R.defaults());
+  U.touch(project); U.sync(project);
+  const wide = {id: "t1", type: "width", typeTitle: "Width", severity: "warning", title: "Too wide", at: [1, 1]}, shown = () => V.violations(doc.id).map(v => v.id);
+  const wait = () => new Promise(done => setTimeout(done, 30));
+  let asked = 0, reply;
+  await withHostedMock(() => { asked++; return new Promise(done => { reply = () => done({violations: [wide], complete: true}); }); }, async () => {
+    startOnline(makeHost({project, doc, defs}), doc, false); F.plan("drc");
+    await wait();
+    assert.equal(asked, 1, "the check is under way");
+    const release = F.hold("check", {owner: "test", reason: "a preview is on its way"});
+    reply(); await wait();
+    assert.deepEqual([shown(), F.pending("drc", doc)], [[], true], "the answer waits");
+    F.plan("certs");
+    release(); await wait();
+    assert.deepEqual([shown(), F.state("drc", doc), asked], [["t1"], "current", 1]);
+  });
+}));
+
 test("net checks and waiver requests stay on their original board", async () => withClean(async () => {
   const source = makeBoardProject("Delayed net check", [], {
     items: [track("t1", "NET A", [[0, 0], [5, 0]], .025)]
