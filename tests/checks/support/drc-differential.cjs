@@ -25,7 +25,7 @@ require(resolve(app, "drc-worker-source.js"));
 const PAGE_UNROUTED = !!process.env.UNROUTED;
 if (PAGE_UNROUTED) for (const file of ["connectivity.js", "connectivity-live.js"]) require(appFileFrom(app, file));
 // The reply also says how the pour check ran, and whether the fix extras kept their indexes ("kept") or built them anew.
-{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours:copper?.violations,", "pours:copper?.violations,pourMode:copper?.mode,extrasMode:state.extrasSeen === extras.state() ? 'kept' : (state.extrasSeen = extras.state(), 'built'),"); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
+{const before = WaffleDRCWorkerSource; WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("pours,poured:engine.poured(),...", "pours,poured:engine.poured(),pourMode:copper?.mode,extrasMode:state.extrasSeen === extras.state() ? 'kept' : (state.extrasSeen = extras.state(), 'built'),..."); if (before === WaffleDRCWorkerSource) throw Error("patch failed");
  if (process.env.WHY) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("const copper = same ? P().copperChange?.(st.pours, all) : null;", "const copper = same ? P().copperChange?.(st.pours, all) : null; if (!same && st && !st.cold) console.log('POURFULL', JSON.stringify({doc:st.doc===doc,key:o.key!=null&&st.key===o.key,rules:st.rulesSig===rulesSig,poly:st.polySig===polySig,reach:st.reach===reach,planes:st.planes===planeIds.size>0,ids:ids instanceof Set,local:local(C)})); if (same && !copper) console.log('NOCHANGE');");}
 if (process.env.STACK) WaffleDRCWorkerSource = WaffleDRCWorkerSource.replace("error:String(error?.message || error)", "error:String(error?.stack || error)");
 const sent = [];

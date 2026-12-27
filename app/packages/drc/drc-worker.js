@@ -92,7 +92,8 @@ globalThis.WaffleDRCWorker = (() => {
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
     const {engine, extras, features} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
-    const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
+    // (request.copper false: a refill is owed. What reads poured copper is not checked, and its last findings are told again.)
+    const hint = {...changes,project,ordered:true,copper:request.copper,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
     if (operation === "certificates") {
       await inSlices(engine.buildStore(), stopped);
@@ -125,18 +126,20 @@ globalThis.WaffleDRCWorker = (() => {
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
         WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
           .filter(v => online(v.type)) : result.violations;
+      const later = request.copper === false, here = id => id == null || !board || board.order.has(id);
       let copper;
-      if (request.checkPours && WaffleRules.pourChecks(doc,onlineMode).length) {
+      if (request.checkPours && !later && WaffleRules.pourChecks(doc,onlineMode).length) {
         const session = state.copper ?? WaffleDRCPours.session();
         copper = await inSlices(WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board),state.copper ? stopped : first);
         // (the engine has read the edits, and a session reads them from its own last complete run)
         if (!copper) return features.release(), {};
-        state.copper = session;
+        state.copper = session; state.pours = copper.violations;
       }
+      const pours = later ? state.pours?.filter(v => here(v.id) && here(v.otherId)) : copper?.violations;
       features.release();
-      return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
+      return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours,poured:engine.poured(),...(later ? {gone:engine.gone()} : null),
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
-        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+        serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
         [["violations","serials"],["pours","pourSerials"]],true);
     }
     options.compiled = compiled();
@@ -149,7 +152,8 @@ globalThis.WaffleDRCWorker = (() => {
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+    state.pours = pours;
+    return marked(state,request,{result,pours,poured:engine.poured(),list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
       [["list","serials"],["pours","pourSerials"]],false);
   }
   return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};
