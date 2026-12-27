@@ -269,33 +269,56 @@ module.exports = async function tooltips(browser) {
     await gallery.waitForFunction(() => [...document.querySelectorAll("#palette .nav-palette-detail")].filter(n => n.scrollWidth > n.clientWidth + 1).length > 3);
     const active = () => field.evaluate(n => {
       const row = document.getElementById(n.getAttribute("aria-activedescendant"));
-      return {text: WaffleTooltip.text(row), scroll: row.closest("[role=listbox]").scrollTop};
+      return {i: +row.dataset.i, text: WaffleTooltip.text(row), scroll: row.closest("[role=listbox]").scrollTop};
     });
     const now = () => gallery.evaluate(() => { const t = document.getElementById("waffle-tooltip"); return t.hidden ? "" : t.textContent; });
-    await options.nth(2).hover();
     let scroll = 0, followed = 0;
     for (let i = 0; i < 24 && followed < 2; i++) {
       await gallery.keyboard.press("ArrowDown");
       await gallery.waitForTimeout(700);
       const row = await active();
-      assert.equal(await now(), row.text, "the active row's text, shown only while it is cut");
+      assert.equal(await now(), row.text, "a key shows the active row's text, only while it is cut");
       if (row.text && row.scroll !== scroll) followed++;
       scroll = row.scroll;
     }
     assert.equal(followed, 2, "two cut rows that the key scrolled into view");
     for (let i = 0; i < 8; i++) { await gallery.keyboard.down("ArrowUp"); assert.equal(await now(), "", "nothing while a key is held"); }
     await gallery.keyboard.up("ArrowUp");
-    await gallery.mouse.move(3,3);
-    const pointed = options.nth(1), listed = await pointed.evaluate(n => { n.closest("[role=listbox]").scrollTop = 0; return WaffleTooltip.text(n); });
+    // The first two rows are cut and the third is not, in whichever order the results came.
+    await palette.getByRole("listbox").evaluate(n => { n.scrollTop = 0; });
+    const names = palette.locator(".nav-palette-label"), pointed = options.nth(1);
+    await palette.locator('[role=option][data-i="0"]').waitFor();
+    await names.evaluateAll(list => list.slice(0,3).forEach((n,i) => {
+      n.textContent = i < 2 ? "Name " + i + " is far too long for a list as narrow as this one" : "Fits";
+      n.parentElement.replaceChildren(n);
+    }));
+    const listed = await pointed.evaluate(n => WaffleTooltip.text(n));
     assert.ok(listed, "the row under the pointer is cut");
     await gallery.waitForTimeout(100);
+    await pointed.hover();
+    await gallery.waitForTimeout(700);
+    assert.equal(await now(), listed, "the pointer shows the row under it");
+    await gallery.keyboard.press("ArrowDown");
+    await gallery.waitForTimeout(700);
+    assert.equal((await active()).i, 2);
+    assert.equal(await now(), "", "a key that moves on to a row that is not cut leaves no tooltip");
+    const at = await pointed.boundingBox();
+    await gallery.mouse.move(at.x + at.width / 2 + 6, at.y + at.height / 2);
+    await gallery.waitForTimeout(700);
+    assert.equal(await now(), listed, "the pointer that moves again shows the row under it, though it never left the row");
+    await gallery.mouse.move(3,3);
     await pointed.hover();
     await pointed.evaluate(n => { n.closest("[role=listbox]").scrollTop = 6; }); // as the list does when its preview opens
     await gallery.waitForTimeout(800);
     assert.equal(await now(), listed, "a row that moves under the pointer that chose it keeps its tooltip");
-    await field.press("x");
-    await gallery.waitForTimeout(700);
-    assert.equal(await now(), "", "typing asks for no tooltip");
+    for (const [step, key] of [["ArrowUp", "ArrowLeft"], ["ArrowDown", "x"]]) {
+      await field.press(step);
+      await gallery.waitForTimeout(700);
+      assert.match(await now(), /^Name/, "a key shows the active row's text again");
+      await field.press(key);
+      await gallery.waitForTimeout(700);
+      assert.equal(await now(), "", "moving the caret or typing asks for no tooltip: " + key);
+    }
     await gallery.keyboard.press("Escape");
 
     const keys = ["F7", "F8", "F9"];

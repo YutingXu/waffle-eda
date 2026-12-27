@@ -280,7 +280,7 @@ globalThis.WafflePanelUI = (() => {
     // Tabs: a grip on every tab; hover and the picked tab in the accent colour; dragged ones marked.
     for (const t of G.tabs) {
       const r = t.rect, on = (state.hover?.kind === "tab" && state.hover.tab.key === t.key && state.hover.tab.t === t.t) || t === tabSel;
-      c.globalAlpha = on ? .9 : .45; c.fillStyle = on ? accent : ink;
+      c.globalAlpha = on ? .9 : .45; c.fillStyle = on ? accent : WafflePCBAppearance.system.origin;
       const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, horiz = t.side === "top" || t.side === "bottom", gw = px(on ? 12 : 9), gh = px(3);
       c.fillRect(horiz ? cx - gw / 2 : cx - gh / 2, horiz ? cy - gh / 2 : cy - gw / 2, horiz ? gw : gh, horiz ? gh : gw);
       if (t.manual) { c.globalAlpha = .9; c.beginPath(); c.arc(cx, cy, px(2), 0, Math.PI * 2); c.fillStyle = accent; c.fill(); }

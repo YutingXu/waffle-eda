@@ -163,6 +163,8 @@ async function namingConventions(browser, url, {theme, capture}) {
     await propose(recipient).getByRole("checkbox", {name: /checked the signing key/}).check();
     await approval.click();
     await propose(recipient).waitFor({state: "hidden"});
+    // The focus comes back a frame after the review closes; until then Escape goes to the closed dialog.
+    await dialog(recipient).and(recipient.locator(":focus-within")).waitFor();
     await recipient.keyboard.press("Escape");
     await dialog(recipient).waitFor({state: "hidden"});
     assert.equal(await toggle.isChecked(), false, "approval does not opt the project in");

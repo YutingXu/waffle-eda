@@ -21,7 +21,7 @@ globalThis.WaffleTooltip = (() => {
   const halo = 8, slop = 4;
   // asked: when and how trigger was asked for, and the list that has the focus while trigger is its active row.
   let trigger, asked, visible, timer, warmUntil = 0, repeating = false, touch, spatial, following;
-  // Where the pointer was last, and whether a key was pressed since.
+  // Where the pointer was last, and whether a key has been the last input since.
   let pointer = {}, keyed = false;
   const remaining = (event,ms) => {
     const now = (winOf(event?.target)?.performance || performance).now();
@@ -449,6 +449,10 @@ globalThis.WaffleTooltip = (() => {
     } else if (trigger && !(keyed && asked?.source === "keyboard")) hide();
     if (!element) spatialAt(event);
   }
+  // Whether a key moves the active row of such a list: in a text field, the keys along the line move the caret.
+  function steps({key,target}) {
+    return /^(Arrow(Up|Down)|Page)/.test(key) || /^(Arrow|Home$|End$)/.test(key) && !target.matches?.("input, textarea, [contenteditable]");
+  }
   // The row or cell that a list which keeps the focus itself names as active, while its text is cut.
   function activeRow(list) {
     const id = list.getAttribute("aria-activedescendant"), row = id && anchor(docOf(list).getElementById(id));
@@ -466,6 +470,7 @@ globalThis.WaffleTooltip = (() => {
     touch = null;
   }
   function pointerDown(event) {
+    keyed = false;
     cancelTouch();
     stopSpatial();
     hide();
@@ -506,7 +511,9 @@ globalThis.WaffleTooltip = (() => {
           if (touch && !touch.shown && Math.hypot(touch.x-event.clientX,touch.y-event.clientY)>slop) cancelTouch();
           return;
         }
-        rests(event);
+        // The first move after a key asks for what is under the pointer, which that key may have brought there.
+        const asks = keyed;
+        if (!rests(event) && asks) pointerOver(event);
         if (spatial || event.target.tagName === "CANVAS") spatialAt(event);
       };
       const onUp = event => {
@@ -530,12 +537,14 @@ globalThis.WaffleTooltip = (() => {
         // A hint never costs an Escape: it hides, and the press goes on.
         if (event.key === "Escape") dismiss();
         else if (spatial) stopSpatial(true);
-        if (asked?.list) hide(true);
+        // The key leaves the row that shows, whether the pointer or an earlier key asked for it.
+        if (asked?.list || steps(event) && d.activeElement?.hasAttribute("aria-activedescendant")) hide(true);
         repeating = event.repeat;
         keyed = true;
       };
+      const onWheel = () => { keyed = false; dismiss(); };
       // By now a list that keeps the focus has moved its active row.
-      const onKeyUp = event => { if (/^(Arrow|Page|Home$|End$)/.test(event.key)) keyboard(event,d.activeElement); };
+      const onKeyUp = event => { if (keyed && steps(event)) keyboard(event,d.activeElement); };
       // The key or the pointer that asked for the tooltip may bring its element into view: it is asked for again.
       const onScroll = event => {
         const element = trigger, last = asked;
@@ -556,7 +565,7 @@ globalThis.WaffleTooltip = (() => {
       d.addEventListener("scroll", onScroll, {capture:true,passive:true});
       d.addEventListener("keydown", onKey, true);
       d.addEventListener("keyup", onKeyUp, true);
-      d.addEventListener("wheel", dismiss, {capture:true,passive:true});
+      d.addEventListener("wheel", onWheel, {capture:true,passive:true});
       win.addEventListener?.("resize", dismiss, {passive:true});
       win.addEventListener?.("blur", dismiss);
       win.visualViewport?.addEventListener("resize", dismiss, {passive:true});
@@ -603,7 +612,7 @@ globalThis.WaffleTooltip = (() => {
         d.removeEventListener("scroll", onScroll, true);
         d.removeEventListener("keydown", onKey, true);
         d.removeEventListener("keyup", onKeyUp, true);
-        d.removeEventListener("wheel", dismiss, true);
+        d.removeEventListener("wheel", onWheel, true);
         win.removeEventListener?.("resize", dismiss);
         win.removeEventListener?.("blur", dismiss);
         win.visualViewport?.removeEventListener("resize", dismiss);
