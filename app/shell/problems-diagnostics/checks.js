@@ -45,6 +45,7 @@ globalThis.WaffleChecks = (() => {
   const t = WaffleI18n.define({
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
+    "checks.status.partly": "Not fully checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.pref.title": "Design checks",
     "checks.pref.layout": "Layout checks",
@@ -885,11 +886,13 @@ globalThis.WaffleChecks = (() => {
         const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
-          const cold = !G.WaffleDRCView && G.WaffleLazy?.pending?.("WaffleDRCView");
-          const drc = G.WaffleDRCView?.status?.() || ((cold || G.WaffleMessages?.drcPending?.()) ? "Checking…" : null);
-          const busy = drc === "Checking…" || !drc && !total && scheduler.pending("insights", h.doc?.());
-          const state = busy ? "checking" : drc ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
-          const label = drc || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
+          const view = G.WaffleDRCView, cold = !view && G.WaffleLazy?.pending?.("WaffleDRCView");
+          const drc = view?.status?.() || ((cold || G.WaffleMessages?.drcPending?.()) ? "Checking…" : null);
+          // What DRC has not looked at matters most when there is nothing else to tell.
+          const note = !drc && !total && view?.unchecked?.();
+          const busy = drc === "Checking…" || note?.busy || !drc && !total && scheduler.pending("insights", h.doc?.());
+          const state = busy ? "checking" : drc ? "unavailable" : bad ? "bad" : total || note ? "warning" : "ok";
+          const label = drc || (busy ? "Checking…" : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
           if (status.dataset.state !== state) {
             status.dataset.state = state;
             status.setAttribute("aria-busy", String(busy));

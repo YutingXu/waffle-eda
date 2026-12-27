@@ -519,7 +519,7 @@
   "shell/problems-diagnostics/checks-cross.js|document": 1,
   "shell/problems-diagnostics/checks.js|WaffleDRCInspector": 2,
   "shell/problems-diagnostics/checks.js|WaffleDRCMarkers": 2,
-  "shell/problems-diagnostics/checks.js|WaffleDRCView": 8,
+  "shell/problems-diagnostics/checks.js|WaffleDRCView": 7,
   "shell/problems-diagnostics/checks.js|WaffleMessages": 5,
   "shell/problems-diagnostics/checks.js|WaffleNavCommon": 2,
   "shell/problems-diagnostics/checks.js|WafflePrefs": 2,

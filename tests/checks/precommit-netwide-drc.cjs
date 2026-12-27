@@ -17,7 +17,7 @@ for (const m of [
   "connectivity", "connectivity-live", "length-tuning", "timing-vision", "xsignals",
   "more-rules", "drc-fixes", "drc-pours", "drc", "undo-store", "edit-summary", "waivers",
   "drc-waivers", "checks", "pcb-edit", "problem-marks", "drc-online", "drc-markers",
-  "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
+  "drc-view", "drc-worker", "adaptive", "adaptive-sensors", "finding-table"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../../app/kernel/runtime/project-session.js");

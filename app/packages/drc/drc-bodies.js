@@ -40,7 +40,7 @@ globalThis.WaffleDRCBodies = (() => {
       return true;
     }
     // Which parts are fitted is read again when another document changed, or a part in more than its place.
-    const PLACE = new Set(["x", "y", "angle", "layer", "locked"]), rest = item => JSON.stringify(item, (k, v) => PLACE.has(k) ? undefined : v);
+    const PLACE = new Set(["x", "y", "angle", "layer", "locked"]), rest = item => JSON.stringify(G.WafflePackedBoard.plain(item), (k, v) => PLACE.has(k) ? undefined : v);
     function fitted(doc, defs, project, summary, others) {
       const {ledger, include} = kept, moved = summary && kept.others === others && [...summary.objects.values()].every(({was, now}) => (was || now).kind !== "part" && now?.kind !== "part" || was && now && rest(was.item) === rest(now.item));
       kept.others = others;
