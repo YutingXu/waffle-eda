@@ -321,6 +321,8 @@ test("a wall is bare where a sample of it is past the land, for every shape of l
     }
   assert.ok(bare > 100 && whole > 100, `${bare} past the land, ${whole} within it`);
   assert.equal(G.mayBeBare({...pad, x: 0, y: 0}), "", "an ordinary pad is not measured"); assert.equal(G.mayBeBare({...via, x: 0, y: 0}), "");
+  // An ellipse is measured finely enough for one just wider than the hole.
+  for (const w of [1.2, 1.6]) for (const h of [DRILL + .0005, DRILL + .002]) assert.equal(G.bare({...land(pad, 1), x: 0, y: 0, shape: "ellipse", padStack: {[LAYER]: {w, h, x: .0001, y: 0}}}, null, LAYER, null), false, `an ellipse of ${w} by ${h}`);
 });
 test("a pour of another net keeps clear of the wall past a land too, and copper that did not is found and needs a fill", () => {
   for (const [hole, th] of [[undefined, .2], [.5, .3], [.2, .4]]) each(EXPOSED, (item, o, name) => {
@@ -370,6 +372,16 @@ test("a pour or plane near a hole keeps clear of it or joins it however far its 
     }
   });
 });
+test("such a pour or plane is told however large the drill is, up to the farthest its land may be for it", () => {
+  const inside = (b, x) => poured(b.d).some(rs => rs.reduce((on, g) => on !== WaffleGeometry.inFlatRing(x, 10, g), false));
+  // (The copper comes from the side away from the land, just over the hole.)
+  for (const [drill, slotLength, w, off] of [[3.2, 0, 3.4, 5.3], [1.6, 3.2, 1.8, 5.1]]) for (const plated of [true, false]) for (const more of [{}, {powerPlane: {sourceLayer: "PLANE1"}}]) for (const net of ["A", "B"]) for (const part of [false, true]) {
+    const from = 10 - Math.max(drill, slotLength) / 2, turn = part ? -30 : 0, item = {...land({...pad, drill, w: drill + .6, h: drill + .6, angle: turn, ...(slotLength && {slotLength})}, w), off: A.rotate([off, 0], turn), plated};
+    const make = () => holed(item, [pour(net, {points: rect(3, 6, from + .2, 14), ...more})], {part}), say = `${drill} by ${slotLength}, plated ${plated}, ${json(more)}, ${net}, in a part ${part}`;
+    const old = make(); landSought(() => fill(old)); assert.ok(inside(old, from + .1), say + ": run over before"); assert.deepEqual(stale(H.reopen(old.p)), ["POUR"], say);
+    const b = fill(make()); assert.deepEqual(stale(H.reopen(b.p)), [], say); if (net === "B" || !plated) assert.ok(!inside(b, from + .1), say); assert.deepEqual(verify(b), [], say);
+  }
+});
 test("copper of a file round a land that leaves the wall out is not called out of date, but is checked", () => {
   each(EXPOSED, (item, o, name) => {
     const b = holed(item, [pour("B")], o); landOnly(() => fill(b)); for (const g of b.d.pcbDrawing.pours) g.source = "altium";
@@ -417,6 +429,11 @@ test("copper of another net too near a wall no land covers is one finding, and o
     }
   });
 });
+test("copper beside every part of a free land that leaves a part of the wall out is found", () => {
+  const item = {...pad, shape: "custom", w: 2.4, h: 2.4, poly: [[-.3, -1.2], [1.2, -1.2], [1.2, -.6], [.3, -.6], [.3, .6], [1.2, .6], [1.2, 1.2], [-.3, 1.2]]};
+  for (const [x, y, want] of [[1.35, .9, .1], [1.35, -.9, .1], [0, 1.35, .1], [0, -1.35, .1], [-.55, 0, .1], [.9, 0, null]]) // (each arm, the back of the land, the wall past it, and between the arms)
+    assert.deepEqual(whole(board(item, [{...track("B", [[10 + x, 10 + y], [10 + x + .001, 10 + y]]), width: .1}])).filter(v => v.type === "clearance").map(v => +v.actual.toFixed(2)), want === null ? [] : [want], `${x}, ${y}`);
+});
 test("copper of another net wholly inside a hole that no land covers is on its wall: one finding of 0 and one short", () => {
   const wide = {drill: 2, w: 3, h: 3}, small = {drill: 2, diameter: 3};
   each({"a pad with its land removed": {...land({...pad, ...wide}, 0)}, "a pad as wide as its hole": {...pad, ...wide, w: 2, h: 2}, "a pad on one layer": {...pad, ...wide, layer: "Top"}, "a pad with its land off the hole": {...land({...pad, ...wide}, 3), off: [1, 0]},
@@ -454,6 +471,13 @@ test("stored copper at a wall is held to the greater of the wall's two gaps, in 
     assert.ok(verify(b).every(v => v.what === "Hole clearance"), name);
     // (all round the hole and its land too, which it meets on one side)
     b.d.pcbDrawing.pours = [WafflePCBPours.region([rect(5, 5, 15, 15), rect(8, 8, from + gap, 12)], LAYER, "B", {source: "altium"})]; assert.deepEqual(verify(b).map(v => v.required), want ? [want] : [], `${name}, ${json(cells)}, ${gap} away and all round`);
+  }
+});
+test("a plane with a least clearance is held to the greater of it and the rule's gap to holes", () => {
+  for (const hole of [via, pad, land(pad, 0)]) for (const [clearance, clearanceMode, want] of [[.1, "minimum", .3], [.4, "minimum", .4], [.1, undefined, null], [undefined, undefined, .3]]) {
+    const b = board(hole, [pour("B", {powerPlane: {sourceLayer: "PLANE1"}, clearance, clearanceMode})], {rules: cellsOf({"poly-hole": .3}, R.migrate(R.defaults()))});
+    b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(10.6, 8, 12, 12)], LAYER, "B", {source: "altium", polygon: "POUR"})]};
+    assert.deepEqual(verify(b).map(v => [v.what, +v.actual.toFixed(3), v.required]), want ? [["Plane clearance", .2, want]] : [], `${hole.kind}, ${clearance} ${clearanceMode}`);
   }
 });
 test("a land and the wall past it are held each to its own gap, and the nearer is reported", () => {
@@ -498,11 +522,35 @@ test("a rule by distance is asked of a land and of the wall past it each for its
     for (const [what, kept, from] of [["the wall", 9.6 - Math.max(...cuts.filter(q => q < 10)), 2.1], ["the land", Math.min(...cuts.filter(q => q > 10)) - 11.1, x < 10 ? 2.4 : 1.4]]) assert.ok(Math.abs(kept - (from <= within ? gap : base)) < .02, `${text}, ${what}: ${kept}`);
   }
 });
+// The fill of a build that asked a rule about a hole at the middle of its land.
+const askedAtLand = (dx, run) => { const real = globalThis.WaffleRules; globalThis.WaffleRules = {...R, kit: {...R.kit, copperSubject: (i, parent, kind, at, ...more) => R.kit.copperSubject(i, parent, kind, at && i.drill > 0 && A.same(at, [10, 10]) ? [10 + dx, 10] : at, ...more)}}; try { return run(); } finally { globalThis.WaffleRules = real; } };
+test("a rule by position is asked of a hole where the hole is, by the pour and by the check", () => {
+  let changed = 0;
+  for (const [name, item, dx] of [["a land with a part of the wall past it", land(pad, 1.2), .5], ["a land that covers the wall", land(pad, 1.6), .3], ["a land within the hole", land(pad, .5), .13], ["a land narrower than its hole", {...land(pad, .5), plated: false}, .5],
+    ["an unplated hole and its land", {...land(pad, 1.2), plated: false}, .5], ["an unplated hole in its land", {...land(pad, 1.6), plated: false}, .3]]) for (const part of [false, true])
+    for (const source of ["pad where x > 10.12 mm", "object where x < 10.12 mm"]) for (const [gap, base] of [[.5, .2], [.2, .5]]) for (const cell of [0, .1]) for (const [text, more] of [["a pour", {}], ["a plane", {powerPlane: {sourceLayer: "PLANE1"}}]]) for (const net of ["A", "B"]) {
+      const rules = scopedTo(source, gap, cell ? {objects: {[R.kit.clearKey("poly", "hole")]: gap + cell}} : {}); rules.list.filter(r => r.type === "clearance")[1].gap = base; Object.assign(rules.list.find(r => r.type === "polygonConnect"), CONNECT.none);
+      const turned = part ? A.rotate([dx, 0], -30) : [dx, 0], make = () => holed({...item, off: turned}, [pour(net, more)], {part, rules}), say = `${text} of ${net} at ${name}, in a part ${part}, ${source}, ${gap} over ${base}, hole ${cell}`;
+      const b = fill(make()); assert.deepEqual(verify(b), [], say); assert.deepEqual(stale(H.reopen(b.p)), [], say);
+      if (/covers|part of/.test(name)) continue; // (the hole of these was asked for where it is)
+      const old = make(); askedAtLand(dx, () => fill(old)); if (json(poured(old.d)) !== json(poured(b.d))) { changed++; assert.deepEqual(stale(H.reopen(old.p)), ["POUR"], say + ": other copper than before"); }
+    }
+  assert.ok(changed > 20, changed + " fills changed");
+  // A land whose rule has a gap to holes of its own, beside a hole that the rule does not hold.
+  const make = () => holed({...land(pad, 1.2), off: [.8, 0]}, [pour("B")], {rules: scopedTo("pad where x > 10.12 mm", .5, {objects: {[R.kit.clearKey("poly", "hole")]: .6}})}), old = make();
+  landOnly(() => fill(old)); assert.notDeepEqual(poured(old.d), poured(fill(make()).d)); assert.deepEqual(stale(H.reopen(old.p)), ["POUR"]);
+});
 test("a rule by room is asked of a land and of the wall past it each for itself", () => {
   const item = EXPOSED["a pad with its land off the hole"]; // (its land from 9.9 to 11.1, the wall from 9.6 to 10.4)
   for (const [name, x1, x2] of [["the land", 9.8, 12], ["the wall", 9, 10.6], ["both", 9, 12], ["neither", 10, 10.6]]) for (const [gap, base] of [[.5, .2], [.2, .5]]) {
     const rules = scopedTo("pad in room 'R'", gap); rules.list.filter(r => r.type === "clearance")[1].gap = base; const b = holed(item, [pour("B")], {rules});
     b.d.rooms = [{id: "room", name: "R", points: rect(x1, 9, x2, 11), layer: "Top"}]; fill(b); assert.deepEqual(verify(b), [], `${name} in the room, ${gap} over ${base}`);
+  }
+  // A via of a component is asked with its size, as a free one is: the room's edge is across it.
+  for (const hole of [via, land(via, 0)]) for (const [x1, x2] of [[8, 12], [9.5, 12], [8, 10.5]]) for (const [gap, base] of [[.5, .1], [.1, .5]]) {
+    const said = [false, true].map(part => { const at = {part, rules: scopedTo("via in room 'R'", gap)}; at.rules.list.filter(r => r.type === "clearance")[1].gap = base;
+      return [[pour("B")], [track("B", [[11.1, 8], [11.1, 12]])]].map(items => { const b = board(hole, items, at); b.d.rooms = [{id: "room", name: "R", points: rect(x1, 8, x2, 12), layer: "Top"}]; fill(b); return items[0].id === "POUR" ? verify(b) : whole(b).filter(v => v.type === "clearance").map(v => [+v.actual.toFixed(3), v.required]); }); });
+    assert.deepEqual(said[0][0], [], `a pour, room from ${x1} to ${x2}`); assert.deepEqual(said[1], said[0], `a component's via, room from ${x1} to ${x2}, ${gap} over ${base}`);
   }
 });
 test("poured copper at a free via with no land on one layer is found, whatever its other lands", () => {
@@ -551,6 +599,9 @@ test("a component's via is a via to the scopes of a Clearance rule", () => {
   const b = board({...via, number: "1"}, [near], {part: true, rules: scopedTo("object where net.name = 'C'", .5)}); b.d.items[0].pinNets = {1: "C"};
   assert.deepEqual(whole(b).filter(v => v.type === "clearance").map(v => v.required), [.5]);
 });
+test("a pad has the net of its own copper where its component names none, whatever its number", () => {
+  for (const number of ["constructor", "toString"]) { const b = board({...pad, number}, [], {part: true}); b.d.items[0].pinNets = {}; assert.equal(R.kit.extract(b.d, b.defs, {project: b.p}).copper[0].net, "A", number); assert.equal(joined(b).islands, 1, number); }
+});
 test("a rule by distance, by layer or by net is answered at a wall as the pour asks it", () => {
   guard(); const anchor = {id: "U1P", kind: "part", def: "anchor", ref: "U1", x: 10, y: 13, angle: 0, layer: "Top", value: "", pinNets: {}};
   each({"a via no wider than its hole": {...via, diameter: DRILL}, "a pad with its land removed": land(pad, 0)}, (hole, o, name) => {
@@ -575,6 +626,15 @@ test("a rule for Multi-Layer holds a component's via as it holds a free one", ()
     const seen = whole(board(hole, [track("B", [[10 + r + .25, 8], [10 + r + .25, 12]])], {part, rules})).filter(v => v.type === "clearance"); // (the track is .15 from it)
     assert.deepEqual(seen.map(v => v.required), gap > .15 ? [gap] : [], text);
     const b = fill(board(hole, [pour("B")], {part, rules})); near(edge(b), r + gap - DRILL / 2, text); assert.deepEqual(verify(b), [], text);
+  }
+});
+test("a rule for one layer holds a component's via of any shape as it holds a free one", () => {
+  for (const shape of ["round", "square", "octagon"]) for (const source of ["via on layer 'Bottom'", "object on layer 'Top'", `via on layer '${LAYER}'`]) {
+    for (const part of [false, true]) {
+      const o = {part, rules: scopedTo(source, .5)}, hole = {...via, shape}, text = `${shape}, ${source}, in a part ${part}`, near = [track("B", [[10, 11.3], [10.001, 11.3]])];
+      assert.deepEqual(verify(fill(board(hole, [pour("B")], o))), [], text); // (a via that is not one circle is asked about layer by layer)
+      assert.deepEqual(whole(board(hole, near, o)).filter(v => v.type === "clearance").map(v => v.required), shape === "round" || source.includes(LAYER) ? [.5] : [], text);
+    }
   }
 });
 test("the notes of the check read a component's via as a via for Clearance rules alone", () => {

@@ -454,7 +454,7 @@ globalThis.WafflePCBAppearance = (() => {
     const axis=padDrillCore(p,parent);
     return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||mayBeBare(p)};
   }
-  const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
+  const padNet=(p,parent)=>parent?.pinNets&&Object.hasOwn(parent.pinNets,p.number)?parent.pinNets[p.number]:p.net;
   function padPlated(p,parent,layer=padLayer(parent,p)){
     const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
     return !(p.plated===false || layer==="Mechanical" || hole && p.plated!==true && !p.number && !padNet(p,parent));

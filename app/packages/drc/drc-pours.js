@@ -540,9 +540,9 @@ globalThis.WaffleDRCPours = (() => {
     const gap = K.clearanceGap(rule, "poly", "hole");
     return least && !rule.replaces ? Math.max(gap, own ?? 0) : gap;
   }
-  // The drill of an object as a rule's scopes are asked about it by the pour: through all its layers, whichever of them the
-  // land or the wall that was met is on.
-  const barrelOf = (K, f) => { const s = K.clearanceSubject(f), {core, radius, box} = f.planeHole; return {...s, ck: "hole", layer: s.item?.layer || null, span: WaffleLayers.holeSpan(s.item, f.parent), pieces: undefined, core, radius, box}; };
+  // The drill of an object as a rule's scopes are asked about it by the pour: through all its layers and at its own middle,
+  // whichever land or wall was met.
+  const barrelOf = (K, f) => { const s = K.clearanceSubject(f), {at, core, radius, box} = f.planeHole; return {...s, ck: "hole", at, layer: s.item?.layer || null, span: WaffleLayers.holeSpan(s.item, f.parent), pieces: undefined, core, radius, box}; };
   // A land without the part of the wall past it (exposed in rules.js, the last piece), which has a gap of its own.
   function landOnly(f) {
     const pieces = f.pieces.slice(0, -1), box = f.box.map((_, k) => Math[k < 2 ? "min" : "max"](...pieces.map(q => q.box[k])));
