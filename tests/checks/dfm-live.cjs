@@ -4,9 +4,9 @@
 // Run: node tests/checks/dfm-live.cjs   (or scripts/test-jsc.sh dfm-live)
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const m of ["model", "parts", "nav-common", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
+for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text", "designator-place", "board-shape", "hierarchy", "component-classes", "query", "stackup",
   "rules", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "diagnostics", "undo-store", "project-session", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks",
-  "dfm-live"]) require(appFile(m + ".js"));
+  "drc-live", "dfm-live"]) require(appFile(m + ".js"));
 const K = WaffleChecks, U = WaffleUndoStore, FP = WaffleFabPresets, actions = new Map(), changed = [], told = [], asked = [];
 const FILES = {WaffleDFM: ["dfm"], WaffleOutputJobs: ["fab-outputs", "output-jobs"]};
 globalThis.WaffleMessages = {show: (ctx, o) => told.push(o.title), open() {}};
@@ -33,7 +33,8 @@ const byDesign = async () => { K.clear("b", "dfm"); await K.checkDesign(host, {d
 require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await byDesign(), [], "tented vias open no mask");
   assert.ok(!asked.includes("WaffleOutputJobs"), "a project with no job set does not load them");
-  assert.deepEqual(told.filter(x => x === "rules"), ["rules"], "the design rules ran first, once");
+  assert.deepEqual(asked.filter(n => n === "WaffleDRC" || n === "WaffleDFM"), ["WaffleDRC", "WaffleDFM"], "the design rules run first");
+  assert.deepEqual(told.filter(x => x === "rules"), ["rules"], "once");
   // The job set opens the vias: both ways read it, in either order.
   project.outputJobs = [{name: "Opened", outputs: [{kind: "gerber", options: {tentVias: false}}]}];
   const design = await byDesign();

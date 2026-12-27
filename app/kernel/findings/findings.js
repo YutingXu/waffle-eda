@@ -15,7 +15,7 @@
 // it asks the same physical question as another engine's check:
 //   into   the check it merges into (its own id stays valid in filters and MCP)
 //   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several (it
-//          also says which hints a reported finding hides)
+//          also says which hints a reported finding hides; hides: "object": all those on its objects, at any spot)
 //
 // provide({id, finding, checks, ...}): one engine, taken whole or refused. It registers as its file loads, before the
 // first findings are published: a check that merges changes how those already counted are. The file calls it last, so
@@ -98,6 +98,18 @@ globalThis.WaffleFindings = (() => {
   }
   const check = id => CHECKS.get(id) || (late(id), CHECKS.get(id)) || null;
   const checks = f => (late(), [...CHECKS.values()]).filter(e => !f?.source || e.source === f.source);
+  // The engine a check belongs to. For an id no engine has (another version's, or a kind of a check, cross.intent.<what>),
+  // the first in order with a check in the nearest namespace; null when none has.
+  function engineOf(id) {
+    const known = check(id);
+    if (known) return known.source;
+    for (let ns = id; ns.includes(".");) {
+      ns = ns.slice(0, ns.lastIndexOf("."));
+      const e = ordered.find(e => checks({source: e.id}).some(c => c.id === ns || c.id.startsWith(ns + ".")));
+      if (e) return e.id;
+    }
+    return null;
+  }
   // Display title of a check: the engine's own when it is loaded.
   function title(id) {
     const e = check(id), rest = id.slice(id.indexOf(".") + 1);
@@ -122,9 +134,8 @@ globalThis.WaffleFindings = (() => {
     else if (n === 1) ids = objs[0].id;
     else if (n === 2) { const a = objs[0].id, b = objs[1].id; ids = a <= b ? a + "," + b : b + "," + a; }
     else { const arr = new Array(n); for (let i = 0; i < n; i++) arr[i] = objs[i].id; ids = arr.sort().join(","); }
-    const spot = CHECKS.get(check)?.spot, sub = v.subject;
-    return check + "\u0001" + (v.doc ?? "") + "\u0001" + ids + "\u0001" + (spot ? spot(v) : sub?.legendPrimitive ? "L:" + sub.legendPrimitive :
-      sub?.clearanceKey ? "C:" + sub.clearanceKey : v.domain === "schematic" ? placeOf(v) : "");
+    const spot = CHECKS.get(check)?.spot;
+    return check + "\u0001" + (v.doc ?? "") + "\u0001" + ids + "\u0001" + (spot ? spot(v) : v.domain === "schematic" ? placeOf(v) : "");
   }
   // Where a finding is, to 10 µm: for checks that can report one object at several places.
   function placeOf(v) { const p = v.at[0]?.point; return p ? Math.round(p[0] * 100) + "," + Math.round(p[1] * 100) : ""; }
@@ -262,5 +273,5 @@ globalThis.WaffleFindings = (() => {
   }
 
   return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text,
-    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
+    provide, engine: id => ENGINES.get(id) || null, engineOf, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

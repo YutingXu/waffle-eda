@@ -18,7 +18,8 @@ globalThis.WaffleGerberOverlay = (() => {
     dx: 0,
     dy: 0,
     project: null,
-    doc: null
+    doc: null,
+    unread: 0         // messages of the last load about files that it could not read
   };
 
   let hostRef = null;
@@ -326,18 +327,22 @@ globalThis.WaffleGerberOverlay = (() => {
     invalidateOverlay(wasActive !== state.active);
   }
 
-  let loadGen = 0, target = null; // target: what the newest load is for
+  // A load ends the one before it, its reads too. What it returns says whether this load is still wanted.
+  let load = new AbortController(), target = null; // target: what the newest load is for
   function beginLoad() {
-    const gen = ++loadGen;
+    load.abort();
+    load = new AbortController();
     target = U()?.captureTarget();
-    return () => gen === loadGen && (!target || target());
+    const {signal} = load;
+    return Object.assign(() => !signal.aborted && (!target || target()), {signal});
   }
   async function loadRawFiles(items, current = beginLoad()) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
     if (!parser?.camUI || !current()) return [];
-    const out = await parser.camUI.parseCamItems(items, {isStale: () => !current()});
+    const out = await parser.camUI.parseCamItems(items, {signal: current.signal, isStale: () => !current()});
     if (!current()) return [];
     if (out.parsed.length) setEntries(out.parsed);
+    state.unread = out.errors.length;
     (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
     return out.parsed;
   }
@@ -364,10 +369,7 @@ globalThis.WaffleGerberOverlay = (() => {
     }
     const pkg = FAB().build(project, doc);
     const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
-    const entries = await Promise.all(cam.map(f => P().parseFileAsync(f.name, f.content)));
-    if (!current()) return [];
-    if (entries.length) setEntries(entries);
-    return entries;
+    return loadRawFiles(cam, current);
   }
 
   // The panel is a card in the active canvas stage, placed clear of the canvas controls by the pane host
@@ -595,7 +597,7 @@ globalThis.WaffleGerberOverlay = (() => {
       const host = hostRef || G.WaffleNavHost, hasBoard = !!activeDocAndProject().doc;
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
       return void open({ showPanel: true }).then(opened => {
-        if (!opened) return;
+        if (!opened || state.unread) return; // the load has said what it could not read
         if (state.layers.length) host?.info?.("Gerber overlay: " + WaffleI18n.plural(state.layers.length, "layer") + " generated from this board.");
         else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
       }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));
@@ -618,7 +620,7 @@ globalThis.WaffleGerberOverlay = (() => {
   }
 
   function resetForProjectSwitch() {
-    loadGen++;
+    load.abort();
     const wasActive = state.active;
     state.layers = [];
     state.active = false;
