@@ -283,7 +283,10 @@ globalThis.WaffleAssembly = (() => {
       else if (!["unused", "unavailable", "released"].includes(status)) say("child-unreleased", "Hint", [source], status === "working" ? name + " uses the working design, not a revision." : name + " Rev " + letter + " is not released: " + G.WaffleRevisionStore.statusLabel(status) + ".");
       if (newer) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter]});
     }
-    for (const {path, name, because} of loose) say("cable-loose", "Warning", [path], name + " is installed" + here + ", but " + because + " is not. Leave out " + name.split(" › ").at(-1) + " too, or it is made with one end free.");
+    for (const {path, name, because, ends} of loose) {
+      const many = because.includes(", "), free = ends === 0 ? "with no board at either end" : "with one end free";
+      say("cable-loose", "Warning", [path], name + " is installed" + here + ", but " + because + (many ? " are" : " is") + " not. Leave out " + name.split(" › ").at(-1) + " too, or it is made " + free + ".");
+    }
     // One project at two revisions, and two designs under one letter. Both belong to the innermost product that has all of its places.
     const uses = new Map(), known = p => p.revision === "working" ? "the working design" : "Rev " + p.revision.letter;
     for (const p of places.values()) add(uses, JSON.stringify([p.project, p.pcb]), () => []).push(p);
@@ -497,6 +500,10 @@ globalThis.WaffleAssembly = (() => {
       const wrong = [...Object.keys(set), ...clear].find(k => !takes.includes(k));
       if (wrong) fail(wrong + " cannot be chosen for " + row.name + ". It takes " + takes.join(", ") + ".");
       if (revision !== undefined) { if (row.type !== "instance") fail("Only a board or a product has a revision."); const {id: own, ...source} = need(draft.rows.sources, row.source, "board"); set.source = sourceFor(draft, {...source, revision}); }
+      else if (set.source !== undefined) {
+        const own = need(draft.rows.sources, row.source, "board"), next = need(draft.rows.sources, set.source, "board");
+        if (next.project.id !== own.project.id || next.pcb !== own.pcb) fail(next.name + " is another board than " + own.name + ". Choose a revision of " + own.name + ".");
+      }
       if (set.cable !== undefined) { const ends = need(draft.rows.cables, set.cable, "cable").ends.map(e => e.id); if (row.plugs.some(p => !ends.includes(p.id))) fail(draft.rows.cables.get(set.cable).name + " has not the ends that are plugged."); }
       const swept = [row.source, ...Object.values(row.choices ?? {}).map(c => c.source)].filter(Boolean);
       if (chosen) draft.put("assembly", withChoice(row, variant, old => {

@@ -214,4 +214,66 @@ const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p
   assert.deepEqual(o1.map(x => x[0]).sort(), ["no-net", "unfitted"], "both causes are preserved instead of collapsed");
   assert.ok(o1.every(x => x[2] === 1), "each distinct cause stays at its own 1 place");
 }
+// ---- needs({work: true}) preserves alternate paths (also) across modules referencing a shared pinned child
+{
+  const cardRev = d.revisions.sensor, mA = A.project("ModA"), mB = A.project("ModB"), top = A.project("TopAlso");
+  S.edit(mA, {op: "add_board", name: "Card", project: {id: d.sensor.id, name: d.sensor.name, path: "../OldCard/Sensor.waffle"}, pcb: boardOf(d.sensor).id, revision: cardRev, variant: null});
+  S.edit(mB, {op: "add_board", name: "Card", project: {id: d.sensor.id, name: d.sensor.name, path: "../Card/Sensor.waffle"}, pcb: boardOf(d.sensor).id, revision: cardRev, variant: null});
+  const rA = D.release(mA, "A"), rB = D.release(mB, "A");
+  N.install(top, [mA, mB], "A", mA, rA, {product: true});
+  N.install(top, [mA, mB], "B", mB, rB, {product: true});
+  const loadedMods = new Map([[T.keyOf({project: D.about(mA), revision: rA}), {owner: mA, compared: true, saved: mA}], [T.keyOf({project: D.about(mB), revision: rB}), {owner: mB, compared: true, saved: mB}]]);
+  const [nNoWork] = T.needs(top, loadedMods, {work: false}), [nWork] = T.needs(top, loadedMods, {work: true});
+  assert.deepEqual([nWork.project.path, nWork.also], [nNoWork.project.path, nNoWork.also], "needs({work: true}) preserves also paths for unread shared child");
+  assert.equal(nWork.also?.length, 1);
+  // Also when the shared child is already loaded without compared: true, work: true preserves both paths.
+  const withCard = T.beside(loadedMods, [[nWork.key, {owner: d.sensor}]]);
+  const [nWorkCached] = T.needs(top, withCard, {work: true});
+  assert.deepEqual([nWorkCached.work, nWorkCached.also], [true, nNoWork.also], "needs({work: true}) accumulates also paths before seen skips");
+}
+// ---- edit("choose") refuses a source of another board, and flat() never installs a corrupted cross-board source
+{
+  const p = copy(d.product), powerSrc = row(p, ids.power).source;
+  assert.throws(() => S.edit(p, {op: "choose", id: ids.reference, variant: ids.us, values: {source: powerSrc}}, kids), /another board/);
+  // Even if a file holds a corrupted cross-board source, flat() marks it dark and never installs/counts the wrong board.
+  p["assembly." + ids.reference].choices[ids.us] = {source: powerSrc};
+  const rUs = S.report(p, kids, {variant: ids.us});
+  assert.ok(rUs.findings.some(f => f.kind === "variant-choice"));
+  assert.equal(rUs.tree.filter(t => t.installed && t.project === d.power.id).length, 1, "Power board is not counted twice");
+  assert.equal(rUs.tree.some(t => t.path === ids.reference && t.installed), false, "corrupt cross-board reference is not installed");
+}
+// ---- why() reports an explicit switch to base design and refuses unread children cleanly
+{
+  const optMod = A.project("OptMod"), optOwners = [d.sensor, d.power];
+  const mSensor = N.install(optMod, optOwners, "Sensor", d.sensor, d.revisions.sensor, {variant: null});
+  N.install(optMod, optOwners, "Power", d.power, d.revisions.power);
+  const vFull = V.create(optMod, {name: "Full"}).id;
+  N.choose(optMod, optOwners, mSensor, null, {installed: false});
+  N.choose(optMod, optOwners, mSensor, vFull, {installed: true});
+  const rOpt = D.release(optMod, "A"), topOpt = A.project("OptTop"), allOpt = [...optOwners, optMod];
+  const m1 = N.install(topOpt, allOpt, "M1", optMod, rOpt, {product: true, variant: vFull});
+  const vStripped = V.create(topOpt, {name: "Stripped"}).id;
+  N.choose(topOpt, allOpt, m1, vStripped, {variant: null});
+  const steps = T.why(topOpt, load(topOpt, allOpt), {variant: vStripped, path: m1 + "/" + mSensor});
+  assert.deepEqual(steps.map(s => [s.product, s.variant, s.says, s.here]), [
+    ["OptTop", "Stripped", "uses the base design for M1", true],
+    ["OptMod", null, "leaves out Sensor", false]
+  ]);
+  // Unread child with object does not crash with FormatError.
+  const withoutSensor = load(d.product, d.owners.filter(o => o !== d.sensor));
+  assert.throws(() => T.why(d.product, withoutSensor, {variant: ids.us, path: ids.modules[2] + "/" + inside.sensor, object: "R5"}), /not found|cannot be read/i);
+}
+// ---- cable-loose blames omitted boards in canonical end order, invariant to row.plugs order, and handles 0 remaining ends
+{
+  const p = copy(d.product), runId = ids.cables[0];
+  // Leave out both Power and Module 1 (the two ends of W1) in Demo.
+  N.choose(p, d.owners, ids.power, ids.demo, {installed: false});
+  N.choose(p, d.owners, ids.modules[0], ids.demo, {installed: false});
+  const w1 = row(p, runId), pRev = copy(p);
+  pRev["assembly." + runId].plugs = [...w1.plugs].reverse();
+  const f1 = S.report(p, kids, {variant: ids.demo}).findings.find(f => f.kind === "cable-loose" && JSON.parse(f.key)[1] === runId);
+  const f2 = S.report(pRev, kids, {variant: ids.demo}).findings.find(f => f.kind === "cable-loose" && JSON.parse(f.key)[1] === runId);
+  assert.equal(f1.text, f2.text, "cable-loose warning is invariant to row.plugs array order");
+  assert.match(f1.text, /Power board, Module 1 are not\..*with no board at either end\./);
+}
 console.log("assembly-nested: ok");

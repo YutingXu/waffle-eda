@@ -167,8 +167,11 @@ globalThis.WaffleAssemblyTree = (() => {
       if (!r) return;
       const path = this.id(row.id), name = this.label(row), base = rows.sources.get(row.source), own = rows.sources.get(r.source), choice = row.choices && Object.hasOwn(row.choices, this.v ?? "") ? row.choices[this.v] : null;
       const put = more => out.instances.set(path, {...r, id: path, name, up: this.path || null, ...(r.pose && {pose: this.pose(r.pose, row.id)}), ...more});
-      if (choice?.source && (!own || base && (own.project.id !== base.project.id || own.pcb !== base.pcb)))
+      const badSource = choice?.source && (!own || base && (own.project.id !== base.project.id || own.pcb !== base.pcb));
+      if (badSource) {
         out.wrong.push({id: path, text: name + " uses another revision in " + this.by.variant.name + ", " + (own ? "but that is another board" : "which is no longer in " + (this.at.length ? this.title : "this product")) + ". Choose the revision again."});
+        out.dark.add(path); put(); return;
+      }
       if (!own) { out.dark.add(path); put(); return; }
       const circle = this.above.findIndex(a => a.id === own.project.id), ring = circle < 0 ? undefined : [...this.above.slice(circle).map(a => a.name), own.name].join(" contains ") + ". A product cannot contain itself.";
       const source = this.source(own, ring);
@@ -218,19 +221,22 @@ globalThis.WaffleAssemblyTree = (() => {
     }
     link(ends, installed) { this.out.links.push({ends: ends.map(e => e.left?.path ?? e.on[0]), on: installed ? ends.filter(e => !e.left).map(e => e.on[0]) : []}); }
     mate(row) {
-      const {out} = this, r = this.now(row), ends = [this.end(row.from), this.end(row.to)], away = ends.find(e => e.left)?.left, id = this.id(row.id), name = this.label(row), [a, b] = ends;
+      const {out} = this, r = this.now(row), ends = [this.end(row.from), this.end(row.to)], off = ends.filter(e => e.left).map(e => e.left), away = off[0], id = this.id(row.id), name = this.label(row), [a, b] = ends;
       this.link(ends, !!r);
       if (!r || away) for (const [e, k] of [[a, "from"], [b, "to"]]) if (!e.left) this.free(e, row.pins.map(p => p[k]), away ?? this.gone.get(row.id));
       if (!r) return;
-      if (away) { if (r.harness) out.loose.push({path: id, name, type: "mate", row: {...r, id, name}, because: away.name, by: this.by}); return; }
+      if (away) { if (r.harness) out.loose.push({path: id, name, type: "mate", row: {...r, id, name}, because: [...new Set(off.map(x => x.name))].join(", "), ends: ends.filter(e => !e.left).length, by: this.by}); return; }
       out.mates.set(id, {...r, id, name, from: a.on, to: b.on, pins: r.pins.map(p => ({...p, from: a.to(p.from), to: b.to(p.to)}))});
     }
     run(row) {
-      const {out, rows} = this, r = this.now(row), ends = row.plugs.map(p => ({p, e: this.end(p.on)})), on = ends.filter(({e}) => !e.left), away = ends.find(({e}) => e.left)?.e.left, id = this.id(row.id), name = this.label(row);
+      const {out, rows} = this, r = this.now(row), ends = row.plugs.map(p => ({p, e: this.end(p.on)})), on = ends.filter(({e}) => !e.left), id = this.id(row.id), name = this.label(row);
+      const cable = rows.cables.get((r ?? row).cable), rank = cable && new Map(G.WaffleAssemblyCable.inOrder(cable.ends).map((e, i) => [e.id, i]));
+      const off = ends.filter(({e}) => e.left).sort((a, b) => (rank ? (rank.get(a.p.id) ?? Infinity) - (rank.get(b.p.id) ?? Infinity) : 0) || order(a.e.left.path, b.e.left.path));
+      const away = off[0]?.e.left;
       this.link(ends.map(({e}) => e), !!r);
       if (!r || on.length < 2 && away) for (const {e} of on) this.free(e, null, on.length < 2 && away || this.gone.get(row.id));
       if (!r) return;
-      const cable = rows.cables.get(r.cable), key = this.tagged(r.cable);
+      const key = this.tagged(r.cable);
       if (row.choices?.[this.v]?.cable && (!cable || row.plugs.some(p => !cable.ends.some(e => e.id === p.id)))) {
         out.wrong.push({id, text: name + " uses another cable in " + this.by.variant.name + (cable ? ", " + cable.name + ", which has not the ends that are plugged" : ", which is no longer in " + (this.at.length ? this.title : "this product")) + ". Choose the cable again."});
         return;
@@ -239,7 +245,7 @@ globalThis.WaffleAssemblyTree = (() => {
       const to = new Map(on.map(({p, e}) => [p.id, e])), want = r.want?.map(wire => Object.fromEntries(Object.entries(wire).flatMap(([end, v]) => to.has(end) ? [[end, v.contact === undefined ? v : {...v, contact: to.get(end).to(v.contact)}]] : []))).filter(w => Object.keys(w).length);
       const next = {...r, id, name, cable: key, plugs: on.map(({p, e}) => ({...p, on: e.on}))};
       if (want?.length) next.want = want; else delete next.want;
-      if (on.length < 2 && away) out.loose.push({path: id, name, type: "run", row: next, because: away.name, by: this.by}); else out.runs.set(id, next);
+      if (on.length < 2 && away) out.loose.push({path: id, name, type: "run", row: next, because: [...new Set(off.map(({e}) => e.left.name))].join(", "), ends: on.length, by: this.by}); else out.runs.set(id, next);
     }
     // A position with the places it names inside this product. datum of a product: a contact that it publishes.
     pose(pose, row) {
@@ -269,10 +275,14 @@ globalThis.WaffleAssemblyTree = (() => {
     }
     const seen = new Set(), ask = (design, folder, above, within) => {
       for (const s of usedBy(design)) {
+        if (above.includes(s.project.id)) continue;
         const key = keyOf(s, folder), path = joined(folder, s.project.path ?? ""), child = children.get(key), once = key + " " + (s.pcb === null);
-        if (seen.has(once) || above.includes(s.project.id)) continue;
+        if (!child || child.owner && !child.compared) {
+          want(out, {key, project: {id: s.project.id, name: s.name, path}, revision: s.revision, above: within, ...(child && {work: true})});
+          if (child) out.get(key).work = true;
+        }
+        if (seen.has(once)) continue;
         seen.add(once);
-        if (!child || child.owner && !child.compared) out.set(key, {key, project: {id: s.project.id, name: s.name, path}, revision: s.revision, above: within, ...(child && {work: true})});
         if (s.pcb === null && child && !refused(s, child)) try { ask(designAt(children, child, s.revision), folderOf(path), [...above, s.project.id], key); } catch { /* silent: probe. The report says why it cannot be read. */ }
       }
     };
@@ -315,8 +325,9 @@ globalThis.WaffleAssemblyTree = (() => {
     // Upwards: who chose the variant or the revision under which it is so.
     const upwards = (at, byVariant) => {
       for (let p = places.get(at), asked = byVariant; p; p = places.get(p.path.slice(0, Math.max(0, p.path.lastIndexOf("/"))))) {
-        const chosen = p.choice && ["variant", "source"].some(k => Object.hasOwn(p.choice, k)), made = asked && (p.variant !== null || p.choice && Object.hasOwn(p.choice, "variant"));
-        const v = f.model.modules.get(p.path)?.variant ?? (p.variant === null ? null : A.variants.find(designAt(f.children, f.children.get(p.source), p.revision), {id: p.variant}));
+        const chosen = p.choice && ["variant", "source"].some(k => Object.hasOwn(p.choice, k)), switched = p.choice && Object.hasOwn(p.choice, "variant") && p.variant !== p.row;
+        const made = asked && (p.variant !== null || p.choice && Object.hasOwn(p.choice, "variant")) || switched;
+        const child = f.children.get(p.source), v = f.model.modules.get(p.path)?.variant ?? (p.variant === null || !child?.owner || f.model.dark.has(p.path) ? null : A.variants.find(designAt(f.children, child, p.revision), {id: p.variant}));
         if (made || p.choice?.source) step(p.by, "uses " + [made && (v ? v.name : "the base design"), p.choice?.source && (p.revision === "working" ? "the working design" : "Rev " + p.revision.letter)].filter(Boolean).join(" of ") + " for " + last(p.name));
         asked = chosen;
       }
@@ -325,7 +336,9 @@ globalThis.WaffleAssemblyTree = (() => {
     if (gone) { step(gone.by, "leaves out " + last(gone.name)); upwards(gone.by.path, !gone.base); return steps; }
     const p = places.get(path) ?? fail("There is no installed board " + path + " in this product.");
     if (object === undefined || p.product) return steps;
-    const V = G.WaffleVariants, design = designAt(f.children, f.children.get(p.source) ?? {}, p.revision), found = Object.values(V.resolve(design, p.variant)).find(g => g.items.some(i => i.id === object) || g.ref?.toUpperCase() === String(object).toUpperCase());
+    const child = f.children.get(p.source), lost = f.model.missing.find(m => m.instance === path || m.source === p.source);
+    if (!child?.owner || lost || f.model.dark.has(path)) fail(lost?.text ?? p.name + " cannot be read.");
+    const V = G.WaffleVariants, design = designAt(f.children, child, p.revision), found = Object.values(V.resolve(design, p.variant)).find(g => g.items.some(i => i.id === object) || g.ref?.toUpperCase() === String(object).toUpperCase());
     if (!found) fail(p.name + " has no component " + object + ".");
     if (found.fitted) return steps;
     step({name: p.title, variant: found.overridden && p.variant !== null ? A.variants.find(design, {id: p.variant}) : null, project: p.project, path}, "leaves out " + found.ref);
