@@ -240,23 +240,39 @@ globalThis.WaffleMCADStep = (() => {
     if (!loops.length) { design.notes.push("Nothing of the enclosure lies at z = " + z + " mm."); return design; }
     // Solids that touch or overlap are one area, so a wall made of several parts is a wall.
     const solid = areasOf([loops], w => w[0] > 0), keep = (points, z0, z1, kind = "component") => design.keepouts.push({ident: null, kind, points: down(points), z0, z1});
-    // The boundary is the smallest one that has most of the board in it: of a cut an opening, never what stands on the board.
-    const wall = (face ? solid.map(a => a.outline) : solid.flatMap(a => a.holes)).sort((a, b) => Math.abs(area(a)) - Math.abs(area(b))).find(l => share({outline: l, holes: []}, P) >= 0.5);
-    if (wall && (face ? o.outline : o.outline !== false)) design.board = {ident: null, outline: down(offsetPoly(turned(wall, 1), -(+o.inset || 0))), cutouts: null};
+    // The boundary is the smallest one that has the whole board in it, else the one that has most of it: of a cut an
+    // opening, never what stands on the board. An opening of one solid counts though another divides it.
+    const openings = solid.flatMap(a => a.holes), held = l => share({outline: l, holes: []}, P);
+    const bounds = (face ? solid.map(a => a.outline) : [...openings, ...loops.filter(l => area(l) < 0)]).map(l => ({l, held: held(l), size: Math.abs(area(l))})).sort((a, b) => a.size - b.size);
+    const best = bounds.find(b => b.held > 0.9999) || bounds.reduce((a, b) => b.held > (a?.held ?? 0.5) ? b : a, null), wall = best?.l;
+    if (wall && (face ? o.outline : o.outline !== false)) {
+      design.board = {ident: null, outline: down(offsetPoly(turned(wall, 1), -(+o.inset || 0))), cutouts: null};
+      if (best.held <= 0.9999) design.notes.push("The outline derived at z = " + z + " mm does not hold the whole board: " + percent(1 - best.held) + " of it lies outside.");
+    }
     if (face) { limits(design, enc, {z, up: o.up !== false, h: Math.round((z - seat) * 1e4) / 1e4, loops, solid, P, keep}); return design; }
-    if (!wall) design.notes.push("No closed wall runs round the board at z = " + z + " mm, so no outline is derived.");
+    if (wall) {
+      const standing = openings.includes(wall) ? solid.filter(a => inside(wall, ...a.outline[0])) : areasOf([loops, [turned(wall, 1)]], w => w[0] > 0 && w[1] > 0);
+      for (const a of standing) keep(a.outline, 0, null);
+      return design;
+    }
+    design.notes.push("No closed wall runs round the board at z = " + z + " mm, so no outline is derived.");
     for (const a of solid) {
-      if (wall ? inside(wall, ...a.outline[0]) : share(a, P) > 0 && share({outline: a.outline, holes: []}, P) < 0.9999) keep(a.outline, 0, null);
-      else if (!wall && share(a, P) > 0) design.notes.push("The enclosure is solid over the whole board at z = " + z + " mm.");
+      const part = share(a, P);
+      if (part > 0.9999) design.notes.push("The enclosure is solid over the whole board at z = " + z + " mm.");
+      else if (part > 0 && held(a.outline) > 0.9999) design.notes.push("The enclosure covers " + percent(part) + " of the board at z = " + z + " mm, round openings that hold too little of it to be its outline: no keep-out is derived there.");
+      else if (part > 0) keep(a.outline, 0, null);
     }
     return design;
   }
-  // The height limits under (or, of an upward face, the space taken below) the faces at z, h above the parts' seat.
+  const percent = v => v < 0.01 ? "less than 1 %" : Math.round(v * 100) + " %";
+  // The height limits under (or, of an upward face, the space taken below) the faces at z, h above the parts' seat. Below
+  // an upward face space is taken only where the enclosure is solid down to the board: a lid or a bridge has room under it.
   function limits(design, enc, {z, up, h, loops, solid, P, keep}) {
-    if (h < 0) { design.notes.push("The face at z = " + z + " mm lies below the top of the board: no height limit is derived from it."); return; }
+    if (h < 0 || up && !h) { design.notes.push("The face at z = " + z + " mm lies below the top of the board: no height limit is derived from it."); return; }
     // Where the enclosure goes on past the face the limit holds too, but is not the whole of it. Where it does not, a hole in the face is open.
-    const all = [loops, section(enc, up ? z : z - 2e-3), solid.map(a => turned(a.outline, 1))], past = areasOf(all, w => w[1] > 0 && w[2] > 0).filter(a => share(a, P) > 0);
-    for (const a of areasOf(all, w => w[0] > 0 || w[1] > 0 && w[2] > 0)) {
+    const all = [loops, section(enc, up ? z : z - 2e-3), solid.map(a => turned(a.outline, 1)), up ? section(enc, z - h + Math.min(h / 2, 0.2)) : []], past = areasOf(all, w => w[1] > 0 && w[2] > 0).filter(a => share(a, P) > 0);
+    const limited = w => w[0] > 0 || w[1] > 0 && w[2] > 0, free = up ? areasOf(all, w => limited(w) && !(w[3] > 0)).filter(a => share(a, P) > 1e-4) : [];
+    for (const a of areasOf(all, w => limited(w) && (!up || w[3] > 0))) {
       const part = share(a, P);
       if (!(part > 0)) continue;
       if (a.holes.length > 50) { design.notes.push("The face at z = " + z + " mm has " + a.holes.length + " openings; the limit is derived as if they were closed."); a.holes = []; }
@@ -264,7 +280,8 @@ globalThis.WaffleMCADStep = (() => {
       else for (const l of pieces(a)) if (share({outline: l, holes: []}, P) > 0) keep(l, up ? 0 : h, up ? h : null);
     }
     if (past.length) design.notes.push("Inside the face at z = " + z + " mm the enclosure reaches " + (up ? "higher" : "lower") + " (" + sizes(past.map(a => a.outline)) + "): derive the faces there too.");
-    if (!design.keepouts.length) design.notes.push("The face at z = " + z + " mm does not lie over the board.");
+    if (free.length) design.notes.push("Under the face at z = " + z + " mm there is room above the board (" + sizes(free.map(a => a.outline)) + "), so nothing is kept out there: derive the face on its underside for the height limit.");
+    else if (!design.keepouts.length) design.notes.push("The face at z = " + z + " mm does not lie over the board.");
   }
 
   // ---------------------------------------------------------------- board outline from a STEP
