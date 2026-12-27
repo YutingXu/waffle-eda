@@ -153,7 +153,7 @@ globalThis.WaffleDRCView = (() => {
     state.pendingAt = state.errorAt = null;
     // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
     // the connectivity came last)
-    if (enabled && state.wantsBodies) bodiesDue(d);
+    bodiesDue(d);
     if (enabled && state.wantsStore) S()?.plan?.("drc-certs");
     // Poured copper checked against other copper (drc-pours.js), kept until the next check, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
@@ -187,8 +187,7 @@ globalThis.WaffleDRCView = (() => {
   // ones from the last batch run. Conversion to the shared violation shape is lazy there.
   const adapters = new Map(), EMPTY = Object.freeze([]), netWide = new WeakMap();
   // The findings of each board's last worker reply, by number: a finding the worker kept stays the same object here.
-  let heldReplies = null;
-  const replies = () => heldReplies ??= WaffleFindingTable.replies();
+  let heldReplies = null; const replies = () => heldReplies ??= WaffleFindingTable.replies();
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
   }
@@ -304,7 +303,8 @@ globalThis.WaffleDRCView = (() => {
       const have = operation === "online" ? replies().mark(d) : undefined, checked = await ask(have);
       return replies().whole(d, checked, have) ?? ask();
     };
-    return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
+    // (another job may have taken the place of the bodies check, or kept it waiting)
+    return job.promise = run().finally(() => {if (state.job === job) {state.job = null; if (operation !== "bodies") bodiesDue(d);}});
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
@@ -419,6 +419,13 @@ globalThis.WaffleDRCView = (() => {
     if (checkComing(d)) release(d); else withdraw(d);
     publish(d, true);
   }
+  // The online findings withdrawn while an edit was being recorded, shown again when the board turns out to be at the
+  // revision they were found at: the edit was in another document, and changed nothing that they read.
+  function restore(d) {
+    const state = checks.get(d), key = stamp(d), found = hosted() && manual?.doc !== d && state?.onlineAt === key && state.publishedAt === key && state.errorAt !== key;
+    if (found) republish(d, state.published);
+    return found;
+  }
   // Markers are not interactive until the board's result is current.
   function release(d) {
     const active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
@@ -452,7 +459,7 @@ globalThis.WaffleDRCView = (() => {
     const asking = boards.filter(d => checks.get(d)?.wantsBodies && !batchCurrent(d));
     return !enabled || !asking.length ? null : globalThis.WaffleDRCBodiesLive ? WaffleDRCBodiesLive.note(asking) : {text:checkingText, busy:true};
   }
-  const bodiesView = {enabled:() => enabled, boards:() => visibleBoards(), state:d => checks.get(d), stamp, current, idle:d => !stateFor(d).job && !manual,
+  const bodiesView = {enabled:() => enabled, boards:() => visibleBoards(), state:d => checks.get(d), stamp, current, idle:d => !manual && (stateFor(d).job?.operation ?? "bodies") === "bodies", others:d => journalVersion(d)?.others,
     check:workerCheck, info:text => host.info?.(text), project:() => host.project(), folder:() => host.folderProject?.(), learn:(d, read) => sessionFor(d).worker.learn(read),
     // again: the heights are to be judged again, by files that came in.
     publish(d, again) {
@@ -462,8 +469,9 @@ globalThis.WaffleDRCView = (() => {
       else if (state.wantsStore) S()?.plan?.("drc-certs");
     }};
   function bodiesDue(d) {
+    if (!enabled || !checks.get(d)?.wantsBodies) return;
     if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
-    globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => {if (enabled && checks.get(d)?.wantsBodies) bodiesDue(d);}, error => host.info?.(error.message));
+    globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => bodiesDue(d), error => host.info?.(error.message));
   }
   function unavailable(d, error) {
     const state = stateFor(d);
@@ -535,7 +543,7 @@ globalThis.WaffleDRCView = (() => {
       } else if (owner.project() === project && panel()?.detail() === "DRC") {
         showPanel([], "Run DRC to check this revision.");
       }
-      if (!error && enabled && owner.project() === project && visibleBoards().includes(d)) schedule();
+      if (!error && enabled && owner.project() === project && visibleBoards().includes(d) && !restore(d)) schedule();
       return null;
     };
     pending(d);
@@ -905,7 +913,7 @@ globalThis.WaffleDRCView = (() => {
     const state = stateFor(d), engine = state.engine;
     if (manual?.doc === d && manual.stays()) return null;
     const key = stamp(d), reportFailure = error => {if (checks.get(d) === state && key === stamp(d) && visibleBoards().includes(d)) unavailable(d, error);};
-    if (!holdsBatch(state, key) && (!current(d) || needsCheck(d))) pending(d);
+    if (!holdsBatch(state, key) && (!current(d) || needsCheck(d)) && !restore(d)) pending(d);
     if (hosted()) {
       if (state.job?.operation === "online" && state.job.key === key) return state.job.promise;
       if (state.onlineAt === key) return scheduled ? null : {mode:"none",violations:state.published,complete:state.errorAt !== key,dirty:0,ms:0};
@@ -1086,7 +1094,7 @@ globalThis.WaffleDRCView = (() => {
     for (const id of adapters.keys()) if (!boards.has(id)) {
       adapters.delete(id); shown.delete(id); waivedShown.delete(id); markerPublications.delete(id); clearPublished(id);
     }
-    for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d))) pending(d);
+    for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d)) && !restore(d)) pending(d);
     for (const d of checkedProject?.documents || []) {
       const state = checks.get(d), job = state?.job;
       if (job && (job.key !== stamp(d) || job.operation === "online" && !visible.has(d))) stopJob(d, state);

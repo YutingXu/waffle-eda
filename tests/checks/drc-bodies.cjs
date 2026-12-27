@@ -172,7 +172,9 @@ test("a part that a schematic says is not fitted is left out", async () => {
   assert.equal((await p.ask("bodies")).violations.length, 1);
   p.redraw({...gate, dnp: true});
   assert.deepEqual(found(p.full()).violations, []);
-  assert.deepEqual(found(await p.ask("bodies")), found(p.full()));
+  const reply = await p.ask("bodies");
+  assert.deepEqual(found(reply), found(p.full()));
+  assert.deepEqual(reply.unfit, [p.doc.items[0].id], "the page is told which parts were left out");
   p.redraw(gate);
   assert.equal((await p.ask("bodies")).violations.length, 1, "and is back once it is fitted");
 });

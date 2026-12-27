@@ -10,6 +10,77 @@ const {StepModel} = require("../support/step-model.cjs");
 const ROOT = path.join(__dirname, "../.."), FIXTURE = path.join(ROOT, "tests/fixtures/mcad/native"), SHOTS = process.argv[2];
 const cube = (size, at) => { const m = new StepModel(); m.product(m.shape([m.cube(size, at)]), "Body"); return m.text(); };
 
+// A board with a schematic, both open in one window: what is edited in the schematic, and what else is asked of the board's worker.
+async function linked(browser, url) {
+  const page = await browser.newPage({viewport: {width: 1280, height: 900}}), errors = [];
+  page.setDefaultTimeout(20000);
+  page.on("pageerror", e => errors.push(e.message));
+  await page.goto(url);
+  await page.waitForFunction(() => !!globalThis.WaffleNavHost);
+  await page.evaluate(async () => {
+    await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleUndoStore"]);
+    const H = WaffleNavHost, p = Waffle.project("Linked", []), board = Waffle.sheet("pcb", "Board"), sheet = Waffle.sheet("schematic", "Sheet");
+    p.library = [{id: "u", name: "u", prefix: "U", height: 2, symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+      footprint: {name: "u", pads: [{number: "1", x: 0, y: 0, w: .8, h: .8}], shapes: [{kind: "path", layer: "Mechanical 13", closed: true, points: [[-2, -1], [2, -1], [2, 1], [-2, 1]]}]}}];
+    const part = (doc, n, x, y) => ({id: doc + n, kind: "part", def: "u", ref: "U" + n, value: "", x, y, angle: 0, link: "L" + n});
+    board.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
+    board.items = [...[10, 13, 40].map((x, k) => ({...part("b", k + 1, x, 10), layer: "Top"})), {id: "t", kind: "track", layer: "Top", net: "N1", width: .2, points: [[20, 20], [30, 20]]}];
+    sheet.items = [0, 30, 60].map((x, k) => part("s", k + 1, x, 0));
+    p.documents = [board, sheet];
+    const rules = WaffleRules.create();
+    rules.list = [{id: "cc", type: "componentClearance", name: "Bodies", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: .3, vertical: .3}];
+    WaffleProjectRules.store(p, board, WaffleRules.migrate(rules));
+    await H.replaceProject(p, {force: true, dirty: false});
+    const id = kind => H.project().documents.find(d => d.kind === kind).id;
+    window.show = kind => H.selectDocument(id(kind));
+    window.change = (kind, item, fields) => H.edit(() => { Object.assign(H.project().documents.find(d => d.kind === kind).items.find(i => i.id === item), fields); }, "Change");
+    window.pairs = () => WaffleDRCView.netWide(id("pcb")).filter(v => v.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
+    window.asked = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) {
+      if (m?.type === "drc") { window.asked.push(m.operation); if (m.operation === "bodies" && window.meanwhile) { queueMicrotask(window.meanwhile); window.meanwhile = null; } }
+      return post.call(this, m, ...rest);
+    };
+    show("pcb");
+  });
+  // (a check that hangs is told by the pairs it leaves)
+  const found = (want, what) => page.waitForFunction(want => WaffleDRCView.status() === null && !WaffleDRCView.unchecked()?.busy && pairs() === want, want)
+    .catch(async () => assert.deepEqual(await page.evaluate(() => [pairs(), WaffleDRCView.status(), WaffleDRCView.unchecked()]), [want, null, null], what));
+  await found("b1,b2", "U1 and U2 collide");
+  await page.evaluate(() => change("pcb", "b3", {x: 41}));
+  await found("b1,b2", "an edit elsewhere");
+
+  // Not fitted, and fitted again, in the schematic only, with the board on screen and with the schematic there.
+  await page.evaluate(() => change("schematic", "s1", {dnp: true}));
+  await found("", "U1 is not fitted");
+  await page.evaluate(() => change("schematic", "s1", {dnp: undefined}));
+  await found("b1,b2", "U1 is fitted again");
+  await page.evaluate(async () => { show("schematic"); await new Promise(done => setTimeout(done, 100)); change("schematic", "s1", {dnp: true}); await new Promise(done => setTimeout(done, 300)); show("pcb"); });
+  await found("", "U1 is not fitted, seen when the board comes back");
+  await page.evaluate(() => change("schematic", "s1", {dnp: undefined}));
+  await found("b1,b2", "and is fitted again");
+
+  // An edit that the board does not read asks nothing of its worker, and leaves its findings current.
+  await page.evaluate(() => { asked.length = 0; change("schematic", "s3", {x: 75}); });
+  await page.waitForTimeout(500);
+  await found("b1,b2", "a symbol moved");
+  await page.evaluate(async () => { show("schematic"); await new Promise(done => setTimeout(done, 100)); change("schematic", "s3", {x: 90}); await new Promise(done => setTimeout(done, 300)); show("pcb"); });
+  await found("b1,b2", "a symbol moved while the board was away");
+  assert.deepEqual(await page.evaluate(() => asked.filter(x => x !== "certificates")), []);
+
+  // Another check that takes the worker from the bodies: they are judged after it.
+  for (const [what, how] of [["DRC on a net", "WaffleDRCView.checkNet('N1')"], ["a plan of every check", "WaffleChecks.scheduler.plan()"], ["DRC that a check of a net stops", "WaffleDRCView.run(); setTimeout(() => WaffleDRCView.checkNet('N1'))"]]) {
+    await page.evaluate(how => { window.meanwhile = new Function(how); change("pcb", "b2", {x: 20}); }, how);
+    await page.waitForFunction(() => !window.meanwhile);
+    await found("", what);
+    await page.evaluate(() => change("pcb", "b2", {x: 13}));
+    await found("b1,b2", "back after " + what);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("ok - Component Clearance follows the schematic, and outlasts the other checks");
+}
+
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drc-bodies-"));
   const server = createStaticServer({root: path.join(ROOT, "app"), decode: true, requireFile: true});
@@ -145,6 +216,23 @@ async function main() {
     assert.deepEqual(s.errors, []);
     await s.close();
     console.log("ok - Component Clearance follows the edits of a saved project");
+
+    // The file of a model is away when the project opens. Once it is back, Run DRC reads it.
+    const models = fs.readdirSync(path.join(dir, "models"), {recursive: true}).filter(f => f.endsWith(".step.gz")).map(f => path.join(dir, "models", f)).map(file => ({file, bytes: fs.readFileSync(file)}));
+    assert.ok(models.length, "the folder keeps the model in a file");
+    for (const {file} of models) fs.unlinkSync(file);
+    s = await open(false);
+    await settle(s.page);
+    assert.equal(await s.page.evaluate(() => WaffleDRCView.unchecked()?.text), "1 part not fully checked in 3D: run DRC for details");
+    await s.page.evaluate(() => WaffleDRCView.run());
+    assert.deepEqual(await clearances(s.page), [], "its body is not known");
+    for (const {file, bytes} of models) fs.writeFileSync(file, bytes);
+    await s.page.evaluate(() => WaffleDRCView.run());
+    assert.equal((await clearances(s.page)).length, 1, "the model is read again");
+    await s.close();
+    console.log("ok - Run DRC reads a model that could not be read before");
+
+    await linked(browser, "http://127.0.0.1:" + server.address().port + "/index.html");
   } finally {
     await browser.close(); server.close(); fs.rmSync(dir, {recursive: true, force: true});
   }

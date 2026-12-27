@@ -9,7 +9,8 @@
 // On a board that bends, a drilled hole that moves makes every part due, and in an enclosure the board itself.
 //   WaffleDRCBodies.session() -> {steps(doc, defs, rules, {project, journal, version, key, enclosure, order}) -> an iterator}
 //   version: the journal's versions of the board. key: what stands for all outside its objects. order: its objects (boardOrder).
-//   It returns {violations, unassessed, later: how many parts wait for their file}, or null without a rule to check.
+//   It returns {violations, unassessed, later: how many parts wait for their file, unfit: the ids of the parts that are not
+//   fitted}, or null without a rule to check.
 globalThis.WaffleDRCBodies = (() => {
   const G = globalThis, TYPE = "componentClearance", ONLINE = {checkMode: "online"}, CHUNK = 24;
   const R = () => G.WaffleRules, M = () => G.WafflePartModels;
@@ -67,7 +68,7 @@ globalThis.WaffleDRCBodies = (() => {
       // The rule engine words the findings, as it does those of a full check.
       const {violations, unassessed} = R().drc(doc, defs, rules, {compiled, project, enclosure, types: [TYPE], ...ONLINE, scopes: false, bodies: ledger,
         geo: R().kit.extract(G.WaffleCopper.part(doc, []), defs)});
-      return {violations, unassessed, later: waiting(ledger).size};
+      return {violations, unassessed, later: waiting(ledger).size, unfit: [...kept.unfit]};
     }
     /** Lets go of all it keeps. */
     function drop() { if (kept) { kept = null; G.WaffleCollision3D?.letGo(0); } }

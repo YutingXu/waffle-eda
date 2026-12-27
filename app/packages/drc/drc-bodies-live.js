@@ -4,7 +4,8 @@
 // background (part-models.js send). Loaded by the online check's first reply that says that a board has bodies to judge.
 //   state.wantsBodies  {clears: whether bodies are judged against each other, lacks: whether files are missing} or null
 //   state.bodies       {at: the board's stamp when judged, list: the findings, partly: how many parts are not checked in full,
-//                       lacks: how many models are being read, failed}
+//                       lacks: how many models are being read, failed, others: the version of the other documents when judged,
+//                       unfit: the parts that were not fitted, refit: whether others are now}
 //   WaffleDRCBodiesLive.attach(view)   view: what drc-view.js gives of itself (bodiesView there)
 //   WaffleDRCBodiesLive.due(d)         whether this board's bodies are still to be judged
 //   WaffleDRCBodiesLive.note(boards) -> {text, busy} of what these boards' findings leave out, or null
@@ -20,7 +21,19 @@ globalThis.WaffleDRCBodiesLive = (() => {
   const EMPTY = Object.freeze([]);
   let view = null;
   const scheduler = () => globalThis.WaffleChecks.scheduler;
-  const due = d => { const s = view?.state(d); return !!s?.wantsBodies && view.current(d) && s.bodies?.at !== view.stamp(d); };
+  // The parts of a board that are not fitted. A schematic says that too, and the board's stamp does not move with it.
+  function unfitted(d) {
+    const fits = globalThis.WaffleVariants.includer(view.project());
+    return d.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id).join();
+  }
+  // Whether a board's bodies were judged as they are now.
+  function judged(d, s) {
+    const b = s.bodies, others = view.others(d);
+    if (b?.at !== view.stamp(d)) return false;
+    if (s.wantsBodies.clears && b.others !== others) { b.others = others; b.refit = b.unfit !== unfitted(d); }
+    return !b.refit;
+  }
+  const due = d => { const s = view?.state(d); return !!s?.wantsBodies && view.current(d) && !judged(d, s); };
   function attach(v) {
     if (view) return;
     view = v;
@@ -28,12 +41,12 @@ globalThis.WaffleDRCBodiesLive = (() => {
       delay: () => WafflePower.efficient() ? 2000 : 100,
       enabled: view.enabled, docs: view.boards, due: d => due(d) && view.idle(d),
       *start(d) {
-        const s = view.state(d), at = view.stamp(d);
+        const s = view.state(d), at = view.stamp(d), others = view.others(d);
         const made = yield view.check(d, "bodies", {}, () => view.enabled() && view.current(d)).catch(error => ({error})); // silent: cancelled. Any other error is told below.
         // An edit, or a check that the user asked for, came first: the bodies are due again after it.
         if (made.error?.cancelled || !made.error && !made.lacking || view.state(d) !== s || view.stamp(d) !== at) return null;
-        const {violations = EMPTY, unassessed = EMPTY, lacking = EMPTY, again, error} = made;
-        s.bodies = {at, list: error ? s.bodies?.list || EMPTY : violations, failed: !!error, lacks: lacking.length,
+        const {violations = EMPTY, unassessed = EMPTY, lacking = EMPTY, unfit = EMPTY, again, error} = made;
+        s.bodies = {at, others, unfit: unfit.join(), list: error ? s.bodies?.list || EMPTY : violations, failed: !!error, lacks: lacking.length,
           partly: new Set(unassessed.flatMap(u => u.ids || [u.text])).size};
         if (error) view.info(error.message);
         if (lacking.length) read(d, s, lacking);
@@ -62,7 +75,7 @@ globalThis.WaffleDRCBodiesLive = (() => {
     if (!states.length) return null;
     if (states.some(([, s]) => s.reading)) return {text: say("reading", sum("lacks")), busy: true};
     if (states.some(([, s]) => s.bodies?.failed)) return {text: t("drc.bodies.failed"), busy: false};
-    if (!view || states.some(([d, s]) => s.bodies?.at !== view.stamp(d))) return {text: t("drc.bodies.checking"), busy: true};
+    if (states.some(([d, s]) => !judged(d, s))) return {text: t("drc.bodies.checking"), busy: true};
     return sum("partly") ? {text: say("partly", sum("partly")), busy: false} : null;
   }
   return Object.freeze({attach, due, note});
