@@ -31,7 +31,7 @@ function board(items, library = []) {
   WaffleSignals.attach(project);
   return {project, doc, defs: new Map(project.library.map(d => [d.id, d]))};
 }
-const fill = b => P.apply(b.doc, b.defs, {project: b.project, reuse: false});
+const fill = (b, more) => P.apply(b.doc, b.defs, {project: b.project, reuse: false, ...more});
 const stale = b => P.stale(b.doc, b.defs, {project: b.project});
 const find = (b, id) => b.doc.items.find(i => i.id === id);
 const label = (id, x, y, text, more) => ({id, kind: "label", layer: "Top", x, y, angle: 0, size: 2, text, ...more});
@@ -154,7 +154,7 @@ test("a field that shows something else makes the pour stale, and undo makes it 
     assert.deepEqual(kept().signatures, signed, what + ": the kept signing");
     assert.deepEqual(stale(b).filter(id => id !== "bottom" || !what.includes("own")), ["top"], what);
     const copy = {...b, doc: {...b.doc, items: b.doc.items, pcbDrawing: {...b.doc.pcbDrawing}}};
-    fill(copy);for (const id of ["shows", "named", "own"]) clears(copy, id);
+    fill(copy, {detached: true});for (const id of ["shows", "named", "own"]) clears(copy, id);
     assert.ok(U.jump(back, forward, U.mark(b.project), -1));
     assert.deepEqual(stale(b), [], what + " undone");
     assert.deepEqual(kept().signatures, poured, what + " undone: the kept signing");
