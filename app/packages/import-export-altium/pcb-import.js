@@ -923,7 +923,7 @@ globalThis.WafflePCB = (() => {
         added:r6(added),
       };
       meanders.push(def);
-      evidence?.("SmartUnion",src,"kept",null,"Parametric meander '"+name+"' ("+members.length+" object(s)).");
+      evidence?.("SmartUnion",src,"kept",null,"Parametric meander '"+name+"' ("+members.length+(members.length===1?" object":" objects")+").");
     }
     return {meanders,other,usedUnions};
   }
@@ -1491,7 +1491,7 @@ globalThis.WafflePCB = (() => {
         }
       }
     }
-    notes.push(planes.length+" net-assigned split plane(s) imported as editable internal copper. The source outlines include their edge pullback.");
+    notes.push(planes.length+(planes.length===1?" net-assigned split plane":" net-assigned split planes")+" imported as editable internal copper. The source outlines include their edge pullback.");
     if(partial)notes.push("Only the supported global internal plane settings were applied. Review the original Plane Clearance and Plane Connect Style rules for scoped overrides or missing values.");
   }
   function unitPoint(p,x="X",y="Y"){return [mm(p[x]),-mm(p[y])];}
@@ -1944,9 +1944,9 @@ globalThis.WafflePCB = (() => {
     }
     if (counts.step || counts.extruded || counts.unsupported) doc.bodyModelVersion = 1;
     if (used.size) doc.bodyModels = [...used.values()];
-    if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + " STEP references).");
-    if (counts.missing) notes.push(counts.missing + " STEP body reference(s) need a matching project model.");
-    if (counts.unsupported) notes.push(counts.unsupported + " body record(s) use an unsupported 3D model type.");
+    if (counts.step || counts.extruded) notes.push("Imported 3D bodies (" + counts.extruded + " extruded, " + counts.step + (counts.step === 1 ? " STEP reference)." : " STEP references)."));
+    if (counts.missing) notes.push(counts.missing + (counts.missing === 1 ? " STEP body reference needs" : " STEP body references need") + " a matching project model.");
+    if (counts.unsupported) notes.push(counts.unsupported + (counts.unsupported === 1 ? " body record uses" : " body records use") + " an unsupported 3D model type.");
     if (counts.union) notes.push("3D bodies in Altium unions, which Waffle does not keep as unions (" + counts.union + "). Their parts keep their own union.");
   }
   function read(name,streams,ascii,{appearance=true,drillDrawing=true,textPlacement=2,bodyGeometry=true,legacyArcPaths=false,nativeText=true,locks=true,unions=true,smartUnions=unions,rigidFlex=true,highLayers=true,fullRecords=recordVersion,fidelity=null}={}) {
@@ -1984,7 +1984,7 @@ globalThis.WafflePCB = (() => {
     // A pour kept without its unreadable vertices or arc centres is approximated, and the report counts them.
     const pourEvidence=(ref,item,lost)=>{
       if(lost)report("Unreadable polygon vertices or arc centres left out of their pour",lost);
-      evidence?.("Polygon pour",ref,lost?"approximated":"kept",item,lost?lost+" unreadable vertex or arc centre value(s) left out; an arc without its centre is a straight edge.":undefined);
+      evidence?.("Polygon pour",ref,lost?"approximated":"kept",item,lost?lost+(lost===1?" unreadable vertex or arc centre value":" unreadable vertex or arc centre values")+" left out; an arc without its centre is a straight edge.":undefined);
     };
     // A status that depends on the other selected files (translator-adapters.js decide), else settled now.
     const decided=(kind,ref)=>resolve=>{
@@ -2299,7 +2299,7 @@ globalThis.WafflePCB = (() => {
       }
       if(complete.length){
         const d=doc.pcbDrawing||={annotations:{}};d.pours=complete;d.sourceFill=true;
-        notes.push(complete.length+" stored polygon fill region(s) kept as the pours' current copper.");
+        notes.push(complete.length+(complete.length===1?" stored polygon fill region":" stored polygon fill regions")+" kept as the pours' current copper.");
       }
       if(bodyGeometry)componentBodies(doc,parts,null,data,notes,null,evidence);
       if(!isLib)keepClasses(doc,classLines,notes);
@@ -2419,7 +2419,8 @@ globalThis.WafflePCB = (() => {
         notes.push(converted+" polygon pour"+(converted===1?"":"s")+" imported as editable Waffle pours (outline, net, pour order, island removal"+(hatched?", hatch":"")+"). Clearance and connect style come from the design rules.");
         if(necks)notes.push(necks+" pour"+(necks===1?"":"s")+" set Altium's Remove Necks option; a repour removes the necks narrower than its width.");
       }
-      if(zones.length>converted+artworkZones.size+coverlays.size)notes.push((zones.length-converted-artworkZones.size-coverlays.size)+" unsupported polygon record(s) omitted.");
+      const omitted=zones.length-converted-artworkZones.size-coverlays.size;
+      if(omitted>0)notes.push(omitted+(omitted===1?" unsupported polygon record":" unsupported polygon records")+" omitted.");
       let letters=null,typefaces,missingFontOutlines=0;
       const letterData=streams.get("lettersgeometry/data");
       if(drawing && textPlacement===2 && letterData?.length){
@@ -2471,7 +2472,7 @@ globalThis.WafflePCB = (() => {
           evidence?.(label,src,target?(warnings.length?"approximated":"kept"):"dropped",target,warnings.join(". ")||undefined);
         }
       }
-      if(missingFontOutlines)notes.push(missingFontOutlines+" older TrueType string(s) have no usable embedded outlines; these use the available system font.");
+      if(missingFontOutlines)notes.push(missingFontOutlines+(missingFontOutlines===1?" older TrueType string has no usable embedded outlines; it uses":" older TrueType strings have no usable embedded outlines; these use")+" the available system font.");
       const mapped=new Set(["board","nets","components",...Object.keys(binaryTypes)]);
       if(wideStrings)mapped.add("widestrings");
       if(flexRead)mapped.add("boardregions");
@@ -2569,13 +2570,13 @@ globalThis.WafflePCB = (() => {
           drawing.pours=stored;mapped.add("polygons");
           const tagged=stored.filter(r=>r.polygon!=null).length;
           if(tagged)drawing.sourceFill=true;
-          notes.push(stored.length+" stored polygon fill region(s) kept as the pours' current copper"+(tagged<stored.length?" ("+(stored.length-tagged)+" read-only)":"")+". They count for connectivity until a repour regenerates them.");
+          notes.push(stored.length+(stored.length===1?" stored polygon fill region":" stored polygon fill regions")+" kept as the pours' current copper"+(tagged<stored.length?" ("+(stored.length-tagged)+" read-only)":"")+(stored.length===1?". It counts for connectivity until a repour regenerates it.":". They count for connectivity until a repour regenerates them."));
         }
-        if(free)notes.push(free+" free region(s) imported as filled shapes ("+[...byLayer].map(([l,n])=>l+" "+n).join(", ")+").");
+        if(free)notes.push(free+(free===1?" free region imported as a filled shape":" free regions imported as filled shapes")+" ("+[...byLayer].map(([l,n])=>l+" "+n).join(", ")+").");
         if(boards)notes.push(boards+" board cutout"+(boards===1?"":"s")+" imported.");
-        if(cutouts)notes.push(cutouts+" polygon cutout(s) imported.");
-        if(keepouts)notes.push(keepouts+" keepout region(s) imported.");
-        if(pairs)notes.push(pairs+" paired region record(s) reconciled with their shape-based contours.");
+        if(cutouts)notes.push(cutouts+(cutouts===1?" polygon cutout":" polygon cutouts")+" imported.");
+        if(keepouts)notes.push(keepouts+(keepouts===1?" keepout region":" keepout regions")+" imported.");
+        if(pairs)notes.push(pairs+(pairs===1?" paired region record reconciled with its shape-based contour.":" paired region records reconciled with their shape-based contours."));
         if(raw?.length)mapped.add("regions");
         if(authored?.length)mapped.add("shapebasedregions");
       }
@@ -2586,7 +2587,7 @@ globalThis.WafflePCB = (() => {
           regions?"Stored fill imported as editable artwork.":"No compatible stored fill was present.");
       }
       const retainedArtwork=[...artworkByFilm.values()].reduce((a,b)=>a+b,0);
-      if(retainedArtwork)notes.push(retainedArtwork+" stored polygon region(s) on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
+      if(retainedArtwork)notes.push(retainedArtwork+(retainedArtwork===1?" stored polygon region":" stored polygon regions")+" on non-copper layers imported as artwork ("+[...artworkByFilm].map(([l,n])=>l+" "+n).join(", ")+").");
       const ruleData=streams.get("rules6/data");
       if(ruleData?.length && globalThis.WaffleAltiumRules){
         try{
@@ -2630,7 +2631,7 @@ globalThis.WafflePCB = (() => {
         }catch(error){notes.push("Class records could not be read: "+error.message);}
       }
       if(!isLib)keepClasses(doc,classLines,notes);
-      if(otherClasses)notes.push("Omitted "+otherClasses+" other class(es) (pad, layer, polygon, from-to).");
+      if(otherClasses)notes.push("Omitted "+otherClasses+(otherClasses===1?" other class":" other classes")+" (pad, layer, polygon, from-to).");
       if(streams.get("pinpairssection/data")?.length)notes.push("PinPairsSection records were not read (their layout is not known); xSignals come from the board record.");
       mapped.add("pinpairssection");
       if(!isLib&&smartUnions&&streams.get("smartunions/data")?.length){
@@ -2643,7 +2644,7 @@ globalThis.WafflePCB = (() => {
             notes.push(su.meanders.length+" parametric meander"+(su.meanders.length===1?"":"s")+" imported from Altium SmartUnions.");
             if(namesMap.size&&[...namesMap.keys()].every(idx=>su.usedUnions.has(idx)))mapped.add("unionnames");
           }
-          if(su.other)notes.push("Omitted "+su.other+" unsupported SmartUnion record(s).");
+          if(su.other)notes.push("Omitted "+su.other+(su.other===1?" unsupported SmartUnion record.":" unsupported SmartUnion records."));
           mapped.add("smartunions");
         }catch(error){notes.push("SmartUnion records could not be read: "+error.message);}
       }

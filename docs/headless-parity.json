@@ -6915,6 +6915,17 @@
    "target": "export_pdf"
   },
   {
+   "action": "project-connection-scope",
+   "commands": [],
+   "labels": [],
+   "menus": [],
+   "reason": "chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; read_netlist and run_erc follow the stored choice.",
+   "sources": [
+    "shell/workbench/context-menu.js registerAction"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "project-history",
    "commands": [
     "project-history"
@@ -10668,7 +10679,8 @@
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
     "packages/pcb-routing/timing-vision.js menuItem",
-    "packages/pcb-routing/timing-vision.js registerAction"
+    "packages/pcb-routing/timing-vision.js registerAction",
+    "lazy.js menuItem"
    ],
    "status": "interactive"
   },
@@ -11555,9 +11567,9 @@
  "summary": {
   "command": 141,
   "headless": 320,
-  "interactive": 343,
+  "interactive": 344,
   "missing": 0,
   "tool": 179,
-  "total": 663
+  "total": 664
  }
 }

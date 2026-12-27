@@ -58,7 +58,7 @@ globalThis.WaffleInputDiagnostics = (() => {
   }
   async function show() {
     if (open?.open) { open.querySelector("[role=log]")?.focus(); return open; }
-    const K = await WaffleLazy.need("WaffleUIKit");
+    const focusMoved = WaffleNavHost.watchFocus(), K = await WaffleLazy.need("WaffleUIKit");
     if (open?.open) return open;
     // The builder's plain frame, adopted by hand because WaffleShell.dialog opens only modals and this one stays
     // open beside the canvas.
@@ -110,7 +110,7 @@ globalThis.WaffleInputDiagnostics = (() => {
     globalThis.__waffleInputTrace = page.trace;
     d.addEventListener("beforetoggle", event => { if (event.newState === "closed") stop(); });
     d.onclose = () => { stop(); d.remove(); if (open === d) open = null; };
-    document.body.append(d); d.show(); open = d; poll("start");
+    document.body.append(d); if (focusMoved()) d.setAttribute("open", ""); else d.show(); open = d; poll("start");
     return d;
   }
   globalThis.WaffleNavHost?.registerAction?.("input-diagnostics", show);

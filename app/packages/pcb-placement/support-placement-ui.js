@@ -60,7 +60,8 @@ globalThis.WaffleSupportPlaceUI = (() => {
   }
   const TITLES = {decoupling: "Place decoupling", terminations: "Place terminations", support: "Place support components"};
   // The card places on the board it opened on, in its project and draft (cmd), and closes when that is gone.
-  async function open(set) {
+  // keep: the parts and the ticks of a card whose board changed underneath.
+  async function open(set, keep = null) {
     const board = H.doc();
     if (!board || board.kind !== "pcb") { H.info("Open a board layout to place support components."); return; }
     const cmd = WaffleProjectSession.command(H);
@@ -68,7 +69,7 @@ globalThis.WaffleSupportPlaceUI = (() => {
     if (!cmd.isCurrent()) return;
     const switching = !!card;
     closeCard(true);
-    const ids = scopeIds(board), project = cmd.project;
+    const ids = keep?.ids || scopeIds(board), project = cmd.project;
     let prop;
     try { prop = propose(project, board, {set, ids}); } catch (e) { H.info(e.message); return; }
     const what = set === "decoupling" ? "decoupling capacitors" : set === "terminations" ? "series terminations" : "support components";
@@ -77,19 +78,20 @@ globalThis.WaffleSupportPlaceUI = (() => {
       H.info("No " + what + " to place" + (ids.length ? " for the selection" : " outside the board") + "." + why + (ids.length ? "" : " Select parts to re-place placed ones."));
       return;
     }
-    session = {set, board, cmd, proposal: prop, on: new Set(prop.moves.map(m => m.id)), focus: null, vias: !!prop.prefs.vias, ids};
+    session = {set, cmd, proposal: prop, on: new Set(prop.moves.map(m => m.id).filter(id => !keep?.off.has(id))), focus: null, vias: !!prop.prefs.vias, ids};
     const P = prop.prefs;
     const refresh = patch => {
-      try { if (cmd.edit(() => setPrefs(board, patch), undefined, SYNC(board)) === false) return; } catch (e) { H.info(e.message); }
+      try { if (cmd.edit(() => setPrefs(cmd.doc, patch), undefined, SYNC(cmd.doc)) === false) return; } catch (e) { H.info(e.message); }
       const keep = session; open(set).then(() => { if (!session && keep) H.info("Nothing left to place with these settings."); });
     };
     const opts = [];
     const select = (label, value, options, onchange) => opts.push(K.propRow(label, K.select(options, {value, onChange: onchange})));
     if (set !== "terminations") select("Side", P.side, [["same", "Same side as the IC"], ["opposite", "Opposite side, behind the pin"]], v => refresh({side: v}));
     if (set !== "decoupling") select("Terminations", P.termination, [["source", "At the driver (source)"], ["receiver", "At the receiver"]], v => refresh({termination: v}));
-    const dist = K.field({type: "number", value: String(P.maxDistance), unit: "mm"}), dIn = dist.querySelector("input");
-    dIn.min = "0.5"; dIn.max = "50"; dIn.step = "0.5"; dIn.dataset.numericUnit = "mm";
-    dIn.onchange = () => refresh({maxDistance: +dIn.value});
+    const U = Waffle.units, unit = H.units();
+    const dist = K.field({type: "number", value: String(U.value(P.maxDistance, unit)), unit}), dIn = dist.querySelector("input");
+    dIn.min = String(U.value(.5, unit)); dIn.max = String(U.value(50, unit)); dIn.step = unit === "mil" ? "any" : "0.5"; dIn.dataset.numericUnit = unit;
+    dIn.onchange = () => refresh({maxDistance: U.toMm(+dIn.value, unit)});
     opts.push(K.propRow("Max distance", dist));
     const flag = (label, on, title, fn) => { const row = K.checkbox(label, {checked: on, onChange: fn}); row.title = title; opts.push(row); };
     if (set === "support") flag("Snap connectors to the board edge", !!P.connectors, "Connectors move to the nearest board edge.", v => refresh({connectors: v}));
@@ -97,12 +99,13 @@ globalThis.WaffleSupportPlaceUI = (() => {
     // The parts: a row each, ticked to place it; hovering one marks it on the board, a press zooms to it.
     const list = el("div", null, "spc-list");
     for (const m of prop.moves) {
-      const distance = el("span", m.distance == null ? "edge" : m.distance.toFixed(1) + " mm", "ui-row-meta" + (m.far ? " spc-far" : ""));
-      if (m.far) distance.title = "Farther than " + P.maxDistance + " mm: the area next to the pin is taken.";
-      const row = K.checkbox(m.ref, {checked: true, detail: m.text || LABEL[m.kind], meta: distance, onChange: on => {
+      const distance = el("span", m.distance == null ? "edge" : Waffle.units.readout(m.distance, H.units(), 1), "ui-row-meta" + (m.far ? " spc-far" : ""));
+      if (m.far) distance.title = "Farther than " + Waffle.units.format(P.maxDistance, H.units()) + ": the area next to the pin is taken.";
+      const row = K.checkbox(m.ref, {checked: session.on.has(m.id), detail: m.text || LABEL[m.kind], meta: distance, onChange: on => {
         if (on) session.on.add(m.id); else session.on.delete(m.id);
         row.classList.toggle("spc-off", !on); count(); H.redraw();
       }});
+      row.classList.toggle("spc-off", !session.on.has(m.id));
       row.querySelector("input").setAttribute("aria-label", "Place " + m.ref);
       row.onmouseenter = row.onfocusin = () => { session.focus = m.id; H.redraw(); };
       // As on 0.8: ticking the box itself does not move the view; a press on the row's words or distance zooms.
@@ -110,12 +113,12 @@ globalThis.WaffleSupportPlaceUI = (() => {
       list.append(row);
     }
     const body = [el("p", "Each part goes next to the pin it serves. Arrows point from the part to its pin. Untick a row to leave that part where it is."), ...opts, list];
-    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of prop.notes.slice(0, 6)) notes.append(el("li", n)); body.push(notes); }
+    if (prop.notes.length) { const notes = el("ul", null, "spc-notes"); for (const n of [...prop.notes.keys()].slice(0, 6)) notes.append(el("li", U.told(prop.notes, n, unit))); body.push(notes); }
     const status = K.statusLine(""), statusText = status.querySelector(".ui-status-text");
     const ok = K.button("Place", {variant: "primary", run: () => {
       const s = session; if (!s) return;
       let r = null;
-      try { if (s.cmd.edit(() => { r = apply(s.cmd.project, s.board, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [r.touched]) === false) return; }
+      try { if (s.cmd.edit(() => { r = apply(s.cmd.project, s.cmd.doc, s.proposal, {ids: [...s.on], vias: s.vias}); }, undefined, () => [r.touched]) === false) return; }
       catch (e) { H.info(e.message); return; }
       closeCard();
       H.info(r.moved + " part" + (r.moved === 1 ? "" : "s") + " placed next to their pins" + (r.vias ? ", " + r.vias + " ground via" + (r.vias === 1 ? "" : "s") + " added" : "") + ". Undo reverts all of them.");
@@ -133,7 +136,14 @@ globalThis.WaffleSupportPlaceUI = (() => {
     if (f < 0.9) { const w = Math.max(z[2] - z[0], (z[3] - z[1]) * cr.width * f / Math.max(1, cr.height)); z[0] = (z[0] + z[2]) / 2 - w / 2; z[2] = z[0] + w / f; }
     H.zoomTo?.(z);
     globalThis.WaffleSurfaceMotion?.popover(card, true, {instant:switching});
-    ok.focus({preventScroll: true});
+    if (!keep) ok.focus({preventScroll: true});
+  }
+  // The board came back as a new object (a workspace window's refresh): places other than the ones shown are shown anew.
+  function follow() {
+    const {set, ids, on, proposal, cmd} = session;
+    let next;
+    try { next = propose(cmd.project, cmd.doc, {set, ids}); } catch (e) { H.info(e.message); closeCard(); return; }
+    if (JSON.stringify(next.moves) !== JSON.stringify(proposal.moves)) open(set, {ids, off: new Set(proposal.moves.map(m => m.id).filter(id => !on.has(id)))});
   }
   // Properties panel: the association of the selected part, and a way to change it.
   // The roles follow the parts (what each is, its nets, value and link), the schematic, the library and the
@@ -277,7 +287,8 @@ globalThis.WaffleSupportPlaceUI = (() => {
       if (!s) build();
       if (s.parentNode !== panel) { if (anchor?.parentNode === panel) anchor.after(s); else panel.append(s); }
       if (explained.textContent !== text) explained.textContent = text;
-      if (r?.reason) { if (reason.textContent !== r.reason) reason.textContent = r.reason; if (!reason.parentNode) explained.after(reason); }
+      const why = r?.reason ? Waffle.units.told(r, "reason", H.units()) : "";
+      if (why) { if (reason.textContent !== why) reason.textContent = why; if (!reason.parentNode) explained.after(reason); }
       else if (reason.parentNode) reason.remove();
       pins = v.pins;
       cands = pins.cands;
@@ -308,12 +319,11 @@ globalThis.WaffleSupportPlaceUI = (() => {
     host.registerAction("place-support", () => open("support"));
     if (install.done) return;
     install.done = true;
-    host.addRenderer(d => session && d?.id === session.board.id ? {overlay} : null);
-    host.on("document", () => { if (session && host.currentId?.() !== session.board.id) closeCard(); });
-    host.on("change", () => { if (session && !session.cmd.isCurrent()) closeCard(); });
+    host.addRenderer(d => session && d?.id === session.cmd.doc.id ? {overlay} : null);
     // (The roles are kept by board, in a WeakMap: a replaced project takes its own with it.)
-    if (host.onProjectScope) host.onProjectScope(scope => scope.add(closeCard));
-    else host.on("replace", () => closeCard());
+    const held = () => { if (session && !session.cmd.isCurrent()) closeCard(); return !!session; };
+    host.on("document", held); host.on("change", held);
+    host.on("replace", detail => { if (held() && detail?.sameProject) follow(); });
     // The panel built before this module arrived shows a part: its role joins it now.
     const panel = document.getElementById("inspector"), sel = host.doc()?.kind === "pcb" ? host.selection() : [];
     if (panel?.childElementCount && sel.length === 1) inspect(panel, host.selectedItems ? host.selectedItems()[0] : host.doc().items.find(i => i.id === sel[0]));

@@ -904,6 +904,7 @@ require("../support/async-suite.cjs")(async () => {
   const shown = [], told = [];
   for (const [k, v] of Object.entries(stub)) { saved[k] = globalThis[k]; globalThis[k] = v; }
   try {
+    require(appFile("project-session.js"));
     require(appFile("kicad-library-ui.js"));
     await globalThis.WaffleKiCadLibraryUI.exportLibrary({project: () => stub, revision: () => 1, exportFile: async () => true, info: m => told.push(m)});
   } finally { for (const k of Object.keys(stub)) if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k]; }

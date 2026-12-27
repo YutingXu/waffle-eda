@@ -133,6 +133,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   class Node {
     constructor(tag) { this.tagName = String(tag).toUpperCase(); this.children = []; this.attributes = {}; this.dataset = {}; this.style = {setProperty() {}, removeProperty() {}}; this._text = "";
       this.classList = {add: c => { this.className = ((this.className || "") + " " + c).trim(); }, remove() {}, toggle() {}, contains: () => false}; created.push(this); }
+    get ownerDocument() { return fakeDocument; } contains() { return false; }
     set innerHTML(v) { violations.push("innerHTML on " + this.tagName); }
     get innerHTML() { return ""; }
     set outerHTML(v) { violations.push("outerHTML"); }
@@ -146,7 +147,7 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
     prepend(...n) { this.children.unshift(...n); }
     replaceChildren(...n) { this.children = []; this.append(...n); }
     querySelector() { return null; } querySelectorAll() { return []; }
-    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
+    addEventListener() {} removeEventListener() {} focus() {} scrollIntoView() {} checkVisibility() { return !this.hidden; } remove() {} showModal() { this.open = true; } close() { this.onclose?.(); }
     add(o) { this.children.push(o); }
     getBoundingClientRect() { return {left: 0, top: 0, width: 800, height: 600}; }
   }
@@ -165,12 +166,12 @@ assert.deepEqual(C.pinsFor(project(), project().documents[0], defs), []);
   const session = {id: "p", projectEpoch: 1, project: hp};
   const host = {activeProjectId: () => session.id, session: () => session, project: () => hp, doc: () => hp.documents[0], docById: id => hp.documents.find(d => d.id === id), currentId: () => "board-1", defs: () => new Map(),
     revision: () => 1, edit: fn => fn(), info() {}, invalidate() {}, canvas: () => null, selection: () => [], tool: () => "select", panes: () => [],
-    registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {},
+    registerAction(id) { acted.push("register " + id); }, addRenderer() {}, on() {}, zoomTo() {}, selectDocument() {}, units: () => "mm",
     act: a => acted.push("act " + a), executeKey: a => acted.push("key " + a)};
-  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleReviewCommentsUI", "WaffleNoteFields", "WaffleMentions", "__pwned"];
+  const globals = ["document", "Option", "WaffleNavCommon", "WaffleUI", "WaffleUIKit", "WaffleShell", "WaffleReviewComments", "WaffleReviewCommentsUI", "WaffleNoteFields", "WaffleMentions", "WaffleNavHost", "__pwned"];
   const saved = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
-    globalThis.document = fakeDocument;
+    globalThis.document = fakeDocument; globalThis.WaffleNavHost = host;
     globalThis.Option = class { constructor(t, v) { const o = new Node("option"); o.textContent = t; o.value = v; return o; } };
     const load = file => vm.runInThisContext(fs.readFileSync(path.join(__dirname, "../../app", file), "utf8"));
     load("shell/workbench/nav-common.js");

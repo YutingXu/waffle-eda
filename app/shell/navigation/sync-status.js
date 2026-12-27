@@ -290,7 +290,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (s.forward) parts.push(s.forward + " from the schematic");
     if (s.reverse) parts.push(s.reverse + " made on the board");
     if (s.conflicts) parts.push(s.conflicts + " changed on both sides");
-    if (s.reviews) parts.push(s.reviews + " component matches to review");
+    if (s.reviews) parts.push(WaffleI18n.plural(s.reviews, "component match", "component matches") + " to review");
     if (s.ignored) parts.push(s.ignored + " set to never sync");
     btn.title = (s.boardName || "The board") + " and the schematic differ: " + parts.join(", ") + ". Click to review (" + (only ? "Update schematics from PCB" : "Update PCB from schematics") + ").";
     btn.setAttribute("aria-label", btn.querySelector(".sync-text").textContent + ". Review changes");
@@ -423,9 +423,11 @@ globalThis.WaffleSyncStatus = (() => {
     ctx.restore();
   }
   const held = {name: "group move", drag: true, live: () => !!drag, cancel() { drag = null; H.redraw(); return H.info("Group move cancelled."); }, // editor.js liveTools
-    press(p) {
+    press(p, e) {
       const [x, y] = H.view().worldToScreen(p), hit = H.doc() === labelDoc && labels.find(({rect: [l, t, w, h]}) => x >= l && x <= l + w && y >= t && y <= t + h);
       if (!hit) return false;
+      // Over an object the label only answers a click: it selects its group.
+      if (WaffleNavCommon.objectUnder(H, e)) return WaffleNavCommon.press(H, e, () => H.select(hit.ids, hit.ids[0])) === true;
       drag = {group: hit.name, ids: hit.ids, start: p, delta: [0, 0]};
       H.select(hit.ids, hit.ids[0]);
       H.info("Drag the " + hit.name + " group onto the board. Esc cancels.");

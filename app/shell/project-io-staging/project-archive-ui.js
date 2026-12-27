@@ -351,7 +351,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     } finally {await session?.close();}
   }
 
-  async function open(file,{host=G.WaffleNavHost,openFolder,signal}={}) {
+  async function open(file,{openFolder,signal}={}) {
     const native=G.WaffleHost;
     const verified=await readProjectZIP(file,{signal,install:!!native?.installProjectArchive});
     if(!verified)return false;
@@ -359,9 +359,8 @@ globalThis.WaffleProjectArchiveUI = (() => {
       files:[...verified.files].map(([path,data])=>({path,data:packed(data)}))}) :
       (await G.WaffleLazy.need("WaffleBrowserProject")).create(verified.manifest,verified.files);
     if(!result)return false;
-    const adopt=openFolder||host.openGrantedFolder;
-    check(typeof adopt==="function","The archive was extracted. Open its project manifest.");
-    return await adopt(result.folderProject||result);
+    check(openFolder,"The archive was extracted. Open its project manifest.");
+    return await openFolder(result.folderProject||result);
   }
 
   // A browser picks a folder through its file input: the selected files, or undefined when cancelled.

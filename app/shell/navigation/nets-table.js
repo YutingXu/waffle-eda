@@ -263,7 +263,7 @@ globalThis.WaffleNetsTable = (() => {
     withCompiledRow(r, row => {
       const on = host.highlight() !== row.name;
       host.setHighlight(on ? row.name : "", on && row.compiled ? CP.compiledNetMembers(row.compiled) : null);
-      host.info(on ? "Net " + row.name + " highlighted · " + row.nodes + " nodes" + (row.unrouted ? " · " + row.unrouted + " unrouted" : "") : "Highlight cleared");
+      host.info(on ? "Net " + row.name + " highlighted · " + WaffleI18n.plural(row.nodes, "node") + (row.unrouted ? " · " + row.unrouted + " unrouted" : "") : "Highlight cleared");
       paint();
     });
   }
@@ -310,7 +310,7 @@ globalThis.WaffleNetsTable = (() => {
     if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
     host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
     setOverride(true);
-    host.info("Coloured " + Object.keys(next).length + " nets by class");
+    host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");
   }
   function clearColours() {
     const d = host.doc();

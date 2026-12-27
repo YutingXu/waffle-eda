@@ -148,7 +148,7 @@ globalThis.WaffleToolSurface = (() => {
   function open(firstSpec) {
     let spec = firstSpec;
     // isCurrent: whether the project and draft the tool was opened for are still the ones in front
-    // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that re-reads the design).
+    // (WaffleProjectSession.command(host).isCurrent, or {live: true} for a tool that goes with the person to another tab).
     if (!spec || typeof spec.id !== "string" || !spec.id || typeof spec.build !== "function" || typeof spec.isCurrent !== "function") {
       throw Error("WaffleShell.openTool requires { id, build, isCurrent }.");
     }
@@ -157,19 +157,6 @@ globalThis.WaffleToolSurface = (() => {
     // moved it since the tool was asked for (focusMoved, from WaffleShell.openTool).
     const takesFocus = !firstSpec.focusMoved?.(), focusOwn = () => { if (takesFocus) firstSpec.focus?.(firstSpec.args); };
     const H = G.WaffleNavHost;
-    // Multi-document tools (ECO, Panelize) forward from detached Mirror windows to the Writer.
-    if (spec.requiresWriter && G.WaffleProjectWindowClient?.isMirror?.()) {
-      const action = spec.action || spec.id;
-      const client = G.WaffleProjectWindowClient;
-      if (typeof client.forward === "function") {
-        Promise.resolve(client.forward("tool-action", {action, args: spec.args ?? null})).catch(err => {
-          H?.info?.(err?.message || ("Open " + (spec.title || spec.id) + " from the main project window."));
-        });
-      } else {
-        H?.info?.("Open " + (spec.title || spec.id) + " from the main project window.");
-      }
-      return null;
-    }
 
     // A second open reaches the live instance: its own onReuse hook gets the new call's args
     // (the new spec's hook closes over state that build() never set). A hook that returns false

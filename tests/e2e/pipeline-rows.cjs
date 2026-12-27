@@ -36,9 +36,21 @@ function faceArea(f) {
   if (f.shape === "octagonal") { const c = Math.min(f.w, f.h) / 4; return f.w * f.h - 2 * c * c; }
   return f.w * f.h;
 }
-function faceRow(faceName, f, x, y, drill, ref, area) {
-  return {cat:faceName + "|" + f.shape, area:area ?? faceArea(f), v:[x, y, f.w, f.h, f.radius, f.angle, drill || 0],
-    tol:[TOL.mm, TOL.mm, TOL.mm, TOL.mm, TOL.mm, TOL.deg, TOL.mm], ref};
+// land: a custom outline's {area, at}, its centroid from the pad's origin as placed. They tell outlines of one extent apart.
+function faceRow(faceName, f, x, y, drill, ref, land) {
+  const area = land?.area ?? faceArea(f);
+  return {cat:faceName + "|" + f.shape, area, v:[x, y, f.w, f.h, f.radius, f.angle, drill || 0, ...(land ? [area, ...land.at] : [])],
+    tol:[TOL.mm, TOL.mm, TOL.mm, TOL.mm, TOL.mm, TOL.deg, TOL.mm, ...(land ? [0.01 * area, 0.01, 0.01] : [])], ref};
+}
+// A polygon's area and its centroid, turned by `angle` (after a reflection in X where mirrored).
+function landOf(poly, angle = 0, mirror = false) {
+  let n = 0, x = 0, y = 0;
+  poly.forEach((a, i) => { const b = poly[(i + 1) % poly.length], k = a[0] * b[1] - b[0] * a[1]; n += k; x += (a[0] + b[0]) * k; y += (a[1] + b[1]) * k; });
+  return {area:Math.abs(n / 2), at:turned([x / (3 * n), y / (3 * n)], angle, mirror)};
+}
+function turned([x, y], angle, mirror = false) {
+  const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), u = mirror ? -x : x;
+  return [u * c - y * s, u * s + y * c];
 }
 function segRow(layer, a, b, width, net, ref) {
   return {cat:layer, v:[a[0], a[1], b[0], b[1], width], alt:[b[0], b[1], a[0], a[1], width],
@@ -53,4 +65,4 @@ function arcRow(layer, c, r, width, sweep, p0, p1, mid, net, ref) {
     tol:[TOL.mm, TOL.mm, TOL.mm, TOL.mm, TOL.deg * 2, TOL.mm * 2, TOL.mm * 2, TOL.mm * 2, TOL.mm * 2, TOL.mm * 2, TOL.mm * 2], net, ref};
 }
 
-module.exports = {TOL, face, faceRow, segRow, arcRow, mod};
+module.exports = {TOL, face, faceRow, landOf, turned, segRow, arcRow, mod};

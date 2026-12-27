@@ -21,7 +21,7 @@ globalThis.WafflePlacement = (() => {
 
   function refAllocator(project) {
     const used = new Set(), next = new Map();
-    for (const doc of project.documents) for (const item of doc.items) {
+    for (const doc of Waffle.everyDocument(project)) for (const item of doc.items) {
       if (item.kind === "part") used.add(item.ref.toUpperCase());
     }
     return prefix => {

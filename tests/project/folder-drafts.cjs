@@ -323,8 +323,10 @@ async function main() {
   assert.notEqual(offers[0].head.writer,offers[1].head.writer);
   await afterCrash.editor.decide(offers[0],"keep");assert.equal(store.data.size,2);
   a.put("s1","newer A");await a.editor.flush();
-  await assert.rejects(afterCrash.editor.decide(offers[0],"discard"),/stale/);
-  offers=await afterCrash.editor.list();const first=offers.find(o=>o.head.rows[0].desiredHash==="newer A");
+  // (The newest draft is listed first, and either window can have written last.)
+  const offered=value=>offers.find(o=>o.head.rows[0].desiredHash===value);
+  await assert.rejects(afterCrash.editor.decide(offered("A"),"discard"),/stale/);
+  offers=await afterCrash.editor.list();const first=offered("newer A");
   await afterCrash.editor.decide(first,"restore");assert.equal(afterCrash.work.get("s1"),"newer A");
   assert.equal(counts("project").completed,1);
   assert.equal(disk.get("s1"),"original");assert.equal(store.data.size,2);

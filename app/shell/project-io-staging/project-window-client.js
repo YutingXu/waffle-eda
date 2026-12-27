@@ -44,10 +44,17 @@ globalThis.WaffleProjectWindowClient = (() => {
   const UNAVAILABLE = "The project writer is unavailable.";
   // Refuses an edit, with nothing made, because the design is no longer the one it was made on.
   const designChanged = () => Object.assign(Error("The project changed. Review the current tab before editing again."), {changed:true});
-  // What a detached window may edit: its own document and the project library.
-  const NOT_OWN = "A detached tab can only change its own document and project library.";
-  const ownChanges = (ops, document) => ops.every(op => op.target === "item" && op.document === document ||
-    op.target === "document" && op.id === document && op.op === "set" || op.target === "library");
+  // What a detached window may edit: its own document, the library, and the project's records of the work on them. A
+  // sheet symbol may bring its new sheet.
+  const NOT_OWN = "This changes more than the document in this window. Do it in the main window.";
+  const OWN_RECORDS = new Set(["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies",
+    "savedViews", "slides", "savedQueries", "links", "linkAnchors", "datasheets", "datasheetAnnotations"]);
+  function ownChanges(ops, document) {
+    const own = op => op.target === "item" && op.document === document;
+    const sheets = new Set(ops.filter(own).map(op => op.op === "add" ? op.value?.sheet : op.path?.[0] === "sheet" && op.after));
+    return ops.every(op => own(op) || op.target === "library" || op.target === "project" && OWN_RECORDS.has(op.path?.[0]) ||
+      op.target === "document" && (op.op === "set" ? op.id === document : op.op === "add" && op.value?.kind === "schematic" && sheets.has(op.value.id)));
+  }
 
   async function describe() {
     if (identity && isMirror()) return identity;
@@ -175,6 +182,7 @@ globalThis.WaffleProjectWindowClient = (() => {
       try {
         const sameRevision = viewed?.tab === tab && viewed.epoch === packet.epoch && viewed.revision === packet.revision;
         G.WaffleRevisionRecord.resume(packet.project, packet.draft);
+        G.Waffle.setElsewhere(packet.project.id, packet.elsewhere);
         const accepted = await editor.replaceProject(packet.project, {force:true, dirty:false, workspaceMirror:true, sameRevision, document:tab, current});
         if (accepted === false || !current()) return false;
         viewed = Object.assign(request, {revision:packet.revision, epoch:packet.epoch});
@@ -283,18 +291,18 @@ globalThis.WaffleProjectWindowClient = (() => {
     return answer;
   }
 
+  // What reads or changes the design goes after the edits made before it. A save or a command (READS) needs every one of
+  // them made; the others answer with the revision that shows what they did.
+  const READS = new Set(["save", "tool-action"]), CHANGES = new Set(["undo", "redo", "units"]);
   function forward(kind, data = {}) {
-    if (kind === "save" || kind === "undo" || kind === "redo") {
-      const request = {...data, document:viewed?.tab};
-      const edits = kind === "save" ? [...pendingEdits] : [];
-      return serial(async () => {
-        await Promise.all(edits);
-        const epoch = viewed?.epoch, answer = await send(kind, request);
-        if (kind !== "save") await shows(epoch, answer.revision);
-        return answer;
-      });
-    }
-    return send(kind, data);
+    if (!READS.has(kind) && !CHANGES.has(kind)) return send(kind, data);
+    const request = {...data, document:viewed?.tab}, edits = READS.has(kind) ? [...pendingEdits] : [];
+    return serial(async () => {
+      await Promise.all(edits);
+      const epoch = viewed?.epoch, answer = await send(kind, request);
+      if (CHANGES.has(kind)) await shows(epoch, answer.revision);
+      return answer;
+    });
   }
 
   // Whether the view holds that revision of the writer's project, once the refresh that should bring it is over.
@@ -385,7 +393,7 @@ globalThis.WaffleProjectWindowClient = (() => {
 
   function recoveredStructure(P, project, ops) {
     return ops.filter(op=>op.op !== "set").every(op=>{
-      const records = op.target === "item" ? project.documents.find(doc=>doc.id === op.document)?.items : project.library;
+      const records = op.target === "item" ? project.documents.find(doc=>doc.id === op.document)?.items : op.target === "document" ? project.documents : project.library;
       if (!records) return false;
       if (op.op === "remove") return !records.some(row=>row.id === op.id);
       return op.op === "add" && records.some(row=>row.id === op.value.id && P.equal(row,op.value));
@@ -408,9 +416,9 @@ globalThis.WaffleProjectWindowClient = (() => {
       const proposal = {format:"atrium-ai", version:2, tool:"workspace-edit", project:project.name,
         document_ids:project.documents.map(row => row.id).sort(), source_sha256:null, ops:data.ops};
       // The tab's own editor already applied these edits, so the designator rules for automation
-      // proposals do not apply; every guard and the validator still do. It judged designators and locks on the design it
-      // showed: an edit that waited is judged again on this one.
-      const replayed = {designators:false}, {waited} = data;
+      // proposals do not apply; every guard and the validator still do. It judged designators and locks on the document it
+      // showed: a designator another sheet has is refused here, and an edit that waited is judged again on this design.
+      const {waited} = data, replayed = {designators:waited ? false : "elsewhere"};
       try { P.inspect(proposal, project, undefined, 0, replayed); }
       catch (error) {
         if (!replay) throw waited ? designChanged() : error;
@@ -419,7 +427,7 @@ globalThis.WaffleProjectWindowClient = (() => {
         if (original.length) P.inspect({...proposal, ops:original}, project, undefined, 0, replayed);
         return editor.authoredRevision();
       }
-      const accepted = P.applyChecked(project, proposal, {designators:!!waited, validate:p => G.Waffle.validate(p, {normalize:false}),
+      const accepted = P.applyChecked(project, proposal, {designators:waited ? true : "elsewhere", validate:p => G.Waffle.validate(p, {normalize:false}),
         edit:(change, _, touched, scope) => editor.edit(waited ? change : G.Waffle.locks.declared("checked", change), typeof data.label === "string" ? data.label.slice(0,120) : "Edit in another window", touched, scope)});
       if (!accepted) throw Error(editor.lastInfo?.() || "The project writer declined this edit.");
       return editor.authoredRevision();
@@ -464,6 +472,14 @@ globalThis.WaffleProjectWindowClient = (() => {
     }
   }
 
+  // What a detached window names parts beside (Waffle.everyDocument) is complete once every member has been read.
+  let reading = null;
+  function readMembers(session) {
+    if (reading === session || session.completeFor("project")) return;
+    reading = session;
+    session.requireClosure({purpose:"project"}).then(() => publish("change"), diagnostic).finally(() => { if (reading === session) reading = null; });
+  }
+
   async function snapshot(session, id, from) {
     const editor = host(), auxiliary = auxiliaries.get(from);
     if (typeof id !== "string" || !assigned(from)?.includes(id) && auxiliary?.documentId !== id)
@@ -475,11 +491,13 @@ globalThis.WaffleProjectWindowClient = (() => {
         checkWriter(session);
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
-        return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}),
+        const others = editor.project().documents.filter(row => !documents.includes(row));
+        return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}), elsewhere:copy(others.map(row => G.Waffle.named(row))),
           draft:G.WaffleRevisionRecord.lineage(editor.project()),
           auxiliary:auxiliary?.snapshot ?? null};
       });
       if (packet) {
+        readMembers(session);
         if (status.loading.delete(from)) setStatus({});
         return packet;
       }
@@ -494,6 +512,38 @@ globalThis.WaffleProjectWindowClient = (() => {
       if (packet.value?.kind !== "edit" || error.unknown) throw error;
       return error.made ? {...error.made, error:error.message} : {refused:error.message, changed:error.changed};
     }
+  }
+
+  // A command about the whole project, started in a detached window: this window comes to the front and runs it, with the
+  // document and the selection it was started on.
+  async function runHere(session, {action, param, document, selection}) {
+    const K = G.WaffleKeymap, editor = host();
+    if (!K.handsOver(action, host().docById(document)?.kind)) throw Error("This command runs in its own window.");
+    await applyNative(record.current, identity.window);
+    checkWriter(session);
+    G.focus?.();
+    // What is in the way here is named in both windows: this one is in front now. (The Start page makes way.)
+    G.WaffleStartPage?.close?.();
+    const modal = G.document.querySelector("dialog:modal"), title = modal && (modal.getAttribute("aria-label") || modal.querySelector("h1,h2")?.textContent.trim());
+    const why = modal ? "Close " + (title ? "“" + title + "”" : "the open dialog") + " in the main window first." : editor.showing() && editor.refusal(action);
+    if (why) { editor.info(why); throw Error(why); }
+    return editor.afterWorkspaceGesture(async () => {
+      checkWriter(session);
+      if (K.wholeProject(action, "here")) {
+        await editor.selectDocument(document);
+        checkWriter(session);
+        if (editor.currentId() !== document) throw Error("The selected project tab is unavailable.");
+        editor.select(selection);
+        G.document.activeElement?.blur?.(); // (Print is of the document then, not of the panel used last here.)
+      }
+      // (Its own dialogs and messages are here: what it returns can wait for them. A panel already open comes to the
+      // front: its command, a switch, would close it.)
+      const command = K.command(action);
+      if (param?.row) (await G.WaffleLazy.need("WaffleContextMenu")).runRow(editor, action);
+      else if (command?.run && !command.keysFrom) editor.executeKey(K.target(command), param);
+      else if (action !== "history-panel" || !G.WaffleWorkbench.revealPanel("history")) editor.act(action);
+      return true;
+    });
   }
 
   function perform(packet) {
@@ -523,48 +573,25 @@ globalThis.WaffleProjectWindowClient = (() => {
       }
       if (kind === "save" && assigned(packet.from)?.includes(data.document))
         return editor.saveProject(data.all === true ? {all:true} : {only:[data.document]});
-      if ((kind === "undo" || kind === "redo") && assigned(packet.from)?.includes(data.document)) {
+      if (CHANGES.has(kind) && assigned(packet.from)?.includes(data.document)) {
         const [before, revision] = await editor.afterWorkspaceGesture(() => {
           checkWriter(session);
           const before = editor.authoredRevision();
-          editor.historyGo(kind === "undo" ? -1 : 1);
+          if (kind !== "units") editor.historyGo(kind === "undo" ? -1 : 1);
+          else if (editor.units() !== data.units) editor.act("toggle-units");
           return [before, editor.authoredRevision()];
         });
         if (revision !== before) await session.flushDrafts({required:true});
         return {revision};
       }
-      if (kind === "tool-action") {
-        if (!record?.current?.windows.some(row => row.id === packet.from)) {
-          throw Error("Unregistered project window.");
-        }
-        const allowedToolActions = new Set(["eco", "eco-reverse", "sync-settings", "panelize"]);
-        if (!data || typeof data.action !== "string" || !allowedToolActions.has(data.action)) {
-          throw Error("Invalid tool action.");
-        }
-        await session.requireClosure({purpose: "project"});
-        checkWriter(session);
-        await applyNative(record.current, identity.window);
-        checkWriter(session);
-        G.window?.focus?.();
-        const opts = data.args && typeof data.args === "object" ? {...data.args} : {};
-        const panelize = data.action === "panelize";
-        const tool = await G.WaffleLazy?.need?.(panelize ? "WafflePanel" : "WaffleECOView");
-        checkWriter(session);
-        if (panelize) {
-          await tool?.open?.(editor, opts);
-        } else {
-          if (opts.docId && record.current.windows.find(row => row.id === identity.window)?.tabs?.includes(opts.docId)) {
-            await editor.selectDocument(opts.docId);
-            checkWriter(session);
-            if (editor.currentId() !== opts.docId) throw Error("The selected project tab is unavailable.");
-          }
-          await editor.act?.(data.action);
-        }
-        return {ok: true};
-      }
+      if (kind === "tool-action" && assigned(packet.from)?.includes(data.document)) return runHere(session, data);
       throw Error("This operation is unavailable in a detached project window.");
     });
   }
+
+  // In the main window: the documents that other windows hold.
+  const detachedTabs = () => new Set(enabled() && identity?.writer === true && host().folderProject() === ownerSession ?
+    record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs) : []);
 
   function visibleTabs(tabs) {
     if (isMirror()) {
@@ -572,9 +599,9 @@ globalThis.WaffleProjectWindowClient = (() => {
       const tab = applying ? host().currentId() : viewed?.tab;
       return tabs.filter(row => row.id === tab);
     }
-    if (!enabled() || identity?.writer !== true || host().folderProject() !== ownerSession) return tabs;
-    const detached = new Set(record?.current?.windows.filter(row => row.id !== identity.window).flatMap(row => row.tabs));
-    return tabs.filter(row => !detached.has(row.id));
+    const detached = detachedTabs();
+    // (A command can show a detached window's document here: it has its tab while it is in front.)
+    return tabs.filter(row => !detached.has(row.id) || row.id === host().currentId());
   }
 
   async function restore() {
@@ -639,6 +666,10 @@ globalThis.WaffleProjectWindowClient = (() => {
     });
   }
 
+  // A detached window closes once the main window has every edit made in it: one that is refused keeps it open.
+  G.WaffleLeaveProject.register("window-edits", {order:"project", ask:t => t.sameProject || !pendingEdits.size ||
+    Promise.all(pendingEdits).then(() => true)});
+
   function install() {
     if (installed || !G.WaffleHost?.workspaceWindow) return;
     installed = true;
@@ -669,7 +700,7 @@ globalThis.WaffleProjectWindowClient = (() => {
     G.WaffleLazy.need("WaffleWindowsUI").then(ui => ui.installTabs(), diagnostic);
   }
 
-  return Object.freeze({receive, serve, isMirror, visibleTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
+  return Object.freeze({receive, serve, isMirror, visibleTabs, detachedTabs, forward, submit, copyProject:copy, probeHere, routeProbe, install,
     openAuxiliary, presenter:()=>auxiliarySnapshot && copy(auxiliarySnapshot), layouts, returnTabs, discardPending,
     status:() => ({...status, loading:[...status.loading], window:identity?.window ?? null, writerWindow:identity?.writer === true}),
     run:(command, args, context) => inWorkspace(() => layoutCommand(command, args, context.mode), context.isCurrent)});

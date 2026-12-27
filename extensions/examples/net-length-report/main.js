@@ -40,7 +40,7 @@ exports.activate = function (api, context) {
   api.commands.register("netLengths.select", async row => {
     const ids = (await api.nets.items(row.net, {fields: ["id"]})).map(i => i.id);
     await api.selection.set(ids);
-    await api.ui.showMessage(row.net + " · " + ids.length + " objects selected");
+    await api.ui.showMessage(row.net + " · " + ids.length + (ids.length === 1 ? " object" : " objects") + " selected");
   });
   api.commands.register("netLengths.export", async () => {
     if (!last.length) await render();

@@ -819,9 +819,10 @@ globalThis.WaffleClipHistory = (() => {
       const id = pickSel, current = WaffleProjectSession.capture(host, {document:true});
       queueMicrotask(() => current() && recopy(id, {paste:true}));
     }};
+    const at = pointerAt; // where the pointer is now: a resize places the picker again
     const opened = picker = WaffleShell.dialog({title:"Clipboard history", className:"clip-picker", body:[search.bar, listBox, empty], status:hints(K),
       actions:[{label:"Open clipboard panel", role:"utility", run:() => { queueMicrotask(() => toggle(true)); }}, {label:"Cancel", role:"dismiss"}, paste],
-      initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
+      place:() => place(at), initialFocus:listBox, onClose:() => { watch?.close(); if (picker === opened) { picker = null; pickUi = null; } }});
     pickUi = {list:listBox, empty, search, paste:paste.button, make:(e, o) => pickRow(K, e, o), watch:globalThis.WaffleHistoryArtwork?.watch(listBox)};
     const watch = pickUi.watch;
     bindList(listBox, {panel: false});
@@ -832,12 +833,10 @@ globalThis.WaffleClipHistory = (() => {
     });
     pickSel = currentId && find(currentId) ? currentId : entries[0]?.id || null;
     paintPicker();
-    place();
     return true;
   }
-  function place() {
+  function place(at) {
     const r = picker.getBoundingClientRect(), W = globalThis.innerWidth || 1024, H = globalThis.innerHeight || 768;
-    let at = pointerAt;
     if (!at) { const c = host?.canvas?.()?.getBoundingClientRect?.(); at = c ? [c.left + c.width / 2 - r.width / 2, c.top + c.height / 3] : [W / 2 - r.width / 2, H / 3]; }
     const x = Math.max(8, Math.min(W - r.width - 8, at[0])), y = Math.max(8 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(H - r.height - 8, at[1])); // below the title bar
     picker.style.left = Math.round(x) + "px"; picker.style.top = Math.round(y) + "px";

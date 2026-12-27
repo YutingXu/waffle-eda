@@ -31,18 +31,18 @@ globalThis.WaffleInsightsPCB = (() => {
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = I18N.define({
     "insights.neck.title": "Narrow neck in a pour",
-    "insights.neck.message": "The {net} pour on {layer} narrows to {width} mm between two wider areas.",
-    "insights.neck.current": " At {amps} A, IPC-2152 suggests at least {need} mm here.",
+    "insights.neck.message": "The {net} pour on {layer} narrows to {width} between two wider areas.",
+    "insights.neck.current": " At {amps} A, IPC-2152 suggests at least {need} here.",
     "insights.neck.why": "All the current between the two areas, and the return current of the signals above them, has to squeeze through this neck: it has many times the resistance and inductance of the copper around it, heats first, and a thin bridge between wide copper is easily over-etched. Widen the gap the copper flows through, move what blocks it, or stitch both sides to another layer of the same net.",
     "insights.neck.pref_help": "Flag copper necks that may carry too little current.",
     "insights.neck.learn": "Planes and pours behave like wide, low-impedance conductors only where they are wide. A neck is found from the poured copper itself: the narrowest place on the widest path between two areas that are each much wider than the neck, when there is no other path between them. Parallel paths (a row of antipads, two bridges) are not reported. Threshold and sensitivity: Preferences › Design Insights.",
     "insights.return.title": "Return path interrupted",
-    "insights.return.void": "{net} runs {length} mm over a gap in its {ref} reference.",
-    "insights.return.partial": "{net} runs {length} mm along the edge of its {ref} reference, partly off the copper.",
+    "insights.return.void": "{net} runs {length} over a gap in its {ref} reference.",
+    "insights.return.partial": "{net} runs {length} along the edge of its {ref} reference, partly off the copper.",
     "insights.return.split": "{net} crosses a split in its reference on {ref} ({from} → {to}).",
     "insights.return.straddle": "{net} straddles a split between two nets on {ref}.",
-    "insights.return.via": "{net} changes layer {from} → {to} with no {ref} stitching via within {distance} mm.",
-    "insights.return.cap": "{net} changes layer {from} → {to}; its reference changes net ({nets}) with no stitching capacitor within {distance} mm.",
+    "insights.return.via": "{net} changes layer {from} → {to} with no {ref} stitching via within {distance}.",
+    "insights.return.cap": "{net} changes layer {from} → {to}; its reference changes net ({nets}) with no stitching capacitor within {distance}.",
     "insights.return.unassigned": "{net} changes layer {from} → {to} across an unassigned reference plane on {layers}; assign a board net to each plane layer to verify return-path stitching.",
     "insights.return.why": "A fast signal's return current flows in the reference plane right under the track. A gap or split forces it around: the loop area grows, the impedance jumps, and the signal radiates and couples into its neighbours. At a layer change the return current changes planes too; a stitching via (same net) or a capacitor (different nets) next to the signal via gives it a short path.",
     "insights.return.pref_help": "Flag gaps in the signal return path.",
@@ -56,19 +56,19 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.acute.learn": "Junctions and corners narrower than the threshold angle are reported; Tools › DFM check checks the fab's limit. The fix replaces the corner with two obtuse bends.",
     "insights.acute.fix": "Cut the corner",
     "insights.stub.title": "Stub on a high-speed net",
-    "insights.stub.message": "A {length} mm branch leaves {net} between its pads.",
+    "insights.stub.message": "A {length} branch leaves {net} between its pads.",
     "insights.stub.why": "On a fast net every branch is a stub: the edge reflects from its open end and returns as ringing. Route through each pad in turn (daisy chain) or keep the branch much shorter than the rise time's length.",
     "insights.stub.pref_help": "Flag long branches with open ends.",
     "insights.stub.learn": "Reported for high-speed nets when a track joins the middle of another track of the same net away from any pad or via, and the branch is longer than the threshold.",
     "insights.width.title": "Track width for the current",
-    "insights.width.below": "{net} is set to carry {amps} A; this {width} mm track is narrower than the {need} mm IPC-2152 suggests for a {rise} °C rise.",
-    "insights.width.marginal": "{net} is set to carry {amps} A; this {width} mm track has only {margin} % margin over the {need} mm IPC-2152 width.",
+    "insights.width.below": "{net} is set to carry {amps} A; this {width} track is narrower than the {need} IPC-2152 suggests for a {rise} °C rise.",
+    "insights.width.marginal": "{net} is set to carry {amps} A; this {width} track has only {margin} % margin over the {need} IPC-2152 width.",
     "insights.width.why": "Undersized copper heats, drops voltage and ages faster. A little margin covers etch tolerance, plating variation and neighbours that warm the track.",
     "insights.width.pref_help": "Compare track widths with expected current.",
     "insights.width.learn": "Currents come from Design › Rules › Net Currents (or Class Currents). Widths use IPC-2152 with this board's copper thickness. Nets covered by a Current Capacity rule are checked by DRC below the limit; the insight only adds the marginal case.",
-    "insights.width.fix": "Widen to {width} mm",
+    "insights.width.fix": "Widen to {width}",
     "insights.thermal.title": "Thermal relief starves the current",
-    "insights.thermal.message": "{count} relief pads on {net} ({label}) have spokes for about {spokes} mm of copper; the net is set to carry {amps} A ({need} mm by IPC-2152).",
+    "insights.thermal.message_one": "{count} relief pad on {net} ({label}) has spokes for about {spokes} of copper; the net is set to carry {amps} A ({need} by IPC-2152).", "insights.thermal.message": "{count} relief pads on {net} ({label}) have spokes for about {spokes} of copper; the net is set to carry {amps} A ({need} by IPC-2152).",
     "insights.thermal.why": "Relief spokes keep a pad easy to solder but are narrow conductors. A pin that carries the net's current through them heats and drops voltage at the joint.",
     "insights.thermal.pref_help": "Flag thermal spokes that may restrict current.",
     "insights.thermal.learn": "Spoke width and count come from the polygon connect style and its rules. Use a direct connection for high-current pins (as Auto does), more or wider spokes, or a pad override.",
@@ -80,19 +80,19 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.vip.learn": "A via counts as in the pad when its centre is inside a footprint's SMD pad on the via's outer layer. HDI Vias rules with Require fill are reported by DRC instead.",
     "insights.vip.fix": "Mark filled and capped (Type VII)",
     "insights.decap.title": "Decoupling capacitor far from its pin",
-    "insights.decap.message": "The nearest {net} decoupling capacitor ({cap}) is {distance} mm from {ref}-{pin}.",
+    "insights.decap.message": "The nearest {net} decoupling capacitor ({cap}) is {distance} from {ref}-{pin}.",
     "insights.decap.why": "A decoupling capacitor works through the loop it forms with the pin: every millimetre of track and via adds inductance, so fast current pulses come from farther away and the supply rings. Put a small capacitor next to each power pin, with its own short via to ground.",
     "insights.decap.pref_help": "Flag capacitors too far from the power pin.",
     "insights.decap.learn": "For each power pin of an IC (U…, IC…), the capacitors (C…) between that net and a ground net are found and the nearest pad-to-pad distance compared with the threshold.",
     "insights.pair.title": "Differential pair coupling",
-    "insights.pair.uncoupled": "{pair} runs {length} mm uncoupled ({max} mm allowed).",
-    "insights.pair.uncoupled_free": "{pair} runs {length} mm uncoupled.",
-    "insights.pair.skew": "{pair}: {p} and {n} differ by {skew} mm in length.",
+    "insights.pair.uncoupled": "{pair} runs {length} uncoupled ({max} allowed).",
+    "insights.pair.uncoupled_free": "{pair} runs {length} uncoupled.",
+    "insights.pair.skew": "{pair}: {p} and {n} differ by {skew} in length.",
     "insights.pair.why": "A differential pair rejects noise and keeps its impedance only while the two tracks stay together; uncoupled stretches and length skew turn part of the signal into common mode, which radiates.",
     "insights.pair.pref_help": "Flag pair spacing and length mismatch.",
     "insights.pair.learn": "From the Signal Integrity analysis of each pair (Design › Rules › Differential Pairs). Pairs over their Max Uncoupled Length are reported by DRC; this tip appears from 80 % of it.",
     "insights.xtalk.title": "Long parallel run (crosstalk)",
-    "insights.xtalk.message": "{victim} runs {length} mm beside {aggressor} ({gap} mm gap, {relation}): about {pct} % near-end crosstalk.",
+    "insights.xtalk.message": "{victim} runs {length} beside {aggressor} ({gap} gap, {relation}): about {pct} % near-end crosstalk.",
     "insights.xtalk.same": "same layer",
     "insights.xtalk.adjacent": "adjacent layers",
     "insights.xtalk.why": "Tracks side by side couple through their mutual capacitance and inductance; the longer the run and the smaller the gap, the more of one signal appears on the other. Increase the gap (3× the height to the plane is a common rule), shorten the run, or route on layers at right angles.",
@@ -104,15 +104,15 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.silk.pref_help": "Flag legend ink covering exposed pads.",
     "insights.silk.learn": "Board silkscreen lines and text over footprint and free pads on the same side. Tools › DFM check checks footprints' own silkscreen against the fab's limits.",
     "insights.ring.title": "Annular ring at the minimum",
-    "insights.ring.message": "{what} ring {ring} mm is at the {min} mm minimum: no margin for drill wander.",
+    "insights.ring.message": "{what} ring {ring} is at the {min} minimum: no margin for drill wander.",
     "insights.ring.why": "Drills wander and holes come out a little larger than drawn. With no margin above the minimum, a small error breaks the ring out of the pad and weakens the joint to the track.",
     "insights.ring.pref_help": "Flag rings close to the fabrication minimum.",
     "insights.ring.learn": "Compared with the Minimum Annular Ring rule. The fix enlarges the via land to the minimum plus the margin.",
-    "insights.ring.fix": "Enlarge to {diameter} mm",
+    "insights.ring.fix": "Enlarge to {diameter}",
     "insights.ring.via": "Via",
     "insights.ring.pad": "Pad",
     "insights.dead.title": "Dead copper in a pour",
-    "insights.dead.message": "An island of the {name} pour ({area} mm²) touches nothing on {net}.",
+    "insights.dead.message": "An island of the {name} pour ({area}) touches nothing on {net}.",
     "insights.dead.why": "Copper that connects to nothing of its net floats: it couples noise between the signals around it, can act as an antenna, and carries no current. Altium and most fabs expect it removed unless it is there on purpose (thieving, shielding stitched elsewhere).",
     "insights.dead.pref_help": "Flag copper left isolated after a pour.",
     "insights.dead.learn": "Reported for pours with a net whose Remove Dead Copper is off (Pours panel, or the pour's properties). Remove it there, stitch the island with a via, or keep it on purpose.",
@@ -124,11 +124,13 @@ globalThis.WaffleInsightsPCB = (() => {
     "insights.pour.pref_help": "Flag pours that need attention before export.",
     "insights.pour.learn": "A refill fails when a clearance, board outline clearance, polygon connect or width rule cannot be applied. Give the object the rule names a footprint, or a name no other object has. A refill also fails when its solve stops responding, runs past its time budget (60 s) or meets an internal error: simplify the outline or the objects in it, or raise its arc approximation. The other pours are refilled as usual. Use Repour all to try again.",
     "insights.edge.title": "Copper close to the board edge",
-    "insights.edge.message": "Copper is {distance} mm from the board edge, {above} mm above the {min} mm minimum.",
+    "insights.edge.message": "Copper is {distance} from the board edge, {above} above the {min} minimum.",
     "insights.edge.why": "Board routing and V-scoring have a tolerance of a tenth of a millimetre or more; copper right at the clearance can be exposed or cracked when the board is separated.",
     "insights.edge.pref_help": "Flag copper near the fabrication edge clearance.",
     "insights.edge.learn": "Compared with the Board Outline Clearance rule plus the margin. Tools › DFM check also checks V-scores and mouse bites of a panel."
   });
+  // A message with lengths in it, as parts: mm to 10 µm, mm3 to 1 µm.
+  const U = G.Waffle.units, say = (key, args) => U.phrase(t, key, args), mm = v => U.length(v, 2), mm3 = v => U.length(v, 3);
   const N = v => String(Math.round(v * 100) / 100);
   const N3 = v => String(Math.round(v * 1000) / 1000);
   const layerName = WaffleLayers.name;
@@ -157,7 +159,7 @@ globalThis.WaffleInsightsPCB = (() => {
     touched?.push({doc, items: [it]});
     return [id];
   }});
-  const widthFix = (id, to) => ({label: t("insights.width.fix", {width: N3(to)}), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The track is gone."); it.width = Math.round(to * 1e4) / 1e4; touched?.push({doc, items: [it]}); return [id]; }});
+  const widthFix = (id, to) => ({label: say("insights.width.fix", {width: mm3(to)}), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The track is gone."); it.width = Math.round(to * 1e4) / 1e4; touched?.push({doc, items: [it]}); return [id]; }});
   const thermalFix = (id, keys) => ({label: t("insights.thermal.fix"), apply(doc, _project, _defs, touched) {
     const it = itemOf(doc, id, "The polygon is gone.");
     it.connectOverrides = {...(it.connectOverrides && typeof it.connectOverrides === "object" ? it.connectOverrides : {}), ...Object.fromEntries(keys.map(k => [k, "direct"]))};
@@ -165,7 +167,7 @@ globalThis.WaffleInsightsPCB = (() => {
     return [id];
   }});
   const vipFix = id => ({label: t("insights.vip.fix"), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The via is gone."); it.ipc4761 = "VII"; it.viaInPad = true; touched?.push({doc, items: [it]}); return [id]; }});
-  const ringFix = (id, to) => ({label: t("insights.ring.fix", {diameter: N(to)}), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The via is gone."); it.diameter = to; touched?.push({doc, items: [it]}); return [id]; }});
+  const ringFix = (id, to) => ({label: say("insights.ring.fix", {diameter: mm(to)}), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The via is gone."); it.diameter = to; touched?.push({doc, items: [it]}); return [id]; }});
   const deadFix = id => ({label: t("insights.dead.fix"), apply(doc, _project, _defs, touched) { const it = itemOf(doc, id, "The polygon is gone."); it.removeDeadCopper = true; touched?.push({doc, items: [it]}); return [id]; }});
 
   // ---------------------------------------------------------------- necks
@@ -413,7 +415,7 @@ globalThis.WaffleInsightsPCB = (() => {
         for (const x of memo.necks) {
           if (x.width < cut) continue;
           const need = amps > 0 ? ctx.ipcWidth(amps, layer) : 0;
-          const message = t("insights.neck.message", {net: net || "copper", layer: layerName(layer), width: N(x.width)}) + (amps > 0 && need > x.width ? t("insights.neck.current", {amps: N(amps), need: N(need)}) : "");
+          const message = [say("insights.neck.message", {net: net || "copper", layer: layerName(layer), width: mm(x.width)}), amps > 0 && need > x.width ? say("insights.neck.current", {amps: N(amps), need: mm(need)}) : ""];
           memo.raw.push({objects: [poly?.id || "pour:" + layer + ":" + net], at: x.at, line: [x.a, x.b], net, layer, value: I().geometry.dist(x.a, x.b),
             severity: ctx.isPower(net) || ctx.isGround(net) || amps > 0 ? "advice" : "tip", message,
             sig: [layer, net, Math.round((x.at[0] - p0[0]) / 2), Math.round((x.at[1] - p0[1]) / 2), Math.round(x.width * 10)].join("|")});
@@ -575,8 +577,8 @@ globalThis.WaffleInsightsPCB = (() => {
         if ((kind === "void" || kind === "partial") && crossings.some(c => c.e.id === e.id && c.e.ref === e.ref && I().geometry.dist(c.e.at, e.at) <= length / 2 + 1)) continue;
         if ((kind === "void") && length < s.minVoid) continue;
         if (kind === "partial" && length < s.minPartial) continue;
-        const message = kind === "void" ? t("insights.return.void", {net, length: N(length), ref: layerName(e.ref)})
-          : kind === "partial" ? t("insights.return.partial", {net, length: N(length), ref: layerName(e.ref)})
+        const message = kind === "void" ? say("insights.return.void", {net, length: mm(length), ref: layerName(e.ref)})
+          : kind === "partial" ? say("insights.return.partial", {net, length: mm(length), ref: layerName(e.ref)})
           : kind === "split-crossing" ? t("insights.return.split", {net, ref: layerName(e.ref), from: e.from, to: e.to})
           : t("insights.return.straddle", {net, ref: layerName(e.ref)});
         out.push({objects: [e.id], at: e.at, line: e.a && e.b && (e.a[0] !== e.b[0] || e.a[1] !== e.b[1]) ? [e.a, e.b] : null, net, layer: e.layer, value: length || null,
@@ -596,9 +598,9 @@ globalThis.WaffleInsightsPCB = (() => {
           if (sug && isRef(sug.net)) fix = viaFix(sug);
         }
         const unassignedLayers = [...new Set(allRefs.filter(q => !isRef(q.net)).map(q => layerName(q.layer)))];
-        const message = x.kind === "missing-via" ? t("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: N(s.viaDistance)})
+        const message = x.kind === "missing-via" ? say("insights.return.via", {net, from: layerName(x.from), to: layerName(x.to), ref: refs[0] || "reference", distance: mm(s.viaDistance)})
           : x.kind === "unassigned-plane" ? t("insights.return.unassigned", {net, from: layerName(x.from), to: layerName(x.to), layers: unassignedLayers.join(" / ") || "plane"})
-          : t("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: refs.join(" / "), distance: N(s.capDistance)});
+          : say("insights.return.cap", {net, from: layerName(x.from), to: layerName(x.to), nets: refs.join(" / "), distance: mm(s.capDistance)});
         out.push({objects: [x.via], at: x.at, net, severity: "advice", message, fix, sig: [x.kind, x.from, x.to, (x.kind === "unassigned-plane" ? unassignedLayers : refs).join("/")].join("|")});
       }
     }
@@ -672,7 +674,7 @@ globalThis.WaffleInsightsPCB = (() => {
         if (!host) continue;
         const L = len(b);
         if (L < s.length) continue;
-        out.push({objects: [b.id, host.id], at: q.slice(), net, layer: b.layer, value: L, message: t("insights.stub.message", {length: N(L), net}), sig: ["stub", Math.round(L)].join("|")});
+        out.push({objects: [b.id, host.id], at: q.slice(), net, layer: b.layer, value: L, message: say("insights.stub.message", {length: mm(L), net}), sig: ["stub", Math.round(L)].join("|")});
       }
     }
     return out;
@@ -693,7 +695,7 @@ globalThis.WaffleInsightsPCB = (() => {
         if (!(below && !covered) && !marginal) continue;
         const to = Math.ceil(need * (1 + s.margin / 100 + .05) / .05) * .05, id = tr.id, p = tr.points, mid = p[(p.length / 2) | 0];
         out.push({objects: [id], at: p.length === 2 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : mid.slice(), net, layer: tr.layer, value: w, severity: below ? "advice" : "tip",
-          message: below ? t("insights.width.below", {net, amps: N(amps), width: N3(w), need: N3(need), rise: N(s.rise)}) : t("insights.width.marginal", {net, amps: N(amps), width: N3(w), margin: Math.round((w / need - 1) * 100), need: N3(need)}),
+          message: below ? say("insights.width.below", {net, amps: N(amps), width: mm3(w), need: mm3(need), rise: N(s.rise)}) : say("insights.width.marginal", {net, amps: N(amps), width: mm3(w), margin: Math.round((w / need - 1) * 100), need: mm3(need)}),
           sig: [below ? "below" : "marginal", N3(w), N(amps)].join("|"),
           fix: widthFix(id, to)});
       }
@@ -719,7 +721,7 @@ globalThis.WaffleInsightsPCB = (() => {
       weak.sort((a, b) => a.total - b.total);
       const w = weak[0], id = poly.id, keys = weak.map(x => x.d.key);
       out.push({objects: [id], at: w.d.at || [poly.points[0][0], poly.points[0][1]], net: poly.net, layer: poly.layer, value: w.total, severity: "advice",
-        message: t("insights.thermal.message", {count: weak.length, net: poly.net, label: weak.slice(0, 3).map(x => x.d.label).join(", ") + (weak.length > 3 ? " …" : ""), spokes: N(w.total), amps: N(amps), need: N(w.need)}),
+        message: say(weak.length === 1 ? "insights.thermal.message_one" : "insights.thermal.message", {count: weak.length, net: poly.net, label: weak.slice(0, 3).map(x => x.d.label).join(", ") + (weak.length > 3 ? " …" : ""), spokes: mm(w.total), amps: N(amps), need: mm(w.need)}),
         sig: ["thermal", weak.length, N(w.total), N(amps)].join("|"),
         fix: thermalFix(id, keys)});
     }
@@ -784,7 +786,7 @@ globalThis.WaffleInsightsPCB = (() => {
         }
         if (!worst || worst.d <= s.distance) continue;
         out.push({objects: [part.id, worst.c.part.id], at: worst.pin.at.slice(), net, value: worst.d, line: [worst.pin.at, worst.c.pad.at],
-          message: t("insights.decap.message", {net, cap: worst.c.part.ref, distance: N(worst.d), ref: part.ref, pin: worst.pin.number}), sig: ["decap", worst.pin.number, Math.round(worst.d / 2)].join("|")});
+          message: say("insights.decap.message", {net, cap: worst.c.part.ref, distance: mm(worst.d), ref: part.ref, pin: worst.pin.number}), sig: ["decap", worst.pin.number, Math.round(worst.d / 2)].join("|")});
       }
     }
     return out;
@@ -817,11 +819,11 @@ globalThis.WaffleInsightsPCB = (() => {
         const run = [...d.runs].sort((a, b) => b.length - a.length)[0], at = run ? run.points[(run.points.length / 2) | 0] : null;
         if (at) out.push({objects: ["pair:" + p.name, nearestSeg(ctx, run.role === "P" ? p.positive : p.negative, at)].filter(Boolean), at, net: p.positive, value: unc,
           line: run.points.length > 1 ? [run.points[0], run.points[run.points.length - 1]] : null,
-          message: max != null ? t("insights.pair.uncoupled", {pair: p.name, length: N(unc), max: N(max)}) : t("insights.pair.uncoupled_free", {pair: p.name, length: N(unc)}), sig: ["unc", Math.round(unc)].join("|")});
+          message: max != null ? say("insights.pair.uncoupled", {pair: p.name, length: mm(unc), max: mm(max)}) : say("insights.pair.uncoupled_free", {pair: p.name, length: mm(unc)}), sig: ["unc", Math.round(unc)].join("|")});
       }
       if (d.skew > s.skew && !ctx.ruleCovers("matchedLengths", {net: p.positive})) {
         const seg = ctx.netItemsOf(p.positive).find(i => i.kind === "track");
-        if (seg) out.push({objects: ["pair:" + p.name, seg.id], at: seg.points[0].slice(), net: p.negative, value: d.skew, message: t("insights.pair.skew", {pair: p.name, p: N(d.lengthP), n: N(d.lengthN), skew: N(d.skew)}), sig: ["skew", Math.round(d.skew)].join("|")});
+        if (seg) out.push({objects: ["pair:" + p.name, seg.id], at: seg.points[0].slice(), net: p.negative, value: d.skew, message: say("insights.pair.skew", {pair: p.name, p: mm(d.lengthP), n: mm(d.lengthN), skew: mm(d.skew)}), sig: ["skew", Math.round(d.skew)].join("|")});
       }
     }
     return out;
@@ -848,7 +850,7 @@ globalThis.WaffleInsightsPCB = (() => {
         const st = [...x.stretches].sort((a, b) => b.kb - a.kb)[0], at = st ? [(st.a[0] + st.b[0]) / 2, (st.a[1] + st.b[1]) / 2] : null;
         if (!at) continue;
         out.push({objects: [nearestSeg(ctx, net, at), nearestSeg(ctx, x.aggressor, at)].filter(Boolean), at, net, netPair: [net, x.aggressor], value: x.nextPct, line: st ? [st.a, st.b] : null,
-          message: t("insights.xtalk.message", {victim: net, aggressor: x.aggressor, length: N(x.length), gap: N(x.minGap), relation: t(x.relation === "adjacent" ? "insights.xtalk.adjacent" : "insights.xtalk.same"), pct: N(x.nextPct)}),
+          message: say("insights.xtalk.message", {victim: net, aggressor: x.aggressor, length: mm(x.length), gap: mm(x.minGap), relation: t(x.relation === "adjacent" ? "insights.xtalk.adjacent" : "insights.xtalk.same"), pct: N(x.nextPct)}),
           sig: ["xt", [net, x.aggressor].sort().join("/"), x.relation, Math.round(x.nextPct)].join("|")});
       }
     }
@@ -938,7 +940,7 @@ globalThis.WaffleInsightsPCB = (() => {
       // A pre-pad-specific dismissal only identifies a hole on a single-hole part.
       const legacyPartDismissal = platedHoles.get(id) === 1;
       out.push({objects: [id], at, land: d / 2, net: net || null, value: ring, subject, legacyPartDismissal,
-        message: t("insights.ring.message", {what: t(via ? "insights.ring.via" : "insights.ring.pad"), ring: N3(ring), min: N3(min)}),
+        message: say("insights.ring.message", {what: t(via ? "insights.ring.via" : "insights.ring.pad"), ring: mm3(ring), min: mm3(min)}),
         sig: ["ring", N3(ring), N3(min)].join("|"),
         fix: via ? ringFix(id, to) : null});
     }
@@ -971,7 +973,7 @@ globalThis.WaffleInsightsPCB = (() => {
     let area = Math.abs(a) / 2;
     for (const h of rings.slice(1)) { let s2 = 0; for (let i = 0, n = h.length >> 1, j = n - 1; i < n; j = i++) s2 += h[2 * j] * h[2 * i + 1] - h[2 * i] * h[2 * j + 1]; area -= Math.abs(s2) / 2; }
     const at = a ? [cx / (3 * a), cy / (3 * a)] : [r[0], r[1]];
-    return {objects: [poly.id], at, net: poly.net, layer: poly.layer, value: area, message: t("insights.dead.message", {name, area: N(area), net: poly.net}),
+    return {objects: [poly.id], at, net: poly.net, layer: poly.layer, value: area, message: say("insights.dead.message", {name, area: U.area(area), net: poly.net}),
       sig: ["dead", Math.round(at[0] * 2), Math.round(at[1] * 2)].join("|"), fix: deadFix(poly.id)};
   }
   // Polygons whose last refill failed (WafflePolygonPour.failures, by polygon id).
@@ -1016,7 +1018,7 @@ globalThis.WaffleInsightsPCB = (() => {
       if (!r || r.d + 1e-6 < gap || r.d >= gap + s.margin) return;
       const at = ctx.segDist(r.e[0], a, b).d < ctx.segDist(r.e[1], a, b).d ? ctx.segDist(r.e[0], a, b).at : ctx.segDist(r.e[1], a, b).at;
       const p = a === b ? a : ctx.segDist(at, a, b).at;
-      out.push({objects: [id], at: p.slice(), net: net || null, value: r.d, message: t("insights.edge.message", {distance: N(r.d), above: N(r.d - gap), min: N(gap)}), sig: ["edge", Math.round(r.d * 20)].join("|")});
+      out.push({objects: [id], at: p.slice(), net: net || null, value: r.d, message: say("insights.edge.message", {distance: mm(r.d), above: mm(r.d - gap), min: mm(gap)}), sig: ["edge", Math.round(r.d * 20)].join("|")});
     };
     for (const i of ctx.itemsIn(scope?.boxes || null, null, TRACKS_VIAS)) {
       if (i.kind === "track" && COPPER.test(i.layer || "Top") && !i.keepout && Array.isArray(i.points)) {

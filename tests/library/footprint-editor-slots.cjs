@@ -3,6 +3,7 @@
 // Self-contained DOM harness (no external npm deps; works under Node and JSC).
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 
 const {createMiniDOM} = require("./support/mini-dom.cjs");
 const {doc, win} = createMiniDOM({syncRaf: true});

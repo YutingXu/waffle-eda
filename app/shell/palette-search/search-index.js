@@ -710,7 +710,7 @@ globalThis.WaffleSearchIndex = (() => {
     }
     const blocks=Array.isArray(item.richText?.blocks) ? item.richText.blocks : [];
     const runs=blocks.map(block=>Array.isArray(block?.runs) ? block.runs.map(run=>run?.text || run?.expression || run?.tex || "").join("") : "").join("\n").trim();
-    const text=String(globalThis.WaffleNotebook?.searchText?.(item) ?? (runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "")).trim();
+    const text=String(runs || item.text || item.source || widget?.fallback?.text || widget?.fallback?.alt || "").trim();
     if (!text) return null;
     const calculation=item.kind==="calculation" ? item : item.calculation;
     const label=String(calculation?.name || item.title || text.split(/[\r\n]/,1)[0]).slice(0,140);
@@ -834,7 +834,7 @@ globalThis.WaffleSearchIndex = (() => {
         let classes = {};
         try {classes = WaffleRules.netClasses(d, {project}) || {};} catch { /* no rules */ }
         for (const [name, members] of Object.entries(classes)) {
-          const key = "ncls:" + d.id + SEP + name, detail = "Net class · " + members.length + " nets · " + d.name;
+          const key = "ncls:" + d.id + SEP + name, detail = "Net class · " + members.length + (members.length === 1 ? " net" : " nets") + " · " + d.name;
           classKeys.add(key);
           const old = ix.get(key), oldNets = old?.target?.nets;
           if (old?.detail === detail && oldNets?.length === members.length && oldNets.every((net, i) => net === members[i])) continue;

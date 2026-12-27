@@ -110,7 +110,7 @@ globalThis.WaffleAskUI = (() => {
     out.push(question);
     for (const r of turn.reads ?? []) {
       const tool = K.turn("tool", "Read " + r.rows + (r.rows === 1 ? " row" : " rows") + " · " + toolName(r.tool) +
-        (r.fields?.length ? " · " + r.fields.length + " fields" : ""), {label:"Tool"});
+        (r.fields?.length ? " · " + WaffleI18n.plural(r.fields.length, "field") : ""), {label:"Tool"});
       if (r.fields?.length) tool.title = "Fields: " + r.fields.join(", ");
       out.push(tool);
     }
@@ -264,7 +264,7 @@ globalThis.WaffleAskUI = (() => {
     const rows = requests.map(r => {
       const fields = new Set((r.readTools ?? []).flatMap(t => t.fields ?? []));
       const rowsRead = (r.readTools ?? []).reduce((n, t) => n + t.rows, 0);
-      const detail = [time(r.at), (r.readTools?.length ?? 0) + " tools", fields.size + " fields", rowsRead + " rows"].join(" · ");
+      const detail = [time(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
       const row = K.row({title:r.promptExcerpt || "(empty)", detail, meta:K.badge(label[r.result] ?? "Failed", r.result in tone ? tone[r.result] : "danger"),
         role:"listitem"});
       row.title = [names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");

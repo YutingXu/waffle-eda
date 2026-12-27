@@ -22,19 +22,19 @@ globalThis.WaffleEditorWorkflows = (() => {
       const stackUI=globalThis.WaffleStackupUI||await globalThis.WaffleLazy?.need("WaffleStackupUI");
       if(!parser||!stackUI){ctx.info?.("Altium stackup import is unavailable in this build.");return false;}
       const data=typeof picked.arrayBuffer==="function"?new Uint8Array(await picked.arrayBuffer()):picked.bytes instanceof Uint8Array?picked.bytes:typeof picked.text==="function"?await picked.text():picked.data||picked.content||"";
-      return ctx.isCurrent?.()!==false && !!await stackUI.open({...ctx,importStackup:parser.parse(data)});
+      return ctx.isCurrent?.()!==false && !!await stackUI.open(Object.assign(ctx,{importStackup:parser.parse(data)}));
     }catch(error){ctx.info?.(error?.message||String(error));return false;}
   }
   async function importRules(ctx,file){
     try{
       // The file picker still belongs to the requesting document until the editor opens.
       const host=globalThis.WaffleNavHost;
-      const current=()=>ctx.isCurrent?.()!==false&&(!host||host.project()===ctx.project&&host.doc()===ctx.doc);
+      const current=()=>ctx.isCurrent?.()!==false&&(!host||host.doc()===ctx.doc);
       const picked=file||await ctx.pickFile?.([".rul"]);
       if(!picked||!current())return false;
       const rulesUI=globalThis.WaffleRulesEditor||await globalThis.WaffleLazy?.need("WaffleRulesEditor");
       if(!rulesUI){ctx.info?.("Design rules editor is unavailable in this build.");return false;}
-      return current() && !!await rulesUI.open({...ctx,importRulesFile:picked});
+      return current() && !!await rulesUI.open(Object.assign(ctx,{importRulesFile:picked}));
     }catch(error){ctx.info?.(error?.message||String(error));return false;}
   }
   async function checkDRC(ctx) {

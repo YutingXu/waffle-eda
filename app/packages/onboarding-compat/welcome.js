@@ -73,23 +73,9 @@ globalThis.WaffleWelcome = (() => {
   function efficiency() {
     const X = G.WafflePower;
     if (!X) return null;
-    let modes = typeof X.modes === "function" ? X.modes() : X.modes ?? X.MODES;
-    // power.js documents mode() / setMode("auto" | "always" | "off") without exporting the list.
-    if ((!Array.isArray(modes) || !modes.length) && typeof X.mode === "function" && typeof X.setMode === "function") modes = ["auto", "always", "off"];
-    if (!Array.isArray(modes) || !modes.length) return null;
-    const titles = {};
-    modes = modes.map(m => { if (m && typeof m === "object") { titles[m.id] = m.title || m.label; return String(m.id); } return String(m); });
-    const key = [X.key, X.KEY, X.prefKey, X.PREF_KEY].find(k => typeof k === "string" && k);
-    const setter = typeof X.setMode === "function" ? v => X.setMode(v) : key ? v => pset(key, v) : null;
-    if (!setter) return null;
-    const get = () => {
-      let v;
-      try { v = typeof X.mode === "function" ? X.mode() : key ? pget(key) : undefined; } catch {}
-      return modes.includes(v) ? v : modes[0];
-    };
     // The power-saving mode Automatic follows here (power.js saver()): "mac", "windows", "linux", "" in a browser.
-    const saver = () => { try { return typeof X.saver === "function" ? String(X.saver() || "") : null; } catch { return null; } };
-    return {key: key || "", modes, titles, get, set: setter, saver};
+    const {modes, mode: get, setMode: set, saver} = X;
+    return {modes, get, set, saver};
   }
   // Locales other than the pseudo-locale (i18n-core.js; the eager shim knows only English).
   function languages() {
@@ -495,7 +481,7 @@ globalThis.WaffleWelcome = (() => {
     windows: "Efficiency mode gives up a little speed to save energy and keep the computer cooler and quieter. Automatic turns it on while energy saver or battery saver is on.",
     linux: "Efficiency mode gives up a little speed to save energy and keep the computer cooler and quieter. Automatic turns it on in the Power Saver power mode.",
     "": "Efficiency mode gives up a little speed to save energy and keep the computer cooler and quieter. A browser does not report power saving, so choose Always to use it here."};
-  const effTitle = (e, m) => e.titles[m] || (m === "auto" ? EFF_AUTO[e.saver()] : null) || EFF_TEXT[m] || m;
+  const effTitle = (e, m) => (m === "auto" ? EFF_AUTO[e.saver()] : null) || EFF_TEXT[m] || m;
   const REN_TEXT = {auto: ["Automatic", "The GPU where it is hardware-accelerated, else 2D"], gpu: ["GPU (WebGL2)", "Wherever WebGL2 exists"], "2d": ["2D", "The 2D canvas renderer"]};
   function bodyPerformance(b) {
     const r = renderer(), e = efficiency();
@@ -523,8 +509,8 @@ globalThis.WaffleWelcome = (() => {
       if (!p) { card.append(el("strong", null, "Generic"), el("span", null, "Design rules, layer stack and outputs start from Waffle's defaults. Design › Apply fab profile… applies a fab house to a board at any time.")); return; }
       const lim = p.limits || {}, bd = p.build || {};
       card.append(el("strong", null, p.name), el("span", null, p.summary || ""));
-      const dl = el("dl", "wl-keys");
-      for (const [k, v] of [["Layers", p.layers], ["Track / space", val(lim.track) && val(lim.space) ? val(lim.track) + " / " + val(lim.space) + " mm" : ""], ["Thickness", val(bd.thickness) ? val(bd.thickness) + " mm" : ""], ["Finish", val(bd.finish)]])
+      const dl = el("dl", "wl-keys"), length = mm => Waffle.units.format(mm, value("units"));
+      for (const [k, v] of [["Layers", p.layers], ["Track / space", val(lim.track) && val(lim.space) ? length(val(lim.track)) + " / " + length(val(lim.space)) : ""], ["Thickness", val(bd.thickness) ? length(val(bd.thickness)) : ""], ["Finish", val(bd.finish)]])
         if (v) dl.append(el("dt", null, k), el("dd", null, String(v)));
       card.append(dl);
     };

@@ -14,7 +14,7 @@ globalThis.WaffleToolWindow = (() => {
 
   const EDITABLE = "input,textarea,select,[contenteditable]:not([contenteditable=false])";
   const SKIP_ROOT_ATTRS = new Set(["data-focus-nav", "data-pointer", "data-motion-input", "data-waffle-native-titlebar"]);
-  const SKIP_STYLE_VARS = /^--(sidebar|properties|dock-bottom-h|macos-caption-.*)$/;
+  const SKIP_STYLE_VARS = /^--macos-caption-/;
   const ROOT_ATTR_FILTER = ["data-theme", "data-theme-id", "data-density", "data-ui-font", "data-motion", "data-efficient", "class", "style", "dir", "lang"];
   const BASE_STYLE = [
     "html, body { margin: 0; height: 100%; overflow: hidden; background: var(--panel); color: var(--ink); font-family: var(--font-ui, inherit); }",
@@ -291,7 +291,7 @@ globalThis.WaffleToolWindow = (() => {
   }
 
   function onChildEscape(e) {
-    if (e.defaultPrevented || e.isComposing || e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.defaultPrevented || e.key !== "Escape" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const t = e.target;
     if (!t || t.closest?.("dialog[open], select, [contenteditable=true], .nav-menu, .ui-select-list, :popover-open")) return;
     if (t.matches?.("input[type=search], .ui-search input") && t.value) {
@@ -386,6 +386,7 @@ globalThis.WaffleToolWindow = (() => {
     };
     childWin.addEventListener("pagehide", onUnload);
     childWin.addEventListener("beforeunload", onUnload);
+    G.WaffleHostDocuments.gateComposition(childWin); // ahead of every other key listener
     childWin.addEventListener("keydown", forwardShortcut, true);
     childWin.addEventListener("keydown", onChildEscape);
     // As in the main window, a press or another window ends a key sequence.

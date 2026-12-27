@@ -607,7 +607,6 @@ globalThis.WaffleMentions = (() => {
       if (!project || !textVal.includes(".")) {
         delete el.dataset.fieldLint;
         if (baseTitle == null) el.removeAttribute("title"); else el.title = baseTitle;
-        opts.onLint?.({ok: true, issues: []}, el);
         return;
       }
       if (G.WaffleQueryLint?.lintInlineText) {
@@ -619,7 +618,6 @@ globalThis.WaffleMentions = (() => {
           delete el.dataset.fieldLint;
           if (baseTitle == null) el.removeAttribute("title"); else el.title = baseTitle;
         }
-        opts.onLint?.(lint, el);
       } else if (!lintRequested && G.WaffleLazy?.need) {
         lintRequested = true;
         G.WaffleLazy.need("WaffleQueryLint").then(() => { if (!disposed && el.isConnected) updateLint(); }, () => {});

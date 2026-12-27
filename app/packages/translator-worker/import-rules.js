@@ -17,7 +17,7 @@
 // source records and no such rule is pending.
 //
 //   WaffleImportRules.pending(project)        -> [{doc, count, tool}] boards with unconverted source rules
-//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?, unchecked?}; the board's rules in the
+//   WaffleImportRules.apply(doc, project, defs?) -> {converted, total, types, repoured, kept, failed?, blocked?, why?, unchecked?, defaults?}; the board's rules in the
 //                                                project rule book (headless).
 //                                                With defs, Altium's stored pour fill is kept (it was poured under
 //                                                these rules; `kept` pours); pours edited since import are repoured.
@@ -57,7 +57,7 @@ globalThis.WaffleImportRules = (() => {
       RR.store(doc,project,r.set,origin);
       if(selection)doc.ruleCheckSelection=selection;
     },options);
-    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why, ...(unchecked&&{unchecked})};
+    return {converted:r.converted, total:r.total, types:r.types, report:r.report, repoured, kept, failed, blocked, why, ...(unchecked&&{unchecked, defaults:r.defaults})};
   }
 
   async function mode() {
@@ -73,9 +73,9 @@ globalThis.WaffleImportRules = (() => {
   }
   const GROUP = "Imported rules";
   const used = (host, project, done) => done.flatMap(x => [
-    ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + x.types + " rule types replaced)" +
+    ...row(host, project, [x], "Info", "Using " + plural(x.converted, "design rule") + " from " + x.tool + " (" + plural(x.types, "rule type") + " replaced)" +
       (x.total > x.converted ? "; " + (x.total - x.converted) + " " + (x.total - x.converted === 1 ? "record has" : "records have") + " no Waffle equivalent and stay as source rules." : ".")),
-    ...(x.unchecked ? row(host, project, [x], "Warning", x.unchecked) : [])]);
+    ...(x.unchecked ? row(host, project, [x], "Warning", C().defaultsNote(x.defaults, host.units?.())) : [])]);
   const row = (host, project, list, cls, text) => list.map(x => ({
     class:cls, source:"Import", text:typeof text === "function" ? text(x) : text, document:x.doc.name, documentId:x.doc.id,
     activate:() => review(host, x, project)
@@ -107,8 +107,8 @@ globalThis.WaffleImportRules = (() => {
       if (host.project() !== project) return;
       if (host.currentId() !== x.doc.id) await host.selectDocument(x.doc.id);
       if (host.project() !== project || host.doc() !== x.doc) return;
-      await WaffleRulesEditor.open({...WaffleProjectSession.command(host, {document:false}), units:host.units?.(),
-        exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"});
+      await WaffleRulesEditor.open(Object.assign(WaffleProjectSession.command(host, {document:false}), {units:host.units?.(),
+        exportFile:host.exportFile, pickFile:globalThis.WaffleIO?.pickFile, connections:() => host.connections?.(), section:"sources"}));
     } catch (error) {host.info(error.message);}
   }
 

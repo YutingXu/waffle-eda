@@ -3,6 +3,7 @@
 
 /* ---- areas and groups */
 .dock-area {display:flex;flex-direction:column;min-height:0;min-width:0}
+@property --dock-bottom-h {syntax:"*";inherits:false}
 #dock-bottom {order:1;flex:none;flex-direction:row;position:relative;z-index:4;height:var(--dock-bottom-h,min(30vh,280px));min-height:90px;max-height:70vh;
   background:var(--panel);box-shadow:var(--chrome-rule-top) var(--divider);
   height:round(nearest,var(--dock-bottom-h,min(30vh,280px)),1px);max-height:round(down,70vh,1px)}
@@ -70,7 +71,7 @@
 @media (min-width:621px) {
   #navigator,#properties {position:relative}
 }
-.dock-sash {flex:none;position:relative;z-index:5;background:transparent;touch-action:none}
+.dock-sash {flex:none;position:relative;z-index:5;background:transparent}
 .dock-sash-left,.dock-sash-right {position:absolute;top:0;bottom:0;width:4px;cursor:ew-resize}
 .dock-sash-left {right:-1px}
 .dock-sash-right {left:-1px}
@@ -93,7 +94,7 @@
 .dock-floats > .dock-float {z-index:1}
 .dock-float[hidden] {display:none}
 /* The window's tab strip is its title bar: its empty space moves the window, and Dock sits before the ⋯. */
-.dock-float > .dock-group > .dock-tabs {cursor:move}
+.dock-float > .dock-group > .dock-tabs {cursor:move;touch-action:none}
 .dock-float > .dock-group > .dock-tabs > * {cursor:default}
 .dock-float > .dock-group > .dock-tabs > .ui-tool-strip-lead {cursor:move}
 .dock-float-dock {padding:0 var(--s-6);height:var(--ctl-h-sm);font-size:var(--fs-11);color:var(--muted)}

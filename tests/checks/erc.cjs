@@ -258,9 +258,9 @@ assert.match(result.summary, /Compiled 1 schematic sheet: no errors found/);
 // 11. Sheets imported without No ERC markers or buses say so.
 {
   const p = WaffleParts.example();
-  p.documents[0].notes = ["Omitted 1 × template images, 8 × No ERC markers, 3 × bus connectivity.", "Curves use line segments."];
+  p.documents[0].notes = ["Omitted 1 × template images, 8 × No ERC markers, 3 × bus connectivity, 1 × bus entries, 1 × buses, 1 × signal harnesses, 1 × harness types.", "Curves use line segments."];
   const info = of(E.run(p), "importNotice");
-  assert.deepEqual(info.map(m => [m.class, m.text]), [["Info", "Imported without 8 No ERC markers, 3 bus connectivity. Related pins and nets may be reported."]]);
+  assert.deepEqual(info.map(m => [m.class, m.text]), [["Info", "Imported without 8 No ERC markers, 3 bus connectivity, 1 bus entry, 1 bus, 1 signal harness, 1 harness type. Related pins and nets may be reported."]]);
 }
 
 // 12. Messages panel data: grouping, numbering, filtering, sorting, export.

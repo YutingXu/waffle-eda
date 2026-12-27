@@ -6,7 +6,8 @@ globalThis.WaffleViewsPanel = (() => {
   const G = globalThis, F = () => G.WaffleDocsFamily;
   const enabled = feature => G.WaffleButter?.state(feature)?.enabled === true;
   const read = (id, args = {}) => G.WaffleButter.run(id, args, {mode: "read"}).then(r => r.result);
-  const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.result);
+  // (Nothing when the save of its file was cancelled.)
+  const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.saved === false ? null : r.result);
   const PAGE = 50, KIND_ICON = {schematic: "schematic", pcb: "board", drawing: "drawing", panel: "board"};
   let K, host, panel, tabs, frame = 0, tab = "views", closing = false;
   const ui = {};
@@ -131,7 +132,7 @@ globalThis.WaffleViewsPanel = (() => {
     const hadFocus = list.contains(document.activeElement);
     list.replaceChildren(...nodes);
     list.hidden = !views.total; empty.hidden = !!views.total;
-    present.disabled = exportPdf.disabled = !views.total;
+    present.disabled = !views.total; exportPdf.disabled = !views.total || !!views.busy;
     viewsStatus();
     if (hadFocus) (list.querySelector('[aria-selected="true"]') || list.firstElementChild)?.focus({preventScroll: true});
     ui.views.notice();
@@ -201,7 +202,7 @@ globalThis.WaffleViewsPanel = (() => {
       {label: many ? "Remove " + views.selected.size + " views" : "Remove", action: "views-remove", run: () => removeSelectedViews()}
     ]), v.name, x, y, anchor, {pointer});
   }
-  const menuKey = e => !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
+  const menuKey = e => !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"));
   function viewKeys(e) {
     if (e.target.matches("input")) return;
     const ids = views.rows.map(v => v.id); if (!ids.length) return;
@@ -254,26 +255,15 @@ globalThis.WaffleViewsPanel = (() => {
   }
   async function removeSelectedViews() { for (const id of [...views.selected]) await removeView(id); }
   async function copyLink(id) {
-    const link = G.WaffleSavedViews?.pageSourceLink?.(host.project(), id) || "waffle://" + host.project().id + "/" + id;
+    const link = G.WaffleSavedViews.pageSourceLink(host.project(), id) || "waffle://" + host.project().id + "/" + id;
     try { await navigator.clipboard.writeText(link); toast("Copied the link to this view."); }
     catch { toast("Couldn't copy the link.", "warn"); }
-  }
-  function viewProblem(r) {
-    const view = r?.view || r;
-    if (!view) return null;
-    if (view.status === "missing-document") return {tone: "danger", label: "Document missing", text: "This view's document is no longer in the project."};
-    if (view.status === "missing-view") return {tone: "danger", label: "View removed", text: "This saved view was removed."};
-    if (view.status === "loading-document") return {tone: undefined, label: "Loading…", text: "Opening the view's document."};
-    const missing = view.missingSelection?.length ?? view.missingSelectionCount ?? 0, filter = view.filter?.status;
-    if (filter && filter !== "complete") return {tone: "warning", label: "Filter incomplete", text: "The saved filter couldn't finish, so nothing is dimmed."};
-    if (missing) return {tone: "warning", label: missing + " missing", text: missing + (missing === 1 ? " highlighted object is" : " highlighted objects are") + " no longer in the design."};
-    return null;
   }
   async function applyView(id) {
     views.current = id; schedule();
     try {
       const r = await write("butter.savedViews.apply", {id});
-      const p = viewProblem(r);
+      const p = G.WaffleSavedViews.problem(r);
       views.notice = p?.tone ? {tone: p.tone, title: p.label + ".", text: p.text} : null;
     } catch (error) { views.notice = {tone: "danger", text: error.message}; }
     schedule();
@@ -284,7 +274,7 @@ globalThis.WaffleViewsPanel = (() => {
     let deck;
     const render = r => {
       views.current = r.current?.id || views.current;
-      deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", problem: viewProblem(r.view || r.current),
+      deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", problem: G.WaffleSavedViews.problem(r),
         next: r.next?.name});
       schedule();
     };
@@ -299,21 +289,29 @@ globalThis.WaffleViewsPanel = (() => {
   }
   async function exportViews() {
     await paintViews();
-    const ids = views.selected.size > 1 ? views.rows.filter(v => views.selected.has(v.id)).map(v => v.id) : views.rows.map(v => v.id);
+    const chosen = views.selected.size > 1 ? views.rows.filter(v => views.selected.has(v.id)).map(v => v.id) : undefined;
+    if (host.handOver("butter.savedViews.export-pdf", chosen && {ids: chosen})) return;
+    const ids = chosen || views.rows.map(v => v.id);
     if (!ids.length) return;
-    views.notice = null; ui.views.notice();
-    const bar = busyLine(ui.views.pane, views, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"));
-    ui.views.exportPdf.disabled = true;
-    try {
+    await exporting(views, ui.views, ui.views.exportPdf, "Exporting " + ids.length + (ids.length === 1 ? " view" : " views"), async bar => {
       const plan = (await G.WaffleButter.run("butter.savedViews.export-pdf", {ids}, {mode: "plan"})).result;
       bar.set(null, "Preparing " + plan.pageCount + (plan.pageCount === 1 ? " page" : " pages"));
       const r = await write("butter.savedViews.export-pdf", {ids});
-      const notes = r.notes || [];
-      toast("Exported " + (r.name || plan.name) + " · " + (r.pageCount ?? plan.pageCount) + " pages", "ok");
-      views.notice = notes.length ? {tone: "warning", title: "Exported with gaps.", text: notes.join(" ")} : null;
-    } catch (error) {
-      views.notice = {tone: "danger", title: "Not exported.", text: error.message};
-    } finally { bar.remove(); views.busy = null; ui.views.exportPdf.disabled = false; schedule(); }
+      return r && {name: r.name, notes: r.notes, size: WaffleI18n.plural(r.pageCount, "page")};
+    });
+  }
+  // An export of a tab's list. run(bar) resolves with what it wrote ({name, size, notes}), or nothing when it was cancelled.
+  async function exporting(model, pane, button, label, run) {
+    model.notice = null; pane.notice();
+    const bar = busyLine(pane.pane, model, label);
+    button.disabled = true;
+    await G.WaffleProjectSession.attempt(host, async () => {
+      const file = await run(bar);
+      if (!file) return;
+      toast("Exported " + file.name + " · " + file.size, "ok");
+      model.notice = file.notes?.length ? {tone: "warning", title: "Exported with gaps.", text: file.notes.join(" ")} : null;
+    }, error => { model.notice = {tone: "danger", title: "Not exported.", text: error.message}; });
+    bar.remove(); model.busy = null; button.disabled = !model.total; schedule();
   }
 
   // ------------------------------------------------------------------ slides
@@ -376,7 +374,7 @@ globalThis.WaffleViewsPanel = (() => {
     })), slides.current);
     strip.node.hidden = !slides.total;
     empty.replaceChildren(...(slides.total ? [] : [emptySlides()])); empty.hidden = !!slides.total;
-    present.disabled = exportBtn.disabled = !slides.total;
+    present.disabled = !slides.total; exportBtn.disabled = !slides.total || !!slides.busy;
     status.querySelector(".ui-status-text").textContent = slides.total ? slides.total + (slides.total === 1 ? " slide" : " slides") + (slides.total >= 120 ? " of 128" : "") : "";
     paintDetail();
     ui.slides.notice();
@@ -427,8 +425,9 @@ globalThis.WaffleViewsPanel = (() => {
     const box = ui.slides.detail, s = slides.rows.find(x => x.id === slides.current), raw = (host.project().slides || []).find(x => x.id === slides.current);
     if (!s || !raw) { box.replaceChildren(); box.hidden = true; return; }
     box.hidden = false;
-    if (box.dataset.id === s.id && box.contains(document.activeElement)) return;
-    box.dataset.id = s.id;
+    K.redraw(box, () => drawDetail(box, s, raw), () => [s.id, host.project()]);
+  }
+  function drawDetail(box, s, raw) {
     const index = slides.rows.indexOf(s);
     const title = K.field({value: raw.name, label: "Slide title"});
     const commit = (field, key) => { const value = field.value.trim(); if (key === "name" && !value) { field.value = raw.name; return; } if (value !== String(raw[key] ?? "").trim()) void updateSlide(s.id, {[key]: key === "notes" ? field.value : value}); };
@@ -457,7 +456,7 @@ globalThis.WaffleViewsPanel = (() => {
   async function updateSlide(id, changes) {
     try { await write("butter.slides.update", {id, ...changes}); }
     catch (error) { showNotice(slides, {tone: "danger", text: error.message}); }
-    ui.slides.detail.dataset.id = ""; schedule();
+    schedule();
   }
   async function removeSlide(id) {
     const name = slides.rows.find(s => s.id === id)?.name, at = slides.rows.findIndex(s => s.id === id);
@@ -509,21 +508,14 @@ globalThis.WaffleViewsPanel = (() => {
       {label: "Remove", action: "slides-remove", run: () => removeSlide(s.id)}
     ]), s.name, x, y, anchor, {pointer});
   }
-  function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); ui.slides.detail.dataset.id = ""; paintDetail(); }
+  function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); paintDetail(); }
   async function showSlide(id) {
     try {
       const r = await write("butter.slides.apply", {id});
-      const p = slideProblem(r);
+      const p = G.WaffleSlides.problem(r);
       slides.notice = p?.tone ? {tone: p.tone, title: p.label + ".", text: p.text} : null;
     } catch (error) { slides.notice = {tone: "danger", text: error.message}; }
     schedule();
-  }
-  function slideProblem(r) {
-    const s = r?.view || r?.current || r;
-    if (!s) return null;
-    if (s.status === "missing-frame" || s.status === "invalid-frame") return {tone: "danger", label: "Frame removed", text: "Its frame is no longer on the sheet. Change the slide's source to keep it."};
-    if (s.status === "missing-view") return {tone: "danger", label: "View removed", text: "Its saved view was removed. Change the slide's source to keep it."};
-    return viewProblem(s);
   }
   function presenterBlock() {
     if (G.WafflePrefs?.get("butter.windows") !== true) return "Turn on project windows to present in a second window: import a settings file that sets butter.windows to true (Preferences › General › Import all settings…)";
@@ -531,14 +523,15 @@ globalThis.WaffleViewsPanel = (() => {
     return "";
   }
   async function presentSlides(fromId) {
-    const index = Math.max(0, fromId ? slides.rows.findIndex(s => s.id === fromId) : 0);
+    if (host.handOver("butter.slides.present", fromId)) return;
+    const index = Math.max(0, fromId ? (host.project().slides || []).findIndex(s => s.id === fromId) : 0);
     // started: the command that shows the first slide, once sent. over: this presentation has ended, and says nothing more.
     let deck, started = null, over = false, startedAt = Date.now(), at = index;
     const render = r => {
       if (!r || r.status === "empty" || r.status === "inactive") return;
       slides.current = r.current?.id || slides.current; at = r.index ?? at;
       deck?.update({index: r.index ?? 0, total: r.total ?? 0, title: r.current?.name || "", notes: r.notes, next: r.next?.name,
-        problem: slideProblem(r.view ? {...r.view, status: r.view.status || r.status} : r.current), startedAt,
+        problem: G.WaffleSlides.problem(r), startedAt,
         presenterUnavailable: presenterBlock()});
       ui.slides.strip.select(slides.current);
     };
@@ -570,7 +563,7 @@ globalThis.WaffleViewsPanel = (() => {
       const r = await (started = write("butter.slides.start", {index}));
       if (over) return;
       // The Present button is off for an empty deck; the command can still be run from Quick Search.
-      if (r?.status === "empty") { deck.end("error"); toast("Add a slide before presenting.", "warn"); return; }
+      if (r?.status === "empty") { deck.end("error"); toast(r.message, "warn"); return; }
       startedAt = Date.now() - (r.elapsedMs || 0);
       render(r);
     } catch (error) {
@@ -593,33 +586,23 @@ globalThis.WaffleViewsPanel = (() => {
     ]));
   }
   async function exportSlides() {
+    if (host.handOver("butter.slides.export-pdf")) return;
     const total = slides.total;
     if (!total) return;
-    slides.notice = null; ui.slides.notice();
-    const bar = busyLine(ui.slides.pane, slides, "Exporting " + total + (total === 1 ? " slide" : " slides"));
-    ui.slides.exportBtn.disabled = true;
-    try {
-      const r = await write("butter.slides.export-pdf", {});
-      toast("Exported " + r.name + " · " + r.pageCount + (r.pageCount === 1 ? " page" : " pages"), "ok");
-      slides.notice = r.notes?.length ? {tone: "warning", title: "Exported with gaps.", text: r.notes.join(" ")} : null;
-    } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
-    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
+    await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting " + total + (total === 1 ? " slide" : " slides"), async () => {
+      const r = await write("butter.slides.export-pdf");
+      return r && {name: r.name, notes: r.notes, size: r.pageCount + (r.pageCount === 1 ? " page" : " pages")};
+    });
   }
   async function exportSlidesPptx() {
-    const total = slides.total;
-    if (!total) return;
-    slides.notice = null; ui.slides.notice();
-    const bar = busyLine(ui.slides.pane, slides, "Exporting PowerPoint");
-    ui.slides.exportBtn.disabled = true;
-    try {
+    if (host.handOver("pptx.exportSlides")) return;
+    if (!slides.total) return;
+    await exporting(slides, ui.slides, ui.slides.exportBtn, "Exporting PowerPoint", async () => {
       const X = G.WaffleExtensions || await G.WaffleLazy.need("WaffleExtensions");
       if (!pptxState(X)) throw Error("PowerPoint Export is disabled or paused. Enable it in Tools › Extensions.");
       const r = await X.execute("pptx.exportSlides");
-      if (!r || r.cancelled || r.exported === false) return;
-      toast("Exported " + r.name + " · " + r.count + (r.count === 1 ? " slide" : " slides"), "ok");
-      slides.notice = r.warnings?.length ? {tone: "warning", title: "Exported with gaps.", text: r.warnings.join(" ")} : null;
-    } catch (error) { slides.notice = {tone: "danger", title: "Not exported.", text: error.message}; }
-    finally { bar.remove(); slides.busy = null; ui.slides.exportBtn.disabled = !slides.total; schedule(); }
+      return r && !r.cancelled && r.exported !== false && {name: r.name, notes: r.warnings, size: r.count + (r.count === 1 ? " slide" : " slides")};
+    });
   }
   // Drag a slide along the strip to reorder (mouse and pen). On touch, a long press opens Move earlier and Move later.
   function dragStart(e) {
@@ -636,17 +619,16 @@ globalThis.WaffleViewsPanel = (() => {
       line ||= K.el("div", "ui-drop-line");
       tiles[target] ? tiles[target].before(line) : strip.append(line);
     };
-    const up = () => {
-      removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+    const end = ev => {
       tile.classList.remove("ui-drag-lift"); line?.remove();
-      if (!dragging) return;
+      if (!dragging || ev?.type !== "pointerup") return;
       const ids = slides.rows.map(s => s.id), from = ids.indexOf(id);
       if (target < 0 || target === from || target === from + 1) return;
       ids.splice(from, 1); ids.splice(target > from ? target - 1 : target, 0, id);
       tile.addEventListener("click", ev => ev.stopPropagation(), {capture: true, once: true});
       void reorderSlides(ids);
     };
-    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+    G.WafflePointerDrag.follow(e.target, e, {move, end});
   }
 
   function syncTitle() {
