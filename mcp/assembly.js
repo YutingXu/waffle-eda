@@ -112,18 +112,19 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   // The clearance of the boards that have a position.
   const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap});
-  // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies. Those checks
-  // also tell which models the files would lack, so a dry run reads the same as the release.
+  // A board is measured when it has a position; a release asks for both what its checks measure and what its files hold.
   function models({release, ...a}, ctx) {
     const p = ctx.project(), PM = G.WafflePartModels, {instances} = S.read(p), files = new Map(), enclosures = new Map();
-    const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
+    const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
     for (const {path, project, board} of S.select(p, children).selected) {
       const {source: key, pose} = instances.get(path[0]), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
-      if (!pose && !(release && PM.measured(project, doc))) continue;
-      for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
-      if (e?.digest && typeof e.text !== "string") enclosures.set(key, {key, pcb: board, digest: e.digest});
+      if (pose) for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
+      if ((pose || release) && e?.digest && typeof e.text !== "string") enclosures.set(key, {key, pcb: board, digest: e.digest});
     }
-    if (release) for (const {source, ...ref} of G.WaffleAssemblyRelease.models(p, children, a)) ask(source, ref, "text");
+    if (release) for (const {source, sha256, byteLength, shape, text} of G.WaffleAssemblyRelease.models(p, children, a)) {
+      if (shape) ask(source, {sha256, byteLength}, "shape");
+      if (text) ask(source, {sha256, byteLength}, "text");
+    }
     return {models: [...files.values()], enclosures: [...enclosures.values()]};
   }
   const bytes = body => G.WaffleBase64.decode(body);

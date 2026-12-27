@@ -9,8 +9,8 @@
 //   tables(product, children, {build, date}) -> {connections, quantities}, for WaffleBOM.csv, xlsx, html and printable
 //   gate(product, children, options)     -> [{id, label, status, summary, overridable, items, more, job?, carried?, incomplete?}], for
 //                                           WaffleRelease.blocking. incomplete: something is not in the files as it is on the boards
-//   models(product, children, options)   -> [{source, sha256, byteLength}], the STEP files that the files of the release hold and a child
-//                                           only refers to. The host reads them (WafflePartModels.keep) before gate and release
+//   models(product, children, options)   -> [{source, sha256, byteLength, shape?, text?}], the STEP files a release needs and a child
+//                                           only refers to: text for what its files hold (WafflePartModels.keep), shape for what its checks measure (learn)
 //   release(product, children, options, tell) -> {name, ok, complete, files, record, notes}. complete: no check is incomplete
 //   finish(made, {unchanged, write, add})     what a host does with it, in the only safe order
 //
@@ -209,13 +209,13 @@ globalThis.WaffleAssemblyRelease = (() => {
   }
   function gate(product, children, options) {
     const chosen = jobsOf(product, children, options.build, options), report = options.report ?? S.report(product, children);
-    fillModels(chosen.jobs, options);
+    fillModels(chosen.jobs);
     return [...productRows(product, report, options.fit, counted(product, options.build, chosen)), ...chosen.jobs.flatMap(job => childRows(job, options).rows)];
   }
 
   // ------------------------------------------------------------------ the release
-  // Whether a file of the job shows the 3D models of parts.
-  const showsModels = (job, options) => J.translatorNeeds(job.set, options).some(id => G.WafflePartModels.writers.has(id));
+  // Whether an enabled output of the job holds the 3D shapes of parts.
+  const showsModels = job => job.set.outputs.some(o => o.enabled !== false && o.kind === "step" && o.options?.components !== false);
   // The unread 3D models of what is ordered: of the parts that the populations in use fit, on the board or the boards of its panel.
   function unreadModels({design, set, variants}) {
     const V = G.WaffleVariants, defs = new Map(design.library.map(d => [d.id, d])), {sourceBoards} = J.selection(design, set);
@@ -224,8 +224,19 @@ globalThis.WaffleAssemblyRelease = (() => {
       return sourceBoards.map(d => ({...d, items: d.items.filter(i => i.kind === "part" && fitted(i)).map(shown)}));
     }));
   }
-  const models = (product, children, options) => jobsOf(product, children, options.build, options).jobs.filter(job => showsModels(job, options))
-    .flatMap(job => unreadModels(job).map(({slot: {model: {sha256, byteLength}}}) => ({source: job.source, sha256, byteLength})));
+  // The STEP files a release needs and a child only refers to: text for what its files hold, shape for what its checks measure.
+  function models(product, children, options) {
+    const PM = G.WafflePartModels, files = new Map();
+    const ask = (source, {sha256, byteLength}, use) => { const id = source + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {source, sha256, byteLength}), [use]: true}); };
+    for (const job of jobsOf(product, children, options.build, options).jobs) {
+      if (showsModels(job)) for (const {slot: {model}} of unreadModels(job)) ask(job.source, model, "text");
+      if (job.set.gates?.drc !== false || job.set.outputs.some(o => o.enabled !== false && o.kind === "drc")) {
+        const measured = J.selection(job.design, job.set).sourceBoards.filter(d => PM.measured(job.design, d));
+        if (measured.length) for (const ref of PM.wanted(job.design, measured)) ask(job.source, ref, "shape");
+      }
+    }
+    return [...files.values()];
+  }
   // The release a child made of this revision itself: the newest one whose files are the ones made here.
   function ownRelease({owner, pcb, revision}, packages) {
     const found = R.list(owner).filter(r => r.revision === revision.letter && (r.board ?? pcb) === pcb && packages.every(p => {
@@ -235,8 +246,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     return found.at(-1)?.id ?? null;
   }
   // Puts the files that were read into the designs, before any of them is checked. unread of a job: what its boards still lack, or null.
-  function fillModels(jobs, options) {
-    const using = jobs.filter(job => showsModels(job, options));
+  function fillModels(jobs) {
+    const using = jobs.filter(showsModels);
     for (const {design} of using) G.WafflePartModels.fill(design);
     for (const job of using) {
       const lost = [...new Set(unreadModels(job).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
@@ -251,7 +262,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     const reasons = () => [...given, ...rows.filter(r => r.carried && !given.some(o => o.check === r.id)).map(r => ({check: r.id, ...r.carried}))];
     const stop = () => { const blocked = R.blocking(rows, reasons()); if (blocked.length) throw Object.assign(Error("Not released. " + R.blockingMessage(blocked)), {gates: rows}); };
     stop();   // before the long checks of every board
-    fillModels(jobs, options);
+    fillModels(jobs);
     const said = [REFERENCED, ...jobs.filter(job => job.unread).map(job => job.folder + ": " + job.unread)];
     const step = (index, label) => tell?.({index, total: jobs.length * 2, label});
     const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
