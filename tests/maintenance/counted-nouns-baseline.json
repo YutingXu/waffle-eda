@@ -87,7 +87,7 @@
   "app/packages/onboarding-compat/tutorial.js": 4,
   "app/packages/onboarding-compat/vscode-theme.js": 3,
   "app/packages/panelize/panel-ui.js": 11,
-  "app/packages/panelize/panel.js": 13,
+  "app/packages/panelize/panel.js": 12,
   "app/packages/pcb-autorouter/autorouter.js": 13,
   "app/packages/pcb-autorouter/fanout.js": 3,
   "app/packages/pcb-editing/board-shape-ui.js": 3,

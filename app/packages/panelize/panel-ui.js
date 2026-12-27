@@ -167,12 +167,10 @@ globalThis.WafflePanelUI = (() => {
     return {item:{id:hit.kind+"/"+key,kind:hit.kind},box,label,grip:hit.kind!=="cell"&&hit.kind!=="tab"&&!e?.ctrlKey&&!e?.metaKey,pick:()=>pick(hit)};
   }
 
-  // The tabs of one edge as fractions along it, to set by hand: the dragged ones, or the automatic ones where they
-  // stand (panel-geometry.js placeTabs). index: that of the tab `t` in the list.
-  function fractions(G, P, {key, t}) {
-    if (P.tabs.manual?.[key]) return {list: P.tabs.manual[key].slice(), index: t};
-    const tabs = G.tabs.filter(x => x.key === key);
-    return {list: tabs.map(x => x.frac), index: tabs.findIndex(x => x.t === t)};
+  // The tabs of one edge as fractions along it, by their number `t`, to set by hand: the dragged ones, or the automatic
+  // ones where they stand (panel-geometry.js placeTabs).
+  function fractions(G, P, key) {
+    return P.tabs.manual?.[key]?.slice() || G.tabs.filter(x => x.key === key).sort((a, b) => a.t - b.t).map(x => r4(x.frac));
   }
 
   function press(p, e) {
@@ -195,8 +193,8 @@ globalThis.WafflePanelUI = (() => {
       const t = h.tab, horiz = t.side === "top" || t.side === "bottom", inst = G0.instances.find(i => i.index === t.instance);
       const start = horiz ? inst.box[0] : inst.box[1], len = t.len, along = (horiz ? p[0] : p[1]) - start;
       const tw = P.tabs.width, mm = Math.min(len - tw / 2, Math.max(tw / 2, snap(along, .5, e)));
-      const {list, index} = fractions(G0, P, t);
-      list[index] = r4(mm / len);
+      const list = g.list = fractions(G0, P, t.key);
+      list[t.t] = r4(mm / len);
       P.tabs.manual = {...(P.tabs.manual || {}), [t.key]: list};
       g.readout = "Tab at " + fmt(mm) + " mm along the edge";
     } else if (h.kind === "gapx" || h.kind === "gapy") {
@@ -225,7 +223,12 @@ globalThis.WafflePanelUI = (() => {
     }
     const draft = state.draft;
     state.draft = null;
-    if (doc && draft) commit(doc.id, next => { Object.keys(next).forEach(k => delete next[k]); Object.assign(next, draft); }, g.readout ? g.readout + "." : null);
+    if (doc && draft && commit(doc.id, next => { Object.keys(next).forEach(k => delete next[k]); Object.assign(next, draft); }, g.readout ? g.readout + "." : null)
+        && g.list && state.tab?.key === g.hit.tab.key) {
+      // A tab dragged past another changes their numbers; the picked one stays picked.
+      state.tab.t = draft.tabs.manual[state.tab.key].indexOf(g.list[state.tab.t]);
+      refreshInspector();
+    }
     // The dropped handle settles with a short ring (motion system; nothing at Animations: Off).
     const M = globalThis.WaffleMotion, at = g.pointer;
     if (M?.enabled?.() && at) {
@@ -258,9 +261,12 @@ globalThis.WafflePanelUI = (() => {
     return true;
   }
   function removeTab(doc, tab) {
-    const {list, index} = fractions(layoutOf(doc), PN().normalize(doc.panel), tab);
-    list.splice(index, 1);
-    commit(doc.id, next => { next.tabs.manual = {...(next.tabs.manual || {}), [tab.key]: list}; }, "Tab removed (double-click the edge's tabs, or Reset dragged tabs, to bring them back).");
+    const list = fractions(layoutOf(doc), PN().normalize(doc.panel), tab.key);
+    // The picked tab may have gone with a change of the panel.
+    if (tab.t in list) {
+      list.splice(tab.t, 1);
+      commit(doc.id, next => { next.tabs.manual = {...(next.tabs.manual || {}), [tab.key]: list}; }, "Tab removed (double-click the edge's tabs, or Reset dragged tabs, to bring them back).");
+    }
     state.tab = null; refreshInspector(); syncDialog();
   }
   function schedule() {

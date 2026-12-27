@@ -334,6 +334,7 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   assert.deepEqual(P.headless(p, {op: "setup", params: {cells: flipped.cells}}).cells, flipped.cells);
   const kept = JSON.stringify(p);
   for (const cells of [{"9,9": {skip: true}}, {"0,0": {skip: true}}]) assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4, cells}}), /cell/i);
+  for (const key of ["9,0:top", "0,3:left", "0,0:middle"]) assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4, tabs: {manual: {[key]: [.5]}}}}), /tabs\.manual: .* is not on this array/);
   assert.throws(() => P.headless(p, {op: "setup", params: {rows: 4}, fill: [5, 5]}), /Not even one board/);
   assert.equal(JSON.stringify(p), kept, "a refused setup changes nothing");
   assert.equal(P.normalize({board: b.id, rows: null, tabs: {width: null}}).tabs.width, P.DEFAULTS.tabs.width, "null is not zero");
@@ -377,5 +378,27 @@ require("../support/async-suite.cjs")(async () => {
   const after = hit();
   assert.notDeepEqual(after,before);
   assert.deepEqual(after,P.layout(project,host.doc()).instances[0].box);
+  // The tabs of an edge by hand, through the tool: Delete takes the tab that was picked, also after a drag gave the tabs
+  // of its edge other numbers. The teeth of this edge leave no room for the first of three automatic tabs.
+  {
+    const teeth = [0, 2, 4, 6, 8, 10, 12, 14, 24.5, 34, 36, 38].flatMap(x => [[x, 3], [x, 0], [x + 1, 0], [x + 1, 3]]);
+    const own = A.project("Teeth"), b = A.sheet("pcb", "Teeth"); own.documents = [b]; b.outline = [...teeth, [40, 3], [40, 30], [0, 30]];
+    const d = P.create(own, {board: b.id, rows: 1, cols: 1, tabs: {perEdge: 3, width: 3}}); own.documents.push(d); project = own; active = d.id;
+    Object.assign(host, {view: () => ({scale: () => 10}), redraw() {}});
+    const key = "0,0:top", top = () => P.layout(project, d).tabs.filter(t => t.key === key), at = () => top().map(t => t.frac).sort(), automatic = JSON.stringify(d.panel);
+    const middle = t => [(t.rect[0] + t.rect[2]) / 2, (t.rect[1] + t.rect[3]) / 2], find = frac => middle(top().find(t => t.frac === frac));
+    const pick = frac => { tool.press(find(frac), {}); tool.drop(); }, drag = (frac, mm) => { const from = find(frac); tool.press(from, {}); tool.move([from[0] + mm, from[1]], {}); tool.drop(); };
+    assert.deepEqual(at(), [.5, .75]);
+    pick(.5); drag(.5, 1); assert.deepEqual(at(), [.525, .75]);
+    tool.commands.delete(); assert.deepEqual(at(), [.75], "the dragged tab goes");
+    d.panel = JSON.parse(automatic);
+    pick(.75); drag(.5, 1); tool.commands.delete(); assert.deepEqual(at(), [.525], "the picked tab goes when the other was dragged");
+    d.panel = JSON.parse(automatic);
+    pick(.5); drag(.5, 12.5); assert.deepEqual(at(), [.75, .8125]);
+    tool.commands.delete(); assert.deepEqual(at(), [.75], "past its neighbour as well");
+    d.panel = JSON.parse(automatic);
+    pick(.75); d.panel.tabs.perEdge = 1; const one = JSON.stringify(d.panel);
+    tool.commands.delete(); assert.equal(JSON.stringify(d.panel), one, "a picked tab that is no longer there takes no other with it");
+  }
   console.log("PASS panel-v2: layout, headless, lazy panel opening and hit testing across projects");
 });

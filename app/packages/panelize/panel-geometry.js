@@ -180,7 +180,7 @@ globalThis.WafflePanelGeometry = (() => {
       if (!(gap > 0) && !(rgap > 0)) continue;
       const skip = reason => skipped.push({index: inst.index, side, reason});
       if (!set && !n) continue;
-      if (!set && tw * n > len * .9) { skip("edge too short for " + n + " tabs of " + tw + " mm"); continue; }
+      if (!set && tw * n > len * .9) { skip("edge too short for its tabs (" + n + " × " + tw + " mm)"); continue; }
       const fracs = set ? set.map(f => len > tw ? Math.min(1 - tw / 2 / len, Math.max(tw / 2 / len, f)) : .5) : Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
       const edge = side === "left" ? x0 : side === "right" ? x1 : side === "top" ? y0 : y1, sign = side === "left" || side === "top" ? -1 : 1;
       // The tab centred at c: its two ends and how far each reaches in, or why it cannot be there. null: nothing to hold to.
@@ -206,7 +206,7 @@ globalThis.WafflePanelGeometry = (() => {
         }
         return {c, a, b, ends, to: best, step: joint > SIDE_JOINT};
       };
-      const places = fracs.map(f => start + len * f), clear = Math.max(tw + 1, len / (n + 1) / 2);
+      const own = [], places = fracs.map(f => start + len * f), clear = Math.max(tw + 1, len / (n + 1) / 2);
       places.forEach((c0, t) => {
         let at = fit(c0);
         if (at?.step && !set) {
@@ -224,7 +224,7 @@ globalThis.WafflePanelGeometry = (() => {
         if (at.step) warnings.push("The tab placed by hand on the " + side + " edge of board " + inst.index + " stands on a step of the outline and joins the board along it, where there are no mouse bites. Move it to a straight stretch.");
         const e0 = edge - sign * (ends[0].depth + TAB_GRIP), e1 = ends[1] ? to.near + sign * (ends[1].depth + TAB_GRIP) : to.near;
         const lo = Math.min(e0, e1), hi = Math.max(e0, e1);
-        tabs.push({rect: (horiz ? [a, lo, b, hi] : [lo, a, hi, b]).map(r6), side, instance: inst.index, to: to.tg.inst ? to.tg.inst.index : "rail " + to.tg.rail, key, t, frac: r6((c - start) / len), manual: !!set, len: r6(len)});
+        own.push({rect: (horiz ? [a, lo, b, hi] : [lo, a, hi, b]).map(r6), side, instance: inst.index, to: to.tg.inst ? to.tg.inst.index : "rail " + to.tg.rail, key, t, frac: r6((c - start) / len), manual: !!set, len: r6(len)});
         if (!(P.tabs.hole > 0)) return;
         const d = P.tabs.hole, count = Math.max(1, Math.floor((tw - d) / P.tabs.pitch + 1e-9) + 1), span = (count - 1) * P.tabs.pitch;
         for (const {of, from, dir} of ends) for (let h = 0; h < count; h++) {
@@ -233,6 +233,9 @@ globalThis.WafflePanelGeometry = (() => {
           bites.push({at: (horiz ? [along, line] : [line, along]).map(r6), d, instance: of.index});
         }
       });
+      // t numbers the tabs of an edge as a set of tabs placed by hand does: in order along it, without those left out.
+      if (!set) [...own].sort((p, q) => p.frac - q.frac).forEach((tab, t) => { tab.t = t; });
+      tabs.push(...own);
     }
     return {tabs, bites, skipped, warnings};
   }
@@ -257,17 +260,18 @@ globalThis.WafflePanelGeometry = (() => {
     if (!use.length) return out;
     const rw = P.rails.width, ti = P.tooling.inset, fi = ti + Math.max(P.tooling.diameter, P.fiducials.opening) / 2 + 3, web = .3;
     const point = (r, s) => horiz ? [s, (r.rect[1] + r.rect[3]) / 2] : [(r.rect[0] + r.rect[2]) / 2, s];
-    const round = (s, d, reach) => ({s, d, r: reach / 2});
-    const fits = spots => spots.every(({s, d, r}, i) => d <= rw + 1e-9 && s - r >= -1e-9 && s + r <= along + 1e-9 && spots.every((q, j) => j <= i || Math.abs(q.s - s) >= q.r + r + web - 1e-9));
+    // reach: across the hole or the mask opening. edge: what must be left of the rail around it.
+    const round = (s, d, reach, edge) => ({s, d, r: reach / 2, edge});
+    const fits = spots => spots.every(({s, r, edge}, i) => Math.min(rw / 2, s, along - s) >= r + edge - 1e-9 && spots.every((q, j) => j <= i || Math.abs(q.s - s) >= q.r + r + web - 1e-9));
     let on = [];
     if (P.tooling.enabled) {
-      const pair = [ti, along - ti].map(s => round(s, P.tooling.diameter, P.tooling.diameter));
-      if (!fits(pair)) errors.push("The tooling holes do not fit on the rails: they would lie off the rail or against each other. Change their inset or diameter or the rail width, or turn them off.");
+      const pair = [ti, along - ti].map(s => round(s, P.tooling.diameter, P.tooling.diameter, web));
+      if (!fits(pair)) errors.push("The tooling holes do not fit on the rails: they would reach the edge of the rail or each other. Change their inset or diameter or the rail width, or turn them off.");
       else { on = pair; for (const r of use) for (const {s, d} of pair) tooling.push({at: point(r, s).map(r6), d}); }
     }
     if (P.fiducials.enabled) {
-      const mark = s => round(s, P.fiducials.diameter, P.fiducials.opening), pair = [fi, along - fi].map(mark), third = mark(fi + 10);
-      if (!fits([...on, ...pair])) errors.push("The fiducials do not fit on the rails: they would lie off the rail or against each other or a tooling hole. Make them smaller, make the panel longer or the rails wider, or turn them off.");
+      const mark = s => round(s, P.fiducials.diameter, P.fiducials.opening, 0), pair = [fi, along - fi].map(mark), third = mark(fi + 10);
+      if (!fits([...on, ...pair])) errors.push("The fiducials do not fit on the rails: their mask openings would lie off the rail or against each other or a tooling hole. Make them smaller, make the panel longer or the rails wider, or turn them off.");
       else {
         // Asymmetric: two on the first rail, one on the second (or a third, offset, on a single rail).
         const spots = [pair, [pair[0]]];

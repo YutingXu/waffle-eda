@@ -229,7 +229,7 @@ globalThis.WafflePanel = (() => {
   function requireCells({rows, cols, cells, tabs}, first = 0) {
     for (const [what, set, form, from] of [["cells", cells, /^(\d+),(\d+)$/, first], ["tabs.manual", tabs?.manual, /^(\d+),(\d+):(?:left|right|top|bottom)$/, 0]]) for (const key of Object.keys(set || {})) {
       const m = form.exec(key);
-      if (!m || +m[1] < from || +m[2] < from || +m[1] >= rows + from || +m[2] >= cols + from) fail("Panel " + what + ": " + key + " is not on this array of " + rows + " rows and " + cols + " columns. Use " + (what === "cells" ? "row,column" : "row,column:side") + ", counting from " + from + ".");
+      if (!m || +m[1] < from || +m[2] < from || +m[1] >= rows + from || +m[2] >= cols + from) fail("Panel " + what + ": " + key + " is not on this array of " + rows + " × " + cols + " (rows × columns). Use " + (what === "cells" ? "row,column" : "row,column:side") + ", counting from " + from + ".");
     }
   }
   const boardsOf = project => (project?.documents || []).filter(d => d.kind === "pcb");
