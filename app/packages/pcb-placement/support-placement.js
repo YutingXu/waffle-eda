@@ -154,7 +154,7 @@ globalThis.WaffleSupportPlace = (() => {
     const M = opts.model || model(project, board), roles = [], notes = [], taken = new Set();
     const over = board.sync?.support || {};
     const role = (r, kind, tgt, extra = {}) => {
-      const x = {id: r.id, ref: r.ref, kind, value: r.value, size: sizeOf(r.fp), target: tgt, ...extra};
+      const x = Waffle.units.record({id: r.id, ref: r.ref, kind, value: r.value, size: sizeOf(r.fp), target: tgt, ...extra}, "reason");
       roles.push(x); taken.add(r.id); return x;
     };
     const ics = M.parts.filter(r => r.type === "ic");
@@ -219,7 +219,7 @@ globalThis.WaffleSupportPlace = (() => {
       load.set(key(best.e), (load.get(key(best.e)) || 0) + 1);
       const d = schDist(x.c, best.e.part, best.e.pad.number);
       role(x.c, "decoupling", target(best.e.part, best.e.pad), {net: x.pw.net, ground: x.g.net, farads: x.f,
-        reason: "Capacitor between " + x.pw.net + " and " + x.g.net + "; " + (d < 1000 ? "drawn " + Math.round(d) + " mm from this pin on " + (x.c.sch?.doc.name || "the same sheet") : "on another sheet than the IC") + "."});
+        reason: ["Capacitor between " + x.pw.net + " and " + x.g.net + "; ", d < 1000 ? ["drawn ", Waffle.units.length(d, 0), " from this pin on " + (x.c.sch?.doc.name || "the same sheet")] : "on another sheet than the IC", "."]});
     }
     for (const x of bulk.sort((a, b) => near(a) - near(b) || natural(a.c.ref, b.c.ref))) {
       let best = null;
@@ -370,9 +370,9 @@ globalThis.WaffleSupportPlace = (() => {
       M.bodies.push({part, side: m.to.layer, box: m.box}); M.keepouts.push(...carried(M, part, m.to.layer, m.to));
     }
     const far = moves.filter(m => m.far);
-    if (far.length) notes.push(far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than " + P.maxDistance + " mm from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + ".");
+    if (far.length) notes.push([far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than ", P.maxDistance, " from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + "."]);
     for (const s of skipped.filter(s => s.reason !== "no room")) notes.push(s.ref + " was not moved: " + (s.reason === "locked" ? "it is locked." : "routed copper is connected to it."));
-    return {moves, skipped, notes, roles: asc.roles, prefs: P};
+    return {moves, skipped, notes: A().units.record(notes, ...notes.keys()), roles: asc.roles, prefs: P};
   }
   // Where a support part goes: its near pad as close as possible to the anchor (the target pin),
   // outside the target part's courtyard (same side), or under the pin (opposite side).

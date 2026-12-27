@@ -732,7 +732,9 @@ globalThis.WaffleODB = (() => {
       const groups=new Map(), outerBottom=fm.stack.length-1;
       for (const group of F.drillGroups(fm)) for (const hit of group.hits) {
         const slots=!!hit.endpoints, back=hit.backdrill;
-        let [start,end]=group.span;
+        // (The kind and direction are of the span as drawn; the layers named, those its region has: drillGroups.)
+        let [start,end]=group.stated;
+        const fromBottom=back ? back==="bottom" : group.span[0]>0&&group.span[1]===outerBottom;
         if (back) {
           // The shared span lists removed copper. The ODB++ operation also
           // names the next, retained layer as its endpoint and its stop.
@@ -741,11 +743,10 @@ globalThis.WaffleODB = (() => {
             lastRemoved===outerBottom && stop===firstRemoved-1;
           if (stop<0 || !fromOuterLayer || slots || !Number.isFinite(hit.stub) || hit.stub<0)
             throw Error("ODB++ cannot resolve the "+back+" backdrill to "+hit.stop+" on "+fm.doc.name+".");
-          [start,end]=back==="top" ? [firstRemoved,stop] : [stop,lastRemoved];
+          [start,end]=back==="top" ? [start,stop] : [stop,end];
         }
         if (start<0 || end>outerBottom || start>end || (start===end && !group.region && outerBottom>0))
           throw Error("ODB++ cannot resolve a drill span on "+fm.doc.name+".");
-        const fromBottom=back ? back==="bottom" : start>0&&end===outerBottom;
         const direction=fromBottom?"bottom2top":"top2bottom";
         const span=[copper.get(fm.stack[start]).name,copper.get(fm.stack[end]).name];
         const operation=back?"backdrill_"+back+"_"+span.join("_"):group.key;

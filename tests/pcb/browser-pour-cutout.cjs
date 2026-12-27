@@ -276,7 +276,7 @@ module.exports = async function run(browser) {
     assert.match(await stopped("a cutout moved to another layer"), /Cutout moved to All copper layers/);
     await page.evaluate(() => {
       const H = WaffleNavHost;
-      WafflePolygonPourUI.open({doc: H.doc(), defs: H.defs(), project: H.project(), unit: "mm", edit: H.edit.bind(H), info: m => H.info(m), options: {project: H.project()}, polygon: H.doc().items.find(i => i.id === "pour-top")});
+      WafflePolygonPourUI.open({doc: H.doc(), defs: H.defs(), project: H.project(), unit: "mm", edit: H.edit.bind(H), info: m => H.info(m), polygon: H.doc().items.find(i => i.id === "pour-top")});
     });
     await page.locator(".polygon-pour-dialog button", {hasText: /^Pour$/}).click();
     await stopped("the pour dialog");

@@ -316,7 +316,7 @@ globalThis.WaffleDrawingUI = (() => {
       if (!snap) { H.info("Click a board feature."); return; }
       if (P.points.length && P.view !== snap.view) { H.info("Ordinate points must be in the same view."); return; }
       P.view = snap.view; P.points.push(snap.a);
-      H.info(P.points.length === 1 ? "Origin set. Click each feature, then press Enter." : P.points.length - 1 + " point(s). Press Enter to place them.");
+      H.info(P.points.length === 1 ? "Origin set. Click each feature, then press Enter." : P.points.length === 2 ? "1 point. Press Enter to place it." : P.points.length - 1 + " points. Press Enter to place them.");
       if (e.detail >= 2 && P.points.length > 1) { P.ready = true; H.info("Click where the ordinate line goes (above the view for X, left of it for Y; Shift for Y)."); }
       return;
     }
@@ -597,11 +597,11 @@ globalThis.WaffleDrawingUI = (() => {
       const createOpts = o.preset?.startsWith("tpl:")
         ? {name: o.name, board: o.board, template: o.preset.slice(4), size: o.size, date: new Date()}
         : {...o, date: new Date()};
-      const doc = create(p, createOpts);
+      const p = cmd.project, doc = create(p, createOpts);
       if (cmd.edit(() => { p.documents.push(doc); }, undefined, [{doc, items: [], fields: true}]) === false) return;
       host.selectDocument(doc.id);
       fitTo(doc);
-      host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + doc.drawing.views.length + " views.");
+      host.info(doc.name + " added: " + doc.drawing.sheets.length + " sheet" + (doc.drawing.sheets.length === 1 ? "" : "s") + ", " + WaffleI18n.plural(doc.drawing.views.length, "view") + ".");
     });
   }
   function fitTo(doc) {
@@ -716,7 +716,7 @@ globalThis.WaffleDrawingUI = (() => {
       button("Break", () => startTool("drawing-break")), button("Linear", () => startTool("drawing-dim-linear")), button("Radial", () => startTool("drawing-dim-radial")),
       button("Ordinate", () => startTool("drawing-dim-ordinate")), button("Callout", () => startTool("drawing-callout")), button("Table…", () => addView(host, null, true)),
       button("Text", () => startTool("drawing-text")), button("Line", () => startTool("drawing-line")),
-      button("Templates…", () => globalThis.WaffleDrawingTitleBlockUI?.openTemplatesDialog?.(host)),
+      button("Templates…", () => host.act?.("drawing-templates")),
       button("Export SVG", () => downloadSVG(host)),
       button("Export PDF…", () => host.act ? host.act("export-pdf") : null));
     s1.append(add);
@@ -843,7 +843,7 @@ globalThis.WaffleDrawingUI = (() => {
     const s = section(m.type[0].toUpperCase() + m.type.slice(1) + " dimension");
     let r = null; try { r = V().measure(m, ctx); } catch { r = null; }
     s.append(el("p", r ? "Value: " + (Array.isArray(r.value) ? r.value.map(v => v.toFixed(m.precision ?? 2)).join(", ") : (r.value ?? 0).toFixed(m.precision ?? 2)) + " mm" + (r.ok ? "" : " (feature gone: last position)") : "Its view or features are gone.", "drawing-hint"));
-    const prec = selectOf([0, 1, 2, 3, 4].map(n => [String(n), n + " decimals"]), String(m.precision ?? 2), "Precision");
+    const prec = selectOf([0, 1, 2, 3, 4].map(n => [String(n), WaffleI18n.plural(n, "decimal")]), String(m.precision ?? 2), "Precision");
     prec.onchange = () => run([{op: "set_dimension", id: m.id, precision: +prec.value}]);
     s.append(prop("Precision", prec));
     const t = el("input"); t.value = m.text || ""; t.placeholder = "<> is the value, e.g. <> ±0.1"; t.setAttribute("aria-label", "Text");

@@ -865,7 +865,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const {view, copper} = artwork;
     const requested = o.layerKeys ? new Set(o.layerKeys) : null;
     const material = globalThis.WaffleGeometryMaterial;
-    const index = o.copper && bores.length ? material.cutterIndex(bores) : null;
+    const index = o.copper && bores.length ? material.cutterIndex(bores) : null, drillOf = places && material.drillOf(view);
 
     // zOf gives the layer's height in one stack: a feature across regions of different stacks is cut at their seam.
     const main = {copper: datum.copper, body: datum.substrate, foil: {Top: "Top", Bottom: "Bottom"}, cover}, stacks = places?.list || [main];
@@ -875,7 +875,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       // The viewport tints covered copper by what covers it, so there it is cut where that changes.
       const heightOf = o.maskOpenings && kind === "copper" ? s => { const z = zOf(s); return z && s.cover ? [...z, s.cover] : z; } : zOf;
       const lost = new Set(), tint = (z, prisms) => { if (z[2]) for (const p of prisms) p.cover = z[2]; return prisms; };
-      const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf).flatMap(({area, z}) => {
+      const solids = (feature, area, cut, artwork) => places ? places.cut(area, heightOf, drillOf(feature)).flatMap(({area, z}) => {
         if (!z) lost.add(feature);
         return z ? tint(z, areaPrisms(area, cut, z.slice(0, 2), undefined, artwork)) : [];
       }) : tint(heightOf(main), areaPrisms(area, cut, zOf(main), undefined, artwork));
@@ -912,8 +912,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       for (const cover of new Set(prisms.map(p => p.cover))) layers.push({name, key, kind, side, color, cover, prisms: prisms.filter(p => p.cover === cover)});
       if (lost.size && everywhere) {
         // The land of a drill is on every layer the board has where it is; any other shape is missing something.
-        const keyOf = ({owner, member}) => JSON.stringify([owner, member]), drilled = new Set([...view.bores()].map(b => keyOf(b.key)));
-        const n = [...lost].filter(f => !(f?.key.role === "land" && drilled.has(keyOf(f.key)))).length;
+        const n = [...lost].filter(f => !drillOf(f)).length;
         if (n) note(name + ": " + n + " shape" + (n === 1 ? " lies" : "s lie") + " partly or wholly in a region whose stack has no such layer and " + (n === 1 ? "is" : "are") + " omitted there.");
       }
     }
@@ -1626,6 +1625,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : Waffle.boardSelection(project, {}).board;
+    const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb");
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
@@ -1639,7 +1639,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return input;
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
-      doc = boards.find(b => b.id === v); syncFold();
+      doc = board(v) || doc; syncFold();
       form.closest("dialog").update({title: title()});
     }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
@@ -1672,28 +1672,27 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     sync();
     // Export… makes the model in the worker; the dialog closes once the file is saved.
     async function exportModel(d, signal) {
-      const {variant, ...settings} = o, selected = doc;
-      const revision = WaffleProjectSession.authoredRevision(ctx);
-      const current = () => !signal.aborted && ctx.isCurrent?.() !== false && WaffleProjectSession.authoredRevision(ctx) === revision &&
-        selected === doc && project.documents.includes(selected);
-      if (!current()) return;
+      const PS = WaffleProjectSession, {variant, ...settings} = o, {project} = ctx, selected = doc = board(doc.id) || doc;
+      const revision = PS.authoredRevision(ctx);
+      const check = PS.exportCheck(() => ctx.isCurrent?.() !== false && PS.authoredRevision(ctx) === revision && ctx.project.documents.includes(selected),
+        {signal, settings: () => selected === doc});
       d.update({status: "Generating…"});
       try {
+        check();
         Object.assign(remembered, settings);
         const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-        if (!current()) return;
+        check();
         const {files, details} = await client.export(settings.format === "glb" ? "glb" : "step", project,
           {...settings, variant, documentId:selected.id, signal, provenance:globalThis.WaffleImportReports?.provenance()});
-        if (!current()) return;
+        check();
         const r = {...details, name:files[0].name, data:files[0].text ?? files[0].bytes};
         d.update({status: r.notes.length ? r.notes.join(" ") : ""});
         if (await ctx.exportFile(r.name, r.data)) {
-          if (!current()) return;
-          ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
+          if (ctx.isCurrent?.() !== false) ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
             (r.notes.length ? " · " + r.notes.length + " note" + (r.notes.length === 1 ? "" : "s") + ": " + r.notes[0] : ""));
           return;
         }
-      } catch (e) { if (!current()) return; d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
+      } catch (e) { d.update({status: e?.name === "AbortError" ? "" : K.statusLine(e.message, {tone: "danger"})}); }
       return false;
     }
     form.append(...rows);

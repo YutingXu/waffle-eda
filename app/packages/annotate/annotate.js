@@ -427,27 +427,28 @@ globalThis.WaffleAnnotate=(()=>{
       quiet("Update change list",()=>refresh("update"),"Number every designator that still contains ?, keeping the others."),
       quiet("Reset all",()=>refresh("reset-all"),"Propose ? for every unlocked designator in scope."),
       quiet("Reset duplicates",()=>refresh("reset-duplicates"),"Propose ? for designators that duplicate another part.")]},table,issueBox));
-    const split=node("div",null,"ui-split-workspace");split.append(rail,stage);
+    const split=node("div",null,"ui-split-workspace ann-split");split.append(rail,stage);
 
     const accept={label:"Annotate",role:"primary",default:false,run:()=>{acceptChanges();return false;}};
     const eco={label:"Review board ECO…",role:"utility",
       title:"Engineering Change Order (ECO): the list of changes to apply to the board. Compares linked schematic parts with the board and applies the differences.",
-      run:()=>{const target=boards.find(b=>b.id===state.board)||A.currentBoard(project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
+      run:()=>{const target=ctx.project.documents.find(b=>b.id===state.board)||A.currentBoard(ctx.project,ctx.doc);queueMicrotask(()=>Promise.resolve(WaffleECOView.open({...ctx,doc:target})).catch(e=>ctx.info?.(e.message)));}};
     const actions=[...(globalThis.WaffleECOView&&boards.length?[eco]:[]),{label:"Close",role:"dismiss"},accept];
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
     const say=text=>dialog.update({status:text});
 
     let result=null,job=null,known=ctx.revision?.(),counts="";
-    // Undo or edits elsewhere replace or change the project behind the dialog.
-    const stale=()=>ctx.isCurrent?.()===false || ctx.revision&&ctx.revision()!==known;
+    const stale=()=>ctx.isCurrent?.()===false;
+    // Undo or edits elsewhere change the project behind the dialog.
+    const moved=()=>ctx.revision&&ctx.revision()!==known;
     function options(action){
       return {order:state.order,matching:state.matching,action,sheets:state.sheets,proposed:state.proposed,locks:state.locks,selected};
     }
     // The footer status shows the counts; a message about the last step takes its place until the next refresh.
     function refresh(action,text=""){
-      message=text;
+      message=text;known=ctx.revision?.();
       try{
-        result=plan(project,options(action));
+        result=plan(ctx.project,options(action));
         state.proposed=result.proposed;
       }catch(e){message=e.message;}
       render();
@@ -469,11 +470,11 @@ globalThis.WaffleAnnotate=(()=>{
       if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:"No parts in the selected sheets and scope."}));tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
-      counts=result.rows.length+" parts · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
+      counts=plural(result.rows.length, "part")+" · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
         (pendingCount?" · "+pendingCount+" unannotated":"")+(result.duplicates.length?" · "+result.duplicates.length+" duplicated":"");
       job=null;let boardIssues=[];
       try{
-        job=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
+        job=prepare(ctx.project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
         boardIssues=job.issues;
       }catch(e){message=e.message;}
       if(!boards.length)backNote.textContent="This project has no board layout.";
@@ -486,13 +487,20 @@ globalThis.WaffleAnnotate=(()=>{
       if(stale())message="The project changed outside this dialog. Close and reopen Annotate schematics.";
       say(message||counts);
       accept.button.disabled=!job||!work||stale();
-      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+" designator changes. ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
     }
     function acceptChanges(){
       if(!job)return;
       if(stale()){say("The project changed outside this dialog. Close and reopen Annotate schematics.");accept.button.disabled=true;return;}
+      if(moved()){
+        // What is accepted is what was on show: changes the edit elsewhere made different are shown first.
+        const shown=JSON.stringify(result.rows);
+        refresh("none");
+        if(JSON.stringify(result.rows)!==shown){say("The project changed. Review the changes again.");return;}
+        if(!job)return;
+      }
       try{
-        const fresh=prepare(project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
+        const fresh=prepare(ctx.project,result,{locks:state.locks,boards:state.boardsOn&&boards.length?state.board:null});
         let done;const touched=[];
         Waffle.editOrThrow(ctx,()=>{done=fresh.execute(touched);},undefined,()=>touched);
         known=ctx.revision?.();

@@ -1120,7 +1120,7 @@ globalThis.WaffleECO = (() => {
       if(c.parameters)item.parameters={...c.parameters};
       env.board.items.push(item);env.parts.set(item.id,item);
       for(const g of gates)setSchLink(env,g,c.link);
-      return "Placed at "+c.at.map(v=>+v.toFixed(2)).join(", ")+" mm";
+      return "Placed at "+A.units.value(c.at[0],env.project?.units,2)+", "+A.units.format(c.at[1],env.project?.units,2);
     },
     removeComponent(env,c){
       const bp=boardPart(env,c.targetId);expect(bp.ref===c.before);expect(!bp.locked,"The footprint is locked.");
@@ -1189,9 +1189,9 @@ globalThis.WaffleECO = (() => {
         return plural(members.length,"footprint")+" added to room "+plain.name;
       }
       // Rooms belong to app/rooms.js (multichannel). Contract: WaffleRooms.ecoRoom(board,{name,sheet,channelGroup,channel,bounds,components,project}).
-      const R=globalThis.WaffleRooms,fn=R&&(R.ecoRoom||R.fromECO||R.addRoom);
-      expect(typeof fn==="function","Rooms are not available in this build.");
-      fn.call(R,env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
+      const R=globalThis.WaffleRooms;
+      if(!R)throw Error("Rooms are not available in this build.");
+      R.ecoRoom(env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
       return plural(members.length,"component");
     }
   };

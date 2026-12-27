@@ -253,14 +253,15 @@ globalThis.WaffleRouteHabits = (() => {
 
   // ------------------------------------------------------------------ text
   // One line per learned preference, for Preferences and the suggestion chip.
-  function describe(p) {
+  function describe(p, unit) {
+    const len = mm => globalThis.Waffle.units.format(mm, unit);
     if (!p?.routes) return ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."];
     const out = ["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."];
     for (const [cls, c] of Object.entries(p.classes)) {
       const ls = Object.entries(c.layers).sort((a, b) => b[1] - a[1]), t = ls.reduce((s, x) => s + x[1], 0);
       const ws = Object.entries(c.widths).sort((a, b) => b[1] - a[1]);
-      out.push(cls + ": " + c.routes + " routes; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
-        (ws.length ? "; width " + ws[0][0] + " mm" : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + " small pads" : ""));
+      out.push(cls + ": " + c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
+        (ws.length ? "; width " + len(+ws[0][0]) : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : ""));
     }
     const dirs = Object.entries(p.dirs).map(([l, d]) => { const t = d.h + d.v + d.d || 1; return l + " " + Math.round(100 * d.h / t) + "% horizontal, " + Math.round(100 * d.v / t) + "% vertical"; });
     if (dirs.length) out.push("Directions: " + dirs.join("; ") + ".");
@@ -268,13 +269,13 @@ globalThis.WaffleRouteHabits = (() => {
     if (ct) out.push("Corners: " + Math.round(100 * cs["45"] / ct) + "% 45°, " + Math.round(100 * cs["90"] / ct) + "% 90°, " + Math.round(100 * cs.arc / ct) + "% arcs.");
     if (p.exit.long + p.exit.short) out.push("Pad exits: " + p.exit.long + " along the long side, " + p.exit.short + " from the short side.");
     if (p.fanout.out + p.fanout.in) out.push("Fanout vias: " + p.fanout.out + " outward, " + p.fanout.in + " inward.");
-    if (p.spacing.samples) out.push("Spacing: " + p.spacing.extra + " mm beyond the clearance rule on average.");
+    if (p.spacing.samples) out.push("Spacing: " + len(p.spacing.extra) + " beyond the clearance rule on average.");
     return out;
   }
   const exportText = p => JSON.stringify(p, null, 2);
   function importText(text) {
-    const raw = JSON.parse(text);
-    if (!raw || typeof raw !== "object" || raw.format !== FORMAT) throw Error("This is not a Waffle routing habits file.");
+    const raw = globalThis.Waffle.readJSON(text, "routing habits file");
+    if (raw.format !== FORMAT) throw Error("This is not a Waffle routing habits file.");
     return clean(raw);
   }
 
@@ -320,7 +321,7 @@ globalThis.WaffleRouteHabits = (() => {
     const project = globalThis.WaffleNavHost?.project?.();
     const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
     const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
-    const fill = () => { list.textContent = ""; for (const line of describe(load(project))) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
+    const fill = () => { list.textContent = ""; for (const line of describe(load(project), project?.units)) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
     fill();
     const bar = d.createElement("div"); bar.className = "prf-inline-actions";
     const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
@@ -393,8 +394,8 @@ globalThis.WaffleRouteHabits = (() => {
     A.registerDomain("routing-habits", {
       title: "Routing habits",
       describe: () => {
-        const p = load(globalThis.WaffleNavHost?.project?.());
-        return p.routes ? describe(p) : [];
+        const project = globalThis.WaffleNavHost?.project?.(), p = load(project);
+        return p.routes ? describe(p, project?.units) : [];
       },
       reset: resetAll
     });

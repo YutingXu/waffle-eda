@@ -259,7 +259,7 @@ require("../support/async-suite.cjs")(async () => {
   // Async results belong to the exact source they read. A panel can remain open
   // through edits while each computation within it watches the authored revision.
   {
-    const s = PS.create({name: "Source"}, "d1");
+    const s = PS.create({name: "Source", documents: []}, "d1");
     let active = s.id, doc = "d1", authored = 1, folder = {};
     const host = {project: () => s.project, activeProjectId: () => active, session: () => s,
       folderProject: () => folder, currentId: () => doc, authoredRevision: () => authored};
@@ -268,6 +268,7 @@ require("../support/async-suite.cjs")(async () => {
     doc = "d2";
     assert.ok(!view() && current() && edit());
     let board = {id: doc};
+    s.project.documents.push(board);
     host.doc = () => board;
     host.defs = () => new Map();
     host.edit = fn => fn();
@@ -278,13 +279,24 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(fixed.edit(() => 42), 42);
     const importTarget = PS.capture(host, {document: true});
     assert.ok(importTarget());
+    // A workspace window's refresh brings the same project as new objects.
+    const unchanged = PS.holdValue(() => host.project().documents);
     board = {...board};
-    assert.ok(!importTarget() && current(), "an equal-ID document replacement invalidates the import target");
+    s.project = {...s.project, documents: [board]};
+    assert.ok(!importTarget() && !current(), "a result computed from the objects of before is not applied to the new ones");
+    assert.ok(PS.capture(host, {document: true, object: false})() && unchanged());
+    assert.equal(fixed.edit(() => fixed.doc), board, "a command's document is the one of now");
+    assert.equal(fixed.project, s.project);
     const refused = () => assert.fail("must not dispatch a stale edit");
-    assert.equal(fixed.edit(refused), false);
-    assert.equal(tab.edit(() => tab.doc), tab.doc);
-    assert.notEqual(tab.doc, board, "project tabs keep their original target across navigation");
-    assert.equal(live.edit(() => host.doc()), board, "a live tool can rebind after undo");
+    doc = "d3";
+    const next = {id: doc};
+    s.project.documents.push(next);
+    assert.ok(!unchanged(), "an editor that writes back a whole value sees a change of it");
+    host.doc = () => next;
+    assert.equal(fixed.edit(refused), false, "a command belongs to the tab it was asked from");
+    assert.equal(fixed.doc, board);
+    assert.equal(tab.edit(() => tab.doc), board, "project tabs keep their original target across navigation");
+    assert.equal(live.edit(() => host.doc()), next, "a live tool goes with the person");
     { // A run's mark: its own edit moves it, and nothing else does.
       const mark = PS.mark(host), other = PS.mark(host);
       assert.equal(mark.own(() => false), false); assert.ok(mark.current(), "an edit that was refused");
@@ -293,20 +305,21 @@ require("../support/async-suite.cjs")(async () => {
       mark.own(() => { authored++; }); assert.ok(!mark.current(), "another edit before its own");
       authored = 1;
     }
+    const edited = PS.capture(host, {revision: true}), shown = PS.capture(host);
     authored++;
     assert.equal(fixed.authoredRevision(), 2, "commands read the live authored counter");
-    assert.ok(!edit() && current());
+    assert.ok(!edited() && shown());
     active = "another";
-    assert.ok(!current());
+    assert.ok(!shown());
     assert.equal(tab.edit(refused), false);
     assert.equal(live.edit(refused), false);
     active = s.id;
     s.newProjectEpoch();
-    assert.ok(!current());
+    assert.ok(!shown());
     assert.equal(live.edit(refused), false);
     const sameSession = PS.capture(host), otherTab = PS.command(host, {document: false});
     s.project = {...s.project};
-    assert.equal(otherTab.edit(refused), false);
+    assert.equal(otherTab.edit(() => otherTab.project), s.project);
     assert.ok(!sameSession());
     const sameObject = PS.capture(host);
     folder = {};
@@ -388,5 +401,28 @@ require("../support/async-suite.cjs")(async () => {
     off();
   }
 
-  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore, held projects, unsaved work");
+  // putBack: the project is what its earlier text says; the documents, items and definitions still in it are the same objects.
+  {
+    const {putBack} = ctx.WaffleProjectSession, copy = v => JSON.parse(JSON.stringify(v));
+    const make = () => ({id: "p", name: "Board", rules: {gap: .2, by: [[1, 2], [3, 4]]}, library: [{id: "R", pads: [1]}, {id: "C", pads: [2]}], documents: [{id: "d", outline: [[0, 0], [9, 9]], items: [
+      {id: "a", x: 1, angle: 0, points: [[0, 0], [1, 1]]}, {id: "b", x: 2, points: [[2, 2]]}, {id: "c", x: 3}, {kind: "loose", x: 4}]}, {id: "s", items: []}]});
+    const live = make(), was = copy(live), text = JSON.stringify(live), [d, sheet] = live.documents, [a, b, c, loose] = d.items, {items, outline} = d, {rules} = live, [R] = live.library, plan = [[7, 7]];
+    a.x = 9; a.angle = 90; a.flipped = true; a.points = b.points = plan; delete b.x; b.x = 2; items.splice(2, 1); items.unshift({id: "new"}); outline.push([5, 5]); R.pads.push(3); live.library.reverse(); live.documents.reverse(); live.note = "x"; a.cache = undefined;
+    assert.equal(putBack(live, was), live);
+    assert.equal(JSON.stringify(live), text, "the text, keys in their order");
+    assert.ok(live.documents[0] === d && live.documents[1] === sheet && d.items === items && items[0] === a && items[1] === b && items[2] !== c && live.library[0] === R && live.rules === rules, "the same objects; what was deleted comes back as a copy");
+    assert.deepEqual(plan, [[7, 7]], "what the edit had put in is not written to"); assert.notEqual(a.points, b.points);
+    assert.ok(d.outline !== outline && outline.length === 3, "a field that differs is a new value");
+    assert.equal(items[3], loose, "an item without an id is known by its place");
+    const twins = [{id: "t", x: 1}, {id: "t", x: 2}], [one, two] = d.items = [...twins], then = copy(live); two.x = 9; putBack(live, then);
+    assert.ok(d.items[0] === one && d.items[1] === two && two.x === 2, "two items of one id each stay themselves");
+    d.items = [null, {x: 1}]; const odd = copy(live); d.items.reverse(); putBack(live, odd); assert.deepEqual(copy(d.items), [null, {x: 1}]);
+    // Any change at all: a small generator of its own, so a failure repeats.
+    let seed = 7; const pick = n => (seed = seed * 48271 % 2147483647) % n, times = (n, f) => Array.from({length: pick(n)}, f);
+    const value = () => [pick(3), "s", null, [pick(2), [pick(2)]], {u: pick(2)}][pick(5)], fields = () => Object.fromEntries(times(4, () => ["kvwz"[pick(4)], value()]));
+    const member = () => ({...pick(6) ? {id: "i" + pick(5)} : {}, ...fields()}), design = () => ({...fields(), id: "p", library: times(4, member), documents: times(4, () => ({id: "d" + pick(3), ...fields(), ...pick(5) ? {items: times(6, member)} : {}})), ...fields()});
+    for (let k = 0; k < 20000; k++) { const from = design(), to = design(), want = JSON.stringify(to); assert.equal(JSON.stringify(putBack(from, copy(to))), want, "round " + k); }
+  }
+
+  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore, held projects, unsaved work, a project put back in place");
 });

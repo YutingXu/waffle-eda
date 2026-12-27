@@ -39,7 +39,7 @@ globalThis.WaffleRuleSets = (() => {
     if (set.approximate != null && typeof set.approximate !== "boolean") fail(set.name + ": approximate must be true or false.");
     if (set.source != null && (typeof set.source !== "string" || set.source.length > 256)) fail(set.name + ": the source must be text of up to 256 characters.");
     if (!plain(set.rules)) fail(set.name + " has no rules.");
-    try { R().validate(set.rules); } catch (e) { fail(set.name + ": " + e.message); }
+    try { R().validate(set.rules); } catch (e) { throw Waffle.units.refusal([set.name + ": ", ...[e.said?.message ?? e.message].flat(1)], {quiet: true}); }
     return set;
   }
   // A clean, normalised copy of a set.
@@ -93,11 +93,7 @@ globalThis.WaffleRuleSets = (() => {
     let depth = 0, max = 0;
     for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); if (c === 123 || c === 91) { depth++; if (depth > max) max = depth; } else if (c === 125 || c === 93) depth--; }
     if (max > 32) fail("The rule set file is nested too deeply.");
-    let data;
-    try {
-      data = JSON.parse(text, (k, v) => { if (k === "__proto__" || k === "constructor" || k === "prototype") throw Error("forbidden key " + k); return v; });
-    } catch (e) { fail("This is not a valid rule set file: " + e.message.replace(/^JSON\.parse: /, "") + "."); }
-    return data;
+    return globalThis.Waffle.readJSON(text, "rule set file", (k, v) => { if (k === "__proto__" || k === "constructor" || k === "prototype") throw Error("forbidden key " + k); return v; });
   }
   // Sets with the model's layer keys, whatever names the file has.
   const inKeys = sets => WaffleLayers.readRules({ruleSets: {sets}}).ruleSets.sets;
@@ -280,14 +276,14 @@ globalThis.WaffleRuleSets = (() => {
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return null;
     document.querySelectorAll("dialog.rset-dialog").forEach(x => x.close());
-    const project = () => ctx.project, board = () => doc;
+    const project = () => ctx.project, board = () => ctx.doc;
     let selected = active(project(), board())?.name || list(project())[0]?.name || null, d = null;
     const hasGroups = !!globalThis.WaffleRuleGroups, F = globalThis.WaffleRuleGroups;
     let activeTab = hasGroups ? "board" : "library";
 
     const STATUS = "Disabled sets are ignored by DRC and interactive routing";
     const say = t => d?.update({status: t});
-    const safe = fn => async () => { try { await fn(); } catch (e) { say(e.message); } };
+    const safe = fn => async () => { try { await fn(); } catch (e) { say(Waffle.units.told(e, "message", WaffleRules.units.initial(ctx))); } };
     const activeText = () => "Active: " + (active(project(), board()) ? label(project(), board()) : "Board rules");
     const setCount = (tab, n) => { const c = d?.querySelector('.ui-tabs [role=tab][value="' + tab + '"] .ui-count'); if (c) c.textContent = String(n); };
 
@@ -346,7 +342,7 @@ globalThis.WaffleRuleSets = (() => {
         if (!s) return;
         let x = null;
         Waffle.editOrThrow(ctx, () => { x = F.edit(board(), project(), r => F.addSet(r, s)); }, undefined, RULES);
-        paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + " rules).");
+        paint(); say(x.set.name + " added to the board as a rule set (" + x.rules + (x.rules === 1 ? " rule" : " rules") + ").");
       })}] : []),
       {label: "Make active", role: "primary", default: false, title: "Copy the selected set into the board rules", run: keepOpen(() => {
         if (!selected) return;
@@ -394,7 +390,7 @@ globalThis.WaffleRuleSets = (() => {
       }
       const bar = el("div", null, "ui-manager-bar");
       const left = el("div", null, "rset-detail-left");
-      left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + " rules", "ui-badge"));
+      left.append(el("h3", s.name, "rset-detail-title"), el("span", s.rules.list.length + (s.rules.list.length === 1 ? " rule" : " rules"), "ui-badge"));
       if (s.approximate) left.append(el("span", "Approximate", "ui-badge", {"data-tone": "warning"}));
       bar.append(left);
       detail.append(bar);
@@ -407,7 +403,7 @@ globalThis.WaffleRuleSets = (() => {
       for (const h of ["Rule", "Type", "Constraint"]) hr.append(el("th", h, null, {scope: "col"}));
       const thead = el("thead"); thead.append(hr); table.append(thead, tbody);
       for (const r of s.rules.list) {
-        const tr = el("tr"), cTd = el("td"); cTd.append(F.formatConstraint(r));
+        const tr = el("tr"), cTd = el("td"); cTd.append(F.formatConstraint(r, WaffleRules.units.initial(ctx)));
         tr.append(el("td", r.name), el("td", R().sentence(R().types[r.type]?.title || r.type), "rset-type"), cTd);
         tbody.append(tr);
       }

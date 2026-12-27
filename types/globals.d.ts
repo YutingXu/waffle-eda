@@ -155,6 +155,10 @@ interface WaffleBoardTransform {
 }
 type AssemblyVariant = NonNullable<Project["variants"]>[number];
 type VariantRef = string | {id: string} | null;
+/** A length, an area or a point said in a sentence, in millimetres; `digits` of a millimetre are kept; style: "+" with its sign, "0" with its zeros, "#" without its unit. */
+interface Figure {mm?: number; mm2?: number; at?: readonly number[]; digits?: number; style?: string}
+/** Text and figures by turns; a bare number is a length. */
+type Said = string | number | Figure | null | undefined | Said[];
 interface WaffleModelAPI {
   /** An authored notebook item, including its compatibility representation in the editor. */
   notebookItemKind(item: {kind?: string} | null | undefined): string | null;
@@ -279,6 +283,19 @@ interface WaffleModelAPI {
     format(mm: number, unit?: string, digits?: number): string;
     /** NaN when the text is not a length. */
     parse(text: unknown, unit?: string): number;
+    readout(mm: number, unit?: string, digits?: number): string;
+    reading(mm: number, unit?: string, digits?: number): string;
+    fromMm2(mm2: number, unit?: string): number;
+    toMm2(value: number, unit?: string): number;
+    length(mm: number, digits?: number, style?: string): Figure;
+    area(mm2: number, digits?: number, style?: string): Figure;
+    point(at: readonly number[], digits?: number, style?: string): Figure;
+    sentence(said: Said, unit?: string): string;
+    phrase(t: (key: string, args?: object) => string, key: string, args: object): Said[];
+    record<T extends object>(x: T, ...fields: (string | number)[]): T;
+    refusal(said: Said, props?: object): Error;
+    plain(x: unknown): string;
+    told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };
@@ -328,6 +345,8 @@ interface WaffleModelAPI {
     watch(): (left: readonly string[], opened?: number) => string;
     group<T extends object>(items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
   };
+  /** Parsed JSON; throws "This is not a valid <what>." when the text is damaged. */
+  readJSON(text: string, what: string, reviver?: (key: string, value: any) => any): any;
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
@@ -400,6 +419,12 @@ interface WaffleModelAPI {
   designatorPrefix(ref?: unknown, def?: {prefix?: unknown} | null, suffix?: string): string;
   gateLabel<T extends {ref?: string}>(item: T, def?: Definition | null): T;
   parseGateRef(raw: unknown, count?: number | Definition | null): {ref: string; unit: number | null; explicit: boolean; letter: string; outOfRange: boolean};
+  /** A document as a detached window holds it when it is not the window's own: its parts' names and its ports. */
+  named(document: WaffleDocument): Pick<WaffleDocument, "id" | "kind" | "name" | "items">;
+  /** The other documents of the project (by id) this window shows one document of. */
+  setElsewhere(project: string, documents?: Pick<WaffleDocument, "id" | "kind" | "name" | "items">[]): void;
+  /** The project's documents, with those this window holds by name only. */
+  everyDocument(project?: Project | null): WaffleDocument[];
   packageTracker(proj?: Project | null): {
     used: Map<string, any[]>;
     packages: Map<string, any>;
@@ -502,6 +527,8 @@ interface WaffleModelAPI {
   validationSteps(p: unknown, options?: {normalize?: boolean; scoped?: Map<object, object[] | null> | null}): Generator<undefined, Project, unknown>;
   validInfinitePdfOptions(options: unknown, lenient?: boolean): boolean;
   backdrillsOf(via: any): {side: "top" | "bottom"; toLayer: string; stubMax?: number; diameter?: number}[];
+  /** The via.backdrill value for these entries, or null when there are none. */
+  packBackdrill(entries: ReturnType<WaffleModelAPI["backdrillsOf"]>): object | null;
   setBackdrillSide(via: any, side: "top" | "bottom", spec: any): any;
   pruneOrphanMeanders(board: any, removedIds?: Set<string> | string[]): number;
   settleMeanders(board: any): {gone: number, dropped: number} | null;
@@ -623,6 +650,7 @@ declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/pa
 declare var WaffleDRCFindings: WaffleGen<"WaffleDRCFindings">; // app/packages/drc/drc-findings.js
 declare var WaffleERCFindings: WaffleGen<"WaffleERCFindings">; // app/packages/erc/erc-findings.js
 declare var WaffleERCLive: WaffleGen<"WaffleERCLive">; // app/packages/erc/erc-live.js
+declare var WaffleDRCLive: WaffleGen<"WaffleDRCLive">; // app/packages/drc/drc-live.js
 declare var WaffleDFMFindings: WaffleGen<"WaffleDFMFindings">; // app/packages/dfm-dfa/dfm-findings.js
 declare var WaffleDFMLive: WaffleGen<"WaffleDFMLive">; // app/packages/dfm-dfa/dfm-live.js
 declare var WaffleInsightsFindings: WaffleGen<"WaffleInsightsFindings">; // app/packages/insights/insights-findings.js
@@ -747,6 +775,7 @@ declare var WaffleArrange: WaffleGen<"WaffleArrange">; // app/arrange.js
 declare var WaffleAutoplace: WaffleGen<"WaffleAutoplace">; // app/autoplace.js
 declare var WaffleAutoplaceUI: WaffleGen<"WaffleAutoplaceUI">; // app/packages/pcb-placement/autoplace-ui.js
 declare var WaffleAutorouter: WaffleGen<"WaffleAutorouter">; // app/autorouter.js
+declare var WaffleAutorouterJobs: WaffleGen<"WaffleAutorouterJobs">; // app/autorouter-jobs.js
 declare var WaffleAutorouterV2: WaffleGen<"WaffleAutorouterV2">; // app/autorouter-v2.js
 declare var WaffleAutorouterWorker: WaffleGen<"WaffleAutorouterWorker">; // app/autorouter-worker.js
 declare var WaffleAutosave: WaffleGen<"WaffleAutosave">; // app/autosave.js
@@ -929,6 +958,7 @@ declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-
 declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js
 declare var WaffleGeometry: WaffleGen<"WaffleGeometry">; // app/geometry.js
 declare var WaffleGerberDiff: WaffleGen<"WaffleGerberDiff">; // app/packages/fab-outputs/gerber-diff.js
+declare var WaffleGerberJobs: WaffleGen<"WaffleGerberJobs">; // app/packages/fab-outputs/gerber-jobs.js
 declare var WaffleGerberOverlay: WaffleGen<"WaffleGerberOverlay">; // app/packages/fab-outputs/gerber-overlay.js
 declare var WaffleGerberParser: WaffleGen<"WaffleGerberParser">; // app/packages/fab-outputs/gerber-parse.js
 declare var WaffleGerberViewer: WaffleGen<"WaffleGerberViewer">; // app/packages/fab-outputs/gerber-view.js
@@ -1225,6 +1255,8 @@ declare var WaffleWholePixels: WaffleGen<"WaffleWholePixels">; // app/shell/ui/w
 declare var WaffleShell: Pick<WaffleGen<"WaffleUI">, "dialog" | "confirm" | "adoptDialog" | "openDialog"> & {
   decorateInspector(): void;
   focusEditor(): void;
+  /** Opens a link outside the app, and reports a refusal in the status line. */
+  openURL(href: string, win?: any): any;
   opener<T>(control: T): T | {focus(): void};
   openTool(spec: any): Promise<any>;
   browserShortcut(event: KeyboardEvent): boolean;

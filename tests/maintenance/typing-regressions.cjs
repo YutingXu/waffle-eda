@@ -101,7 +101,7 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
   require("../../app/shell/ui/shortcut.js");
   require("../../app/shell/ui/kit.js"); // WaffleKeymapEditor depends on WaffleUIKit (lazy.js) for its icon buttons
   require("../../app/shell/commands-keymap/keymap-editor.js");
-  const keymap = globalThis.WaffleKeymap;
+  const keymap = globalThis.WaffleKeymap; globalThis.WaffleNavHost = {units: () => "mm"};
   for (const mac of [false, true]) {
     keymap.setPlatform(mac);
     const bindings = [{key: "Mod+S", when: "", index: 0, row: {key: "Mod+S", when: ""}}];
@@ -146,8 +146,8 @@ const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
 // (the board is live()), so the import options vanished behind a ReferenceError.
 async function importDXF() {
   const {appFile} = require("../support/app-source-paths.cjs");
-  for (const f of ["model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
-  globalThis.WaffleNavHost = {watchFocus: () => () => false};
+  for (const f of ["i18n-core.js", "model.js", "host-documents.js", "tool-surface.js", "board-shape.js", "board-shape-sources.js", "pcb-draw.js", "dxf.js", "board-shape-ui.js"]) require(appFile(f));
+  globalThis.WaffleNavHost = {watchFocus: () => () => false, units: () => "mm"};
   const registered = new Map();
   globalThis.WaffleDock = {
     registerTool(spec) { registered.set(spec.id, spec); body.append(spec.element); spec.onHostChange?.({host: "float", tabbed: false, width: spec.defaultSize?.w || 560}); },
@@ -229,19 +229,21 @@ async function sharedPerformanceOwners() {
     const preview = route.move([1, 0]);
     assert.equal(route.move([1, 0]), preview, "snap-cell memo hits do no routing work");
     const batch = WaffleAutorouter.prepare(board, defs, {}).job;
-    assert.ok((await WaffleAutorouter.run(batch, {foreground:true}).promise).stats);
+    const page = require("../support/inline-worker.cjs")();
+    require(appFile("autorouter-jobs.js"));
+    assert.ok((await WaffleAutorouter.run(batch).promise).stats);
+    page.restore();
 
     assert.ok((await WaffleFieldSolver.async({structure:"microstrip", w:1, h:1, er:1})).ok);
 
     const snapshot = D.performanceSnapshot();
     const counts = (component, operation) => snapshot.rows.find(row => row.component === component && row.operation === operation)?.counts;
-    for (const [component, operation] of [["schematic","compute"], ["routing","compute"], ["routing","request"],
+    for (const [component, operation] of [["schematic","compute"],
       ["erc","check"], ["analysis","request"], ["manufacturing","compute"], ["manufacturing","build"]]) {
       assert.equal(counts(component, operation)?.completed, 1, component + "/" + operation + " reports its real operation");
     }
-    for (const [component, operation] of [["analysis","request"], ["routing","request"]]) {
-      assert.equal(counts(component, operation)?.ready, 1);
-    }
+    assert.equal(counts("analysis", "request")?.ready, 1);
+    assert.deepEqual([counts("routing", "compute").completed, counts("routing", "compute").ready], [2, 1], "the preview, and the batch that a worker was ready for");
     assert.equal(JSON.stringify(D.performanceSnapshot({shareable:true})).includes(secret), false);
   } finally { lease.stop(); }
   const stopped = D.performanceSnapshot();

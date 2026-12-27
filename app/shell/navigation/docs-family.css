@@ -21,7 +21,8 @@
 .docs-panel > .ui-tabs {flex:none}
 .docs-pane {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0}
 .docs-pane[hidden] {display:none}
-.docs-pane > .ui-toolbar {flex:none}
+/* One line, whatever the dock's width: past that it scrolls sideways, as a table header (.ui-toolbar[data-table]) does. */
+.docs-pane > .ui-toolbar {flex:none;overflow-x:auto;scrollbar-width:none}
 .docs-pane > .ui-notice {flex:none;margin:0 var(--s-8) var(--s-4)}
 .docs-pane > .ui-list,.docs-pane > .docs-scroll {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
 .docs-pane > .ui-list {padding:var(--s-2) var(--s-4)}

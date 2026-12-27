@@ -58,16 +58,14 @@ async function wafflePanProbe(input) {
     const B = out.boards[board.name] = {items: pcb.items.length};
     if (input.shots) await post("shot", {name: "pan-" + board.name});
     const cv = () => H().canvas(), v = () => H().view();
-    // Where WebKit places the harness's scroll events relative to the page (an offscreen window offsets them).
-    let ox = 0, oy = 0;
+    // Where WebKit places a harness scroll event relative to where it was sent (within a pixel).
     {
       const r = cv().getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
       window.__wheels.length = 0;
-      await post("trackpad", {x, y, steps: [[0, .4, 0]], ms: 8});
+      await post("trackpad", {x, y, steps: [[0, 1, 0]], ms: 8});
       await wait(200);
       const w = window.__wheels.find(e => e[5] != null);
-      if (w) { ox = x - w[5]; oy = y - w[6]; }
-      B.offset = [ox, oy];
+      B.offset = w ? [x - w[5], y - w[6]] : null;
       const top = document.elementFromPoint(x, y);
       B.rect = [r.left, r.top, r.width, r.height];
       B.target = [w?.[7], top?.tagName + "." + (top?.className?.baseVal ?? top?.className), cv().tagName + "." + cv().className, [...document.querySelectorAll("dialog[open], .sheet, [role=dialog]")].map(d => d.className).join("|")];
@@ -114,7 +112,7 @@ async function wafflePanProbe(input) {
           window.__work.length = 0; window.__wheels.length = 0;
           const x = r.left + r.width / 2, y = r.top + r.height / 2;
           try {
-            await post("trackpad", {x, y, ox, oy, steps: stream, ms: 1000 / 120});
+            await post("trackpad", {x, y, steps: stream, ms: 1000 / 120});
             await frame(); ticking = false;
             const end = performance.now();
             const wheels = window.__wheels.slice(), work = window.__work.slice(); window.__work.length = 0;

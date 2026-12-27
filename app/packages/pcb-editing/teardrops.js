@@ -22,28 +22,26 @@ globalThis.WaffleTeardrops = (() => {
   const copper = l => l === "Top" || l === "Bottom" || /^Inner \d+$/.test(l || "");
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const layerNo = l => l === "Top" ? 0 : l === "Bottom" ? 127 : /^Inner \d+$/.test(l || "") ? +l.slice(6) : null;
-  // Copper layers a via joins: through vias every layer, blind and buried vias their span.
-  const viaSpan = v => { const a = layerNo(v.fromLayer), b = layerNo(v.toLayer); return a != null && b != null ? [Math.min(a, b), Math.max(a, b)] : [0, 127]; };
   const inside = globalThis.WaffleGeometry.inRing;
 
-  // Copper anchors (pads and vias) with their centre, spine (WaffleResolvedLand.spine), net and layer.
+  // Copper anchors (pads and vias) with their centre, spine (WaffleResolvedLand.spine), net and layer. on: the layers a
+  // drilled one has lands on, where its board region lacks others (WaffleLayers.holeLayers).
   function anchors(doc, defs, o) {
-    const out = [];
+    const out = [], regions = WaffleLayers.regionsOf(doc), on = (i, part = null) => { const here = WaffleLayers.holeLayers(i, part, doc, regions); return here && {on: here}; };
     // One landing off its centre (padstack offset) keeps its circle about the pad's own centre.
     const spine = (p, part, at) => { const s = WaffleResolvedLand.spine(p, part); return s && dist(mid(...s.axis), at) < 1e-6 ? s : {axis: [at, at], r: Math.min(p.w, p.h) / 2}; };
     for (const i of doc.items) {
-      if (i.kind === "via" && o.vias) out.push({id: i.id, at: [i.x, i.y], axis: [[i.x, i.y], [i.x, i.y]], r: (i.diameter || 0) / 2, net: i.net || "", layer: "Multi", span: viaSpan(i), kind: "via"});
+      if (i.kind === "via" && o.vias) out.push({id: i.id, at: [i.x, i.y], axis: [[i.x, i.y], [i.x, i.y]], r: (i.diameter || 0) / 2, net: i.net || "", layer: "Multi", span: WaffleLayers.copperSpan(i) || [0, 127], ...on(i), kind: "via"});
       else if (i.kind === "pad" && o.pads) {
         const size = Math.min(i.w || 0, i.h || 0);
-        if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], ...spine(i, null, [i.x, i.y]), net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), kind: "pad"});
+        if (size > 0 && !(i.drill >= size)) out.push({id: i.id, at: [i.x, i.y], ...spine(i, null, [i.x, i.y]), net: i.net || "", layer: i.layer || (i.drill > 0 ? "Multi" : "Top"), ...on(i), kind: "pad"});
       } else if (i.kind === "part" && o.pads) {
         const fp = Waffle.placedFootprint(defs, i, doc); if (!fp) continue;
         for (const p of fp.pads || []) {
           const size = Math.min(p.w || 0, p.h || 0); if (!(size > 0) || p.drill >= size) continue;
           const layer = p.layer || (p.drill > 0 ? "Multi" : i.layer || "Top");
           const at = A().world([p.x, p.y], i);
-          out.push({id: i.id + ":" + p.number, owner: i.id, at, ...spine(p, i, at), net: (i.pinNets?.[p.number] ?? p.net) || "", layer, kind: "pad"});
+          out.push({id: i.id + ":" + p.number, owner: i.id, at, ...spine(p, i, at), net: (i.pinNets?.[p.number] ?? p.net) || "", layer, ...on(p, i), kind: "pad"});
         }
       }
     }
@@ -161,10 +159,10 @@ globalThis.WaffleTeardrops = (() => {
         const u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
         // Pads and vias whose land contains the track end.
         let best = null;
-        const li = layerNo(t.layer);
+        const li = WaffleLayers.index(t.layer);
         for (const a of near(p)) {
           if (a.layer !== "Multi" && a.layer !== t.layer) continue;
-          if (a.span && !(li >= a.span[0] && li <= a.span[1])) continue;
+          if (a.span && !(li >= a.span[0] && li <= a.span[1]) || a.on && !a.on.includes(t.layer)) continue;
           if ((a.net || "") !== (t.net || "")) continue;
           if (globalThis.WaffleGeometry.pointSegmentDistance(p, ...a.axis) >= a.r) continue;
           if (!best || dist(a.at, p) < dist(best.at, p)) best = a;
@@ -378,14 +376,14 @@ globalThis.WaffleTeardrops = (() => {
     const remove = () => {
       const p = commit(true);
       if (!p) return false;
-      ctx.info(p.remove.length + " teardrops removed." + (p.skipped.length ? " " + p.skipped.length + " locked teardrops kept." : ""));
+      ctx.info(p.remove.length + (p.remove.length === 1 ? " teardrop" : " teardrops") + " removed." + (p.skipped.length ? " " + p.skipped.length + (p.skipped.length === 1 ? " locked teardrop" : " locked teardrops") + " kept." : ""));
     };
     const add = () => {
       prefs = {...prefs, ...opts()}; delete prefs.selection; delete prefs.project;
       const p = commit(false);
       if (!p) return false;
       const n = r => p.skipped.filter(s => s.reason === r).length, clr = n("clearance"), lk = n("locked");
-      ctx.info(p.add.length + " teardrops added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
+      ctx.info(p.add.length + (p.add.length === 1 ? " teardrop" : " teardrops") + " added" + (clr ? ", " + clr + " skipped for clearance" : "") + (lk ? ", " + lk + " locked kept" : "") + " in " + p.ms + " ms.");
     };
     const rows = K.el("div");
     rows.append(K.propRow("Scope", scope), K.propRow("Style", style), K.propRow("Length", length), K.propRow("Width", width),

@@ -415,9 +415,12 @@ globalThis.WaffleAltiumKeys = (() => {
     menu.addEventListener("mousedown", e => e.preventDefault());
     document.body.append(menu);
     const c = host.canvas(), rc = c.getBoundingClientRect(), pt = host.pointer?.(), s = pt ? host.view().worldToScreen(pt) : [rc.width / 2, rc.height / 2];
-    const r = menu.getBoundingClientRect();
-    menu.style.left = Math.max(4, Math.min(rc.left + s[0] + 12, innerWidth - r.width - 4)) + "px";
-    menu.style.top = Math.max(4 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(rc.top + s[1] + 12, innerHeight - r.height - 4)) + "px"; // below the title bar
+    const placing = menu;
+    globalThis.WaffleLayer.placed(placing, () => {
+      const r = placing.getBoundingClientRect();
+      placing.style.left = Math.max(4, Math.min(rc.left + s[0] + 12, innerWidth - r.width - 4)) + "px";
+      placing.style.top = Math.max(4 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--window-caption-height")) || 0), Math.min(rc.top + s[1] + 12, innerHeight - r.height - 4)) + "px"; // below the title bar
+    });
     (items.find(b => b.getAttribute("aria-checked") === "true") || items[0]).focus();
     return menu;
   }

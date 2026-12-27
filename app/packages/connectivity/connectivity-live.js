@@ -1189,6 +1189,8 @@ globalThis.WaffleConnectivityLive = (() => {
     // A part's entities depend on its definition too: each definition's copper print gets a small number
     // (kept with the definition while the library's version stands: a pass that starts again reads it once).
     const B=c.builder=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
+    // The regions of a board of several stacks: another reading of them can give a hole other lands (WaffleLayers.holeLayers).
+    const regions=WaffleLayers.regionsOf(doc),holed=i=>i?.kind==="via"||i?.kind==="pad"||i?.kind==="part";
     const idOf=c.idOf||=new WeakMap(),numbers=c.numbers||=new WeakMap(),libv=docv?.library;
     const defPrint=id=>{
       let v=defPrints.get(id);
@@ -1229,11 +1231,11 @@ globalThis.WaffleConnectivityLive = (() => {
       let r=c.items.get(i);
       if(r&&r.def===def&&r.defId===i.def&&skip&&!skip.has(i.id)&&!libraryParts?.has(i)){order.push(r);continue;}
       const print=printOf(i);
-      if(!r||r.print!==print||r.def!==def||r.defId!==i.def){
+      if(!r||r.print!==print||r.def!==def||r.defId!==i.def||r.regions!==regions&&holed(i)){
         const old=r;
         read(B,i);
         // (the lists at their length: the builder's grow by push)
-        r={print,def,defId:i?.kind==="part"?i.def:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:i,graph:c,excluded:B.excluded,unassigned:B.unassigned,tie:false};
+        r={print,def,regions,defId:i?.kind==="part"?i.def:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:i,graph:c,excluded:B.excluded,unassigned:B.unassigned,tie:false};
         c.hot.push(r);for(const e of r.ents)e.rec=r;
         // (the entities of a net-tie part carry their roles: net-ties.js assign)
         if(ties&&i?.kind==="part")r.tie=ties.assign(i,defs,r.ents);

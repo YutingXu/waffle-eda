@@ -10,8 +10,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.saved": "Saved Waffle project {name}",
     "import_save.folder.reading": "Reading every document and definition…"
   });
-  // Workflows that read the whole project: each waits for every member and definition before it opens.
-  const DONE = ["compare", "connectivity", "compile", "erc", "bom", "annotate", "annotate-quiet", "annotate-force", "annotate-reset", "mcp", "eco", "eco-reverse", "fab", "fab-outputs", "output-jobs"];
   const clone = value => JSON.parse(JSON.stringify(value));
   // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
   // field(key, value) gives them, in their order.
@@ -773,6 +771,12 @@ globalThis.WaffleFolderProjectUI = (() => {
       return result.saved;
     } catch (error) { if (ctx.session() === session) ctx.info(label(error)); return false; }
   }
+  // Reads the project's first board (a sheet) when none has been read yet. Null when one has, or the project has none.
+  function readFirst(session, kind) {
+    const row = !session.project.documents.some(d => d.kind === kind) && session.documents().find(d => d.kind === kind);
+    return row ? session.requireClosure({purpose:"navigation",only:[row.id]}) : null;
+  }
+  // Whether a command waits for what it reads (keymap.js PROJECT_COMMANDS). It runs then.
   // report: the status line, for the wait and for a refusal.
   function workflow(session, action, run, report) {
     if (action==="rules" && session?.hasImportIndexes() && !globalThis.WaffleImportReports?.capture()?.loadedRetained) {
@@ -781,10 +785,15 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
     const library = ["library-place","library-panel","library-catalogue"].includes(action);
     const purpose = library ? "library-import" : action;
-    if (!session || !library && !DONE.includes(action) || session.completeFor(purpose)) return false;
-    report(t("import_save.folder.reading"));
-    session.requireClosure({purpose}).then(run, error => report(label(error)));
-    return true;
+    if (!session) return false;
+    const {wholeProject} = WaffleKeymap;
+    let reading;
+    if ((library || wholeProject(action, "all")) && !session.completeFor(purpose)) {
+      report(t("import_save.folder.reading"));
+      reading = session.requireClosure({purpose});
+    } else reading = wholeProject(action, "board") && readFirst(session, "pcb") || wholeProject(action, "sheet") && readFirst(session, "schematic");
+    if (reading) reading.then(run, error => report(label(error)));
+    return !!reading;
   }
   async function create(ctx, {name, source, entry, entries, entryDocument = ctx.current(), signal, download = true, firstSave = false} = {}) {
     const native = globalThis.WaffleHost;
@@ -895,5 +904,5 @@ globalThis.WaffleFolderProjectUI = (() => {
   function retainRecoveryFiles(project,files) {
     recoveryFiles.set(project,new Map([...files].map(([path,bytes])=>[path,globalThis.WaffleFolderDrafts.base64(bytes)])));
   }
-  return Object.freeze({open,save,create,retainRecoveryFiles,workflow,atomicEdit,mergeImported,present,ownerChanges,tabs,explorerDocuments,rememberView,restoreView,restoreSplit,revertOwner});
+  return Object.freeze({open,save,create,retainRecoveryFiles,readFirst,workflow,atomicEdit,mergeImported,present,ownerChanges,tabs,explorerDocuments,rememberView,restoreView,restoreSplit,revertOwner});
 })();

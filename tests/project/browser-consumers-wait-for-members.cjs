@@ -8,6 +8,8 @@
 // loaded and every part on them has its definition: what it shows or writes is then the fully
 // loaded result. Print and Export PDF work the other way (#465): the dialog opens at once, and the
 // output reads every document it draws before it draws, and nothing else (OUTPUT_READS below).
+// A command that opens the project's board or a sheet, and what places a part on one, reads it first too:
+// the project has none only when the folder has none (reachesUnread).
 // Real app controls in Chromium, folder grants backed by a temporary directory, and the real MCP
 // server to add the sheet the window has not loaded.
 // Run with installed Chrome and Playwright Core, Python 3, and on macOS the Swift toolchain.
@@ -139,8 +141,44 @@ require("../support/async-suite.cjs")(async () => {
     } finally { restore(); await t.close(); }
     return problems;
   }
+  // From a window that has read only the sheet in front, then only the board: each command of keymap.js PROJECT_COMMANDS
+  // that needs the other, as Quick Search starts it, and a part placed there.
+  async function reachesUnread() {
+    const dir = path.join(tmp, "Two"), manifest = path.join(dir, "Board.waffle"), problems = [];
+    let count = 0;
+    fs.cpSync(path.join(root, "mcp/examples/sensor-interface"), dir, {recursive: true});
+    host.pick(manifest);
+    for (const [front, other] of [["schematic", "pcb"], ["pcb", "schematic"]]) {
+      // (The project opens on its first document.)
+      if (front === "pcb") fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace('"order":"e","path":"Sensor', '"order":"A","path":"Sensor'));
+      let ids = null;
+      for (let n = 0; !ids || n < ids.length; n++) {
+        const s = await open(), read = kind => WaffleNavHost.project().documents.some(d => d.kind === kind);
+        try {
+          assert.deepEqual(await s.page.evaluate(() => WaffleNavHost.project().documents.map(d => d.kind)), [front], "the window has read one document");
+          ids ||= ["place a part", ...await s.page.evaluate(need => [...new Set([...[...document.querySelectorAll(".menu-items [data-action]")].map(b => b.dataset.action), ...WaffleKeymap.commands().map(c => c.action || c.id)])]
+            .filter(a => WaffleKeymap.wholeProject(a, need)), other === "pcb" ? "board" : "sheet")];
+          await s.page.evaluate(([id, other]) => {
+            const h = WaffleNavHost, own = WaffleKeymap.command(id);
+            if (id === "place a part") h.placeDef(h.project().library[0], other); else if (own?.run) h.executeKey(own); else h.act(id);
+          }, [ids[n], other]);
+          const reached = test => s.page.waitForFunction(test, other, {timeout: 10000}).then(() => true, () => false);
+          if (!await reached(read) || n === 0 && !await reached(kind => WaffleNavHost.doc().kind === kind && WaffleNavHost.tool() === "place"))
+            problems.push(ids[n] + " with the " + front + " in front: " + await s.page.evaluate(() => WaffleNavHost.lastInfo()));
+          for (const e of s.errors) problems.push(ids[n] + ": page error: " + e.split("\n")[0]);
+          count++;
+        } finally { await s.close(); }
+      }
+      assert.ok(ids.length > 10, "the commands that need the " + other + ": " + ids);
+    }
+    host.pick(path.join(tmp, "Sensor", "Sensor.waffle"));
+    if (!problems.length) console.log("PASS " + count + " starts read the board or the sheet they need");
+    else for (const p of problems) console.error("FAIL " + p);
+    return problems;
+  }
   const failures = [];
   try {
+    failures.push(...await reachesUnread());
     const first = await open();
     const registry = await first.page.evaluate(() => WaffleKeymap.commands().map(c => c.id));
     const unloaded = await state(first.page, "schematic");
@@ -193,7 +231,7 @@ require("../support/async-suite.cjs")(async () => {
           failures.push(id);
           console.error("FAIL " + id + output + ": its dialog or result is up with sheets " + JSON.stringify(got.documents.filter(n => !got.loaded.includes(n))) +
             " not loaded" + (got.missing.length ? " and parts without definitions " + JSON.stringify(got.missing) : "") +
-            ". Require the project closure for this command (WaffleFolderProjectUI DONE, or session.requireClosure before it reads).");
+            ". Require the project closure for this command (keymap.js PROJECT_COMMANDS, 'all', or session.requireClosure before it reads).");
         }
         for (const e of s.errors) console.error("  page error: " + e.split("\n")[0]);
       } finally { await s.close(); }

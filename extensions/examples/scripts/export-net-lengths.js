@@ -12,5 +12,5 @@ const list = [...rows.values()].filter(r => !want || want.has(r.net)).sort((a, b
 const csv = ["Net,Length (mm),Tracks,Vias", ...list.map(r => [JSON.stringify(r.net), r.length.toFixed(3), r.tracks, r.vias].join(","))].join("\n") + "\n";
 // The console saves through the save dialog; a headless run (MCP run_script) has no files.export, so log the CSV instead.
 try { await api.files.export(args?.file || "net-lengths.csv", csv); } catch (e) { console.log(csv); }
-console.log(list.length + " nets, longest " + (list[0] ? list[0].net + " " + list[0].length.toFixed(2) + " mm" : "none"));
+console.log(list.length + (list.length === 1 ? " net" : " nets") + ", longest " + (list[0] ? list[0].net + " " + list[0].length.toFixed(2) + " mm" : "none"));
 return list.map(r => ({net: r.net, length: Math.round(r.length * 1000) / 1000, tracks: r.tracks, vias: r.vias}));

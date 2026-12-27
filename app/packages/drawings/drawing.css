@@ -6,6 +6,11 @@
 .drawing-sheet > strong {grid-row:span 3;align-self:start;padding-top:var(--s-4)}
 .drawing-sheet > input:not([type=checkbox]) {grid-column:2 / span 2}
 .drawing-sheet > .drawing-remove {justify-self:end}
+@container (max-width:219px) {
+  .drawing-sheet {grid-template-columns:auto minmax(0,1fr)}
+  .drawing-sheet > strong {grid-row:span 5}
+  .drawing-sheet > input:not([type=checkbox]) {grid-column:2}
+}
 /* Library fields (.ui-field) at the inspector's dense height. */
 .drawing-sheet input:not([type=checkbox]),.drawing-sheet select,.drawing-note textarea,.drawing-rev input {min-height:var(--ctl-h-sm);min-width:0;width:100%}
 .drawing-note {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:start;gap:var(--s-4);margin:var(--s-4) 0}

@@ -263,11 +263,11 @@ globalThis.WaffleViaStack = (() => {
   }
 
   // ---------------------------------------------------------------- physical geometry
-  // Z positions from WaffleStackup, top surface = 0.
-  function physical(source, defs) {
-    const S = globalThis.WaffleStackup;
+  // Z positions from WaffleStackup, top surface = 0. With a via of the board: in the stack of the region it stands in.
+  function physical(source, defs, via) {
+    const S = globalThis.WaffleStackup, rows = via && source?.kind === "pcb" ? WaffleLayers.stackHere(via, null, source) : null;
     let stack = null;
-    try {stack = source?.kind === "pcb" && S ? S.get(source, defs) : source?.layers ? source : null;} catch {stack = null;}
+    try {stack = rows ? {layers:rows} : source?.kind === "pcb" && S ? S.get(source, defs) : source?.layers ? source : null;} catch {stack = null;}
     if (!stack) stack = S.build(["Signal", "Signal"]);
     const depths = S.layerDepths(stack);
     const layers = depths.map(({row, z}) => ({...row, z, t:row.thickness, copper:S.isCopper(row)}));
@@ -278,12 +278,14 @@ globalThis.WaffleViaStack = (() => {
   const backdrillStop = (bd, stop) => bd.side === "top" ? stop[1] + bd.stubMax : stop[0] - bd.stubMax;
   // Barrel length, aspect ratio and back-drill depth of a via on a board.
   function measure(via, source, defs) {
-    const P = physical(source, defs), [a, b] = spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
-    const top = A ? A.z : 0, bottom = B ? B.z + B.t : P.total, depth = round(bottom - top);
+    const P = physical(source, defs, via), here = source?.kind === "pcb" ? WaffleLayers.holeLayers(via, null, source) : null;
+    const [a, b] = here ? [here[0], here.at(-1)] : spanOf(via), A = P.copper.get(a), B = P.copper.get(b);
+    const top = A ? A.z : 0, bottom = B ? B.z + B.t : here ? top : P.total, depth = round(bottom - top);
     // Microvia aspect ratio is dielectric thickness over hole diameter; others use the plated barrel.
-    const micro = isMicrovia(via, P.keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
-    const out = {depth, top, bottom, dielectric, aspect:via.drill > 0 ? round((micro ? dielectric : depth) / via.drill) : Infinity, physical:P, backdrill:null, backdrills:[], effectiveBarrel:depth};
-    const bds = drillSpans(via, P.keys).filter(s => s.role === "backdrill");
+    const keys = here ? physical(source, defs).keys : P.keys, micro = isMicrovia(via, keys), dielectric = A && B ? round(B.z - (A.z + A.t)) : depth;
+    // keys: the board's copper layers. here: those the via meets where its board region has not all of its span, or null.
+    const out = {keys, here, depth, top, bottom, dielectric, aspect:via.drill > 0 ? round((micro ? dielectric : depth) / via.drill) : Infinity, physical:P, backdrill:null, backdrills:[], effectiveBarrel:depth};
+    const bds = drillSpans(via, keys).filter(s => s.role === "backdrill" && (!here || here.some(k => copperIndex(k) >= copperIndex(s.from) && copperIndex(k) <= copperIndex(s.to))));
     let zTopRem = top, zBotRem = bottom;
     for (const bd of bds) {
       const stop = P.copper.get(bd.stopLayer);
@@ -316,9 +318,8 @@ globalThis.WaffleViaStack = (() => {
   //  -> {ok, messages:[{level:"error"|"warning"|"info", code, text, layer?}], rings, aspect, depth}
   function validate(via, source, opt = {}) {
     const board = opt.board || (source?.kind === "pcb" ? source : null), msgs = [];
-    const say = (level, code, text, layer) => msgs.push({level, code, text, ...(layer ? {layer} : {})});
-    const mm = v => round(v) + " mm";
-    const M = measure(via, source, opt.defs), keys = M.physical.keys, span = layersIn(via, keys), [a, b] = spanOf(via);
+    const say = (level, code, text, layer) => msgs.push(Waffle.units.record({level, code, text, ...(layer ? {layer} : {})}, "text"));
+    const M = measure(via, source, opt.defs), {keys} = M, span = layersIn(via, keys), [a, b] = spanOf(via);
     const profile = opt.profile || board?.fabProfile || null, drill = via.drill || 0;
     if (!(drill > 0)) say("error", "drill", "The via has no drill size.");
     const missing = [via.fromLayer, via.toLayer].filter(k => k != null && !keys.includes(k));
@@ -327,27 +328,27 @@ globalThis.WaffleViaStack = (() => {
     if (ringMin == null) ringMin = ringRule(via, source, opt);
     if (ringMin == null && finite(profile?.annularRing)) ringMin = profile.annularRing;
     const rings = [], least = globalThis.WaffleRules?.kit?.judgement(board).least ?? (v => v);
-    for (const k of span) {
+    for (const k of M.here ?? span) {
       const d = diameterOn(via, k);
       if (!d) {if (backdrilled(via, k)) rings.push({layer:k, ring:null, removed:true}); continue;}
       const ring = round((d - drill) / 2);
       rings.push({layer:k, ring, diameter:d});
-      if (d <= drill + EPS) say("error", "land", "The land on " + k + " (" + mm(d) + ") is not larger than the drill (" + mm(drill) + ").", k);
-      else if (ringMin != null && ring + EPS < least(ringMin, EPS)) say("error", "ring", "Annular ring on " + k + " is " + mm(ring) + ", below the " + mm(ringMin) + " minimum.", k);
+      if (d <= drill + EPS) say("error", "land", ["The land on " + k + " (", d, ") is not larger than the drill (", drill, ")."], k);
+      else if (ringMin != null && ring + EPS < least(ringMin, EPS)) say("error", "ring", ["Annular ring on " + k + " is ", ring, ", below the ", ringMin, " minimum."], k);
     }
     const micro = isMicrovia(via, keys), kind = spanKind(a, b, keys);
     const maxAspect = micro ? (finite(opt.microviaAspect) ? opt.microviaAspect : finite(profile?.microviaAspect) ? profile.microviaAspect : 1)
       : finite(opt.maxAspect) ? opt.maxAspect : finite(profile?.maxAspect) ? profile.maxAspect : 10;
-    if (drill > 0 && !missing.length && M.aspect > maxAspect + EPS) say("error", "aspect", "Aspect ratio " + M.aspect.toFixed(2) + ":1 (" + mm(M.depth) + " / " + mm(drill) + ") exceeds " + maxAspect + ":1" + (micro ? " for a microvia." : "."));
+    if (drill > 0 && !missing.length && M.aspect > maxAspect + EPS) say("error", "aspect", ["Aspect ratio " + M.aspect.toFixed(2) + ":1 (", M.depth, " / ", drill, ") exceeds " + maxAspect + ":1" + (micro ? " for a microvia." : ".")]);
     if (micro) {
       const i = keys.indexOf(a), j = keys.indexOf(b);
       if (!missing.length && j !== i + 1) say("error", "microvia-span", "A microvia must span one dielectric (adjacent copper layers); this one spans " + (j - i) + ".");
-      if (drill > MICRO_DRILL + EPS) say("warning", "microvia-drill", "Laser microvias are usually " + MICRO_DRILL + " mm or smaller; this drill is " + mm(drill) + ".");
+      if (drill > MICRO_DRILL + EPS) say("warning", "microvia-drill", ["Laser microvias are usually ", MICRO_DRILL, " or smaller; this drill is ", drill, "."]);
       if (profile && !profile.microvia) say("error", "capability", (profile.name || "The fab profile") + " does not offer microvias.");
     } else if (kind !== "through" && profile && !profile[kind]) say("error", "capability", (profile.name || "The fab profile") + " does not offer " + kind + " vias.");
     if (profile) {
-      if (finite(profile.viaDrill) && drill + EPS < profile.viaDrill && !micro) say("error", "capability", "Drill " + mm(drill) + " is below the profile minimum " + mm(profile.viaDrill) + ".");
-      if (finite(profile.microviaDrill) && micro && drill + EPS < profile.microviaDrill) say("error", "capability", "Microvia drill " + mm(drill) + " is below the profile minimum " + mm(profile.microviaDrill) + ".");
+      if (finite(profile.viaDrill) && drill + EPS < profile.viaDrill && !micro) say("error", "capability", ["Drill ", drill, " is below the profile minimum ", profile.viaDrill, "."]);
+      if (finite(profile.microviaDrill) && micro && drill + EPS < profile.microviaDrill) say("error", "capability", ["Microvia drill ", drill, " is below the profile minimum ", profile.microviaDrill, "."]);
     }
     const t = ipcOf(via);
     if (t.covered && ipcApplies(via, "top") && via.tent?.top === false || t.covered && ipcApplies(via, "bottom") && via.tent?.bottom === false)
@@ -356,7 +357,7 @@ globalThis.WaffleViaStack = (() => {
       if (!t.viaInPad) say("warning", "via-in-pad", "Via-in-pad should be filled and capped (IPC-4761 Type VII) so solder does not wick into the hole.");
       if (profile && !profile.viaInPad) say("error", "capability", (profile.name || "The fab profile") + " does not offer via-in-pad.");
     }
-    if (t.sided && t.covered && drill > 0.5 + EPS) say("warning", "tent-size", "Tenting holes above 0.5 mm is unreliable; consider plugging or filling.");
+    if (t.sided && t.covered && drill > 0.5 + EPS) say("warning", "tent-size", ["Tenting holes above ", .5, " is unreliable; consider plugging or filling."]);
     const rawBds = [];
     if (via?.backdrill != null) {
       const bd = via.backdrill;
@@ -388,9 +389,9 @@ globalThis.WaffleViaStack = (() => {
         else if (!isCopper(bd.toLayer) || !span.includes(bd.toLayer)) say("error", "backdrill", "Choose a " + bd.side + " stop layer inside the via span.");
         else if (!mb) say("warning", "backdrill", "The " + bd.side + " stop layer leaves no copper layer to remove.");
         else {
-          if (mb.drill + EPS < drill + 0.15) say("warning", "backdrill", "Back-drill " + mm(mb.drill) + " (" + mb.side + ") should be at least 0.15–0.25 mm larger than the via drill (" + mm(drill) + ").");
-          if (!mb.severs) say("error", "backdrill", "A stub limit of " + mm(mb.stubMax) + " leaves layer " + (mb.side === "bottom" ? mb.from : mb.to) + " connected; reduce the stub or move the stop layer.");
-          say("info", "backdrill", "Back-drill from the " + mb.side + " " + mm(mb.depth) + " deep, removing " + mb.from + (mb.to !== mb.from ? "–" + mb.to : "") + "; stub ≤ " + mm(mb.stubMax) + ".");
+          if (mb.drill + EPS < drill + 0.15) say("warning", "backdrill", ["Back-drill ", mb.drill, " (" + mb.side + ") should be at least ", 0.15, " to ", 0.25, " larger than the via drill (", drill, ")."]);
+          if (!mb.severs) say("error", "backdrill", ["A stub limit of ", mb.stubMax, " leaves layer " + (mb.side === "bottom" ? mb.from : mb.to) + " connected; reduce the stub or move the stop layer."]);
+          say("info", "backdrill", ["Back-drill from the " + mb.side + " ", mb.depth, " deep, removing " + mb.from + (mb.to !== mb.from ? "–" + mb.to : "") + "; stub ≤ ", mb.stubMax, "."]);
         }
       }
       const bds = backdrillsOf(via);
@@ -793,7 +794,7 @@ globalThis.WaffleViaStack = (() => {
         let M = null;
         try {M = measure(v, doc, defs);} catch {M = null;}
         const limit = micro ? Number(r.microviaAspect) || 1 : Number(r.maxAspect) || 10;
-        if (M && M.aspect > limit + EPS) flag(r, {id:v.id, title, what:"Aspect ratio", detail:"Aspect ratio " + M.aspect.toFixed(2) + ":1 (" + round(micro ? M.dielectric : M.depth) + " mm / " + round(v.drill) + " mm) exceeds " + limit + ":1" + (micro ? " for a microvia" : ""), at});
+        if (M && M.aspect > limit + EPS) flag(r, {id:v.id, title, what:"Aspect ratio", detail:["Aspect ratio " + M.aspect.toFixed(2) + ":1 (", micro ? M.dielectric : M.depth, " / ", v.drill, ") exceeds " + limit + ":1" + (micro ? " for a microvia" : "")], at});
       }
       if (c && st.ok && st.method === "controlled-depth" && !r.allowDepth) flag(r, {id:v.id, title, what:"Drill depth", detail:L(a) + "–" + L(b) + " needs a controlled-depth drill in the " + hdiName(c) + " build-up; use stacked microvias or a drill pair the build-up offers", at});
       if (st.skip && micro && r.allowSkip === false) flag(r, {id:v.id, title, what:"Skip via", detail:"A laser via over two dielectrics (skip via) is not allowed by the rule", at});
@@ -910,7 +911,7 @@ globalThis.WaffleViaStack = (() => {
     const name = String(raw.name ?? "").trim();
     if (!name || name.length > 128) throw Error("Each via template needs a name of up to 128 characters.");
     const t = {id:typeof raw.id === "string" && raw.id && raw.id.length <= 128 ? raw.id : newId(), name};
-    const len = (k, min = 0, max = 50) => {const v = raw[k]; if (v == null) return; if (!finite(v) || v < min || v > max) throw Error(name + ": " + k + " must be between " + min + " and " + max + " mm."); t[k] = round(v);};
+    const len = (k, min = 0, max = 50) => {const v = raw[k]; if (v == null) return; if (!finite(v) || v < min || v > max) throw Waffle.units.refusal([name + ": " + k + " must be between ", min, " and ", max, "."]); t[k] = round(v);};
     len("diameter", 0.01); len("drill", 0.01);
     if (!(t.diameter > 0 && t.drill > 0)) throw Error(name + ": a template needs a diameter and a drill.");
     if (t.drill >= t.diameter) throw Error(name + ": the drill must be smaller than the diameter.");
@@ -1084,7 +1085,7 @@ globalThis.WaffleViaStack = (() => {
   function exportLibrary(doc) {return JSON.stringify({format:"atrium-via-templates", version:1, ...cleanLibrary(library(doc))}, null, 2);}
   // The templates of a via template file. It can have any name of a layer.
   function readLibrary(text) {
-    const raw = typeof text === "string" ? JSON.parse(text) : text;
+    const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "via template file") : text;
     if (raw?.format !== "atrium-via-templates") throw Error("Choose a Waffle via template file.");
     return cleanLibrary(WaffleLayers.readSettings({viaTemplates:raw}).viaTemplates);
   }
@@ -1153,7 +1154,7 @@ globalThis.WaffleViaStack = (() => {
   // heights scale proportionally from the stack so thin copper stays visible and
   // the via cross-section fills its vertical stage naturally.
   function section(via, source, defs, o = {}) {
-    const fmt = o.format || (v => round(v) + ""), P = physical(source, defs), M = measure(via, source, defs);
+    const fmt = o.format || (v => round(v) + ""), M = measure(via, source, defs), P = M.physical;
     const rows = P.layers.filter(l => l.t > 0 && l.type !== "Overlay" && l.type !== "Surface Finish");
     const W = 340, X0 = 42, X1 = 200, cx = (X0 + X1) / 2, RX = 208;
     const dielTotal = rows.filter(l => !l.copper && l.type !== "Solder Mask").reduce((s, l) => s + l.t, 0) || 1;

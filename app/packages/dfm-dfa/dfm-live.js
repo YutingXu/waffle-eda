@@ -42,8 +42,8 @@ globalThis.WaffleDFMLive = (() => {
     }
     if (!limits) { h.info("No fab preset is available to check against."); return; }
     const result = run(D, h, doc, limits, D.cacheFor(doc));
-    M.show(h.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: D.messages(result, doc), rerun: () => h.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
-    h.info("DFM: " + result.counts.error + " errors, " + result.counts.warning + " warnings (" + result.ms + " ms).");
+    M.show(h.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", messages: D.messages(result, doc, h.units?.()), rerun: () => h.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false});
+    h.info("DFM: " + G.WaffleI18n.plural(result.counts.error, "error") + ", " + G.WaffleI18n.plural(result.counts.warning, "warning") + " (" + result.ms + " ms).");
   }
   const attach = h => h.registerAction?.("dfm-check", () => checkBoard(h).catch(e => h.info(e.message)));
 

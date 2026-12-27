@@ -154,13 +154,13 @@ globalThis.WaffleExtensionRegistry = (() => {
     try {
       const u = checkUrl(url, "registry URL");
       const bytes = await get(u.href, MAX_INDEX, "extension index", "error");
-      state = {index: validateIndex(JSON.parse(new TextDecoder().decode(bytes)), u.href), origin: u.href, error: null};
+      state = {index: validateIndex(globalThis.Waffle.readJSON(new TextDecoder().decode(bytes), "extension index"), u.href), origin: u.href, error: null};
     } catch (e) { state = {index: null, origin: url, error: e.message}; throw e; }
     return {configured: true, index: state.index};
   }
   // A local index file (no network): download URLs in it must be absolute.
   function loadIndexText(text) {
-    state = {index: validateIndex(JSON.parse(String(text)), null), origin: "file", error: null};
+    state = {index: validateIndex(globalThis.Waffle.readJSON(text, "extension index"), null), origin: "file", error: null};
     return state.index;
   }
 
@@ -178,7 +178,7 @@ globalThis.WaffleExtensionRegistry = (() => {
     const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
     const file = {name: zip ? "package.zip" : "package.waffle-extension", arrayBuffer: async () => bytes.slice().buffer, text: async () => new TextDecoder().decode(bytes)};
     const files = await X.packageFromFiles([file]);
-    const manifest = JSON.parse(files["waffle-extension.json"]);
+    const manifest = globalThis.Waffle.readJSON(files["waffle-extension.json"], "extension manifest");
     X.validateManifest(manifest, files);
     if (manifest.id !== entry.id || manifest.version !== entry.version) throw Error(entry.name + ": the package is " + manifest.id + " " + manifest.version + ", not " + entry.id + " " + entry.version + ". Nothing was installed.");
     const a = [...(manifest.permissions || [])].sort(), b = [...entry.permissions].sort();

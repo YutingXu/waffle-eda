@@ -84,7 +84,7 @@ globalThis.WaffleAutosave = (() => {
   const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};
   // Why a snapshot was taken, what it holds and whether it was saved.
-  const facts = m => ({reason: REASONS[m.reason] || m.label || m.reason, objects: (m.items || 0).toLocaleString() + " objects", state: m.dirty ? "unsaved changes" : "saved"});
+  const facts = m => ({reason: REASONS[m.reason] || m.label || m.reason, objects: (m.items || 0).toLocaleString() + (m.items === 1 ? " object" : " objects"), state: m.dirty ? "unsaved changes" : "saved"});
 
   function create(env = {}) {
     const G = globalThis, now = env.now || (() => Date.now()), perf = () => G.performance?.now?.() ?? Date.now();

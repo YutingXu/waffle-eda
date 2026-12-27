@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
+if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 
 globalThis.WaffleConnectivity = (() => {
   const A=Waffle, EPS=1e-6; // one nanometre, in model millimetres
@@ -519,8 +520,7 @@ globalThis.WaffleConnectivity = (() => {
   function builder(doc,defs,cut){
     const b={entities:[],features:[],excluded:0,unassigned:0};
     const {index,padLayer}=WaffleLayers, {hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
-    let copperKeys;
-    const copper=()=>copperKeys??=globalThis.WaffleStackup?.copperLayers(doc,defs)||["Top","Bottom"];
+    const copper=globalThis.WaffleLandContours.copperLookup(doc,defs);
     // Drill-only pads have no copper that could take part in the connectivity check.
     const drillOnly = i => i.kind === "pad" && (i.holeOnly ||
       !hasPadRows(i) && WaffleResolvedLand.geometry(i)?.holeOnly);
@@ -566,7 +566,7 @@ globalThis.WaffleConnectivity = (() => {
         points.push(line[0]);if(!A.same(line[0],line.at(-1)))points.push(line.at(-1));
       }else{
         // A back-drill removes the land and barrel beyond its stop layer (WaffleViaStack.padOn, as DRC).
-        for(const key of i.kind==="via"&&i.backdrill?copper():padPlanes(i,declared,copper)){
+        for(const key of i.kind==="via"&&i.backdrill&&!copper.here(i,parent)?copper():padPlanes(i,declared,copper,parent)){
           const plane=key==null?-1:index(key);
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);

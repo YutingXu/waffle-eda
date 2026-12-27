@@ -10,7 +10,7 @@ const {load, defsOf: defsFor, wire, nl, altiumRec} = require("./support/helpers.
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 
 load([
-  "model", "parts", "sch-objects", "sch-harness", "sch-appearance", "sch-place",
+  "model", "parts", "sch-objects", "sch-harness", "sch-appearance", "edit-selection", "sch-place",
   "multichannel", "hierarchy", "sheet-connections", "sheet-sync", "channel-tabs",
   "erc", "eco", "annotate", "pcb-annotate", "import-link", "altium-records", "sch-import",
   "rules", "project-rules"

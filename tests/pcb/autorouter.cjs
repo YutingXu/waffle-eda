@@ -397,7 +397,7 @@ test("the Blob and file workers route without page globals", () => {
       };
       scope.importScripts("autorouter-worker.js");
     }
-    scope.onmessage({data: {type: "route", id: 7, job: JSON.parse(JSON.stringify(prep.job))}});
+    scope.onmessage({data: {type: "solve", id: 7, job: JSON.parse(JSON.stringify(prep.job))}});
     assert.equal(posted[0].type, "ready");
     assert.equal(posted.at(-1).type, "result", posted.at(-1).message);
     assert.equal(posted.at(-1).id, 7);

@@ -863,6 +863,7 @@ async function runRegressionTests() {
     st.mirror = true;
     far.value = "1mOhm";
     assert.equal(PP.tiles.diff(doc, defs, st, {project}, [far.id]), null, `tileDiffSteps relinks on partRoleChanged under rule-driven auto (kinds=${kindAuto})`);
+    U.record(project, {doc, items: [far]});
 
     // folderPourDependencies (needsSheets) recognizes rule-driven auto
     const savedHost = G.WaffleNavHost;

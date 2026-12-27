@@ -270,7 +270,7 @@ globalThis.WaffleSchChannels = (() => {
 
   function collectUsedRefs(project, doc, excludeIds = null) {
     const used = new Set();
-    for (const d of project?.documents || [doc]) {
+    for (const d of project ? A().everyDocument(project) : [doc]) {
       if (d?.kind !== "schematic") continue;
       for (const item of d.items || []) {
         if (item.kind === "part" && item.ref && !(d === doc && excludeIds?.has(item.id))) {
@@ -3135,7 +3135,7 @@ globalThis.WaffleSchChannels = (() => {
       let result;
       const ok = cmd.edit(() => {
         result = applyPlan(HOST.project(), HOST.doc(), plan, {defs: HOST.defs()});
-      }, "Repeat " + plan.count + " channels", () => [...touched, ...(result?.wired || [])]);
+      }, "Repeat " + plural(plan.count, "channel"), () => [...touched, ...(result?.wired || [])]);
       if (ok === false) return;
       closeSession(true);
 
@@ -3148,7 +3148,7 @@ globalThis.WaffleSchChannels = (() => {
 
     // Enter repeats from any field, as the Repeat button does.
     card.addEventListener("keydown", e => {
-      if (e.key !== "Enter" || e.isComposing || e.target?.closest?.("button,select")) return;
+      if (e.key !== "Enter" || e.target?.closest?.("button,select")) return;
       e.preventDefault();
       commit();
     });
@@ -3172,6 +3172,7 @@ globalThis.WaffleSchChannels = (() => {
     host.registerAction("sch-toggle-channel-collapse", () => toggleGroupCollapse(groupToStack()));
 
     if (unbindEvents) return;
+    const NC = G.WaffleNavCommon;
     // follow: a replace of the same project (followReplace, from cancel(replaced)). The picker, the repeater and the
     // group card follow it onto the new project, else they end.
     const onDocChange = follow => {
@@ -3202,7 +3203,7 @@ globalThis.WaffleSchChannels = (() => {
       labelQueued = true;
       queueMicrotask(() => {
         labelQueued = false;
-        G.WaffleNavCommon?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
+        NC?.setMenuLabel?.("sch-repeat-channels", repeatLabel(host.doc?.(), host.defs?.(), host.selection?.()));
       });
     };
     const offDoc = host.on?.("document", () => { onDocChange(); syncMenuLabel(); });
@@ -3227,27 +3228,19 @@ globalThis.WaffleSchChannels = (() => {
         const padX = touch ? 12 : 2, padY = touch ? 13 : 2;
         return lastPillBoxes.find(p => p.docId === d.id && sx >= p.rect[0] - padX && sx <= p.rect[0] + p.rect[2] + padX && sy >= p.rect[1] - padY && sy <= p.rect[1] + p.rect[3] + padY) || null;
       };
-      // The labels and Stack buttons take a press with any tool in hand, unless it holds something to put down (editor.js liveTools).
-      host.addLiveTool?.({name: "channel label", live: () => false, get tool() { return HOST.tool(); },
-        at: (p, scale, e) => e && pillAt(e) ? {grip: true} : null,
-        press(p, e) {
-          const pill = pillAt(e);
-          if (pill?.action === "toggle-collapse") toggleGroupCollapse(pill.groupId);
-          else if (pill) openGroupPopover(pill.groupId, pill.channelId);
-          return !!pill;
-        }});
       const onDown = e => {
-        if (explosion && !explosion.reduced) {
-          const pane = activePane();
-          if (pane && e.target === pane.canvas) stopExplosion();
-        }
-        const openCard = groupPopover?.card || session?.card;
+        const pane = activePane(), onCanvas = !!pane && e.target === pane.canvas;
+        if (onCanvas && explosion && !explosion.reduced) stopExplosion();
+        const pill = pillAt(e), openCard = groupPopover?.card || session?.card;
+        const took = NC.press(HOST, e, pill && (() => {
+          if (pill.action === "toggle-collapse") toggleGroupCollapse(pill.groupId);
+          else openGroupPopover(pill.groupId, pill.channelId);
+        }));
+        if (took) return;
         if (openCard && !insideCard(openCard, e.target)) {
-          const pane = activePane();
-          const onCanvas = !!pane && e.target === pane.canvas;
           // A press that pans or zooms the canvas (another button, touch, the Pan tool or its key) leaves the card open.
           const panning = onCanvas && (HOST.panHeld?.() || e.button !== 0 || e.pointerType === "touch" || HOST.tool?.() === "pan");
-          if (!panning && !pillAt(e)) {
+          if (!panning) {
             if (groupPopover) closeGroupPopover();
             if (session) closeSession();
           }

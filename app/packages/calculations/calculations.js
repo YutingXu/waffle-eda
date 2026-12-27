@@ -42,7 +42,7 @@ globalThis.WaffleCalculations = (() => {
       if (signal?.aborted) throw abort();
       return graph().task(task);
     });
-    pool ||= G.WaffleWorkerPool.get("calculations", source, {size: 1, watchdogMs: 5000, crash: "fail"});
+    pool ||= G.WaffleWorkerPool.get("calculations", source, {size: 1, watchdogMs: 5000});
     const work = pool.run(task);
     const cancel = () => work.cancel?.();
     signal?.addEventListener?.("abort", cancel, {once: true});

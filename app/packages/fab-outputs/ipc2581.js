@@ -172,7 +172,7 @@ globalThis.WaffleIPC2581 = (() => {
       return [{...g, hits: g.hits.filter(h => !h.endpoints)}, {...g, hits: slots, slots: true}].filter(row => row.hits.length);
     }), drillLayer = new Map();
     for (const g of groups) {
-      const from = copperName(model.stack[g.span[0]]), to = copperName(model.stack[g.span[1]]), last = model.stack.length - 1;
+      const from = copperName(model.stack[g.stated[0]]), to = copperName(model.stack[g.stated[1]]), last = model.stack.length - 1;
       const kind = g.backdrill ? "BACKDRILL" : g.laser ? "LASER" : !g.plated ? "NPTH" : "PTH";
       let name = (g.slots ? "SLOT_" : "DRILL_") + kind + "_" + from + "_" + to + (g.region ? "_" + ident(g.region.name).toUpperCase() : "");
       while (layerDefs.some(l => l.name === name)) name += "_";
@@ -438,10 +438,18 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
-    // A via net point is exposed where the solder mask film plots an opening for it.
-    const opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
+    // A via net point is exposed where the solder mask film plots an opening for it, or the coverlay has one.
+    const exposed = {Top: FO.exposedAt(model, "Top"), Bottom: FO.exposedAt(model, "Bottom")}, opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
     if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
       for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
+    // The faces of the board a land shows on: that of Top or Bottom, and for an inner layer those where it is the outer one of
+    // the region its hole lies in, or of the whole stack.
+    const regions = WaffleLayers.regionsOf(doc), holeKey = f => f.sourceId + "\0" + (f.instance ?? ""), centres = new Map(regions && model.drills.map(h => [holeKey(h), h.at]));
+    const facesOf = (key, f) => {
+      if (key === "Top" || key === "Bottom") return [key];
+      const copper = regions?.regionAt(centres.get(holeKey(f)) ?? f.at)?.copper ?? model.stack;
+      return [...(copper[0] === key ? ["Top"] : []), ...(copper.at(-1) === key ? ["Bottom"] : [])];
+    };
     const useOf = f => isVia(f) ? "VIA" : f.use === "pad" ? "TERMINATION" : null;
     for (const L of layerDefs) {
       if (L.fn === "DRILL" || L.fn === "ROUT") continue;
@@ -469,9 +477,11 @@ globalThis.WaffleIPC2581 = (() => {
           const pinRef = pin ? tag("PinRef", {componentRef: f.ref, pin}) : "";
           set("pad|" + net + "|" + use, clear ? {polarity: "NEGATIVE"} : {net: net || undefined, padUsage: use || undefined}).pads.push("<Pad>" + rotation(-g.angle) + tag("Location", at) + tag("StandardPrimitiveRef", {id}) + pinRef + "</Pad>");
           stats.pads++;
-          if (cu && net && (L.key === "Top" || L.key === "Bottom") && options.phyNets !== false) {
+          const faces = cu && net && options.phyNets !== false ? facesOf(L.key, f) : [];
+          if (faces.length) {
             if (!phy.has(net)) phy.set(net, []);
-            const via = isVia(f), tented = via && !opened.has(openingKey(L.key, f));
+            // (A pad on Top or Bottom is exposed; one on an inner layer only where it is opened.)
+            const via = isVia(f), tented = (via || faces[0] !== L.key) && !faces.some(face => opened.has(openingKey(face, f)) || exposed[face](f.at));
             phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }

@@ -20,9 +20,7 @@
       return {result:{...result,publication:{options,maxBytes:G.WaffleButter.fileByteLimit}}};
     const worker=await G.WaffleLazy.need("WaffleTranslatorClient");
     const folder=host?.folderProject?.();
-    const check=()=>{
-      if (!ctx.isCurrent()) throw Object.assign(Error("The project changed before ODB++ output started."),{code:"stale_source"});
-    };
+    const check=G.WaffleProjectSession.exportCheck(ctx.isCurrent);
     check();
     await folder?.ensureDocument(target.id,{purpose:"ODB++ fabrication"});
     check();

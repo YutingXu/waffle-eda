@@ -18,7 +18,8 @@ globalThis.WaffleGerberOverlay = (() => {
     dx: 0,
     dy: 0,
     project: null,
-    doc: null
+    doc: null,
+    unread: 0         // messages of the last load about files that it could not read
   };
 
   let hostRef = null;
@@ -326,17 +327,22 @@ globalThis.WaffleGerberOverlay = (() => {
     invalidateOverlay(wasActive !== state.active);
   }
 
-  let loadGen = 0;
+  // A load ends the one before it, its reads too. What it returns says whether this load is still wanted.
+  let load = new AbortController(), target = null; // target: what the newest load is for
   function beginLoad() {
-    const current = U()?.captureTarget(), gen = ++loadGen;
-    return () => gen === loadGen && (!current || current());
+    load.abort();
+    load = new AbortController();
+    target = U()?.captureTarget();
+    const {signal} = load;
+    return Object.assign(() => !signal.aborted && (!target || target()), {signal});
   }
   async function loadRawFiles(items, current = beginLoad()) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
     if (!parser?.camUI || !current()) return [];
-    const out = await parser.camUI.parseCamItems(items, {isStale: () => !current()});
+    const out = await parser.camUI.parseCamItems(items, {signal: current.signal, isStale: () => !current()});
     if (!current()) return [];
     if (out.parsed.length) setEntries(out.parsed);
+    state.unread = out.errors.length;
     (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
     return out.parsed;
   }
@@ -352,17 +358,17 @@ globalThis.WaffleGerberOverlay = (() => {
   async function loadFromPCB(current = beginLoad()) {
     await G.WaffleLazy?.need?.(["WaffleFabOutputs", "WaffleGerberParser"]);
     if (!current()) return [];
-    const { project, doc } = activeDocAndProject();
+    const { host, project, doc } = activeDocAndProject();
+    // A move in the hand goes back first; a drop that waits for the router lands, which is a new revision to hold.
+    host?.putMoveBack?.();
+    target = U().captureTarget();
     if (!project || !doc) {
       G.WaffleNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
       return [];
     }
     const pkg = FAB().build(project, doc);
     const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
-    const entries = await Promise.all(cam.map(f => P().parseFileAsync(f.name, f.content)));
-    if (!current()) return [];
-    if (entries.length) setEntries(entries);
-    return entries;
+    return loadRawFiles(cam, current);
   }
 
   // The panel is a card in the active canvas stage, placed clear of the canvas controls by the pane host
@@ -420,12 +426,14 @@ globalThis.WaffleGerberOverlay = (() => {
       invalidateOverlay(false);
     });
 
-    const dxStepper = kit.stepper({ value: String(state.dx), step: 0.05, unit: "mm", label: "Datum X offset" });
-    const dyStepper = kit.stepper({ value: String(state.dy), step: 0.05, unit: "mm", label: "Datum Y offset" });
+    // The offsets are kept in mm, and shown and typed in the project's unit.
+    const U = Waffle.units, unit = U.normal(activeDocAndProject().host?.units?.()), step = unit === "mil" ? "any" : 0.05, increment = unit === "mil" ? 1 : 0.05;
+    const offset = (key, label) => kit.stepper({ value: String(U.value(state[key], unit)), step, increment, unit, label });
+    const dxStepper = offset("dx", "Datum X offset"), dyStepper = offset("dy", "Datum Y offset");
     const wireStep = (node, key) => {
       const inp = node.querySelector("input");
       const update = () => {
-        const v = Number(inp?.value);
+        const v = U.toMm(Number(inp?.value), unit);
         if (Number.isFinite(v)) { state[key] = v; invalidateOverlay(false); }
       };
       node.addEventListener("change", update);
@@ -481,7 +489,7 @@ globalThis.WaffleGerberOverlay = (() => {
     stage.append(panel);
     G.WafflePaneHost.watchCard(panel, panel.body, { follow: true });
 
-    panelUi = { panel, activeInput, modeSeg, originSel, opacitySlider, dxStepper, dyStepper, layerList, footViewerBtn, footDiffBtn };
+    panelUi = { panel, activeInput, modeSeg, originSel, opacitySlider, dxStepper, dyStepper, unit, layerList, footViewerBtn, footDiffBtn };
     return panelUi;
   }
 
@@ -495,8 +503,9 @@ globalThis.WaffleGerberOverlay = (() => {
     panelUi.originSel.value = state.originMode;
     const dxInp = panelUi.dxStepper.querySelector("input");
     const dyInp = panelUi.dyStepper.querySelector("input");
-    if (dxInp) dxInp.value = String(state.dx);
-    if (dyInp) dyInp.value = String(state.dy);
+    const show = v => String(Waffle.units.value(v, panelUi.unit));
+    if (dxInp) dxInp.value = show(state.dx);
+    if (dyInp) dyInp.value = show(state.dy);
     panelUi.footViewerBtn.disabled = !state.layers.length;
     panelUi.footDiffBtn.disabled = !state.layers.length;
 
@@ -587,8 +596,8 @@ globalThis.WaffleGerberOverlay = (() => {
       const host = hostRef || G.WaffleNavHost, hasBoard = !!activeDocAndProject().doc;
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
       return void open({ showPanel: true }).then(opened => {
-        if (!opened) return;
-        if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
+        if (!opened || state.unread) return; // the load has said what it could not read
+        if (state.layers.length) host?.info?.("Gerber overlay: " + WaffleI18n.plural(state.layers.length, "layer") + " generated from this board.");
         else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
       }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));
     }
@@ -610,7 +619,7 @@ globalThis.WaffleGerberOverlay = (() => {
   }
 
   function resetForProjectSwitch() {
-    loadGen++;
+    load.abort();
     const wasActive = state.active;
     state.layers = [];
     state.active = false;

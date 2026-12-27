@@ -34,6 +34,21 @@ function check(label) {
   const hints=(p,s,defs)=>I.analyze(p,s,defs,{checks:["singlePin","floatingInput","netTypo"]}).insights.map(i=>[i.key,i.message,i.at]);
   assert.deepEqual(hints(project,d,defs),hints(copy,other,ds),label+" Insights");
 }
+// The editor's own reads compile sheets that are not recorded yet as they are: before the history has its first state,
+// and while an edit waits to be recorded. Its revision says how long that holds, and nobody else is given it.
+const compiled=()=>H.compileCached(project,{defs,host}), separately=()=>{const copy=A.clone(project);return content(H.compile(copy,{defs:definitions(copy)}));};
+function unrecorded(label) {
+  assert.equal(U.hierarchyVersion(project),null,"control: not recorded, "+label);
+  const once=compiled(); assert.deepEqual(content(once),separately(),label);
+  assert.equal(compiled(),once,label+": compiled once"); assert.notEqual(H.compileCached(project,{defs}),once,label+": not shared with others");
+  assert.ok(H.sheetNets(project,sheet(ids[2]),defs,host).byPin,label+": a sheet's nets");
+  return once;
+}
+{
+  const cold=unrecorded("before the first state"), tag=sheet(ids[2]).items.find(x=>x.kind==="netlabel"), text=tag.text;
+  tag.text="UNRECORDED"; revision++; assert.notEqual(unrecorded("changed before the first state"),cold);
+  tag.text=text; revision++; assert.deepEqual(content(unrecorded("put back")),content(cold));
+}
 U.mark(project); U.prime();
 const s=sheet(ids[2]), stable=sheet(ids[3]), part=s.items.find(x=>x.kind==="part"), label=s.items.find(x=>x.kind==="netlabel");
 let e=A.sheetEntry(project,s,defs);
@@ -50,6 +65,12 @@ assert.ok(moved.some(i=>i.kind==="wire"),"the attached wires are reported");
 assert.equal(A.sheetEntry(project,stable,defs),stableEntry);
 check("transform");
 edit(()=>{label.text="RENAMED_NET";},{doc:s,items:[label]}); check("rename");
+{
+  const recorded=compiled(), mark=U.mark(project);
+  label.text="WAITING"; U.checkpoint(history,future,mark); U.touch(project); revision++;
+  const waiting=unrecorded("an edit that waits to be recorded"); assert.notEqual(waiting,recorded);
+  U.record(project,{doc:s,items:[label]}); assert.notEqual(compiled(),waiting,"recorded: compiled for its versions"); check("recorded after a wait");
+}
 edit(()=>{s.sourceName="Imported.SchDoc";},{doc:s,items:[]}); check("source net naming");
 const sym=project.documents[0].items.find(i=>i.kind==="sheetsymbol");
 edit(()=>{sym.sheet=stable.id; sym.entries[0].name="NEW_PORT";},{doc:project.documents[0],items:[sym]}); check("rewire hierarchy");
