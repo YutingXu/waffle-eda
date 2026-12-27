@@ -321,6 +321,11 @@ function parseOneAltiumSheet(bytesOrText, name) {
 // ------------------------------------------------------------------ KiCad .kicad_sch reader
 
 const kPlain = K.plain;
+// A pin name's overbar per character, as Altium and Waffle spell it (R\S\T\): KiCad's ~{RST}, and Altium's \RST,
+// where one backslash at the start bars the whole name.
+const overlined = s => s.replace(/[^\\]/gu, "$&\\");
+const kPinName = s => K.unescape(s).replace(/~\{([^}]*)\}/g, (_, name) => overlined(name));
+const barred = s => /^\\[^\\]/.test(s) ? overlined(s.replace(/\\/g, "")) : s;
 
 // A library pin (Y up) placed by a symbol at (sx, sy), in the sheet's Y-down frame.
 function kicadPinWorld(px, py, sx, sy, kaDeg, mirror) {
@@ -419,7 +424,7 @@ function parseOneKicadSheet(text) {
         for (const p of kids(sec.s, "pin")) {
           const pa = kid(p, "at");
           const [wx, wy] = pa ? kicadPinWorld(+pa[1], +pa[2], sx, sy, ka, mirror) : [r4(sx), r4(sy)];
-          const pName = kPlain(val(p, "name") ?? ""), pNum = String(val(p, "number") ?? ""), isHid = hidden(p);
+          const pName = kPinName(val(p, "name") ?? ""), pNum = String(val(p, "number") ?? ""), isHid = hidden(p);
           const rawType = String(p[1] || "");
           pins.push({
             number:pNum,
@@ -813,7 +818,7 @@ function compareSchematics(want, got, opts = {}) {
       gUsed.add(gc.pins.indexOf(gp));
       pinResult.compared++;
       const label = wc.ref + "." + wp.number;
-      if (checkPinNames && (wp.name || "") !== (gp.name || "")) {
+      if (checkPinNames && barred(wp.name || "") !== barred(gp.name || "")) {
         pinResult.wrongName.push(label + ": want " + JSON.stringify(wp.name) + ", got " + JSON.stringify(gp.name));
       }
       if (checkElectrical && wp.electrical !== gp.electrical) {

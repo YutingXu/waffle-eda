@@ -60,15 +60,6 @@ globalThis.WaffleECOView = (() => {
   }
   let pendingOpen=null;
   function open(ctx,o={}){
-    if(o.settings&&globalThis.WaffleProjectWindowClient?.isMirror?.()){
-      const client=globalThis.WaffleProjectWindowClient;
-      if(typeof client.forward==="function"){
-        Promise.resolve(client.forward("tool-action",{action:"sync-settings",args:{docId:ctx?.doc?.id||null}})).catch(err=>{
-          ctx?.info?.(err?.message||"Open Sync settings from the main project window.");
-        });
-      }else ctx?.info?.("Open Sync settings from the main project window.");
-      return null;
-    }
     const proj=()=>ctx.currentProject?.()||ctx.project;
     const project=proj(),sheets=project.documents.filter(d=>d.kind==="schematic"),boards=project.documents.filter(d=>d.kind==="pcb");
     if(!sheets.length||!boards.length){ctx.info("Add a schematic and a board to compare.");return null;}
@@ -82,8 +73,6 @@ globalThis.WaffleECOView = (() => {
       isCurrent: ctx.isCurrent,
       title:directionInit==="sch"?"Update schematics from PCB":"Update PCB from schematics",
       scope:"any",
-      requiresWriter:true,
-      action:directionInit==="sch"?"eco-reverse":"eco",
       args:{reverse:directionInit==="sch",docId:ctx.doc?.id||null},
       defaultHost:"float",
       preferredDockArea:"right",
@@ -105,7 +94,7 @@ globalThis.WaffleECOView = (() => {
         mountClose?.();
       }
     });
-    // A Mirror forwards the request and never builds: do not keep its context alive.
+    // An open that built nothing does not keep its context alive.
     const release=()=>{if(pendingOpen===handoff)pendingOpen=null;};
     Promise.resolve(opened).then(release,release);
     return opened;
@@ -246,7 +235,7 @@ globalThis.WaffleECOView = (() => {
         const f=await ctx.pickFile([".waffle-eco"],{doc:tDoc()});if(!f)return;
         const text=await f.text();
         if(!isOpen()||token!==planToken||ctx.isCurrent?.()===false)return;
-        const r=reopen(proj(),JSON.parse(text));
+        const r=reopen(proj(),globalThis.Waffle.readJSON(text,"ECO file"));
         direction=r.plan.direction;boardId=r.plan.board;scope=choiceOf(r.plan.scope,boardId);populateDocs();
         planToken++;current=r.plan;matchDecisions=current.options.matchDecisions||[];planScope=JSON.stringify([scope,boardId,direction]);
         if(current.review?.pending)matchBox.open=true;
@@ -351,7 +340,7 @@ globalThis.WaffleECOView = (() => {
     let validate=null,run2=null,footStart=null,footEnd=null;
     const doValidate=()=>{
       try{runValidate();render();
-        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":"All "+checked.applied+" ticked changes can be executed."));
+        say(checked.error||(warned.length?warned.length+" thing"+(warned.length===1?"":"s")+" to know before Execute (above).":checked.applied===1?"The ticked change can be executed.":"All "+checked.applied+" ticked changes can be executed."));
       }catch(e){say(e.message);}
     };
     let confirmArmed=false;
@@ -591,7 +580,7 @@ globalThis.WaffleECOView = (() => {
       }
       const sameSource=duplicates([...r.sources.map(s=>s.ref), ...ms.filter(m=>!reviewed.has(m.source)).map(m=>m.sourceRef)]);
       const sameTarget=duplicates([...r.targets.map(t=>t.ref), ...ms.filter(m=>!targets.has(m.target)).map(m=>m.targetRef)]);
-      const at=point=>point?" ("+point.map(n=>+n.toFixed(2)).join(", ")+" mm)":"";
+      const at=point=>point?" "+Waffle.units.sentence([Waffle.units.point(point,2)],ctx.units):"";
       const coordinates=(row,repeated)=>repeated.has(up(row.ref))?at(row.at):"";
       const name=t=>[t.ref,t.value,t.footprint].filter(Boolean).join(" · ")+coordinates(t,sameTarget);
       for(const entry of records.slice(matchPage*size,(matchPage+1)*size)){
@@ -643,7 +632,8 @@ globalThis.WaffleECOView = (() => {
       });
     }
     matchBox.ontoggle=renderMatches;
-    function render(){
+    const render=()=>K.keepFocus(body.parentElement||body,draw);
+    function draw(){
       const b=boards.find(x=>x.id===boardId);
       const nextTitle=settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics";
       if(sctx){
@@ -681,7 +671,7 @@ globalThis.WaffleECOView = (() => {
         const every=changes.filter(c=>kindOf(c)===g),list=every.filter(c=>visible(c,st));
         if(!list.length)continue;
         visibleN+=list.length;
-        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;
+        const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;gr.dataset.key=g;
         gb.setAttribute("aria-label","Include all: "+kindName(g));gb.onchange=()=>setMany(list.filter(c=>!c.ignored||filter==="ignored"),gb.checked);gc.append(gb);
         const name=node("td",null,"eco-group-name");name.colSpan=6;
         const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty ui-disclosure-marker","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
@@ -692,7 +682,7 @@ globalThis.WaffleECOView = (() => {
         const limit=shown.get(g)||PAGE;
         for(const c of list.slice(0,limit)){
           const tr=node("tr",null,"eco-row"+(c.selected?"":" is-off")+(focus===c.id?" is-focus":"")+(c.conflict?" is-conflict":"")),cb=node("input"),c0=node("td",null,"eco-enable");
-          cb.type="checkbox";cb.checked=!!c.selected;cb.setAttribute("aria-label","Include: "+sentence(c));cb.disabled=executed||(c.conflict&&c.use!=="forward"&&c.use!=="reverse");
+          tr.dataset.key=c.id;cb.type="checkbox";cb.checked=!!c.selected;cb.setAttribute("aria-label","Include: "+sentence(c));cb.disabled=executed||(c.conflict&&c.use!=="forward"&&c.use!=="reverse");
           cb.onchange=()=>setMany([c],cb.checked);cb.onclick=e=>e.stopPropagation();c0.append(cb);
           const r=st.get(c.id),what=node("td",null,"eco-what");
           what.append(node("span",sentence(c),"eco-text"));

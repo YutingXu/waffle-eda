@@ -43,7 +43,7 @@ globalThis.WaffleNaming = (() => {
     "naming.use.bus": "Used to suggest buses and the next member while you name a label.",
     "naming.use.case": "Used to complete names in your capitals.",
     "naming.status.learned": "Learned from {n} names",
-    "naming.status.seen": "Seen in {n} of {total} names",
+    "naming.status.seen_one": "Seen in {n} of {total} name", "naming.status.seen": "Seen in {n} of {total} names",
     "naming.status.kept": "Kept by you",
     "naming.status.group": "From group",
     "naming.status.forgotten": "Forgotten: not used",
@@ -59,7 +59,7 @@ globalThis.WaffleNaming = (() => {
     "naming.lone": "A lone name ending in _N (RST_N) is",
     "naming.lone.low": "active low",
     "naming.lone.pair": "the negative line of a pair",
-    "naming.lone.learned": "This project: {n} of {total} such names agree.",
+    "naming.lone.learned_one": "This project: {n} of {total} such name agrees.", "naming.lone.learned": "This project: {n} of {total} such names agree.",
     "naming.rs485": "On RS-485 and RS-422, the A line is",
     "naming.rs485.a": "non-inverting (+), as most transceiver datasheets",
     "naming.rs485.b": "inverting (−), as TIA-485",
@@ -80,7 +80,7 @@ globalThis.WaffleNaming = (() => {
     "naming.offer": "You declined {count} {what} suggestions and accepted none.",
     "naming.offer.stop": "Stop suggesting them",
     "naming.offer.keep": "Keep suggesting",
-    "naming.declined": "{count} declined suggestions",
+    "naming.declined_one": "{count} declined suggestion", "naming.declined": "{count} declined suggestions",
     "naming.declined_none": "No declined suggestions.",
     "naming.declined.show": "Show",
     "naming.declined.hide": "Hide",
@@ -125,7 +125,7 @@ globalThis.WaffleNaming = (() => {
     "naming.prefer": "Where the file and this project differ",
     "naming.prefer.file": "use the file's",
     "naming.prefer.project": "keep this project's",
-    "naming.apply": "Import {count} changes",
+    "naming.apply_one": "Import {count} change", "naming.apply": "Import {count} changes",
     "naming.cancel": "Cancel",
     "naming.change.add": "Add",
     "naming.change.replace": "Replace",
@@ -250,7 +250,7 @@ globalThis.WaffleNaming = (() => {
   // ------------------------------------------------------------------ the Naming view
   const CARD = {rail: () => t("naming.card.rail"), activeLow: () => t("naming.card.activeLow"), pair: () => t("naming.card.pair"), bus: () => t("naming.card.bus"), case: () => t("naming.card.case")};
   const USE = {rail: example => t("naming.use.rail", {example}), activeLow: example => t("naming.use.activeLow", {example}), pair: () => t("naming.use.pair"), bus: () => t("naming.use.bus"), case: () => t("naming.use.case")};
-  const STATUS = {learned: c => t("naming.status.learned", {n: c.n}), seen: c => t("naming.status.seen", {n: c.n, total: c.total}), kept: () => t("naming.status.kept"),
+  const STATUS = {learned: c => t("naming.status.learned", {n: c.n}), seen: c => t(c.total === 1 ? "naming.status.seen_one" : "naming.status.seen", {n: c.n, total: c.total}), kept: () => t("naming.status.kept"),
     group: () => t("naming.status.group"), forgotten: () => t("naming.status.forgotten"), none: () => t("naming.status.none")};
   const KIND = {diff: () => t("naming.kind.diff"), bus: () => t("naming.kind.bus"), rail: () => t("naming.kind.rail"), ground: () => t("naming.kind.ground")};
   const view = new WeakMap(); // root -> {declinedOpen, tryText}
@@ -259,7 +259,7 @@ globalThis.WaffleNaming = (() => {
     if (!root || !x) return;
     let st = view.get(root);
     if (!st?.current() || st.host !== host) {
-      st = {declinedOpen: false, tryText: "", host, current: G.WaffleProjectSession.capture(host)};
+      st = {declinedOpen: false, tryText: "", host, current: G.WaffleProjectSession.capture(host, {object: false})};
       view.set(root, st);
     }
     const current = () => view.get(root) === st && st.current();
@@ -269,7 +269,7 @@ globalThis.WaffleNaming = (() => {
     // Every edit of this view goes through WaffleSignals.edit, which writes project.signals and nothing else.
     const act = (fn, focus) => {
       let msg = "";
-      const go = () => { if (!current()) return; try { host.edit(() => { msg = fn(project); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
+      const go = () => { if (!current()) return; try { host.edit(() => { msg = fn(host.project()); }, undefined, [{fields: ["signals"]}]); } catch (e) { host.info?.(e.message); return; } if (msg) host.info?.(msg); render(root, host); if (focus) root.querySelector(focus)?.focus(); };
       if (G.WaffleSignals || !G.WaffleLazy) go(); else G.WaffleLazy.need("WaffleSignals").then(go, e => host.info?.(e.message));
     };
     const edits = x.conventionEdits;
@@ -406,7 +406,7 @@ globalThis.WaffleNaming = (() => {
       };
       const L = C.loneN;
       s.append(radios(t("naming.lone"), "nm-lone", E.loneN, [["activeLow", t("naming.lone.low")], ["pair", t("naming.lone.pair")]],
-        L.total ? t("naming.lone.learned", {n: L.n, total: L.total}) : null, (p, v) => edits.set(p, "loneN", v)));
+        L.total ? t(L.total === 1 ? "naming.lone.learned_one" : "naming.lone.learned", {n: L.n, total: L.total}) : null, (p, v) => edits.set(p, "loneN", v)));
       s.append(radios(t("naming.rs485"), "nm-rs485", E.rs485, [["A", t("naming.rs485.a")], ["B", t("naming.rs485.b")]], null, (p, v) => edits.set(p, "rs485", v)));
       out.push(s);
     }
@@ -452,7 +452,7 @@ globalThis.WaffleNaming = (() => {
       if (!any) s.append(el("p", t("naming.never_none"), "nm-help"));
       const declined = Object.entries(project.signals?.declined || {});
       const row = el("div", null, "nm-declined");
-      row.append(el("span", declined.length ? t("naming.declined", {count: declined.length}) : t("naming.declined_none")));
+      row.append(el("span", declined.length ? t(declined.length === 1 ? "naming.declined_one" : "naming.declined", {count: declined.length}) : t("naming.declined_none")));
       if (declined.length) {
         row.append(button(t(st.declinedOpen ? "naming.declined.hide" : "naming.declined.show"), () => { st.declinedOpen = !st.declinedOpen; render(root, host); }),
           button(t("naming.declined.all"), () => act(p => x.restore(p))));
@@ -475,7 +475,7 @@ globalThis.WaffleNaming = (() => {
       const fileName = () => String(project.name || "project").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() + ".waffle-naming.json";
       bar.append(button(t("naming.export"), async () => {
         const name = fileName(), text = JSON.stringify(x.exportConventions(project), null, 2) + "\n";
-        try { if (IO?.exportFile) { await IO.exportFile(name, text); host.info?.(t("naming.exported", {file: name})); } } catch (e) { host.info?.(e.message); }
+        try { if (IO?.exportFile && await IO.exportFile(name, text) !== false) host.info?.(t("naming.exported", {file: name})); } catch (e) { host.info?.(e.message); }
       }), button(t("naming.import"), async () => {
         try {
           const f = await IO?.pickFile?.([".json"]);
@@ -515,7 +515,7 @@ globalThis.WaffleNaming = (() => {
           box.append(ul);
         }
         const row = el("div", null, "nm-actions");
-        if (plan.applies) row.append(button(t("naming.apply", {count: plan.applies}), () => { const data = imp.data, prefer = imp.prefer; st.importing = null; act(p => x.importConventions(p, data, {prefer})); }));
+        if (plan.applies) row.append(button(t(plan.applies === 1 ? "naming.apply_one" : "naming.apply", {count: plan.applies}), () => { const data = imp.data, prefer = imp.prefer; st.importing = null; act(p => x.importConventions(p, data, {prefer})); }));
         row.append(button(t("naming.cancel"), () => { st.importing = null; render(root, host); }));
         box.append(row);
         s.append(box);

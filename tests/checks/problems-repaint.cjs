@@ -30,10 +30,11 @@ const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
-  focus(_host, v) { focused.push(v); }
+  focus(_host, v) { focused.push(v); },
+  status: () => null, formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };
 // (named false: no engine has registered its checks, and a title is the check's id, as findings.js title())
-globalThis.WaffleFindings = {title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width"};
+globalThis.WaffleFindings = {text: v => v.text, title: check => !named ? check : check === "layout.clearance" ? "Clearance" : "Width"};
 globalThis.WaffleNavHost = {on() {}};
 const publish = list => { active = list; revision++; for (const fn of listeners) fn(revision); };
 function finding(n, {severity = n % 3 ? "error" : "warning", text = "Finding " + n} = {}) {

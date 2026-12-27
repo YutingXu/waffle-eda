@@ -258,7 +258,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const rooms = globalThis.WaffleRooms ? WaffleRooms.list(board) : [];
     const state = {order: "across-down", sides: "top-then-bottom", scope: "all", band: 2.5, startIndex: 1, bottomStartIndex: null, suffix: "", room: "", locks: {}, backAnnotate: true};
     let result = null, job = null, known = ctx.revision?.(), message = "";
-    const stale = () => ctx.revision && ctx.revision() !== known;
+    const moved = () => ctx.revision && ctx.revision() !== known;
 
     const order = AN().orderRow(K, ORDERS, state.order, "", v => { state.order = v; refresh(); });
     const optRows = [
@@ -270,10 +270,10 @@ globalThis.WafflePCBAnnotate = (() => {
       const f = K.field({type: "number", ...opts}), inp = opts.unit ? f.firstElementChild : f;
       inp.min = String(min); inp.step = String(step); inp.onchange = () => onChange(inp); return f;
     };
-    const suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
+    const unit = Waffle.units.normal(ctx.project?.units), suffixIn = K.field({type: "text", value: "", label: "Designator suffix"}); suffixIn.maxLength = 12; suffixIn.spellcheck = false;
     suffixIn.onchange = () => { suffixIn.value = suffixIn.value.replace(/[\s?]/g, ""); state.suffix = suffixIn.value; refresh(); };
     optRows.push(
-      K.propRow("Row/col band", numIn({value: state.band, unit: "mm", label: "Row or column band tolerance (mm)"}, 0, 0.5, i => { state.band = Math.max(0, Number(i.value) || 0); refresh(); })),
+      K.propRow("Row/col band", numIn({value: Waffle.units.value(state.band, unit), unit, label: "Row or column band tolerance (" + unit + ")"}, 0, unit === "mil" ? "any" : 0.5, i => { state.band = Math.max(0, Waffle.units.toMm(Number(i.value), unit) || 0); refresh(); })),
       K.propRow("Start index", numIn({value: 1, label: "Start index"}, 1, 1, i => { state.startIndex = Math.max(1, Math.floor(Number(i.value) || 1)); i.value = String(state.startIndex); refresh(); })),
       K.propRow("Bottom start", numIn({value: "", placeholder: "Continue", label: "Bottom start index"}, 1, 1, i => { const n = Math.floor(Number(i.value)); state.bottomStartIndex = n >= 1 ? n : null; refresh(); })),
       K.propRow("Suffix", suffixIn),
@@ -281,7 +281,7 @@ globalThis.WafflePCBAnnotate = (() => {
     const rail = el("div", null, "ui-workspace-controls");
     rail.append(K.section("Order of processing", {}, order), K.section("Board options", {}, ...optRows));
 
-    const wrap = K.analysisTable(["Lock", "Side", "Current", "Proposed", "Back-annotation"], null, null, {tableClass: "ui-table"});
+    const wrap = K.analysisTable(["Lock", "Side", "Current", "Proposed", "Back-annotation"], null, null, {tableClass: "ui-table pcb-ann-table"});
     const table = wrap.firstElementChild, tbody = table.tBodies[0], issuesEl = el("div");
     table.querySelector("th").title = "Locked designators are never changed";
     const stage = el("div", null, "ui-workspace-stage");
@@ -293,10 +293,10 @@ globalThis.WafflePCBAnnotate = (() => {
       actions: [{label: "Close", role: "dismiss"}, accept], initialFocus: order.querySelector("select")});
 
     function refresh(msg = "") {
-      message = msg;
+      message = msg; known = ctx.revision?.();
       try {
-        result = planPCB(project, board.id, {...state, room: state.room || undefined, selected, action: "annotate"});
-        job = preparePCB(project, result, {backAnnotate: state.backAnnotate, locks: state.locks});
+        result = planPCB(ctx.project, board.id, {...state, room: state.room || undefined, selected, action: "annotate"});
+        job = preparePCB(ctx.project, result, {backAnnotate: state.backAnnotate, locks: state.locks});
       } catch (e) { message = e.message; job = null; }
       render();
     }
@@ -317,7 +317,7 @@ globalThis.WafflePCBAnnotate = (() => {
       }
       tbody.replaceChildren(frag);
       const schN = job?.schematic.length || 0, ovN = job?.overrides.length || 0;
-      const counts = result.rows.length + " footprints · " + result.changes.length + " to rename" +
+      const counts = WaffleI18n.plural(result.rows.length, "footprint") + " · " + result.changes.length + " to rename" +
         (state.backAnnotate ? " · " + schN + " schematic" + (ovN ? " · " + ovN + " channel override" + (ovN === 1 ? "" : "s") : "") : "");
       issuesEl.replaceChildren();
       if (result.issues.length) {
@@ -325,14 +325,20 @@ globalThis.WafflePCBAnnotate = (() => {
         issuesEl.append(K.section(result.issues.length + " note" + (result.issues.length === 1 ? "" : "s"), {collapsible: true, open: false}, ul));
       }
       d.update({status: message || counts});
-      accept.button.disabled = !job || !(job.board.length + job.locks) || stale();
+      accept.button.disabled = !job || !(job.board.length + job.locks);
     }
     function applyChanges() {
-      if (!job || stale()) return;
+      if (moved()) {
+        // What is accepted is what was on show: changes the edit elsewhere made different are shown first.
+        const shown = JSON.stringify(result.rows);
+        refresh();
+        if (JSON.stringify(result.rows) !== shown) { d.update({status: "The project changed. Review the changes again."}); return; }
+      }
+      if (!job) return;
       try {
-        const fresh = preparePCB(project, result, {backAnnotate: state.backAnnotate, locks: state.locks}), touched = [];
+        const fresh = preparePCB(ctx.project, result, {backAnnotate: state.backAnnotate, locks: state.locks}), touched = [];
         let counts = null;
-        ctx.edit(() => { counts = fresh.execute(touched); }, "Positional re-annotate PCB", () => touched);
+        if (ctx.edit(() => { counts = fresh.execute(touched); }, "Positional re-annotate PCB", () => touched) === false) return;
         known = ctx.revision?.();
         const parts = [counts.board + " board designator" + (counts.board === 1 ? "" : "s")];
         if (counts.schematic) parts.push(counts.schematic + " schematic");
@@ -364,7 +370,7 @@ globalThis.WafflePCBAnnotate = (() => {
       if (duplicateKeys().size) return;
       const touched = [{fields: ["multichannel"]}];
       if (ctx.edit(() => {
-        const boards = pcbDocs(project), beforeRefs = new Map();
+        const {project} = ctx, boards = pcbDocs(project), beforeRefs = new Map();
         for (const doc of boards) for (const it of doc.items) if (it.kind === "part") beforeRefs.set(it, it.ref);
         for (const r of rows) { const val = (drafts.get(keyOf(r)) || "").trim(); mc.setOverride(project, r.instanceId, r.partKey, val && val !== r.formula ? val : null); }
         mc.renameChannels(project, "*");
@@ -395,7 +401,7 @@ globalThis.WafflePCBAnnotate = (() => {
       applyBtn.disabled = dups.size > 0;
       status.textContent = dups.size
         ? dups.size + " duplicate board designator" + (dups.size === 1 ? "" : "s") + " — resolve duplicates before applying"
-        : rows.length + " channel components · " + total + " override" + (total === 1 ? "" : "s");
+        : WaffleI18n.plural(rows.length, "channel component") + " · " + total + " override" + (total === 1 ? "" : "s");
     }
     function render() {
       const rawQ = filter.value.trim(), q = rawQ.toLowerCase(), frag = document.createDocumentFragment();

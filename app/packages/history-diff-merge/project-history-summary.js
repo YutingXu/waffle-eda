@@ -3,7 +3,7 @@
 // Paths contain only numeric drawing commands, in the same 88 × 46 frame on both sides.
 globalThis.WaffleHistorySummary = (() => {
   const OPTIONS = Object.freeze({geometry: true, drc: false});
-  const VERSION = "history-9";
+  const VERSION = "history-10";
   const empty = () => ({format: "atrium", version: 1, name: "(none)", documents: [], library: []});
   const unchanged = () => ({total: 0, counts: {electrical: 0, mechanical: 0, cosmetic: 0}, text: "No design changes", regions: []});
   const key = (before, after, build, region = 0) => JSON.stringify([VERSION, build, OPTIONS, before, after, region]);
@@ -27,6 +27,17 @@ globalThis.WaffleHistorySummary = (() => {
     if (doc) t = t.split(" from " + doc).join("").split(" on " + doc).join("");
     return t;
   };
+  // The same of a change's text with its lengths kept as parts (Waffle.units), so that a stored summary names no unit.
+  function words(change, doc) {
+    const out = [];
+    for (const p of [change.said?.text ?? change.text].flat(Infinity)) {
+      out.push(typeof p === "string" ? plain(p, doc) : p);
+      if (typeof p === "string" && p.includes(" — ")) break;
+    }
+    const text = Waffle.units.sentence(out);
+    return short(text) === text ? out : [short(text)];
+  }
+  const join = (parts, separator) => parts.flatMap((p, i) => i ? [separator, p] : [p]);
   function headline(changes, doc = "") {
     // Net routing metrics repeat the track changes they come from; keep them only on their own.
     const copper = changes.some(c => COPPER.test(c.kind));
@@ -48,9 +59,9 @@ globalThis.WaffleHistorySummary = (() => {
       else if (kind === "document.setting" && ["schDrawing", "pcbDrawing"].includes(first.target?.field)) parts.push("Drawing settings changed");
       else if (kind === "routing.changed") parts.push(count > 1 ? count + " nets rerouted" : (first.target?.net || "1 net") + " rerouted");
       else if (noun && (count > 1 || !NAMED.has(kind))) parts.push(count + " " + noun[0] + (count > 1 ? "s " : " ") + noun[1] + (net ? " on " + net : ""));
-      else parts.push(short(plain(first.text, doc)) + (count > 1 ? " (+" + (count - 1) + ")" : ""));
+      else parts.push([words(first, doc), count > 1 ? " (+" + (count - 1) + ")" : ""]);
     }
-    return parts.slice(0, 3).join(" · ") + (parts.length > 3 ? " · " + (parts.length - 3) + " more" : "");
+    return [join(parts.slice(0, 3), " · "), parts.length > 3 ? " · " + (parts.length - 3) + " more" : ""];
   }
 
   function frame(box) {
@@ -274,13 +285,13 @@ globalThis.WaffleHistorySummary = (() => {
       const groups = clusters(design.concat(instances), doc.kind === "pcb");
       if(notes.length) groups.push(notes);
       const text = headline([...changes, ...definitions], doc.name);
-      lines.push(short(doc.name) + ": " + text);
+      lines.push([short(doc.name) + ": ", text]);
       for (const [i, area] of groups.entries()) {
         // A setting can change on a sheet alongside an actual changed board. Keep its
         // headline, and reserve before/after drawing tiles for spatial changes.
         if (!area.length && a && b) continue;
         const name = area===notes?short(doc.name)+" · Notes":short(doc.name) + (groups.length > 1 ? " · Region " + (i + 1) : "");
-        const region = {document: doc.id, name, kind: doc.kind, ...(area===notes?{group:"Notes"}:{}), text: groups.length > 1 ? headline(area, doc.name) : text};
+        const region = Waffle.units.record({document: doc.id, name, kind: doc.kind, ...(area===notes?{group:"Notes"}:{}), text: groups.length > 1 ? headline(area, doc.name) : text}, "text");
         regions.push(region);
         // The desktop gallery shows one region at a time. Compute another only when requested.
         if (preview !== "all" && preview !== regions.length - 1) continue;
@@ -303,7 +314,7 @@ globalThis.WaffleHistorySummary = (() => {
     }
     const other = general.filter(c => !placed.has(c));
     if (other.length) lines.push(headline(other));
-    return {total: diff.summary.total, counts: diff.summary.bySeverity, text: lines.join(" · "), regions, objects: objects(diff.changes)};
+    return Waffle.units.record({total: diff.summary.total, counts: diff.summary.bySeverity, text: join(lines, " · "), regions, objects: objects(diff.changes)}, "text");
   }
   // The changed objects for History's details (history-view.js): bounded, plain values only, grouped there by type.
   const value = v => v == null ? null : typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? short(String(v)).slice(0, 60) : null;
@@ -312,9 +323,9 @@ globalThis.WaffleHistorySummary = (() => {
     for (const c of changes) {
       if (c.category === "drc" || out.length >= 400) continue;
       const t = c.target || {};
-      out.push({kind: c.kind, type: t.type || "", severity: c.severity, label: short(t.label || t.ref || t.net || t.name || "").slice(0, 80),
-        doc: t.doc || null, docName: short(t.docName || "").slice(0, 80), text: short(plain(c.text, t.docName || "")),
-        before: value(c.before), after: value(c.after), id: t.afterId || t.beforeId || null});
+      out.push(Waffle.units.record({kind: c.kind, type: t.type || "", severity: c.severity, label: short(t.label || t.ref || t.net || t.name || "").slice(0, 80),
+        doc: t.doc || null, docName: short(t.docName || "").slice(0, 80), text: words(c, t.docName || ""),
+        before: value(c.before), after: value(c.after), id: t.afterId || t.beforeId || null}, "text"));
     }
     return out;
   }
@@ -326,7 +337,8 @@ globalThis.WaffleHistorySummary = (() => {
     const missing = Math.max(a.historyMissingLibraries || 0, b.historyMissingLibraries || 0);
     if (missing) {
       result.unavailableLibraries = missing;
-      result.text += " · " + missing + " referenced " + (missing === 1 ? "library" : "libraries") + " unavailable";
+      result.text = [result.said?.text ?? result.text, " · " + missing + " referenced " + (missing === 1 ? "library" : "libraries") + " unavailable"];
+      Waffle.units.record(result, "text");
     }
     return result;
   }
@@ -341,7 +353,7 @@ globalThis.WaffleProjectHistoryReport = (header, left, right) => {
   if (h.same === true) return JSON.stringify(summary.unchanged());
   if (foreign) {
     const source = (blob, text) => blob ? WaffleHistorySource.project(JSON.parse(text)) : null;
-    return JSON.stringify(summary.fromProjects(source(h.before, left), source(h.after, right), "all", true));
+    return Waffle.units.plain(summary.fromProjects(source(h.before, left), source(h.after, right), "all", true));
   }
   const editorProject = (version, text) => {
     if (!version) return null;
@@ -352,5 +364,5 @@ globalThis.WaffleProjectHistoryReport = (header, left, right) => {
   };
   const result = summary.fromProjects(editorProject(h.before, left), editorProject(h.after, right));
   if (!result.total) result.text = "Saved files changed · no modeled design changes";
-  return JSON.stringify(result);
+  return Waffle.units.plain(result);
 };

@@ -465,8 +465,8 @@ async function firstUseDialogs(browser){
         const net=page.locator('#inspector [aria-label="Net"]').first();
         await net.fill("TEST_VIA");await net.press("Tab");
         assert.equal(await page.evaluate(id=>WaffleNavHost.doc().items.find(i=>i.id===id).net,via.id),"TEST_VIA");
-        // (Properties follows the undo in its frame; flushChrome() brings it at once.)
-        await page.evaluate(()=>{WaffleNavHost.act("undo");WaffleNavHost.flushChrome();});assert.equal(await net.inputValue(),via.net);
+        // (Properties follows the undo once the field that was left has given its value.)
+        await page.evaluate(()=>WaffleNavHost.act("undo"));await page.waitForFunction(net=>document.querySelector('#inspector [aria-label="Net"]').value===net,via.net);
         await page.evaluate(()=>WaffleNavHost.act("find-similar"));
         await page.getByRole("dialog",{name:"Find similar objects"}).getByRole("button",{name:"Cancel",exact:true}).click();
       }
@@ -785,6 +785,8 @@ function titlebarWindows(browser){return require("./editor/browser-titlebar-safe
 
 // A step is a module that takes the browser, [module, browser => its arguments], or a function in this file.
 // Its name is the name of the module's file or of the function. Write each path in full: ci-suites.py reads them.
+// The groups of browser-typed-text.js that one step takes (all of them would run out of time).
+const typedText=(name,...groups)=>Object.defineProperty(()=>require("./editor/browser-typed-text.js").alone(...groups),"name",{value:"typedText"+name});
 const groups={
   projects:[
     extensionPackages,
@@ -800,6 +802,7 @@ const groups={
     "./analysis/browser-calculators.js",
     "./formats/browser-import-demand.js",
     "./formats/browser-import-report-only.js",
+    "./formats/browser-damaged-json.cjs",
     "./pcb/browser-pour-open-connectivity.js",
     "./pcb/browser-near-rule-open.js",
     "./formats/browser-translator-surfaces.js",
@@ -817,10 +820,13 @@ const groups={
     "./editor/browser-touch-gestures.js",
     "./editor/browser-touch-scheme.js",
     ["./checks/browser-problem-hover.js",browser=>[browser,{screenshotDir:snapshot()}]],
+    "./checks/browser-overlay-press.js",
     "./editor/browser-canvas-hover.js",
     "./editor/browser-cursor-ownership.js",
     "./editor/browser-command-targets.cjs",
     "./editor/browser-mirror-window-tools.js",
+    "./project/browser-detached-commands.cjs",
+    "./editor/browser-dialog-refresh.cjs",
     "./checks/browser-annular-problems.js",
     "./checks/browser-drc-messages.js",
     "./checks/browser-drc-unrouted.js",
@@ -843,6 +849,10 @@ const groups={
     "./pcb/browser-polygon-actions.cjs",
     "./pcb/browser-live-tools.cjs",
     "./editor/browser-live-commands.cjs",
+    "./editor/browser-state-follows.cjs",
+    "./editor/browser-settings-follow.cjs",
+    "./editor/browser-catalogue-commands.cjs",
+    "./editor/browser-silent-press.cjs",
     "./editor/browser-command-edits.cjs",
     "./editor/browser-panel-edits.cjs",
     "./pcb/browser-board-cutouts.cjs",
@@ -871,6 +881,7 @@ const groups={
     "./schematic/browser-part-links.js",
     "./schematic/browser-channels.js",
     "./notebook/browser-infinite-frames.js",
+    "./notebook/browser-calculation-bindings.js",
     "./pcb/browser-pcb-text.js",
     "./project/browser-welcome-open.js",
     "./library/browser-library-families.js",
@@ -882,6 +893,7 @@ const groups={
     "./library/browser-library-demand.js",
     "./library/browser-group-library.js",
     "./library/browser-component-match.js",
+    "./library/browser-generic-unused.js",
     "./editor/browser-ux-consistency.js",
     "./ui/browser-ui-kit.js",
     "./ui/browser-ui-gallery.cjs",
@@ -898,6 +910,7 @@ const groups={
     "./editor/browser-panel-chrome.js",
     "./ui/browser-owner-layers.cjs",
     "./ui/browser-pointer-drag.js",
+    "./ui/browser-composition.js",
     "./editor/browser-scripting-console.cjs",
   ],
   audits:[
@@ -958,6 +971,17 @@ const groups={
     "./editor/browser-appbar-contrast.js",
     "./editor/browser-search-keys.js",
     "./project/browser-split-controls.js",
+  ],
+  typing:[
+    "./editor/browser-late-openers.js",
+    typedText("Properties","pcb properties","schematic properties","drawing properties"),
+    typedText("Panels","panels","preferences"),
+    typedText("Extensions","extension panels"),
+    typedText("Fixtures","fixtures"),
+    typedText("BoardDialogs","pcb dialogs","panel dialogs"),
+    typedText("SheetDialogs","schematic dialogs","drawing dialogs"),
+    typedText("Numbers","numbers","units"),
+    typedText("Forms","forms"),
   ],
 };
 

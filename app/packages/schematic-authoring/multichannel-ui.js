@@ -51,7 +51,7 @@ globalThis.WaffleMultichannelUI = (() => {
   // the naming preview, and the channels as a table under a quiet Channels head; messages in the footer status.
   async function openManager() {
     const h = HOST, p = h.project();
-    let isCurrent = WaffleProjectSession.capture(h, {document:true});
+    let isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!isCurrent()) return;
     const cfg = settings(p), state = {...cfg};
@@ -126,7 +126,7 @@ globalThis.WaffleMultichannelUI = (() => {
         try {
           const plan = runSync();
           return plan && syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
-        } finally {isCurrent = WaffleProjectSession.capture(h, {document:true});} // Sync can select this project's board. Subsequent actions belong to it.
+        } finally {isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});} // Sync can select this project's board. Subsequent actions belong to it.
       });
       return false;
     }};
@@ -140,14 +140,14 @@ globalThis.WaffleMultichannelUI = (() => {
   }
   function openReplicate() {
     const h = HOST, board = h.doc();
-    const current = WaffleProjectSession.capture(h, {document:true});
+    const current = WaffleProjectSession.capture(h, {document:true, object:false});
     const rooms = R().list(board);
     if (!rooms.length) {h.info("This board has no rooms. Use Design → Update board from channels to create channel rooms."); return;}
     const d = dialog("Copy room formats", "mc-replicate");
     const picked = R().roomFor(board, {selection: h.selection()});
     const form = el("div", null, "work-form mc-form"), refSel = el("select"); refSel.setAttribute("aria-label", "Reference room");
     const copper = R().roomCopper(board);
-    for (const r of rooms) refSel.add(new Option(r.name + " (" + R().members(board, r).length + " parts, " + copper.get(r).owned.length + " copper)", r.id));
+    for (const r of rooms) refSel.add(new Option(r.name + " (" + WaffleI18n.plural(R().members(board, r).length, "part") + ", " + copper.get(r).owned.length + " copper)", r.id));
     const idle = idleWhy(h.project());
     refSel.value = (picked || referenceGuess(board, rooms.filter(r => r.channel && !idle(r))) || rooms[0]).id;
     const l = el("label"); l.append(el("span", "Reference room"), refSel); form.append(l); d.append(form);
@@ -164,7 +164,7 @@ globalThis.WaffleMultichannelUI = (() => {
     // One row per room: whether to copy to it, its rotation and mirror, preset from its outline (detectTurn).
     function targets() {
       targetsBox.querySelectorAll(":scope > :not(legend)").forEach(n => n.remove()); boxes = [];
-      const ref = rooms.find(r => r.id === refSel.value);
+      const rooms = R().list(h.doc()), ref = rooms.find(r => r.id === refSel.value);
       for (const r of rooms) {
         if (r === ref) continue;
         const same = sameChannelGroup(ref, r), why = idle(r);

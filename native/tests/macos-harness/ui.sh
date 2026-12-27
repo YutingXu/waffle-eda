@@ -8,6 +8,7 @@
 # there and reports only what WebKit drops and Chrome keeps.
 # Uses a non-persistent WebKit data store, its own bundle id (org.waffle.editor.harness) and a
 # scratch support folder.
+# The signing-key probe (group-identity) needs an unlocked login keychain; without one (a scratch HOME) it is a SKIP.
 # Usage: native/tests/macos-harness/ui.sh [work-folder]   (screenshots: <work-folder>/run/shots)
 # Env: HARNESS_INSTALL  where the app bundle goes (default ~/Library/Caches/atrium-harness-ui). It must
 #      be a real path outside /tmp and /var: the app standardises its page URL, which drops /private,
@@ -24,7 +25,7 @@ pre=""
 if [[ -n ${UI_PROJECT:-} ]]; then python3 -c 'import json,sys;print("globalThis.__uiProject="+json.dumps(open(sys.argv[1]).read())+";")' $UI_PROJECT > $W/project.js || exit 2; pre=$W/project.js:; fi
 native_log=$(mktemp "$W/native-ui-result.XXXXXX") || exit 2
 trap 'rm -f "$native_log"' EXIT
-UI_ONLY=${UI_ONLY:-} HARNESS_SUITE=ui HARNESS_EPHEMERAL=1 HARNESS_PROBES=$pre$H/css-audit.js:$H/ui-probes.js HARNESS_WORK=$W/run \
+UI_ONLY=${UI_ONLY:-} HARNESS_SUITE=ui HARNESS_EPHEMERAL=1 HARNESS_EARLY_PROBE=$H/ui-early.js HARNESS_PROBES=$pre$H/css-audit.js:$H/ui-probes.js HARNESS_WORK=$W/run \
   timeout ${UI_TIMEOUT:-900} $I/WaffleHarness.app/Contents/MacOS/Waffle 2>&1 | grep --line-buffered -E '^(PASS|FAIL|SKIP|NOTE|RESULT)' | tee "$native_log"
 native_status=("${pipestatus[@]}")
 rc=${native_status[1]}

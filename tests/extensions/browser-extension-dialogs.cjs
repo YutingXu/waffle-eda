@@ -407,8 +407,46 @@ async function panelReopen(browser) {
   } finally { await page.close(); }
 }
 
+// Every command that a bundled extension registers runs in its own worker, where it has none of the editor's globals: first
+// those with a job to do, in this order, then the rest. Each answers, or refuses in words of its own, not with a script error.
+const JOBS = {
+  "waffle.spice":["schematic", ["spice.show"], ["spice.parseVendor", ".subckt RX 1 2\nR1 1 2 1k\n.ends\n"], ["spice.suggestPins", [{number:"1", name:"1"}], ["1"]],
+    ...["op", "dc", "ac", "tran", "noise"].flatMap(kind => [["spice.analysis", kind], ["spice.run", {source:"VJ1"}], ["spice.exportCsv"]]),
+    ["spice.modelWizard", "U1"], ["spice.wizardPreview"], ["spice.wizardSave", {}], ["spice.clearModel", "U1"], ["spice.modelWizard", "U1"], ["spice.exclude", {reason:"Off"}], ["spice.saveBench", {name:"One"}]],
+  "waffle.si":["pcb", ...["rise", "pulse", "clock", "prbs7"].map(stimulus => ["si.simulateNet", {net:"FILTER", stimulus}]), ["si.tdr"], ["si.sparam"], ["si.exportTouchstone"], ["si.exportCsv"], ["si.exportPng"], ["si.sweep"], ["si.advise"],
+    ["si.simulate", {net:"FILTER", sweep:"series"}], ["si.importIbis"], ["si.assignModel", "b-U1"], ["si.run", {net:"FILTER"}]],
+  "waffle.ai-assistant":["pcb", ["ai.show"], ["ai.askSelection"], ["ai.send", {prompt:"Hello"}]]
+};
+async function bundledCommands(browser) {
+  const page = await demo(browser), errors = [], faults = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("filechooser", c => c.setFiles(path.join(root, "tests/fixtures/si/atrium-demo.ibs")));
+  try {
+    await page.waitForFunction(() => globalThis.WaffleExtensions?.attached);
+    for (const id of await page.evaluate(() => WaffleBuiltinExtensionManifests.map(({manifest}) => manifest.id))) {
+      const [kind, ...jobs] = JOBS[id] || ["pcb"];
+      const rest = await page.evaluate(async ([id, kind]) => {
+        WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(d => d.kind === kind).id);
+        await WaffleExtensions.activate(id);
+        return WaffleExtensions.commands().filter(c => c.owner === id).map(c => [c.id]);
+      }, [id, kind]);
+      assert.ok(rest.length, id + " registers commands");
+      for (const command of [...jobs, ...rest.filter(([name]) => !jobs.some(job => job[0] === name))]) {
+        const said = await page.evaluate(async command => {
+          // What it asks is answered: a review with its main action, a choice with the first one.
+          const answer = setInterval(() => { for (const d of document.querySelectorAll("dialog[open]")) (d.querySelector(".ext-pick button") || d.querySelector("[data-variant=primary]:not(:disabled)") || {click:() => d.close()}).click(); }, 100);
+          try { return String((await WaffleExtensions.execute(...command))?.error || ""); } catch (e) { return e.message; } finally { clearInterval(answer); }
+        }, command);
+        if (process.env.SHOW) console.log(JSON.stringify(command).slice(0, 80), said);
+        if (/Cannot (?:read|set|access|destructure)|is not (?:a |defined|iterable)|did not answer|timed out/.test(said)) faults.push(command[0] + ": " + said);
+      }
+    }
+    assert.deepEqual([...faults, ...errors], []);
+  } finally { await page.close(); }
+}
+
 async function extensionDialogs(browser) {
-  for (const check of [panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+  for (const check of [bundledCommands, panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }

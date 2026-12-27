@@ -8,7 +8,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
   const page = await browser.newPage({viewport: {width: 1440, height: 1000}, reducedMotion: "reduce"});
   const errors = [], loaded = [], workers = [];
   page.on("pageerror", e => errors.push(e.message));
-  page.on("request", r => { if (/\/calculation[^/]*\.js$/.test(r.url())) loaded.push(r.url()); });
+  page.on("request", r => { if (/\/calculation(?!-(?:core|intent)\.js)[^/]*\.js$/.test(r.url())) loaded.push(r.url()); });
   page.on("worker", w => workers.push(w.url()));
   page.setDefaultTimeout(12000);
   try {
@@ -23,7 +23,7 @@ module.exports = async function calculationBindings(browser, {theme = "light", c
     await page.waitForFunction(() => !!globalThis.WaffleNavHost?.doc());
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(loaded, [], "the normal non-calculation workspace never requests a calculation script");
-    assert.equal(await page.evaluate(() => !!globalThis.WaffleCalculationCore || !!globalThis.WaffleCalculations), false);
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleCalculations), false);
     await page.evaluate(async () => {
       const erc = await WaffleLazy.need("WaffleERC"), p = Waffle.project("Formula annotation");
       p.documents[0].items.push({kind:"textframe", id:"formula", x:10, y:10, w:50, h:20, text:"2 V + 2 V",

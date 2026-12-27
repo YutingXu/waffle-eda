@@ -53,7 +53,7 @@ exports.activate = function (api) {
       }
       return added;
     });
-    await api.ui.showMessage(added ? added + " teardrop segments added" : "No track ends land on a pad or via.");
+    await api.ui.showMessage(added ? added + (added === 1 ? " teardrop segment" : " teardrop segments") + " added" : "No track ends land on a pad or via.");
     return count.result;
   });
 
@@ -62,7 +62,7 @@ exports.activate = function (api) {
     const ids = (await api.items.list({doc: doc.id, where: {[tag]: true}, fields: ["id"]})).map(i => i.id);
     if (!ids.length) return api.ui.showMessage("Nothing to remove.");
     await api.transaction(label, tx => tx.remove(ids));
-    await api.ui.showMessage(ids.length + " objects removed");
+    await api.ui.showMessage(ids.length + (ids.length === 1 ? " object" : " objects") + " removed");
     return ids.length;
   }
   api.commands.register("teardrops.remove", () => removeTagged("teardrop", "Remove teardrops"));
@@ -105,7 +105,7 @@ exports.activate = function (api) {
         }
       }
     });
-    await api.ui.showMessage(n + " stitching vias added on " + net);
+    await api.ui.showMessage(n + (n === 1 ? " stitching via" : " stitching vias") + " added on " + net);
     return n;
   });
 };

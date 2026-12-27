@@ -76,14 +76,9 @@ globalThis.WaffleMathEditor = (() => {
       initialSize = existing?.size,
       size = existing?.size ?? M.DEFAULT_SIZE;
     // held: the project, draft and sheet the equation was opened on (WaffleProjectSession.capture).
-    const held = G.WaffleProjectSession.capture(host, { document: true });
-    const stale = () =>
-      !held() ||
-      host.project() !== project ||
-      host.doc() !== original ||
-      !project.documents.includes(original) ||
-      (!!existing &&
-        (!original.items.includes(existing) || existing.text !== initial || existing.size !== initialSize));
+    const held = G.WaffleProjectSession.capture(host, { document: true, object: false });
+    const live = () => existing && host.doc().items.find(i => i.id === existing.id);
+    const stale = () => !held() || (!!existing && (live()?.text !== initial || live().size !== initialSize));
     // A second open while the kit loads wins; this one stops, so two editors never stack.
     const ticket = ++opening, K = await G.WaffleLazy.need("WaffleUIKit");
     if (ticket !== opening || stale()) return;
@@ -129,7 +124,7 @@ globalThis.WaffleMathEditor = (() => {
       const keyboard = el("div", "math-symbols");
       keyboard.setAttribute("role", "group");
       keyboard.setAttribute("aria-label", "Math symbols");
-      const sizeBox = K.field({type: "number", value: size, unit: "mm", label: "Size"}),
+      const U = globalThis.Waffle.units, unit = U.normal(host.units?.()), sizeBox = K.field({type: "number", value: U.value(size, unit), unit, label: "Size"}),
         sizeInput = sizeBox.querySelector("input");
       sizeInput.min = "0";
       sizeInput.step = "any";
@@ -297,16 +292,16 @@ globalThis.WaffleMathEditor = (() => {
           return;
         }
         const tex = source.value,
-          em = Number(sizeInput.value),
+          em = U.toMm(Number(sizeInput.value), unit),
           l = M.layout(tex, { display: true });
         const dims = M.noteDimensions(l, em);
         let item;
         host.edit(
           () => {
             if (stale()) return;
-            item = existing || { id: G.Waffle.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
+            item = live() || { id: G.Waffle.id(), kind: "textframe", math: true, x: frozen[0], y: frozen[1] };
             Object.assign(item, { text: tex, w: dims.w, h: dims.h, size: em });
-            if (!existing) original.items.push(item);
+            if (!existing) host.doc().items.push(item);
           },
           existing ? "Edit equation" : "Insert equation",
           () => (item ? [item] : [])

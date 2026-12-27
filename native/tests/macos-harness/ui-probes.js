@@ -26,6 +26,12 @@ globalThis.__uiProbes = (() => {
   const topAt = (x, y) => document.elementFromPoint(x, y);
   const status = () => document.getElementById("status")?.textContent || "";
 
+  // Wheel and pinch events as WebKit delivers them, before the app takes them (ui-early.js). Returns the stop function.
+  const observe = (types, see) => {
+    const on = e => {if (types.includes(e.type)) see(e);};
+    globalThis.__uiObservers.add(on); return () => globalThis.__uiObservers.delete(on);
+  };
+
   // Page errors while the probes run.
   const errors = [];
   addEventListener("error", e => errors.push("error: " + e.message + " @" + String(e.filename || "").split("/").pop() + ":" + e.lineno));
@@ -539,6 +545,7 @@ globalThis.__uiProbes = (() => {
 
   // ------------------------------------------------------------------ net highlight clicks
   async function netHighlight() {
+    await WaffleLazy.need("WaffleCrossProbe"); // netPoint asks it for the net; the app loads it on first use
     const out = {};
     for (const kind of ["pcb", "schematic"]) {
       await toKind(kind); await cleanup(); await fitView();
@@ -836,7 +843,7 @@ globalThis.__uiProbes = (() => {
       log(orbitBefore.yaw!==orbited.yaw && same(orbitBefore.target,orbited.target) && orbited.yaw===panned.yaw && !same(orbited.target,panned.target) && !ctxMenu(),
         "3D uses primary drag to orbit and secondary drag to pan", {orbit:orbited.yaw-orbitBefore.yaw,pan:panned.target.map((n,i)=>n-orbited.target[i])});
 
-      const offset = await wheelOffset(x,y), sendWheels = settings => post("wheels",{x,y,ox:offset[0],oy:offset[1],count:1,ms:40,...settings});
+      const sendWheels = settings => post("wheels",{x,y,count:1,ms:40,...settings});
       a = cam(); await sendWheels({dx:-7,dy:-11,pixels:true});
       const precision = cam(), scroll = records.at(-1);
       await sendWheels({dx:0,dy:1,pixels:false});
@@ -888,7 +895,7 @@ globalThis.__uiProbes = (() => {
     if(!split)h.openSplit("right",null,{focus:false});
     const p=h.panes().find(p=>!p.active),events=[],types=["gesturestart","gesturechange","gestureend"];
     const record=e=>events.push([e.type,e.isTrusted,e.target===p.canvas]);
-    for(const type of types)window.addEventListener(type,record,true);
+    const unobserve=observe(types,record);
     const camera=p.view.camera();
     try{
       active.focus();h.setTool("pan");globalThis.WaffleCamera?.takeCamera?.(p.view);
@@ -907,7 +914,7 @@ globalThis.__uiProbes = (() => {
         h.canvas()===active&&document.activeElement===active&&h.tool()==="pan",
         "Native trackpad magnification zooms the other pane around its anchor and preserves Pan and editing focus",events);
     }finally{
-      for(const type of types)window.removeEventListener(type,record,true);
+      unobserve();
       p.view.restoreCamera(camera);if(!split)h.act("split-close");h.setTool(oldTool);h.redraw();
     }
   }
@@ -1095,8 +1102,8 @@ globalThis.__uiProbes = (() => {
         menu:!!ctxMenu(),native:await post("nativeMenus"),dtP50:+dt[dt.length>>1]?.toFixed(1),dtMax:+dt.at(-1)?.toFixed(1)};
       log(out.events>60&&out.maxErr<.5&&!out.back&&out.endErr<.5&&!out.menu&&!out.native.length,"Continuous right-drag pans 1:1 on every event and frame with no snap-back: "+kind+" "+mode+(globalThis.__uiProject?" on UI_PROJECT":""),out);
       // Notched-wheel zoom at the pointer: the point under the pointer stays put.
-      const anchor=v.screenToWorld([x-r.left,y-r.top]),z0=v.scale(),o=await wheelOffset(x,y);
-      await post("wheels",{x,y,ox:o[0],oy:o[1],dx:0,dy:2,count:4,ms:40});
+      const anchor=v.screenToWorld([x-r.left,y-r.top]),z0=v.scale();
+      await post("wheels",{x,y,dx:0,dy:2,count:4,ms:40});
       const za=v.worldToScreen(anchor);
       log(Math.hypot(za[0]-(x-r.left),za[1]-(y-r.top))<.5&&Math.abs(Math.log(v.scale()/z0))>.2,"Notched wheel zoom keeps the point under the pointer: "+kind+" "+mode,{za,ratio:v.scale()/z0});
       v.restoreCamera(start);h.redraw();
@@ -1107,15 +1114,8 @@ globalThis.__uiProbes = (() => {
   // the point under the pointer stays put on every frame, frames keep coming, and the zoom-gesture shot
   // (zoom-<mode>-gesture) matches the exact frame at the same camera taken after it settles (zoom-<mode>-rest).
   const frame2=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-  // Where a harness scroll event lands relative to where it was sent (see "wheels" in ui-probes.swift).
-  async function wheelOffset(x,y){
-    let got=null;const take=e=>{got??=[e.clientX,e.clientY];e.preventDefault();e.stopImmediatePropagation();};
-    window.addEventListener("wheel",take,{capture:true,passive:false});
-    try{await post("wheels",{x,y,dx:0,dy:-1,count:1,ms:30,pixels:true});await until(500,()=>got);}finally{window.removeEventListener("wheel",take,{capture:true});}
-    return got?[x-got[0],y-got[1]]:[0,0];
-  }
   async function wheelNotch() {
-    const h=host(), C=await WaffleLazy.need("WaffleCamera"), classify=window.__waffleIsWheelNotch;
+    const h=host(), C=await WaffleLazy.need("WaffleCamera"), classify=window.__waffleWheelNotches;
     const mode=document.documentElement.getAttribute("data-motion"), animation=C.cfg["camera.animate"], preset=C.cfg["mouse.wheel"], zoomAt=C.cfg["mouse.zoomAt"];
     try {
       document.documentElement.setAttribute("data-motion","full");
@@ -1123,12 +1123,12 @@ globalThis.__uiProbes = (() => {
       for (const kind of ["pcb","schematic"]) {
         await toKind(kind); await cleanup();
         const c=h.canvas(), v=h.view(), r=rect(c), x=Math.round(r.left+r.width*.45), y=Math.round(r.top+r.height*.45);
-        const [ox,oy]=await wheelOffset(x,y);
         const events=[], seen=new WeakSet();
         const originalZoom=v.zoom, scales=[];
         v.zoom=(...args)=>{originalZoom(...args); scales.push(v.scale());};
-        window.__waffleIsWheelNotch=e=>{
-          const detent=classify(e);
+        // The camera asks this for every wheel event it takes (camera.js wheelPacket).
+        window.__waffleWheelNotches=e=>{
+          const steps=classify(e), detent=!!steps?.length;
           if(!seen.has(e)) {
             seen.add(e);
             const at=[e.clientX-r.left,e.clientY-r.top];
@@ -1136,11 +1136,11 @@ globalThis.__uiProbes = (() => {
             events.push(record);
             queueMicrotask(()=>{record.scaleAfterDispatch=v.scale();});
           }
-          return detent;
+          return steps;
         };
         const send=async (pixels,dy)=>{
           const n=events.length;
-          await post("wheels",{x,y,ox,oy,pixels,dy,dx:0,count:1,ms:35});
+          await post("wheels",{x,y,pixels,dy,dx:0,count:1,ms:35});
           await until(500,()=>events.length>n);
           return events[n];
         };
@@ -1150,9 +1150,10 @@ globalThis.__uiProbes = (() => {
           const factor=Math.exp(-line?.delta*.008);
           await until(500,()=>Math.abs(v.scale()/after.scale-factor)<1e-6);
           const rest=v.scale(), end=line&&v.worldToScreen(line.world);
+          const sent=[x-r.left,y-r.top], landed=line && Math.hypot(line.at[0]-sent[0],line.at[1]-sent[1])<1;
           const anchorError=end ? Math.hypot(end[0]-line.at[0],end[1]-line.at[1]) : Infinity;
           const panPixels=(before.cy-after.cy)*after.scale;
-          log(pixel?.trusted && line?.trusted && pixel.mode===line.mode && pixel.delta===line.delta && pixel.legacy===line.legacy &&
+          log(pixel?.trusted && line?.trusted && landed && pixel.mode===line.mode && pixel.delta===line.delta && pixel.legacy===line.legacy &&
             !pixel.detent && line.detent && after.scale===before.scale && Math.abs(panPixels+pixel.delta)<.01 && line.scaleAfterDispatch===after.scale &&
             scales.length>0 && (document.visibilityState!=="visible" || scales.length>1) &&
             Math.abs(rest/after.scale-factor)<1e-6 && anchorError<.5,
@@ -1160,7 +1161,7 @@ globalThis.__uiProbes = (() => {
         } finally { v.zoom=originalZoom; }
       }
     } finally {
-      window.__waffleIsWheelNotch=classify;
+      window.__waffleWheelNotches=classify;
       C.setPref("camera.animate",animation); C.setPref("mouse.wheel",preset); C.setPref("mouse.zoomAt",zoomAt);
       if(mode===null)document.documentElement.removeAttribute("data-motion");
       else document.documentElement.setAttribute("data-motion",mode);
@@ -1176,9 +1177,9 @@ globalThis.__uiProbes = (() => {
       const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.45),y=Math.round(r.top+r.height*.5);
       const start=v.camera(),grab=v.screenToWorld([x-r.left,y-r.top]),frames=[];let on=true;
       const tick=t=>{if(!on)return;const s=v.worldToScreen(grab);frames.push([t,Math.hypot(s[0]-(x-r.left),s[1]-(y-r.top)),v.scale()]);requestAnimationFrame(tick);};requestAnimationFrame(tick);
-      const o=await wheelOffset(x,y),W=a=>post("wheels",{x,y,ox:o[0],oy:o[1],dx:0,count:30,ms:8,pixels:true,ctrl:true,...a});
+      const W=a=>post("wheels",{x,y,dx:0,count:30,ms:8,pixels:true,ctrl:true,...a});
       const s0=v.scale();await W({dy:-4});const s1=v.scale();await frame2();await shot("zoom-"+kind+"-"+mode+"-gesture");
-      await wait(600);const s2=v.scale();await shot("zoom-"+kind+"-"+mode+"-rest");note("zoom scales "+[s0,s1,s2,v.scale(),o].join(" "));
+      await wait(600);const s2=v.scale();await shot("zoom-"+kind+"-"+mode+"-rest");note("zoom scales "+[s0,s1,s2,v.scale()].join(" "));
       await W({dy:-4});await W({dy:4,count:60});
       await wait(300);on=false;
       const dt=frames.slice(1).map((f,n)=>f[0]-frames[n][0]).sort((a,b)=>a-b),zooms=new Set(frames.map(f=>f[2])).size;
@@ -1195,10 +1196,10 @@ globalThis.__uiProbes = (() => {
     const out={};
     for(const kind of ["pcb","schematic"])for(const preset of ["zoom","altium"]){
       await toKind(kind);await cleanup();act("fit");await wait(300);globalThis.WaffleCamera?.setPref?.("mouse.wheel",preset);
-      const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.5),y=Math.round(r.top+r.height*.5),o=await wheelOffset(x,y);
-      const seen=[];const rec=e=>seen.push([e.deltaX,e.deltaY,e.deltaMode]);window.addEventListener("wheel",rec,true);
-      const a=v.camera();await post("wheels",{x,y,ox:o[0],oy:o[1],dx:-3,dy:-5,count:12,ms:8,pixels:true});await wait(100);
-      window.removeEventListener("wheel",rec,true);
+      const c=h.canvas(),r=rect(c),v=h.view(),x=Math.round(r.left+r.width*.5),y=Math.round(r.top+r.height*.5);
+      const seen=[],unobserve=observe(["wheel"],e=>seen.push([e.deltaX,e.deltaY,e.deltaMode]));
+      const a=v.camera();await post("wheels",{x,y,dx:-3,dy:-5,count:12,ms:8,pixels:true});await wait(100);
+      unobserve();
       const b=v.camera(),sx=seen.reduce((t,e)=>t+e[0],0),sy=seen.reduce((t,e)=>t+e[1],0);
       const moved=[(a.cx-b.cx)*b.scale,(a.cy-b.cy)*b.scale];
       out[kind+" "+preset]={ok:b.scale===a.scale&&seen.length===12&&Math.abs(moved[0]+sx)<.01&&Math.abs(moved[1]+sy)<.01,moved,scrolled:[sx,sy],modes:[...new Set(seen.map(e=>e[2]))]};
@@ -1231,7 +1232,13 @@ globalThis.__uiProbes = (() => {
     await WaffleLazy.need("WaffleGroupLibraryUI");
     const local = WaffleGroupLocal, core = WaffleGroupLibrary;
     log(!!globalThis.crypto?.subtle && !!globalThis.indexedDB, "The desktop file origin exposes Web Crypto and IndexedDB");
-    const member = await local.member("Fixture reviewer"), info = {id: "native-" + Waffle.id(), name: "Native fixtures"};
+    // WebKit wraps a stored CryptoKey with a master key from the login keychain. A scratch HOME has no keychain
+    // and a locked one cannot be used unattended; the harness never lets macOS ask (UIProbes.run).
+    const keychain = await post("keychain");
+    if (keychain !== "ready") {await post("skip", {name: "The desktop webview stores a non-exportable signing key", why: keychain}); return;}
+    const member = await Promise.race([local.member("Fixture reviewer"), wait(30000)]);
+    if (!member) {log(false, "The desktop profile supplies its member key within 30 seconds"); return;}
+    const info = {id: "native-" + Waffle.id(), name: "Native fixtures"};
     log(!member.localOnly && member.privateKey?.extractable === false, "The desktop profile supplies a non-exportable member key");
     const record = await local.edit(info, async group => {
       const revision = await group.propose({id: "fixture", name: "Bench part", symbol: {pins: [], shapes: []}}, {author: member, note: "First revision"});

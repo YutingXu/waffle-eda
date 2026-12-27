@@ -184,7 +184,7 @@ globalThis.WaffleFootprintWizardUI = (() => {
       if (i.land != null) add("Land Ø", i.land.toFixed(2) + " mm");
       if (i.hole != null) add("Hole Ø", i.hole.toFixed(2) + " mm");
       if (i.balls != null) add("Balls", String(i.balls));
-      if (i.paste) add("EP paste", Math.round(i.paste.coverage * 100) + " % · " + i.paste.windows + " windows");
+      if (i.paste) add("EP paste", Math.round(i.paste.coverage * 100) + " % · " + WaffleI18n.plural(i.paste.windows, "window"));
       if (i.thermalVias) add("Thermal vias", String(i.thermalVias));
       add("Courtyard", fp.courtyard ? (fp.courtyard[2] - fp.courtyard[0]).toFixed(2) + " × " + (fp.courtyard[3] - fp.courtyard[1]).toFixed(2) + " mm" : "—");
       if (fp.height) add("Height", fp.height.toFixed(2) + " mm");

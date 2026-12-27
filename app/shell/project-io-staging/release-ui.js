@@ -56,9 +56,16 @@ globalThis.WaffleReleaseUI = (() => {
   const JOBS = [{fields: ["outputJobs"]}], RELEASES = [{fields: ["releases"]}];
   function open(ctx, options = {}) {
     const K = globalThis.WaffleUIKit, host = globalThis.WaffleNavHost;
-    const project = ctx.project || ctx.currentProject?.(), owner = host && WaffleProjectSession.capture(host);
-    const ownsProject = () => (!ctx.currentProject || ctx.currentProject() === project) && (!host || owner() && host.project() === project);
-    if (!ownsProject()) return null;
+    const owner = host && WaffleProjectSession.capture(host, {object:false}), projectNow = () => host ? host.project() : ctx.currentProject ? ctx.currentProject() : project;
+    let project = ctx.project || ctx.currentProject?.();
+    if (projectNow() !== project) return null;
+    // A workspace window's refresh brings the same project as a new object, and the dialog goes on with that one.
+    // (release.js refuses a package whose design changed while it was made.)
+    const ownsProject = () => {
+      if (host ? !owner() : projectNow() !== project) return false;
+      if (projectNow() !== project) { project = projectNow(); sessions.set(project, memory); }
+      return true;
+    };
     document.querySelectorAll("dialog.rel-dialog").forEach(x => { x.close(); x.waffleTeardown?.(); });
     const active = () => !torn && d.open && ownsProject();
     const working = WaffleRevisionRecord.workingId(project);
@@ -717,8 +724,9 @@ globalThis.WaffleReleaseUI = (() => {
         if (c.items.length) {
           const items = K.list([], {label: c.label, role: "list"});
           for (const it of c.items.slice(0, 30)) {
-            const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + it.text, {variant: "quiet", size: "sm"})] : [];
-            const line = K.row({title: it.text, actions: show, role: "listitem"});
+            const text = Waffle.units.told(it, "text", projectNow().units);
+            const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + text, {variant: "quiet", size: "sm"})] : [];
+            const line = K.row({title: text, actions: show, role: "listitem"});
             line.dataset.state = (it.level || (c.status === "fail" ? "fail" : "warn")) === "fail" ? "broken" : "";
             if (!line.dataset.state) delete line.dataset.state;
             items.append(line);
@@ -982,7 +990,7 @@ globalThis.WaffleReleaseUI = (() => {
     // Undo and the first save (which reopens the design from its folder) can put another object in the place of the
     // checked one.
     unsubscribe = host?.on?.("replace", () => {
-      if (active()) return paintActions();
+      if (active()) { if (run && !busy) schedule(); return paintActions(); }
       d.close(); teardown();
     });
     paint();

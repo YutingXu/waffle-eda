@@ -123,6 +123,7 @@ test("intent: the adapter seam for other modules' intent checks", () => {
   const a = list.find(v => v.subject?.signal === "USB_D");
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");
+  assert.equal(WaffleFindings.engineOf("cross.intent.width"), "cross", "a source's own kind is the cross checks', so its waiver can go stale");
 });
 
 test("projection: board problems as one badge per net on the sheet, schematic problems on the footprint", () => {

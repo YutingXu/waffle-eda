@@ -90,7 +90,7 @@ globalThis.WaffleRelated = (() => {
     const cmd = WaffleProjectSession.command(host, {document: false});
     const K = globalThis.WaffleUIKit || await WaffleLazy.need("WaffleUIKit");
     if (!cmd.isCurrent()) return null;
-    const p = cmd.project, doc = cmd.doc, sel = new Set(host.selection?.() || []);
+    const {project: p, doc} = cmd, sel = new Set(host.selection?.() || []);
     const placed = (doc?.items || []).find(i => sel.has(i.id) && i.kind === "part");
     let current = placed?.def || p.library[0]?.id || null;
     if (shown?.open) shown.close();
@@ -113,25 +113,25 @@ globalThis.WaffleRelated = (() => {
     function paint(focusAt) {
       back.textContent = "";
       if (!current) { rows.replaceChildren(K.empty({text: "The library is empty."})); return; }
-      const items = list(p, current), removers = [];
+      const items = list(cmd.project, current), removers = [];
       const groups = KINDS.map(k => [k, items.filter(e => e.kind === k)]).filter(([, mine]) => mine.length).map(([k, mine]) =>
         K.section(KIND_NAMES[k], {quiet: true}, K.list(mine.map(e => {
           const title = e.label + (e.qty > 1 ? " × " + e.qty : "") + (e.missing ? " (not in the library)" : "");
-          const drop = K.iconButton("delete", "Remove " + title, {size: "sm", run: () => edit(() => remove(p, current, e.index), () => { paint(items.indexOf(e)); say("Removed."); })});
+          const drop = K.iconButton("delete", "Remove " + title, {size: "sm", run: () => edit(() => remove(cmd.project, current, e.index), () => { paint(items.indexOf(e)); say("Removed."); })});
           removers.push(drop);
           return K.row({title, detail: e.note || "", role: "listitem", reveal: false, actions: [drop]});
         }), {role: "list", label: KIND_NAMES[k]})));
       rows.replaceChildren(...(groups.length ? groups : [K.empty({text: "No alternates or associated hardware yet."})]));
       // After a removal the focus stays in the list: the next row's Remove, or the library part when none is left.
       if (focusAt != null) (removers[Math.min(focusAt, removers.length - 1)] || pick).focus();
-      const by = usedBy(p, current);
+      const by = usedBy(cmd.project, current);
       back.hidden = !by.length;
       if (by.length) back.textContent = "Listed as related by: " + by.map(b => b.name + " (" + b.kinds.map(k => KIND_NAMES[k].toLowerCase()).join(", ") + ")").join(", ");
     }
     const addEntry = () => {
       const e = {kind: kind.value, ...(lib.value ? {def: lib.value} : {}), mpn: mpn.value, manufacturer: mfr.value, note: note.value,
         ...(kind.value === "associated" ? {qty: Math.max(1, Math.round(+qty.input.value || 1))} : {})};
-      edit(() => add(p, current, e), () => { mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added."); });
+      edit(() => add(cmd.project, current, e), () => { mpn.value = mfr.value = note.value = ""; lib.value = ""; paint(); say("Added."); });
       return false;
     };
     const d = shown = WaffleShell.dialog({title: "Related components", labelWidth: 160,

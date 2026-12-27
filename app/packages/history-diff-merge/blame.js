@@ -204,7 +204,7 @@ globalThis.WaffleBlame = (() => {
     if (typeof v === "number") return String(Number(v.toPrecision(8)));
     if (typeof v === "string") return v.length > 60 ? v.slice(0, 57) + "…" : v;
     const t = JSON.stringify(v);
-    return t.length > 60 ? (Array.isArray(v) ? v.length + " entries" : "{…}") : t;
+    return t.length > 60 ? (Array.isArray(v) ? WaffleI18n.plural(v.length, "entry", "entries") : "{…}") : t;
   }
   // Field rows between two versions of one object; [] when they are the same object.
   function fields(before, after) {
@@ -426,7 +426,7 @@ globalThis.WaffleBlame = (() => {
         .catch(error => host.info?.(error.message));
       if (r.working.length) pendingCredit(line, r.working, open);
       else if (r.entries.length) credit(line, r.entries[0].commit, r.entries[0].status, open);
-      else line.textContent = "No change in the " + r.checked + " first-parent commits checked.";
+      else line.textContent = "No change in the " + WaffleI18n.plural(r.checked, "first-parent commit") + " checked.";
     } catch (e) { if (line.isConnected) line.textContent = e.message; }
     finally { observer.disconnect(); reader?.close(); }
   }

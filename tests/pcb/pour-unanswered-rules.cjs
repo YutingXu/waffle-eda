@@ -36,7 +36,8 @@ const copperOf = ({doc}) => JSON.stringify(WaffleCopper.regions(doc));
 const refill = (c, options) => PP.apply(c.doc, c.defs, {project: c.project, ...options});
 const stale = c => PP.stale(c.doc, c.defs, {project: c.project});
 const stamped = c => B.matchesSignature(c.doc, c.defs, c.project);
-const follow = c => { U.reset(); U.mark(c.project); U.record(c.project); };
+// (The mark an edit starts from comes last: what a command that pours writes is recorded with the edit.)
+const follow = c => { U.reset(); U.mark(c.project); U.record(c.project); U.mark(c.project); };
 function films(c) {
   const m = F.analyse(c.project, c.doc), plan = F.plan(m, {date: new Date(Date.UTC(2026, 10, 20, 12))}), top = plan.files.find(f => f.kind === "gerber" && /\.GTL$/.test(f.name));
   return F.generate(m, plan, top).content;

@@ -1,9 +1,12 @@
 "use strict";
 
 globalThis.WaffleRevisionPresent = (() => {
+  // The unit of the lengths in a row's text: row() sets it, and makes the whole text before it returns.
+  let unit = "mm";
+  const digits = () => unit === "mil" ? 3 : 6, length = n => Waffle.units.fromMm(n, unit);
   const join = parts => parts.filter(Boolean).join(" · ");
   const isPoint = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
-  const number = (n, decimals = 0, precision = 6) => {
+  const number = (n, decimals = 0, precision = digits()) => {
     let value = Math.abs(n).toFixed(precision);
     if (n && Number(value) === 0) value = String(Number(Math.abs(n).toPrecision(4)));
     else while (value.includes(".") && value.endsWith("0") && value.length - value.indexOf(".") - 1 > decimals) value = value.slice(0,-1);
@@ -23,9 +26,8 @@ globalThis.WaffleRevisionPresent = (() => {
     const window=s=>(start ? "…" : "") + s.slice(start,at+20) + (s.length>at+20 ? "…" : "");
     return window(before) + " → " + window(after);
   }
-  const unit = label => label === "Rotation" ? "°" : " mm";
   function numericChange(left, right, suffix, decimals = 0) {
-    let precision = 6;
+    let precision = digits();
     let x = number(left,decimals), y = number(right,decimals);
     while (x === y && left !== right && precision < 16) {
       x = number(left,decimals,++precision);
@@ -34,10 +36,10 @@ globalThis.WaffleRevisionPresent = (() => {
     if (x === y && left !== right) [x,y] = [String(left),String(right)];
     return x + " → " + y + suffix;
   }
-  const mm = n => Number.isFinite(n) ? number(n,2) + " mm" : "";
-  const signed = n => (n > 0 ? "+" : "") + number(n);
-  const movement = (dx,dy) => "Δx " + signed(dx) + ", Δy " + signed(dy) + " mm";
-  const pointText = p => "(" + number(p[0]) + ", " + number(p[1]) + ")";
+  const mm = n => Number.isFinite(n) ? number(length(n),2) + " " + unit : "";
+  const signed = n => (n > 0 ? "+" : "") + number(length(n));
+  const movement = (dx,dy) => "Δx " + signed(dx) + ", Δy " + signed(dy) + " " + unit;
+  const pointText = p => "(" + number(length(p[0])) + ", " + number(length(p[1])) + ")";
   const count = (n,noun,plural = noun + "s") => globalThis.WaffleI18n?.plural?.(n, noun, plural) ?? n + " " + (n === 1 ? noun : plural);
   const scalar = (v,key) => v == null ? "Unset" : v === "" ? key === "net" ? "No net" : "Empty" : String(v);
 
@@ -61,7 +63,7 @@ globalThis.WaffleRevisionPresent = (() => {
     if (type === "sourceRule") return join([data.RULEKIND, data.SCOPE1EXPRESSION && compact(data.SCOPE1EXPRESSION)]);
     if (type === "rules") return data.defaults && Number.isFinite(data.defaults.clearance) ? "Default clearance " + mm(data.defaults.clearance) : "";
     if (type !== "item") return "";
-    const at = isPoint([data.x,data.y]) ? pointText([data.x,data.y]) + " mm" : "";
+    const at = isPoint([data.x,data.y]) ? pointText([data.x,data.y]) + " " + unit : "";
     switch (data.kind) {
       case "part": {
         const definition=defs.get(data.def);
@@ -70,8 +72,8 @@ globalThis.WaffleRevisionPresent = (() => {
       }
       case "track": return join([mm(data.width) && mm(data.width) + " wide", count(Math.max(0,data.points.length-1),"segment")]);
       case "via": return join([mm(data.diameter) && "Ø " + mm(data.diameter), mm(data.drill) && "Drill " + mm(data.drill), at]);
-      case "wire": return join([count(Math.max(0,data.points.length-1),"segment"), isPoint(data.points[0]) && "From " + pointText(data.points[0]) + " mm"]);
-      case "pad": return join([Number.isFinite(data.w) && Number.isFinite(data.h) && number(data.w) + " × " + mm(data.h), at]);
+      case "wire": return join([count(Math.max(0,data.points.length-1),"segment"), isPoint(data.points[0]) && "From " + pointText(data.points[0]) + " " + unit]);
+      case "pad": return join([Number.isFinite(data.w) && Number.isFinite(data.h) && number(length(data.w)) + " × " + mm(data.h), at]);
       default: return join([at,data.layer]) || (data.points && count(data.points.length,"vertex","vertices")) || "";
     }
   }
@@ -95,7 +97,7 @@ globalThis.WaffleRevisionPresent = (() => {
       const label = first === 0 ? "Start" : first === left.length-1 ? "End" : "Vertex " + (first+1);
       const oldPoint = pointText(left[first]), newPoint = pointText(right[first]);
       if (oldPoint === newPoint) return label + " " + movement(dx,dy);
-      return label + " " + oldPoint + " → " + newPoint + " mm";
+      return label + " " + oldPoint + " → " + newPoint + " " + unit;
     }
     return changed + " vertices moved";
   }
@@ -140,9 +142,10 @@ globalThis.WaffleRevisionPresent = (() => {
       for (const [key,label] of itemFields) {
         skipped.add(key);
         if (left[key] === right[key]) continue;
-        const before = left[key], after = right[key];
+        const shown = v => key !== "angle" && Number.isFinite(v) ? length(v) : v;
+        const before = shown(left[key]), after = shown(right[key]);
         if (measures.has(key)) {
-          const suffix=unit(label), decimals=key==="angle"?0:2;
+          const suffix=key==="angle"?"°":" "+unit, decimals=key==="angle"?0:2;
           const withUnit = v => Number.isFinite(v) ? number(v,decimals)+suffix : scalar(v,key);
           yield label + " " + (Number.isFinite(before) && Number.isFinite(after) ? numericChange(before,after,suffix,decimals) : withUnit(before)+" → "+withUnit(after));
         } else yield label + " " + textChange(scalar(before,key),scalar(after,key));
@@ -165,6 +168,7 @@ globalThis.WaffleRevisionPresent = (() => {
     }
   }
   function row(result, change) {
+    unit = Waffle.units.normal(result.unit);
     const entry = change.next || change.previous, type = JSON.parse(change.key)[0];
     const data = entry.data, context = change.documentName || change.area;
     let detail;

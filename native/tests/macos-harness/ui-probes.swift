@@ -47,6 +47,7 @@ private final class ProbeTouchEvent: NSEvent {
 @MainActor final class UIProbes: NSObject, WKScriptMessageHandlerWithReply {
     let h: Harness
     var eventNumber = 1
+    private var lastMove: NSPoint?
     var nativeMenus: [String] = []
     var privateTour = false
     var observer: NSObjectProtocol?
@@ -70,6 +71,8 @@ private final class ProbeTouchEvent: NSEvent {
                 menu.cancelTrackingWithoutAnimation()
             }
         }
+        // A keychain that is missing or locked fails at once here instead of waiting on a system dialog.
+        SecKeychainSetUserInteractionAllowed(false)
         web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "harness")
         window.setContentSize(NSSize(width: 1380, height: 860))
         // In the background (the default) this window sits behind the user's windows. WebKit
@@ -151,6 +154,14 @@ private final class ProbeTouchEvent: NSEvent {
         case "gpu-process-snapshot": return await gpuProcessRestart.capture(a)
         case "log": h.log(a["ok"] as? Bool == true, a["name"] as? String ?? "?", a["detail"].flatMap { $0 is NSNull ? nil : $0 }); return true
         case "note": h.note(a["text"] as? String ?? ""); return true
+        case "skip": print("SKIP  \(a["name"] as? String ?? "?"): \(a["why"] as? String ?? "?")"); fflush(stdout); return true
+        case "keychain":
+            // Reads the default keychain's state; nothing is created, unlocked or asked.
+            var keychain: SecKeychain?, status: SecKeychainStatus = 0
+            var result = SecKeychainCopyDefault(&keychain)
+            if result == errSecSuccess { result = SecKeychainGetStatus(keychain, &status) }
+            guard result == errSecSuccess else { return "no default keychain (\(SecCopyErrorMessageString(result, nil) as String? ?? "error \(result)"))" }
+            return status & kSecUnlockStateStatus != 0 ? "ready" : "the default keychain is locked"
         case "mouse":
             await mouse(num("x"), num("y"), button: a["button"] as? String ?? "left", mods: a["mods"] as? [String] ?? [],
                         kind: a["kind"] as? String ?? "click", clicks: Int(num("clicks")) == 0 ? 1 : Int(num("clicks")))
@@ -280,16 +291,11 @@ private final class ProbeTouchEvent: NSEvent {
             return v.map { String(describing: type(of: $0)) } ?? "none"
         case "wheels":
             // `count` scroll events every `ms` milliseconds at one point (a trackpad or a spun wheel; ctrl: Control held, a pinch).
-            // An NSEvent made from a CGEvent carries no window and WebKit places it off by the window's offset
-            // in this offscreen harness: ox/oy (measured by the page from a first event) correct it.
-            let at = screenPoint(num("x") + num("ox"), num("y") + num("oy"))
             deliver(NSEvent.mouseEvent(with: .mouseMoved, location: point(num("x"), num("y")), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
             for _ in 0..<max(1, Int(num("count"))) {
                 if let cg = CGEvent(scrollWheelEvent2Source: nil, units: a["pixels"] as? Bool == true ? .pixel : .line, wheelCount: 2, wheel1: Int32(num("dy")), wheel2: Int32(num("dx")), wheel3: 0) {
                     if a["ctrl"] as? Bool == true { cg.flags = .maskControl }
-                    cg.timestamp = DispatchTime.now().uptimeNanoseconds
-                    cg.location = at
-                    if let e = NSEvent(cgEvent: cg) { web.scrollWheel(with: e) }
+                    scroll(cg, num("x"), num("y"))
                 }
                 await h.pause(max(1, num("ms")) / 1000)
             }
@@ -299,7 +305,6 @@ private final class ProbeTouchEvent: NSEvent {
             // with the gesture's scroll phase, then its momentum tail. steps: [[dx, dy, phase]], phase 0 a
             // finger event (the first begins, the last ends the touch), 1 momentum or 2 a rest (no event); one event every `ms`
             // milliseconds on a monotonic schedule (a late event does not push the rest back).
-            let at = screenPoint(num("x") + num("ox"), num("y") + num("oy"))
             deliver(NSEvent.mouseEvent(with: .mouseMoved, location: point(num("x"), num("y")), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
             let steps = (a["steps"] as? [[NSNumber]] ?? []).map { ($0[0].doubleValue, $0[1].doubleValue, $0.count > 2 ? $0[2].intValue : 0) }
             let ms = max(1, num("ms")), start = DispatchTime.now().uptimeNanoseconds
@@ -317,15 +322,12 @@ private final class ProbeTouchEvent: NSEvent {
                 let first = n == 0 || steps[n - 1].2 != kind, last = n == steps.count - 1 || steps[n + 1].2 != kind
                 if kind == 0 { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: first ? 1 : 2) }
                 else { cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: first ? 1 : last ? 3 : 2) }
-                cg.timestamp = DispatchTime.now().uptimeNanoseconds
-                cg.location = at
-                if let e = NSEvent(cgEvent: cg) { web.scrollWheel(with: e) }
+                scroll(cg, num("x"), num("y"))
                 // The fingers lift: a phase-ended event with no delta before the momentum begins.
                 if kind == 0 && last, let up = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: 0, wheel3: 0) {
                     up.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                     up.setIntegerValueField(.scrollWheelEventScrollPhase, value: 4)
-                    up.timestamp = DispatchTime.now().uptimeNanoseconds; up.location = at
-                    if let e = NSEvent(cgEvent: up) { web.scrollWheel(with: e) }
+                    scroll(up, num("x"), num("y"))
                 }
             }
             return true
@@ -459,6 +461,15 @@ private final class ProbeTouchEvent: NSEvent {
         case .rightMouseDragged: web.rightMouseDragged(with: e)
         case .mouseMoved:
             // WebKit drops plain mouse moves while the window is not key; its testing hook does not.
+            // A move carries how far the mouse travelled, which AppKit's factory leaves at 0 (DOM movementX/Y).
+            var e = e
+            if let cg = e.cgEvent?.copy() {
+                let at = e.locationInWindow, from = lastMove ?? at
+                cg.setIntegerValueField(.mouseEventDeltaX, value: Int64((at.x - from.x).rounded()))
+                cg.setIntegerValueField(.mouseEventDeltaY, value: Int64((from.y - at.y).rounded()))
+                lastMove = at
+                if let moved = NSEvent(cgEvent: cg), moved.window === window { e = moved }
+            }
             let simulate = NSSelectorFromString("_simulateMouseMove:")
             if web.responds(to: simulate) { web.perform(simulate, with: e) } else { web.mouseMoved(with: e) }
         case .flagsChanged: web.flagsChanged(with: e)
@@ -535,10 +546,22 @@ private final class ProbeTouchEvent: NSEvent {
         deliver(NSEvent.mouseEvent(with: .mouseMoved, location: point(x, y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
         await h.pause(0.06)
         if let cg = CGEvent(scrollWheelEvent2Source: nil, units: pixels ? .pixel : .line, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
-            cg.location = screenPoint(x, y)
-            if let e = NSEvent(cgEvent: cg) { web.scrollWheel(with: e) }
+            scroll(cg, x, y)
         }
         await h.pause(0.15)
+    }
+    // Hand a scroll event to the web view as macOS does: stamped with the current time, at the page point and
+    // belonging to the window. A CGEvent-made NSEvent has neither: WebKit would place it off by the window's
+    // offset, and at time 0 the app cannot match a wheel notch (EditorWebView.scrollWheel) to its DOM event.
+    static let bindWheelEvent = NSSelectorFromString("_eventRelativeToWindow:")
+    func scroll(_ cg: CGEvent, _ x: Double, _ y: Double) {
+        cg.timestamp = DispatchTime.now().uptimeNanoseconds
+        cg.location = screenPoint(x, y)
+        guard let raw = NSEvent(cgEvent: cg), raw.responds(to: Self.bindWheelEvent),
+              let event = raw.perform(Self.bindWheelEvent, with: window)?.takeUnretainedValue() as? NSEvent, event.window === window else {
+            h.log(false, "AppKit binds a scroll event to the test window"); return
+        }
+        web.scrollWheel(with: event)
     }
     static let keys: [String: (UInt16, String)] = [
         "ArrowRight": (124, "\u{F703}"), "ArrowLeft": (123, "\u{F702}"), "ArrowDown": (125, "\u{F701}"), "ArrowUp": (126, "\u{F700}"),

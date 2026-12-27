@@ -201,7 +201,7 @@ globalThis.WaffleNotebookImages = (() => {
   }
   const markIndex=new WeakMap();
   function marksFor(doc,id) {
-    const revision=globalThis.WaffleUndoStore?.documentVersion?.(doc.id)??globalThis.WaffleNavHost?.revision?.();
+    const revision=globalThis.WaffleNavHost?.revision?.();
     const old=markIndex.get(doc);
     if(old && old.revision===revision && old.items===doc.items && old.count===doc.items.length)return old.map.get(id)||[];
     const map=new Map();

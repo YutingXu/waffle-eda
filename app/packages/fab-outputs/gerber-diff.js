@@ -163,8 +163,6 @@ globalThis.WaffleGerberDiff = (() => {
       project: initialOpts.project || (!standalone ? G.WaffleNavHost?.project?.() : null) || null,
       pcbDoc: initialOpts.doc || (!standalone && G.WaffleNavHost?.doc?.()?.kind === "pcb" ? G.WaffleNavHost.doc() : null),
       disposed: false,
-      loadGenA: 0,
-      loadGenB: 0,
       needsFit: false,
       raf: 0,
       blinkTimer: null
@@ -699,7 +697,7 @@ globalThis.WaffleGerberDiff = (() => {
         if (res.kind === "excellon" && res.drills) {
           const d = res.drills;
           const issues = (d.missing?.length || 0) + (d.extra?.length || 0) + (d.wrong?.length || 0);
-          statusBadge.textContent = issues === 0 ? "Match" : `${issues} drill diffs`;
+          statusBadge.textContent = issues === 0 ? "Match" : WaffleI18n.plural(issues, "drill diff");
           statusBadge.dataset.tone = issues === 0 ? "success" : "danger";
           rows.push(
             kit.propRow("Matched holes", `${d.matched} / ${d.ref}`),
@@ -771,6 +769,15 @@ globalThis.WaffleGerberDiff = (() => {
       }
     }
 
+    // One load at a time for each side, and the comparisons of the pairs that are listed. What takes its place, and
+    // closing the view, ends a load or a comparison.
+    const work = { before: new AbortController(), after: new AbortController(), pairs: new AbortController() };
+    function begin(key) {
+      work[key].abort();
+      work[key] = new AbortController();
+      return work[key].signal;
+    }
+
     async function computePair(pair) {
       if (!pair || !pair.a || !pair.b || pair.result || pair.computing) return;
       pair.computing = true;
@@ -781,17 +788,7 @@ globalThis.WaffleGerberDiff = (() => {
         const box = pairBox(pair);
         const span = box ? Math.max(box[2] - box[0], box[3] - box[1]) : 10;
         const pixel = Math.max(0.01, Math.min(0.05, +(span / 1200).toFixed(4)));
-        if (typeof pair.a.text === "string" && typeof pair.b.text === "string") {
-          pair.result = await parser.compareAsync(pair.a.text, pair.b.text, {
-            kind: pair.kind,
-            name: pair.a.name,
-            pixel
-          });
-        } else if (pair.kind === "excellon") {
-          pair.result = { kind: "excellon", drills: parser.compareDrills(pair.a.parsed, pair.b.parsed) };
-        } else {
-          pair.result = { kind: "gerber", ...parser.compareLayer(pair.a.parsed, pair.b.parsed, { pixel, keepDiff: true }) };
-        }
+        pair.result = await G.WaffleGerberJobs.compare(pair.a, pair.b, { kind: pair.kind, pixel }, { signal: work.pairs.signal });
       } catch (e) {
         pair.error = e?.message || String(e);
       } finally {
@@ -814,6 +811,7 @@ globalThis.WaffleGerberDiff = (() => {
     }
 
     function rebuildPairs() {
+      begin("pairs");
       state.pairs = pairEntries(state.beforeEntries, state.afterEntries);
       const existing = state.selectedPairId && state.pairs.find(p => p.id === state.selectedPairId);
       if (!existing || (!existing.a || !existing.b)) {
@@ -834,20 +832,23 @@ globalThis.WaffleGerberDiff = (() => {
     }
 
     function swapSets() {
-      state.loadGenA++;
-      state.loadGenB++;
+      begin("before");
+      begin("after");
       [state.beforeEntries, state.afterEntries] = [state.afterEntries, state.beforeEntries];
       [state.beforeLabel, state.afterLabel] = [state.afterLabel, state.beforeLabel];
       rebuildPairs();
     }
 
+    const target = {}; // for each side: whether the open board is still what its newest load is made of
     async function loadPcbAs(sideKey = "before", opts = {}) {
-      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
-      const gen = ++state[genKey];
-      const current = U().captureTarget();
+      const signal = begin(sideKey);
+      let current = target[sideKey] = U().captureTarget();
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (state.disposed || gen !== state[genKey] || !current()) return [];
+      if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
+      // A move in the hand goes back first; a drop that waits for the router lands, which is a new revision to hold.
+      host?.putMoveBack?.();
+      current = target[sideKey] = U().captureTarget();
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
       const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
@@ -861,51 +862,39 @@ globalThis.WaffleGerberDiff = (() => {
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
       const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
-      const parsed = await Promise.all(cam.map(f => parser.parseFileAsync(f.name, f.content)));
-      if (state.disposed || gen !== state[genKey] || !current()) return [];
-      if (sideKey === "before") {
-        state.beforeEntries = parsed;
-        state.beforeLabel = doc.name + " (PCB)";
-      } else {
-        state.afterEntries = parsed;
-        state.afterLabel = doc.name + " (PCB)";
-      }
-      rebuildPairs();
-      return parsed;
+      return loadFilesFor(sideKey, cam, doc.name + " (PCB)", { signal, current });
     }
 
     async function loadFilesFor(sideKey, items, label, opts = {}) {
-      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
-      const gen = opts.gen ?? ++state[genKey];
-      const isStale = () => state.disposed || gen !== state[genKey];
+      const signal = opts.signal ?? begin(sideKey);
+      const isStale = () => state.disposed || signal.aborted || opts.current?.() === false;
       if (isStale()) return [];
-      const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, isStale });
+      const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, signal, isStale });
       if (out.stale || isStale()) return [];
       U().reportLoadOutcome(out, !!opts.filterNonCam);
       if (!out.parsed.length) return [];
       if (sideKey === "before") {
         state.beforeEntries = out.parsed;
-        state.beforeLabel = label || (out.parsed.length + " files (A)");
+        state.beforeLabel = label || (WaffleI18n.plural(out.parsed.length, "file") + " (A)");
       } else {
         state.afterEntries = out.parsed;
-        state.afterLabel = label || (out.parsed.length + " files (B)");
+        state.afterLabel = label || (WaffleI18n.plural(out.parsed.length, "file") + " (B)");
       }
       rebuildPairs();
       return out.parsed;
     }
 
     async function loadFileListFor(list, sideKey, opts = {}) {
-      const genKey = sideKey === "before" ? "loadGenA" : "loadGenB";
-      let gen = state[genKey];
+      let { signal } = work[sideKey];
       const res = await U().readFileList(list, {
         routeDesigns: !!opts.routeDesigns,
-        onStart: () => { gen = ++state[genKey]; },
-        isStale: () => state.disposed || gen !== state[genKey],
+        onStart: () => { signal = begin(sideKey); },
+        isStale: () => state.disposed || signal.aborted,
         errPrefix: "Couldn’t read files"
       });
       if (res.done) return;
       const lbl = res.list[0].name + (res.list.length > 1 ? ` +${res.list.length - 1}` : "");
-      await loadFilesFor(sideKey, res.loaded, lbl, { filterNonCam: true, gen });
+      await loadFilesFor(sideKey, res.loaded, lbl, { filterNonCam: true, signal });
     }
 
     async function handleInput(input, sideKey) {
@@ -1047,23 +1036,29 @@ globalThis.WaffleGerberDiff = (() => {
       syncActions();
       syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
-      // A newer load or swap on either side supersedes this pairing.
-      const afterGen = state.loadGenB;
+      // A newer load or swap on either side supersedes this pairing, and so does an edit of the board while side A is made
+      // of it. A side that could not be read is shown empty, never as what an earlier comparison left there.
+      const later = work.after.signal;
       const before = opts.beforeEntries?.length ? opts.beforeEntries : opts.beforeFiles;
       const after = opts.afterEntries?.length ? opts.afterEntries : opts.afterFiles;
-      if (before?.length) {
-        const gen = ++state.loadGenA;
-        await loadFilesFor("before", before, opts.beforeLabel, {gen});
-        if (gen !== state.loadGenA) return;
-      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable) {
-        if (!(await loadPcbAs("before", opts)).length) return;
+      const fromBoard = !before?.length && (opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable;
+      if (before?.length || fromBoard) {
+        const loading = fromBoard ? loadPcbAs("before", opts) : loadFilesFor("before", before, opts.beforeLabel), {signal} = work.before;
+        const read = await loading;
+        if (signal.aborted || fromBoard && !target.before()) return;
+        if (!read.length) { state.beforeEntries = []; state.beforeLabel = "Baseline (A)"; rebuildPairs(); }
       }
-      if (state.disposed || afterGen !== state.loadGenB) return;
-      if (after?.length) await loadFilesFor("after", after, opts.afterLabel);
+      if (state.disposed || later.aborted || !after?.length) return;
+      const loading = loadFilesFor("after", after, opts.afterLabel), {signal} = work.after;
+      if ((await loading).length || signal.aborted) return;
+      state.afterEntries = [];
+      state.afterLabel = "Target (B)";
+      rebuildPairs();
     }
 
     function dispose() {
       state.disposed = true;
+      for (const running of Object.values(work)) running.abort();
       if (state.raf) { G.cancelAnimationFrame(state.raf); state.raf = 0; }
       if (state.blinkTimer) { G.clearInterval(state.blinkTimer); state.blinkTimer = null; }
       ro?.disconnect();
@@ -1091,7 +1086,7 @@ globalThis.WaffleGerberDiff = (() => {
     const focusMoved = G.WaffleNavHost.watchFocus();
     let opened = null;
     const current = U()?.captureTarget(!options.standalone && options.vsPcb !== false);
-    await G.WaffleLazy?.need?.(["WaffleGerberParser", "WaffleWorkerPool", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
+    await G.WaffleLazy?.need?.(["WaffleGerberJobs", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit"]);
     if (current && !current()) return null;
     G.WaffleStartPage?.close?.();
     const moved = focusMoved();

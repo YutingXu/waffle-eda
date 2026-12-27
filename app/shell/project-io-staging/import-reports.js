@@ -149,7 +149,7 @@ globalThis.WaffleImportReports = (() => {
       content.append(warnings);
     }
     if (totals.notApplicable) {
-      const quietNote = node("p", totals.notApplicable + " source records have no meaning in Waffle, such as Altium identifiers and containers. They are not losses; the original file keeps them.");
+      const quietNote = node("p", WaffleI18n.plural(totals.notApplicable, "source record has no meaning in Waffle, such as an Altium identifier or container. It is not a loss; the original file keeps it.", "source records have no meaning in Waffle, such as Altium identifiers and containers. They are not losses; the original file keeps them."));
       quietNote.className = "import-report-inapplicable"; content.append(quietNote);
     }
     if (report.notes?.length) {
@@ -377,8 +377,8 @@ globalThis.WaffleImportReports = (() => {
       if (key && Object.hasOwn(plan.appearance.items, key)) items[item.id] = plan.appearance.items[key];
     }
     ctx.edit(() => {doc.schRestored = {...plan.appearance, items};}, undefined, [{doc, items:[], fields:["schRestored"]}]);
-    ctx.info("Restored sheet appearance · " + plan.matched + " matched objects" +
-      (plan.custom ? " · " + plan.custom + " custom symbol placements kept" : ""));
+    ctx.info("Restored sheet appearance · " + WaffleI18n.plural(plan.matched, "matched object") +
+      (plan.custom ? " · " + WaffleI18n.plural(plan.custom, "custom symbol placement") + " kept" : ""));
   }
   async function bindSource(project, doc, binding) {
     const entry = recent(doc.id), current = WaffleProjectSession.capture(host, {revision:true});
@@ -412,7 +412,7 @@ globalThis.WaffleImportReports = (() => {
       if (article && (tab.documentId !== doc?.id || tab.entry !== entry)) {
         tab.documentId = doc?.id;
         tab.entry = entry;
-        tab.syncAppearance = null;
+        tab.syncs = [];
         article.querySelector(".import-report-details")?.remove();
         const extras = details(project, doc, entry, tab);
         if (extras.length) {
@@ -440,7 +440,7 @@ globalThis.WaffleImportReports = (() => {
   }
   function details(project, doc, entry, tab) {
     const out = [], boards = project.documents.filter(b => b.kind === "pcb").map(b => sourceDocument(b)).filter(b => b.sourceRules?.length);
-    for (const b of boards) out.push(ruleSection(b, globalThis.WaffleAltiumRuleConversion));
+    for (const b of boards) out.push(ruleSection(b, globalThis.WaffleAltiumRuleConversion, tab));
     const source = doc?.kind === "schematic" && sourceDocument(doc), appearance = globalThis.WaffleSchAppearance;
     if (source && appearance?.eligible(doc, {source, includeRestored:!!tab})) {
       const documentId = doc.id, origin = {source:{sourceName:source.sourceName, sourceSha256:source.sourceSha256}};
@@ -462,24 +462,27 @@ globalThis.WaffleImportReports = (() => {
       };
       const row = node("div"); row.className = "import-report-actions"; row.append(restore); out.push(row);
       if (tab) {
-        tab.syncAppearance = () => {
+        const sync = () => {
           const hidden = !target();
           if (row.hidden !== hidden) row.hidden = hidden;
         };
-        tab.syncAppearance();
+        tab.syncs.push(sync);
+        sync();
       }
     }
     return out;
   }
   // A board's source design rules: what Waffle supports, partly supports or keeps only as source.
-  function ruleSection(board,rules){
+  // An open report (tab) gives the lengths in its notes in the project's units, also after they change.
+  function ruleSection(board,rules,tab){
     const text=(tag,value)=>{const element=document.createElement(tag);element.textContent=value;return element;};
     const section=document.createElement("details");
-    section.append(text("summary",board.name+" · "+board.sourceRules.length+" Altium design rules"));
+    section.append(text("summary",board.name+" · "+WaffleI18n.plural(board.sourceRules.length, "Altium design rule")));
     const populate=()=>{
       if(!section.open||section.childElementCount>1)return;
       if(!rules){WaffleLazy.need("WaffleAltiumRuleConversion").then(r=>{rules=r;populate();});return;}
-      const rows=rules.sourceReport(board.sourceRules,board),limited=rows.filter(r=>r.status!=="supported");
+      let unit=host.units?.();
+      const rows=rules.sourceReport(board.sourceRules,board,unit),reasons=new Map(),limited=rows.filter(r=>r.status!=="supported");
       const partial=limited.filter(r=>r.status==="partial").length;
       section.append(text("p",(rows.length-limited.length)+" supported · "+partial+" partially supported · "+(limited.length-partial)+" source only"));
       let cursor=0;
@@ -493,15 +496,24 @@ globalThis.WaffleImportReports = (() => {
           details.append(text("summary",r.name+" · "+(r.status==="partial"?"Partially supported":"Source only")));
           details.ontoggle=()=>{
             if(!details.open||details.childElementCount>1)return;
+            reasons.set(r,text("p",r.reason));
             const raw=text("pre",r.text);raw.style.whiteSpace="pre-wrap";raw.style.overflowWrap="anywhere";
             details.append(text("p",r.kind+" · "+(r.enabled?"Enabled":"Disabled")+" · Priority "+r.priority),
-              text("p","Scope 1: "+(r.scope||"All")+" · Scope 2: "+(r.scope2||"All")),text("p",r.reason),raw);
+              text("p","Scope 1: "+(r.scope||"All")+" · Scope 2: "+(r.scope2||"All")),reasons.get(r),raw);
           };
           section.append(details);
         }
         if(cursor<limited.length)section.append(more);
       }
       more.onclick=next;next();
+      tab?.syncs.push(()=>{
+        if(unit===host.units?.())return;
+        const told=rules.sourceReport(board.sourceRules,board,unit=host.units?.());
+        for(const r of limited){
+          r.reason=told[r.record-1].reason||r.reason;
+          if(reasons.has(r))reasons.get(r).textContent=r.reason;
+        }
+      });
     };
     section.ontoggle=populate;
     return section;
@@ -514,7 +526,7 @@ globalThis.WaffleImportReports = (() => {
       if (cachedSnapshot && cachedSnapshot.model !== h.project()) cachedSnapshot = null;
       for (const [id, tab] of visible) {
         if (tab.session !== h.fileSession() || !records().some(r => r.id === id)) views().close(id);
-        else tab.syncAppearance?.();
+        else tab.syncs?.forEach(sync => sync());
       }
     };
     h.on("replace", sync);

@@ -105,8 +105,7 @@ globalThis.WaffleSelectionMemory = (() => {
     const ids = n => alive(d, slot(d.id, n)), slots = Array.from({length: SLOTS}, (_, i) => i + 1);
     const pick = chosen ?? (sel ? slots.find(n => !ids(n).length) : null);
     const act = (icon, title, run, binding, suffix) => { const b = K.iconButton(icon, title, {size: "sm", run}); NC?.shortcutTitle(b, title, binding, suffix); return b; };
-    const hadFocus = list.contains(document.activeElement);
-    list.replaceChildren(...slots.map(n => {
+    K.keepFocus(list, () => list.replaceChildren(...slots.map(n => {
       const held = ids(n), actions = [];
       if (held.length) actions.push(act("select", "Select memory " + n, () => recall(n), key("selmem-recall-" + n)),
         act("fit", "Fly the camera to memory " + n, () => flyTo(d, held), key("selmem-recall-" + n), " twice"));
@@ -115,10 +114,9 @@ globalThis.WaffleSelectionMemory = (() => {
       if (held.length) actions.push(act("delete", "Clear memory " + n, () => put(d.id, n, () => [])));
       const row = K.row({title: held.length ? count(held.length) : "Empty", detail: held.length ? summary(d, held) : null,
         icon: WaffleShortcut.render(String(n)), selected: n === pick, actions});
-      row.dataset.slot = String(n);
+      row.dataset.slot = row.dataset.key = String(n);
       return row;
-    }));
-    if (hadFocus) list.querySelector('[aria-selected="true"] button, .ui-row button')?.focus({preventScroll: true});
+    })));
     panel.querySelector(".ui-status-text").textContent = sel ? count(sel) + " selected · Store in the selected slot" : "Select objects, then Store.";
   }
   // Open: shown and in the page (a card whose pane went away is closed).

@@ -63,7 +63,7 @@
 /* Column widths live on <col> elements (messages.js, the user's widths); Message takes the rest. The
    divider on a header cell's end edge resizes the column: a 6 px hit area, an accent rule while used. */
 .msg-grid thead th {position:sticky}
-.msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize;touch-action:none}
+.msg-col-grip {position:absolute;z-index:1;top:0;bottom:0;right:0;width:6px;cursor:col-resize}
 .msg-col-grip[hidden] {display:none}
 
 /* Project options (erc-ui.js options): a builder dialog whose body is the library's split manager. The side holds the
