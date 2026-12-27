@@ -633,7 +633,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const board = {name, color: o.boardColor, thickness: t, z0: 0, z1: t, bodies, holes: met,
       bores: all, cutouts: profile.cutouts.length, exact};
 
-    const parts = [], models = new Map(), components = new Map(), scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, components, notes, options: o};
+    const outlines = new Map(), parts = [], models = new Map(), components = new Map(), scene = {version: VERSION, units: "mm", up: "Z", name, board, parts, components, notes, options: o};
     const record = (...row) => recordPart(scene, ...row);
     const PCB = globalThis.WafflePCBAppearance, seatingZ = seating(doc, defs, datum, places);
     const catalogues = new Map(), canonicalAssets = new Map();
@@ -721,6 +721,13 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     // Assembly variants: o.variant (id or name; null or "" for the base design; default the active
     // variant) decides which parts are fitted, unless the caller passes its own include hook.
     if (typeof o.include !== "function" && globalThis.WaffleVariants) o.include = WaffleVariants.includer(project, o.variant, defs);
+    // One outline for all the parts that use a footprint the same way round.
+    const outlineOf = (item, fp) => {
+      let known = outlines.get(fp);
+      if (!known) outlines.set(fp, known = []);
+      const way = +(item.mirror === true);
+      return known[way] === undefined ? known[way] = bodyLoop(globalThis.Waffle.pcbMirror.placed(item, fp).footprint) : known[way];
+    };
     if (o.components !== false) {
       if (doc.bodies3d?.length) importedBodies(doc.bodies3d, null, {id: doc.id, ref: "Board body", name: "Board body", def: doc.id});
       for (const i of doc.items || []) {
@@ -744,7 +751,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const m3 = globalThis.Waffle.pcbMirror.modelOn(dispItem, def, defM3, defs);
         const generatedBody = () => {
           const bodyFp = altFp && (altFp.shapes?.length || altFp.pads?.length) ? altFp : fp;
-          const b = bodyLoop(globalThis.Waffle.pcbMirror.placed(i, bodyFp).footprint) || (bodyFp !== fp ? bodyLoop(globalThis.Waffle.pcbMirror.placed(i, fp).footprint) : null);
+          const b = outlineOf(i, bodyFp) || (bodyFp !== fp ? outlineOf(i, fp) : null);
           if (!b) return null;
           const h = paramHeight(dispItem, mDef) ?? packageHeight(dispItem, mDef);
           const pl = placement([i.x, -i.y, seatingZ(side, i, fp)], [0, 0, 1], ref);

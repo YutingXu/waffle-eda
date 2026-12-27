@@ -305,6 +305,15 @@ async function partStates(){
   const loop=body([mark,...bowed]).body.loops[0];
   assert.equal(loop.filter(g=>g.c).length,1,"an arc stays an arc");assert.deepEqual(box({body:{loops:[loop]}}),[-1.95,-2.45,4.4,2.45]);
   assert.deepEqual(box(body([court,...lines.slice(0,3),...lines.slice(3).map(l=>({...l,layer:"Body"}))])),[-4,-3,4,3],"an outline that does not close is none");
+  // Parts of one footprint share its outline: it is joined once for each way round, however many parts use it.
+  const p=A.project("Many"),d=A.sheet("pcb","B"),chain=WaffleBoardShapeSources.chain;let joined=0;p.documents=[d];d.outline=[[0,0],[90,0],[90,90],[0,90],[0,0]];
+  p.library.push({id:"s",name:"SOIC-8",prefix:"U",value:"",symbol:{pins:[],shapes:[]},footprint:{name:"SOIC-8",height:1.75,pads:[{number:"1",x:-2.7,y:0,w:1.5,h:4,shape:"rect"}],shapes:lines}});
+  for(let k=0;k<12;k++)d.items.push({id:"u"+k,kind:"part",def:"s",ref:"U"+k,value:"",x:10+k*6,y:15,angle:0,layer:"Top",...(k%3===0&&{mirror:true})});
+  const kept=globalThis.WaffleBoardShapeSources;globalThis.WaffleBoardShapeSources={...kept,chain:(...o)=>{joined++;return chain(...o);}};
+  let parts;try{parts=S.model(p,d,{}).parts;}finally{globalThis.WaffleBoardShapeSources=kept;}
+  assert.equal(joined,2,"once as drawn and once mirrored");
+  const cut=q=>S.flattenLoop(q.body.loops[0],.01).reduce((sum,v,k)=>sum+(k%2?0:v),0);
+  assert.ok(Math.abs(cut(parts[0])+cut(parts[1]))<1e-6&&Math.abs(cut(parts[1])-cut(parts[2]))<1e-9&&Math.abs(cut(parts[1]))>.1,"a mirrored part has the mirrored outline");
 }
 
 // ---- Mesh ------------------------------------------------------------------------

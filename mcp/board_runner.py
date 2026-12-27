@@ -205,7 +205,7 @@ MODULES = ModuleTable({
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
     "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),
-    "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape"),
+    "board-shape-sources": _app("packages/translator-worker/board-shape-sources", "board-shape", "spatial"),
     "flex-transfer": _app("packages/pcb-stackup/flex-transfer", "model", "stackup"),  # rigid-flex wording and drawing for other tools' files
     "rigid-flex": _app("packages/pcb-stackup/rigid-flex", "geometry", "land-contours", "stackup", optional=True),
     "region-limits": _app("packages/pcb-routing/region-limits", "geometry", "land-contours", "stackup", "rules", "rigid-flex", optional=True),

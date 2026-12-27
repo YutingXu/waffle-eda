@@ -312,6 +312,21 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));
   assert.ok(ms<2000,"chain 20k in "+ms+"ms");
 }
 
+// Strokes that do not meet: each loose end pairs with its closest other one, and only the ends near it are looked at.
+{
+  const N=1500,input=Array.from({length:N},(_,i)=>({seg:S.line([rnd()*100,rnd()*100],[rnd()*100,rnd()*100]),id:"s"+i}));
+  const create=WaffleSpatial.create;let looked=0,r;
+  WaffleSpatial={...WaffleSpatial,create:(...o)=>{const index=create(...o);return {...index,query:(...q)=>{const hits=index.query(...q);looked+=hits.length;return hits;}};}};
+  try{r=S.chain(input);}finally{WaffleSpatial={...WaffleSpatial,create};}
+  // The same pairing by looking at every end.
+  const ends=r.open.flatMap(o=>o.ends),taken=new Set(),far=(i,j)=>Math.hypot(ends[i][0]-ends[j][0],ends[i][1]-ends[j][1]),closest=i=>{let best=-1;for(let j=0;j<ends.length;j++)if(j!==i&&!taken.has(j)&&(best<0||far(i,j)<far(i,best)))best=j;return best;},want=[];
+  for(let i=0;i<ends.length;i++){if(taken.has(i))continue;const j=closest(i);if(j<0||closest(j)!==i)continue;taken.add(i);taken.add(j);want.push(far(i,j));}
+  assert.ok(r.open.length>N-9);
+  const got=r.gaps.filter(g=>g.to).map(g=>g.distance);want.sort((a,b)=>a-b);
+  assert.equal(got.length,want.length);got.forEach((d,k)=>close(d,want[k],1e-4,"gap "+k));
+  assert.ok(looked>0&&looked<200*N,"looked at "+looked+" ends of "+4*N*N);
+}
+
 // Validation rejects malformed shapes.
 assert.throws(()=>S.validate({version:1,contour:[{kind:"arc",c:[0,0],r:-1,start:0,end:1,ccw:true}]}),/Invalid board shape/);
 assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
