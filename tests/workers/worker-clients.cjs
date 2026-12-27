@@ -242,6 +242,13 @@ require("../support/async-suite.cjs")(async () => {
     delete globalThis.WafflePower; few[0].abort(); await asked(() => open() === 9); assert.equal(page.alive(), 8);
     for (const s of few) s.abort(); await Promise.all(slow); await quiet("saving energy");
   }
+  { // One stop ends all of a load: the reads that waited start no worker for it. The next load has its places at once.
+    const from = page.started.length, stop = new AbortController(); faults = Array(8).fill(HANG);
+    const reads = Array.from({length: 40}, () => ending(G.read({name: "Top.GTL", data: film(5)}, {signal: stop.signal})));
+    await asked(() => page.started.slice(from).filter(w => w.asked.length).length === 8); stop.abort();
+    const next = await Promise.all(Array.from({length: 3}, () => G.read({name: "Top.GTL", data: film(5)})));
+    assert.ok((await Promise.all(reads)).every(r => r.cancelled)); assert.deepEqual(next, [top, top, top]); assert.equal(starts(from), 11, "eight, and the three of the next load"); await quiet("a stopped load");
+  }
   { // a Gerber file: handed over, and read again for a worker that was lost. A stored file of an archive is a view of all of it
     const whole = new Uint8Array([...bytesOf("before"), ...bytesOf(film(5)), ...bytesOf("after")]), view = whole.subarray(6, 6 + film(5).length), own = bytesOf(film(5));
     let reads = 0, from = page.started.length; const again = async () => { reads++; return bytesOf(film(5)); };
@@ -258,6 +265,10 @@ require("../support/async-suite.cjs")(async () => {
     // One bad file, and one whose worker is lost twice, are left out of the set by name.
     faults = [loss(0), loss(0)]; const some = await P.camUI.parseCamItems([{name: "Top.GTL", data: film(5)}]);
     assert.deepEqual([some.parsed, some.errors], [[], ["Couldn’t parse Top.GTL: The Gerber reader " + TWICE]]); await quiet("a Gerber file that is lost");
+    const jobs = globalThis.WaffleGerberJobs, some5 = ["A", "B", "C", "D", "E"].map(n => ({name: n + ".GTL", data: film(5)}));
+    globalThis.WaffleGerberJobs = {read: async ({name}) => { if (name !== "C.GTL") throw Error(name === "B.GTL" ? "Broken." : "Lost."); return top; }};
+    try { const {parsed, errors} = await P.camUI.parseCamItems([...some5, {name: "F.GTL", data: film(5)}]); assert.deepEqual([parsed, errors], [[top], ["Couldn’t parse A.GTL, D.GTL, E.GTL +1: Lost.", "Couldn’t parse B.GTL: Broken."]]); }
+    finally { globalThis.WaffleGerberJobs = jobs; }
   }
   { // the autorouter: a second start is told, and is from the same beginning; a run that others route beside goes on
     const told = [], good = routed(await R.run(route.job).promise); await quiet("a route");

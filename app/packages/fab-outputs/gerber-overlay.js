@@ -18,7 +18,8 @@ globalThis.WaffleGerberOverlay = (() => {
     dx: 0,
     dy: 0,
     project: null,
-    doc: null
+    doc: null,
+    unread: 0         // messages of the last load about files that it could not read
   };
 
   let hostRef = null;
@@ -340,6 +341,7 @@ globalThis.WaffleGerberOverlay = (() => {
     const out = await parser.camUI.parseCamItems(items, {signal: current.signal, isStale: () => !current()});
     if (!current()) return [];
     if (out.parsed.length) setEntries(out.parsed);
+    state.unread = out.errors.length;
     (U() || parser.camUI)?.reportLoadOutcome?.(out, false);
     return out.parsed;
   }
@@ -362,9 +364,7 @@ globalThis.WaffleGerberOverlay = (() => {
     }
     const pkg = FAB().build(project, doc);
     const cam = (pkg?.files || []).filter(f => P().isCamFilename(f.name) && typeof f.content === "string");
-    const entries = await P().camUI.readOutputs(cam, {signal: current.signal, isStale: () => !current()});
-    if (entries.length) setEntries(entries);
-    return entries;
+    return loadRawFiles(cam, current);
   }
 
   // The panel is a card in the active canvas stage, placed clear of the canvas controls by the pane host
@@ -589,7 +589,7 @@ globalThis.WaffleGerberOverlay = (() => {
       const host = hostRef || G.WaffleNavHost, hasBoard = !!activeDocAndProject().doc;
       if (hasBoard) host?.info?.("Loading Gerber overlay…");
       return void open({ showPanel: true }).then(opened => {
-        if (!opened) return;
+        if (!opened || state.unread) return; // the load has said what it could not read
         if (state.layers.length) host?.info?.("Gerber overlay: " + state.layers.length + " layers generated from this board.");
         else if (hasBoard) host?.info?.("This board has no Gerber layers to overlay.");
       }, error => host?.info?.("Gerber overlay failed: " + (error?.message || error)));

@@ -28,7 +28,7 @@ globalThis.WaffleJobHost = (() => {
   const stopped = (run, why) => "The " + run.words.name + " stopped: its background worker " + why + ". Nothing was changed. Try again.";
   // homes: where the runs of one worker, or of one session, get their workers. idle: each kept one and its timer.
   const runs = new Map(), homes = new Map();
-  const home = (worker = {}, init = null) => ({worker, idleMs: worker.idleMs || 0, init, busy: 0, waiting: new Set(), idle: new Map()});
+  const home = (worker = {}, init = null) => ({worker, idleMs: worker.idleMs || 0, init, busy: 0, waiting: new Set(), giving: false, idle: new Map()});
   const full = ({busy, worker: {most = Infinity}}) => busy >= most;
   function homeOf(worker) {
     if (!homes.has(worker)) homes.set(worker, home(worker));
@@ -57,17 +57,25 @@ globalThis.WaffleJobHost = (() => {
   }
   // A run has its place from its first request to its end, also while a new worker takes over from a lost one.
   function enter(run) {
-    const {home} = run;
-    if (full(home)) { home.waiting.add(run); return; }
-    home.waiting.delete(run); home.busy++; run.placed = true;
-    start(run);
+    run.home.waiting.add(run);
+    if (!run.home.giving) give(run.home);
+  }
+  // Gives the free places away, in the order in which they were asked for.
+  function give(home) {
+    home.giving = false;
+    for (const run of home.waiting) {
+      if (full(home)) return;
+      home.waiting.delete(run); home.busy++; run.placed = true;
+      start(run);
+    }
   }
   function leave(run) {
     const {home} = run;
     home.waiting.delete(run);
     if (!run.placed) return;
     home.busy--;
-    for (const next of home.waiting) enter(next); // as many as there is room for: the others go on waiting
+    // Not at once: whoever cancels this run may be about to cancel those that wait too, and none of them should start.
+    if (home.waiting.size && !home.giving) { home.giving = true; void Promise.resolve().then(() => give(home)); }
   }
   // This worker failed: the table asks for the request once more, or ends the job.
   function fail(run, reason, code) {

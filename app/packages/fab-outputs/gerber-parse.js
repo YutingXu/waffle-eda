@@ -1914,29 +1914,25 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
           toParse.push({ name, data, again: item.again });
         }
       }
+      const lost = new Map(); // why -> the files that were not read for it
       const results = await Promise.all(toParse.map(async item => {
-        if (item.preParsed) return { ok: true, entry: item.preParsed };
-        try { return { ok: true, entry: await (await jobs()).read(item, { signal }) }; }
-        catch (err) { return { ok: false, name: item.name, error: err?.message || String(err) }; }
+        if (item.preParsed) return item.preParsed;
+        try { return await (await jobs()).read(item, { signal }); }
+        catch (err) { return { failed: item.name, why: err?.message || String(err) }; }
       }));
       if (isStale()) return { stale: true, parsed: [], errors, emptyArchives };
       const parsed = [];
       for (const r of results) {
-        if (r.ok && r.entry) parsed.push(r.entry);
-        else if (!r.ok) errors.push(`Couldn’t parse ${r.name}: ${r.error}`);
+        if (!r.failed) parsed.push(r);
+        else if (lost.has(r.why)) lost.get(r.why).push(r.failed);
+        else lost.set(r.why, [r.failed]);
       }
+      for (const [why, names] of lost) errors.push(`Couldn’t parse ${names.slice(0, 3).join(", ")}${names.length > 3 ? " +" + (names.length - 3) : ""}: ${why}`);
       return { stale: false, parsed, errors, emptyArchives };
     }
-    // The outputs of the open board: all of them, or none once this load is out of date.
-    async function readOutputs(files, { signal, isStale }) {
-      try {
-        const { read } = await jobs(), entries = await Promise.all(files.map(f => read({ name: f.name, data: f.content }, { signal })));
-        return isStale() ? [] : entries;
-      } catch (error) { if (isStale()) return []; throw error; }
-    }
+    // A file that could not be read is always said: its layer is missing in what is shown.
     function reportLoadOutcome({ parsed, errors, emptyArchives }, filterNonCam) {
-      if (parsed.length) { if (errors.length) notifyUser(errors[0], "warn"); }
-      else if (errors.length) notifyUser(errors[0], "error");
+      if (errors.length) notifyUser(errors.slice(0, 3).join(" "), parsed.length ? "warn" : "error");
       else if (emptyArchives > 0) notifyUser("No Gerber or Excellon CAM files found in the archive.", "warn");
       else if (filterNonCam) notifyUser("No Gerber or Excellon CAM files found in the dropped files.", "warn");
     }
@@ -1996,7 +1992,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     return Object.freeze({
       camAccept, entryBox, unionBoxes, tokenColor, layerColor, isDesignDropFile, hasWaffleManifest,
-      notifyUser, captureTarget, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems, readOutputs,
+      notifyUser, captureTarget, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems,
       reportLoadOutcome, readFileList, scheduleStandaloneReturn, wireStandaloneHost
     });
   })();

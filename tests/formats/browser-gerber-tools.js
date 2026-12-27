@@ -508,9 +508,56 @@ module.exports = async function gerberTools(browser) {
     assert.notDeepEqual(camAfter.b.cx, camBefore.cx, "clicking cluster flies camera to discrepancy");
     assert.ok(Math.abs(camAfter.a.cx - camAfter.b.cx) < 1e-6 && Math.abs(camAfter.a.cy - camAfter.b.cy) < 1e-6, "viewA and viewB cameras remain synchronized");
 
-    // 6. Lifecycle check: replacing project resets active PCB Overlay cleanly
+    // 6. Outputs of the open board that cannot be read: the others show, and the message names what is missing. A load that
+    // is stopped says nothing.
+    await page.evaluate(() => WaffleGerberDiff.close());
+    const board = await page.evaluate(async () => {
+      const jobs = globalThis.WaffleGerberJobs, common = globalThis.WaffleNavCommon, host = WaffleNavHost, doc = host.doc(), project = host.project(), seen = {}, said = [];
+      const names = WaffleFabOutputs.build(project, doc).files.map(f => f.name).filter(n => WaffleGerberParser.isCamFilename(n)), overlay = WaffleGerberOverlay.state();
+      let lost = [], told = "";
+      globalThis.WaffleNavCommon = {...common, toast: text => said.push(text)};
+      globalThis.WaffleGerberJobs = {...jobs, read: async (item, more) => { if (lost.includes(item.name)) throw Error("The Gerber reader stopped."); return jobs.read(item, more); }};
+      const press = (root, text) => [...document.querySelectorAll(root + " button")].find(b => b.textContent.trim() === text).click();
+      const until = async test => { for (let k = 0; k < 200 && !test(); k++) await new Promise(give => setTimeout(give, 25)); await new Promise(give => setTimeout(give, 50)); told = document.getElementById("status").textContent; return said.splice(0); };
+      const last = {name: "Job.GTL", data: WaffleFabOutputs.build(project, doc).files.find(f => /\.GTL$/i.test(f.name)).content};
+      try {
+        lost = [names[0]];
+        WaffleGerberOverlay.openPanel(); overlay.layers = []; press(".go-panel", "Load PCB");
+        seen.overlay = [await until(() => said.length && overlay.layers.length), names.length - overlay.layers.length];
+        const diff = await WaffleGerberDiff.open({vsPcb: false}); press(".gd-root", "A = Open PCB");
+        seen.diff = [await until(() => said.length && diff.state().beforeEntries.length), names.length - diff.state().beforeEntries.length];
+        lost = names;
+        overlay.layers = []; overlay.active = false; host.act("gerber-overlay"); seen.command = [await until(() => said.length), overlay.layers.length, told];
+        // Release, "Diff vs PCB…": its own files show, beside nothing that an earlier comparison left.
+        await WaffleGerberDiff.open({afterFiles: [last], afterLabel: "Job", vsPcb: true, project, doc});
+        const {beforeEntries, beforeLabel, afterEntries, afterLabel, pairs} = diff.state(); seen.release = [await until(() => said.length), beforeEntries.length, beforeLabel, afterEntries.map(e => e.name), afterLabel, pairs.length];
+        // Every load of the board, of a file list and by Clear, stopped by the next one or by another project.
+        const asked = [], list = [new File([last.data], "Picked.GTL")], viewer = await WaffleGerberViewer.open({project, doc, files: [WaffleGerberParser.parseFile("Shown.GTL", last.data)]}), live = async () => { await new Promise(give => setTimeout(give, 60)); return [...new Set(asked.filter(a => !a.signal?.aborted).map(a => a.of))]; };
+        let of = "";
+        globalThis.WaffleGerberJobs = {...jobs, read: ({name, again}, {signal} = {}) => new Promise((resolve, reject) => { asked.push({of, name, signal, again, give: () => resolve(WaffleGerberParser.parseFile(name, last.data))}); signal?.addEventListener("abort", () => reject(Error("The Gerber reader was cancelled."))); })};
+        const drop = () => { const data = new DataTransfer(); data.items.add(list[0]); document.querySelector(".gv-root canvas").dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: data})); };
+        const loads = []; seen.live = [];
+        for (const [name, load] of [["viewer 1", () => viewer.loadFromPCB()], ["viewer 2", () => viewer.loadFromPCB()], ["dropped", drop], ["Clear", () => press(".gv-root", "Clear")], ["dropped again", drop], ["viewer 3", () => viewer.loadFromPCB()], ["overlay", () => WaffleGerberOverlay.loadFromPCB()], ["diff", () => diff.loadPcbAs("before")], ["diff 2", () => diff.loadPcbAs("before")]]) {
+          of = name; loads.push(load()); seen.live.push(await live());
+        }
+        seen.again = await asked.find(a => a.of === "dropped").again().then(bytes => new TextDecoder().decode(bytes) === last.data);
+        // An edit of the board while side A is made of it: side B is not read, for it would stand beside an older A.
+        of = "release"; loads.push(WaffleGerberDiff.open({afterFiles: [{...last, name: "Later.GTL"}], vsPcb: true, project, doc})); await live();
+        host.edit(() => { doc.name += " 2"; }, "Rename document", [{doc, items: [], fields: ["name"]}], {documents: [doc.id]});
+        const sideA = asked.filter(a => a.of === of); for (const a of sideA) a.give();
+        await live(); seen.edited = [sideA.length === names.length, asked.some(a => a.name === "Later.GTL")];
+        await host.replaceProject(WaffleParts.example(), {force: true, dirty: false}); seen.replaced = await live();
+        await Promise.race([Promise.all(loads), new Promise(give => setTimeout(give, 2000))]); seen.stopped = said.splice(0);
+      } finally { globalThis.WaffleGerberJobs = jobs; globalThis.WaffleNavCommon = common; }
+      return {seen, names};
+    });
+    const unread = "Couldn’t parse " + board.names[0] + ": The Gerber reader stopped.", all = "Couldn’t parse " + board.names.slice(0, 3).join(", ") + " +" + (board.names.length - 3) + ": The Gerber reader stopped.";
+    assert.deepEqual(board.seen, {overlay: [[unread], 1], diff: [[unread], 1], command: [[all], 0, all], release: [[all], 0, "Baseline (A)", ["Job.GTL"], "Job", 1],
+      live: [["viewer 1"], ["viewer 2"], ["dropped"], [], ["dropped again"], ["viewer 3"], ["viewer 3", "overlay"], ["viewer 3", "overlay", "diff"], ["viewer 3", "overlay", "diff 2"]], again: true, edited: [true, false], replaced: [], stopped: []});
+
+    // 7. Lifecycle check: replacing project resets active PCB Overlay cleanly
     await page.evaluate(async () => {
-      await WaffleGerberDiff.close();
+      const pcb = WaffleNavHost.project().documents.find(d => d.kind === "pcb"); WaffleNavHost.selectDocument(pcb.id);
       await WaffleGerberOverlay.open({fromPcb: true});
       const p2 = WaffleParts.example();
       await WaffleNavHost.replaceProject(p2, {force: true, dirty: false});

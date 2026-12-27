@@ -842,9 +842,8 @@ globalThis.WaffleGerberDiff = (() => {
     async function loadPcbAs(sideKey = "before", opts = {}) {
       const signal = begin(sideKey);
       const current = U().captureTarget();
-      const isStale = () => state.disposed || signal.aborted || !current();
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
-      if (isStale()) return [];
+      if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
       const project = opts.project || host?.project?.() || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
@@ -859,22 +858,12 @@ globalThis.WaffleGerberDiff = (() => {
       state.pcbDoc = doc;
       const pkg = fab.build(project, doc, opts.fabOptions);
       const cam = (pkg?.files || []).filter(f => parser.isCamFilename(f.name) && typeof f.content === "string");
-      const parsed = await U().readOutputs(cam, { signal, isStale });
-      if (isStale()) return [];
-      if (sideKey === "before") {
-        state.beforeEntries = parsed;
-        state.beforeLabel = doc.name + " (PCB)";
-      } else {
-        state.afterEntries = parsed;
-        state.afterLabel = doc.name + " (PCB)";
-      }
-      rebuildPairs();
-      return parsed;
+      return loadFilesFor(sideKey, cam, doc.name + " (PCB)", { signal, current });
     }
 
     async function loadFilesFor(sideKey, items, label, opts = {}) {
       const signal = opts.signal ?? begin(sideKey);
-      const isStale = () => state.disposed || signal.aborted;
+      const isStale = () => state.disposed || signal.aborted || opts.current?.() === false;
       if (isStale()) return [];
       const out = await U().parseCamItems(items, { filterNonCam: !!opts.filterNonCam, signal, isStale });
       if (out.stale || isStale()) return [];
@@ -1043,16 +1032,17 @@ globalThis.WaffleGerberDiff = (() => {
       syncActions();
       syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
-      // A newer load or swap on either side supersedes this pairing.
+      // A newer load or swap on either side supersedes this pairing, and so does an edit of the board while side A is made
+      // of it. A side A that could not be read does not: B is shown, with nothing beside it.
       const later = work.after.signal;
       const before = opts.beforeEntries?.length ? opts.beforeEntries : opts.beforeFiles;
       const after = opts.afterEntries?.length ? opts.afterEntries : opts.afterFiles;
-      if (before?.length) {
-        const signal = begin("before");
-        await loadFilesFor("before", before, opts.beforeLabel, {signal});
-        if (signal.aborted) return;
-      } else if ((opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable) {
-        if (!(await loadPcbAs("before", opts)).length) return;
+      const fromBoard = !before?.length && (opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable;
+      if (before?.length || fromBoard) {
+        const current = U().captureTarget(), loading = fromBoard ? loadPcbAs("before", opts) : loadFilesFor("before", before, opts.beforeLabel), {signal} = work.before;
+        const read = await loading;
+        if (signal.aborted || fromBoard && !current()) return;
+        if (fromBoard && !read.length) { state.beforeEntries = []; state.beforeLabel = "Baseline (A)"; rebuildPairs(); }
       }
       if (state.disposed || later.aborted) return;
       if (after?.length) await loadFilesFor("after", after, opts.afterLabel);

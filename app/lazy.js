@@ -554,8 +554,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleDiffExport", {scripts: ["packages/history-diff-merge/diff-export.js"], deps: ["WaffleDiffView", "WafflePrintUI"]});
   register("WaffleGerberParser", {scripts: ["packages/fab-outputs/gerber-parse.js"]});
   register("WaffleGerberJobs", {scripts: ["packages/fab-outputs/gerber-jobs.js"], deps: ["WaffleGerberParser", "WaffleJobHost"]});
-  register("WaffleGerberViewer", {scripts: ["packages/fab-outputs/gerber-view.js"], css: ["packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberJobs", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit", "WaffleCanvasGPU"]}, ["gerber-viewer"]);
-  register("WaffleGerberOverlay", {scripts: ["packages/fab-outputs/gerber-overlay.js"], css: ["packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberJobs", "WaffleFabOutputs", "WaffleUIKit"]}, ["gerber-overlay"]);
+  register("WaffleGerberViewer", {scripts: ["packages/fab-outputs/gerber-view.js"], css: ["packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberParser", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit", "WaffleCanvasGPU"]}, ["gerber-viewer"]);
+  register("WaffleGerberOverlay", {scripts: ["packages/fab-outputs/gerber-overlay.js"], css: ["packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberParser", "WaffleFabOutputs", "WaffleUIKit"]}, ["gerber-overlay"]);
   register("WaffleGerberDiff", {scripts: ["packages/fab-outputs/gerber-diff.js"], css: ["packages/history-diff-merge/diff-view.css", "packages/fab-outputs/gerber-view.css"], deps: ["WaffleGerberJobs", "WaffleDocViews", "WaffleCamera", "WaffleCanvasInput", "WaffleFabOutputs", "WaffleUIKit", "WaffleCanvasGPU"]}, ["gerber-diff"]);
   register("WaffleSchSimilar", {scripts: ["packages/schematic-authoring/sch-similar.js"], deps: ["WaffleFindSimilarDialog"]});
   register("WaffleCollabLock", {scripts: ["packages/collab-ui/collab-lock.js"]});

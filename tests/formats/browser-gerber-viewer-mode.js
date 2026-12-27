@@ -523,8 +523,12 @@ module.exports = async function gerberViewerMode(browser) {
       const jobs = globalThis.WaffleGerberJobs, asked = [], seen = {}, entry = name => WaffleGerberParser.parseFile(name, data), file = name => [{name, data}];
       const wait = (what, signal) => new Promise((resolve, reject) => { asked.push({what, signal}); signal.addEventListener("abort", () => reject(Error("cancelled"))); });
       const live = async () => { await new Promise(give => setTimeout(give, 0)); return asked.filter(a => !a.signal.aborted).map(a => a.what); };
-      globalThis.WaffleGerberJobs = {read: ({name}, {signal}) => wait(name, signal), compare: (a, b, o, {signal}) => wait(a.name + " with " + b.name, signal)};
+      let opened = null;
+      globalThis.WaffleGerberJobs = {read: ({name, again}, {signal}) => { if (name === "opened.gtl") opened = again; return wait(name, signal); }, compare: (a, b, o, {signal}) => wait(a.name + " with " + b.name, signal)};
       try {
+        void WaffleNavHost.openFiles([new File([data], "opened.gtl")]);
+        for (let k = 0; k < 200 && !asked.length; k++) await live();
+        seen.opened = [await live(), new TextDecoder().decode(await opened()) === data];
         const viewer = await WaffleGerberViewer.open({standalone: true}), overlay = WaffleGerberOverlay;
         const done = [viewer.loadFiles(file("v1.gtl")), viewer.loadFiles(file("v2.gtl")), overlay.loadRawFiles(file("o1.gtl")), overlay.loadRawFiles(file("o2.gtl"))];
         seen.replaced = await live();
@@ -542,7 +546,7 @@ module.exports = async function gerberViewerMode(browser) {
       } finally { globalThis.WaffleGerberJobs = jobs; }
       return seen;
     }, TOP_CU);
-    assert.deepEqual(reach, {replaced: ["v2.gtl", "o2.gtl"], sides: ["v2.gtl", "o2.gtl", "b1.gtl", "a2.gtl"], swapped: ["v2.gtl", "o2.gtl"],
+    assert.deepEqual(reach, {opened: [["opened.gtl"], true], replaced: ["v2.gtl", "o2.gtl"], sides: ["v2.gtl", "o2.gtl", "b1.gtl", "a2.gtl"], swapped: ["v2.gtl", "o2.gtl"],
       compared: ["v2.gtl", "o2.gtl", "a3.gtl with b3.gtl"], comparedAgain: ["v2.gtl", "o2.gtl", "a3.gtl with b4.gtl"], diffClosed: ["v2.gtl", "o2.gtl"], viewerClosed: ["o2.gtl"], last: []});
 
     assert.deepEqual(errors, [], "zero pageerrors across standalone Gerber Viewer Mode");
