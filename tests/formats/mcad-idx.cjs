@@ -345,6 +345,14 @@ let saved;
     MC.preview(p, d);
   } finally { globalThis.WaffleBoardEdit = {...WaffleBoardEdit, place}; }
   assert.deepEqual(calls, [2, 2]);
+  // A baseline of 0.8.8 does not say which outlines were sent from the bottom. The first side change accepted notes it, so
+  // the same file read again proposes nothing.
+  {
+    const q = A.clone(p), e = q.documents[0]; assert.deepEqual(e.mcad.baseline.below, ["pU1"]); delete e.mcad.baseline.below;
+    MC.acceptAll(q, e, proposals.map(x => x.id), err => { throw err; });
+    assert.deepEqual(e.mcad.baseline.below, ["pU1"]); assert.notEqual(e.items.find(i => i.id === "pU1").layer, "Bottom");
+    assert.deepEqual(MC.compare(q, e, I.read(edited)).map(x => x.label), []);
+  }
   // Accept each one (in the editor, each is one undo step).
   for (const x of proposals) MC.accept(p, d, x.id);
   const R1 = d.items.find(i => i.id === "pR1"), U1 = d.items.find(i => i.id === "pU1");

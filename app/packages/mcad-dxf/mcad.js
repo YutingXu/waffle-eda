@@ -250,7 +250,7 @@ globalThis.WaffleMCAD = (() => {
         if (!include || include(i, def)) {
           const {altDef: alt, item: modelItem} = G.WaffleSTEP?.modelPart(project, doc, i, defs, variant) || {item: i};
           // An alternate turned over with its part has an outline of its own.
-          const altId = alt && (defs.get(alt.id) === alt ? alt.id : alt.id + "|" + (i.layer || "Top") + (A().pcbMirror.turned(alt, defs) ? "|over" : ""));
+          const altId = alt && (defs.get(alt.id) === alt ? alt.id : alt.id + "|" + (i.layer || "Top") + (A().pcbMirror.turned(alt, defs, i) ? "|over" : ""));
           if (alt && !defs.has(altId)) defs.set(altId, {...alt, id: altId});
           const body = alt ? G.WafflePCBAppearance.readDefinition(defs, altId, doc, i) : def;
           parts.push({key: i.id, id: i.id, ref: String(i.ref || ""), value: String(modelItem.value ?? ""), x: r4(i.x), y: r4(i.y), angle: norm(i.angle || 0),
@@ -896,7 +896,12 @@ globalThis.WaffleMCAD = (() => {
     const moves = new Map(), done = applyProposal(project, doc, p, moves);
     return moves.size ? placeAll(project, doc, moves) : done;
   }
-  const placeAll = (project, doc, moves) => ({placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))});
+  function placeAll(project, doc, moves) {
+    const base = peek(doc)?.baseline;
+    // A baseline up to 0.8.8 does not say which outlines were sent from the bottom: the sides do, until one changes.
+    if (base && !Array.isArray(base.below)) base.below = doc.items.filter(i => i.layer === "Bottom" && Object.hasOwn(base.objects, i.id)).map(i => i.id);
+    return {placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))};
+  }
   // moves: a Map that takes a component's new place (id -> to), for one placement of them all (placeAll).
   function applyProposal(project, doc, p, moves) {
     const item = id => doc.items.find(i => i.id === id);
