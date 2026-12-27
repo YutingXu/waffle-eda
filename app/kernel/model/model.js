@@ -1235,7 +1235,7 @@ globalThis.Waffle = (() => {
       ...(b.rings&&{rings:b.rings.map(r=>r.map(reflect))}),...(b.contour&&{contour:contour(b.contour)}),
       at:reflect(b.at||[0,0]),angle:angle(180-(b.angle||0))});
     const bodyOn=(part,b)=>bodyFlipped(part,b)?body(b):b;
-    // ---- A part's one attached model (model3d): one from its definition, or its own pose or model ----
+    // ---- A part's attached model (model3d; more: the others of its footprint, part-body.js modelsOf), from its definition or its own ----
     // Turned over, a part takes the model along about X, as in KiCad, or about Y (flip "y"). A definition made for the
     // other side has its pads reflected, which is as turned over about Y, so a model that goes about X then needs half a
     // turn to stay over them. Nobody stores that turn on the definition: modelOn adds it when the model is read.
@@ -1243,7 +1243,7 @@ globalThis.Waffle = (() => {
     const halfTurn=m=>m.flip==="y"?m:turnedPose(m);
     const turnedPose=m=>{
       const [x=0,y=0,z=0]=m.offset||[],[a=0,b=0,c=0]=m.rotation||[];
-      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180]};
+      return {...m,offset:[0-x,0-y,z],rotation:[a,b,c>0?c-180:c+180],...(m.more&&{more:m.more.map(turnedPose)})};
     };
     // A definition is for the other side when it is an odd number of mirrors away from one that was drawn. Without
     // the one it was made from (a paste from another project), it says so itself (modelTurned).

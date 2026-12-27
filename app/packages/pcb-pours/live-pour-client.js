@@ -495,7 +495,7 @@ globalThis.WaffleLivePourClient = (() => {
     if (session) session.worker = client;
     if (!client.running()) client.source = text;
     try {
-      if (folder && ["batch", "report"].includes(options.operation)) {
+      if (["batch", "report"].includes(options.operation)) {
         const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
         if (M.measured(project,doc)) await client.learn(known => M.read(project,[doc],folder,{known}));
       }

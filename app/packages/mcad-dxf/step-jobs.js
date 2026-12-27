@@ -97,7 +97,7 @@ globalThis.WaffleSTEPJobs = (() => {
       const batch = [a];
       /** @type {any} */
       let input = null;
-      if (key(a) || !a.model) {
+      if (key(a) || !a.model && !a.link) {
         const keys = new Set([key(a)]);
         let size = key(a).length * 2;
         for (const b of assets.slice(at + 1, at + 8)) {

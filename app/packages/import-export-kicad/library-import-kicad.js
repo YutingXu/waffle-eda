@@ -181,21 +181,6 @@ globalThis.WaffleLibraryImportKiCad = (() => {
   }
 
   // ------------------------------------------------------------------ footprints
-  // KiCad 3D model reference -> Waffle model3d {file, offset, rotation, scale?}. The STEP twin of a VRML
-  // file is preferred (Waffle reads STEP); the path keeps KiCad's ${KICAD*_3DMODEL_DIR} variable, which
-  // the 3D view resolves through the model folder the user set (resolveModel). KiCad turns a model the
-  // other way round (step-export.js eulerPlacement).
-  function model3d(node) {
-    const m = S().one(node, "model");
-    if (!m || typeof m[1] !== "string" || !m[1].trim()) return null;
-    const xyz = (head, f = 1) => { const k = S().one(S().one(m, head), "xyz"); return k ? [1, 2, 3].map(i => r4(S().num(k[i]) * f)) : null; };
-    const file = str(m[1]).trim().replace(/\.wrl$/i, ".step");
-    const offset = xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation = xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], scale = xyz("scale");
-    const out = {file, offset, rotation, source: "kicad"};
-    if (scale && scale.some(v => Math.abs(v - 1) > 1e-6)) out.scale = scale;
-    if (S().flag(m, "hide")) out.hidden = true;
-    return out;
-  }
   const PREFIX = [[/^(R|RES)[_-]/i, "R"], [/^(C|CP|CAP)[_-]/i, "C"], [/^(L|IND)[_-]/i, "L"], [/^(D|LED)[_-]/i, "D"], [/^(Crystal|Oscillator|Resonator)/i, "Y"],
     [/^(Fuse)/i, "F"], [/^(TestPoint)/i, "TP"], [/^(MountingHole|Fiducial)/i, "H"], [/^(Pin|Conn|USB|JST|Molex|TE)/i, "J"], [/^(SW|Button)/i, "SW"], [/^(TO-|SOT-|Q[_-])/i, "Q"]];
   // KiCad names a library footprint after its file; the name written inside is only what it was last saved as.
@@ -214,21 +199,14 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (!parsed?.footprint) throw Error(baseName(name) + " has no footprint.");
     const fp = parsed.footprint;
     fp.name = entry;
-    const {items} = board.documents[0], placed = items.find(i => i.kind === "part"), m3 = model3d(t);
+    const {items} = board.documents[0], placed = items.find(i => i.kind === "part");
     // A rule area stays with the footprint as the keep-out the footprint editor draws. Other board objects have no place in one.
     for (const area of items) if (WaffleLayers.isKeepout(area)) {
       for (const key of ["id", "kicadSourceId", "locked"]) delete area[key];
       fp.shapes.push(Object.assign(area, {kind: "path", style: "body"}));
     }
-    if (m3) fp.model3d = m3;
     if (audit) {
       audit.children(t, "footprint " + entry);
-      const models = S().all(t, "model");
-      models.forEach((m, i) => {
-        const reason = i ? "Only the first 3D model reference is retained." : !m3 ? "There is no filename for the model." :
-          /\.wrl$/i.test(String(m[1])) ? "The VRML reference points to a STEP file with the same basename." : undefined;
-        audit.record("model3d", i || !m3 ? "dropped" : reason ? "approximated" : "kept", m, i ? null : m3, reason);
-      });
       if (!o.deferDefinition) audit.record("footprint-definition", "kept", "footprint " + entry, fp);
     }
     const tags = str(S().val(t, "tags")).trim(), descr = str(S().val(t, "descr")).trim();
@@ -239,12 +217,11 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (placed?.excludeFromBOM) def.excludeFromBOM = true;
     // Hostile numbers (non-finite or absurd coordinates) drop the object, as in design imports.
     F()?.scrub?.({library: [def], notes: []}, o.fidelity);
-    const graphics = t.filter(k => isL(k) && /^fp_/.test(k[0])), zones = S().all(t, "zone").filter(z => !S().one(z, "keepout")), models = S().all(t, "model");
-    const notes = board.notes.filter(n => !/^(Imported \d+ footprints?|3D model references|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
+    const graphics = t.filter(k => isL(k) && /^fp_/.test(k[0])), zones = S().all(t, "zone").filter(z => !S().one(z, "keepout"));
+    const notes = board.notes.filter(n => !/^(Imported \d+ footprints?|No board outline|Rule areas|Footprint-owned zones|Zones import)/.test(n));
     if (graphics.some(k => S().val(k, "layer") === "Edge.Cuts")) notes.push("Board cut-outs (Edge.Cuts) in a footprint are not kept");
     if (zones.length) notes.push("Copper zones in a footprint are not kept");
-    if (models.length > 1) notes.push("Only the first of several 3D models is kept");
-    if (/^kicad-embed:/i.test(m3?.file || "")) notes.push("3D models embedded in the footprint file are not kept");
+    if (S().all(t, "model").some(m => /^kicad-embed:/i.test(m[1]))) notes.push("3D models embedded in the footprint file are not kept");
     if (placed?.dnp) notes.push("The do-not-populate mark is not kept: set it on the placed part");
     return {def, library, notes};
   }
@@ -397,7 +374,7 @@ globalThis.WaffleLibraryImportKiCad = (() => {
     if (report.unmatched.length) report.notes.push("Footprints not in the selected files: " + report.unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (report.unmatched.length > 8 ? "…" : "") + ".");
     if (report.identical.length) report.notes.push("Identical footprints in several files were used once: " + report.identical.slice(0, 8).map(x => x.footprint).join(", ") + ".");
     if (report.mismatches.length) report.notes.push("Pins and pads that do not match: " + report.mismatches.slice(0, 8).map(m => m.name + (m.noPad.length ? " (pins without pads " + m.noPad.join(", ") + ")" : "") + (m.noPin.length ? " (pads without pins " + m.noPin.join(", ") + ")" : "")).join("; ") + ".");
-    if (report.models.components) report.notes.push(n(report.models.components, "component") + " keep their KiCad 3D model reference (${KICAD*_3DMODEL_DIR}); set the 3D model folder to see them in 3D.");
+    if (report.models.components) report.notes.push(n(report.models.components, "component") + " refer to KiCad 3D model files. Choose the folders of those files under KiCad 3D model folders in Library sources to see and export them.");
     if (report.skipped) report.notes.push(n(report.skipped, "component") + " already in the project from the same files were left as they are.");
     report.notes.push(...losses.list());
     return {library, report};

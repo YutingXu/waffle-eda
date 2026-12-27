@@ -368,8 +368,45 @@ globalThis.WaffleKiCadRecords = (() => {
     return "";
   }
 
+  // ---------------------------------------------------------------- 3D models of a footprint
+  // The (model ...) records of a footprint (board file, library file) -> {kept: {model3d, bodyModels}, rows}. The first is the
+  // footprint's model3d, {file, link?, offset, rotation, scale?, hidden?}; the others are in model3d.more, each with its own pose, and name their
+  // files in bodyModels by modelId. A STEP twin of a VRML file is preferred, as Waffle reads STEP. KiCad turns a model the
+  // other way round (geometry.js affine3D.pose). rows: what became of each record, for the import report.
+  function readModels(nodes) {
+    const {one, num, flag} = globalThis.WaffleSexpr, rows = [], models = [], files = new Map();
+    for (const node of nodes) {
+      const name = typeof node[1] === "string" ? node[1].trim() : "";
+      if (!name) { rows.push({node, model: null, reason: "There is no filename for the model."}); continue; }
+      const xyz = (head, f = 1) => { const k = one(one(node, head), "xyz"); return k ? [1, 2, 3].map(i => r4(num(k[i]) * f)) : null; };
+      const scale = xyz("scale"), model = {...modelPath(name), offset: xyz("offset") || xyz("at", 25.4) || [0, 0, 0], rotation: xyz("rotate", -1)?.map(v => v || 0) || [0, 0, 0], source: "kicad"};
+      if (scale?.some(v => Math.abs(v - 1) > 1e-6)) model.scale = scale;
+      if (flag(node, "hide")) model.hidden = true;
+      models.push(model);
+      rows.push({node, model, reason: /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." :
+        /\.wrl$/i.test(name) ? "The VRML reference points to a STEP file with the same basename." : undefined});
+    }
+    const [first, ...others] = models;
+    if (others.length) first.more = others.map(({file, link, source, ...pose}) => {
+      const key = link || file;
+      if (!files.has(key)) files.set(key, {id: "kicad-model-" + (files.size + 2), file, ...(link && {link})});
+      return {modelId: files.get(key).id, ...pose};
+    });
+    return {kept: {...(first && {model3d: first}), ...(files.size && {bodyModels: [...files.values()]})}, rows};
+  }
+  // The file of a model: its name, and the way to it from a folder KiCad has a variable for (link). A path through KiCad's own
+  // model folders is the name itself, which every Waffle keeps. A path without a variable is KiCad's from the project folder,
+  // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
+  function modelPath(name) {
+    const path = name.replace(/\\/g, "/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
+    if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
+    if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
+    if (/^\/|^~|:/.test(path)) return {file};
+    return {file, link: (/^[^/]+\.3dshapes\//i.test(path) ? "${KISYS3DMOD}/" : "${KIPRJMOD}/") + path.replace(/^(\.\/)+/, "")};
+  }
+
   return Object.freeze({
-    KICAD_MAX,
+    KICAD_MAX, readModels,
     r4, n, q, point, point4, pts, at, stroke, fill, effects, property, uuid, tstamp, locked,
     lockedOf, strokeWidth, fillOn, textSize, textBaseline, hidden, unescapeString, plain,
     n360, normAngle, symPointFromKiCad, symPointToKiCad,

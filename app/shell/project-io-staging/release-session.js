@@ -96,7 +96,7 @@ globalThis.WaffleReleaseSession = (() => {
       // The saved enclosures, which the checks and the DRC reports read (a check of its boards has them by now).
       await WaffleLazy.enclosures(project.documents);
       const M = WafflePartModels, folder = WaffleNavHost.folderProject();
-      const shapes = !!folder && (WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d)));
+      const shapes = WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d));
       const models = shapes && !(session && shaped && told === state()) ? await M.read(project, null, folder, {signal}) : [];
       signal.throwIfAborted();   // no worker for a release that is over
       const files = WaffleLazy.loadedFiles(), now = state();

@@ -125,7 +125,7 @@ const project = file("main.kicad_pro", JSON.stringify({net_settings: {classes: [
   assert.equal(results[0].pairing.paired, 2);
   assert.deepEqual(statuses(sink, "symbol-definition"), ["dropped", "kept", "approximated", "dropped", "dropped"]);
   assert.deepEqual(statuses(sink, "footprint-link"), ["kept", "kept"]);
-  assert.deepEqual(statuses(sink, "model3d"), ["approximated", "dropped", "approximated", "dropped"]);
+  assert.deepEqual(statuses(sink, "model3d"), ["approximated", "kept", "approximated", "kept"]);
   assert.equal(ofKind(sink, "pin").length, 1, "inheriting a body does not duplicate its source pin");
   assert.deepEqual(s.footprint.pads.map(p => p.w), [1]);
   assert.equal(s.source.footprint.sha256, WaffleSourceFile.sha256(selected[1].bytes));

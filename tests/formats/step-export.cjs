@@ -261,17 +261,16 @@ async function partStates(){
   d.outline=[[0,0],[200,0],[200,20],[0,20]];
   d.items.push(...["real","hidden","scaled","lost","none","broken","bare"].map((id,i)=>part("U"+(i+1),id,10+20*i)),part("U8","real",150,{mirror:true}),part("U9","lost",170));
   const states=m=>[...m.components.values()].map(c=>c.ref+" "+c.state).join(", "),notes=[
-    "U3: the 3D model has a scale, which a STEP file cannot place. It is drawn at its own size.",
     "U4, U9: the 3D model soic8.step is not in the project. A body drawn from the footprint stands in for it.",
     "U6: the 3D model could not be read (The STEP text has no DATA section). A body drawn from the footprint stands in for it.",
     "U7: the part has no 3D model, and its footprint has no pads or body outline to draw a body from.",
     "U8: the part is mirrored, its 3D model is not."];
   const m=S.model(p,d,{});
-  assert.equal(states(m),"U1 real, U2 missing, U3 approximated, U4 simplified, U5 simplified, U6 simplified, U7 missing, U8 approximated, U9 simplified");
+  assert.equal(states(m),"U1 real, U2 missing, U3 real, U4 simplified, U5 simplified, U6 simplified, U7 missing, U8 approximated, U9 simplified");
   assert.deepEqual(m.notes,notes);
   assert.ok(!m.parts.some(q=>q.ref==="U2"),"a hidden model shows nothing, and no other body stands in for it");
   const off=S.model(p,d,{generated:false});
-  assert.equal(states(off),"U1 real, U2 missing, U3 approximated, U4 missing, U5 missing, U6 missing, U7 missing, U8 approximated, U9 missing");
+  assert.equal(states(off),"U1 real, U2 missing, U3 real, U4 missing, U5 missing, U6 missing, U7 missing, U8 approximated, U9 missing");
   assert.ok(off.notes.includes("U4, U9: the 3D model soic8.step is not in the project. The part is left out."),off.notes.join(" | "));
   // The mesh file has the surfaces of the models, whichever way it is made and however the model is held.
   const boxes=r=>{const json=JSON.parse(new TextDecoder().decode(r.data.subarray(20,20+new DataView(r.data.buffer,r.data.byteOffset).getUint32(12,true))));
