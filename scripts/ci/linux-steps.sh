@@ -186,6 +186,7 @@ case $step in
     run "perf-sch board edits with pours" zsh scripts/perf-sch.sh --board pours --skip-if-no-browser
     run "gpu-pixels (GPU vs 2D)" zsh scripts/gpu-pixels.sh --skip-if-no-webgl
     run "Geometry through zoom in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-zoom-geometry.js
+    run "Canvas and minimap repaint pages in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-damage-pages.cjs
     run "Poured copper repaints equal a full paint in Chromium (Efficiency off)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency off
     run "Poured copper repaints equal a full paint in Chromium (Efficiency always)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/canvas/browser-pour-damage.cjs --efficiency always
     run "Dialog geometry in Chromium (light, dark and touch)" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/editor/browser-dialog-geometry.cjs
