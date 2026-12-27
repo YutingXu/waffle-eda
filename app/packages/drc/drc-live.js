@@ -16,19 +16,25 @@ globalThis.WaffleDRCLive = (() => {
     const online = K.meta(doc, "drc");
     return !!online && !online.pending;
   }
-  // The marker is pinned, not the objects selected, and the inspector opens beside it.
+  // The marker is pinned, not the objects selected, and the inspector opens beside it once the camera is there.
   function go(h, {raw}) {
     const current = G.WaffleProjectSession.capture(h, {document: true, revision: true});
-    G.WaffleLazy.need("WaffleDRCMarkers").then(() => { if (current()) G.WaffleDRCMarkers.zoom(h, raw); }, e => { if (current()) h.info(e.message); });
+    G.WaffleLazy.need("WaffleDRCMarkers").then(() => {
+      if (!current()) return;
+      G.WaffleDRCMarkers.zoom(h, raw);
+      K.inspect(h, raw);
+    }, e => { if (current()) h.info(e.message); });
     V().focus(raw);
-    K.inspect(h, raw);
   }
   // Its part of Check Design: a batch check of the board in view, which online checking is seeded from.
   async function check(ctx) {
-    try { await V().run({focusMoved: ctx.focusMoved}); } catch (e) { if (ctx.isCurrent()) ctx.info?.(e.message); }
+    try {
+      await G.WaffleLazy.need(["WaffleDRCView", "WaffleDRC"]);
+      if (ctx.isCurrent()) await V().run({focusMoved: ctx.focusMoved});
+    } catch (e) { if (ctx.isCurrent()) ctx.info?.(e.message); }
   }
 
-  K.engine({id: "drc", domain: "layout", needs: ["WaffleDRCView", "WaffleDRC"], check, covers, go,
+  K.engine({id: "drc", domain: "layout", check, covers, go,
     status: () => V()?.status?.() || null,
     loading: () => !V() && G.WaffleLazy.pending("WaffleDRCView") || !!G.WaffleMessages?.drcPending?.(),
     navigable: docId => (V()?.violations?.(docId) || []).filter(v => v.type !== "unrouted" && (v.at || v.otherAt)),
@@ -38,5 +44,5 @@ globalThis.WaffleDRCLive = (() => {
     },
     // Missing Courtyard on or off: its findings join or leave the current results; nothing else is checked again.
     preference(key) { if (key === "checks.courtyard") V()?.retype?.("courtyard"); }});
-  return Object.freeze({covers});
+  return Object.freeze({}); // (the loader knows by the global that this file ran)
 })();

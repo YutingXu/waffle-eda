@@ -33,7 +33,8 @@ const byDesign = async () => { K.clear("b", "dfm"); await K.checkDesign(host, {d
 require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(await byDesign(), [], "tented vias open no mask");
   assert.ok(!asked.includes("WaffleOutputJobs"), "a project with no job set does not load them");
-  assert.deepEqual(told.filter(x => x === "rules"), ["rules"], "the design rules ran first, once");
+  assert.deepEqual(asked.filter(n => n === "WaffleDRC" || n === "WaffleDFM"), ["WaffleDRC", "WaffleDFM"], "the design rules run first");
+  assert.deepEqual(told.filter(x => x === "rules"), ["rules"], "once");
   // The job set opens the vias: both ways read it, in either order.
   project.outputJobs = [{name: "Opened", outputs: [{kind: "gerber", options: {tentVias: false}}]}];
   const design = await byDesign();

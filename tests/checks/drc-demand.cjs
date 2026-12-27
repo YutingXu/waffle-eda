@@ -3,7 +3,7 @@
 // ordinary findings and no marker painter to pull in the worker's dependency.
 const assert = require("node:assert/strict");
 for (const m of ["project-session", "model", "nav-common", "spatial", "connectivity", "connectivity-live", "pcb-appearance", "pcb-text", "vectorize",
-  "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "drc-findings", "i18n", "checks", "drc-live", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store"]) {
+  "pcb-text-rich", "designator-place", "kernel/geometry/mask-openings", "rules", "drc", "drc-findings", "i18n", "checks", "drc-live", "drc-fixes", "drc-view", "problem-marks", "drc-markers", "drc-inspector", "length-tuning", "undo-store", "waivers", "drc-waivers"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 const V = WaffleDRCView, K = WaffleChecks, U = WaffleUndoStore, fixes = WaffleDRCFixes;
@@ -154,6 +154,20 @@ async function manualOnlineSelection() {
     assert.ok(hasViaStyle(V.violations(board.id)));
   } finally {globalThis.WaffleUndoStore = U;}
   console.log("PASS manual batch selection restores online-only findings through the scheduler");
+}
+async function waivedIsNoProblem() {
+  const board = deck("waived");
+  board.items[0].width = .08;
+  panes = [board]; install(board);
+  await V.run();
+  const width = V.violations(board.id).find(v => v.type === "width"), count = K.problemReport(project).total;
+  WaffleDRCWaivers.add(board, width, {note:"checked with the fab"});
+  U.record(project);
+  await V.run();
+  assert.equal(K.problemReport(project).total, count - 1, "a waived violation is no problem");
+  assert.deepEqual(K.violations({waived:"only"}).map(v => v.check), ["layout.width"], "and is listed as waived");
+  jobs.clear();
+  console.log("PASS a violation waived on the board leaves the problems");
 }
 async function manualPublicationContinues() {
   const board = deck("manual-publication");

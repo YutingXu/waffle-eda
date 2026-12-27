@@ -227,6 +227,9 @@ test("one text at several of its strokes keeps a problem for each, and any of th
   K.publish("b", "drc", [silk("reference/pad:0"), silk("reference/pad:1")], v => WaffleDRCFindings.fromDRC(v, "b"));
   assert.equal(K.violations({merge: true}).length, 2);
   assert.ok(K.shadowed(hint), "the hint names the text, not a stroke of it");
+  // The fab's limit on the same text joins one of its strokes, and both strokes stay.
+  K.publish("b", "dfm", [{type: "silkPad", severity: "warning", at: [1, 1], id: "r1", actual: .05, required: .1, message: "Silk on a pad"}], v => WaffleDFMFindings.fromDFM(v, "b", null));
+  assert.equal(K.violations({merge: true}).filter(v => v.check === "layout.silkToMask").length, 2);
   K.clear();
   assert.ok(!K.shadowed(hint));
 });
@@ -234,7 +237,7 @@ test("one text at several of its strokes keeps a problem for each, and any of th
 test("a waiver with no finding is stale once a run settles its check on the board, and not before", () => {
   require("../../app/kernel/findings/waivers.js");
   const waiver = check => ({id: check, key: WaffleFindings.keyOf(check, "R", ["kept"]), check, holds: "always", objects: ["kept"], geometry: {}});
-  const p = {documents: [{id: "b", kind: "pcb", name: "B", items: [{id: "kept", kind: "via"}], drcWaivers: ["layout.clearance", "layout.length", "layout.fab.minHole", "layout.retired"].map(waiver)}]};
+  const p = {documents: [{id: "b", kind: "pcb", name: "B", items: [{id: "kept", kind: "via"}], drcWaivers: ["layout.clearance", "layout.length", "layout.fab.minHole", "layout.retired", "layout.fab.retired", "schematic.retired", "retired"].map(waiver)}]};
   const stale = () => { K.publish("b", "tick", [], x => x, {n: stale.n = (stale.n || 0) + 1}); return K.problemReport(p).stale.map(r => r.id).sort(); };
   K.clear();
   assert.deepEqual(stale(), []);
@@ -245,7 +248,9 @@ test("a waiver with no finding is stale once a run settles its check on the boar
   K.publish("b", "drc-net", [], x => x, {batch: true});
   assert.deepEqual(stale(), ["layout.clearance", "layout.length", "layout.retired"]);
   K.publish("b", "dfm", [], x => x);
-  assert.deepEqual(stale(), ["layout.clearance", "layout.fab.minHole", "layout.length", "layout.retired"]);
+  assert.deepEqual(stale(), ["layout.clearance", "layout.fab.minHole", "layout.fab.retired", "layout.length", "layout.retired"]);
+  // A check this version does not have goes by the engine of the checks nearest to it.
+  K.publish("project", "erc", [], x => x); assert.ok(stale().includes("schematic.retired") && !stale().includes("retired"));
   K.clear();
 });
 
@@ -827,26 +832,28 @@ require("../support/async-suite.cjs")(async () => {
   try {
     const inspector = globalThis.WaffleDRCInspector, markers = globalThis.WaffleDRCMarkers;
     try {
-      const seen = [];
+      const seen = [], settled = () => new Promise(resolve => setImmediate(resolve));
       let project = p;
       const host = {project:() => project, currentId:() => board.id, doc:() => project.documents[1]};
       globalThis.WaffleDRCInspector = {open:() => seen.push("inspect")};
       globalThis.WaffleDRCMarkers = {zoom:() => seen.push("zoom")};
-      globalThis.WaffleDRCView = {focus() {}};
-      globalThis.WaffleLazy = {need: async () => {}, modules: () => []};
+      globalThis.WaffleDRCView = {focus: () => seen.push("pin")};
+      // (As the real loader, which takes a few turns also for what is loaded.)
+      globalThis.WaffleLazy = {need: async () => { await null; await null; await null; }, modules: () => []};
       const issue = {source:"drc", doc:board.id, raw:{at:[0,0]}};
       K.focus(host, issue);
       project = A.clone(p);
-      await Promise.resolve();
-      assert.deepEqual(seen, [], "pending zoom and inspector do not follow an identical copy");
+      await settled();
+      assert.deepEqual(seen.splice(0), ["pin"], "pending zoom and inspector do not follow an identical copy");
       K.focus(host, issue);
-      await Promise.resolve();
-      assert.deepEqual(seen, ["zoom", "inspect"]);
+      await settled();
+      assert.deepEqual(seen, ["pin", "zoom", "inspect"], "the inspector, which can fold the canvas, opens after the camera has moved");
     } finally {
       delete globalThis.WaffleLazy;
       globalThis.WaffleDRCInspector = inspector;
       globalThis.WaffleDRCMarkers = markers;
     }
+    globalThis.WaffleLazy = {need: async () => {}, modules: () => [], pending: () => false};
     for (const interrupt of ["load", "project", "document", "revision", "none"]) {
       let project = p, id = sheet.id, revision = 0;
       const events = [], host = {
@@ -869,6 +876,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(events, expected, interrupt);
     }
   } finally {
+    delete globalThis.WaffleLazy;
     globalThis.WaffleDRCView = view;
     globalThis.WaffleMessages = messages;
   }

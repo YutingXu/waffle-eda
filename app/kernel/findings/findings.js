@@ -98,6 +98,18 @@ globalThis.WaffleFindings = (() => {
   }
   const check = id => CHECKS.get(id) || (late(id), CHECKS.get(id)) || null;
   const checks = f => (late(), [...CHECKS.values()]).filter(e => !f?.source || e.source === f.source);
+  // The engine a check belongs to. For an id no engine has (another version's, or a kind of a check, cross.intent.<what>),
+  // the first in order with a check in the nearest namespace; null when none has.
+  function engineOf(id) {
+    const known = check(id);
+    if (known) return known.source;
+    for (let ns = id; ns.includes(".");) {
+      ns = ns.slice(0, ns.lastIndexOf("."));
+      const e = ordered.find(e => checks({source: e.id}).some(c => c.id === ns || c.id.startsWith(ns + ".")));
+      if (e) return e.id;
+    }
+    return null;
+  }
   // Display title of a check: the engine's own when it is loaded.
   function title(id) {
     const e = check(id), rest = id.slice(id.indexOf(".") + 1);
@@ -261,5 +273,5 @@ globalThis.WaffleFindings = (() => {
   }
 
   return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text,
-    provide, engine: id => ENGINES.get(id) || null, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
+    provide, engine: id => ENGINES.get(id) || null, engineOf, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

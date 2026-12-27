@@ -321,13 +321,10 @@ globalThis.WaffleChecks = (() => {
       get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
       total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
   }
-  // Whether what is published settles a waiver's check on its document, so one with no finding is stale. (A check no
-  // engine has, from another version, goes by the engine of its domain that knows what its runs cover.)
+  // Whether what is published settles a waiver's check on its document, so one with no finding is stale.
   function coveredBy(doc, rule) {
-    const id = rule.check || "", check = F.check(id), all = [...engines.values()];
-    const engine = check ? engines.get(check.source) : all.find(e => e.covers && id.startsWith(e.domain + "."));
-    if (engine?.covers) return engine.covers(doc, check);
-    return !!check && (layers.has("project|" + check.source) || layers.has(doc + "|" + check.source));
+    const id = rule.check || "", source = F.engineOf(id), covers = engines.get(source)?.covers;
+    return covers ? covers(doc, F.check(id)) : layers.has("project|" + source) || layers.has(doc + "|" + source);
   }
   // What the waivers and dismissals are read from: the journal's count of changes outside the
   // objects where it holds this project and nothing is unrecorded (an edit of objects leaves it), else their text.
@@ -693,7 +690,7 @@ globalThis.WaffleChecks = (() => {
       if (!current()) return;
     }
     if (domains.includes("layout")) {
-      await need([...partsOf("document").flatMap(e => e.needs || []), "WaffleMessages"]);
+      await need("WaffleMessages");
       if (!current()) return;
       for (const b of p.documents.filter(d => d.kind === "pcb")) {
         if (target !== b) {
@@ -842,8 +839,7 @@ globalThis.WaffleChecks = (() => {
   // What an engine brings to the page beside its checks (F.provide), all of it optional; registered as its file loads:
   //   attach(host)   its clients of the scheduler    state() → the last result, for the checks that read it (checks-cross.js)
   //   domain, check(context, board)   its run in Check Design, when that covers the domain and a document it reads: once,
-  //                  or for an engine that runs per document on each board, in the engines' order; needs: the modules it
-  //                  uses, loaded before the first board is selected
+  //                  or for an engine that runs per document on each board, in the engines' order
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
   //   status()       why its findings are not today's ("Checking…", or what failed), else null; loading(): on its way
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
