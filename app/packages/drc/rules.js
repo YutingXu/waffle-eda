@@ -333,7 +333,7 @@ globalThis.WaffleRules = (() => {
   // Checks that measure from every piece of copper on the board.
   const COPPER_GAPS=["clearance","sameNetClearance","zClearance","creepage","boardOutlineClearance"];
   // Checks that only run in batch DRC (not online while editing).
-  const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition","componentArea"]);
+  const BATCH_ONLY=new Set([...[...NET_WIDE].filter(t=>t!=="componentClearance"),"routingTopology","roomDefinition","componentArea"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
   const BUILTIN_CHECKS=Object.freeze([
     {type:"netAntennae",title:"Net Antennae",category:"Built-in Checks",help:"Track ends that connect to nothing of their net (stubs)."},

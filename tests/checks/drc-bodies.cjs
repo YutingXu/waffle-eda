@@ -160,6 +160,14 @@ test("a part that a schematic says is not fitted is left out", async () => {
   assert.equal((await p.ask("bodies")).violations.length, 1, "and is back once it is fitted");
 });
 
+test("the rule has an Online switch of its own", async () => {
+  assert.ok(!R.BATCH_ONLY.has("componentClearance"), "the rule editor offers the switch");
+  const p = page([{def: "plain", x: 10, y: 10}, {def: "plain", x: 13, y: 10}], [CLEAR]);
+  p.doc.ruleCheckSelection = {online: ["componentClearance"]};
+  assert.equal((await p.ask("online")).wantsBodies, null);
+  assert.deepEqual(p.full().violations, [], "checkMode: online");
+});
+
 test("without the rule nothing is asked and nothing is kept", async () => {
   const p = page([{def: "tall", x: 10, y: 10}, {def: "tall", x: 14.1, y: 10}], [CLEAR]);
   await p.ask("online"); bring(p, (await p.ask("bodies")).lacking);
