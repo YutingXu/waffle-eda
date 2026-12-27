@@ -117,7 +117,12 @@ const shape = (p, children = demo.children, build = 5) => {
   const children = load(p, [tall]), [key] = X.plan(p, children, 1).jobs.map(j => j.key), ask = set => ({build: 1, date: DATE, jobs: {[key]: set}, overrides: reasons(p, children, {jobs: {[key]: set}})});
   assert.deepEqual(X.models(p, children, ask("Tables")), []);
   assert.deepEqual(X.models(p, children, ask("Mechanical")), [{source: sourceOf(p, "Tall"), ...ref}]);
-  const lost = set => X.release(p, children, ask(set)).notes.filter(n => n.includes("could not be read"));
+  // The checks say it before the release and in its record, and neither is complete then.
+  const lost = set => {
+    const row = X.gate(p, children, ask(set)).find(r => r.id === key + "/models"), {notes, complete, record} = X.release(p, children, ask(set)), said = notes.filter(n => n.includes("could not be read"));
+    assert.deepEqual([row?.status, row?.incomplete, complete, record.gates.find(g => g.id === key + "/models")?.summary], said.length ? ["warn", true, false, row.summary] : [undefined, undefined, true, undefined]);
+    return said;
+  };
   assert.deepEqual(lost("Tables"), []);
   assert.deepEqual(lost("Mechanical"), ["Tall-A: 1 3D model could not be read: post.step. The files show a body drawn from the footprint instead, or none."]);
   PM.keep([{key: ref.sha256 + "/" + ref.byteLength, bytes: new TextEncoder().encode("not STEP.")}]);
@@ -157,6 +162,28 @@ const shape = (p, children = demo.children, build = 5) => {
   assert.deepEqual(out.unplaced.map(u => u.refs), [["R3"], ["R3"]]);
   const said = X.gate(q, load(q, [p]), {build: 2}).find(r => r.id === "unplaced-parts");
   assert.deepEqual([said.status, said.summary], ["warn", "Split Rev A: R3. In the schematic but on no board, and not included."]);
+  assert.deepEqual([out.complete, out.unlisted], [true, []]);
+}
+
+// ---- parts on a board that its schematic does not have are told, and the quantities are not complete. One that is no part to buy is not missed.
+{
+  const def = D.component("Resistor", ["1"]), r1 = {...D.placed(def, "R1", 5, 5, {}), link: uuid()}, bare = {...D.placed(def, "H1", 40, 5, {}), componentKind: "Mechanical"};
+  const p = D.project("Pack", [r1, D.placed(def, "BT1", 25, 5, {}), bare], [def]), q = A.project("Kit");
+  p.documents.find(d => d.kind === "schematic").items.push({...copy(r1), id: uuid()});
+  install(q, p, "One", D.release(p, "A"));
+  const children = load(q, [p]), out = X.quantities(q, children, 5), said = X.gate(q, children, {build: 5}).find(r => r.id === "unlisted-parts"), summary = "Pack Rev A: BT1. On the board but not in its schematic, and not included.";
+  assert.deepEqual([out.complete, out.parts.map(l => l.quantity), out.unlisted.map(u => u.refs), out.unplaced], [false, [5], [["BT1"]], []]);
+  assert.deepEqual([said.status, said.summary, said.incomplete], ["warn", summary, true]);
+  assert.deepEqual(X.tables(q, children, {build: 5, date: DATE}).quantities.rows[0], ["Incomplete: " + summary]);
+  assert.equal(X.release(q, children, {build: 5, date: DATE, overrides: reasons(q, children)}).complete, false);
+}
+
+// ---- the release of a product's own revision says that its boards were not checked, and names the release that does
+{
+  const p = copy(demo.product), {checks, outputs} = R.headless("release_revision", p, {letter: "A"});
+  assert.match(checks.find(c => c.id === "assembly").summary, /^Not checked here: 5 installed boards of other projects/);
+  assert.deepEqual([outputs.tool, outputs.args.build, outputs.args.dry_run, outputs.args.revision], ["release_assembly", 1, true, "A"]);
+  assert.ok(!L.preflight(demo.card, "Generic fab + assembly", {reportOnly: true}).checks.some(c => c.id === "assembly"), "a board of its own has no such check");
 }
 
 // ---- the letter is the one the child gives the revision, not what the product's row kept

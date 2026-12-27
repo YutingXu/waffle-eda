@@ -7,10 +7,11 @@
 //   quantities(product, children, build) -> {complete, build, own, unplaced, boards, parts, harness}
 //   plan(product, children, build, options) -> {complete, jobs: [Job]}
 //   tables(product, children, {build, date}) -> {connections, quantities}, for WaffleBOM.csv, xlsx, html and printable
-//   gate(product, children, options)     -> [{id, label, status, summary, overridable, items, more, job?, carried?}], for WaffleRelease.blocking
+//   gate(product, children, options)     -> [{id, label, status, summary, overridable, items, more, job?, carried?, incomplete?}], for
+//                                           WaffleRelease.blocking. incomplete: something is not in the files as it is on the boards
 //   models(product, children, options)   -> [{source, sha256, byteLength}], the STEP files that the files of the release hold and a child
-//                                           only refers to. The host reads them (WafflePartModels.keep) before release
-//   release(product, children, options, tell) -> {name, ok, files, record, notes}
+//                                           only refers to. The host reads them (WafflePartModels.keep) before gate and release
+//   release(product, children, options, tell) -> {name, ok, complete, files, record, notes}. complete: no check is incomplete
 //   finish(made, {unchanged, write, add})     what a host does with it, in the only safe order
 //
 // Job: {key, source, name, folder, project, pcb, revision, fabrication, jobSet, quantity, facts, variants: [{id, name, quantity, instances}]}
@@ -73,7 +74,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     }
     return {complete: !missing.length && !problems.length, jobs: list, selected, designs};
   }
-  const shown = ({design, owner, entry, child, set, ...job}) => job;
+  const shown = ({design, owner, entry, child, set, unread, ...job}) => job;
   function plan(product, children, build, options) {
     const {complete, jobs} = jobsOf(product, children, build, options);
     return {complete, jobs: jobs.map(shown)};
@@ -82,6 +83,7 @@ globalThis.WaffleAssemblyRelease = (() => {
   // ------------------------------------------------------------------ quantities
   // own: parts drawn in the product project itself. They are on no installed board, so nothing here counts them.
   // unplaced: [{source, name, revision, refs}], schematic parts of a child that are on none of its boards. They are not counted either.
+  // unlisted: the same for parts on an installed board that its schematic does not have. Without them the quantities are not complete.
   // boards:  [{job, source, name, revision, variant, each, quantity, instances}]
   // parts:   [{comment, footprint, mpn, manufacturer, each, quantity, uses: [{instance, refs} | {mate, quantity}]}]
   // harness: [{mate, name, wires, quantity}]
@@ -105,28 +107,31 @@ globalThis.WaffleAssemblyRelease = (() => {
         row.uses.push({mate, quantity: part.quantity});
       }
     }
-    const unplaced = jobs.map(({source, name, revision, variants}) => {
+    const [unplaced, unlisted] = [bom.unplacedOccurrences, bom.unlistedOccurrences].map(list => jobs.map(({source, name, revision, variants}) => {
       const mine = new Set(variants.flatMap(v => v.instances));
-      return {source, name, revision, refs: [...new Set(bom.unplacedOccurrences.filter(o => mine.has(o.path[0])).map(o => o.ref))].sort(natural)};
-    }).filter(u => u.refs.length);
-    return {complete, build, own: ownParts(product), unplaced,
+      return {source, name, revision, refs: [...new Set(list.filter(o => mine.has(o.path[0])).map(o => o.ref))].sort(natural)};
+    }).filter(u => u.refs.length));
+    return {complete: complete && !unlisted.length, build, own: ownParts(product), unplaced, unlisted,
       boards: jobs.flatMap(j => j.variants.map(v => ({job: j.key, source: j.source, name: j.name, revision: j.revision, variant: v.id === null ? null : {id: v.id, name: v.name}, each: v.instances.length, quantity: v.quantity, instances: v.instances}))),
       parts: [...lines.values()].map(l => ({...l, quantity: l.each * build})).sort((a, b) => FIELDS.reduce((d, k) => d || natural(a[k], b[k]), 0)), harness};
   }
 
   // ------------------------------------------------------------------ tables
   const STATE = {joined: "Connected", through: "Connected through a part", open: "Open", unknown: "Not checked"};
-  function sheet(product, title, date, complete, columns, rows) {
+  const UNREAD = "a row or a board of this product could not be read.", UNLISTED = "On the board but not in its schematic, and not included.";
+  const refsOf = list => [...new Set(list.map(u => revised(u) + ": " + B.compress(u.refs)))].join("; ") + ". ";
+  // lacks: what the table does not have, said in its first rows.
+  function sheet(product, title, date, lacks, columns, rows) {
     return {title, project: product.name || "Product", source: "Assembly", date: J.dateText(date), created: date.toISOString(), titleBlock: false,
       columns: columns.map(([key, label, numeric = false]) => ({key, label, numeric})),
-      rows: complete ? rows : [["Incomplete: a row or a board of this product could not be read."], ...rows]};
+      rows: [...lacks.map(text => ["Incomplete: " + text]), ...rows]};
   }
   const dateOf = value => { const date = value === undefined ? new Date() : new Date(value); return Number.isFinite(date.getTime()) ? date : fail("Use an ISO 8601 date such as 2026-01-31T12:00:00Z."); };
   function tables(product, children, {build, date}) {
     const at = dateOf(date), chosen = jobsOf(product, children, build);
     return tablesOf(product, chosen, S.report(product, children), counted(product, build, chosen), at);
   }
-  function tablesOf(product, {selected}, report, amounts, date) {
+  function tablesOf(product, {selected, complete}, report, amounts, date) {
     const {instances, mates, interfaces} = S.read(product), nameOf = id => instances.get(id)?.name ?? "Removed board";
     // Each board by the interfaces of its own revision, which may have another name than in another one.
     const faces = new Map(selected.map(s => [s.path[0], new Map(s.interfaces.map(f => [f.id, f]))]));
@@ -135,9 +140,9 @@ globalThis.WaffleAssemblyRelease = (() => {
     const wires = report.rows.map(r => [mates.get(r.mate).name, ...end(r.from), mates.get(r.mate).harness?.parts.find(p => p.id === r.via)?.comment ?? "", ...end(r.to), STATE[r.state], r.reason ?? ""]);
     const uses = l => l.uses.map(u => u.mate ? mates.get(u.mate).name + (u.quantity > 1 ? " (" + u.quantity + ")" : "") : nameOf(u.instance) + " " + B.compress(u.refs)).sort(natural).join("; ");
     return {
-      connections: sheet(product, "Connections", date, report.complete, [["connection", "Connection"], ...heads("From"), ["via", "Through"], ...heads("To"), ["state", "State"], ["reason", "Reason"]],
+      connections: sheet(product, "Connections", date, report.complete ? [] : [UNREAD], [["connection", "Connection"], ...heads("From"), ["via", "Through"], ...heads("To"), ["state", "State"], ["reason", "Reason"]],
         wires.map((row, i) => [row, i]).sort(([a, i], [b, j]) => natural(a[0], b[0]) || i - j).map(([row]) => row)),
-      quantities: sheet(product, "Quantities", date, amounts.complete, [["type", "Type"], ["item", "Item"], ["footprint", "Footprint"], ["mpn", "Manufacturer part number"], ["manufacturer", "Manufacturer"],
+      quantities: sheet(product, "Quantities", date, [...(complete ? [] : [UNREAD]), ...(amounts.unlisted.length ? [refsOf(amounts.unlisted) + UNLISTED] : [])], [["type", "Type"], ["item", "Item"], ["footprint", "Footprint"], ["mpn", "Manufacturer part number"], ["manufacturer", "Manufacturer"],
         ["each", "Per product", true], ["quantity", "Quantity", true], ["uses", "Used on"]], [
         ...amounts.boards.map(b => ["Board", revised(b) + (b.variant ? " (" + b.variant.name + ")" : ""), "", "", "", b.each, b.quantity, b.instances.map(nameOf).sort(natural).join("; ")]),
         ...amounts.harness.map(h => ["Harness", h.name, "", "", "", 1, h.quantity, mates.get(h.mate).name]).sort((a, b) => natural(a[1], b[1]) || natural(a[7], b[7])),
@@ -153,7 +158,7 @@ globalThis.WaffleAssemblyRelease = (() => {
   const row = (id, label, status, summary, more) => ({id, label, status, summary, overridable: true, items: [], more: 0, ...more});
   // The findings of the product itself, one row for each kind. A child that is not released is a hint in the report and
   // stops a release.
-  function productRows(product, report, fit, {own, unplaced}) {
+  function productRows(product, report, fit, {own, unplaced, unlisted}) {
     const kinds = new Map(), rows = [], {instances, mates} = S.read(product);
     for (const f of [...report.findings, ...(fit?.findings || [])]) add(kinds, f.kind, () => []).push(f);
     if (!instances.size) rows.push(row("boards", "Boards", "fail", "This product has no boards.", {overridable: false}));
@@ -169,7 +174,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     if (!fit) rows.push(row("fit", "Positions and clearance", "skip", "Not checked."));
     else if (!fit.findings.length) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
     if (own) rows.push(row("own-parts", "Parts of the product project", "warn", count(own, "part") + " in this project's own documents " + (own === 1 ? "is" : "are") + " on no installed board and not included."));
-    if (unplaced.length) rows.push(row("unplaced-parts", "Parts on no board", "warn", [...new Set(unplaced.map(u => revised(u) + ": " + B.compress(u.refs)))].join("; ") + ". In the schematic but on no board, and not included."));
+    if (unplaced.length) rows.push(row("unplaced-parts", "Parts on no board", "warn", refsOf(unplaced) + "In the schematic but on no board, and not included."));
+    if (unlisted.length) rows.push(row("unlisted-parts", "Parts not in the schematic", "warn", refsOf(unlisted) + UNLISTED, {incomplete: true}));
     return rows;
   }
   // What a bare board is made from.
@@ -197,11 +203,13 @@ globalThis.WaffleAssemblyRelease = (() => {
       const reason = c.overridable === false ? null : recorded(job.entry, c);
       return {...c, id: job.key + "/" + c.id, label: title + ": " + c.label, overridable: c.overridable !== false, job: job.key, ...(reason && {carried: {reason, from: title}})};
     });
+    if (job.unread) rows.unshift(row(job.key + "/models", title + ": 3D models", "warn", job.unread, {job: job.key, incomplete: true}));
     if (!makesBoard(set, options)) rows.unshift(row(job.key + "/fabrication", title + ": Fabrication files", "fail", "The output job set " + set.name + " makes no Gerber, IPC-2581 or ODB++ files, so the board cannot be ordered from this release.", {job: job.key}));
     return {rows, make: more => R.releaseSync(job.design, set, {...options, preflight, provenance: job.child.provenance, ...more})};
   }
   function gate(product, children, options) {
     const chosen = jobsOf(product, children, options.build, options), report = options.report ?? S.report(product, children);
+    fillModels(chosen.jobs, options);
     return [...productRows(product, report, options.fit, counted(product, options.build, chosen)), ...chosen.jobs.flatMap(job => childRows(job, options).rows)];
   }
 
@@ -218,13 +226,15 @@ globalThis.WaffleAssemblyRelease = (() => {
     }));
     return found.at(-1)?.id ?? null;
   }
-  // Puts the files that were read into the design, and says what it still lacks.
-  function fillModels({folder, design}) {
-    const PM = G.WafflePartModels;
-    PM.fill(design);
-    const lost = [...new Set(PM.files(design).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
-    return !lost.length ? [] : [folder + ": " + count(lost.length, "3D model") + " could not be read: " + lost.slice(0, 5).join(", ") + (lost.length > 5 ? " and " + (lost.length - 5) + " more" : "") +
-      ". The files show a body drawn from the footprint instead, or none."];
+  // Puts the files that were read into the designs, before any of them is checked. unread of a job: what its design still lacks, or null.
+  function fillModels(jobs, options) {
+    const PM = G.WafflePartModels, using = jobs.filter(job => showsModels(job, options));
+    for (const {design} of using) PM.fill(design);
+    for (const job of using) {
+      const lost = [...new Set(PM.files(job.design).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
+      job.unread = !lost.length ? null : count(lost.length, "3D model") + " could not be read: " + lost.slice(0, 5).join(", ") + (lost.length > 5 ? " and " + (lost.length - 5) + " more" : "") +
+        ". The files show a body drawn from the footprint instead, or none.";
+    }
   }
   function release(product, children, options, tell) {
     const {build, fit} = options, notes = String(options.notes ?? "").slice(0, 4000), date = dateOf(options.date), chosen = jobsOf(product, children, build, {...options, release: true}), {jobs} = chosen, {instances, mates} = S.read(product);
@@ -233,7 +243,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     const reasons = () => [...given, ...rows.filter(r => r.carried && !given.some(o => o.check === r.id)).map(r => ({check: r.id, ...r.carried}))];
     const stop = () => { const blocked = R.blocking(rows, reasons()); if (blocked.length) throw Object.assign(Error("Not released. " + R.blockingMessage(blocked)), {gates: rows}); };
     stop();   // before the long checks of every board
-    const said = [REFERENCED, ...jobs.filter(job => showsModels(job, options)).flatMap(fillModels)];   // first: a release needs the design that was checked
+    fillModels(jobs, options);
+    const said = [REFERENCED, ...jobs.filter(job => job.unread).map(job => job.folder + ": " + job.unread)];
     const step = (index, label) => tell?.({index, total: jobs.length * 2, label});
     const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
     stop();
@@ -275,10 +286,11 @@ globalThis.WaffleAssemblyRelease = (() => {
     const designHash = R.designHash(product);
     const record = {id: "r" + J.sha256(R.canon([name, date.toISOString(), designHash, packages.map(p => p.files.map(f => f.sha256))])).slice(0, 12), name, date: date.toISOString(), revision, job: "Assembly", from: null,
       package: {mode: "folder"}, tool, git: null, designHash, notes, overrides, gates: gates.map(({label, ...g}) => g), ok, packages, build: made};
-    return {name, ok, files, record, notes: said};
+    return {name, ok, complete: !rows.some(r => r.incomplete), files, record, notes: said};
   }
   // unchanged(): whether the product and every child are still what the release was made from. write(files) stores them.
-  // add(record) is the host's edit that calls WaffleRelease.add. A build that was not written is never recorded.
+  // add(record) is the host's edit that calls WaffleRelease.add, also on a released revision of the product: the record is no part of its
+  // design (WaffleRevisionRecord.allow). A build that was not written is never recorded.
   async function finish({files, record}, {unchanged, write, add}) {
     if (await unchanged() !== true) fail("The product or one of its boards changed while the release was made. Nothing was written. Release it again.");
     await write(files);

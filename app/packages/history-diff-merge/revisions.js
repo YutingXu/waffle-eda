@@ -18,13 +18,14 @@ globalThis.WaffleRevisions = (() => {
       for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return natural(a[i], b[i]);
       return a.length - b.length;
     });
-    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [], away = [];
+    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [], away = [], extra = [];
     // Keep just the grouped refs, so repeated positions reuse collection and
     // grouping without retaining the BOM's applied model or its query indexes.
     function prepare(project, board) {
       const {parts, dnp, source} = B.collect(project, board === null ? {} : {board});
-      // A placement that installs one board takes the parts on it. What is only in the schematic is told apart.
+      // A placement that installs one board takes the parts on it that the schematic has. What is on only one of them is told apart.
       const on = e => board === null || source === "pcb" || !!e.mate;
+      const unlisted = board === null || source === "pcb" ? [] : B.collect(project, {board, source: "pcb"}).parts.filter(e => !e.mate).map(e => e.ref);
       const rows = parts.filter(on).map(e => {
         const comment = clean(e.comment), footprint = clean(e.footprint), mpn = clean(e.mpn);
         const manufacturer = clean(e.manufacturer), key = JSON.stringify([comment, footprint, mpn, manufacturer]);
@@ -36,14 +37,14 @@ globalThis.WaffleRevisions = (() => {
         }
         return {line, ref: e.ref};
       });
-      return {rows, omitted: dnp.map(e => e.ref), unplaced: parts.filter(e => !on(e)).map(e => e.ref)};
+      return {rows, omitted: dnp.map(e => e.ref), unplaced: parts.filter(e => !on(e)).map(e => e.ref), unlisted};
     }
     for (const {project, path, variant: chosen, board} of selected) {
       if (chosen && !G.WaffleVariants) fail("Assembly variants need variants.js.");
       let boards = reports.get(project);
       if (!boards) reports.set(project, boards = new Map());
       if (!boards.has(board)) boards.set(board, prepare(project, board));
-      const {rows, omitted, unplaced} = boards.get(board);
+      const {rows, omitted, unplaced, unlisted} = boards.get(board);
       for (const {line, ref} of rows) {
         line.designators.push(ref);
         if (children) line.occurrences.push({path, ref});
@@ -53,13 +54,14 @@ globalThis.WaffleRevisions = (() => {
         if (children) excluded.push({path, ref});
       }
       for (const ref of unplaced) away.push({path, ref});
+      for (const ref of unlisted) extra.push({path, ref});
     }
     const out = [...lines.values()].map(l => ({...l, designators: l.designators.sort(natural), quantity: l.designators.length}))
       .sort((a, b) => natural(a.designators[0], b.designators[0]));
     const v = selected[0].variant;
     return {variant: v ? {id: v.id, name: v.name} : null, revision: labelOf(p, revision),
       lines: out, parts: out.reduce((n, l) => n + l.quantity, 0), notFitted: notFitted.sort(natural),
-      ...(children ? {notFittedOccurrences: excluded, unplacedOccurrences: away} : {})};
+      ...(children ? {notFittedOccurrences: excluded, unplacedOccurrences: away, unlistedOccurrences: extra} : {})};
   }
   function summary(p) {
     const w = working(p), s = storeStats(p);
@@ -143,6 +145,8 @@ globalThis.WaffleRevisions = (() => {
           freeze(p, {...opts, letter, files: host.designFiles?.(p), outputs: outputsFolder(p, letter) + "/"});
         // release takes a package label and always reads the working design.
         const outputs = parked ? {note: "The release tool packages the working design. No output command is available for a parked draft."} :
+          checks.some(c => c.id === "assembly") ? {tool: "release_assembly", args: {build: 1, revision: entry.letter, notes: entry.notes, dry_run: true},
+            note: "This product is made of boards of other projects, which were not checked here. Give the number of products as build. dry_run lists the checks and board orders; without it the files are made."} :
           {tool: "release", args: {job, ...(a.variants != null && {variants: a.variants}), overrides, notes: entry.notes, revision: entry.letter, output_dir: String(entry.letter).replace(/[^\w.-]+/g, "_"), mode: "write"},
             note: "output_dir is relative to <project>-outputs/, so the files land in <project>-outputs/" + entry.letter + "/."};
         return {revision: entry.letter, status: entry.status, date: entry.date, stored: entry.stored,

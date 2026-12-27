@@ -257,6 +257,11 @@ globalThis.WaffleRelease = (() => {
     if (!set.outputs.some(o => o.enabled)) items.push({text: "Every output is switched off.", level: "fail", target: null});
     return check("outputs", "Outputs", items.some(i => i.level === "fail") ? "fail" : items.length ? "warn" : "pass", items.length ? items[0].text : plural(set.outputs.filter(o => o.enabled).length, "output") + " switched on.", items);
   }
+  // A product (packages/assemblies/) has a release of its own for the boards of other projects: null without any.
+  function assemblyCheck(project) {
+    const n = Object.keys(project).filter(k => k.startsWith("assembly.") && project[k]?.type === "instance").length;
+    return n ? check("assembly", "Assembly", "skip", "Not checked here: " + plural(n, "installed board") + " of other projects, with their connections and files. The release of the assembly checks and makes them.") : null;
+  }
   const GATE_LABEL = {drc: "Design rules (DRC)", erc: "Electrical rules (ERC)", bom: "BOM completeness", variants: "Assembly variants", git: "Saved and committed", dfm: "Manufacturability (DFM)" /* fab-presets */, placeholders: "Placeholders resolved"};
   // Only reuse checks issued for this project, effective job and reviewed state.
   // In the editor derived pours can advance the view without an authored edit.
@@ -366,7 +371,7 @@ globalThis.WaffleRelease = (() => {
       if (id !== "drc") begin(GATE_LABEL[id]);
       try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
+    const checks = [...Object.keys(gates).map(run), outputsCheck(set), assemblyCheck(project)].filter(Boolean);
     for (const row of checks) reading.found.set(row.id, whatFound.get(row));
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);

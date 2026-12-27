@@ -91,7 +91,7 @@ def tools(T, edit, page):
               "connections (every wire with net, role and state), quantities (parts for a build), outputs (the PCB orders for it) or clearance (boards that go into each other or come nearer "
               "than gap, and contacts that do not meet, for boards that have a position; the 3D bodies of parts are read). uses lists the installed boards of one child, trace follows "
               "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
-              "then no finding does not mean that all is well. For clearance it is also false when a board has no position, a contact could not be compared, or the size of a part is not known. try does not compare the clearance." + AU.UNTRUSTED_NOTE,
+              "then no finding does not mean that all is well. For quantities it is also false when a board has parts that its schematic does not have (unlisted). For clearance it is also false when a board has no position, a contact could not be compared, or the size of a part is not known. With try, blocking and findings count those of the changed product. It does not compare the clearance." + AU.UNTRUSTED_NOTE,
               dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
@@ -108,7 +108,7 @@ def tools(T, edit, page):
     T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
               "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
               "or have an override with a reason. dry_run returns the board orders, each with the output job set its files are made with, and the checks, and writes nothing: ready says that nothing stops "
-              "the release, and complete is false when something was not checked, such as the clearance of a board without a position. A release is recorded "
+              "the release, and complete is false when something was not checked or is not in the files, such as the clearance of a board without a position or a 3D model that cannot be read. A release is recorded "
               "in the product, so without dry_run the server must run with --allow-write. A release never replaces an earlier one. The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product, for the package name."),
                    notes=S(4000), date=AU.DATE,
@@ -141,6 +141,23 @@ def locate(au, path):
     if not is_folder_selection(real):
         raise Unread("not-found", path[:200] + " is not a Waffle project. Import a design of another tool into one first (import_design).")
     return real
+
+
+def one_spelling(au, path):
+    """The path of a project's manifest, also when its folder was named: a path tells two copies of a project apart, so
+    one project has one."""
+    path = posixpath.normpath(path)
+    try:
+        found = locate(au, path)
+        if not found.is_dir():
+            return path
+        files = FolderFiles(found)
+    except (OSError, ValueError):
+        return path  # The edit that uses it says why it cannot be read.
+    try:
+        return posixpath.join(path, files.path.name)
+    finally:
+        files.close()
 
 
 def read_children(au, release=False, models=None, **ask):
@@ -296,8 +313,7 @@ def edit_assembly(au, a):
         extra = sorted(entry.keys() - {"op", *required, *optional})
         if extra:
             raise ToolError("edits[%d].%s: %s does not take it. It takes %s." % (i, extra[0], entry["op"], ", ".join((*required, *optional))), "invalid_arguments")
-    # One spelling for one folder, since its path tells two copies of a project apart.
-    edits = [{k: posixpath.normpath(v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
+    edits = [{k: one_spelling(au, v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
     read_children(au, edits=edits)
     result = au.js("assembly_edit", {"edits": edits}, modules=FIT if any(e["op"] == "seat" for e in edits) else ENGINE)[0]
     return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
@@ -311,7 +327,7 @@ def release_assembly(au, a):
     if not dry and not au.allow_write:
         raise ToolError("A release is recorded in the product, so making one needs the server to run with --allow-write. dry_run shows the board orders and the checks without it.", "write_not_allowed")
     modules = release_engine(au)
-    versions, imported = read_children(au, release=not dry, models=dict(args, modules=modules, release=True, make=not dry))
+    versions, imported = read_children(au, release=not dry, models=dict(args, modules=modules, release=True))
     if imported:
         modules = (*modules, "translator-precision", "translator-provenance")
     if dry:
@@ -323,12 +339,14 @@ def release_assembly(au, a):
         product = au.server.folder
         if not product.same(product.last["read_set"]) or not all(unchanged(au, path, read_set) for path, read_set in versions.items()):
             raise ToolError("The product or one of its boards changed while the release was made. Nothing was written. Release it again.", "stale_source")
+        # The record is added to the working copy first: what the product refuses is refused before a file is written.
+        product.require_editable_format()
+        result = au.js("assembly_record", {}, modules=modules)[0]
         folder = au.output_dir(a, "releases")
         if not au.new_folder(folder, made["name"]):
             raise ToolError("Another release was written as " + made["name"] + " while this one was made. Nothing was written. Release it again.", "stale_source")
         files = [au.save_tree(folder, name, data) for name, data in contents]
         out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
-        result = au.js("assembly_record", {}, modules=modules)[0]
         saved = au.finish("release_assembly", {"mode": "write"}, result)
         return dict(saved, **out, recorded=True, release=result["release"])
     finally:
