@@ -160,8 +160,11 @@
         const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
         if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
           : spec.title + " runs from its panel, a macro or an MCP client, not from a key.");
-        (surfaceRuns[id]?.() ?? B.run(id, args, {mode:"write", grant:writeGrant}).then(({result, exported}) =>
-          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported)))).catch(error => host?.info(error.message));
+        void G.WaffleProjectSession.attempt(host, async () => {
+          if (surfaceRuns[id]) return surfaceRuns[id]();
+          const {result, exported} = await B.run(id, args, {mode:"write", grant:writeGrant});
+          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported));
+        });
       }}));
     }
     surfaces(descriptor, handles);
@@ -208,7 +211,7 @@
   async function dispatch(descriptor, spec, args, options) {
     const host = G.WaffleNavHost, source = options.source ?? "editor", feature = descriptor.feature;
     if (!host || !["editor","macro","extension"].includes(source)) unsupported("Butter editor commands are unavailable.");
-    const project = host.project(), revision = host.revision(), documentId = host.currentId(), selection = host.selection();
+    const PS = G.WaffleProjectSession, project = host.project(), revision = host.revision(), authored = PS.authoredRevision(host), documentId = host.currentId(), selection = host.selection();
     const workspace = host.fileSession?.() ?? project;
     const allowWrite = options.grant === writeGrant && source === "editor";
     const mode = B.check(spec, args, source, options.mode, allowWrite);
@@ -218,8 +221,10 @@
     const current = () => {
       if (!sameWorkspace()) return false;
       if (spec.workspaceRead === true) return true;
-      if (project !== host.project() || revision !== host.revision()) return false;
-      if (spec.kind === "output") return true; // made for the document and selection it was called with
+      if (project !== host.project()) return false;
+      // Made for the document and selection it was called with. (A pour that lands is no edit.)
+      if (spec.kind === "output") return PS.authoredRevision(host) === authored;
+      if (revision !== host.revision()) return false;
       if (documentId !== host.currentId()) return false;
       const now = host.selection();
       return now.length === selection.length && now.every((id, index) => id === selection[index]);

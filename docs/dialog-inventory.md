@@ -122,8 +122,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/widgets/sheet-widget-editor.js | shell | 1 | Edit sheet widget |
 | app/shell/navigation/doc-tabs.js | shell | 1 | Save before closing one or more document tabs |
 | app/shell/workbench/dock.js | shell | 3 | Save current layout, Workspace layouts and Move panel |
-| app/packages/drc/drc-inspector.js | shell | 1 | Waive problem |
-| app/packages/drc/drc-waivers.js | shell | 2 | Waive violation and DRC waivers |
+| app/packages/drc/drc-waivers.js | shell | 2 | Waive violation or Waive problem, and DRC waivers |
 | app/packages/editor-tools/drop-ui.js | shell | 1 | Approve drop (butter.drop): large files and STEP models that change a shared footprint |
 | app/shell/project-io-staging/folder-project-ui.js | shell | 2 | Private draft recovery, missing or externally changed files, dependent saves and saved conflict review |
 | app/packages/history-diff-merge/git-picker.js | shell | 6 | Choose a revision, commit staged project files, retry a comparison, set up the Waffle merge driver (desktop and browser) and Create Git branch |

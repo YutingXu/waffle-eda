@@ -21,7 +21,6 @@
   "app/packages/history-diff-merge/diff-view.js": 3,
   "app/packages/history-diff-merge/git-picker.js": 1,
   "app/packages/import-export-altium/sch-import.js": 2,
-  "app/packages/import-export-altium/sch-patch.js": 2,
   "app/packages/import-export-kicad/import-kicad.js": 2,
   "app/packages/insights/insights-intent.js": 4,
   "app/packages/insights/naming.js": 1,

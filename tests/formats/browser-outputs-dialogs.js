@@ -42,7 +42,8 @@ module.exports = async function outputDialogs(browser) {
     const run = action => page.evaluate(async action => {
       const host = WaffleNavHost, deps = WaffleLazy.forAction(action, host.doc()?.kind);
       if (deps) await WaffleLazy.need(deps);
-      host.act(action);
+      const own = action.startsWith("butter.") && WaffleKeymap.commands().find(c => c.id === action); // as the palette runs it
+      if (own) host.executeKey(own); else host.act(action);
     }, action);
     const top = () => page.locator("dialog[open]").last();
     const written = () => page.evaluate(() => ({exports: window.__exports.splice(0), prints: window.__prints.splice(0)}));
@@ -249,7 +250,7 @@ module.exports = async function outputDialogs(browser) {
     // [action, its button (none: the command exports at once), files, on the page: what shows that it has started, place]
     for (const [action, button, count, started, place = {}] of [["export-pdf", "Export PDF…", 1, ""], ["export-pdf", "Print…", 1, ""], ["fab", "Export fab ZIP", 1], ["fab", "Export", 1, undefined, FAB_FILE], ["step", "Export…", 1],
       ["export-dxf", "Export DXF…", 1, undefined, DXF], ["butter.savedViews.panel", "Export PDF…", 1, preparing, VIEWS], ["export-ipc356", null, 1], ["export-idf", null, 2], ["export-idx-baseline", null, 1], ["export-idx-response", null, 1],
-      ["export-netlist-kicad", null, 1], ["export-kicad-sym", null, 1, undefined, NOTES], ["export-schlib", null, 1]]) {
+      ["export-netlist-kicad", null, 1], ["export-kicad-sym", null, 1, undefined, NOTES], ["export-schlib", null, 1], ["butter.odb.export", null, 1]]) {
       const label = action + (button ? " " + button : "");
       const surface = button && !place.status && top(), status = place.status?.() ?? (button ? surface.locator(".ui-dialog-status") : info);
       const press = place.press?.() ?? (button && foot(surface).getByRole("button", {name: button, exact: true}));
@@ -289,7 +290,7 @@ module.exports = async function outputDialogs(browser) {
     await footer.click(); await pages.waitFor();
     await page.keyboard.press("Escape"); await closed();
 
-    // Another tab, document or selection is no change of the design: the file is written.
+    // Another tab, document or selection, or a pour that lands, is no change of the design: the file is written.
     const sheet = async () => { await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id); };
     const board = () => page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id));
     await run("export-dxf");
@@ -302,7 +303,7 @@ module.exports = async function outputDialogs(browser) {
     await info.filter({hasText: /^Exported/}).waitFor();
     await board(); await DXF.close();
     await run("butter.savedViews.panel"); await VIEWS.press().waitFor(); await page.waitForTimeout(300);
-    await onPage(VIEWS.press(), async () => { WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]); await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id); }, preparing);
+    await onPage(VIEWS.press(), async () => { WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]); await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id); WaffleNavHost.derive(() => {}, {source: "pours"}); }, preparing);
     await wrote(1, "the saved views are written after another selection and document");
     await board(); await VIEWS.close();
     console.log("PASS a changed choice during an export stays said; another tab, document or selection does not stop one");
@@ -419,11 +420,13 @@ module.exports = async function outputDialogs(browser) {
     console.log("PASS Fabrication outputs and Export 3D model name the board chosen");
 
     // A project left during an export: its answer is not shown in the next one.
-    await editWhile("export-netlist-kicad", undefined, () => WaffleNavHost.replaceProject({...structuredClone(WaffleNavHost.project()), id: WaffleUUID.next(), name: "Another"}, {force: true, dirty: false}));
-    assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Another");
-    await page.waitForTimeout(1500);
-    assert.deepEqual((await written()).exports, []);
-    assert.doesNotMatch(await page.locator("#status").textContent(), /Export again/);
+    for (const action of ["export-netlist-kicad", "butter.odb.export"]) {
+      await editWhile(action, undefined, () => WaffleNavHost.replaceProject({...structuredClone(WaffleNavHost.project()), id: WaffleUUID.next(), name: "Another"}, {force: true, dirty: false}));
+      assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Another");
+      await page.waitForTimeout(1500);
+      assert.deepEqual((await written()).exports, []);
+      assert.doesNotMatch(await page.locator("#status").textContent(), /Export again/);
+    }
     console.log("PASS an export of a project that was left says nothing in the next one");
 
     // A live edit can introduce the first scoped rule after the dialog took its snapshot.

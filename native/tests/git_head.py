@@ -31,7 +31,7 @@ class GitBaseline(unittest.TestCase):
         self.file = self.repo / "电源 & [pins]" / ("-Ana'log A.waffle" if os.name == "nt" else "-Ana'log \"A\".waffle")  # Windows disallows " in a name
         self.file.parent.mkdir()
         self.original = json.dumps({"kind":"project","formatVersion":"2.0","id":"sensor","name":"电源"}, ensure_ascii=False,separators=(",",":")) + "\n"
-        self.file.write_text(self.original, encoding="utf-8", newline="")
+        self.file.write_bytes(self.original.encode())
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", "-C", str(cwd or self.repo), *args], capture_output=True, check=True).stdout

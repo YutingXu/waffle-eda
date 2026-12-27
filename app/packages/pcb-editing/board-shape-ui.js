@@ -1031,9 +1031,9 @@ globalThis.WaffleBoardShapeUI = (() => {
           return {
             show: draw,
             disabled: () => !st.outline && !st.holes && !st.layers.size,
-            // The file is of this board whichever tab or document is in front when it is ready.
+            // The file is of this board whichever tab or document is in front when it is ready. Closing the tool cancels it.
             run: () => WaffleProjectSession.attempt(host, async () => {
-              const PS = WaffleProjectSession, check = PS.exportCheck(PS.capture(host, {revision: true}));
+              const PS = WaffleProjectSession, check = PS.exportCheck(PS.capture(host, {revision: true}), {signal: {get aborted() { return closed; }}});
               const project = host.project(), options = {documentId:live().id,
                 units:st.units, origin:st.origin, mode:st.mode, outline:st.outline, holes:st.holes, layers:[...st.layers],
                 provenance:globalThis.WaffleImportReports?.provenance()};

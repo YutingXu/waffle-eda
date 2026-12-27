@@ -132,7 +132,7 @@ globalThis.WaffleViewsPanel = (() => {
     const hadFocus = list.contains(document.activeElement);
     list.replaceChildren(...nodes);
     list.hidden = !views.total; empty.hidden = !!views.total;
-    present.disabled = exportPdf.disabled = !views.total;
+    present.disabled = !views.total; exportPdf.disabled = !views.total || !!views.busy;
     viewsStatus();
     if (hadFocus) (list.querySelector('[aria-selected="true"]') || list.firstElementChild)?.focus({preventScroll: true});
     ui.views.notice();
@@ -374,7 +374,7 @@ globalThis.WaffleViewsPanel = (() => {
     })), slides.current);
     strip.node.hidden = !slides.total;
     empty.replaceChildren(...(slides.total ? [] : [emptySlides()])); empty.hidden = !!slides.total;
-    present.disabled = exportBtn.disabled = !slides.total;
+    present.disabled = !slides.total; exportBtn.disabled = !slides.total || !!slides.busy;
     status.querySelector(".ui-status-text").textContent = slides.total ? slides.total + (slides.total === 1 ? " slide" : " slides") + (slides.total >= 120 ? " of 128" : "") : "";
     paintDetail();
     ui.slides.notice();
