@@ -71,6 +71,8 @@ class Probes:
         manager = WebKit2.UserContentManager()
         manager.register_script_message_handler_with_reply("harness", None)
         manager.connect("script-message-with-reply-received::harness", self.on_message)
+        manager.add_script(WebKit2.UserScript.new((MAC / "ui-early.js").read_text(encoding="utf-8"),
+            WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.START, None, None))
         self.view = WebKit2.WebView.new_with_user_content_manager(manager)
         self.view.get_settings().set_allow_file_access_from_file_urls(True)
         self.view.connect("context-menu", self.on_context_menu)
@@ -197,6 +199,8 @@ class Probes:
             return menus
         elif op == "save":
             (self.work / Path(a.get("name", "out.txt")).name).write_text(a.get("text", ""), encoding="utf-8")
+        elif op == "keychain":
+            return "ready"  # only macOS keeps WebKit's key for stored CryptoKeys in a keychain
         elif op == "ink-raster-scale":
             # GTK sets the backing scale before the window is created. The two
             # fixed scale runs use matching Xvfb dimensions and GDK_SCALE.
