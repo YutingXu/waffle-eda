@@ -7989,13 +7989,13 @@ globalThis.WafflePolygonPour=(()=>{
     const take=was=>{for(const row of open)if(was?.[row[0]]===row[1])held.add(row);};
     if(named&&waits(SIGNATURE_VERSION,deep))take(yield* writtenSteps(doc,defs,whole,chunk));
     for(const signatureVersion of [5,4])if(waits(signatureVersion)){
-      const as={...whole,signatureVersion},keep=signatureVersion===5?options.earlier?.():null;
+      const as={...whole,signatureVersion},keep=signatureVersion===5?options.earlier?.():null,reuse=keep?{...as,keepSigs:true}:as;
       take(yield* polygonSignatureSteps(doc,defs,keep?{...as,area:keep.area,keepItemHashes:keep.keepItemHashes}:as,chunk));
       keep?.done();
-      if(named&&waits(signatureVersion,deep))take(yield* writtenSteps(doc,defs,as,chunk));
+      if(named&&waits(signatureVersion,deep))take(yield* writtenSteps(doc,defs,reuse,chunk));
       // (An earlier build of version 5 traced every scope, also where a signature now holds each row's own answers.)
       if(signatureVersion===5&&waits(5,row=>!row[1].endsWith(BY_ROW)&&deep(row))&&rowScopes(pourRules(doc,options)))
-        take(yield* polygonSignatureSteps(doc,defs,{...as,traced:true},chunk));
+        take(yield* polygonSignatureSteps(doc,defs,{...reuse,traced:true},chunk));
     }
     return held;
   }
@@ -8220,7 +8220,7 @@ globalThis.WafflePolygonPour=(()=>{
     // A signature sums each pour's rows. Those of earlier builds are read only to verify copper saved with them
     // (options.signatureVersion): version 5 mixed with foldWord5, version 4 hashed its rows in order.
     const version=options.signatureVersion||SIGNATURE_VERSION,projectPrecision=true,weak=version<6;
-    const sigs=weak?itemSigs5:itemSigs,mirrored=!weak?options.mirrorSignatures??mirrorBoards.get(doc)??null:options.sourceInputs||options.area?null:new WeakMap();
+    const sigs=weak?itemSigs5:itemSigs,mirrored=!weak?options.mirrorSignatures??mirrorBoards.get(doc)??null:options.sourceInputs||options.area||options.keepSigs?null:new WeakMap();
     // A board mirror keeps the rows' table between passes (with what it signed, options.area.basis):
     // the rows, their boxes, words and layers, the page boxes. While the holder says the list is the
     // one it was but for rows replaced where they were (area.order, a stamp it changes when a row

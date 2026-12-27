@@ -140,16 +140,21 @@ test("where a drag has a track says nothing of the copper once it is put down", 
 });
 
 test("copper that was stale when the board was opened is asked again at an edit by what the edit changed", () => {
-  for (const [mode, y0] of [["plain", -12], ["rowScope", -11.5], ["named", -11]]) {
+  for (const [mode, y0] of [["plain", -12], ["rowScope", -11.5], ["named", -11], ["namedStamped", -10.5]]) {
     const p = E.project(), doc = boardOf(p), start = [[-16, y0], [16, y0]];
     find(p, "track").points = start;
     doc.items.push({id: "far", kind: "track", layer: "Bottom", net: "S", width: .3, points: [[-20, 15], [20, 15]]});
     if (mode === "rowScope") p.rules = {version: 3, units: "mm", list: [query("Pad", 'pad where component.designator = "U1" and pin.number = "1"', {gap: .4})]};
     P.apply(doc, defsOf(p), {project: p, reuse: false}); E.sign(p);
-    if (mode === "named") { delete doc.pcbDrawing.pourSignatures; delete doc.sourcePourSignature; for (const row of doc.items) if (row.layer === "Top") row.layer = "Top Layer"; WaffleLayers.readProject(p); }
+    if (mode.startsWith("named")) {
+      delete doc.pcbDrawing.pourSignatures;
+      if (mode === "named") delete doc.sourcePourSignature;
+      for (const row of doc.items) if (row.layer === "Top") row.layer = "Top Layer";
+      WaffleLayers.readProject(p);
+    }
     const t = find(p, "track"), far = find(p, "far"), right = t.points;
     t.points = right.map(([x, y]) => [x, y + 3]); U.reset(); U.mark(p);
-    // How often a row that no edit touches is read.
+    // How often a row that no edit touches is read (namedStamped checks it is not re-hashed via itemBox/fastHasher).
     const {width} = far, defs = defsOf(p), {host, moved, close} = editor(p, {defs: () => defs});
     let reads = 0;
     Object.defineProperty(far, "width", {enumerable: true, configurable: true, get() { reads++; return width; }});
@@ -157,7 +162,7 @@ test("copper that was stale when the board was opened is asked again at an edit 
     try {
       assert.deepEqual(P.inspectCopper(doc, host.defs(), {project: p}).stale, ["top"], mode + ": stale at open");
       for (const dy of [4, 5, 6]) assert.deepEqual(edit(right.map(([x, y]) => [x, y + dy])), ["top"], mode + ": edit " + dy);
-      assert.equal(reads, 0, mode + ": untouched rows are not read again");
+      assert.ok(reads <= (mode === "namedStamped" ? 1 : 0), mode + ": untouched rows are not re-hashed (" + reads + ")");
       assert.deepEqual(edit(right), [], mode + ": put right");
     } finally { close(); }
   }
