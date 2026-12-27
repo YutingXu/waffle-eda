@@ -11,7 +11,7 @@
 //
 //   WaffleMCADStep.enclosure(text, {name, offset:[x,y,z], rz})  -> enclosure {name, digest, tris, bbox, levels, triangles, notes}
 //   WaffleMCADStep.place(enc, {offset, rz})                       -> the same enclosure placed again
-//   WaffleMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], stats}
+//   WaffleMCADStep.clearance(project, doc, enc, {gap})            -> {findings:[{id, ref, distance, kind, at3d}], incomplete:[{id, ref, reason}], ruled:[{id, ref, gap}], stats}
 //   WaffleMCADStep.levels(enc)                                    -> horizontal face levels [{z, up, area}]
 //   WaffleMCADStep.faceLoops(enc, z, {up}) / section(enc, z)      -> closed loops (Y up)
 //   WaffleMCADStep.derive(project, doc, enc, {mode, z, up, inset}) -> design (board outline, keep-outs) for WaffleMCAD
@@ -72,8 +72,9 @@ globalThis.WaffleMCADStep = (() => {
   }
 
   // ---------------------------------------------------------------- clearance
-  // Real STEP component meshes (or triangulated prisms when a component has no STEP model) and,
-  // when folded (o.t > 0) or o.board === true, the folded board mesh against the enclosure's BVH.
+  // Every component body and the board against the enclosure, as the DRC checks them: flat, and folded when the board
+  // bends (o.t: one fold state only). -> {findings, incomplete: [{id, ref, reason}], ruled (held to
+  // another gap by a rule, or exempt: gap null), gap, stats, ...}
   function clearance(project, doc, enc, o = {}) {
     const C = G.WaffleCollision3D || (() => { throw Error("Enclosure clearance needs the 3D collision module (collision-3d.js)."); })();
     const defs = new Map((project.library || []).map(d => [d.id, d]));
@@ -408,7 +409,7 @@ globalThis.WaffleMCADStep = (() => {
   // What a check in a worker needs of the loaded enclosure; one kept with the board as STEP text needs nothing.
   function sendable(doc) {
     const enc = doc.mcad?.enclosure?.text ? null : current(doc);
-    return enc?.tris?.length ? {name:enc.name, digest:enc.digest || "", offset:enc.offset || [0, 0, 0], rz:enc.rz || 0, tris:enc.tris, bbox:enc.bbox, gap:doc.mcad?.enclosure?.gap} : null;
+    return enc?.tris?.length ? {name:enc.name, digest:enc.digest || "", offset:enc.offset || [0, 0, 0], rz:enc.rz || 0, tris:enc.tris, bbox:enc.bbox, notes:enc.notes, stats:enc.stats, gap:doc.mcad?.enclosure?.gap} : null;
   }
   function sceneParts(doc) {
     const enc = current(doc);

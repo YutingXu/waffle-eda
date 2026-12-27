@@ -86,7 +86,7 @@ require("../support/async-suite.cjs")(async () => {
       H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));
       return {drawn, loaded, lost: hud()};
     });
-    assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, /^Enclosure tray\.step is not loaded and was not checked · /);
+    assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, / · enclosure tray\.step not loaded, not checked · /);
     assert.deepEqual(v.errors, []); await v.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }

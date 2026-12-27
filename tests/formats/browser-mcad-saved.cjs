@@ -98,18 +98,29 @@ async function main() {
       out.rules = checked.result.violations.filter(v => v.type === "componentClearance").map(v => [v.title, v.detail]);
       await WaffleDRCView.run();
       out.run = document.getElementById("status").textContent.replace(/ · [\d.]+ ms.*/, "");
+      // Without a rule about bodies, a component keep-out from 3 mm up measures them too.
+      H.edit(() => {
+        const rules = structuredClone(WaffleRules.stored(d, P)), x = r1.x, y = r1.y;
+        rules.list = rules.list.filter(r => !["componentClearance", "componentHeight"].includes(r.type));
+        WaffleProjectRules.store(P, d, rules);
+        d.items.push({id: "low", kind: "graphic", layer: "Top", keepout: true, points: [[x - 2, y - 2], [x + 2, y - 2], [x + 2, y + 2], [x - 2, y + 2]], fill: true, closed: true, width: 0, mcadKind: "component", mcadZ: [3, null]});
+      }, "Low area");
+      const low = await WaffleLivePourClient.check(d, H.defs(), P, () => true, {operation: "batch", folder: H.folderProject()});
+      out.area = [...low.result.violations, ...low.result.unassessed].filter(v => v.type === "componentArea").map(v => v.title || v.text);
+      await H.act("undo");
       return out;
     }, cube(1, [9.5, -10.5, 7.045]));
     const before = await look(s.page);
     assert.equal(before.rules.length, 1, "the model of R1 stands too close to J1");
     assert.match(before.run, /1 rule violation$/);
     assert.deepEqual(before.panel, [["clearance", .5]], "the plate stands 0.5 mm above the model of R1");
+    assert.deepEqual(before.area, ["R1 is in a component keep-out that starts 3 mm above the board"]);
     assert.deepEqual((await save(s.page))[0], true);
     await s.close();
     s = await open(manifest);
     const after = await look(s.page);
     assert.equal(after.held, "undefined", "the open project holds a reference, not the file");
-    for (const what of ["files", "job", "panel", "rules", "run"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
+    for (const what of ["files", "job", "panel", "rules", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
     assert.deepEqual(s.errors, []);
     await s.close();
   } finally {

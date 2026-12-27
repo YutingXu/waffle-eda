@@ -357,13 +357,13 @@ globalThis.WaffleLazy = (() => {
     WaffleBOM: {scripts: ["packages/bom/part-choices.js", "packages/bom/bom.js", "packages/bom/bom-optimiser.js"], css: ["shell/ui/spreadsheet.css", "packages/bom/bom.css", "packages/bom/bom-optimiser.css"], deps: ["WaffleZip", "WaffleVariants", "WaffleMultichannel", "WaffleUIKit"]},
     // The Bill of Materials dialog (bom-ui.js); the collector and exports are WaffleBOM.
     WaffleBOMUI: {scripts: ["packages/bom/bom-ui.js"], deps: ["WaffleBOM"]},
-    WafflePartModels: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/part-models.js"], deps: ["WaffleBase64"]},
-    WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/step-solids.js", "packages/mcad-dxf/step-export.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeSources", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
+    WafflePartModels: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/part-models.js"], deps: ["WaffleBase64", "WaffleRules"]},
+    WaffleSTEP: {scripts: ["shared/parsers/sexpr.js", "packages/mcad-dxf/part-body.js", "packages/mcad-dxf/step-solids.js", "packages/mcad-dxf/step-export.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBase64", "WaffleRigidFlex", "WaffleVariants", "WaffleBoardShapeSources", "WaffleGeometryMaterial", "WaffleSTEPImport"]},
     // STEP component models for the 3D view (step-import.js: bounded reader and tessellator, run in a
     // worker) and 3D component clearance (collision-3d.js: the componentClearance rule, 3D view collisions).
     WaffleSTEPImport: {scripts: ["packages/mcad-dxf/step-triangulation.js", "packages/mcad-dxf/step-curves.js", "packages/mcad-dxf/step-import.js"]},
     WaffleSTEPJobs: {scripts: ["packages/mcad-dxf/step-jobs.js"], deps: ["WaffleSTEP", "WaffleJobHost"]},
-    WaffleCollision3D: {scripts: ["packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
+    WaffleCollision3D: {scripts: ["packages/view3d/mesh-distance.js", "packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WafflePickAndPlace: {scripts: ["packages/fab-outputs/pick-and-place.js"]},
     WaffleFabOutputs: {scripts: ["packages/fab-outputs/fab-outputs.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBoardShapeSources", "WaffleZip", "WaffleVariants", "WaffleBOM", "WaffleRigidFlex", "WaffleSTEP", "WaffleResolvedGeometry", "WafflePickAndPlace"]},

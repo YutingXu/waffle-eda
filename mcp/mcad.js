@@ -22,9 +22,11 @@ globalThis.WaffleMCADHeadless = (() => {
       const ST = need("WaffleMCADStep", "packages/mcad-dxf/mcad-step.js"), e = MC.peek(d)?.enclosure;
       const enc = ST.enclosure(String(body), {offset: a.offset || e?.offset, rz: a.rz ?? e?.rz});
       if (!a.offset && !e) ST.place(enc, {offset: ST.originOffset(p, d, enc)});
-      const r = ST.clearance(p, d, enc, {gap: a.gap ?? e?.gap ?? 1});
-      out.clearance = {gap: r.gap, triangles: enc.triangles, bbox: enc.bbox, stats: r.stats, findings: r.findings.slice(0, 500).map(f => ({id: f.id, kind: f.kind, distance: f.distance, at3d: f.at3d})),
-        untrusted_design_text: {designators: r.findings.slice(0, 500).map(f => f.ref)}};
+      const r = ST.clearance(p, d, enc, {gap: a.gap ?? e?.gap ?? 1}), ruled = r.ruled.slice(0, 500);
+      out.clearance = {gap: r.gap, triangles: enc.triangles, bbox: enc.bbox, stats: r.stats, complete: !r.incomplete.length, total: r.findings.length, incomplete: r.incomplete.slice(0, 500).map(f => ({id: f.id, reason: f.reason})),
+        ...(ruled.length && {by_rule: ruled.map(f => ({id: f.id, ...(f.board && {board: true}), ...(f.gap == null ? {exempt: true} : {gap: f.gap})}))}),
+        findings: r.findings.slice(0, 500).map(f => ({id: f.id, ...(f.board && {board: true}), kind: f.kind, distance: f.distance, at3d: f.at3d, ...(f.folded && {folded: true})})),
+        untrusted_design_text: {designators: r.findings.slice(0, 500).map(f => f.ref), incomplete: r.incomplete.slice(0, 500).map(f => f.ref), ...(ruled.length && {by_rule: ruled.map(f => f.ref)})}};
       if (a.derive) {
         const des = ST.derive(p, d, enc, {mode: a.derive.mode, z: a.derive.z, up: a.derive.up, inset: a.derive.inset});
         out.derived = {proposals: MC.compare(p, d, des).map(x => ({...brief(x), label: x.label}))};

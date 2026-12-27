@@ -193,6 +193,8 @@
     "app/packages/collab-ui/collab-pair.js",
     "app/packages/collab-ui/collab-transport.js",
     "app/packages/view3d/collision-3d.js",
+    "app/packages/view3d/mesh-distance.js",
+    "app/packages/mcad-dxf/part-body.js",
     "app/shell/commands-keymap/commands-headless.js",
     "app/packages/pcb-editing/component-classes.js",
     "app/packages/pcb-editing/component-classes-ui.js",

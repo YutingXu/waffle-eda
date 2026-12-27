@@ -151,7 +151,7 @@ globalThis.WaffleRelease = (() => {
     const R = globalThis.WaffleRules;
     if (!R) return check("drc", "Design rules (DRC)", "skip", "The rules engine is not loaded.");
     const items = [], summaries = [];
-    let total = 0;
+    let total = 0, full = true;
     for (const board of boards) {
       const {result, waived, raw} = R.reportInput(board, {project, limit: 200, keep, tell: begin(board.name)});
       measured(board, raw);
@@ -160,9 +160,11 @@ globalThis.WaffleRelease = (() => {
         text: (boards.length > 1 ? board.name + ": " : "") + (v.ruleName ? v.ruleName + ": " : "") + (v.title || v.what || v.type),
         target: {doc: board.id, id: v.id || null, at: v.at || null}});
       const extra = waived.length ? " (" + waived.length + " waived)" : "";
-      summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".");
+      const rest = R.fullyChecked(result) ? [] : ["Not everything on " + board.name + " could be checked.", ...(result.unassessed || []).map(u => u.text)];
+      if (rest.length) full = false;
+      summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".", ...rest);
     }
-    return check("drc", "Design rules (DRC)", total ? "fail" : "pass", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
+    return check("drc", "Design rules (DRC)", total ? "fail" : full ? "pass" : "warn", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
   }
   function ercCheck(project, about, calculationSnapshot) {
     const E = globalThis.WaffleERC;

@@ -25,8 +25,7 @@ globalThis.WafflePartModels = (() => {
     for (const def of project.library || []) if (!used || used.has(def.id)) for (const slot of slotsOf(def)) if (unread(slot)) yield {ownerId: def.id, slot};
   }
   /** Whether the checks of this board measure the bodies of parts. */
-  const measured = (project, doc) => !!doc.mcad?.enclosure || !!G.WaffleMCADStep?.current(doc) ||
-    !!G.WaffleRules?.stored(doc, project)?.list?.some(r => ["componentClearance", "componentHeight"].includes(r.type) && r.enabled !== false);
+  const measured = (project, doc) => G.WaffleRules.measuresBodies(G.WaffleRules.stored(doc, project), doc);
   // One of each file.
   const files = (project, docs) => [...new Map([...references(project, docs)].map(r => [keyOf(r.slot), r])).values()];
   // known: keys to leave out. The bytes may be the folder's own (a file not saved yet): send them, never transfer them.

@@ -535,6 +535,25 @@ async function workerClearance() {
   ST.attach(a, null);
   assert.equal(panel.clearance(), null);
 }
+// The panel claims a clearance only for what was held to it: a rule may exempt a component or set it another gap.
+{
+  const says = (rules, gap) => {
+    const p = mcadBoard(), d = p.documents[0], set = WaffleRules.create(), all = () => WaffleDesignQueryRecord.selector("all");
+    set.list = rules.map((r, i) => ({id: "r" + i, type: "componentClearance", name: "r" + i, comment: "", enabled: true, priority: i + 1, scope: all(), scope2: all(), gap: 0, vertical: 0, mode: "bodies", fold: "both", board: true, ...r}));
+    WaffleRules.store(d, p, set);
+    const r = ST.clearance(p, d, enc, {gap});
+    return [WaffleMCADPanel.verdict(r), r.ruled.map(x => x.ref + " " + x.gap).sort(), p];
+  }, two = (...a) => says(...a).slice(0, 2), only = {scope: WaffleDesignQueryRecord.create('part where component.designator = "J1"'), scope2: WaffleDesignQueryRecord.create('part where component.designator = "J1"')};
+  assert.deepEqual(two([], 0.5), ["1 clearance problem with the enclosure (0.5 mm)", []]);
+  assert.deepEqual(two([{...only, enclosure: false}], 0.5), ["All but the components listed clear the enclosure by 0.5 mm, and the board does not go into it", ["J1 null"]]);
+  assert.deepEqual(two([{enclosure: false}], 0.5), ["All but the components listed clear the enclosure by 0.5 mm", ["Board null", "J1 null", "R1 null", "U1 null"]]);
+  const rules = [{...only, enclosure: false}, {enclosureGap: 0.1}], p = says(rules, 1.5)[2];
+  assert.deepEqual(two(rules, 1.5), ["All but the components listed clear the enclosure by 1.5 mm, and the board does not go into it", ["J1 null", "R1 0.1", "U1 0.1"]]);
+  // mcad_status names them too.
+  require("../../mcp/mcad.js");
+  const c = WaffleMCADHeadless.headless("mcad_status", {gap: 1.5}, {project: () => p, board: () => p.documents[0]}, text).clearance;
+  assert.deepEqual([c.total, c.by_rule.map((x, i) => c.untrusted_design_text.by_rule[i] + " " + (x.exempt ? "exempt" : x.gap)).sort()], [0, ["J1 exempt", "R1 0.1", "U1 0.1"]]);
+}
 
 // A rejected edit must leave the previous live mesh and import provenance alone.
 async function rejectedImport() {

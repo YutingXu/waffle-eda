@@ -335,15 +335,16 @@ globalThis.WaffleHeadless = (() => {
     // Waivers saved with the board (drc-waivers.js): waived violations are listed, marked, and not counted.
     const W = doc.drcWaivers?.length ? globalThis.WaffleDRCWaivers : null, waived = new Map();
     if (W) for (const {violation, waiver} of W.split(doc, out.violations).waived) waived.set(violation, waiver);
-    let rows = out.violations, diagnostics = out.diagnostics;
+    let rows = out.violations, diagnostics = out.diagnostics, unassessed = out.unassessed;
     if (filter && !onlyTypes) {
       const f = new Set(filter.map(s => s.toLowerCase()));
       const match = v => f.has(v.type.toLowerCase()) || v.type === "pourClearance" && f.has("clearance") ||
         f.has(String(v.ruleName).toLowerCase()) || f.has(String(v.ruleId).toLowerCase());
       rows = rows.filter(match);
       diagnostics = diagnostics.filter(v => match(v) || v.type === "clearance" && f.has("pourclearance"));
+      unassessed = unassessed.filter(u => match(u) || out.rules.some(r => r.type === u.type && match({type:"", ruleName:r.name, ruleId:r.id})));
     }
-    return {doc, out, rows, diagnostics, waived, open: rows.filter(v => !waived.has(v))};
+    return {doc, out, rows, diagnostics, unassessed, waived, open: rows.filter(v => !waived.has(v))};
   }
   // A working copy's open findings against the saved project's, counted per finding identity (WaffleDRCFixes.findingKey):
   // those it adds (introduced) and those it clears (resolved). When the saved project cannot be checked with the same
@@ -373,12 +374,12 @@ globalThis.WaffleHeadless = (() => {
     if (filter) {
       // A value that is no rule type, name or ID is refused: a filter that matches nothing would read as a pass.
       const doc = board(p, a.document_id), rules = a.rule_set ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, a.rule_set) : WaffleRules.stored(doc, p) || WaffleRules.defaults();
-      const known = new Set([...Object.keys(WaffleRules.types), "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
+      const known = new Set([...Object.keys(WaffleRules.types), ...WaffleRules.ALL_CHECK_TYPES, "pourClearance", ...Object.keys(globalThis.WaffleDRCFixes?.EXTRA || {}),
         ...(rules.list || []).flatMap(r => [r.id, r.name])].map(s => String(s).toLowerCase()));
       const bad = filter.filter(s => !isAntennaRule(s) && !known.has(String(s).toLowerCase()));
       if (bad.length) fail("rules has no rule type, rule name or rule ID " + bad.join(", ") + ". list_rules lists the board's rules with their names, IDs and types.");
     }
-    const {doc, out, rows, diagnostics, waived, open} = drcFindings(a, p), byCheck = {};
+    const {doc, out, rows, diagnostics, unassessed, waived, open} = drcFindings(a, p), byCheck = {};
     for (const v of open) byCheck[v.type] = (byCheck[v.type] || 0) + 1;
     // max_per_rule lists at most that many findings of each rule, waived ones included; total, matching and the rule counts count
     // them all. A capped rule's listed counts its open findings listed, as its count counts its open findings.
@@ -407,9 +408,9 @@ globalThis.WaffleHeadless = (() => {
     const less = new Map(); for (const v of waived.keys()) less.set(v.ruleId, (less.get(v.ruleId) || 0) + 1);
     const rules = out.rules.map(r => ({id: r.id, name: r.name, type: r.type, ...(r.ruleSet ? {rule_set: r.ruleSet} : {}), count: r.count - (less.get(r.id) || 0), ...(less.get(r.id) ? {waived: less.get(r.id)} : {}), ...(cut.has(r.id) ? {listed: kept.get(r.id) || 0, capped: true} : {})})).filter(r => r.count || r.waived);
     // passed: no open finding and a complete check, as run_erc says it.
-    return {document_id: doc.id, passed: !diagnostics.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
+    return {document_id: doc.id, passed: !diagnostics.length && !unassessed.length && !open.length, rules_source: a.rule_set ? "rule_set" : ruleSource(doc, p), rule_set: a.rule_set ? WaffleRuleSets.get(p, a.rule_set).name : globalThis.WaffleRuleSets?.label(p, doc) || null, units: "mm", total: open.length, waived: waived.size, matching: rows.length,
       rules_checked: out.rules.length, rules, by_check: byCheck, notes: out.notes, stats: {objects: out.stats.objects, ms: out.stats.ms}, items: listed, next_offset,
-      ...(diagnostics.length ? {complete:false, diagnostics:diagnostics.slice(0, a.limit ?? 50)} : {}),
+      ...(diagnostics.length || unassessed.length ? {complete:false, ...(diagnostics.length && {diagnostics:diagnostics.slice(0, a.limit ?? 50)}), ...(unassessed.length && {unassessed})} : {}),
       ...(S.work ? drcChange(a, doc, open) : {})};
   }
   // DRC waivers saved with a board: rule, objects, note, and whether they still hold (an object changed: cleared at the next edit).

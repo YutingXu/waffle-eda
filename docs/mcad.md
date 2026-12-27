@@ -65,8 +65,9 @@ Files are named after the board. Two boards of one name get their id in the name
 **What an accepted change becomes.**
 
 - An outline or cutout keeps the lines and arcs of the file. A curve written as short lines becomes an arc when the arc stays within 0.01 mm of the lines (0.03 mm for a STEP file). Contours the file did not change stay exactly as they are on the board.
-- A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper; Waffle has no check for it yet.
+- A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper. The batch design rule check reports a body that enters a component keep-out of its side, lies partly outside the keep-ins of its side, or rises above one (Component Keep-outs, with the built-in checks). The placement tools do not steer clear of these areas.
 - The heights of a component area count from the board's surface outwards. "From 3 mm up" bars every component taller than 3 mm, "up to 3 mm" bars all of them (the space between the board and 3 mm).
+- Waffle 0.8.7 and earlier stored the height that an IDF file allows as "up to 3 mm" too. The check cannot tell the two apart, so in such a keep-out it reports a part that rises above the height and names one that stays below it as not checked. Import the file again to settle it.
 - An area of several shapes is several keep-outs on the board and stays one object in MCAD. Openings in an area are not kept, and a note says so.
 - Route, via, test point and thermal keep-ins, and test point and thermal keep-outs, keep their type and go back with it. Waffle does not check them and they block nothing.
 
@@ -92,9 +93,15 @@ Files are named after the board. Two boards of one name get their id in the name
   - The MCAD panel places it: an X, Y, Z offset and a turn about Z, in the STEP export's frame (Y up, the bottom of the bare board at z = 0).
   - An enclosure drawn round a board STEP that counts from the board's origin, as Altium writes it, is placed at that origin.
   - The STEP file is stored with the project's imports. After the project is opened again, the MCAD panel, the 3D view, a full design rule check and a release read it from there. A project folder whose `.waffle/imports` was left out needs the file to be imported again.
-- **Clearance.** Every component body (generated, or the model's box, as Component Clearance uses) is checked against the enclosure's triangles with a GJK distance:
-  - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas.
-  - A component wholly inside a wall is caught by an inside test.
+  - Until the enclosure is loaded, the design rule check, `run_drc` and the release check say that it was not checked, and do not pass.
+- **Clearance.** Every component body and the board are measured against the enclosure's triangles, in the MCAD panel, the design rule check and `mcad_status` alike:
+  - A STEP model counts by its own shape. Other components count by their extruded body, or by an estimated one at the part height.
+  - Components closer than the clearance are listed and tinted red in 3D, and outlined on the canvas. A component wholly inside a wall counts as a collision.
+  - The flat board may touch the enclosure it rests in, along a curved edge too. It is reported where it goes more than 0.03 mm into it.
+  - The board's holes are open, so a pin or a screw post may stand in one. A mounting hole without plating, a body or a model has no part body of its own.
+  - A board with bends is checked flat and folded; folded, the board keeps the clearance too.
+  - A Component Clearance rule can set another enclosure clearance for the components it names, or exempt them. Without such a rule the enclosure's own clearance holds. The panel lists these components, and `mcad_status` names them in `by_rule`.
+  - Components without a 3D body, and those whose body or 3D model is missing, only partly read or of a kind Waffle cannot draw, are listed as not checked in full.
 - **Derive** proposes board geometry from the enclosure:
   - **Section** cuts the enclosure just above a height (default 0.5 mm above the surface that components stand on). The wall round the board, pulled in by the inset, becomes the outline, and what stands inside it becomes keep-outs. Parts that touch count as one, so a wall of several parts is a wall. The wall is the smallest one that holds the whole board. When none does, it is the one that holds most of it, and a note says how much of the board lies outside. With no closed wall, a note says so.
   - **Face** picks a horizontal face over the board. A downward one, such as a lid or the underside of a boss, limits the parts under it to its height above the surface they stand on: one over the whole board becomes a keep-in, any other a component keep-out for taller parts. An opening in the face is left free, and a note names the parts of the enclosure that reach lower than the face. An upward one, such as the top of a post, keeps components out only where the enclosure is solid down to the board. A lid or a bridge has room under it, so a note points to its underside.
@@ -116,7 +123,7 @@ Files are named after the board. Two boards of one name get their id in the name
 
 | Tool | What it does |
 |---|---|
-| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export, `outdated` one MCAD made from an older version, `other_board` one of a file for another board), what MCAD refused, the files whose decisions were not sent (`unanswered`) and the identity map. `affected` adds the nets each pending component or hole touches at its new place. With `enclosure` (a STEP inside the project folder): component clearance, and `derive` proposals. |
+| `mcad_status` | Read-only. Baseline, changes since it, pending proposals (`changed_here` marks one whose object was edited since the import or the last export, `outdated` one MCAD made from an older version, `other_board` one of a file for another board), what MCAD refused, the files whose decisions were not sent (`unanswered`) and the identity map. `affected` adds the nets each pending component or hole touches at its new place. With `enclosure` (a STEP inside the project folder): the clearance of the components and the board, flat and folded, with `complete: false` and the parts that could not be checked in full (`incomplete`), and `derive` proposals. |
 | `import_mcad_changes` | Reads an IDX, IDF or STEP file (`path` inside the project folder, or `text`) and returns the proposals. `library` is an IDF board's `.emp`. `accept` / `reject` take ids or `"all"`. Finishes as a proposal file, or a write with `mode: "write"` on an `--allow-write` server. |
 | `export_idx` | `kind`: baseline, changes, response or idf. Writes into `<project>-outputs/mcad/`. `pin_holes` and `vias` add plated footprint holes and vias; later change sets keep to what the baseline had. Recording a baseline or change set is a proposal (or write). A response answers one received file (`batch`) and is recorded as sent only with `record: true`; `stats.others` lists the files still to answer. |
 
