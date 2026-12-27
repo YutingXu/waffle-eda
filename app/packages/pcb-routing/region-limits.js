@@ -89,26 +89,28 @@ globalThis.WaffleRegionLimits = (() => {
     }
     // Where a via of `net` ending on copper indices lo and hi may not stand: [{points, r, hole, free, why}]. Its
     // land (hole: its hole) keeps r from points, unless it stands in a region of `free`. ask(type, subject) gives the design rule for a subject.
+    // drilled: the via of the board, if there is one: it joins nothing on the layers its back-drills take away.
     const sets = new Map();
-    function vias(ask, net, lo, hi) {
+    function vias(ask, net, lo, hi, drilled) {
       const kit = globalThis.WaffleRules?.kit, item = {kind:"via", layer:"Multi", net:net || ""};
       const rule = ask("flexVias", {...(kit ? kit.copperSubject(item, null, "via") : item), ck:"hole", span:[lo, hi]});
       const banned = !!rule && globalThis.WaffleRigidFlex.bansVias(resolved, rule), keep = rule ? rule.bendKeepout : null;
-      const key = [lo, hi, banned, keep].join("|");
+      const spanned = copper.filter(layer => index(layer) >= lo && index(layer) <= hi), kept = drilled?.backdrill ? spanned.filter(layer => !globalThis.WaffleLayers.backdrillOn(drilled, layer)) : spanned;
+      const key = [lo, hi, banned, keep, kept].join("|");
       if (!sets.has(key)) {
-        const spanned = copper.filter(layer => index(layer) >= lo && index(layer) <= hi), zones = [];
+        const zones = [];
         // A via joins the layers of the region its centre lies in (WaffleLayers.holeLayers), and it needs two. The land of
         // one beside a region does not hang over it where an end of the layers it joins is missing, and its hole does not
         // cross into a region where it would join others.
-        const joined = regions.map((_, i) => spanned.filter(layer => !lacking[i].includes(layer))), where = test => regions.filter((_, j) => test(joined[j])).map(g => g.points);
+        const has = list => regions.map((_, i) => list.filter(layer => !lacking[i].includes(layer))), joined = has(kept), met = has(spanned), where = (test, of = joined) => regions.filter((_, j) => test(of[j])).map(g => g.points);
         regions.forEach((r, i) => {
           const missing = spanned.filter(layer => lacking[i].includes(layer)), left = joined[i], {points} = r;
           if (missing.length && left.length < 2) zones.push({points, r:0, hole:false, why:"A via would join fewer than two layers here: board region " + r.name + " has no " + missing.join(", ") + "."});
-          else if (missing.includes(spanned[0]) || missing.includes(spanned.at(-1))) {
+          else if (missing.includes(kept[0]) || missing.includes(kept.at(-1))) {
             const within = globalThis.WaffleLandContours.offsetPoly(points, -GAP);
             if (within) zones.push({points:within, r:GAP, hole:false, free:where(on => left.includes(on[0]) && left.includes(on.at(-1))), why:"The land of a via would hang over board region " + r.name + ", which has no " + missing.join(", ") + "."});
           }
-          const same = where(on => on.join() === left.join());
+          const same = where(on => on.join() === met[i].join(), met);
           if (same.length < regions.length) zones.push({points, r:0, hole:true, free:same, why:"The hole of a via would cross into board region " + r.name + ", which has other copper layers."});
           if (banned && r.flex) zones.push({points, r:0, hole:false, why:"The Flex Via Keepout rule allows no vias in flex region " + r.name + "."});
         });

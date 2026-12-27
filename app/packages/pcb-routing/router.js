@@ -2977,10 +2977,11 @@ globalThis.WaffleRouter = (() => {
     return true;
   }
   // Why board regions or bends allow no via of `net` at q (land radius r, hole radius `hole`, copper indices lo..hi): a sentence, or "".
-  function viaDenial(W, rules, net, q, r, hole, lo, hi) {
-    return W.limits ? W.limits.viaDenial(regionVias(W, rules, net, lo, hi), q, r, hole) : "";
+  // it: the via of the board that is moved there, for its back-drills.
+  function viaDenial(W, rules, net, q, r, hole, lo, hi, it) {
+    return W.limits ? W.limits.viaDenial(regionVias(W, rules, net, lo, hi, it), q, r, hole) : "";
   }
-  const regionVias = (W, rules, net, lo, hi) => W.limits.vias((type, subject) => rules.ask?.([type], subject), net, lo, hi);
+  const regionVias = (W, rules, net, lo, hi, it) => W.limits.vias((type, subject) => rules.ask?.([type], subject), net, lo, hi, it);
   function viaClear(W, rules, netId, net, q, r, hole, lo, hi, ignore, selfOwner = -2) {
     if (ignore) return true;
     return insideOutline(W, q[0], q[1]) && !viaDenial(W, rules, net, q, r, hole, lo, hi) && discClear(W, rules, netId, net, q, r, lo, hi, selfOwner);
@@ -2989,9 +2990,9 @@ globalThis.WaffleRouter = (() => {
   // of the hole on the others.
   function movedViaClear(W, rules, netId, net, it, r, lo, hi, selfOwner) {
     const here = W.contactCopper.here(it, null), at = [it.x, it.y], hole = (it.drill || 0) / 2;
-    if (!here) return viaClear(W, rules, netId, net, at, r, hole, lo, hi, false, selfOwner);
     const clear = (radius, a, b) => discClear(W, rules, netId, net, at, radius, a, b, selfOwner);
-    return insideOutline(W, ...at) && !viaDenial(W, rules, net, at, r, hole, lo, hi) && here.map(layerIndex).every(l => clear(r, l, l)) &&
+    if (!insideOutline(W, ...at) || viaDenial(W, rules, net, at, r, hole, lo, hi, it)) return false;
+    return !here ? clear(r, lo, hi) : here.map(layerIndex).every(l => clear(r, l, l)) &&
       WaffleLayers.holeBeyond(it, null, W.contactCopper(), here).map(layerIndex).every(l => clear(hole, l, l));
   }
   function discClear(W, rules, netId, net, q, r, lo, hi, selfOwner) {
