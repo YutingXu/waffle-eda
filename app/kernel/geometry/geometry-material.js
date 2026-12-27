@@ -253,13 +253,13 @@ globalThis.WaffleGeometryMaterial = (() => {
   function profile(contour, cutouts = [], builds) {
     const B = G.WaffleBoardShape, W = G.WaffleGeometry, P = pointsOf(contour), H = cutouts.map(pointsOf), box = H.map(bounds), closed = p => [...p, p[0]];
     const meets = (a, b) => W.polylineDistance(closed(a), closed(b), 2 * TOL) <= TOL, inside = (a, b) => W.inRingAt(a[0][0], a[0][1], b);
-    const apart = H.every((h, i) => inside(h, P) && !meets(h, P) && H.every((g, j) => j <= i ||
+    const clear = H.every((h, i) => inside(h, P) && !meets(h, P) && H.every((g, j) => j <= i ||
       !overlaps(extend(box[i], TOL), box[j]) || !meets(h, g) && !inside(g, h) && !inside(h, g)));
-    const loop = c => Array.isArray(c[0]) ? ring(c) : c;
-    if (apart && !crossed([contour, ...cutouts], builds)) return [{outer: loop(contour), holes: cutouts.map(loop)}];
+    const loop = c => Array.isArray(c[0]) ? ring(c) : c, plain = !crossed([contour, ...cutouts], builds);
+    if (clear && plain) return [{outer: loop(contour), holes: cutouts.map(loop)}];
     const edges = c => loop(c).map(s => s.kind === "arc" && !s.center ? curves().arcEdge(s) : s), loops = [contour, ...cutouts].map(edges);
     const [outer, ...others] = loops.map(l => ({outer: l, holes: []})), size = a => Math.abs(B.polyArea(polygon(a.outer)));
-    return withArcs(boolean([[outer], others], w => w[0] !== 0 && w[1] === 0), loops).sort((a, b) => size(b) - size(a));
+    return (plain ? carve([outer], loops.slice(1)) : withArcs(boolean([[outer], others], w => w[0] !== 0 && w[1] === 0), loops)).sort((a, b) => size(b) - size(a));
   }
   // Not a sliver of the boolean's rounding: over 1e-6 mm2 and wider than half a micrometre.
   function solid({outer, holes}) {
@@ -301,11 +301,17 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   const covers = ({at, r, points}, p) => r ? Math.hypot(p[0] - at[0], p[1] - at[1]) < r : G.WaffleGeometry.inRingAt(p[0], p[1], points);
   const spotOf = rim => rim.r ? rim.at : rim.points[0];
+  const spacing = (p, rim) => rim.r ? Math.abs(Math.hypot(p[0] - rim.at[0], p[1] - rim.at[1]) - rim.r) : G.WaffleGeometry.pointSegmentDistance(p, ...rim.side);
+  // A round cut that only touches a side, give or take a few TOL, stays that much clear of it: the boolean's chords
+  // cannot tell whether its circle meets the side, and the circle would then cross it.
+  function cleared(cut, sides) {
+    const near = cut.r ? sides.map(s => spacing(cut.at, s)).filter(d => d >= cut.r - 2 * TOL && d <= cut.r + TOL) : [];
+    return near.length ? rimOf(circle(cut.at, Math.min(...near) - 2 * TOL)) : cut;
+  }
   // Does a filled contour come within TOL of a rim: a contour, or one side of it?
   function reaches(cut, rim) {
     const W = G.WaffleGeometry;
-    if (cut.r && rim.r) return Math.abs(Math.hypot(cut.at[0] - rim.at[0], cut.at[1] - rim.at[1]) - rim.r) <= cut.r + TOL;
-    if (cut.r && rim.side) return W.pointSegmentDistance(cut.at, ...rim.side) <= cut.r + TOL;
+    if (cut.r && (rim.r || rim.side)) return spacing(cut.at, rim) <= cut.r + TOL;
     const line = rim.side || closedRing(rim.points || polygon(rim.loop));
     return covers(cut, line[0]) || W.polylineDistance(closedRing(cut.points || polygon(cut.loop)), line, 2 * TOL) <= TOL;
   }
@@ -313,14 +319,15 @@ globalThis.WaffleGeometryMaterial = (() => {
   // resolves the others with the contours they meet and no more, and the arcs of all these come back (withArcs).
   function carve(area, contours) {
     if (!area.length || !contours.length) return area;
-    const index = (list, n = 0) => G.WaffleSpatial.create(list, r => extend(r.box, n)), cuts = contours.map(rimOf), sides = [];
+    const index = (list, n = 0) => G.WaffleSpatial.create(list, r => extend(r.box, n)), sides = [];
     const rims = area.map(({outer, holes}) => [outer, ...holes].map(rimOf));
     for (const island of rims) for (const rim of island) {
       rim.island = island;
       if (rim.r) sides.push({...rim, rim});
       else rim.points.forEach((p, i, all) => { const side = [p, all[(i + 1) % all.length]]; sides.push({side, rim, box: bounds(side)}); });
     }
-    const edges = index(sides, TOL), near = index(cuts, TOL), met = new Map(), meet = (a, b) => { if (met.has(a)) met.get(a).add(b); else met.set(a, new Set([b])); };
+    const edges = index(sides, TOL), cuts = contours.map(rimOf).map(c => cleared(c, edges.query(c.box))), near = index(cuts, TOL);
+    const met = new Map(), meet = (a, b) => { if (met.has(a)) met.get(a).add(b); else met.set(a, new Set([b])); };
     for (const cut of cuts) for (const {rim, ...side} of edges.query(cut.box)) if (!met.get(cut)?.has(rim) && reaches(cut, side)) { meet(cut, rim); meet(rim, cut); }
     const free = rims.flat().filter(r => !met.has(r)), voids = free.filter(r => r !== r.island[0]), seen = new Set(), homes = index([]), out = [];
     const home = rim => { const h = {...rim, own: index([]), area: {outer: rim.loop, holes: []}}; out.push(h.area); homes.insert(h); };

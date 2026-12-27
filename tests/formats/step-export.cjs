@@ -271,7 +271,7 @@ async function partStates(){
   assert.equal(states(off),"U1 real, U2 missing, U3 approximated, U4 missing, U5 missing, U6 missing, U7 missing, U8 approximated, U9 missing");
   assert.ok(off.notes.includes("U4, U9: the 3D model soic8.step is not in the project. The part is left out."),off.notes.join(" | "));
   // The mesh file has the surfaces of the models, whichever way it is made and however the model is held.
-  const boxes=r=>{const json=JSON.parse(Buffer.from(r.data.buffer,r.data.byteOffset+20,new DataView(r.data.buffer,r.data.byteOffset).getUint32(12,true)).toString());
+  const boxes=r=>{const json=JSON.parse(new TextDecoder().decode(r.data.subarray(20,20+new DataView(r.data.buffer,r.data.byteOffset).getUint32(12,true))));
     return json.nodes.filter(n=>n.name==="U1").map(n=>json.accessors[json.meshes[n.mesh].primitives[0].attributes.POSITION]).map(a=>a.max.map((v,k)=>+(v-a.min[k]).toFixed(3)).slice(0,2).join("x"));};
   for(const r of [S.build(p,d,{format:"glb"}),await S.buildAsync(p,d,{format:"glb"})]){assert.deepEqual(boxes(r),["4x3"]);assert.deepEqual(r.notes,notes);}
   // Surfaces that cannot be drawn: a box takes their place, and the file says so.
@@ -337,6 +337,16 @@ function meshCheck(part,holes){
   for(const p of ms.parts.filter(p=>p.kind==="component"))meshCheck(p,0);
   assert.ok(board.positions instanceof Float32Array&&board.indices instanceof Uint32Array&&board.matrix.length===16);
   log("sample mesh: "+ms.stats.triangles+" triangles, "+dt.toFixed(1)+" ms");
+}
+
+// A drill or a round cutout that touches the board's edge, give or take rounding, is cut whole and leaves a closed solid.
+for(const r of [.35,.65,1.2,2.05])for(const off of [0,1e-6,1e-5,1e-4,-1e-6,-1e-5,-1e-4,-5e-4])for(const cutout of [false,true]){
+  const d=A.sheet("pcb","Touch"),p={name:"T",documents:[d],library:[]},at=[5,r+off];d.outline=[[0,0],[10,0],[10,20],[0,20]];
+  if(cutout)WaffleBoardShape.apply(d,{contour:WaffleBoardShape.polySegments(d.outline,true),cutouts:[[{kind:"arc",c:at,r,start:0,end:360,ccw:true}]]},"test");
+  else d.items.push({id:"v",kind:"via",x:at[0],y:at[1],drill:2*r,diameter:2*r+.4,net:""});
+  const model=S.model(p,d,{}),[m]=S.mesh(model,{tolerance:1e-4}).parts,P=m.positions,I=m.indices;
+  let vol=0;for(let t=0;t<I.length;t+=3){const [a,b,c]=[0,1,2].map(k=>P.slice(3*I[t+k],3*I[t+k]+3));vol+=(a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;}
+  const area=vol/model.board.thickness;assert.ok(Math.abs(area-200+Math.PI*r*r)<.04,[r,off,cutout,area].join(" "));
 }
 
 // ---- Synthetic 500-part, 10k-hole board -------------------------------------------
