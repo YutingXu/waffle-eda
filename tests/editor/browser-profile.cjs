@@ -55,7 +55,7 @@ require("../support/async-suite.cjs")(async () => {
       });
       const moved = await run("move by copper", () => { const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"); H.edit(() => { part.x += 1; }, "Move", [part]); });
       const up = s => moved.spans.find(other => other.id === s?.parent), landed = moved.spans.find(s => s.type === "edit" && s.name === "pours");
-      assert.deepEqual([landed, up(landed), up(up(landed))].map(s => s && [s.type, s.name]), [["edit", "pours"], ["request", "pours"], ["edit", ""]], moved.text);
+      assert.deepEqual([landed, up(landed), up(up(landed))].map(s => s && [s.type, s.name]), [["edit", "pours"], ["request", "derive"], ["edit", ""]], moved.text);
       assert.ok(moved.spans.some(s => s.type === "check" && s.name === "drc" && up(s) === landed), moved.text);
     }
     { // Two in one task: the check is for the edit, not for the command after it. And a frame that nobody asked for
@@ -120,8 +120,8 @@ WaffleNavHost.on("change", function slowListener() { if (globalThis.beSlow) { be
     }
     { // Nor while a check still waits for its delay.
       const armed = await run("a check with a delay", () => {
-        const S = WaffleChecks.scheduler, d = WaffleNavHost.doc();
-        S.client({id: "late", key: d => d.id, docs: () => [d], due: () => !globalThis.lateRan, delay: () => 1500, start: () => { globalThis.lateRan = true; return null; }});
+        const S = WaffleFollow, d = WaffleNavHost.doc();
+        S.client({id: "late", owner: "drc", key: d => d.id, reads: () => null, docs: () => [d], due: () => !globalThis.lateRan, delay: () => 1500, start: () => { globalThis.lateRan = true; return null; }});
         S.plan("late");
       });
       assert.deepEqual(armed.open, []); assert.equal(await page.evaluate(() => globalThis.lateRan), true, armed.text);

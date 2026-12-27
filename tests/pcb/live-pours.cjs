@@ -11,6 +11,7 @@ function load(names) {
 
 load(["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "polygon-pour-ui"]);
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
+const page = require("../support/follow.cjs").page({runs: true});
 const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
 const rules = {format:"atrium-rules",version:1,units:"mm",defaults:{clearance:.2,trackWidth:.15,viaDrill:.3},nets:{}};
@@ -486,48 +487,33 @@ async function exactTiles() {
     PP.reuse.journal({changed:changes,recordedChanges:changes,outer:()=>0});
     await PP.tiles.rebuild();
     const corrections=PP.tiles.corrections;
-    const jobs=new Map(),frames=[];
-    H.stageEdit=(_phase,key,fn)=>{
-      const job={current:()=>jobs.get(key)===job,cancel:()=>{if(job.current())jobs.delete(key);}};
-      job.run=()=>fn(job.current);
-      jobs.set(key,job);
-      return job;
-    };
+    const frames=[];
     const raf=globalThis.requestAnimationFrame,motion=globalThis.WaffleMotion;
     globalThis.requestAnimationFrame=fn=>frames.push(fn);
     globalThis.WaffleMotion={level:()=>"reduced",animate(){}};
     H.edit(()=>{track.points[0][1]+=.25;seq++;});
     assert.ok(!PP.displayPours(H.doc()).some(r=>r.patch),"the first edit frame retains the previous fill");
-    jobs.get("live-pour-tiles").run();
+    page.jobs.get("live-pour-tiles").run();
     await until(() => PP.tiles.patches.size, "the edited tiles receive a patch", {poll:1, attempts:200});
     assert.ok(PP.displayPours(H.doc()).some(r=>r.patch),"post-paint tile output appears in the next available draw");
     assert.equal(frames.length,0,"the patch does not reserve an extra frame");
     globalThis.requestAnimationFrame=raf;
     globalThis.WaffleMotion=motion;
-    jobs.get("exact-pour").run();
-    delete H.stageEdit;
     await settle();
     assert.equal(PP.tiles.corrections,corrections,"known journal geometry skips the fallback scan");
     assert.equal(strip(H.doc().pcbDrawing.pours),strip(fresh(H.doc(),defs)),"targeted journal repour equals full copper");
     PP.reuse.journal(null);
   }
   {
-    const turns=[];
-    const pipeline=WaffleEditPipeline.create({afterFrame:fn=>turns.push(fn)},()=>true,fn=>turns.push(fn));
-    H.stageEdit=pipeline.stage;
-    const settleSave=pipeline.holdFrom("pours");
+    const settleSave=WaffleFollow.hold("derive",{owner:"save",reason:"test"});
     const previous=strip(H.doc().pcbDrawing.pours),track=H.doc().items.find(i=>i.kind==="track");
     H.edit(()=>{track.points[0][1]+=.2;});
-    assert.equal(turns.length,0,"a pending save does not schedule the queued pour");
+    assert.ok(!page.asked&&page.jobs.has("exact-pour"),"a pending save does not schedule the queued pour");
     assert.equal(strip(H.doc().pcbDrawing.pours),previous,"the previously computed copper is retained");
     settleSave();
-    for(let k=0;k<4000&&(turns.length||PP.live.busy||PP.tiles.busy);k++){
-      turns.shift()?.();
-      await wait(1);
-    }
-    assert.ok(!turns.length&&!PP.live.busy&&!PP.tiles.busy);
+    await settle();
+    assert.ok(!page.asked&&!PP.live.busy&&!PP.tiles.busy);
     assert.equal(strip(H.doc().pcbDrawing.pours),strip(fresh(H.doc(),defs)),"the queued exact copper matches a full repour after save");
-    delete H.stageEdit;
   }
   console.log("pour-tiles-live: patch then exact commit, "+arcs1.length+" true arcs kept, Gerber G02/G03, undo/redo/drag/manual");
 }
@@ -540,13 +526,13 @@ async function refillStarts() {
   const {H, defs} = await tileEditor("exact", itemIds("r"));
   delete globalThis.document;
   const board = H.doc(), sheet = H.project().documents.find(d => d.kind === "schematic"), via = board.items.find(i => i.kind === "via");
-  const pipeline = WaffleEditPipeline.create({afterFrame:fn => setTimeout(fn, 4)}, () => true, undefined, () => 0);
+  const F = WaffleFollow;
   let shown = board, ran = [], staged = [];
   H.doc = () => shown;
-  H.stageEdit = (phase, key, fn, options) => {
+  globalThis.WaffleFollow = {...F, stage(rank, key, fn, options) {
     staged.push(key);
-    return pipeline.stage(phase, key, (...a) => { ran.push(key); return fn(...a); }, options);
-  };
+    return F.stage(rank, key, (...a) => { ran.push(key); return fn(...a); }, options);
+  }};
   const paint = () => PP.displayState(board, defs);
   const ready = async () => {
     await until(() => !PP.stale(board, defs).length, "the board is at rest", {attempts:500, advance:paint});
@@ -565,10 +551,10 @@ async function refillStarts() {
   shown = board;
   await refilled("a sheet shown before the tile pass");
 
-  // The project is shown again: the pipeline drops the staged tile pass, and no edit follows.
+  // The project is shown again: the staged tile pass is dropped, and no edit follows.
   await ready();
   H.edit(() => { via.x += .3; });
-  pipeline.supersede();
+  F.edit(); F.resume();
   await refilled("a tile pass that was dropped");
 
   // More rows than the short stage takes: the tile pass is staged again, and still goes first.
@@ -578,7 +564,7 @@ async function refillStarts() {
   PP.reuse.journal({changed:changes, recordedChanges:changes, outer:() => 0});
   PP.tiles.reset();
   await ready();
-  pipeline.stage("connectivity", "test", () => {});
+  F.stage("base", "test", () => {});
   H.edit(() => { via.x += .3; seq.now++; });
   await refilled("a tile pass staged again");
   assert.deepEqual(ran.slice(0, 3), ["live-pour-tiles", "live-pour-tiles", "exact-pour"], "the tile pass goes before the refill");
@@ -888,7 +874,7 @@ async function pooled() {
   await until(() => !PP.live.busy && !PP.stale(H.doc(),H.defs(),{project:p}).length, "pooled live copper is current");
   assert.equal(json(H.doc()), expected(p), "resuming from hidden preserves exact copper");
   assert.equal(pool.peak, 1, "Efficiency admits one live solve at a time");
-  console.log("ok - live pours on the pool scheduler store apply()'s pcbDrawing");
+  console.log("ok - live pours on the pool store apply()'s pcbDrawing");
   console.log("ok - an edit during the run restarts it; same pcbDrawing");
 }
 
@@ -971,9 +957,10 @@ async function idleSolve() {
   const clean = r => JSON.stringify(r.islands.map(i => [Array.from(i.ring), Array.from(i.tags), Array.from(i.links), i.holes.map(h => [Array.from(h.ring), Array.from(h.tags)])]));
   const taskOf = d => PP._internal.prepare(d, defs, d.items.find(i => i.id === "pgnd"), {}).task;
 
-  // ---- 1. idle callbacks (no scheduler attached): waits for the end of a drag, same answer
+  // ---- 1. in a worker or a headless run: waits for the end of a drag, same answer
   {
-    const t = taskOf(board()), want = clean(CORE.solve(t));
+    const t = taskOf(board()), want = clean(CORE.solve(t)), follow = WaffleFollow;
+    delete globalThis.WaffleFollow;
     let busy = true, checks = 0;
     const p = PP.mainSolve(t, {interacting: () => { checks++; return busy; }});
     let done = false; p.then(() => { done = true; });
@@ -981,28 +968,31 @@ async function idleSolve() {
     assert.equal(done, false, "no step runs while the user drags");
     busy = false;
     const r = await p;
+    globalThis.WaffleFollow = follow;
     assert.equal(clean(r), want, "the same islands as a direct solve");
-    console.log("ok - no worker, idle callbacks: waits for the drag to end, then solves (" + (wasm ? "WebAssembly, one step" : "JS core in phases") + ")");
+    console.log("ok - no worker, no page: waits for the drag to end, then solves (" + (wasm ? "WebAssembly, one step" : "JS core in phases") + ")");
   }
-  // ---- 2. the cooperative scheduler (checks.js): an edit's re-plan neither drops nor restarts it
+  // ---- 2. in the page (WaffleFollow): an edit's re-plan neither drops nor restarts it
   {
-    const S = WaffleChecks.scheduler, handlers = {};
+    const S = WaffleFollow, handlers = {};
     S.reset();
-    S.attach({on: (ev, f) => { (handlers[ev] ||= []).push(f); }, project: () => null});
-    globalThis.WaffleNavHost = {drag: () => dragging ? {kind: "move"} : null};
     let dragging = true;
+    const drag = () => dragging ? {kind: "move", before: {}} : null;
+    WaffleFollowHost.attach({on: (ev, f) => { (handlers[ev] ||= []).push(f); }, project: () => null, drag});
+    globalThis.WaffleNavHost = {drag};
     const t = taskOf(board()), want = clean(CORE.solve(t));
     const p = PP.mainSolve(t);
     let done = false; p.then(() => { done = true; });
     await wait(120);
     assert.equal(done, false, "the editor's drag holds the solve");
     for (const f of handlers.change || []) f();  // an edit: every live check is re-planned
-    assert.ok(S.running("pour-solve"), "the edit did not drop the solve");
+    assert.ok(S.stats().waiting.some(w => w.key.startsWith("pour-solve:")), "the edit did not drop the solve");
     dragging = false;
+    for (const f of handlers["move-end"]) f();
     assert.equal(clean(await p), want);
-    assert.ok(S.stats().last["pour-solve"], "it ran as a scheduler client");
+    assert.ok(S.stats().last["pour-solve"], "it ran as a client");
     S.reset(); delete globalThis.WaffleNavHost;
-    console.log("ok - no worker, check scheduler: held during the drag, kept across an edit, same answer");
+    console.log("ok - no worker, WaffleFollow: held during the drag, kept across an edit, same answer");
   }
   // ---- 3. cancel
   {
@@ -1120,8 +1110,8 @@ const CASES = {
   incremental: {run: incremental},
   "repour-speculate": {run: speculate, modules:["rules"]},
   "pour-fade-hold": {run: fadeHold, modules:tileModules, engine:true},
-  "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs", "edit-pipeline"], engine:true},
-  "pour-refill-starts": {run: refillStarts, modules:[...tileModules, "edit-pipeline"], engine:true},
+  "pour-tiles-live": {run: exactTiles, modules:[...tileModules, "bom", "fab-outputs"], engine:true},
+  "pour-refill-starts": {run: refillStarts, modules:tileModules, engine:true},
   "pour-tiles-cap": {run: tileCap, modules:tileModules, engine:true},
   "repour-pooled": {run: pooled, modules:tileModules, engine:true},
   "pour-task-lifetime": {run: taskLifetime, modules:["copper"]},
@@ -1129,7 +1119,7 @@ const CASES = {
 };
 
 async function run(cases = Object.keys(CASES)) {
-  const mocked = ["WaffleCanvasFast", "WaffleMotion", "WaffleNavHost", "WafflePower", "WaffleWorkerPool", "requestAnimationFrame"];
+  const mocked = ["WaffleCanvasFast", "WaffleMotion", "WaffleNavHost", "WafflePower", "WaffleWorkerPool", "WaffleFollow", "requestAnimationFrame"];
   for (const name of cases) {
     assert.ok(Object.hasOwn(CASES, name), "Unknown live pour case: " + name);
     const {run, modules = [], engine} = CASES[name];

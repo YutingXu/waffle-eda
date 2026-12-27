@@ -96,7 +96,7 @@ edit("a new pair of endpoints broadens the scope",()=>{d.pcbDrawing.pours[0].lin
 edit("no remaining links",()=>{d.pcbDrawing.pours=[];},true);
 edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet("schematic","S"));},false);
 // quick(): the edit frame's pass. Finished within its budget, it equals the full inspection;
-// unfinished, deferAirwires continues the same pass in the edit pipeline.
+// unfinished, deferAirwires continues the same pass in turns after the edit.
 {
   const before=U.mark(project); mover.x+=.2; U.checkpoint(history,future,before,"quick"); U.record(project);
   const q=L.quick(d,defs,U,1e9);
@@ -106,14 +106,14 @@ edit("project replacement or expired cursor",()=>{project.documents.push(A.sheet
   const started=L.quick(d,defs,U,-1);
   assert.ok(started.work&&!started.result,"no budget: the pass waits");
   const jobs=[];let published=null;
-  const stage=(phase,key,fn)=>{const job={current:()=>true,cancel(){},run:()=>fn(job.current,{timeRemaining:()=>50})};jobs.push(job);return job;};
+  const stage=(rank,key,fn)=>{const job={current:()=>true,cancel(){},run:()=>fn(job.current,{timeRemaining:()=>50})};jobs.push(job);return job;};
   const recording=WaffleDiagnostics.startPerformance();
   const obsolete=L.deferAirwires(d,defs,U,stage,"other-canvas",()=>false,()=>assert.fail("stale connectivity was published"));
   obsolete.cancel();
   jobs.shift();
   L.deferAirwires(d,defs,U,stage,"canvas",()=>true,result=>{published=result;},started);
   while(jobs.length&&!published)jobs.shift().run();
-  assert.ok(published,"the pipeline finishes the started pass");
+  assert.ok(published,"the queued work finishes the started pass");
   assert.deepEqual(fields(published),fields(C.inspectFull(A.clone(d),new Map(project.library.map(x=>[x.id,A.clone(x)])))),"continued pass equals full");
   recording.stop();
   const rows=WaffleDiagnostics.performanceSnapshot().rows;

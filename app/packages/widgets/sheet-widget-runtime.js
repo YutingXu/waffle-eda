@@ -234,7 +234,7 @@ globalThis.WaffleSheetWidgetRuntime = (() => {
         // The retained schematic layer may still show the fallback painted before this view arrived.
         if (cache.get(key)===rec && current(h,project,revision)) h?.invalidateDocument?.(doc.id,true);
       };
-      if(item.widget.type==="table" && item.widget.state.query && h?.stageEdit)h.stageEdit("idle",key,()=>update());
+      if(item.widget.type==="table" && item.widget.state.query && h)WaffleFollow.stage("idle",key,()=>update());
       else later(update);
     }
     if (item.widget.type?.startsWith("ext.") && !G.WaffleExtensionWidgetDeclarations?.allowed(item.widget.type)) {

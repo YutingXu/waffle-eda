@@ -187,8 +187,7 @@ globalThis.WaffleSyncStatus = (() => {
         cancelIdle = null;
         refresh().catch(() => {});
       };
-      const job = H.stageEdit?.("idle", "sync-status", run);
-      cancelIdle = job ? () => job.cancel() : onIdle(run);
+      cancelIdle = WaffleFollow.stage("idle", "sync-status", run).cancel;
     }, globalThis.WafflePower?.delay?.(delay) ?? delay);
   }
   function schedule(delay = 900) {

@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core",
-  "connectivity", "connectivity-live", "pcb-appearance", "canvas", "edit-pipeline"])
+  "connectivity", "connectivity-live", "pcb-appearance", "canvas"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
 const A = Waffle, B = WaffleBoardShape, C = WaffleConnectivity, L = WaffleConnectivityLive;
@@ -116,19 +116,18 @@ function drain(work) {
   }
 }
 
-// Drive the real canvas and shared edit scheduler without timers or a GPU.
+// Drive the real canvas and WaffleFollow without timers or a GPU.
 {
   const original = globalThis.performance;
   let tick = 0;
   globalThis.performance = {now: () => ++tick};
   try {
-    const {d, moving} = board(), project = {documents: [d], library: []}, tasks = [];
+    const {d, moving} = board(), project = {documents: [d], library: []}, page = require("../support/follow.cjs").page();
     d.pcbDrawing = {pours: [{links: []}]};
     let poured = "source", shownPour, pourChecks = 0;
     globalThis.WafflePCBPours = {};
     globalThis.WafflePolygonPour = {state: () => { pourChecks++; return poured; }};
-    const pipeline = WaffleEditPipeline.create({afterFrame: fn => tasks.push(fn)}, () => true, fn => tasks.push(fn));
-    globalThis.WaffleNavHost = {stageEdit: pipeline.stage};
+    globalThis.WaffleNavHost = {};
     let painted, repaints = 0;
     globalThis.WaffleCanvasGPU = {render(I, doc, defs, opts) {
       if (opts.showUnrouted) painted = I.airwireConnectivity(doc, defs);
@@ -143,10 +142,7 @@ function drain(work) {
       {showUnrouted, hidden: showUnrouted ? new Set() : new Set(["Source pours"])});
     function flush(){
       let turns = 0;
-      while (tasks.length) {
-        assert.ok(++turns < 100, "queued work drains");
-        tasks.shift()();
-      }
+      while (page.turn()) assert.ok(++turns < 100, "queued work drains");
     }
     function move(x) {
       moving.x = x;
@@ -154,7 +150,7 @@ function drain(work) {
       WaffleCanvas.edited(false);
     }
     paint();
-    assert.ok(tasks.length, "cold overlay queued work through the edit pipeline");
+    assert.ok(page.asked, "cold overlay queued its work");
     const otherView = makeView();
     otherView.onRepaint(() => {});
     otherView.render(d, defs, {showUnrouted: true});
@@ -168,7 +164,7 @@ function drain(work) {
     U.record(project);
     WaffleCanvas.edited(false);
     paint();
-    assert.ok(tasks.length, "the cutout edit queues a replacement");
+    assert.ok(page.asked, "the cutout edit queues a replacement");
     view.saveWritePending(true);
     move(1.5);
     paint();
@@ -231,7 +227,7 @@ function drain(work) {
     U.record(project);
     WaffleCanvas.edited(false);
     paint();
-    assert.ok(tasks.length);
+    assert.ok(page.asked);
     move(9.25);
     flush();
     assert.equal(view.internals().connectivity, afterReplay, "an edit before the next frame prevents publication of the older request");

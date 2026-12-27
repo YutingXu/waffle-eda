@@ -211,7 +211,7 @@ globalThis.WaffleCalculations = (() => {
 
   function notify(s, project, host) {
     s.generation = ++generation;
-    if (host?.project?.() === project) G.WaffleChecks?.scheduler?.plan?.("erc", {now:true});
+    if (host?.project?.() === project) G.WaffleFollow?.plan("erc", {now:true});
     for (const fn of s.listeners) {
       try { fn(s.revision); } catch (e) { G.console?.error?.(e); }
     }

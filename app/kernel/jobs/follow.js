@@ -28,11 +28,12 @@
 //   plan(id, o)    again from the start, whatever is in flight: what reads() cannot tell has changed. o: now, force
 //   queue(id, doc, rank, o)   cancel(id)   pending(id, doc)   running(id)
 //   state(id, doc) -> "current" | "pending" | "old" | "failed"     fault(id, doc) -> the error of a failed one
+//   again(o)       returned by a pass that gave up: it is planned again
 //   hold(rank, {owner, reason, limit}) -> release    nothing of this rank or later starts, dispatched work included
 //   runNow(id, o)  without a page: all of a client's work, here and now, in the same order
 globalThis.WaffleFollow = (() => {
   const RANKS = Object.freeze({base: 0, view: 1, derive: 2, check: 3, idle: 4}), NAMES = Object.keys(RANKS), IDLE = RANKS.idle;
-  const WAIT = Object.freeze({wait: true}), call = (fn, ...a) => fn(...a), now = () => globalThis.performance?.now?.() ?? Date.now();
+  const WAIT = Object.freeze({wait: true}), AGAIN = Symbol("again"), call = (fn, ...a) => fn(...a), now = () => globalThis.performance?.now?.() ?? Date.now();
   // Until a driver takes over, nothing is waited for: only runNow() runs work.
   const NONE = {next() {}, dispatch() {}, timer() {}, untimer() {}, wait() { throw Error("Nothing waits for an answer here."); }, follow() {}, dragging: () => null, sparing: () => false,
     unrecorded: () => false, record() {}, span: () => null, carry: fn => fn, report() {}};
@@ -187,6 +188,7 @@ globalThis.WaffleFollow = (() => {
   }
   function finish(task, value) {
     const {c, d} = task;
+    if (value?.[AGAIN]) { drop(c, task.key); planClient(c, {...value[AGAIN], follows: true}); return; }
     end(task, "done");
     if (value != null) task.span?.ready();
     c.done?.(d, value);
@@ -195,11 +197,11 @@ globalThis.WaffleFollow = (() => {
     // It went on over an edit. If it gave up for that edit after all, nothing else asks for it again.
     if (task.over && !c.tasks.has(task.key) && c.due(d, {})) queue(c, d, rankFor(c, d));
   }
-  // What it read has moved, and no edit says so (one that is on its way finds this work and leaves it).
+  // What it read has moved. The edit that did it plans the work, unless nothing said so.
   function again(task) {
     const {c, d, o} = task;
     drop(c, task.key);
-    if (c.due(d, o)) queue(c, d, rankFor(c, d), o);
+    if ((!owed || c.manual) && c.due(d, o)) queue(c, d, rankFor(c, d), o);
   }
   function slice(job, deadline) {
     const {task, rank} = job, {c, d} = task;
@@ -367,7 +369,7 @@ globalThis.WaffleFollow = (() => {
     }
   }
 
-  return Object.freeze({WAIT, ranks: Object.freeze(NAMES), stage, hold, client, pending, state, runNow,
+  return Object.freeze({WAIT, again: (o = {}) => ({[AGAIN]: o}), ranks: Object.freeze(NAMES), stage, hold, client, pending, state, runNow,
     plan: (id, o = {}) => { const c = clients.get(id); if (c) cause(planClient, c, {...o, follows: false}); },
     queue: (id, d, rank = "idle", o) => queue(known(id), d, rank, o), cancel: id => { const c = clients.get(id); if (c) { stop(c); arrange(); } },
     fault: (id, d) => state(id, d) === "failed" ? clients.get(id).last.get(d).error : null,

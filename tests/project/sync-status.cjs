@@ -1,6 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const module of ["model", "hierarchy", "undo-store", "project-session", "power", "component-families", "eco", "edit-pipeline", "sync-status"]) require(require("../support/app-source-paths.cjs").appFile(module));
+for (const module of ["model", "hierarchy", "undo-store", "project-session", "power", "component-families", "eco", "sync-status"]) require(require("../support/app-source-paths.cjs").appFile(module));
+const page = require("../support/follow.cjs").page();
 
 const A = Waffle, U = WaffleUndoStore, S = WaffleSyncStatus, E = WaffleECO, hierarchy = WaffleHierarchy;
 const symbol = (id, x) => ({id, name: id, prefix: "U", symbol: {pins: [{number: "1", name: "Pin", x, y: 0}], shapes: []},
@@ -55,12 +56,11 @@ function readConnect() { return hierarchy.compile(A.clone(project)).byDoc.get(sh
 U.mark(project, {current: board.id});
 // Install the status consumer without its delayed first refresh or a UI.
 const timer = globalThis.setTimeout, hostListeners = new Map();
-let activeProject = project, activeBoard = board, activeDefs = defs, pipeline;
+let activeProject = project, activeBoard = board, activeDefs = defs;
 globalThis.setTimeout = () => 0;
 globalThis.document = {querySelector: () => null};
 try {
   S.install({project: () => activeProject, doc: () => activeBoard, defs: () => activeDefs, revision: () => revision, authoredRevision: () => revision - refills,
-    stageEdit: (...args) => pipeline?.stage(...args),
     on: (event, fn) => hostListeners.set(event, fn), onEdit: fn => hostListeners.set("edit", fn), addRenderer() {}});
 } finally { globalThis.setTimeout = timer; delete globalThis.document; }
 
@@ -158,7 +158,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(plans, positionalPlan + 1, "a moved symbol with a lost identity is compared against its remembered position");
   edit(() => { [unrelated.link, bp.link, board.sync, unrelated.x] = saved; }); await S.refresh();
 
-  // Exercise both scheduling queues without relying on browser or OS timer timing.
+  // Exercise the timers, the idle slices and the turn of a check without relying on browser or OS timer timing.
   const nativeClearTimeout = globalThis.clearTimeout, realIdle = globalThis.WaffleIdle;
   const timers = new Map(), idle = new Map(), power = WafflePower;
   let serial = 0, loads = 0;
@@ -167,6 +167,7 @@ require("../support/async-suite.cjs")(async () => {
     const [id, fn] = queue.entries().next().value;
     queue.delete(id); fn();
   }
+  const waiting = () => timers.size + idle.size + page.jobs.size, check = () => { assert.equal(page.jobs.size, 1); page.settle(); };
   globalThis.setTimeout = (fn, delay) => { fn.delay = delay; timers.set(++serial, fn); return serial; };
   globalThis.clearTimeout = id => { timers.delete(id); };
   globalThis.WaffleIdle = {idle(fn) { idle.set(++serial, fn); return serial; }, cancel(id) { idle.delete(id); }};
@@ -182,11 +183,11 @@ require("../support/async-suite.cjs")(async () => {
     for (let i = 0; i < 8; i++) {
       edit(() => { route.points[1][1] += 1; });
       hostListeners.get("edit")();
-      assert.equal(timers.size + idle.size, 0, "committed copper geometry does not start a check");
+      assert.equal(waiting(), 0, "committed copper geometry does not start a check");
     }
     hostListeners.get("document")();
     cover(); edit(() => { route.points[1][1] += 1; }); hostListeners.get("edit")(); uncover();
-    assert.equal(timers.size + idle.size, 0, "an unchanged comparison does not restart on show");
+    assert.equal(waiting(), 0, "an unchanged comparison does not restart on show");
     assert.equal(plans, beforeGeometry);
     assertStatus(project, board, S.state());
     edit(() => { shared.symbol.pins[0].x = 2; });
@@ -196,21 +197,21 @@ require("../support/async-suite.cjs")(async () => {
     cover();
     assert.equal(timers.size, 0, "occlusion cancels the debounce timer");
     oldTimer();
-    assert.equal(idle.size, 0, "a stale timer cannot enqueue an ECO check");
+    assert.equal(page.jobs.size, 0, "a stale timer cannot enqueue an ECO check");
     edit(() => { shared.symbol.pins[0].x = 2; });
     hostListeners.get("edit")(); hostListeners.get("edit")();
     assert.equal(timers.size, 0, "hidden edits only mark the status stale");
     uncover(); runOne(timers);
-    const oldIdle = idle.values().next().value;
+    assert.ok(page.jobs.has("sync-status"));
     cover();
-    assert.equal(idle.size, 0, "occlusion cancels work already queued for idle");
-    oldIdle();
+    assert.equal(page.jobs.size, 0, "occlusion cancels work already queued for idle");
+    page.settle();
     assert.equal(loads, 0, "a canceled refresh never loads the ECO engine");
-    uncover(); runOne(timers); runOne(idle);
+    uncover(); runOne(timers); check();
     await Promise.resolve(); await Promise.resolve();
     assert.equal(loads, 1);
     assert.equal(S.state().count, fullPlan().length, "the visible check catches up with the latest hidden edit");
-    assert.equal(timers.size + idle.size, 0, "pending edits coalesce into one check");
+    assert.equal(waiting(), 0, "pending edits coalesce into one check");
 
     // Cover a running check while it is suspended between sheets.
     edit(() => { shared.symbol.pins[0].x = 9; });
@@ -225,7 +226,7 @@ require("../support/async-suite.cjs")(async () => {
       await sliced;
     } finally { Date.now = dateNow; }
     assert.equal(plans, previousPlans);
-    uncover(); runOne(timers); runOne(idle);
+    uncover(); runOne(timers); check();
     await Promise.resolve(); await Promise.resolve();
     assert.equal(S.state().count, fullPlan().length);
     assert.equal(plans, previousPlans + 1);
@@ -249,16 +250,16 @@ require("../support/async-suite.cjs")(async () => {
       const wait = timers.keys().next().value;
       refill();
       assert.equal(timers.keys().next().value, wait, "the check that waits is not put off");
-      runOne(timers); runOne(idle); await settled();
+      runOne(timers); check(); await settled();
       assert.equal(plans, from + 1);
       if (hidden) { route.net = "HIDDEN"; U.touch(project); U.sync(project); idle.clear(); } // (the journal's own idle turn)
       refill(); refill(); compare(); await settled();
-      if (hidden) { runOne(timers); runOne(idle); await settled(); compare(); await settled(); }
+      if (hidden) { runOne(timers); check(); await settled(); compare(); await settled(); }
       assert.equal(plans, from + (hidden ? 2 : 1), hidden ? "the edit is compared" : "the comparison goes on over the refills");
-      assert.equal(timers.size + idle.size, 0);
+      assert.equal(waiting(), 0);
       assertStatus(project, board, S.state());
       refill();
-      assert.equal(timers.size + idle.size, 0, "a finished check stands when copper lands");
+      assert.equal(waiting(), 0, "a finished check stands when copper lands");
     }
     // The same with a refill that waits to be recorded, for a comparison that knew its versions and for one that began
     // while an edit was unrecorded and knew none.
@@ -266,42 +267,37 @@ require("../support/async-suite.cjs")(async () => {
       const from = plans;
       edit(() => { shared.symbol.pins[0].x = known ? 2 : 9; });
       hostListeners.get("edit")({}); runOne(timers);
-      const run = idle.values().next().value;
       if (!known) U.touch(project);
       assert.equal(!!U.documentVersions(board, project), known);
-      run(); idle.clear(); await settled();
+      check(); idle.clear(); await settled();
       U.sync(project);
       assert.equal(plans, from + 1);
       route.net = known ? "UNNAMED" : "UNKNOWN"; refill(false);
       compare(); await settled();
       U.sync(project); idle.clear(); // (the journal's own turn)
-      runOne(timers); runOne(idle); await settled(); compare(); await settled();
+      runOne(timers); check(); await settled(); compare(); await settled();
       assert.equal(plans, from + 2, "the edit is compared");
       assertStatus(project, board, S.state());
-      assert.equal(timers.size + idle.size, 0);
+      assert.equal(waiting(), 0);
     }
     globalThis.WaffleECO = undefined;
 
-    const frame = [], view = {timeRemaining: () => 8};
-    pipeline = WaffleEditPipeline.create({...WaffleIdle, afterFrame: fn => frame.push(fn)},
-      () => power.visible(), fn => frame.push(fn));
     globalThis.WaffleECO = engine;
+    WaffleFollow.edit();
     edit(() => { route.net = "ALTERNATE"; });
+    WaffleFollow.resume();
     hostListeners.get("edit")();
     runOne(timers);
-    assert.equal(idle.size, 0, "the shared scheduler waits until the editor's frame");
-    const retired = frame.shift();
+    assert.equal(page.asked, "paint", "the check waits for the edit's frame");
     cover();
-    pipeline.suspend();
-    retired();
-    assert.equal(idle.size, 0, "covering the window retires the scheduled frame");
-    uncover(); pipeline.resume();
+    assert.equal(page.jobs.size, 0, "covering the window retires it");
+    page.settle();
+    uncover();
     runOne(timers);
-    frame.shift()();
-    runOne(idle);
+    check();
     await Promise.resolve();
     assertStatus(project, board, S.state());
-    assert.equal(timers.size + idle.size + frame.length, 0);
+    assert.equal(waiting(), 0);
 
     cover();
     activeProject = A.clone(project);
@@ -311,13 +307,13 @@ require("../support/async-suite.cjs")(async () => {
     revision++;
     assert.equal(U.documentVersions(activeBoard, activeProject), null);
     hostListeners.get("replace")();
-    assert.equal(timers.size + idle.size + frame.length, 0, "a replacement stays deferred while covered");
+    assert.equal(waiting(), 0, "a replacement stays deferred while covered");
     uncover();
     const previous = plans;
     const explicit = S.refresh(true);
     assert.equal(plans, previous + 1, "an explicit refresh starts immediately, without the debounce or editor frame");
     assertStatus(activeProject, activeBoard, await explicit);
-    assert.equal(timers.size + idle.size + frame.length, 0, "the explicit check retires the background replacement job");
+    assert.equal(waiting(), 0, "the explicit check retires the background replacement job");
     // A project shown is checked 300 ms after its "replace"; the "change" that announces it (SHOWN) does not put
     // that off to an edit's 900 ms.
     hostListeners.get("replace")();

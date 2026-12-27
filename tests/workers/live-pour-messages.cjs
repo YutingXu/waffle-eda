@@ -6,6 +6,7 @@
 // Run: node tests/workers/live-pour-messages.cjs   (Node worker threads; skipped in JavaScriptCore)
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");

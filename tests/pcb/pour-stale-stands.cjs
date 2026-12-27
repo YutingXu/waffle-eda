@@ -8,6 +8,7 @@
 // afresh gives. The two cases the kept state cannot see are shown at the end.
 // Run: node tests/pcb/pour-stale-stands.cjs [--quick]
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",

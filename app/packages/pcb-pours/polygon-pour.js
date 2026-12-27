@@ -9441,14 +9441,13 @@ globalThis.WafflePolygonPour=(()=>{
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
   const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
-  // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
-  // when that is attached, else through idle callbacks of its own: the JS core in steps (one per
+  // In the page it runs only in idle time (WaffleFollow, client "pour-solve"): the JS core in steps (one per
   // phase), the Rust/WebAssembly core as one step that cannot be cut. No step starts while the user
   // drags or types (interacting()). The budget counts the time of the steps: past it the solve stops
   // and is answered with error.budget (the pour keeps its copper, the pourFailed path). A solve
   // whose predicted time (its edges × the measured rate) is past the budget is not started at all.
   // mainSolve(task, {budgetMs, interacting}) -> Promise with cancel() (rejects {cancelled}).
-  const MAIN={rate:.002,runs:0,failed:0,seq:0,input:null,client:null,last:null};
+  const MAIN={rate:.002,runs:0,failed:0,seq:0,input:null,last:null};
   function inputWatch(){
     if(MAIN.input||typeof globalThis.addEventListener!=="function")return;
     const st=MAIN.input={key:-Infinity,down:false},o={capture:true,passive:true};
@@ -9469,8 +9468,7 @@ globalThis.WafflePolygonPour=(()=>{
     const budget=o.budgetMs??POUR_BUDGET_MS,busy=o.interacting||interacting,edges=taskEdges(task);
     inputWatch();
     let cancelled=false,reject=null;
-    const S=globalThis.WaffleChecks?.scheduler,useScheduler=!o.own&&!!S?.host?.()&&typeof S.queue==="function";
-    const WAITV=useScheduler&&S.WAIT||MAIN;
+    const F=globalThis.WaffleFollow,WAITV=F?F.WAIT:MAIN; // (only a page has loaded it)
     const promise=new Promise((ok,no)=>{
       reject=no;
       const predicted=edges*MAIN.rate;
@@ -9489,22 +9487,19 @@ globalThis.WafflePolygonPour=(()=>{
           yield r.value==="atomic"?WAITV:undefined;
         }
       }
-      if(useScheduler){
-        if(MAIN.client!==S||!S.clients?.().includes("pour-solve")){
-          S.client({id:"pour-solve",manual:true,key:d=>d.key,due:()=>false,docs:()=>[],phase:()=>"idle",start:d=>d.run()});MAIN.client=S;
-        }
-        S.queue("pour-solve",{id:"pour-solve",kind:"pcb",key:"pour-solve:"+(++MAIN.seq),run:driver},"idle");
+      if(F){
+        if(!F.clients().includes("pour-solve"))
+          F.client({id:"pour-solve",owner:"pours",manual:true,key:d=>d.key,reads:()=>null,due:()=>false,start:d=>d.run()});
+        F.queue("pour-solve",{id:"pour-solve",kind:"pcb",key:"pour-solve:"+(++MAIN.seq),run:driver},"idle");
         return;
       }
-      // Without the scheduler: idle callbacks (WaffleIdle, requestIdleCallback, else timers).
-      const it=driver(),I=globalThis.WaffleIdle;
-      const later=(fn,wait)=>wait||!(I?.idle||globalThis.requestIdleCallback)?setTimeout(()=>fn(null),wait?50:0):I?.idle?I.idle(fn,{timeout:3000}):globalThis.requestIdleCallback(fn,{timeout:3000});
-      const pump=dl=>{
-        const t0=now(),cap=Math.max(4,Math.min(8,dl?.timeRemaining?.()??8));
-        for(;;){const r=it.next();if(r.done)return;if(r.value===WAITV){later(pump,busy());return;}if(now()-t0>=cap)break;}
-        later(pump,false);
+      // In a worker or a headless run: 8 ms at a time, so that a message can come between.
+      const it=driver(),pump=()=>{
+        const t0=now();
+        for(;;){const r=it.next();if(r.done)return;if(r.value===WAITV||now()-t0>=8)break;}
+        setTimeout(pump,busy()?50:0);
       };
-      later(pump,false);
+      setTimeout(pump,0);
     });
     return Object.assign(promise,{cancel(){
       if(cancelled)return;
@@ -11200,8 +11195,7 @@ globalThis.WafflePolygonPour=(()=>{
       const wait={current};live.timer=wait;
       afterTiles(()=>{if(live.timer===wait)turn(current);});
     };
-    live.timer=H.stageEdit?H.stageEdit("pours","exact-pour",start,{dispatchWorker:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())}):
-      idle(()=>start(()=>true));
+    live.timer=WaffleFollow.stage("derive","exact-pour",start,{dispatch:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())});
   }
   // A board comes into view. The canvas asks for a refill (displayState) only when the board changed since it
   // last drew it; one that stopped when the board was left, or was due while a sheet was shown, is asked for here.
@@ -11711,7 +11705,7 @@ globalThis.WafflePolygonPour=(()=>{
       clearTimeout(live.timer);live.timer=null;live.again=false;
       known.clear();noteKnown();
     }
-    // A project shown drops the refills staged before its "change" (the edit pipeline), so its board asks then.
+    // A project shown drops the refills staged before its "change", so its board asks then.
     let projectShown=false;
     host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;});
     host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}});
@@ -12734,8 +12728,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(tiles.busy)tiles.again=true;else tileRun();
     };
     // Online DRC gives way to this preview (tiles.previewing): its worker reply costs editor time too.
-    if(H.stageEdit)tiles.staged=H.stageEdit("pours","live-pour-tiles",preview,{short:true,dispatchWorker:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
-    else preview(()=>true);
+    tiles.staged=WaffleFollow.stage("derive","live-pour-tiles",preview,{short:true,dispatch:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
   }
   function scheduleTileEdit(H){
     const start=(current,deadline)=>{
@@ -12744,7 +12737,7 @@ globalThis.WafflePolygonPour=(()=>{
       const locate=J?.recordedChanges||J?.changed,limit=deadline?12:8192;
       const changes=st?.doc===doc&&st.at!=null?locate?.(doc,st.at,limit):null,outer=J?.outer?.();
       if(deadline&&(!changes?.ids||changes.ids.size>limit||st.outer!==outer||deadline.timeRemaining()<1)){
-        H.stageEdit("pours","live-pour-tiles",start);
+        WaffleFollow.stage("derive","live-pour-tiles",start);
         // Staged again, the pass now comes after the refill that is to wait for it: that is staged again too.
         if(live.timer?.cancel){live.timer.cancel();schedule();}
         return;
@@ -12754,7 +12747,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(tiles.busy)tiles.again=true;else tileRun();
       }else{tiles.recorded=null;tileSchedule();}
     };
-    if(H.stageEdit)H.stageEdit("pours","live-pour-tiles",start,{short:true});else start(()=>true);
+    WaffleFollow.stage("derive","live-pour-tiles",start,{short:true});
   }
   // tileSchedule() diffs every item; tileSchedule(ids) only those (a drag frame). A full request wins.
   // tileSchedule() after an edit: a quick pass now (objects whose field references changed), then a
@@ -12790,13 +12783,12 @@ globalThis.WafflePolygonPour=(()=>{
     const quick=!!tiles.quick,record=!quick&&tiles.recorded?.st===st?tiles.recorded:null;
     const force=record&&st.pendingTouched?.size?st.pendingTouched:null;
     const only=quick?null:record?(force?new Set([...record.changes.ids,...force]):record.changes.ids):tiles.only,full=!quick&&!only&&tiles.full;
-    const staged=!!record&&!!H.stageEdit;
+    const staged=!!record;
     if(quick)tiles.quick=false;else if(record){tiles.recorded=null;st.pendingTouched=null;}else if(only)tiles.only=null;else if(full)tiles.full=false;
     if(!quick&&!only&&!full)return;
     tiles.busy=true;tiles.syncRev=revisionOf(H);
-    // Rules and idle work resume when the worker's patch paints. The pipeline
-    // releases the hold itself if the reply or frame takes more than 250 ms.
-    if(staged&&!tiles.releaseRules)tiles.releaseRules=H.holdEditFrom?.("rules",250);
+    // Checks and idle work resume when the worker's patch paints, or after 250 ms when the reply or the frame takes longer.
+    if(staged&&!tiles.releaseRules)tiles.releaseRules=WaffleFollow.hold("check",{owner:"pours",reason:"the preview of the copper is on its way",limit:250});
     try{
       // The quick pass starts after the edit frame. Unknown changes are verified in idle slices.
       const t0=now();let d,tScan=0;

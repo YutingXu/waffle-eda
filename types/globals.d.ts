@@ -905,7 +905,6 @@ declare var WaffleEditorFiles: WaffleGen<"WaffleEditorFiles">; // app/editor-fil
 declare var WaffleEditorKeyDialogs: WaffleGen<"WaffleEditorKeyDialogs">; // app/editor-key-dialogs.js
 declare var WaffleEditorKeys: WaffleGen<"WaffleEditorKeys">; // app/editor-keys.js
 declare var WaffleEditorWorkflows: WaffleGen<"WaffleEditorWorkflows">; // app/editor-workflows.js
-declare var WaffleEditPipeline: WaffleGen<"WaffleEditPipeline">; // app/edit-pipeline.js
 declare var WaffleEditSelection: WaffleGen<"WaffleEditSelection">; // app/edit-selection.js
 declare var WaffleEngine: WaffleGen<"WaffleEngine">; // app/engine-core.js
 declare var WaffleERC: WaffleGen<"WaffleERC">; // app/erc.js

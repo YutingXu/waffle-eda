@@ -12,7 +12,7 @@ const deck = id => ({kind:"pcb", id, name:id, outline:[[-10, -10], [20, -10], [2
   {kind:"track", id:"end", layer:"Top", net:"OPEN", width:.25, points:[[0, 0], [3, 0]]}
 ]});
 const sheet = {kind:"schematic", id:"sheet", items:[]};
-const defs = new Map(), jobs = new Map(), events = new Map();
+const defs = new Map(), events = new Map();
 const badge = {dataset:{}, textContent:"", setAttribute(name, value) {this[name] = value;}, addEventListener() {}};
 const emit = name => {for (const fn of events.get(name) || []) fn();};
 let document = deck("first"), panes = [document], project = {}, home = true, requested = 0, release, paint;
@@ -24,11 +24,8 @@ const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d
   docById:id => project.documents.find(d => d.id === id), defs:() => defs, units:() => "mm", invalidate() {}, invalidateDocument() {},
   registerAction() {}, addRenderer(fn) {paint = fn;}, info() {},
   on(name, fn) {if (!events.has(name)) events.set(name, []); events.get(name).push(fn);},
-  connections:() => WaffleConnectivity.inspect(panes[0], defs),
-  stageEdit(phase, key, fn) {
-    const job = {key, fn}; jobs.set(key, job);
-    return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};
-  }};
+  connections:() => WaffleConnectivity.inspect(panes[0], defs)};
+const page = require("../support/follow.cjs").page(), {jobs} = page;
 globalThis.WaffleStartPage = {isOpen:() => home};
 globalThis.WaffleLazy = {modules:() => ["WaffleDRCFixes"], need(name) {
   assert.equal(name, "WaffleDRCFixes"); requested++;
@@ -39,16 +36,14 @@ globalThis.WaffleLazy = {modules:() => ["WaffleDRCFixes"], need(name) {
 }};
 const cold = () => {delete globalThis.WaffleDRCFixes;};
 const yieldLoad = async () => {release(); await Promise.resolve();};
-const finish = () => {
-  for (const job of [...jobs.values()]) {jobs.delete(job.key); job.fn(() => true, {timeRemaining:() => 100});}
-};
-// Every slice of the queued checks. The scheduler ends a slice by the wall clock, so a busy machine needs several.
-const settle = () => {for (let i = 0; i < 180 && jobs.size; i++) finish();};
+const finish = () => {if (page.asked === "paint") page.turn(); page.turn();};
+// Every slice of the queued checks.
+const settle = () => page.settle();
 async function test() {
   install(document); cold();
   globalThis.document = {getElementById:id => id === "status-problems" ? badge : null, addEventListener() {}, removeEventListener() {}};
   globalThis.WafflePrefs = {registerPage() {}};
-  K.scheduler.attach(host); V.attach(host); inspector.attach(host);
+  WaffleFollowHost.attach(host); K.attach(host); V.attach(host); inspector.attach(host);
   assert.equal(V.check(), null);
   assert.equal(requested, 0, "Home does not demand diagnostics");
   home = false;
@@ -84,7 +79,7 @@ async function test() {
   document = deck("replacement"); panes = [document]; install(document);
   assert.equal(V.check(), null); assert.equal(requested, 3, "both requests share the module load");
   jobs.clear(); await yieldLoad();
-  assert.deepEqual([...jobs.keys()], ["online-drc:replacement"]);
+  assert.deepEqual(jobs.keys(), ["online-drc:replacement"]);
   settle();
   const coldFindings = V.violations(document.id);
   assert.ok(coldFindings.some(v => v.type === "netAntennae"), "actual native findings publish with no renderer or further edit");
@@ -128,19 +123,19 @@ async function manualOnlineSelection() {
   assert.equal(manual.complete, true);
   assert.equal(hasViaStyle(manual.violations), false, "the manual report honors its batch settings");
   assert.equal(hasViaStyle(V.violations(board.id)), false, "the immediate publication uses the batch result");
-  assert.ok(K.scheduler.pending("drc", board), "an unseeded online engine queues a same-revision check");
+  assert.ok(WaffleFollow.pending("drc", board), "an unseeded online engine queues a same-revision check");
   settle();
   assert.ok(hasViaStyle(V.violations(board.id)), "online-only findings publish without another edit or toggle");
   assert.equal(hasViaStyle(manual.violations), false, "online refresh leaves the manual report intact");
   const complete = V.violations(board.id);
-  K.scheduler.plan("drc", {now:true});
+  WaffleFollow.plan("drc", {now:true});
   assert.equal(jobs.size, 0, "a settled journal-backed result does not queue again");
 
   board.ruleCheckSelection.batch = extras;
   U.record(project);
   const reusable = await V.run();
   assert.ok(hasViaStyle(reusable.violations));
-  K.scheduler.plan("drc", {now:true});
+  WaffleFollow.plan("drc", {now:true});
   assert.equal(jobs.size, 0, "a reusable manual seed needs no follow-up check");
   assert.deepEqual(V.violations(board.id), complete, "the reusable seed holds the same findings");
 
@@ -149,11 +144,11 @@ async function manualOnlineSelection() {
   try {
     const withoutJournal = await V.run();
     assert.equal(hasViaStyle(withoutJournal.violations), false);
-    assert.ok(K.scheduler.pending("drc", board), "a host without a journal still queues its online check");
+    assert.ok(WaffleFollow.pending("drc", board), "a host without a journal still queues its online check");
     settle();
     assert.ok(hasViaStyle(V.violations(board.id)));
   } finally {globalThis.WaffleUndoStore = U;}
-  console.log("PASS manual batch selection restores online-only findings through the scheduler");
+  console.log("PASS manual batch selection restores online-only findings through WaffleFollow");
 }
 async function waivedIsNoProblem() {
   const board = deck("waived");
@@ -305,7 +300,7 @@ async function stagedColdShorts() {
     const signature = list => list.map(v => JSON.stringify(v)).sort();
     const oldShort = original(board,defs,R.defaults(),{project,types:["short"]}).violations[0];
     assert.ok(oldShort, "the cold fixture contains a short before the edit");
-    K.scheduler.plan("drc", {now:true});
+    WaffleFollow.plan("drc", {now:true});
     finish();
     assert.equal(starts, 1, "the first scheduled check starts the actual connectivity iterator");
     assert.equal(rulesPasses, 0, "cold connectivity yields before the rules pass");
@@ -313,12 +308,10 @@ async function stagedColdShorts() {
     assert.equal(V.status(), "Checking…");
     assert.deepEqual(visible(), []);
 
-    const obsolete = jobs.get(key);
     cross.points = [[2,-1],[2,1]];
     U.record(project); emit("change");
-    K.scheduler.plan("drc", {now:true});
+    WaffleFollow.plan("drc", {now:true});
     assert.equal(cancelled, 1, "a committed edit closes the obsolete iterator");
-    obsolete.fn(() => true, {timeRemaining:() => 100});
     assert.equal(rulesPasses, 0);
     assert.equal(pending(), true, "no ready receipt comes from the obsolete task");
     for (let i = 0; i < 180 && jobs.has(key); i++) finish();

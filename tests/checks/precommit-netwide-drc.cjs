@@ -20,12 +20,13 @@ for (const m of [
   "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
+const page = require("../support/follow.cjs").page({runs: true});
 require("../../app/kernel/runtime/project-session.js");
 
 const A = globalThis.Waffle, R = globalThis.WaffleRules, D = globalThis.WaffleDRC;
 const O = globalThis.WaffleDRCOnline, V = globalThis.WaffleDRCView, K = globalThis.WaffleChecks;
 const M = globalThis.WaffleDRCMarkers, U = globalThis.WaffleUndoStore, W = globalThis.WaffleDRCWorker;
-const Q = globalThis.WaffleDesignQueryRecord.selector;
+const Q = globalThis.WaffleDesignQueryRecord.selector, F = globalThis.WaffleFollow;
 
 let passed = 0;
 const asyncTests = [];
@@ -115,7 +116,7 @@ const withClean = fn => {
   } catch (e) { U.reset(); K.clear(); throw e; }
 };
 const checkNow = doc => V.check({timeRemaining: () => 50}, doc, true);
-const startOnline = (host, doc, run = true) => { V.attach(host); V.setEnabled(true); if (run) return checkNow(doc); };
+const startOnline = (host, doc, run = true) => { globalThis.WaffleFollowHost.attach(host); V.attach(host); V.setEnabled(true); if (run) return checkNow(doc); };
 const rec = (project, doc, items) => U.record(project, {doc, items: Array.isArray(items) ? items : [items]});
 const beginDrag = (host, drag) => { host.state.drag = drag; host.emit("move-intent", drag); };
 
@@ -261,7 +262,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
   const hasClr = () => V.violations(doc.id).some(v => v.type === "clearance" || v.type === "short");
 
   withFakeAdaptive(({fire}) => {
-    startOnline(host, doc); fakeTimers.clear();
+    startOnline(host, doc); fakeTimers.clear(); page.jobs.clear();
     const drag = {kind: "move", translation: {affected: [doc.items[0]]}};
     beginDrag(host, drag); doc.items[0].points = [[0, 4.05], [5, 4.05]];
     fire({type: "reset"}); host.emit("move-preview", drag);
@@ -275,13 +276,13 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
 
   withFakeAdaptive(() => {
     doc.items[0].points = [[0, 4.05], [5, 4.05]];
-    const stickyDrag = {kind: "move", sticky: true, translation: {affected: [doc.items[0]]}};
+    const stickyDrag = {kind: "move", sticky: true, before: {}, translation: {affected: [doc.items[0]]}};
     beginDrag(host, stickyDrag); host.emit("move-preview", stickyDrag);
     assert.equal(hasClr(), false, "pointermove does not stall synchronously under fallback");
     const armed = previewTimers();
     assert.equal(armed.length, 1, "fallback settle timer armed when adaptive is off / sticky");
     for (const [id, t] of armed) { fakeTimers.delete(id); t.fn(); }
-    for (const [id, t] of [...fakeTimers]) if (t.ms === 0) { fakeTimers.delete(id); t.fn(); }
+    page.settle();
     assert.equal(hasClr(), true, "fallback timer evaluates transient preview DRC");
     host.state.drag = null; doc.items[0].points = [[0, 0], [5, 0]]; host.emit("move-end");
     assert.equal(hasClr(), false, "fallback drag cancel clears preview");
@@ -289,7 +290,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
 
   withFakeAdaptive(() => {
     // Held between two clicks no button is down, so the sensor sees no pause: the timer has to show it.
-    globalThis.WaffleAdaptive.speculate = () => null; startOnline(host, doc); fakeTimers.clear();
+    globalThis.WaffleAdaptive.speculate = () => null; startOnline(host, doc); fakeTimers.clear(); page.jobs.clear();
     for (const sticky of [true, false]) {
       const drag = {kind: "move", sticky, before: {}, translation: {affected: [doc.items[0]]}};
       beginDrag(host, drag); host.emit("move-preview", drag);
@@ -523,17 +524,16 @@ test("un-routed findings publish while the board worker has sent no net-wide lis
     items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]
   }, R.create());
   U.touch(project); U.sync(project);
-  const checks = globalThis.WaffleChecks;
   await withHostedMock(async () => ({violations: [], complete: true}), async () => {
     let shorts;
     try {
-      globalThis.WaffleChecks = {...K, attach: null, scheduler: {client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      globalThis.WaffleFollow = {...F, client(c) { if (c.id === "drc-shorts") shorts = c; }};
       V.attach(makeHost({project, doc, defs})); V.setEnabled(true);
       await V.check(undefined, doc, true);
       assert.ok(shorts.due(doc));
       for (const work = shorts.start(doc); !work.next().done;);
       assert.deepEqual(K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw.type), ["unrouted"]);
-    } finally { globalThis.WaffleChecks = checks; }
+    } finally { globalThis.WaffleFollow = F; }
   });
 }));
 
@@ -572,13 +572,13 @@ test("net checks and waiver requests stay on their original board", async () => 
 test("pending DRC worker and short checks ignore a replacement board with matching IDs", async () => withClean(async () => {
   const source = makeBoardProject("Hosted", [], {items:[track("t1", "A", [[0, 0], [5, 0]])]}, R.defaults());
   const copy = A.clone(source.project), replacement = makeHost({project:copy, doc:copy.documents[0], defs:source.defs});
-  const saved = {WaffleLazy:globalThis.WaffleLazy, WaffleConnectivityLive, WaffleChecks};
+  const saved = {WaffleLazy:globalThis.WaffleLazy, WaffleConnectivityLive, WaffleFollow};
   const requests = [];
   await withHostedMock(async d => { requests.push(d); return {result:{violations:[]}}; }, async () => {
     let shorts;
     const worker = WaffleLivePourClient;
     try {
-      globalThis.WaffleChecks = {...K, attach:null, scheduler:{client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      globalThis.WaffleFollow = {...F, client(c) { if (c.id === "drc-shorts") shorts = c; }};
       globalThis.WaffleConnectivityLive = null;
       globalThis.WaffleLazy = {modules:() => ["WaffleConnectivityLive"], need:async name => {
         if (name === "WaffleConnectivityLive") throw Error("short check failed");
