@@ -275,6 +275,7 @@ case $step in
     run "Links open from every opener in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-links-open.cjs
     run "Saved views capture, Undo and vector PDF in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/project/browser-saved-views.js
     run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js
+    run "Pours refill and repour on the page without Worker and under CSP worker-src none, in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/workers/browser-worker-fallback.js
     # Last: it runs for the longest, and where the step runs out of time the checks above have reported.
     scripts/ci/node-suites.sh integration-browser palette-actions.browser > /work/browser.log; cat /work/browser.log
     run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node /work/browser.log ;;

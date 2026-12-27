@@ -10,7 +10,7 @@ const packedMirror = require("../support/packed-mirror.cjs");
 const {nativeRoundTrip} = require(resolve(app,"../tests/support/native-cad.cjs"));
 const source = readFileSync(resolve(app,"translator-worker-modules.js"),"utf8");
 new Function(source)();
-for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "project-session.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 
@@ -54,7 +54,7 @@ const bootstrap = `
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
-let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, solversStarted = 0;
+let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, crashCount = 0, solversStarted = 0;
 // A stand-in for the tile worker, on this thread. Its replies can be held.
 let heldTiles = null, tileWorkers = 0;
 function tileWorker(source) {
@@ -81,8 +81,8 @@ G.WaffleWorkerPool = {blobWorker:tileWorker, runs:async () => true, start: file 
     postMessage(data) {
       if (data.type === "refill") {
         requests++;
-        if (crashNext) {
-          crashNext = false;
+        if (crashNext || crashCount > 0) {
+          if (crashCount > 0) crashCount--; else crashNext = false;
           setImmediate(() => client.onerror?.({message:"deliberate worker crash"}));
           return;
         }
@@ -1217,11 +1217,71 @@ async function basisOfOtherCopper(how) {
     console.log("put back ("+how+"): one refill, its copper stored with its own basis");
   } finally {P.live.reset();P.live.useWorker(true);}
 }
+// A refill worker that loses the same board twice is given up (service-failed).
+// 1) Try Again (WaffleFaults.retry -> polygon-pour.js retryRefill) refills the stale board without another edit.
+// 2) Full Repour All (repourPooled finally -> live.client.again()) also clears the failure so later edits refill in the worker.
+async function failedRefillRecovery() {
+  P.live.reset(); U.reset();
+  const project = Waffle.project("Failed refill"), doc = project.documents.find(d => d.kind === "pcb");
+  const defs = new Map(project.library.map(d => [d.id, d])), listeners = new Map();
+  const via = {id:"v1", kind:"via", layer:"Multi", net:"SIG", x:10, y:10, diameter:.8, drill:.4};
+  const anchor = {id:"v0", kind:"via", layer:"Multi", net:"GND", x:30, y:20, diameter:.8, drill:.4};
+  const pour = P.make(rect(1,1,39,29), {id:"p1", net:"GND", layer:"Top", clearance:.3});
+  doc.outline = rect(0,0,40,30);
+  doc.items = [anchor, via, pour];
+  WaffleSignals.attach(project); P.apply(doc, defs, {project, reuse:false});
+  let rev = 0;
+  const change = source => { U.record(project); rev++; for (const fn of listeners.get("change") || []) fn({source}); };
+  const H = {
+    project: () => project, doc: () => doc, defs: () => defs, revision: () => rev, drag: () => null,
+    info() {}, on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); return () => listeners.get(event).delete(fn); },
+    onEdit(f, o) { return this.on("change", f, o); },
+    derive(fn) { fn(); change("pours"); }
+  };
+  const savedLazy = G.WaffleLazy;
+  G.WaffleLazy = {...savedLazy, need: async name => { if (name === "WaffleFaultNotice") return {show() {}}; return savedLazy?.need?.(name); }};
+  U.mark(project); P.live.setMode("live"); P.live.attach(H); P.live.useWorker(true);
+  try {
+    // 1. Two crashes on the same edit -> service-failed; Try Again refills without another edit.
+    crashCount = 2;
+    via.x = 12; change();
+    await until(() => WaffleFaults.failed().some(f => f.id.startsWith("refill:")) && !P.live.busy, "two losses fail the board's refill");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["p1"], "the board stays stale while refill is failed");
+    const [failed] = WaffleFaults.failed().filter(f => f.id.startsWith("refill:"));
+    WaffleFaults.retry(failed.key);
+    await until(() => !P.live.busy && !P.stale(doc, defs, {project}).length, "Try Again (retryRefill) refills without another edit");
+    assert.deepEqual(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")), []);
+    assert.deepEqual(doc.pcbDrawing.pours, P.repourAll(doc, defs, {project, reuse:false}).regions);
+
+    // 2. Fail again; partial repour (options.only) keeps it failed, while full Repour All calls live.client.again().
+    crashCount = 2;
+    via.x = 14; change();
+    await until(() => WaffleFaults.failed().some(f => f.id.startsWith("refill:")) && !P.live.busy, "second failure");
+    await P.repour(doc, defs, {project, only:["p1"]}, fn => { fn(); change(); }, () => {});
+    assert.equal(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")).length, 1, "options.only does not reset the failed refill service");
+    via.x = 16; change();
+    await until(() => !P.live.busy, "edit while still failed settles quickly");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["p1"], "still refused until reset");
+    await P.repour(doc, defs, {project}, fn => { fn(); change(); }, () => {});
+    assert.deepEqual(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")), [], "Repour All calls live.client.again()");
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "Repour All filled the board");
+    const before = requests;
+    via.x = 18; change();
+    await until(() => !P.live.busy && !P.stale(doc, defs, {project}).length, "a later edit refills in the worker again");
+    assert.ok(requests > before, "the refill worker answered after Repour All reset it");
+    assert.deepEqual(doc.pcbDrawing.pours, P.repourAll(doc, defs, {project, reuse:false}).regions);
+    console.log("failed refill recovery: Try Again (retryRefill) and Repour All (again) OK");
+  } finally {
+    crashCount = 0;
+    P.live.reset();
+    if (savedLazy === undefined) delete G.WaffleLazy; else G.WaffleLazy = savedLazy;
+  }
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
-  [rejectedResult], [copperText], [drcCopperDelta]
+  [rejectedResult], [copperText], [drcCopperDelta], [failedRefillRecovery]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

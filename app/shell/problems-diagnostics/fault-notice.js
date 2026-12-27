@@ -35,6 +35,6 @@ globalThis.WaffleFaultNotice = (() => {
     document.body.append(shown);
   }
   F.on(show);
-  G.WaffleNavHost?.on?.("change", detail => { if (detail?.source === "undo") retry(); });
+  G.WaffleNavHost.on("change", detail => { if (detail?.source === "undo") retry(); });
   return Object.freeze({show});
 })();

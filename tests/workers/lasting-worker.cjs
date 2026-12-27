@@ -227,7 +227,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   { // Asked alone after a loss and then given up, a request lets the next one be asked.
     const t = make(), {worker, log, faults} = t;
-    faults.push("dies", "hangs");
+    faults.push("dies", "hangs", "hangs");
     const a = worker.run("a"), b = said(worker.run("b")), first = said(a);
     while (t.ios.length < 2 || !t.ios[1].waiting.size) await tick();
     a.drop(Error("not wanted"));
@@ -241,8 +241,13 @@ require("../support/async-suite.cjs")(async () => {
   { // A worker that has begun one request says nothing of the others: each has its own time.
     const {worker, ios, faults} = make({silenceMs: () => 60}); faults.push("hangs", "hangs");
     const b = said(worker.run("b")), a = said(worker.run("a"));
-    const tell = setInterval(() => ios[0].heard("a"), 10);
-    assert.equal(await Promise.race([b, pause(400).then(() => "still waiting")]), "worker-lost"); clearInterval(tell); await a; worker.close();
+    let stop = false, timer = 0;
+    const ping = () => { if (!stop) { ios[0].heard("a"); timer = setTimeout(ping, 10); } };
+    timer = setTimeout(ping, 10);
+    try {
+      assert.equal(await Promise.race([b, pause(400).then(() => "still waiting")]), "worker-lost");
+    } finally { stop = true; clearTimeout(timer); }
+    await a; worker.close();
   }
   { // What holds a worker is listed, and one at rest can be let go from outside. That says nothing about failures.
     let busy = false;

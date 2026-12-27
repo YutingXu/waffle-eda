@@ -467,14 +467,17 @@ async function workerUnavailable(browser) {
     await blocked.evaluate(move, .05);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
     assert.equal(await blocked.locator(".fault-notice").count(), 0, "the notice is gone");
-    // The running worker is lost, and no other starts: Try Again brings the checks back without another edit.
+    // The running worker is lost, and no other starts: after two failed starts, Try Again brings the checks back without another edit.
     await blocked.evaluate(() => {
       window.blockWorkers();
       for (const w of window.madeWorkers) w.onerror?.(new ErrorEvent("error", {message:"Out of memory"}));
     });
-    await blocked.evaluate(move, 5);
+    for (const y of [4, 5]) {
+      await blocked.evaluate(move, y);
+      await blocked.waitForFunction(() => WaffleDRCView.status() === "DRC unavailable");
+    }
     await notice.waitFor();
-    assert.equal(await blocked.evaluate(() => WaffleDRCView.status()), "DRC unavailable");
+    assert.match(await notice.innerText(), /Design rule checks stopped working\./);
     await blocked.evaluate(() => window.allowWorkers());
     await notice.getByRole("button", {name:"Try Again"}).click();
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance") &&

@@ -125,6 +125,35 @@ require("../support/async-suite.cjs")(async () => {
     await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(), revision: () => version.seq, board: doc.name,
       ask: operation => C.check(doc, defs, project, () => true, {operation, version, budget: 1e6, checkPours: true, shorts: true, unrouted: true, extra: "acuteAngle", nets: ["GND"], seedOnline: false}, session)});
     assert.ok(sources > 10 && globalThis.WaffleDRCWorkerSource === undefined, "each worker's source text is loaded for it, and let go");
+    session.worker?.close();
+  }
+  {
+    // Two boards asking at once while the worker text is loading both start their workers before it is released.
+    const {project, doc, defs} = open(), second = structuredClone(doc);
+    second.id = doc.id + "-2"; second.name = doc.name + " 2";
+    project.documents.push(second);
+    U.reset(project); U.sync(project);
+    globalThis.WaffleDRCWorkerSource = undefined;
+    const savedNeed = globalThis.WaffleLazy.need;
+    let loading = null, loads = 0;
+    globalThis.WaffleLazy.need = name => {
+      if (name === "WaffleFaultNotice") return Promise.resolve({show() { told++; }});
+      if (globalThis[name]) return Promise.resolve(globalThis[name]);
+      return loading ??= new Promise(resolve => setTimeout(() => { loads++; globalThis[name] = DRC_SOURCE; loading = null; resolve(DRC_SOURCE); }, 20));
+    };
+    const a = {}, b = {};
+    const ask = (board, s) => C.check(board, defs, project, () => true,
+      {operation: "online", version: U.documentVersions(board, project), budget: 1e6}, s);
+    try {
+      const first = await Promise.all([ended(ask(doc, a)), ended(ask(second, b))]);
+      assert.deepEqual(first.map(r => r.error || null), [null, null], "two boards asking at once both check");
+      assert.deepEqual([loads, globalThis.WaffleDRCWorkerSource], [1, undefined], "loaded once, released after both started");
+      const again = await Promise.all([ended(ask(doc, a)), ended(ask(second, b))]);
+      assert.deepEqual(again.map(r => r.error || null), [null, null], "both workers stay warm for the next check");
+    } finally {
+      a.worker?.close(); b.worker?.close();
+      globalThis.WaffleLazy.need = savedNeed;
+    }
   }
   console.warn = warn;
   threads.restore();

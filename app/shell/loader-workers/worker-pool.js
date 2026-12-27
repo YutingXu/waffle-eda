@@ -35,7 +35,7 @@
 if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
 globalThis.WaffleWorkerPool = (() => {
   // What fails in the background is kept over a restart, for the diagnostics report.
-  globalThis.WaffleDiagnostics?.follow(globalThis.WaffleFaults);
+  globalThis.WaffleDiagnostics?.follow?.(globalThis.WaffleFaults);
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
   /** @type {Map<string, any>} */
   const pools = new Map();
@@ -103,9 +103,8 @@ globalThis.WaffleWorkerPool = (() => {
     waiting.set(name, (waiting.get(name) || 0) + 1);
     const left = () => { const n = waiting.get(name) - 1; if (n) waiting.set(name, n); else waiting.delete(name); return n; };
     const made = () => {
-      const worker = globalThis[name] == null ? undefined : blobWorker(before() + globalThis[name]);
-      if (!left()) globalThis.WaffleLazy.release(name);
-      return worker;
+      try { return globalThis[name] == null ? undefined : blobWorker(before() + globalThis[name]); }
+      finally { if (!left()) globalThis.WaffleLazy.release(name); }
     };
     return globalThis[name] == null ? globalThis.WaffleLazy.need(name).then(made, error => { left(); throw error; }) : made();
   }
@@ -118,7 +117,8 @@ globalThis.WaffleWorkerPool = (() => {
   function runs() {
     return probe ||= new Promise(resolve => {
       const worker = canStart() ? blobWorker("postMessage(0)") : undefined;
-      const end = ok => { refused = !ok; worker?.terminate(); resolve(ok); };
+      let done = false;
+      const end = ok => { if (done) return; done = true; refused = !ok; worker?.terminate(); resolve(ok); };
       if (!worker) { end(false); return; }
       worker.onmessage = () => end(true);
       worker.onerror = event => { event.preventDefault?.(); end(false); };
@@ -210,7 +210,7 @@ globalThis.WaffleWorkerPool = (() => {
       });
     }
     function spawn() {
-      if (broken) return null;
+      if (broken || refused) return null;
       try {
         if (!generation.url) generation.url = URL.createObjectURL(new Blob([source()], {type: "text/javascript"}));
         const w = new Worker(generation.url), slot = {w, job: null, idle: 0, source: generation};
@@ -254,13 +254,13 @@ globalThis.WaffleWorkerPool = (() => {
     function pump() {
       if (queue.length && options.sourceVersion) selectSource(options.sourceVersion());
       while (!closed && queue.length && localJobs.size + workers.filter(s => s.job).length < size()) {
-        if (queue[0].retried && broken && !workers.some(s => s.source === generation)) { const job = queue.shift(); job.cancelled = true; finishRequest(job, "failed");
+        if (queue[0].retried && (broken || refused) && !workers.some(s => s.source === generation)) { const job = queue.shift(); job.cancelled = true; finishRequest(job, "failed");
           globalThis.WaffleFaults.note({service: name, kind: "start", attempt: 2, outcome: "failed"}); job.reject(new Crashed(name)); continue; }
-        if (broken && !workers.some(s => s.source === generation)) { runLocal(queue.shift()); continue; }
+        if ((broken || refused) && !workers.some(s => s.source === generation)) { runLocal(queue.shift()); continue; }
         let slot = workers.find(s => !s.job);
         if (!slot && workers.length < size()) slot = spawn();
         if (!slot) {
-          if (broken && !workers.some(s => s.source === generation)) continue;
+          if ((broken || refused) && !workers.some(s => s.source === generation)) continue;
           return;
         }
         const job = queue.shift();
@@ -343,7 +343,7 @@ globalThis.WaffleWorkerPool = (() => {
       pools.delete(name);
     }
     return Object.freeze({name, get size() { return size(); }, run, close, stats: () => ({...stat}),
-      get available() { return !broken || !!options.sourceVersion && options.sourceVersion() !== generation.key && canStart(); },
+      get available() { return !refused && (!broken || !!options.sourceVersion && options.sourceVersion() !== generation.key && canStart()); },
       get busy() { return workers.filter(s => s.job).length + localJobs.size + queue.length; }, get started() { return workers.length; }});
   }
   /**

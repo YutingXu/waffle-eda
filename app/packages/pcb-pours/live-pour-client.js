@@ -58,6 +58,12 @@ globalThis.WaffleLivePourClient = (() => {
   // The refill worker is in the text of the design rule worker.
   const engineText = () => '"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n";
   const refillWorker = () => WaffleWorkerPool.start("packages/pcb-pours/live-pour-worker.js", "WaffleDRCWorkerSource", engineText);
+  // One that never said a word: where none can run, asking for another does not help. What was asked ends with that, and
+  // nothing has failed that did run.
+  async function unheard(lasting, error, lost) {
+    if (await WaffleWorkerPool.runs()) lost(error);
+    else {error.unavailable = true; lasting.close(error);}
+  }
   // One worker with its mirror of a board, for as long as the client is used: it is replaced when it is lost, and what was
   // asked is asked again, from the board as it is then (WaffleJobHost.lasting).
   //   createWorker()  the worker, or a promise of it; nothing where none can start. The worker has the engine if the page
@@ -222,18 +228,17 @@ globalThis.WaffleLivePourClient = (() => {
       }
       return false;
     }
+    const fallback = createWorker === refillWorker && service.id === "refill";
     function start(heard, lost) {
       let made;
       try {made = createWorker();} catch { /* reported by begin */ }
-      const open = opened => opened ? begin(opened, heard, lost) :
-        unheard(Object.assign(Error("The board worker could not start."), {unavailable:true}), error => {throw error;});
+      const open = opened => {
+        if (opened) return begin(opened, heard, lost);
+        const error = Object.assign(Error("The board worker could not start."), {unavailable:true});
+        if (fallback) return unheard(lasting, error, e => {throw e;});
+        throw error;
+      };
       return made?.then ? made.then(open) : open(made);
-    }
-    // One that never said a word: where none can run, asking for another does not help. What was asked ends with that, and
-    // nothing has failed that did run.
-    async function unheard(error, lost) {
-      if (await WaffleWorkerPool.runs()) lost(error);
-      else {error.unavailable = true; lasting.close(error);}
     }
     // A new worker holds nothing: with no mirror, its first request sends the whole board. What else it must be told goes here.
     function begin(opened, heard, lost) {
@@ -250,7 +255,7 @@ globalThis.WaffleLivePourClient = (() => {
       const crashed = event => {
         event.preventDefault?.();
         const error = Object.assign(Error(event.message || "The board worker could not start."), {code:"worker-lost"});
-        if (spoke) lost(error); else unheard(error, lost);
+        if (spoke || !fallback) lost(error); else unheard(lasting, error, lost);
       };
       opened.onerror = crashed;
       opened.onmessageerror = crashed;
@@ -525,9 +530,11 @@ globalThis.WaffleLivePourClient = (() => {
       silenceMs:() => TIMEOUT_MS,
       start(heard, gone) {
         const opened = WaffleWorkerPool.blobWorker(source());
-        if (!opened) throw Error("The pour preview worker could not start.");
+        if (!opened) return unheard(lasting, Object.assign(Error("The pour preview worker could not start."), {unavailable:true}), e => {throw e;});
+        let spoke = false;
         worker = opened;
         opened.onmessage = ({data}) => {
+          spoke = true;
           const request = waits.get(data.id);
           if (!request) return; // (the answer to a clear)
           data.arrived = performance.now();
@@ -537,7 +544,8 @@ globalThis.WaffleLivePourClient = (() => {
         };
         opened.onerror = opened.onmessageerror = event => {
           event.preventDefault?.();
-          gone(Object.assign(Error(event.message || "The pour preview worker could not start."), {code:"worker-lost"}));
+          const error = Object.assign(Error(event.message || "The pour preview worker could not start."), {code:"worker-lost"});
+          if (spoke) gone(error); else unheard(lasting, error, gone);
         };
         return {
           run:(message, transfer, progress) => new Promise((resolve, reject) => {

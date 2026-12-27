@@ -9438,7 +9438,8 @@ globalThis.WafflePolygonPour=(()=>{
   const PARTITIONING=new WeakMap();
   // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
-  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
+  const workerPool=()=>globalThis.WaffleWorkerPool;
+  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return workerPool()?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // It runs only in idle time, through the cooperative check scheduler (checks.js, client "pour-solve")
   // when that is attached, else through idle callbacks of its own: the JS core in steps (one per
@@ -9511,7 +9512,7 @@ globalThis.WafflePolygonPour=(()=>{
     }});
   }
   // The pool module is small and lazy: fetched once this module loads, so Repour All finds it.
-  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
+  try{if(!workerPool()&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
   // The Repour All progress display and its display-only preview (worker source reads the preview: fetched before the first worker starts).
   try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}}catch{/* no animation */}
   // One forward pass over pourDependencies' ordered list. A pour closes when any earlier prerequisite is already closed.
@@ -9945,6 +9946,7 @@ globalThis.WafflePolygonPour=(()=>{
           preview:(id,job,task)=>previewFor(A,showing,doc,id,job,task,token)},pool);
         if(!owned())return;
         if(result)main+=result.stats.main;
+        if(result?.failed?.length&&pool&&!pool.available&&await workerPool()?.runs?.()===false){pool=null;continue;}
         if(!result||!still()){rev=revisionOf(H);restarts++;continue;}
         // What planAhead has not done yet, the signatures of the new copper, then the commit. The
         // canvas paths of pours done last are built by the first frame that shows them (pours in
@@ -10300,7 +10302,7 @@ globalThis.WafflePolygonPour=(()=>{
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!globalThis.WaffleWorkerPool&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
         info("Repouring polygon pours…");
         return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       }
@@ -10937,7 +10939,7 @@ globalThis.WafflePolygonPour=(()=>{
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
   const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
-  const workersRun=()=>typeof Worker==="function"&&globalThis.WaffleWorkerPool?.canStart?.()!==false;
+  const workersRun=()=>typeof Worker==="function"&&workerPool()?.canStart?.()!==false;
   const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
   function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
@@ -11111,7 +11113,7 @@ globalThis.WafflePolygonPour=(()=>{
     return live.mode;
   }
   function makeWorker(){
-    if(live.workerBroken||typeof Worker!=="function"||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
+    if(live.workerBroken||!workersRun()||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
     try{
       const url=URL.createObjectURL(new Blob([solveSource()],{type:"text/javascript"})),w=new Worker(url);
       setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -11623,7 +11625,7 @@ globalThis.WafflePolygonPour=(()=>{
       // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.WaffleWorkerPool?.cores?.()??LIVE_WORKERS);
+        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
@@ -12122,8 +12124,17 @@ globalThis.WafflePolygonPour=(()=>{
     if(tiles.useWorker===false||!workersRun())
       return tileMessage(tileEngineLocal(),m).msg;
     // (A warm worker is asked at once: it has the edit before the paint.)
-    if(!tiles.worker){const C=await liveClient();tiles.worker||=C.tiles(TILE_SERVICE);}
-    return tiles.worker.run(m,transfer,progress);
+    if(!tiles.worker){
+      const C=await liveClient();
+      if(!workersRun()||typeof workerPool()?.blobWorker!=="function")
+        return tileMessage(tileEngineLocal(),m).msg;
+      tiles.worker||=C.tiles(TILE_SERVICE);
+    }
+    try{return await tiles.worker.run(m,transfer,progress);}
+    catch(e){
+      if(e?.unavailable&&!workersRun())return tileMessage(tileEngineLocal(),m).msg;
+      throw e;
+    }
   }
   // A keyed job packed into one Int32Array (transferable).
   function packJob(job){
