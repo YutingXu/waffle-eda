@@ -9,6 +9,10 @@
    "count": 3,
    "why": "Segments of a contour and the region they bound, not rows."
   },
+  "kernel/geometry/copper.js": {
+   "count": 1,
+   "why": "A polygon of a board that a host writes whole (asSaved)."
+  },
   "kernel/geometry/land-contours.js": {
    "count": 3,
    "why": "A pad's outline as computed, and a definition's pad (joinedShapes), not a board's row."
@@ -214,8 +218,8 @@
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },
   "packages/pcb-pours/polygon-pour.js": {
-   "count": 33,
-   "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits, the polygons it saves and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
+   "count": 32,
+   "why": "Regions, islands, solve shapes, rule records, signatures by id, messages of the solve workers, pads of definitions, and what only the page does: its own pours' edits and the tiles it draws. A pour's preparation key takes plain(row), a changed row's values are hashed by name."
   },
   "packages/pcb-routing/length-tuning.js": {
    "count": 31,
