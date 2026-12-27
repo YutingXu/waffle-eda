@@ -1,0 +1,125 @@
+"use strict";
+// The two board workers (app/packages/pcb-pours/live-pour-client.js) lost on each thing they are asked, before and after
+// the work, silent, and blocked: the live refill's and the design rule check's, each the app's own on a thread. The answer
+// is what it would have been, or it fails and says why. Nothing waits for ever, and after two losses in a row nothing is
+// asked until someone tries again. (What the editor does then: live-pour-worker.cjs and browser-drc-messages.js.)
+const assert = require("node:assert/strict"), {isDeepStrictEqual} = require("node:util"), {appFile} = require("../support/app-source-paths.cjs");
+require("../support/pour-oracle.cjs");
+const scoped = require("../checks/support/scope-board.cjs");
+for (const name of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "worker-pool", "job-host", "live-pour-client", "stackup", "rigid-flex", "sch-appearance", "drc-worker-source"]) require(appFile(name + ".js"));
+const DRC_SOURCE = WaffleDRCWorkerSource, limits = {}, threads = require("../support/worker-loss.cjs").install({limits}), {lose} = threads;
+const {warn} = console, C = WaffleLivePourClient, F = WaffleFaults, U = WaffleUndoStore;
+let told = 0, sources = 0;
+globalThis.WaffleLazy = {release(name) { assert.equal(name, "WaffleDRCWorkerSource"); globalThis[name] = undefined; },
+  async need(name) {
+    if (name === "WaffleFaultNotice") return {show() { told++; }};
+    assert.equal(name, "WaffleDRCWorkerSource"); sources++; globalThis[name] = DRC_SOURCE;
+  }};
+const ended = (promise, ms = 60000) => Promise.race([promise.then(value => ({value}), error => ({error})),
+  new Promise((resolve, reject) => { setTimeout(() => reject(Error("a request never ended")), ms).unref(); })]);
+const until = async done => { while (!done()) await new Promise(resolve => setTimeout(resolve, 1)); };
+const answer = (data, m) => data.type === "result" && data.id === m.id;
+// (What a pass cost, how it was sent and by which worker are its own.)
+const plain = value => JSON.parse(JSON.stringify(value, (key, v) => /^ms$|Ms$|^milliseconds$|^mark$|^overBudget$|^transport$|^receive$|^bytes$|^t[A-Z]|^worker$|^request$|^serials$|^pourSerials$/.test(key) ? undefined : v instanceof Map ? [...v] : v));
+
+function open() {
+  const {project, doc} = scoped.board(scoped.rng(1), scoped.narrow()), defs = new Map(project.library.map(d => [d.id, d]));
+  U.reset(project); U.sync(project);
+  return {project, doc, defs, edit(item, fields) { Object.assign(item, fields); U.record(project, {doc, items: [item]}); }};
+}
+// id: the kernel's name for it; ask(op) -> its answer; type: the message that asks; ways: how many ways it has to start
+// a worker; short: its waiting times, made shorter
+async function losses({id, ops, ask, type, ways, close, short}) {
+  // (Each from a new worker, as after a loss: what one has checked before shows in its counts.)
+  const whole = {}, run = op => m => m.type === type && (m.operation ?? (m.probe ? "probe" : "refill")) === op;
+  for (const op of ops) { close(); const {value, error} = await ended(ask(op)); assert.ok(!error, op + ": " + error?.message); whole[op] = plain(value); }
+  for (const op of ops) for (const how of ["asked", "answered"]) {
+    const before = threads.started.length;
+    lose(run(op), how, answer);
+    const {value, error} = await ended(ask(op));
+    assert.ok(!error, op + " " + how + ": " + error?.message);
+    assert.ok(isDeepStrictEqual(plain(value), whole[op]), op + " " + how + ": the same answer");
+    assert.deepEqual([threads.left(), threads.started.length - before, threads.alive()], [0, 1, 1], op + " " + how);
+    const row = F.record().at(-1);
+    assert.deepEqual([row.service, row.kind, row.attempt, row.outcome], [id, "crash", 1, "restarted"]);
+  }
+  const [op] = ops;
+  { // Lost while the board is being sent, and with nothing asked.
+    threads.started.at(-1).die(); await until(() => !threads.alive());
+    lose(m => m.type === "definitions" || m.type === "items");
+    const {error} = await ended(ask(op));
+    assert.equal(error?.code, "service-failed", "two in a row, one of them found late");
+    F.retry(F.failed()[0].key);
+    lose(m => m.type === "items");
+    assert.ok(!(await ended(ask(op))).error);
+  }
+  { // Silence: the request fails and says so, and the next one is answered by another worker.
+    Object.assign(limits, short);
+    lose(run(op), "silent");
+    const {error} = await ended(ask(op));
+    assert.ok(error.hung); assert.match(error.message, /stopped responding/);
+    assert.equal(F.record().at(-1).kind, "silent");
+    for (const ms of Object.keys(limits)) delete limits[ms];
+    assert.ok(!(await ended(ask(op))).error);
+  }
+  { // A newer request while the worker is replaced: the older one ends at once.
+    lose(run(op));
+    const old = ended(ask(op));
+    await until(() => !threads.left());
+    const next = ended(ask(op));
+    assert.ok((await old).error.cancelled); assert.ok(!(await next).error);
+  }
+  { // Lost twice, or not started twice: it has failed, starts nothing, and works again after Try Again.
+    for (const fail of [() => { lose(run(op)); lose(run(op)); }, () => { threads.started.at(-1).die(); threads.block(ways); }]) {
+      const count = told;
+      fail();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const {error} = await ended(ask(op)), before = threads.started.length;
+      assert.equal(error.code, "service-failed");
+      assert.equal((await ended(ask(op), 100)).error.code, "service-failed");
+      assert.deepEqual([threads.started.length, threads.alive(), told], [before, 0, count + 1]);
+      const failed = F.failed(); assert.deepEqual(failed.map(s => s.id), [id]);
+      F.retry(failed[0].key);
+      assert.ok(isDeepStrictEqual(plain((await ended(ask(op))).value), whole[op]), "Try Again works");
+    }
+  }
+  { // One start that fails says why, and the next request tries again. Closed, it ends what waits and leaves nothing.
+    close(); threads.block(ways);
+    const {error} = await ended(ask(op));
+    assert.ok(error.unavailable); assert.match(error.message, /could not start/);
+    assert.ok(!(await ended(ask(op))).error);
+    lose(run(op), "silent");
+    const last = ended(ask(op));
+    await until(() => !threads.left());
+    close();
+    assert.ok((await last).error.cancelled); assert.equal(threads.alive(), 0);
+  }
+}
+
+require("../support/async-suite.cjs")(async () => {
+  console.warn = () => {};
+  {
+    const {project, doc, defs} = open(), client = C.create(), item = {...doc.items.find(i => i.kind === "via" || i.kind === "track")};
+    const refill = probe => client.refill(doc, defs, project, U, new Set(), {}, () => true, probe);
+    await losses({id: "refill", ops: ["refill", "probe"], type: "refill", ways: 2, short: {120000: 4000}, close: () => client.close(),
+      ask: op => refill(op === "probe")});
+    // A refill ahead of the drop is given up with its worker; the drop's own is answered.
+    for (const how of ["asked", "answered"]) {
+      await refill(false);
+      lose(m => m.type === "speculateRefill", how, answer);
+      const ahead = client.speculate(doc, {overlay: [{id: item.id, item}], defs, project, journal: U});
+      await until(() => !threads.left());
+      assert.equal((await ended(ahead)).value, null); assert.ok(!(await ended(refill(false))).error);
+    }
+    client.close();
+  }
+  {
+    const {project, doc, defs} = open(), session = {}, version = U.documentVersions(doc, project);
+    await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(),
+      ask: operation => C.check(doc, defs, project, () => true, {operation, version, budget: 1e6, checkPours: true, shorts: true, unrouted: true, extra: "acuteAngle", nets: ["GND"], seedOnline: false}, session)});
+    assert.ok(sources > 10 && globalThis.WaffleDRCWorkerSource === undefined, "each worker's source text is loaded for it, and let go");
+  }
+  console.warn = warn;
+  threads.restore();
+  console.log("board-worker-loss: ok (" + threads.started.length + " workers)");
+}, {exit: true});

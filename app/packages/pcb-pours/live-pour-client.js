@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleJobHost && typeof require === "function") require("../../shell/loader-workers/job-host.js");
 // DRC and live refill both mirror a board at its committed journal position. A cold read
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.WaffleLivePourClient = (() => {
@@ -35,9 +36,26 @@ globalThis.WaffleLivePourClient = (() => {
   }
   const sameVersions = (previous, current, board) => stableVersions(previous, current, board, false);
 
-  // keep (optional): while it returns true, an idle worker and its mirror are not retired.
-  function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep) {
-    let worker, mirror, active, specActive, retire = 0, sequence = 0, generation = 0;
+  const REFILL = {id:"refill", name:"live pour worker", says:"Polygon pours are no longer refilled."};
+  const DRC = {id:"drc", name:"design rule worker", says:"Design rule checks stopped working."};
+  // One worker with its mirror of a board, for as long as the client is used: it is replaced when it is lost, and what was
+  // asked is asked again, from the board as it is then (WaffleJobHost.lasting).
+  //   createWorker()  the worker, or a promise of it; nothing where none can start
+  //   keep()          (optional) while it returns true, an idle worker and its mirror are not retired
+  //   service         REFILL or DRC; retried() is called when the user has a failed one tried again
+  function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep, service = REFILL) {
+    let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0;
+    const lasting = globalThis.WaffleJobHost.lasting({
+      service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, start, silenceMs,
+      idleMs:IDLE_MS, keep:() => !!specActive || !!keep?.(), revision:() => mirror?.seq
+    });
+    // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
+    // reports that it started this request.
+    function silenceMs(begun, doc, defs, project, journal, still, command) {
+      if (command.type !== "drc") return TIMEOUT_MS;
+      const limit = DRC_TIMEOUT_MS[command.operation] ?? DRC_TIMEOUT_MS.batch;
+      return begun ? limit : limit + DRC_TIMEOUT_MS.batch;
+    }
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
@@ -47,12 +65,6 @@ globalThis.WaffleLivePourClient = (() => {
         const request = {id:++sequence, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
         active = request;
         if (specActive) cancelSpeculate();
-        const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
-        const hung = () => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true}));
-        // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit
-        // starts when the worker reports that it started this request.
-        request.timer = setTimeout(hung, drc ? limit + DRC_TIMEOUT_MS.batch : limit);
-        request.started = () => {clearTimeout(request.timer); request.timer = setTimeout(hung, limit);};
         drive(request.id).then(() => {
           if (active !== request || !still()) throw moved();
           request.span?.start();
@@ -69,8 +81,7 @@ globalThis.WaffleLivePourClient = (() => {
 
     function finish(request, error, result) {
       if (active !== request) return;
-      active = null; clearTimeout(request.timer);
-      idle();
+      active = null;
       request.span?.end(error?.cancelled ? "cancelled" : error ? "failed" : "completed");
       if (error) request.reject(error);
       else request.resolve(result);
@@ -78,31 +89,28 @@ globalThis.WaffleLivePourClient = (() => {
     function finishSpec(request, error, result) {
       if (specActive !== request) return;
       specActive = null; clearTimeout(request.timer);
-      if (!active) idle();
       if (error) request.reject(error);
       else request.resolve(result);
     }
-    // An owner that still needs the mirror keeps it warm; otherwise it is retired after IDLE_MS.
-    function idle() {
-      if (!worker || active || specActive || retire) return;
-      // A kept worker is asked again later: its owner may stop needing it without telling the client.
-      retire = setTimeout(() => {retire = 0; if (!active && !specActive) {if (keep?.()) idle(); else close();}}, IDLE_MS);
-    }
-    function close(error = moved()) {
-      clearTimeout(retire); retire = 0;
-      worker?.terminate();
-      worker = null; mirror = null;
-      if (specActive) finishSpec(specActive, null, null);
-      if (active) finish(active, error);
-    }
+    function close(error = moved()) { waiting = null; lasting.close(error); }
     function cancel() {
-      if (!active) return;
-      const request = active;
-      // A job that has reached the solve already applied its delta. Incomplete setup
-      // never advances the mirror cursor.
-      try {worker?.postMessage({type:"cancel", id:request.id});}
-      catch {mirror = null;}
-      finish(request, moved());
+      const request = active, asked = waiting;
+      waiting = null;
+      if (request) {
+        // A job that has reached the solve already applied its delta. Incomplete setup
+        // never advances the mirror cursor.
+        try {worker?.postMessage({type:"cancel", id:request.id});}
+        catch {mirror = null;}
+        finish(request, moved());
+      }
+      asked?.drop(moved());
+    }
+    // One request at a time: a newer one supersedes it, whether it was sent or waits for a worker.
+    function call(...request) {
+      const still = request[4];
+      if (!still()) return Promise.reject(moved());
+      cancel();
+      return waiting = lasting.run(...request);
     }
     // The worker lets go of its pours' sessions (their next refill prepares and solves in full). Its
     // mirror of the board stays.
@@ -133,7 +141,6 @@ globalThis.WaffleLivePourClient = (() => {
       const overlay = Array.isArray(payload?.overlay) ? payload.overlay : [];
       if (!overlay.length || !canSpeculate(board, payload?.defs, payload?.project, payload?.journal) || !still()) return Promise.resolve(null);
       if (specActive) cancelSpeculate();
-      clearTimeout(retire); retire = 0;
       const known = payload?.known ? [...payload.known] : [];
       const failed = payload?.failed || {};
       return new Promise((resolve, reject) => {
@@ -191,16 +198,27 @@ globalThis.WaffleLivePourClient = (() => {
       }
       return false;
     }
-    function open() {
-      if (worker) return;
-      let opened;
-      try {opened = createWorker();} catch { /* reported below */ }
-      // Nothing is kept, so the caller's next request tries to start the worker again.
+    function start(heard) {
+      let made;
+      try {made = createWorker();} catch { /* reported by begin */ }
+      return made?.then ? made.then(opened => begin(opened, heard)) : begin(made, heard);
+    }
+    // A new worker holds nothing: with no mirror, its first request sends the whole board. What else it must be told goes here.
+    function begin(opened, heard) {
       if (!opened) throw Object.assign(Error("The board worker could not start."), {unavailable:true});
-      worker = opened; generation = ++workers;
+      let gone = null;
+      worker = opened; mirror = null; generation = ++workers;
+      function end(error) {
+        if (gone) return;
+        gone = error || moved();
+        opened.terminate();
+        worker = null; mirror = null;
+        if (specActive) finishSpec(specActive, null, null);
+        if (active) finish(active, gone);
+      }
       const crashed = event => {
         event.preventDefault?.();
-        if (worker === opened) close(Error(event.message || "The board worker could not start."));
+        end(Object.assign(Error(event.message || "The board worker could not start."), {code:"worker-lost"}));
       };
       opened.onerror = crashed;
       opened.onmessageerror = crashed;
@@ -210,7 +228,7 @@ globalThis.WaffleLivePourClient = (() => {
         const request = isSpec ? specActive : active;
         if (!request || data.id !== request.id) return;
         const t = performance.now();
-        if (data.type === "started") request.started?.();
+        if (data.type === "started") heard();
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
           if (data.skipped || (request.still && !request.still())) finishSpec(request, null, null);
@@ -230,6 +248,7 @@ globalThis.WaffleLivePourClient = (() => {
         }
         request.receive = Math.max(request.receive, performance.now() - t);
       };
+      return {close:end, run:(...request) => gone ? Promise.reject(gone) : send(...request)};
     }
 
     function* batches(type, values, index, stats, ids) {
@@ -331,11 +350,7 @@ globalThis.WaffleLivePourClient = (() => {
     }
     async function send(doc, defs, project, journal, still, command) {
       if (!still()) throw moved();
-      // A newer request supersedes the active one. The worker keeps every delta it received.
-      if (active) cancel();
       const start = performance.now();
-      open();
-      clearTimeout(retire); retire = 0;
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
       const drawing = doc.pcbDrawing, pours = drawing?.pours, signatures = drawing?.pourSignatures, unverified = WaffleCopper.unverified(drawing);
       const previous = mirror, check = command.type === "drc";
@@ -456,31 +471,33 @@ globalThis.WaffleLivePourClient = (() => {
     }
     // probe: with stale pours, the reply is {engine:true} and nothing is solved (the caller loads the engine first).
     const refill = (doc, defs, project, journal, known, failed, still, probe) =>
-      send(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
+      call(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
-      send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
-    return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
+      call(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
+    // A command of the user is a reason to try a failed service again.
+    const again = () => { if (lasting.state === "failed") lasting.close(); };
+    return {refill, check, accept, cancel, release, close, again, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
-  async function check(doc, defs, project, still, {copy,keep,...options}, session) {
-    if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
-    if (!still()) throw moved();
-    // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
-    // first, or one after a crash) loads it again above. The worker has the engine if the page did when it
-    // started: a check does not load it, and one that loads later leaves the worker and its mirror as they are.
-    const client = session?.worker ?? create(() => {
-      const source = globalThis.WaffleDRCWorkerSource;
-      if (source == null) return null;
-      const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
-      if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
-      return worker;
-    },copy,keep);
+  // The worker's source text (10 MiB) is let go once a worker has it, and loaded again for the next one. The worker has the
+  // engine if the page did when it started: a check does not load it, and one that loads later leaves the worker and its
+  // mirror as they are.
+  function drcWorker() {
+    const source = globalThis.WaffleDRCWorkerSource;
+    if (source == null) return null;
+    const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
+    if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
+    return worker;
+  }
+  async function check(doc, defs, project, still, {copy,keep,retried,...options}, session) {
+    const client = session?.worker ?? create(() => globalThis.WaffleDRCWorkerSource ? drcWorker() :
+      globalThis.WaffleLazy.need("WaffleDRCWorkerSource").then(drcWorker), copy, keep, {...DRC,retried});
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));
     try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
-  return Object.freeze({create,check,versionsFor,sameVersions});
+  return Object.freeze({create,check,versionsFor,sameVersions,REFILL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleLivePourClient;

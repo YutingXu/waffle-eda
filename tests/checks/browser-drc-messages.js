@@ -415,10 +415,12 @@ async function workerUnavailable(browser) {
     const page = await browser.newPage();
     page.setDefaultTimeout(20000);
     if (block) await page.addInitScript(() => {
-      const Real = window.Worker;
-      window.Worker = function () {throw new DOMException("blocked", "SecurityError");};
-      window.Worker.prototype = Real.prototype;
-      window.allowWorkers = () => {window.Worker = Real;};
+      const Real = window.Worker, Blocked = function () {throw new DOMException("blocked", "SecurityError");};
+      Blocked.prototype = Real.prototype;
+      window.madeWorkers = [];
+      window.blockWorkers = () => {window.Worker = Blocked;};
+      window.allowWorkers = () => {window.Worker = class extends Real {constructor(...args) {super(...args); window.madeWorkers.push(this);}};};
+      window.blockWorkers();
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
@@ -438,13 +440,17 @@ async function workerUnavailable(browser) {
     let seen = await blocked.evaluate(state);
     assert.equal(seen.status, "DRC unavailable");
     assert.match(seen.store || "", /board worker could not start/, "the check store carries the reason");
-    assert.match(seen.foot, /Could not run Design Rule Check\. The board worker could not start\./);
+    assert.match(seen.foot, /Could not run Design Rule Check\. .*The board worker could not start\./);
     assert.ok(seen.rerun, "Messages keeps its Run DRC action");
-    // Online DRC: each edit is applied at once, asks for the worker again and reports the check as unavailable.
+    // Online DRC: each edit is applied at once and reports the check as unavailable. After two starts that failed in a
+    // row nothing is started any more, and one notice says so.
     for (const y of [5, .05]) {
       assert.equal(await blocked.evaluate(move, y), y, "the editor applies the edit");
       await blocked.waitForFunction(() => WaffleDRCView.status() === "DRC unavailable" && !!WaffleChecks.meta("nw","drc")?.unavailable);
     }
+    const notice = blocked.locator(".fault-notice");
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /Design rule checks stopped working\. What it showed may be out of date\./);
     seen = await blocked.evaluate(state);
     assert.deepEqual(seen.local, [], "no rule engine ran in the editor");
     assert.equal(await blocked.evaluate(() => WaffleDRCView.violations("nw").length), 0, "an unavailable check shows no findings");
@@ -460,6 +466,35 @@ async function workerUnavailable(browser) {
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
     await blocked.evaluate(move, .05);
     await blocked.waitForFunction(() => WaffleDRCView.status() === null && WaffleDRCView.violations("nw").some(v => v.type === "clearance"));
+    assert.equal(await blocked.locator(".fault-notice").count(), 0, "the notice is gone");
+    // The running worker is lost, and no other starts: Try Again brings the checks back without another edit.
+    await blocked.evaluate(() => {
+      window.blockWorkers();
+      for (const w of window.madeWorkers) w.onerror?.(new ErrorEvent("error", {message:"Out of memory"}));
+    });
+    await blocked.evaluate(move, 5);
+    await notice.waitFor();
+    assert.equal(await blocked.evaluate(() => WaffleDRCView.status()), "DRC unavailable");
+    await blocked.evaluate(() => window.allowWorkers());
+    await notice.getByRole("button", {name:"Try Again"}).click();
+    await blocked.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.violations("nw").some(v => v.type === "clearance") &&
+      !/Design rule/.test(document.querySelector(".fault-notice")?.innerText || ""));
+    assert.ok((await blocked.evaluate(() => WaffleDiagnostics.services())).some(row => row.service === "drc" && row.outcome === "failed"));
+    // One notice for all that has failed. Dismissed, it stays away until something else fails.
+    await blocked.evaluate(() => {
+      for (const {key} of WaffleFaults.failed()) WaffleFaults.retry(key);
+      window.lose = ["One","Two"].map(id => WaffleFaults.service({id, owner:"test", recovery:"discard", restarts:0, name:id, says:id + " stopped."}));
+      WaffleFaults.lost(window.lose[0], "crash");
+    });
+    assert.match(await notice.innerText(), /^One stopped\./);
+    await notice.getByRole("button", {name:"Dismiss"}).click();
+    assert.equal(await notice.count(), 0);
+    await blocked.evaluate(() => { WaffleFaults.lost(window.lose[0], "crash"); });
+    assert.equal(await notice.count(), 0);
+    await blocked.evaluate(() => { WaffleFaults.lost(window.lose[1], "crash"); });
+    assert.match(await notice.innerText(), /^Some background work stopped\.[^]*One stopped\.[^]*Two stopped\./);
+    await blocked.evaluate(() => { for (const key of window.lose) WaffleFaults.close(key); });
+    assert.equal(await notice.count(), 0);
     seen = await blocked.evaluate(state);
     assert.deepEqual({local:seen.local, store:seen.store}, {local:[], store:null}, "the recovered checks ran in the worker");
   } finally {await normal.close(); await blocked.close();}

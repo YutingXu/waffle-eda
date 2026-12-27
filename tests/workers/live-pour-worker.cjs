@@ -757,7 +757,7 @@ async function main() {
   assert.ok(crashSave,"save waits for the requested work even if the worker stops");
   await crashSave;
   assert.equal(crashNext,false,"the scheduled worker was crashed");
-  await settle("fallback after a worker crash");
+  await settle("a refill in a new worker after a crash");
   const reopened = nativeRoundTrip(project), saved = reopened.documents.find(d => d.kind === "pcb");
   assert.deepEqual(P.stale(saved,defs,{project:reopened}),[],"native round-trip retains fresh copper after recovery");
   assert.deepEqual(saved.pcbDrawing.pours.map(r => r.data),board.pcbDrawing.pours.map(r => r.data));
@@ -769,7 +769,7 @@ async function main() {
   assert.ok(remote.ready === remote.completed && remote.completed >= 3, "accepted worker replies terminate once");
   assert.ok(remote.cancelled >= 1 && remote.failed === 1, "an obsolete reply and a crashed worker have distinct outcomes");
   assert.equal(counts("publish").completed, commits, "only actual derived copper publications are recorded");
-  assert.equal(counts("fallback").completed, 1, "the real fallback completes after the worker crash");
+  assert.ok(!rows.some(row => row.component === "pours" && row.operation === "fallback"), "a lost worker moves no refill onto the page");
   assert.equal(counts("build").completed, 2, "a deliberately disabled worker uses the ordinary local path (the edit and the Repour All after it)");
   // Repour All reuses the copper of a pour whose inputs stand (polygon-pour.js reuseKey). A region that gets
   // another stack in the same edit leaves only Bottom, which both stacks hold, as it was.

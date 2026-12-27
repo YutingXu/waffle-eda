@@ -10936,7 +10936,7 @@ globalThis.WafflePolygonPour=(()=>{
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
   const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
-  const canMirror=()=>!live.remoteDisabled&&live.remoteEnabled!==false&&typeof Worker==="function"&&
+  const canMirror=()=>live.remoteEnabled!==false&&typeof Worker==="function"&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
   function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
@@ -11212,7 +11212,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
-  async function interruptedRefill(H,doc,defs,project,still,error){
+  async function interruptedRefill(H,doc,defs,project,still,error,lost){
     const options={project};
     // A missing dependency cannot establish that retained copper is stale.
     if(queryPending(doc,options)||folderPourDependencies(H,doc,project))return still();
@@ -11236,7 +11236,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(error){
         // Keep failed inputs dormant. An ordinary pause can retry on resume.
         const eligible=new Set(marked);
-        noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
+        if(!lost)noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
       }
       WaffleCopper.setUnverified(doc.pcbDrawing||={annotations:{}},marked);
     },{source:"pours",touched:hintFor(doc),persistDerived:true});
@@ -11481,7 +11481,7 @@ globalThis.WafflePolygonPour=(()=>{
         else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
       }
       if(!still())return;
-      const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
+      const client=live.client??=C.create(undefined,undefined,keepRefillWorker,{...C.REFILL,retried(){live.failed=live.cache=null;schedule();}});
       let r=null,promoted=false;
       const matched=matchSpecState(doc,defs,project,journal);
       if(matched){
@@ -11564,12 +11564,9 @@ globalThis.WafflePolygonPour=(()=>{
         received:r.bytes,regions:r.rows.length,kept:r.rows.filter(row=>typeof row==="number").length};
     }catch(e){
       if(!still()||e?.cancelled)return;
-      if(e?.hung){
-        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour all to retry.");
-      }else{
-        live.client?.close();live.remoteDisabled=true;
-        fallback=true;
-      }
+      // A worker that was lost, or could not start, says nothing of these pours: the next refill has them again.
+      const lost=e?.unavailable||e?.code==="service-failed";
+      if(await interruptedRefill(H,doc,defs,project,still,e.message,lost)&&e.code!=="service-failed")H.info?.(e.message+" Repour all to retry.");
     }finally{
       if(live.running===request){
         live.running=null;wakeSettle();
@@ -11696,7 +11693,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!host)return;
     host.registerAction?.("repour-selected",()=>repourSelected(host));
     if(typeof host.derive!=="function")return;
-    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();live.remoteDisabled=false;}
+    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();}
     live.host=host;
     let owner=host.project?.();
     function bindProject(){
@@ -12981,7 +12978,7 @@ globalThis.WafflePolygonPour=(()=>{
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.
