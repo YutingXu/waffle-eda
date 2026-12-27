@@ -724,8 +724,14 @@ test("online pour session re-checks copper text when a shown field, another docu
     {id: "u1", kind: "part", def: def.id, ref: "U1", value: "1", x: 4, y: 20, angle: 0, layer: "Top", pinNets: {1: "GND"}},
     {id: "lbl", kind: "label", layer: "Top", x: 10, y: 8, angle: 0, size: 2, text: "{U1.Value}"},
     {id: "neg", kind: "label", layer: "Top", x: 13.8, y: 16, angle: 0, size: 2, text: "\\A"},
-    {id: "ext", kind: "label", layer: "Top", x: 10, y: 24, angle: 0, size: 2, text: "{R9.Value}"}
+    {id: "ext", kind: "label", layer: "Top", x: 10, y: 24, angle: 0, size: 2, text: "{R9.Value}"},
+    {id: "docp", kind: "label", layer: "Top", x: 10, y: 4, angle: 0, size: 2, text: "{sheet.MyParam}"},
+    {id: "prev", kind: "label", layer: "Top", x: 10, y: 12, angle: 0, size: 2, text: "{project.Revision}"},
+    {id: "shf", kind: "label", layer: "Top", x: 10, y: 27, angle: 0, size: 2, text: "{" + sheet.name + "::sheet.Title}"}
   ];
+  doc.parameters = {MyParam: "1"};
+  project.revision = "1";
+  sheet.sheet = {params: {Title: "1"}};
   doc.pcbDrawing = {pours: [WafflePCBPours.region([[[16, 1], [48, 1], [48, 28], [16, 28]]], "Top", "GND", {polygon: "pour"})]};
   U.reset(); U.mark(project);
   const session = P.session();
@@ -753,16 +759,33 @@ test("online pour session re-checks copper text when a shown field, another docu
     const r2 = run();
     assert.equal(r2.mode, "incremental");
     assert.deepEqual(r2.violations, []);
-    // 2. Editing another document (schematic R9.value) makes {R9.Value} reach into the pour incrementally.
+    // 2. Editing another document (schematic R9.value and sheet title) reaches into the pour incrementally.
     sheet.items[0].value = "100000000";
     U.record(project);
     const r3 = run();
     assert.equal(r3.mode, "incremental");
     assert.deepEqual(r3.violations.map(v => v.otherId), ["ext"]);
     sheet.items[0].value = "1";
+    sheet.sheet = {params: {Title: "LONG_SHEET_TITLE_12345"}};
+    U.record(project);
+    const r3b = run();
+    assert.equal(r3b.mode, "incremental");
+    assert.deepEqual(r3b.violations.map(v => v.otherId), ["shf"]);
+    sheet.sheet = {params: {Title: "1"}};
     U.record(project);
     assert.deepEqual(run().violations, []);
-    // 3. Toggling singleNegation (even without redraw=true) makes \A wider so it reaches into the pour.
+    // 3. Editing doc.parameters or project.revision invalidates outerPrint and re-checks.
+    doc.parameters = {MyParam: "100000000"};
+    U.record(project);
+    assert.deepEqual(run().violations.map(v => v.otherId), ["docp"]);
+    doc.parameters = {MyParam: "1"};
+    project.revision = "LONG_REVISION_12345";
+    U.record(project);
+    assert.deepEqual(run().violations.map(v => v.otherId), ["prev"]);
+    project.revision = "1";
+    U.record(project);
+    assert.deepEqual(run().violations, []);
+    // 4. Toggling singleNegation (even without redraw=true) makes \A wider so it reaches into the pour.
     S.singleNegation(false);
     const r4 = run();
     assert.equal(r4.mode, "full");

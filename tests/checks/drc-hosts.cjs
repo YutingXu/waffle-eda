@@ -51,7 +51,7 @@ const boards = {
   "Copper text": ({part}) => ({
     items: [
       {id: "tu1", kind: "part", def: part.id, ref: "TU1", value: "10k", x: 35, y: 20, angle: 0, layer: "Top", pinNets: {1: "GND"}},
-      {id: "t1", kind: "label", layer: "Top", x: 5, y: 8, angle: 0, size: 2, text: "{TU1.Value}"},
+      {id: "t1", kind: "label", layer: "Top", x: 5, y: 8, angle: 0, size: 2, text: "{TU1.Value} ({TU1.PinCount})"},
       {id: "t2", kind: "label", layer: "Top", x: 5, y: 16, angle: 0, size: 2, text: "REV", inverted: true, margin: .5},
       {id: "silk", kind: "label", layer: "Silk", x: 5, y: 22, angle: 0, size: 2, text: "SILK"}],
     pours: [region("GND", [1, 1, 30, 26])]})

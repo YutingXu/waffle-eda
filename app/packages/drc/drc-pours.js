@@ -60,7 +60,7 @@ globalThis.WaffleDRCPours = (() => {
   // holds the Single "\" negation preference, by which the rules engine letters copper text in the same whole check.
   const NEEDS = Object.freeze(["Waffle", "WaffleLayers", "WafflePackedBoard", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleGeometryCurves", "WaffleSpatial", "WaffleBoardShape",
     "WaffleSignals", "WaffleNetTies", "WafflePCBPours", "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBAppearance", "WaffleResolvedLand", "WaffleLandContours",
-    "WafflePCBDraw", "WaffleStrokeFont", "WaffleVectorize", "WaffleNoteFields", "WaffleQueryFields", "WafflePCBText", "WafflePCBTextRich", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
+    "WafflePCBDraw", "WaffleStrokeFont", "WaffleVectorize", "WaffleNoteFields", "WaffleCalculationIntent", "WaffleCalculationCore", "WaffleQueryFields", "WafflePCBText", "WafflePCBTextRich", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
   function loaded() {
     const absent = NEEDS.filter(name => !G[name]);
     if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
