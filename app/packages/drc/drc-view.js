@@ -296,8 +296,8 @@ globalThis.WaffleDRCView = (() => {
   function closeSessions(keep = () => false) {
     for (const [d, session] of sessions) if (!keep(d)) {sessions.delete(d); session.worker?.close();}
   }
-  // A superseded job is cancelled, not terminated: the worker skips it if it has not started and
-  // applies the edits queued behind it, so its mirror stays current.
+  // A superseded job is cancelled, not terminated: the worker skips it, or ends it at its next step if it has started,
+  // and applies the edits queued behind it, so its mirror stays current.
   function stopJob(d, state = checks.get(d)) {
     if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
   }

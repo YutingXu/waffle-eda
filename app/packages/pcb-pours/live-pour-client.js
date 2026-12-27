@@ -3,8 +3,8 @@
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.WaffleLivePourClient = (() => {
   const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
-  // A DRC request waits behind any rule pass already running on the mirror, which cannot be
-  // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
+  // A DRC request waits behind the rule pass already running on the mirror, which ends at its next step once it is
+  // cancelled. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
   const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
   // A request the board's edit overtook. It is expected, many times a second while editing, and nothing
@@ -49,9 +49,8 @@ globalThis.WaffleLivePourClient = (() => {
         if (specActive) cancelSpeculate();
         const drc = data.type === "drc", limit = drc ? DRC_TIMEOUT_MS[data.operation] ?? DRC_TIMEOUT_MS.batch : TIMEOUT_MS;
         const hung = () => close(Object.assign(Error(drc ? "The design rule worker stopped responding." : "The live pour worker stopped responding."), {hung:true}));
-        // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit
-        // starts when the worker reports that it started this request.
-        request.timer = setTimeout(hung, drc ? limit + DRC_TIMEOUT_MS.batch : limit);
+        // (a request can wait behind the cancelled one before it: its own limit starts as the worker does)
+        request.timer = setTimeout(hung, limit);
         request.started = () => {clearTimeout(request.timer); request.timer = setTimeout(hung, limit);};
         drive(request.id).then(() => {
           if (active !== request || !still()) throw moved();
