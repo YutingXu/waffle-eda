@@ -321,7 +321,7 @@ console.log("ok - a pour ends where its layer ends, and passes a border its laye
   assert.match(words[0], /where Inner 1 is not certain/);
   repour(); assert.match(told[0], /^Polygon pours repoured · Warning: .*exactly once/);
   near(area(of(long, "in")), 53 * 36, .02, "no copper in the gap or past the regions");
-  repour(); assert.match(told[1], /^Polygon pours are up to date · Warning: .*exactly once/);
+  repour(); assert.match(told[1], /^Polygon pours are up to date\. .* · Warning: .*exactly once/);
   assert.deepEqual(says(), words, "and the films of the stored copper");
   const readme = WaffleFabOutputs.build(long.p, long.d, {date}).files.find(f => /read ?me/i.test(f.name));
   assert.match(readme.content.replace(/\s+/g, " "), whole);

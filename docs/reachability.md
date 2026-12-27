@@ -138,8 +138,8 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `designators-place` | — / Tools › Component placement › Auto-place designators | — / Component placement: Auto-place designators | — | — | — | — |
 | `dfa-live` | — / Tools › Live DFA spacing check | — / Live DFA spacing check | — | — | — | — |
 | `dfm-check` | — / Tools › DFM check | — / DFM check | — | — | — | — |
-| `diff-compare` | Project › Compare › Compare… | Compare… | ⌥⌘C | project, document | — | — |
-| `diff-compare-with` | — | Compare with… | — | canvas | — | — |
+| `diff-compare` | Project › Compare › Compare… | Compare… | ⌥⌘C | project | — | — |
+| `diff-compare-with` | — | Compare with… | — | canvas, document | — | — |
 | `diffpair-gloss` | — / Route › Differential pairs › Smooth pair transitions | — / Differential pairs: Smooth pair transitions | — | — | — | — |
 | `diffpair-retrace` | — / Route › Differential pairs › Retrace differential pair… | — / Differential pairs: Retrace differential pair… | — | — / track | — | — |
 | `discard-import-data` | Project › Discard import data… | Discard import data… | — | — | — | — |

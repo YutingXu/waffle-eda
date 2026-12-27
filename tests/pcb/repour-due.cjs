@@ -6,6 +6,7 @@
 //   - what makes a pour due: its own inputs, a chain of earlier pours, a failed or missing fill,
 //     artwork it covers, copper only its signature reads, copper of a pour that moved away;
 //   - an edit, an Undo and a cancel during a run; what the speculative run solves;
+//   - on a board of two layer stacks: seams, holes that cross them, holes without a land, cutouts and the outline;
 //   - much artwork under the pours is looked at in slices, once for all the pours;
 //   - Force Repour All heals copper that is wrong although its signature is current, also a wrong stored
 //     box, and fills nothing (no undo step) where every pour is shelved.
@@ -13,7 +14,8 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 const {board, edit, defs, rnd, pick, rect} = require("./repour-incremental.cjs");
-for (const name of ["copper", "pour-manager"]) require(appFile(name + ".js"));
+for (const name of ["copper", "pour-manager", "stackup", "viastack", "board-shape", "rigid-flex"]) require(appFile(name + ".js"));
+const flexBoard = require("./support/region-board.cjs");
 const PP = WafflePolygonPour, U = WaffleUndoStore, C = WafflePCBPours, core = PP._internal.core;
 const CURRENT = "Polygon pours are up to date. Force repour all fills them again.";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -371,8 +373,51 @@ async function force(label, options) {
   assert.equal(H.undoSteps, depth, label + ": no undo step");
 }
 
+// ---- a board of two layer stacks
+// What a pour reads of the regions, of a hole's region, of a plated hole without a land and of the board's edge makes it due.
+async function stacks(steps) {
+  const {via:hole, pad:land, track, pour:area, rect:box} = flexBoard;
+  const items = () => [hole("v1", 12, 8, {}, "GND"), hole("v2", 29, 14, {}, "SIG"), hole("v3", 45, 20, {}, "VCC"), land("bare", 20, 22, {w:.6, h:.6}, "GND"), land("p1", 40, 8, {}, "SIG"),
+    track("t1", "Inner 1", "SIG", [[8, 18], [52, 18]]),
+    area("top", "Top", "GND", box(1, 1, 35, 29), {pourIndex:0}), area("in1", "Inner 1", "GND", box(1, 1, 38, 29), {pourIndex:1}), area("in1b", "Inner 1", "VCC", box(30, 3, 59, 27), {pourIndex:2}),
+    area("in2", "Inner 2", "VCC", box(2, 2, 58, 28), {pourIndex:3}), area("back", "Bottom", "SIG", box(3, 3, 20, 20), {pourIndex:4})];
+  const make = () => { const b = flexBoard.board(items(), {library:[]}); return {b, H:editor(b.d)}; };
+  const seam = (d, to) => { const at = Math.max(...d.stackup.regions[0].points.map(q => q[0])); flexBoard.moveSeam({d}, at, to); };
+  // One edit at a time, so each has to be seen by itself.
+  const one = [["the seam", d => seam(d, 26)], ["a hole over the seam", d => { d.items[1].x = 31.5; }], ["a hole without a land", d => { d.items[3].x += 1; }],
+    ["its land grows", d => { d.items[3].w = d.items[3].h = 1.4; }], ["the board's edge", d => { d.outline = box(0, 0, 60, 28.4); }],
+    ["a cutout beside a pour", d => { d.outline = [[0, 0], [60, 0], [60, 30], [22, 30], [22, 28.7], [20, 28.7], [20, 30], [0, 30]]; }]];
+  for (const [what, change] of one) {
+    const {H} = make();
+    await H.repour(); exact(H, what + ", before");
+    H.edit(() => change(H.doc()));
+    const want = full(H), {filled} = await H.repour();
+    assert.ok(filled.length, what + " makes a pour due");
+    exact(H, what, true, want);
+    assert.deepEqual((await H.repour()).filled, [], what + ": then nothing is due");
+  }
+  const {H} = make(); await H.repour();
+  let filled = 0, pours = 0;
+  for (let k = 0; k < steps; k++) {
+    H.edit(() => {
+      const d = H.doc(), r = rnd(), i = d.items[Math.floor(rnd() * 5)];
+      if (r < .2) seam(d, 24 + Math.round(rnd() * 14));
+      else if (r < .7) { i.x = 4 + rnd() * 52; i.y = 4 + rnd() * 22; }
+      else if (r < .8) i.net = pick(["GND", "VCC", "SIG"]);
+      else if (r < .9 && i.kind === "pad") i.w = i.h = pick([.6, 1.2]);
+      else d.outline = box(0, 0, 60, 29 + rnd());
+    });
+    const want = full(H), run = await H.repour();
+    exact(H, "two stacks, step " + k, run.filled.length, want);
+    filled += run.filled.length; pours += 5;
+  }
+  assert.ok(filled < pours, "not every pour each time");
+  console.log("repour-due: two stacks " + JSON.stringify({steps, pours, filled}));
+}
+
 async function main() {
   await reasons();
+  await stacks(24);
   await manyPieces();
   await during();
   await force("Force Repour All on the pool");
