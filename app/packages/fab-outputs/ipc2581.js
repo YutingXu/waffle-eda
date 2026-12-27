@@ -480,7 +480,7 @@ globalThis.WaffleIPC2581 = (() => {
           const faces = cu && net && options.phyNets !== false ? facesOf(L.key, f) : [];
           if (faces.length) {
             if (!phy.has(net)) phy.set(net, []);
-            const via = isVia(f), open = faces.some(face => (mask[face] ? mask[face].isOpen([f.at], f) : true) || exposed[face](f.at));
+            const via = isVia(f), open = faces.some(face => Boolean(mask[face]?.isOpen([f.at], f)) || exposed[face](f.at));
             phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: open ? "EXPOSED" : "COVERED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }

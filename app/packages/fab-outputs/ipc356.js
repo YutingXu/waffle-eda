@@ -1,5 +1,4 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 
 // IPC-D-356 / IPC-D-356A bare-board electrical test netlist export.
 //

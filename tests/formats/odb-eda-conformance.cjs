@@ -228,5 +228,22 @@ assert.ok(records("attrlist").includes(".current_variant=v2_diagnostic"));
   const vOut = pts.find(p => p.via && Math.abs(p.x - 20) < 1e-4 && Math.abs(p.y + 10) < 1e-4);
   assert.equal(vIn?.exposure, "s", "tented via inside top SMD pad opening has secondary-only cover (s) in ODB++ CADNET");
   assert.equal(vOut?.exposure, "c", "tented via outside mask openings remains covered (c) in ODB++ CADNET");
+
+  // Pure-flex coverlay board: tented via under solid coverlay stays covered (c), while open pad is exposed (e).
+  const fp = A.project("PureFlexCoverlayODB", []), fb = fp.documents.find(d => d.kind === "pcb");
+  fb.outline = [[0, 0], [20, 0], [20, 12], [0, 12]];
+  fb.stackup = {version: 1, main: {name: "Flex", flex: true}, layers: G.WaffleStackup.flexLayers(["Top", "Bottom"], G.WaffleStackup.preset("2").layers)};
+  fb.items.push(
+    {id: "p1", kind: "pad", layer: "Top", x: 5, y: 6, w: 1.2, h: 0.8, shape: "rect", net: "SIG1"},
+    {id: "v1", kind: "via", layer: "Multi", x: 14, y: 6, diameter: 0.6, drill: 0.3, net: "SIG1", tent: {top: true, bottom: true}}
+  );
+  G.WaffleODB.build(fp, fb.id, {origin: "absolute"});
+  const fCad = records("netlists/cadnet/netlist");
+  const fPts = fCad.slice(fCad.indexOf("# Netlist points") + 1).map(r => {
+    const [, , x, y, , , exposure, ...flags] = r.split(" ");
+    return {x: Number(x), y: Number(y), exposure, via: flags.includes("v")};
+  });
+  assert.equal(fPts.find(p => !p.via && Math.abs(p.x - 5) < 1e-4)?.exposure, "e", "flex pad with coverlay opening is exposed");
+  assert.equal(fPts.find(p => p.via && Math.abs(p.x - 14) < 1e-4)?.exposure, "c", "tented via under solid coverlay stays covered");
 }
 console.log("ODB++ CAD netlist and variant BOM conformance checks passed.");

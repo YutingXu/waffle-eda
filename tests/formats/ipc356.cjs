@@ -844,6 +844,23 @@ function assertStrict80(text) {
       const recsClear = assertStrict80(I.build(p917, b917, {date, units: "mm", origin: "absolute", model: m}).content).parsed.records;
       assert.equal(findVia(recsClear, 9.39, 9.40).mask, "S3", "clear-polarity knockout re-covers via to S3");
       assert.equal(recsClear.find(r => r.ref === "U1" && r.pin === "1").mask, "S1", "clear-polarity knockout re-covers top pad to S1");
+      // Curved f.contour and f.holeContours in maskIndex work without throwing and respect holes.
+      const oSet = WaffleFabOutputs.settle({});
+      const curved = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [{
+        t: "region",
+        contour: [{kind: "line", a: [0, 0], b: [10, 0]}, {kind: "arc", c: [10, 5], r: 5, start: 90, end: 270, ccw: false},
+          {kind: "line", a: [10, 10], b: [0, 10]}, {kind: "line", a: [0, 10], b: [0, 0]}],
+        holeContours: [[{kind: "line", a: [3, 3], b: [7, 3]}, {kind: "line", a: [7, 3], b: [7, 7]},
+          {kind: "line", a: [7, 7], b: [3, 7]}, {kind: "line", a: [3, 7], b: [3, 3]}]]
+      }]);
+      assert.equal(curved.openAt(12, 5), true, "point inside curved f.contour arc lobe is open");
+      assert.equal(curved.openAt(5, 5), false, "point inside f.holeContours cutout is covered");
+      // Clear knockout over an off-center custom pad's polygon re-covers it even when f.at lies outside the knockout.
+      const offCustom = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [
+        {t: "flash", at: [10, 10], sourceId: 99, pad: WaffleFabOutputs.padGeom("custom", 2, 2, 0, {poly: [[2, -1], [4, -1], [4, 1], [2, 1]]})},
+        {t: "region", polarity: "clear", points: [[11.5, 8.5], [14.5, 8.5], [14.5, 11.5], [11.5, 11.5]]}
+      ]);
+      assert.equal(offCustom.isOpen([[10, 10]], {sourceId: 99}), false, "clear knockout over off-center custom polygon is not bypassed by bySource");
     }
 
     console.log("ipc356 tests: ok");

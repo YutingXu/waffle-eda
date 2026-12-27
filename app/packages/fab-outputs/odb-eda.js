@@ -168,7 +168,12 @@ globalThis.WaffleODBData = (() => {
     const maskOpts=settings||F.settle({}), maskFilms={T:[],D:[]};
     for (const layer of schema.layers) {
       if (layer.type!=="SOLDER_MASK") continue;
-      maskFilms[layer.side==="TOP"?"T":"D"].push(F.maskIndex(model,layer.key,maskOpts,films?.get(layer.key)));
+      // Coverlay layers in model.layers hold the positive polyimide sheet (holes = openings),
+      // whereas odb.js plots model.flex.layers' opening polygons. Index those openings directly.
+      const source=layer.subtype==="COVERLAY"
+        ? (model.flex?.layers?.find(f=>f.key===layer.key)?.openings||[]).map(op=>({t:"region",points:op.poly}))
+        : films?.get(layer.key);
+      maskFilms[layer.side==="TOP"?"T":"D"].push(F.maskIndex(model,layer.key,maskOpts,source));
     }
     const pointKey=at=>pos(xy.raw(at));
     const padKey=(feature,at)=>JSON.stringify([feature.ref??"",feature.pin??"",at]);

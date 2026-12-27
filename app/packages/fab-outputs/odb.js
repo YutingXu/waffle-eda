@@ -846,9 +846,7 @@ globalThis.WaffleODB = (() => {
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film?.openings||[]) {
-          const before=t.rows.length;
           surface(t,pointRing(cwPoints(opening.poly),xy.raw));
-          fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
         }
       } else if (layer.subtype==="STIFFENER") {
         const side=layer.side==="BOTTOM"?"Bottom":"Top";
