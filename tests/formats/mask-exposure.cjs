@@ -79,11 +79,18 @@ function agree(b, film) {
     {id: "arc", kind: "graphic", layer: "Top mask", width: 1, arc, points: A.arcProjection(arc)}, via("ARC_IN", ...at(45)), via("ARC_END", at(0)[0], at(0)[1] + .3), via("ARC_OFF", ...at(135)),
     {id: "ring", kind: "graphic", layer: "Bottom mask", width: .5, closed: true, points: [[12, 14], [18, 14], [18, 20], [12, 20]]}, via("RING_LINE", 12.1, 17), via("RING_MIDDLE", 15, 17),
     via("OWN", 35, 25, {tent: {top: false, bottom: true}}),
+    via("OWN_SHUT", 35, 20, {tent: {top: false, bottom: true}}), {id: "shut2", kind: "graphic", layer: "Top mask", polarity: "clear", fill: true, closed: true, width: 0, points: [[34, 19], [36, 19], [36, 21], [34, 21]]},
     pad("OFFSET", 25, 25, {layer: "Multi", drill: .8, stackMode: "custom", padStack: {Top: {w: 2, h: 2, shape: "round", x: 25.4, y: 25}, Bottom: {w: 2, h: 2, shape: "round", x: 24.6, y: 25}}})
   ]);
   const film = gerber(b), open = Object.keys(film).filter(net => film[net].some(Boolean)).sort();
   assert.deepEqual(open, ["ARC_END", "ARC_IN", "BESIDE_SHUT", "CUSTOM_IN", "OFFSET", "OVAL_IN", "OWN", "RING_LINE", "ROUND_IN", "TURNED_IN"], "the Gerbers");
   agree(b, film);
+}
+
+// A free-form pad whose centre is outside its own opening is open.
+{
+  const b = board([pad("L", 10, 10, {w: 4, h: 4, shape: "custom", poly: [[-2, -2], [-1, -2], [-1, 1], [2, 1], [2, 2], [-2, 2]]})]);
+  assert.match(WaffleIPC356.build(b.p, b.d, {date}).content, /^327L .* S0 *$/m);
 }
 
 console.log("mask-exposure: every output agrees with the solder mask Gerbers");

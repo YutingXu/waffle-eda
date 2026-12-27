@@ -2583,10 +2583,10 @@ globalThis.WaffleFabOutputs = (() => {
       return (turn % 360 + 360) % 360 <= Math.abs(sweep) || near(x, y, points[0]) || near(x, y, points.at(-1));
     });
   }
-  // Whether a land or hole of the model can be reached on a side of the finished board: f => boolean. Its own mask opening
-  // is plotted, or one of `points` lies in an opening of that side, whichever object the opening belongs to. The last
-  // feature of the film over a point decides, as plotted. A region without a solder mask is open where its coverlay is, or
-  // all over without one (rigid-flex.js fabLayers). A panel has no regions of its own: each of its boards is of one stack.
+  // Whether a land or hole of the model can be reached on a side of the finished board: f => boolean. The last feature of
+  // the film over one of `points` decides, as plotted, whichever object it belongs to. Where none is, the land's own opening
+  // does: a free-form one can miss its centre. A region without a solder mask is open where its coverlay is, or all over
+  // without one (rigid-flex.js fabLayers). A panel has no regions of its own: each of its boards is of one stack.
   function exposedAt(model, side, o = settle()) {
     const key = f => f.sourceId + "\0" + (f.instance ?? ""), film = (model.layers.get(side + " mask") || []).map(f => plotted(f, o)).filter(Boolean);
     const own = new Set(film.filter(({feature: f}) => f.sourceId != null).map(({feature: f}) => key(f))), openings = WaffleSpatial.create(film, p => p.box);
@@ -2596,9 +2596,13 @@ globalThis.WaffleFabOutputs = (() => {
       if (region && !masked && !region.coverlay[side]) return true;
       const top = !region || masked ? openings.query([x, y, x, y]).findLast(p => p.holds(x, y)) : null;
       if (top && top.feature.polarity !== "clear") return true;
-      return !masked && open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+      if (!masked && open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points))) return true;
+      return top ? false : undefined; // (undefined: no feature is over the point.)
     };
-    return (f, points = [f.at]) => own.has(key(f)) || points.some(reached);
+    return (f, points = [f.at]) => {
+      const said = points.map(reached);
+      return said.includes(true) || !said.includes(false) && own.has(key(f));
+    };
   }
   return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
