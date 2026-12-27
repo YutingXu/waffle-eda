@@ -758,7 +758,7 @@ Connectivity of a document.
 - **Permission:** read:project
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.
+- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data. It reads poured copper with the project's rules, as the ratsnest and the rule check do.
 
 ```js
 const c = await api.query.connectivity();
@@ -1566,7 +1566,7 @@ if (!tools[0].configured) await api.external.configure("ngspice");
 
 ## Features
 
-Editor features exposed to extensions. Reads need read:project; edits go through proposals. Their engines work beside the editor, and your command's time limit stands still while it waits for one. An answer about a design that changed meanwhile is refused, also when your own extension made the edit: wait for the answer before you edit. One engine works at a time and extensions take turns, so a quick call can wait behind a long one of another extension. `length` and `query.connectivity` do not wait for an engine. An extension can have 32 calls waiting, and an engine that says nothing for 5 minutes is stopped.
+Editor features exposed to extensions. Reads need read:project; edits go through proposals. Their engines work beside the editor, and your command's time limit stands still while it waits for one. An answer about a design that changed meanwhile is refused, also when your own extension made the edit: wait for the answer before you edit. One engine works at a time and extensions take turns, so a quick call can wait behind a long one of another extension. `length` and `query.connectivity` do not wait for an engine, but they wait while the user drags an object. An extension can have 32 calls waiting, and an engine that says nothing for 5 minutes is stopped.
 
 <a id="api-features"></a>
 ### `api.features()`

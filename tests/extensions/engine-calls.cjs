@@ -324,6 +324,15 @@ require("../support/async-suite.cjs")(async () => {
       assert.ok(told > 0, method + " tells its progress");
     }
   }
+  // The worker's word is waited for after each part, so a small record for each net goes with many others.
+  {
+    const nets = Object.fromEntries(Array.from({length: 3000}, (_, i) => [i === 7 ? "__proto__" : "N" + i, {name: "N" + i, tags: [i]}]));
+    const whole = {name: "Many", nets, long: {text: "x".repeat(1e6)}, documents: [{id: "a", items: Array.from({length: 700}, (_, i) => ({id: i}))}, {id: "b", items: []}]};
+    const parts = [...WaffleDesignCopy.cut(whole, ["project"])], copy = {};
+    for (const part of parts) WaffleDesignCopy.place(copy, structuredClone(part));
+    assert.equal(JSON.stringify(copy.project), JSON.stringify(whole));
+    assert.ok(parts.length < 20, parts.length + " parts");
+  }
   // Rules that no module here can check: the check is not complete, and says what is missing.
   {
     const kept = globalThis.WaffleCreepage, rules = Waffle.clone(WaffleRules.stored(editor.doc(), project) || WaffleRules.defaults());

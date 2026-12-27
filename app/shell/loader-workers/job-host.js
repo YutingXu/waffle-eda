@@ -18,7 +18,8 @@
 //               again, because it would most likely hang again
 // The worker posts {type: "ready"} once it runs, then answers {type: "solve", id, work, job} with {type: "progress",
 // id, value} messages and one {type: "result", id, value} or {type: "error", id, message, code}. It answers each {type: "init",
-// id, part} with {type: "more", id}, so the page has a turn between two parts, or with an error, which ends the job.
+// id, part} with {type: "more", id}, so the page has a turn between two parts, or with an error, which ends the job. Two
+// parts are on their way at a time: the worker unpacks one while the page has other work. The request goes once it has all.
 // Anything else is a broken worker. A lost request is asked again, so its input is cloned, and the page keeps its own. For
 // an input that is large and can be had again, give a function() -> {job, transfer}, or a promise of it: it is called for
 // each ask, and what it throws ends the job. The page then holds no copy while the worker works.
@@ -127,9 +128,9 @@ globalThis.WaffleJobHost = (() => {
       for (const other of run.workers) if (other !== worker) { run.workers.delete(other); end(other); }
       run.ready = worker;
       run.span?.start();
-      if (run.home.init) { run.parts = run.home.init()[Symbol.iterator](); feed(run); } else send(run);
+      if (run.home.init) { run.parts = run.home.init()[Symbol.iterator](); run.sent = 0; feed(run); if (run.parts) feed(run); } else send(run);
     } else if (run.ready !== worker || id !== run.request.id) broken(run, worker);
-    else if (type === "more" && run.parts) feed(run);
+    else if (type === "more" && run.parts) { run.sent--; feed(run); }
     else if (type === "progress") { listen(run); follow(run, J.progress(run.id, id, value)); }
     else if (type === "result" && value !== undefined) { heardAll(run); follow(run, J.answer(run.id, id, {value})); }
     else if (type === "error") {
@@ -151,7 +152,8 @@ globalThis.WaffleJobHost = (() => {
     run.waits = true;
     try {
       const {done, value: part} = run.parts.next(run.took);
-      if (done) { run.parts = null; send(run); return; }
+      if (done) { if (!run.sent) { run.parts = null; send(run); } return; }
+      run.sent++;
       ready.postMessage({type: "init", id, part});
     } catch (error) { follow(run, J.fail(run.id, error)); return; }
     run.took = performance.now() - from;
@@ -190,7 +192,7 @@ globalThis.WaffleJobHost = (() => {
   function begin(kind, input, options, home, worker = J.workerOf(kind)) {
     // Null unless someone records performance.
     const words = J.wordsOf(kind), span = WaffleDiagnostics.performance?.queue(words.record, "compute");
-    const run = {id: 0, worker, words, span, home, placed: false, workers: new Set(), ready: null, waits: false, failed: false, parts: null, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
+    const run = {id: 0, worker, words, span, home, placed: false, workers: new Set(), ready: null, waits: false, failed: false, parts: null, sent: 0, took: 0, ways: [], timer: 0, request: null, progress: null, watching: new Set()};
     const done = new Promise((resolve, reject) => { run.resolve = resolve; run.reject = reject; });
     const act = J.start(kind, input, options);
     run.id = act.id; runs.set(run.id, run);

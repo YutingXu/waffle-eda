@@ -93,7 +93,10 @@ require("../support/async-suite.cjs")(async () => {
   const without = {
     "the enclosure": part => part.enclosure ? {doc: part.doc, enclosure: null} : part,
     "the language": part => part.files ? {...part, language: "en"} : part,
-    "one item": part => part.items?.some(i => i.id === "thin7") ? {...part, items: part.items.filter(i => i.id !== "thin7")} : part
+    "one item": part => {
+      const key = ["items", "value"].find(k => Array.isArray(part[k]) && part[k].some(i => i?.id === "thin7"));
+      return key ? {...part, [key]: part[key].filter(i => i.id !== "thin7")} : part;
+    }
   };
   for (const [name, change] of Object.entries(without)) assert.notEqual(plain(await there(p, {change})), plain(mine), "without " + name + " it would not be");
   // A page that has not loaded a rule module: the worker does not have it either.
