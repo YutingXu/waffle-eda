@@ -1,6 +1,4 @@
 "use strict";
-if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
-
 // IPC-D-356 / IPC-D-356A bare-board electrical test netlist export.
 //
 // Emits standard fixed-column 80-character IPC-D-356A test records from the
@@ -78,137 +76,6 @@ globalThis.WaffleIPC356 = (() => {
   // Pick-and-place scope notes and polygon-pour notes are not relevant to bare-board test netlists.
   const NON_IPC356_NOTE = /^(?:(?:Do-not-populate components|Components not in the BOM) are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
 
-  // ---------------------------------------------------------------- geometry helpers (non-flash mask openings)
-  const G = () => globalThis.WaffleGeometry;
-  const pointInRing = (x, y, pts) => Array.isArray(pts) && pts.length >= 3 && G().inRingAt(x, y, pts);
-  const pointInFlatRing = (x, y, ring) => !!(ring && ring.length >= 6 && G().inFlatRing(x, y, ring));
-  const distToSegmentSq = (px, py, ax, ay, bx, by) => G().pointSegmentDistanceSquared(px, py, ax, ay, bx, by);
-
-  function pointInPad(x, y, at, pad) {
-    if (!at || !pad || !(pad.w > 0) || !(pad.h > 0)) return false;
-    const dx = x - at[0], dy = y - at[1];
-    if (pad.shape === "circle") {
-      const r = pad.w / 2 + 1e-6;
-      return dx * dx + dy * dy <= r * r;
-    }
-    const rad = -((pad.angle || 0) * Math.PI) / 180;
-    const c = Math.cos(rad), s = Math.sin(rad);
-    const lx = dx * c - dy * s, ly = dx * s + dy * c;
-    return Math.abs(lx) <= pad.w / 2 + 1e-6 && Math.abs(ly) <= pad.h / 2 + 1e-6;
-  }
-
-  function buildMaskShape(f, o, FO) {
-    if (f.polarity === "clear") return null;
-    if (f.t === "flash") {
-      const g = FO.plotPad(f, o);
-      if (!g || !f.at) return null;
-      const r = Math.hypot(g.w || 0, g.h || 0) / 2 + 1e-6;
-      return {
-        box: [f.at[0] - r, f.at[1] - r, f.at[0] + r, f.at[1] + r],
-        contains: (x, y) => pointInPad(x, y, f.at, g)
-      };
-    }
-    if (f.t === "region" && Array.isArray(f.points) && f.points.length >= 3) {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of f.points) {
-        if (p[0] < minX) minX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] > maxY) maxY = p[1];
-      }
-      return {
-        box: [minX - 1e-6, minY - 1e-6, maxX + 1e-6, maxY + 1e-6],
-        contains: (x, y) => {
-          if (!pointInRing(x, y, f.points)) return false;
-          if (f.holes) for (const h of f.holes) if (pointInRing(x, y, h)) return false;
-          return true;
-        }
-      };
-    }
-    if (f.t === "pour" && Array.isArray(f.rings) && f.rings.length) {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const ring of f.rings) {
-        for (let i = 0; i + 1 < ring.length; i += 2) {
-          const rx = ring[i], ry = ring[i + 1];
-          if (rx < minX) minX = rx;
-          if (ry < minY) minY = ry;
-          if (rx > maxX) maxX = rx;
-          if (ry > maxY) maxY = ry;
-        }
-      }
-      return {
-        box: [minX - 1e-6, minY - 1e-6, maxX + 1e-6, maxY + 1e-6],
-        contains: (x, y) => {
-          let inside = false;
-          for (const ring of f.rings) if (pointInFlatRing(x, y, ring)) inside = !inside;
-          return inside;
-        }
-      };
-    }
-    if (f.t === "circle" && f.c && Number.isFinite(f.r)) {
-      const half = (f.width || 0) / 2 + 1e-6;
-      const outer = f.r + half;
-      return {
-        box: [f.c[0] - outer, f.c[1] - outer, f.c[0] + outer, f.c[1] + outer],
-        contains: (x, y) => Math.abs(Math.hypot(x - f.c[0], y - f.c[1]) - f.r) <= half
-      };
-    }
-    if (f.t === "stroke" && ((f.arc && f.arc.c && Number.isFinite(f.arc.r)) || (Array.isArray(f.points) && f.points.length >= 1))) {
-      const half = (f.width || 0) / 2 + 1e-6;
-      const halfSq = half * half;
-      if (f.arc && f.arc.c && Number.isFinite(f.arc.r)) {
-        const a = f.arc, outer = a.r + half;
-        return {
-          box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer],
-          contains: (x, y) => {
-            if (Math.abs(Math.hypot(x - a.c[0], y - a.c[1]) - a.r) > half) return false;
-            const sweep = globalThis.Waffle?.arcSweep ? globalThis.Waffle.arcSweep(a) : ((a.end ?? 0) - (a.start ?? 0));
-            if (Math.abs(sweep) >= 360 - 1e-6) return true;
-            const ang = Math.atan2(-(y - a.c[1]), x - a.c[0]) * 180 / Math.PI;
-            const rel = sweep < 0 ? norm360((a.start ?? 0) - ang) : norm360(ang - (a.start ?? 0));
-            return rel <= Math.abs(sweep) + 1e-3;
-          }
-        };
-      }
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of f.points) {
-        if (p[0] < minX) minX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] > maxY) maxY = p[1];
-      }
-      return {
-        box: [minX - half, minY - half, maxX + half, maxY + half],
-        contains: (x, y) => {
-          if (f.points.length === 1) {
-            const dx = x - f.points[0][0], dy = y - f.points[0][1];
-            return dx * dx + dy * dy <= halfSq;
-          }
-          for (let i = 1; i < f.points.length; i++) {
-            const a = f.points[i - 1], b = f.points[i];
-            if (distToSegmentSq(x, y, a[0], a[1], b[0], b[1]) <= halfSq) return true;
-          }
-          return false;
-        }
-      };
-    }
-    return null;
-  }
-
-  function shapesContainAny(shapes, points) {
-    if (!shapes.length) return false;
-    for (const pt of points) {
-      if (!pt) continue;
-      const x = pt[0], y = pt[1];
-      for (const s of shapes) {
-        const b = s.box;
-        if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
-        if (s.contains(x, y)) return true;
-      }
-    }
-    return false;
-  }
-
   // ---------------------------------------------------------------- export
   // build(project, requested, options) -> {name, content, stats, warnings, aliases, format, units, model}
   function build(project, requested, options = {}) {
@@ -266,57 +133,7 @@ globalThis.WaffleIPC356 = (() => {
       return "R" + String(r).padStart(3, "0");
     }
 
-    // ---- solder mask openings (same policy as Gerber mask layers + non-flash openings)
-    // Where the board has no solder mask, the openings of its coverlay (fab-outputs.js exposedAt).
-    function makeMaskIndex(side) {
-      const layerKey = side + " mask";
-      const bySource = new Set();
-      const byViaPosSpan = new Set();
-      const byRefPin = new Set();
-      const byPos = new Set();
-      const manualShapes = [];
-      for (const f of model.layers.get(layerKey) || []) {
-        if (f.polarity === "clear") continue;
-        if (f.t === "flash") {
-          if (!FO.plotPad(f, o)) continue;
-          const sk = sourceKey(f);
-          if (sk) bySource.add(sk);
-          if (f.use === "via" && f.span) byViaPosSpan.add(viaPosSpanKey(f.at, f.span, f.instance));
-          const rpk = refPinKey(flashRef(f), f.pin);
-          if (rpk) byRefPin.add(rpk);
-          byPos.add(instPosKey(f.at, f.instance));
-          if (!f.mask && sk == null) {
-            const shape = buildMaskShape(f, o, FO);
-            if (shape) manualShapes.push(shape);
-          }
-        } else {
-          const shape = buildMaskShape(f, o, FO);
-          if (shape) manualShapes.push(shape);
-        }
-      }
-      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes, exposed: FO.exposedAt(model, side)};
-    }
-
-    const topMask = makeMaskIndex("Top");
-    const botMask = makeMaskIndex("Bottom");
-
-    function isMaskOpen(maskIdx, obj, atPoints, ref, pin, isVia, span) {
-      if (atPoints.some(p => p && maskIdx.exposed(p))) return true;
-      const sk = sourceKey(obj);
-      if (sk != null) {
-        if (maskIdx.bySource.has(sk)) return true;
-        return shapesContainAny(maskIdx.manualShapes, atPoints);
-      }
-      if (isVia && span && maskIdx.byViaPosSpan.has(viaPosSpanKey(obj.at, span, obj.instance))) return true;
-      if (!isVia) {
-        const rpk = refPinKey(ref, pin);
-        if (rpk && maskIdx.byRefPin.has(rpk)) return true;
-      }
-      for (const pt of atPoints) {
-        if (pt && maskIdx.byPos.has(instPosKey(pt, obj.instance))) return true;
-      }
-      return shapesContainAny(maskIdx.manualShapes, atPoints);
-    }
+    const openOn = {Top: FO.exposedAt(model, "Top", o), Bottom: FO.exposedAt(model, "Bottom", o)};
 
     // ---- copper flash index (for pad dimensions, offsets, and stacked microvia identity)
     const padFlashBySourceLayer = new Map();
@@ -497,8 +314,8 @@ globalThis.WaffleIPC356 = (() => {
         const topFlash = findPadFlashOnLayer(hit, "Top");
         const botFlash = findPadFlashOnLayer(hit, "Bottom");
         const [cx, cy] = toCam(hit.at);
-        const topOpen = isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at], hRef, hit.pin, false, null);
-        const botOpen = isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at], hRef, hit.pin, false, null);
+        const topOpen = openOn.Top(hit, topFlash ? [topFlash.at, hit.at] : [hit.at]);
+        const botOpen = openOn.Bottom(hit, botFlash ? [botFlash.at, hit.at] : [hit.at]);
         // 367 represents the unplated mechanical hole strictly as N/C (A00).
         // Any outer-layer copper lands on Top/Bottom are emitted separately as 327 (A01/A02).
         rawRecords.push({
@@ -563,8 +380,8 @@ globalThis.WaffleIPC356 = (() => {
       }
       const dims = padDimsOf(flash) || slotDims;
       const [cx, cy] = toCam(hit.at);
-      const topOpen = topReach && isMaskOpen(topMask, hit, topFlash ? [topFlash.at, hit.at] : [hit.at], hRef, hit.pin, isVia, span);
-      const botOpen = botReach && isMaskOpen(botMask, hit, botFlash ? [botFlash.at, hit.at] : [hit.at], hRef, hit.pin, isVia, span);
+      const topOpen = topReach && openOn.Top(hit, topFlash ? [topFlash.at, hit.at] : [hit.at]);
+      const botOpen = botReach && openOn.Bottom(hit, botFlash ? [botFlash.at, hit.at] : [hit.at]);
 
       rawRecords.push({
         code,
@@ -595,7 +412,6 @@ globalThis.WaffleIPC356 = (() => {
     // 2. SMD pads & outer-layer copper lands of unplated holes on Top (A01) and Bottom (A02)
     for (const [layerKey, access] of [["Top", "A01"], ["Bottom", "A02"]]) {
       const isTop = layerKey === "Top";
-      const maskIdx = isTop ? topMask : botMask;
       for (const f of model.layers.get(layerKey) || []) {
         if (f.t !== "flash" || f.use !== "pad" || f.thermalVia) continue;
         const fRef = flashRef(f);
@@ -619,7 +435,7 @@ globalThis.WaffleIPC356 = (() => {
           options.plottedFeature?.(f, false, layerKey);
           continue;
         }
-        const open = isMaskOpen(maskIdx, f, [f.at], fRef, f.pin, false, null);
+        const open = openOn[layerKey](f);
         const mask = maskCodeForSides(isTop, !isTop, open, open);
         const ref = sanitizeIdent(fRef, 6, "Reference designator", truncated);
         const pin = ref ? sanitizeIdent(f.pin, 4, "Pin number", truncated) : "";

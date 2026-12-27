@@ -2565,18 +2565,40 @@ globalThis.WaffleFabOutputs = (() => {
     return d;
   }
 
-  // Whether the copper at a point is open on a side of a rigid-flex board, or a panel of them, where it has no solder
-  // mask: the coverlay has an opening there, or there is no coverlay (rigid-flex.js fabLayers). Where the board has a
-  // solder mask, the flashes of its film say it. Where regions overlap or touch, the one that holds the point decides, as
-  // for the mask films. A panel has no regions of its own: each of its boards is of one stack.
-  // For the outputs that state whether a land can be reached.
-  function exposedAt(model, side) {
+  // What a feature of a mask film plots: {feature, box, holds(x, y)}, or null for one that plots nothing.
+  function plotted(feature, o) {
+    const G = globalThis.WaffleGeometry, EPS = 1e-6, {t, at, points, holes, arc, width} = feature;
+    const record = (within, by, holds) => { const box = A.bounds(within); return box && {feature, box: inflate(box, by), holds}; };
+    if (t === "flash") {
+      const g = plotPad(feature, o);
+      return g && record([at], L.radius(g) + EPS, (x, y) => L.distance(g, [x, y], at) <= EPS);
+    }
+    if (t === "region") return record(points, EPS, (x, y) => G.inRingAt(x, y, points) && !holes?.some(h => G.inRingAt(x, y, h)));
+    const half = width / 2 + EPS, near = (x, y, p) => Math.hypot(x - p[0], y - p[1]) <= half;
+    if (t === "stroke" && !arc) return record(points, half, (x, y) => points.some((p, i) => G.pointSegmentDistance([x, y], points[i - 1] || p, p) <= half));
+    const {c, r} = arc || feature, sweep = arc ? A.arcSweep(arc) : 360, from = arc?.start ?? 0;
+    return record([c], r + half, (x, y) => {
+      if (Math.abs(Math.hypot(x - c[0], y - c[1]) - r) > half) return false;
+      const turn = (Math.atan2(c[1] - y, x - c[0]) * 180 / Math.PI - from) * Math.sign(sweep);
+      return (turn % 360 + 360) % 360 <= Math.abs(sweep) || near(x, y, points[0]) || near(x, y, points.at(-1));
+    });
+  }
+  // Whether a land or hole of the model can be reached on a side of the finished board: f => boolean. Its own mask opening
+  // is plotted, or one of `points` lies in an opening of that side, whichever object the opening belongs to. The last
+  // feature of the film over a point decides, as plotted. A region without a solder mask is open where its coverlay is, or
+  // all over without one (rigid-flex.js fabLayers). A panel has no regions of its own: each of its boards is of one stack.
+  function exposedAt(model, side, o = settle()) {
+    const key = f => f.sourceId + "\0" + (f.instance ?? ""), film = (model.layers.get(side + " mask") || []).map(f => plotted(f, o)).filter(Boolean);
+    const own = new Set(film.filter(({feature: f}) => f.sourceId != null).map(({feature: f}) => key(f))), openings = WaffleSpatial.create(film, p => p.box);
     const open = (model.flex?.exposed?.[side] || []).map(({points, bare}) => ({points, bare, box: A.bounds(points)}));
-    return ([x, y]) => {
-      const region = open.length ? model.flex.regionAt?.([x, y]) : null;
-      if (region && (region.mask[side] || !region.coverlay[side])) return !region.mask[side];
-      return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
+    const reached = ([x, y]) => {
+      const region = open.length ? model.flex.regionAt?.([x, y]) : null, masked = region?.mask[side];
+      if (region && !masked && !region.coverlay[side]) return true;
+      const top = !region || masked ? openings.query([x, y, x, y]).findLast(p => p.holds(x, y)) : null;
+      if (top && top.feature.polarity !== "clear") return true;
+      return !masked && open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
     };
+    return (f, points = [f.at]) => own.has(key(f)) || points.some(reached);
   }
   return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,

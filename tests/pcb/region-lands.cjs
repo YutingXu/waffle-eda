@@ -173,7 +173,7 @@ test("beside a flex with neither coverlay nor mask, the region that holds a poin
   // Of two flexible parts the one with more layers holds the overlap: with a coverlay, closed there, though the other has none.
   const two = board([via("a", 31, 5), via("b", 45, 5)], {stacks: {one: ["Top", ...INNER], two: INNER}, regions: [["two", rect(30, 0, 60, 30)], ["one", rect(0, 0, 32, 30)]]}), low = two.d.stackup.substacks[1];
   low.layers = low.layers.filter(l => l.type !== "Coverlay"); S.touch(two.d);
-  assert.deepEqual([..."ab"].map(id => FO.exposedAt(FO.analyse(two.p, two.d, {}), "Top")([two.d.items.find(i => i.id === id).x, 5])), [false, true]);
+  assert.deepEqual([..."ab"].map(id => FO.exposedAt(FO.analyse(two.p, two.d, {}), "Top")({at: [two.d.items.find(i => i.id === id).x, 5]})), [false, true]);
 });
 test("IPC-2581 has a net point for each face that the land of a hole shows on, on the layer that lies there", () => {
   // Side by side the rigid part, Inner 1 and Inner 2, Top and Inner 2, and Inner 1 alone: a pad, a covered and an open via in each.

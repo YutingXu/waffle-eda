@@ -801,7 +801,7 @@ globalThis.WaffleODB = (() => {
     files.set(root+"profile",shape.output());
     const featureIds=new Map(schema.layers.filter(l=>l.type!=="DIELECTRIC" && l.type!=="COMPONENT")
       .map(l=>[l,schema.layers.length*(index+1)+l.uid]));
-    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds);
+    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds,settings);
     const repeats=(model.panel?.instances||[]).filter(inst=>!inst.mirror).map(inst=>{
       const child=children.get(inst.board.id);
       const datum=F.originFor(child.model,settings), at=xy.raw(inst.T(datum));
@@ -845,11 +845,7 @@ globalThis.WaffleODB = (() => {
         const film=model.flex?.layers.find(f=>f.key===layer.key);
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
-        for (const opening of film?.openings||[]) {
-          const before=t.rows.length;
-          surface(t,pointRing(cwPoints(opening.poly),xy.raw));
-          fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
-        }
+        for (const opening of film?.openings||[]) surface(t,pointRing(cwPoints(opening.poly),xy.raw));
       } else if (layer.subtype==="STIFFENER") {
         const side=layer.side==="BOTTOM"?"Bottom":"Top";
         for (const st of rfStep?.stiffeners||[]) {

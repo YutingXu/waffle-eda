@@ -163,7 +163,7 @@ function assertStrict80(text) {
     {id: "j1", kind: "part", def: "def-tht", ref: "J1", value: "HDR", x: 20, y: 10, angle: 0, layer: "Top",
       pinNets: {"1": "GND", "2": LONG_NET_1, "3": ""}},
     // Tented top SMD testpoint (S1)
-    {id: "tp1", kind: "part", def: "def-tented-smd", ref: "TP1", value: "TP", x: 25, y: 10, angle: 0, layer: "Top",
+    {id: "tp1", kind: "part", def: "def-tented-smd", ref: "TP1", value: "TP", x: 25, y: 6, angle: 0, layer: "Top",
       pinNets: {"1": "GND"}},
     // Tented bottom SMD testpoint (S2)
     {id: "tp2", kind: "part", def: "def-tented-smd", ref: "TP2", value: "TP", x: 28, y: 10, angle: 0, layer: "Bottom",

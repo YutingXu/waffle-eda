@@ -438,10 +438,7 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
-    // A via net point is exposed where the solder mask film plots an opening for it, or the coverlay has one.
-    const exposed = {Top: FO.exposedAt(model, "Top"), Bottom: FO.exposedAt(model, "Bottom")}, opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
-    if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
-      for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
+    const exposed = options.phyNets !== false && {Top: FO.exposedAt(model, "Top", o), Bottom: FO.exposedAt(model, "Bottom", o)};
     // The faces of the board a land shows on: that of Top or Bottom, and for an inner layer those where it is the outer one of
     // the region its hole lies in, or of the whole stack.
     const regions = WaffleLayers.regionsOf(doc), holeKey = f => f.sourceId + "\0" + (f.instance ?? ""), centres = new Map(regions && model.drills.map(h => [holeKey(h), h.at]));
@@ -481,7 +478,7 @@ globalThis.WaffleIPC2581 = (() => {
           if (faces.length) {
             if (!phy.has(net)) phy.set(net, []);
             // (A pad on Top or Bottom is exposed; one on an inner layer only where it is opened.)
-            const via = isVia(f), tented = (via || faces[0] !== L.key) && !faces.some(face => opened.has(openingKey(face, f)) || exposed[face](f.at));
+            const via = isVia(f), tented = (via || faces[0] !== L.key) && !faces.some(face => exposed[face](f));
             phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }
