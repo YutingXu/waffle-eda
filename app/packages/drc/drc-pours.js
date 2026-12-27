@@ -543,25 +543,25 @@ globalThis.WaffleDRCPours = (() => {
   // Whether the board region of a drilled object lacks the layer (rules.js extract).
   const absent = (f, layer) => f.here?.includes(WaffleLayers.keyed(layer)) === false;
   // The drill of an object as a rule's scopes are asked about it by the pour: at its own middle, whichever land or wall was
-  // met, and through all its layers. That of a pad whose land is on this layer alone is on no other to a rule by layer; so
-  // is the wall of one drawn on a layer its region lacks.
-  function barrelOf(K, f, layer) {
-    const s = K.clearanceSubject(f), {at, core, radius, box} = f.planeHole, own = K.layerSpan(s.item, f.parent), idx = WaffleLayers.index(layer);
-    const here = s.kind === "pad" && own[0] === idx && own[1] === idx && (!f.wall || absent(f, layer));
-    return {...s, ck: "hole", at, layer: s.item?.layer || null, span: here ? own : WaffleLayers.holeSpan(s.item, f.parent), pieces: undefined, core, radius, box};
+  // met, and through all its layers. That of a pad drawn on the layer idx alone (landed) is on no other to a rule by layer.
+  function barrelOf(K, f, idx, landed) {
+    const s = K.clearanceSubject(f), {at, core, radius, box} = f.planeHole, own = K.layerSpan(s.item, f.parent);
+    const alone = landed && s.kind === "pad" && own[0] === idx && own[1] === idx;
+    return {...s, ck: "hole", at, layer: s.item?.layer || null, span: alone ? own : WaffleLayers.holeSpan(s.item, f.parent), pieces: undefined, core, radius, box};
   }
   // A land without the part of the wall past it (exposed in rules.js, the last piece), which has a gap of its own.
   function landOnly(f) {
     const pieces = f.pieces.slice(0, -1), box = f.box.map((_, k) => Math[k < 2 ? "min" : "max"](...pieces.map(q => q.box[k])));
     return {...f, pieces, box};
   }
-  // The object as the pour asks about it: a land of a drilled pad on all its pad's layers, whichever of a stack it is; the
-  // hole that a back-drill left of a plated one (the copper of its net is gone there) as one of no net; an unplated hole
-  // with a land here (landed) where its pad is, not where the drill goes.
+  // The object as the pour asks about it: a land of a drilled pad on all its pad's layers, whichever of a stack it is, and
+  // that of a via of one land on all the via's; the hole that a back-drill left of a plated one (the copper of its net is
+  // gone there) as one of no net, but where the region lacks the layer; an unplated hole with a land here (landed) where
+  // its pad is, not where the drill goes.
   function askedAs(K, f, layer, landed) {
     const s = K.clearanceSubject(f);
-    if (f.ck === "hole" && f.plated !== false) return {...s, net: ""};
-    if (f.ck === "hole" ? landed : s.kind !== "via" && f.kind === "pad" && f.item.drill > 0) return {...s, layer: s.item.layer || null, span: K.layerSpan(s.item, f.parent)};
+    if (f.ck === "hole" && f.plated !== false) return absent(f, layer) ? s : {...s, net: ""};
+    if (f.ck === "hole" ? landed : s.kind === "via" ? !K.layeredVia(s.item) : f.kind === "pad" && f.item.drill > 0) return {...s, layer: s.item.layer || null, span: K.layerSpan(s.item, f.parent)};
     return f;
   }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
@@ -733,14 +733,15 @@ globalThis.WaffleDRCPours = (() => {
     function against(r, idx, rings, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
       if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
-      // (a hole of another net with a land on this layer: the land's finding covers it)
-      const landed = hole && LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]);
-      if (landed && f.net !== net) return false;
+      // landed: with a land on this layer, or drawn with one where its region lacks the layer. (A hole of another net with
+      // one: the land's finding covers it.)
+      const landed = hole ? LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]) : !f.wall || absent(f, r.layer);
+      if (hole && landed && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
       // A drilled object passing through an internal plane has no land there: the plane keeps its clearance from the
       // barrel, as the pour engine cuts it. The Clearance rule's cells for pads and vias govern positive pours, not planes.
       const plane = f.planeHole ? planeOf(r) : null, wall = f.exposed && !plane, land = wall ? landOnly(f) : f, foreign = on.clearance && rec.net !== net;
-      const drilled = foreign && f.planeHole && scoped ? C.clearanceRule(pour, barrelOf(K, f, r.layer)) : null;
+      const drilled = foreign && f.planeHole && scoped ? C.clearanceRule(pour, barrelOf(K, f, idx, landed)) : null;
       const rule = !foreign ? null : drilled && (plane || f.wall) ? drilled : C.clearanceRule(pour, scoped ? askedAs(K, land, r.layer, landed) : f), touches = on.short && !hole;
       if (!rule && !touches) return false;
       const need = !rule ? 0 : plane ? planeNeed(K, rule, plane) : pourGap(K, rule, f);

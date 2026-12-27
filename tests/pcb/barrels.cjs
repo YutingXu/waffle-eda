@@ -572,6 +572,15 @@ test("a rule by layer is asked of the wall of a pad with its land on one layer b
     assert.deepEqual(seen.map(v => [+v.actual.toFixed(3), v.required, v.ruleName]), hits ? [[.3, .5, "Own"]] : [], `${source}, in a part ${part}`);
   }
 });
+test("a rule by layer reads the hole of a pad with its land on the pour's layer alone as on that layer, past its land and in a plane too", () => {
+  const forms = {"a pad": {}, "a land as wide as its hole": {w: DRILL, h: DRILL}, "a slot across its land": {w: 1.2, h: 1.2, slotLength: 2, slotAngle: 20}, "an unplated hole": {plated: false}, "an unplated hole wider than its land": {plated: false, w: .6, h: .6}};
+  each(Object.fromEntries(Object.entries(forms).map(([name, more]) => [name, {...pad, layer: LAYER, ...more}])), (hole, o, name) => {
+    for (const layer of ["Top", LAYER]) for (const [gap, base] of [[.12, .4], [.6, .2]]) for (const cell of [false, true]) for (const net of ["A", "B"]) for (const more of [{}, {powerPlane: {sourceLayer: "PLANE1"}}]) {
+      const rules = scopedTo(`object on layer '${layer}'`, gap, cell ? {objects: {[R.kit.clearKey("poly", "hole")]: gap + .05}} : {}); rules.list.filter(r => r.type === "clearance")[1].gap = base;
+      assert.deepEqual(verify(fill(board(hole, [pour(net, more)], {...o, rules}))).map(v => [v.what, v.actual, v.required]), [], `${name}, a ${more.powerPlane ? "plane" : "pour"} of ${net}, ${gap} over ${base} on ${layer}, hole ${cell}`);
+    }
+  });
+});
 test("a rule by distance is asked of a land and of the wall past it each for itself, as the pour asks it", () => {
   const anchor = (x, y) => ({id: "U1P", kind: "part", def: "anchor", ref: "U1", x, y, angle: 0, layer: "Top", value: "", pinNets: {}}), item = EXPOSED["a pad with its land off the hole"];
   for (const part of [false, true]) for (const [x, y] of [[7.35, 10], [12.65, 10], [12.65, 7.5]]) for (const within of [1.6, 1.75, 1.9, 2.05, 2.2, 2.35, 2.5, 2.95]) for (const [gap, base] of [[.5, .2], [.2, .5]]) {
@@ -619,6 +628,12 @@ test("poured copper at a free via with no land on one layer is found, whatever i
     const small = {kind: "via", layer: "Multi", diameter, drill: .3, stackMode: "full", padStack: {[LAYER]: {diameter: 0}}}, b = board(small, [pour(net)]), without = b.d.items.shift(); fill(b); b.d.items.unshift(without);
     for (const g of b.d.pcbDrawing.pours) g.source = "altium";
     const seen = verify(b).filter(v => v.type !== "short"); assert.deepEqual(seen.map(v => [v.what, v.actual]), [["Hole clearance", 0]], `${diameter}, ${net}`); assert.equal(whole(b).filter(v => v.type === "short").length, net ? 1 : 0);
+  }
+});
+test("copper over the land and the hole of a via is one finding, whatever its land on another layer", () => {
+  for (const top of [1.6, DRILL]) {
+    const b = board({...via, stackMode: "full", padStack: {Top: {diameter: top}}}, []); b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(10, 9, 12, 11)], LAYER, "B", {source: "altium"})]};
+    assert.deepEqual(verify(b).filter(v => v.type !== "short").map(v => [v.what, v.actual]), [["Pour clearance", 0]], `a land of ${top} on Top`);
   }
 });
 test("a hole is still measured from a wall that keeps only the gap of its own cell", () => {
@@ -730,12 +745,15 @@ test("same-net spacing, layer-to-layer clearance and the board edge see the wall
     const b = board(hole, [], {...o, rules: add("boardOutlineClearance", {gap: .3})}); b.d.outline = rect(9.5, 0, 20, 20); assert.deepEqual(seen(b, "boardOutlineClearance").filter((d, k) => !k), [.1], name + ": the edge");
   });
 });
-test("a land outside the board is told of, though its hole is inside", () => {
+test("a land outside the board is told of, though its hole is inside, and a hole outside it, though its land is inside", () => {
   const rows = own => ({...pad, w: 1.2, h: 1.2, drill: .4, stackMode: "full", padStack: {Top: own, "Inner 1": {w: 0, h: 0}, [LAYER]: {w: 0, h: 0}, Bottom: {w: 1, h: 1, x: 8.4, y: 10}}});
   for (const own of [{w: 0, h: 0}, {w: 1.2, h: 1.2}]) {
     const rules = R.migrate(R.defaults()); rules.list.push({...R.make("boardOutlineClearance"), gap: .2}); const b = board(rows(own), [], {rules}); b.d.outline = rect(9.3, 5, 20, 20);
     assert.deepEqual(whole(b).filter(v => v.type === "boardOutlineClearance").map(v => [v.actual, / outside the board outline$/.test(v.title)]), [[0, true]], json(own));
   }
+  const none = {w: 0, h: 0}, rules = R.migrate(R.defaults()); rules.list.push({...R.make("boardOutlineClearance"), gap: .2});
+  const b = board({...pad, drill: .4, stackMode: "full", padStack: {Top: {w: 1, h: 1, x: 12.1, y: 10}, "Inner 1": none, [LAYER]: none, Bottom: none}}, [], {rules}); b.d.outline = rect(10.9, 5, 20, 20);
+  assert.deepEqual(whole(b).filter(v => v.type === "boardOutlineClearance").map(v => [v.actual, / outside the board outline$/.test(v.title)]), [[0, true]], "the hole");
 });
 
 let failed = 0;

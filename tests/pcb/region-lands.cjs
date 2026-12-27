@@ -354,6 +354,28 @@ test("a pour keeps the gap of a rule for the hole's net from its wall over the s
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], name);
   }
 });
+test("a pour and the rule check ask one rule of a via whose region lacks some of its layers", () => {
+  const scoped = (b, source, gap, base) => { const book = copy(rules(b)), plain = book.list.find(r => r.type === "clearance"); book.list.unshift({...copy(plain), id: "own", name: "Own", priority: 1, gap, scope: {languageVersion: 1, source}}); plain.gap = base; WaffleRules.store(b.d, b.p, book); S.touch(b.d); return b; };
+  const seen = b => WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations.map(v => [v.what, +v.actual.toFixed(3), v.required]);
+  const LIB = more => [...LIBRARY, {...copy(LIBRARY[0]), id: "VIA", name: "VIA", footprint: {name: "VIA", shapes: [], pads: [{kind: "via", number: "1", layer: "Multi", x: 0, y: 0, w: 1.2, h: 1.2, diameter: 1.2, drill: .6, ...more}]}}];
+  const hole = (part, x, more = {}) => part ? comp("h", "VIA", x, 15, {}, "H") : via("h", x, 15, {diameter: 1.2, drill: .6, ...more}, "H");
+  for (const part of [false, true]) {
+    // Through all its layers, though it has lands on the region's alone.
+    for (const source of ["object where multilayer", "via where multilayer", "object on layer 'Bottom'"]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const b = scoped(board([hole(part, 45), pour("p", "Inner 2", "X", undefined, {clearance: undefined})], {library: LIB()}), source, gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `${source}, ${gap} over ${base}, in a part ${part}`);
+      if (gap < base) continue;
+      b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(45.9, 14, 48, 16)], "Inner 2", "X", {source: "altium"})]};
+      assert.deepEqual(seen(b), [["Pour clearance", .3, .5]], `copper of a file, ${source}, in a part ${part}`);
+    }
+    // Over the seam its hole has its net where the region lacks the layer, back-drilled there or not.
+    for (const net of ["X", ""]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const more = {stackMode: "full", padStack: {Top: {diameter: 1.3}}, backdrill: {from: "bottom", toLayer: "Inner 2", diameter: .8}};
+      const b = scoped(board([hole(part, 30.2, more), pour("p", "Bottom", net, undefined, {clearance: undefined})], {library: LIB(more)}), "object where net.name = 'H'", gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `back-drilled at the seam, a pour of ${net || "no net"}, ${gap} over ${base}, in a part ${part}`);
+    }
+  }
+});
 // (The signatures are those the version before gave the pour, which took the rule for another layer there.)
 test("a rule by layer reads the wall of a pad drawn on a layer its region lacks as on that layer", () => {
   const before = {X: "5:440e92e3227b2307", H: "5:5a2749d316260517"}, made = net => {

@@ -111,6 +111,12 @@ for(const [land,want] of [[0,0],[.4,1],[.8,1]]){
     {id:"tBot",kind:"track",net:"V",points:[[38,25],[41,25]],width:.2,layer:"Bottom"});
   assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).violations.filter(v=>v.check==="teardrop").length,want,"a land of "+land);
 }
+// A via in a flex region that lacks a layer has no land there: a track on it that ends at the via takes no teardrop.
+for(const [layer,want] of [["Inner 1",0],["Top",1]]){
+  const doc=board();
+  doc.items.push({id:"v",kind:"via",x:45,y:25,diameter:.8,drill:.4,net:"V"},{id:"t",kind:"track",net:"V",points:[[42,25],[45,25]],width:.2,layer});
+  assert.equal(R.drc(doc,new Map(),rules,{types:["flexRouting"]}).violations.filter(v=>v.check==="teardrop").length,want,"on "+layer);
+}
 // The checks cut copper by region and by bend zone.
 const run=(doc,types,lib=new Map(),set=rules)=>R.drc(doc,lib,set,{types}).violations.map(v=>({...v,text:v.title+" | "+(v.detail||v.actual)}));
 const track=(id,points,layer="Top",net="S",width=.2)=>({id,kind:"track",net,points,width,layer});
@@ -182,6 +188,14 @@ const ids=list=>[...new Set(list.map(v=>v.id))].sort();
   assert.match(at("sm","Top","Top").join(),/^error: .*same side/);
   assert.match(at("pad","Top","Top").join(),/^error: Pad .*same side/);
   assert.deepEqual(at("pad","Top","Bottom"),[]);
+  // A via is one pad of its component, with one circle through all its layers or a land for each.
+  const flexed=pads=>{const doc=board();doc.items=[{id:"X",kind:"part",def:"x",ref:"U1",value:"",x:45,y:15,angle:0,pinNets:{},layer:"Top"}];return run(doc,["stiffener"],new Map([["x",{id:"x",name:"X",footprint:{shapes:[],pads}}]]),set).map(v=>v.text).join();};
+  const vias=[-1,0,1].map(y=>({kind:"via",number:String(y+4),layer:"Multi",x:0,y,w:.6,h:.6,diameter:.6,drill:.3})),min=rule.minPads;
+  for(const more of [{},{shape:"square"},{stackMode:"full",padStack:{Top:{diameter:.7}}}]){
+    const pads=[...sm.footprint.pads,...vias.map(v=>({...v,...more}))];
+    rule.minPads=6;assert.equal(flexed(pads),"");rule.minPads=5;assert.match(flexed(pads),/5-pad component in flex/);
+  }
+  rule.minPads=min;
   // The stiffener's edge beyond the pads, when the rule asks for it.
   assert.deepEqual(at("sm","Top","Bottom",1,1.2),[]);assert.match(at("sm","Top","Bottom",1,.6).join(),/^error: Component J1 at Stiffener 1 \| 0\.6/);
   assert.deepEqual(at("sm","Top","Bottom",0,.6),[]);
