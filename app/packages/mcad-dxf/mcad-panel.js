@@ -42,6 +42,12 @@ globalThis.WaffleMCADPanel = (() => {
     const d = board(), project = host.project(), current = capture();
     return {board: d, project, current: () => current() && project.documents.includes(d)};
   }
+  // An export's board, held through a change of tab. here(): its project and draft are still in front.
+  function source() {
+    const PS = G.WaffleProjectSession, d = board(), project = host.project(), previous = MC().peek(d)?.baseline, current = PS.capture(host, {revision: true});
+    const check = G.WaffleProjectSession.exportCheck(() => current() && project.documents.includes(d) && MC().peek(d)?.baseline === previous);
+    return {board: d, project, previous, check, here: PS.capture(host, {object: false})};
+  }
   const nowISO = () => new Date().toISOString().slice(0, 19);
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + (n === 1 ? w : w + "s");
   const motion = () => G.WaffleMotion;
@@ -65,11 +71,12 @@ globalThis.WaffleMCADPanel = (() => {
     return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
   const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
-  async function exchange(id, {project, board: d, current}, options) {
+  async function exchange(id, {project, board: d, check}, options) {
     const client = await translator();
-    if (!current()) return null;
+    check();
     const provenance = G.WaffleImportReports?.provenance();
     const r = await client.export(id, project, {documentId:d.id, ...options, provenance});
+    check();
     return {...r.files[0], ...r.details, files:r.files};
   }
   // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
@@ -88,36 +95,34 @@ globalThis.WaffleMCADPanel = (() => {
   const exportBaseline = () => exportIDX("baseline");
   const exportChanges = () => exportIDX("changes");
   async function exportIDX(mode) {
-    const selected = target(), d = selected.board, previous = MC().peek(d)?.baseline;
+    const selected = source(), {board: d, previous, check} = selected;
     const changes = mode === "changes";
     if (changes && !previous) { notice("Export IDX changes", "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.", exportBaseline, "Export baseline…"); return; }
     const r = await exchange("idx", selected, {date:nowISO(), mode, captureBaseline:true});
-    if (!r || !selected.current() || MC().peek(d)?.baseline !== previous) return;
     if (changes && !r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
     if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
-    if (!selected.current() || MC().peek(d)?.baseline !== previous) return;
-    if (host.edit(() => { MC().store(d).baseline = r.baseline; }, changes ? "Export IDX changes" : "Export IDX baseline", record(d)) === false) return say(host.lastInfo());
+    check(); // an edit during the save: this file's baseline is not the board's
+    if (host.edit(() => { MC().store(d).baseline = r.baseline; }, changes ? "Export IDX changes" : "Export IDX baseline", record(d), {documents: [d.id]}) === false) return say(host.lastInfo());
     if (changes) say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
     else say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
   async function exportResponse() {
-    const selected = target(), d = selected.board;
+    const selected = source(), d = selected.board;
     if (!(MC().peek(d)?.inbox || []).some(x => (x.status === "accepted" || x.status === "rejected") && x.ident?.number)) {
       notice("Export IDX response", "A response answers a file received from MCAD. Import its changes, accept or reject them in the MCAD panel, then export the response.", importChanges, "Import MCAD changes…");
       return;
     }
     const r = await exchange("idx", selected, {date:nowISO(), mode:"response"});
-    if (r && selected.current() && await host.exportFile(r.name, r.text) && selected.current()) say("Exported " + r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "") + ".");
+    if (await host.exportFile(r.name, r.text) && selected.here()) say("Exported " + r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "") + ".");
   }
   async function exportIDF() {
-    const selected = target(), r = await exchange("idf", selected, {date:new Date().toISOString()});
-    if (!r || !selected.current()) return;
+    const selected = source(), r = await exchange("idf", selected, {date:new Date().toISOString()});
     // The two files are one export. Once saving starts, finish the same translated pair.
     const [emn, emp] = r.files;
     if (!await host.exportFile(emn.name, emn.text)) return;
-    if (!await host.exportFile(emp.name, emp.text) || !selected.current()) return;
+    if (!await host.exportFile(emp.name, emp.text) || !selected.here()) return;
     say("Exported " + emn.name + " and " + emp.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.packages, "package") + ".");
   }
 
@@ -467,11 +472,7 @@ globalThis.WaffleMCADPanel = (() => {
     } else { hover = null; host?.invalidate?.(); }
     return on;
   }
-  async function run(fn) {
-    const current = capture(false);
-    try { await fn(); }
-    catch (e) { if (current()) say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message); }
-  }
+  const run = fn => G.WaffleProjectSession.attempt(host, fn, e => say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message));
 
   function attach(h) {
     host = h;

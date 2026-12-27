@@ -538,29 +538,35 @@ globalThis.WafflePanelUI = (() => {
         body.append(form, cadPane);
 
         // Footer: the Export menu and New panel at the start, with the status; Export fab ZIP… at the end.
-        async function save(fileName, data) { const ok = await WaffleIO.exportFile(fileName, data); if (ok) statusText.textContent = "Exported " + fileName + "."; }
+        // The status is the last export's answer; a cancelled one has none.
+        const exporting = make => async () => {
+          statusText.textContent = "";
+          try {
+            const [fileName, data, notes = ""] = await make();
+            if (await WaffleIO.exportFile(fileName, data)) statusText.textContent = "Exported " + fileName + "." + notes;
+          } catch (e) { if (e?.name !== "AbortError") statusText.textContent = e.message; }
+        };
         const now = () => new Date();
         const exportMenuBtn = K.menuButton("Export", () => [
-          {label: "Panel drawing (SVG)…", run: async () => { try { const r = PN().drawing(host.project(), cur(), {date: now()}); await save(r.name, r.content); } catch (e) { statusText.textContent = e.message; } }},
-          {label: "Order notes (.txt)…", run: async () => { try { const r = PN().orderNotes(host.project(), cur(), {date: now()}); await save(globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", r.text); } catch (e) { statusText.textContent = e.message; } }},
-          {label: "3D model (STEP)…", run: async () => {
-            const target = cur(), unchanged = WaffleProjectSession.capture(host, {revision:true});
-            try {
-              if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
-              if (closed || !unchanged() || docById(pid) !== target) return;
-              const r = PN().step(host.project(), target, {format:"step"});
-              await save(r.name, r.data);
-            } catch (e) { statusText.textContent = e.message; }
-          }}
+          {label: "Panel drawing (SVG)…", run: exporting(() => { const r = PN().drawing(host.project(), cur(), {date: now()}); return [r.name, r.content]; })},
+          {label: "Order notes (.txt)…", run: exporting(() => [globalThis.WaffleFabOutputs.baseName(cur().name) + "-Order-Notes.txt", PN().orderNotes(host.project(), cur(), {date: now()}).text])},
+          {label: "3D model (STEP)…", run: exporting(async () => {
+            const PS = WaffleProjectSession, target = cur(), unchanged = PS.capture(host, {revision:true});
+            const check = PS.exportCheck(() => unchanged() && docById(pid) === target, {signal: {get aborted() { return closed; }}});
+            if (!globalThis.WaffleSTEP) await WaffleLazy.need("WaffleSTEP");
+            check();
+            const r = PN().step(host.project(), target, {format:"step"});
+            return [r.name, r.data];
+          })}
         ]);
         const footFrag = tDoc().createDocumentFragment ? tDoc().createDocumentFragment() : pel("div");
         const footStart = pel("div", null, "ui-split-foot-start");
         footStart.append(exportMenuBtn, K.button("New panel", {run: () => open(host, {create: true})}), status);
         const actions = pel("div", null, "ui-split-foot-end");
-        actions.append(K.button("Export fab ZIP…", {variant: "primary", run: async () => {
-          try { const r = PN().build(host.project(), cur(), {date: now()}); await save(r.name, globalThis.WaffleFabOutputs.zip(r)); if (r.warnings.length) statusText.textContent += " " + WaffleI18n.plural(r.warnings.length, "note") + " in the readme."; }
-          catch (e) { statusText.textContent = e.message; }
-        }}));
+        actions.append(K.button("Export fab ZIP…", {variant: "primary", run: exporting(() => {
+          const r = PN().build(host.project(), cur(), {date: now()});
+          return [r.name, globalThis.WaffleFabOutputs.zip(r), r.warnings.length ? " " + WaffleI18n.plural(r.warnings.length, "note") + " in the readme." : ""];
+        })}));
         footFrag.append(footStart, actions);
 
         function pick(i) { state.sel = i.row + "," + i.col; state.tab = null; refresh(); refreshInspector(); H.redraw(); }

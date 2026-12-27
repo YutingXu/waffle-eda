@@ -218,12 +218,16 @@
     const current = () => {
       if (!sameWorkspace()) return false;
       if (spec.workspaceRead === true) return true;
-      if (project !== host.project() || revision !== host.revision() || documentId !== host.currentId()) return false;
+      if (project !== host.project() || revision !== host.revision()) return false;
+      if (spec.kind === "output") return true; // made for the document and selection it was called with
+      if (documentId !== host.currentId()) return false;
       const now = host.selection();
       return now.length === selection.length && now.every((id, index) => id === selection[index]);
     };
+    const check = spec.kind === "output" ? G.WaffleProjectSession.exportCheck(current) :
+      message => { if (!current()) throw Object.assign(Error(message), {code:"stale_source"}); };
     const proposalAPI = spec.kind === "edit" ? await L.need("WaffleProposal") : null;
-    if (!current()) throw Object.assign(Error("The project or selection changed while opening this command."), {code:"stale_source"});
+    check("The project or selection changed while opening this command.");
     const signal = {get aborted() {return !current();}};
     async function planCommand(id, args, input = {}) {
       const {descriptor:target, spec:command} = B.resolve(id, "macro");
@@ -238,17 +242,16 @@
       signal, plan:planCommand,
       documentId, selection}, async (receipt, {ops, file, commit}) => {
       const stateWrite = spec.kind === "state" && mode === "write", transitioned = stateWrite && spec.editorTransition === true;
-      if (!transitioned && !(stateWrite ? sameWorkspace() : current()))
-        throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
+      if (!transitioned && !(stateWrite && sameWorkspace())) check("The project changed during this Butter command.");
       if (ops?.length) {
         const proposal = proposalAPI.guarded(project, receipt.command, ops);
         await proposalAPI.ready(proposal);
-        if (!current()) throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
+        check("The project changed during this Butter command.");
         const prepared = proposalAPI.prepare(project, proposal, G.Waffle.validate);
         if (mode === "write") {
           if (allowWrite && options.beforeCommit) {
             options.beforeCommit();
-            if (!current()) throw Object.assign(Error("The project changed before applying this Butter command."), {code:"stale_source"});
+            check("The project changed before applying this Butter command.");
           }
           let edit;
           const accepted = prepared.apply((change, touched, scope) => edit = host.edit(change, spec.title, touched, scope));

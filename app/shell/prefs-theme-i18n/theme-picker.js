@@ -248,11 +248,12 @@ globalThis.WaffleThemePicker = (() => {
     };
     f.click();
   }
-  function exportFile(id = T.effectivePreset()) {
+  async function exportFile(id = T.effectivePreset()) {
+    status("");
     try {
       const name = (Lib().get(id)?.doc.name || "theme").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".waffle-theme.json";
       const text = Lib().exportJSON(id), H = host();
-      if (H?.exportFile) H.exportFile(name, text);
+      if (H?.exportFile) { if (await H.exportFile(name, text) === false) return; }
       else { const a = el("a"), url = URL.createObjectURL(new Blob([text], {type: "application/json"})); a.href = url; a.download = name; doc.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
       status(t("themes.exported_file", {file: name}));
     } catch (e) { status(t("themes.export_failed_why", {why: e.message}), true); }

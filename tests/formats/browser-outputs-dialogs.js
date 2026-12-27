@@ -3,6 +3,7 @@
 // The output dialogs on the one builder (Export PDF, Print, Apply fab profile, Fab profiles, Fabrication outputs,
 // Export 3D model, Export Altium project, the IDX notices, Open Altium project): each primary does its own work and
 // no other, Cancel and Escape write nothing, Enter in a field starts no export, and a picked row keeps the focus.
+// Every export answers an edit that lands in it, a cancelled save and a failed one alike (WaffleProjectSession.exportCheck, attempt).
 // node tests/formats/browser-outputs-dialogs.js
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -184,12 +185,15 @@ module.exports = async function outputDialogs(browser) {
     console.log("PASS Export Altium project (ASCII): counts pluralise and Export… writes the ZIP");
 
     // The design is copied when the worker is free. An edit meanwhile: neither dialog writes files under the old review.
-    const editWhile = async (action, opened) => {
+    const edit = () => { const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += 1; }); };
+    const editWhile = async (action, opened, during = edit) => {
       await page.evaluate(() => { const free = new Promise(resolve => { window.__free = resolve; }); window.__asked = false;
         window.__gesture = WaffleNavHost.afterWorkspaceGesture; WaffleNavHost.afterWorkspaceGesture = async copy => { window.__asked = true; await free; return copy(); }; });
-      await run(action); await opened?.();
+      if (action) await run(action);
+      await opened?.();
       await page.waitForFunction(() => window.__asked);
-      await page.evaluate(() => { const part = WaffleNavHost.doc().items.find(i => i.kind === "part"); WaffleNavHost.edit(() => { part.x += 1; }); WaffleNavHost.afterWorkspaceGesture = window.__gesture; window.__free(); });
+      await page.evaluate(during);
+      await page.evaluate(() => { WaffleNavHost.afterWorkspaceGesture = window.__gesture; window.__free(); });
     };
     await editWhile("export-altium");
     d = top();
@@ -205,6 +209,103 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual((await written()).exports, []);
     await page.keyboard.press("Escape"); await closed();
     console.log("PASS an edit while an export waits for its worker: nothing is written");
+
+    // Every other export that an edit lands in writes nothing, says so and stays usable; one whose save the user cancels
+    // says nothing; a failed one names the reason. Then it writes its files.
+    await page.evaluate(() => {
+      WaffleNavHost.edit(() => { WaffleMCAD.store(WaffleNavHost.doc()).inbox = [{id: "a1", ident: {number: "1"}, status: "accepted"}]; });
+      const {exportFile, printPDF} = WaffleHost, answer = write => (...file) => {
+        if (window.__disk === "cancelled") return Promise.resolve(false);
+        if (window.__disk) return Promise.reject(Error(window.__disk));
+        return write(...file);
+      };
+      Object.assign(WaffleHost, {exportFile: answer(exportFile), printPDF: answer(printPDF)});
+    });
+    const disk = answer => page.evaluate(answer => { window.__disk = answer; }, answer);
+    const CHANGED = "The design changed. Export again.", info = page.locator("#status");
+    const total = async () => { const {exports, prints} = await written(); return exports.length + prints.length; };
+    const wrote = async (count, why) => {
+      for (const until = Date.now() + 20000; !await page.evaluate(n => window.__exports.length + window.__prints.length >= n, count);) { assert.ok(Date.now() < until, why); await page.waitForTimeout(50); }
+      assert.equal(await total(), count, why);
+    };
+    // An export on the page, which no worker takes: during() runs once the page says so (when), or as soon as it starts.
+    const onPage = (press, during, when) => press.evaluate((b, [during, when]) => {
+      const act = Function("return (" + during + ")()");
+      if (when) new MutationObserver((_, seen) => { if (document.querySelector(when)) { seen.disconnect(); act(); } }).observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true});
+      b.click();
+      if (!when) act();
+    }, [String(during), when]);
+    await page.evaluate(async () => {
+      WafflePrefs.set("butter.savedViews", true);
+      await (await WaffleLazy.need("WaffleButterEditor")).apply("butter.savedViews.capture", {name: "Board"});
+    });
+    const views = page.locator(".panel-views [data-pane=views]"), dxfTool = page.locator(".bsh-dialog");
+    const preparing = ".panel-views [data-pane=views] .ui-progress";
+    // An export outside a dialog's footer: where it is, its button and its message line.
+    const FAB_FILE = {ready: () => top().getByRole("tab", {name: "Files"}).click(), press: () => top().getByRole("listitem").filter({hasText: ".GTL"}).getByRole("button")};
+    const DXF = {press: () => dxfTool.locator(".bsh-primary"), status: () => dxfTool.locator(".bsh-message"), close: () => page.locator("#dock-tab-board-shape").press("Delete")};
+    const VIEWS = {press: () => views.getByRole("button", {name: "Export PDF…"}), status: () => views.locator(".docs-notice-slot"), close: () => run("butter.savedViews.panel")};
+    const NOTES = {close: () => page.getByRole("dialog", {name: "Export notes"}).getByRole("button", {name: "Done"}).click()};
+    // [action, its button (none: the command exports at once), files, on the page: what shows that it has started, place]
+    for (const [action, button, count, started, place = {}] of [["export-pdf", "Export PDF…", 1, ""], ["export-pdf", "Print…", 1, ""], ["fab", "Export fab ZIP", 1], ["fab", "Export", 1, undefined, FAB_FILE], ["step", "Export…", 1],
+      ["export-dxf", "Export DXF…", 1, undefined, DXF], ["butter.savedViews.panel", "Export PDF…", 1, preparing, VIEWS], ["export-ipc356", null, 1], ["export-idf", null, 2], ["export-idx-baseline", null, 1], ["export-idx-response", null, 1],
+      ["export-netlist-kicad", null, 1], ["export-kicad-sym", null, 1, undefined, NOTES], ["export-schlib", null, 1]]) {
+      const label = action + (button ? " " + button : "");
+      const surface = button && !place.status && top(), status = place.status?.() ?? (button ? surface.locator(".ui-dialog-status") : info);
+      const press = place.press?.() ?? (button && foot(surface).getByRole("button", {name: button, exact: true}));
+      const says = (text, why) => status.filter({hasText: text}).waitFor().catch(async () => assert.fail(label + " " + why + ": " + JSON.stringify(await status.allTextContents())));
+      if (button) { await run(action); await place.ready?.(); await press.waitFor(); await page.waitForTimeout(300); }
+      const start = () => button ? press.click() : run(action);
+      if (started === undefined) await editWhile(null, start);
+      else await onPage(press, edit, started);
+      await says(CHANGED, "says that the design changed");
+      assert.equal(await total(), 0, label + " writes nothing of a changed design");
+      await disk("The disk is full.");
+      await start(); await says("The disk is full.", "names the reason of a failure");
+      await disk("cancelled");
+      await page.evaluate(() => { WaffleNavHost.info("At rest"); WaffleToast.show("At rest"); });
+      await start(); await page.waitForTimeout(1500);
+      assert.equal(await info.textContent(), "At rest", label + " says nothing when it is cancelled");
+      if (button) assert.doesNotMatch((await status.allTextContents()).join(""), /Working|Generating|cancel|changed|Exported|disk/i, label + " says nothing when it is cancelled");
+      assert.equal(await page.locator(".ui-toast").textContent(), "At rest", label + " shows no toast when it is cancelled");
+      await disk(null);
+      await start();
+      await wrote(count, label + " writes its files once");
+      if (button) assert.doesNotMatch((await status.allTextContents()).join(""), /changed|disk/i, label + " leaves no earlier answer");
+      if (place.close) await place.close();
+      else if (button) { if (await surface.count()) await page.keyboard.press("Escape"); await closed(); }
+    }
+    console.log("PASS every export: an edit during it writes nothing and is said, a cancelled one is silent, a failure names its reason");
+
+    // A choice changed during an export: it is said, and the preview that follows the choice does not take that away.
+    await run("export-pdf");
+    const pages = top().locator(".ui-dialog-status").filter({hasText: /^\d+ pages?/}), footer = top().getByRole("checkbox", {name: "Board footer and scale bar"});
+    await pages.waitFor();
+    await footer.evaluate(box => { window.__footer = box; });
+    await onPage(foot(top()).getByRole("button", {name: "Export PDF…"}), () => window.__footer.click());
+    await page.waitForTimeout(2000);
+    assert.equal(await top().locator(".ui-dialog-status").textContent(), "The output settings changed. Export again.");
+    assert.equal(await total(), 0);
+    await footer.click(); await pages.waitFor();
+    await page.keyboard.press("Escape"); await closed();
+
+    // Another tab, document or selection is no change of the design: the file is written.
+    const sheet = async () => { await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id); };
+    const board = () => page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "pcb").id));
+    await run("export-dxf");
+    await editWhile(null, () => DXF.press().click(), () => document.querySelector("#bsh-tab-dims").click());
+    await wrote(1, "the DXF is written after a switch to another tab of the tool");
+    await DXF.status().filter({hasText: /^Exported/}).waitFor();
+    await dxfTool.getByRole("tab", {name: "Export DXF"}).click();
+    await editWhile(null, () => DXF.press().click(), sheet);
+    await wrote(1, "the DXF is written after a switch to the schematic");
+    await info.filter({hasText: /^Exported/}).waitFor();
+    await board(); await DXF.close();
+    await run("butter.savedViews.panel"); await VIEWS.press().waitFor(); await page.waitForTimeout(300);
+    await onPage(VIEWS.press(), async () => { WaffleNavHost.select([WaffleNavHost.doc().items.find(i => i.kind === "part").id]); await WaffleNavHost.selectDocument(WaffleNavHost.documentRefs().find(d => d.kind === "schematic").id); }, preparing);
+    await wrote(1, "the saved views are written after another selection and document");
+    await board(); await VIEWS.close();
+    console.log("PASS a changed choice during an export stays said; another tab, document or selection does not stop one");
 
     // Apply fab profile: Enter and Space pick a row and keep the focus on it; Cancel applies nothing; Apply profile applies.
     const revision = () => page.evaluate(() => WaffleNavHost.revision());
@@ -316,6 +417,14 @@ module.exports = async function outputDialogs(browser) {
       await closed();
     }
     console.log("PASS Fabrication outputs and Export 3D model name the board chosen");
+
+    // A project left during an export: its answer is not shown in the next one.
+    await editWhile("export-netlist-kicad", undefined, () => WaffleNavHost.replaceProject({...structuredClone(WaffleNavHost.project()), id: WaffleUUID.next(), name: "Another"}, {force: true, dirty: false}));
+    assert.equal(await page.evaluate(() => WaffleNavHost.project().name), "Another");
+    await page.waitForTimeout(1500);
+    assert.deepEqual((await written()).exports, []);
+    assert.doesNotMatch(await page.locator("#status").textContent(), /Export again/);
+    console.log("PASS an export of a project that was left says nothing in the next one");
 
     // A live edit can introduce the first scoped rule after the dialog took its snapshot.
     await openDemo();

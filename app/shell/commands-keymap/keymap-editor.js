@@ -311,9 +311,9 @@ globalThis.WaffleKeymapEditor = (() => {
         f.addEventListener("change",()=>{resolve(f.files[0]||null);f.remove();},{once:true});f.addEventListener("cancel",()=>{resolve(null);f.remove();},{once:true});f.click();});
     }
     async function exportKeys(){
-      const text=api.exportJSON(),name="keybindings.waffle-keys";
+      const text=api.exportJSON(),name="keybindings.waffle-keys";status("");
       try{
-        if(ctx.exportFile)await ctx.exportFile(name,text);
+        if(ctx.exportFile){if(await ctx.exportFile(name,text)===false)return;}
         else{const a=el("a");a.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));a.download=name;d.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
         status("Exported "+name+".");
       }catch(e){status("Export failed: "+e.message);}

@@ -145,7 +145,7 @@
       return {id, name, documentId:view?.documentId, selection:view?.selection};
     });
     const presentation = await V.resolvePages(context, entries, {purpose:"Slides PDF",
-      stale:{code:"stale_slide",message:"The project changed during slide export."}}, async ({id,name}, options) => {
+      stale:"stale_slide"}, async ({id,name}, options) => {
       const view = await S.resolve(project, id, options);
       if (!view.camera) fail(view.status.replaceAll("-", "_"), "The source of slide “" + name + "” is unavailable.");
       if (view.missingSelection.length) notes.push(name + ": some highlighted objects are missing.");

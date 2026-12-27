@@ -266,9 +266,7 @@ globalThis.WaffleBOMUI = (() => {
     async function exportNow() {
       say("");
       try {
-        const source = collected, r = await currentReport();
-        if (!currentCollection(source)) return;
-        const base = baseName();
+        const r = await currentReport(), base = baseName();
         let saved;
         if (state.format === "xlsx") {
           const bytes = xlsx(r), name = fileName(base, "xlsx");
@@ -288,7 +286,7 @@ globalThis.WaffleBOMUI = (() => {
         const source = collected;
         const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
-        if (!currentCollection(source)) return;
+        if (!currentCollection(source)) throw Error("The bill of materials changed. Try again.");
         const base = baseName();
         R.open(ctx, {mode, title: "Bill of materials", report: async () => printable(await currentReport(), base)});
       } catch (e) { say(e.message || String(e)); }

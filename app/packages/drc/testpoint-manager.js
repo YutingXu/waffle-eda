@@ -315,10 +315,10 @@ globalThis.WaffleTestpointManager = (() => {
       return false;
     }};
     const exportCsv = {label: "Export CSV…", role: "utility", run: async () => {
+      paint();
       try {
         const doc = board(), name = (doc.name || "Board").replace(/[\\/:*?"<>|]/g, "-") + "-testpoints.csv";
-        await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()})));
-        setStatus("Exported " + name);
+        if (await (ctx.exportFile || host?.exportFile)(name, csv(analyze(doc, defs(), R().effective(doc, project()), {project: project()}))) !== false) setStatus("Exported " + name);
       } catch (e) { setStatus(e.message, "danger"); }
       return false;
     }};

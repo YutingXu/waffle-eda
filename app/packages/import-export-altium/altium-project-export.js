@@ -91,12 +91,12 @@ globalThis.WaffleAltiumProjectExport = (() => {
     return d;
   }
   async function exportLibrary(host = globalThis.WaffleNavHost, scope = "schlib") {
-    const project = host.project(), rev = host.revision?.(), session = host.folderProject?.();
+    const PS = globalThis.WaffleProjectSession, project = host.project(), session = host.folderProject?.(), check = PS.exportCheck(PS.capture(host, {revision: true}));
     if (session?.completeFor("export") === false) await session.requireClosure({purpose: "export"});
     await session?.ensureImportReports?.();
-    if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
+    check();
     const result = await WaffleTranslatorClient.export("altium", project, {scope, provenance: globalThis.WaffleImportReports?.provenance() || []});
-    if (host.project() !== project || host.revision?.() !== rev) throw Error("The project changed. Try exporting the library again.");
+    check();
     const file = result.files?.[0];
     if (!file) throw Error("No library file was generated.");
     if (await (host.exportFile || WaffleIO.exportFile)(file.name, file.bytes)) {
@@ -104,9 +104,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
     }
     return result;
   }
-  const runLibraryAction = (h, scope) => exportLibrary(h, scope).catch(error => {
-    if (error?.name !== "AbortError") (h.error || h.info)?.(error?.message || "Library export failed.");
-  });
+  const runLibraryAction = (h, scope) => globalThis.WaffleProjectSession.attempt(h, () => exportLibrary(h, scope));
   globalThis.WaffleNavCommon?.ready?.(h => {
     h.registerAction("export-altium", () => open(h));
     h.registerAction("export-schlib", () => runLibraryAction(h, "schlib"));

@@ -1073,11 +1073,11 @@ globalThis.WafflePrint = (() => {
     const host = globalThis.WaffleNavHost;
     SCH()?.setProject?.(host?.project ? host.project() : fallback);
   }
+  const cancelled = () => Object.assign(Error("PDF export cancelled."), {name: "AbortError"});
   async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
-    const host = globalThis.WaffleNavHost;
-    const folder = host?.project?.() === project ? host.folderProject?.() : null;
-    const checkCancel = () => { if (o.signal?.aborted) throw Error("PDF export cancelled."); };
+    const host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
+    const checkCancel = () => { if (o.signal?.aborted) throw cancelled(); };
     let lease, assets;
     try {
       checkCancel();
@@ -1087,7 +1087,7 @@ globalThis.WafflePrint = (() => {
       if (o.includeProject) {
         if (!providers.acquireSavedExportSnapshot) throw Error("A saved portable project snapshot is required to attach the project ZIP.");
         lease=await providers.acquireSavedExportSnapshot({project,signal:o.signal});
-        if (lease==null) throw Error("PDF export cancelled.");
+        if (lease==null) throw cancelled();
         if (!lease?.project || lease.snapshotId==null) throw Error("No saved project snapshot is available.");
         checkCancel();
         project=lease.project;
@@ -1185,7 +1185,7 @@ globalThis.WafflePrint = (() => {
       if (done) return value;
       if (performance.now() - from < 12 || !globalThis.setTimeout) continue; // ms of drawing between two turns of the page (MCP has none)
       await new Promise(resolve => setTimeout(resolve, 0));
-      if (signal?.aborted) throw Error("PDF export cancelled.");
+      if (signal?.aborted) throw cancelled();
       from = performance.now();
     }
   }

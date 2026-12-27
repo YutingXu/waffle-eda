@@ -796,12 +796,12 @@ globalThis.WaffleConstraintsView = (() => {
     }
     // -------- CSV
     async function exportCsv() {
+      say("");
       try {
         const Mo = getModel(), text = state.tab === "dfa" ? "" : csv(Mo, state.tab, {keys: cols.map(c => c.key), rows});
         const name = (board()?.name || project().name || "Project").replace(/[\\/:*?"<>|]/g, "-") + "-constraints-" + state.tab + ".csv";
         const out = state.tab !== "dfa" ? text : [["a", "b", "gap (mm)"], ...(dfaRule(Mo.set, false)?.matrix || []).map(e => [e.a, e.b, e.gap])].map(l => l.map(csvCell).join(",")).join("\r\n") + "\r\n";
-        await (host?.exportFile || ctx.exportFile)(name, out);
-        say("Exported " + name);
+        if (await (host?.exportFile || ctx.exportFile)(name, out) !== false) say("Exported " + name);
       } catch (e) { say(e.message, true); }
     }
     d.addEventListener("keydown", e => { if (e.key === "Escape" && !hasEditor()) { e.preventDefault(); d.close(); } });

@@ -1673,28 +1673,27 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     sync();
     // Export… makes the model in the worker; the dialog closes once the file is saved.
     async function exportModel(d, signal) {
-      const {variant, ...settings} = o, {project} = ctx, selected = doc = board(doc.id) || doc;
-      const revision = WaffleProjectSession.authoredRevision(ctx);
-      const current = () => !signal.aborted && ctx.isCurrent?.() !== false && WaffleProjectSession.authoredRevision(ctx) === revision &&
-        selected === doc && ctx.project.documents.includes(selected);
-      if (!current()) return;
+      const PS = WaffleProjectSession, {variant, ...settings} = o, {project} = ctx, selected = doc = board(doc.id) || doc;
+      const revision = PS.authoredRevision(ctx);
+      const check = PS.exportCheck(() => ctx.isCurrent?.() !== false && PS.authoredRevision(ctx) === revision && ctx.project.documents.includes(selected),
+        {signal, settings: () => selected === doc});
       d.update({status: "Generating…"});
       try {
+        check();
         Object.assign(remembered, settings);
         const client = await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-        if (!current()) return;
+        check();
         const {files, details} = await client.export(settings.format === "glb" ? "glb" : "step", project,
           {...settings, variant, documentId:selected.id, signal, provenance:globalThis.WaffleImportReports?.provenance()});
-        if (!current()) return;
+        check();
         const r = {...details, name:files[0].name, data:files[0].text ?? files[0].bytes};
         d.update({status: r.notes.length ? r.notes.join(" ") : ""});
         if (await ctx.exportFile(r.name, r.data)) {
-          if (!current()) return;
-          ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
+          if (ctx.isCurrent?.() !== false) ctx.info?.("Exported " + r.name + " · " + r.stats.parts + " component" + (r.stats.parts === 1 ? "" : "s") + " · " + (r.data.length / 1048576).toFixed(1) + " MB" +
             (r.notes.length ? " · " + r.notes.length + " note" + (r.notes.length === 1 ? "" : "s") + ": " + r.notes[0] : ""));
           return;
         }
-      } catch (e) { if (!current()) return; d.update({status: K.statusLine(e.message, {tone: "danger"})}); }
+      } catch (e) { d.update({status: e?.name === "AbortError" ? "" : K.statusLine(e.message, {tone: "danger"})}); }
       return false;
     }
     form.append(...rows);
