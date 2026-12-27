@@ -377,7 +377,7 @@ globalThis.WaffleJobHost = (() => {
       try {
         fresh ||= launch();
         if (fresh.then) fresh = await fresh;
-        if (renewing !== mine) { fresh.close(); return; }
+        if (renewing !== mine) { fresh?.close(); return; }
         io = fresh;
         const given = restore(io, started - 1), holds = given?.then ? await given : given;
         if (renewing !== mine) return;

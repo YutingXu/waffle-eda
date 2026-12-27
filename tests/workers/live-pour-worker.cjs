@@ -73,7 +73,7 @@ function tileWorker(source) {
     terminate() {over = true;tileWorkers--;}
   };
 }
-G.WaffleWorkerPool = {blobWorker:tileWorker, script(name) {
+G.WaffleWorkerPool = {blobWorker:tileWorker, runs:async () => true, start: file => WaffleWorkerPool.script(file), script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
   const w = packedMirror.thread(bootstrap, {workerData:{app, solvers:withSolvers}});
@@ -1019,7 +1019,7 @@ async function rejectedResult() {
   const transport = {postMessage(data) {
     if (data.type === "refill") queueMicrotask(() => transport.onmessage({data:{id:data.id,type:"result",error:"invalid pour"}}));
   }, terminate() {}};
-  G.WaffleWorkerPool = {script:() => transport};
+  G.WaffleWorkerPool = {start:() => transport};
   const client = WaffleLivePourClient.create();
   try {
     await assert.rejects(client.refill(board,defs,project,U,new Map(),{},()=>true),/invalid pour/);

@@ -157,7 +157,6 @@ globalThis.WaffleDesignWorker = (() => {
 
   function client(host) {
     let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
-    const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
     // The worker and its copy of the design are let go after idleMs without a request, and replaced when they are lost;
@@ -205,14 +204,11 @@ globalThis.WaffleDesignWorker = (() => {
     // first request sends the whole design. If it is still the same design, it goes under the generation it had: a page of
     // a search that is still shown (its cursor) goes on from where it was.
     function start(...tell) {
-      return embedded && !G.WaffleDesignWorkerSource ? G.WaffleLazy.need("WaffleDesignWorkerSource").then(()=>open(...tell)) : open(...tell);
+      const made = G.WaffleWorkerPool.start("shell/loader-workers/design-worker.js","WaffleDesignWorkerSource");
+      return made?.then ? made.then(opened=>open(opened,...tell)) : open(made,...tell);
     }
-    function open(begun,gone) {
-      const opened = embedded ? G.WaffleDesignWorkerSource != null && G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
-        G.WaffleWorkerPool.script("shell/loader-workers/design-worker.js");
+    function open(opened,begun,gone) {
       if (!opened) throw Error("The design worker could not start.");
-      // Its source text is let go once the worker has it: start loads it again only for another worker.
-      if (embedded) G.WaffleLazy.release("WaffleDesignWorkerSource");
       worker=opened;heard=begun;
       let ended=null;
       function close(error) {

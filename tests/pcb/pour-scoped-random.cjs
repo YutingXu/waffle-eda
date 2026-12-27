@@ -529,7 +529,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   G.document = {baseURI: "https://waffle.test/app/index.html", ...(withRaf && {addEventListener(t, fn) { docListeners.set(t, fn); }})};
   G.Worker = Worker;
   if (withRaf) G.requestAnimationFrame = f => setTimeout(() => f(Date.now()), 4);
-  G.WaffleWorkerPool = {script(name) {
+  G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script(name) {
     assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
     const w = thread(bootstrap, {workerData: app});
     const client = {postMessage(data) { w.postMessage(data); }, terminate() { return w.terminate(); }};

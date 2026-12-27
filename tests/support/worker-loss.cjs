@@ -11,7 +11,9 @@
 //     limits   the app's waiting times to run shorter
 const threads = require("./worker-threads.cjs");
 
-function install({limits = {}, prepare, only = () => true} = {}) {
+const PROBE = "postMessage(0)";   // (WaffleWorkerPool.runs: workers run here, one of them was only lost)
+function install({limits = {}, prepare, only: meant = () => true} = {}) {
+  const only = text => text !== PROBE && meant(text);
   const faults = [], {setTimeout} = globalThis;
   let blocked = 0;
   const threaded = threads.install({prepare, refuse: text => only(text) && blocked > 0 && !!blocked--}), Plain = globalThis.Worker;

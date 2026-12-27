@@ -45,7 +45,8 @@ globalThis.WaffleWorkerPool = (() => {
     try { if (globalThis.WafflePower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ }
     return Math.max(1, Math.min(limit, n - reserved));
   };
-  const canStart = () => typeof Worker === "function" && typeof Blob === "function" && typeof globalThis.URL?.createObjectURL === "function";
+  let refused = false, probe = null;   // refused: each worker is, by the page's policy
+  const canStart = () => !refused && typeof Worker === "function" && typeof Blob === "function" && typeof globalThis.URL?.createObjectURL === "function";
   const later = (/** @type {() => void} */ f) => setTimeout(f, 0);
   const performanceComponent = name => /^pour-solve(?:-[1-8])?$/.test(name) ? "pours"
     : name === "calculations" ? "analysis" : name === "Notebook images" ? "notebook"
@@ -92,6 +93,36 @@ globalThis.WaffleWorkerPool = (() => {
       if (worker) return worker;
     }
     return new Worker(href);
+  }
+  // A worker from its source text, a module of its own (WaffleXSource, up to 10 MiB): loaded for it if it is not there, and
+  // let go when all who waited for it have started theirs. before(): text ahead of it. The worker, nothing where it cannot
+  // start, or a promise of either.
+  const waiting = new Map();
+  /** @param {string} name @param {() => string} [before] */
+  function packaged(name, before = () => "") {
+    waiting.set(name, (waiting.get(name) || 0) + 1);
+    const left = () => { const n = waiting.get(name) - 1; if (n) waiting.set(name, n); else waiting.delete(name); return n; };
+    const made = () => {
+      const worker = globalThis[name] == null ? undefined : blobWorker(before() + globalThis[name]);
+      if (!left()) globalThis.WaffleLazy.release(name);
+      return worker;
+    };
+    return globalThis[name] == null ? globalThis.WaffleLazy.need(name).then(made, error => { left(); throw error; }) : made();
+  }
+  // The app's worker of that file. A page that a browser opened from disk may not read its own files in a worker: it has the
+  // source text instead. The hosts serve theirs.
+  /** @param {string} file @param {string} name @param {() => string} [before] */
+  const start = (file, name, before) => globalThis.location?.protocol === "file:" && !globalThis.WaffleHost ? packaged(name, before) : script(file);
+  // Whether workers run here at all, asked when one was lost without a word: a page's policy refuses each of them, with an
+  // error like that of a crash. What needs none of them then works on the page (canStart).
+  function runs() {
+    return probe ||= new Promise(resolve => {
+      const worker = canStart() ? blobWorker("postMessage(0)") : undefined;
+      const end = ok => { refused = !ok; worker?.terminate(); resolve(ok); };
+      if (!worker) { end(false); return; }
+      worker.onmessage = () => end(true);
+      worker.onerror = event => { event.preventDefault?.(); end(false); };
+    });
   }
 
   /**
@@ -326,5 +357,5 @@ globalThis.WaffleWorkerPool = (() => {
   }
   /** The named pool if one was made, else null. @param {string} name */
   const find = name => pools.get(name) || null;
-  return Object.freeze({get, find, create, script, blobWorker, cores, canStart, MAX_WORKERS, IDLE_MS, WATCHDOG_MS, Cancelled, Hung, Crashed});
+  return Object.freeze({get, find, create, script, blobWorker, packaged, start, runs, cores, canStart, MAX_WORKERS, IDLE_MS, WATCHDOG_MS, Cancelled, Hung, Crashed});
 })();

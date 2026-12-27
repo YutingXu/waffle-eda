@@ -10937,7 +10937,8 @@ globalThis.WafflePolygonPour=(()=>{
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
   const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
-  const canMirror=()=>live.remoteEnabled!==false&&typeof Worker==="function"&&
+  const workersRun=()=>typeof Worker==="function"&&globalThis.WaffleWorkerPool?.canStart?.()!==false;
+  const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
   function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
@@ -11565,6 +11566,7 @@ globalThis.WafflePolygonPour=(()=>{
         received:r.bytes,regions:r.rows.length,kept:r.rows.filter(row=>typeof row==="number").length};
     }catch(e){
       if(!still()||e?.cancelled)return;
+      if(e?.unavailable&&!workersRun()){again=true;return;}   // none runs in this page: it refills by itself
       // A worker that was lost, or could not start, says nothing of these pours: the next refill has them again.
       const lost=e?.unavailable||e?.code==="service-failed";
       if(await interruptedRefill(H,doc,defs,project,still,e.message,lost)&&e.code!=="service-failed")H.info?.(e.message+" Repour all to retry.");
@@ -12117,7 +12119,7 @@ globalThis.WafflePolygonPour=(()=>{
   // Send one message to the tile engine: its worker, or this thread in a host that has none (Node). Resolves with
   // {stats, out}. A worker that is lost takes the sessions along: they are built again with the next edit.
   async function tileCall(m,transfer=[],progress=null){
-    if(tiles.useWorker===false||typeof Worker!=="function"||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")
+    if(tiles.useWorker===false||!workersRun())
       return tileMessage(tileEngineLocal(),m).msg;
     // (A warm worker is asked at once: it has the edit before the paint.)
     if(!tiles.worker){const C=await liveClient();tiles.worker||=C.tiles(TILE_SERVICE);}

@@ -35,7 +35,7 @@ const weigh = v => typeof v === "string" ? v.length : ArrayBuffer.isView(v) ? v.
   Array.isArray(v) ? v.reduce((n, x) => n + weigh(x), 8) : v && typeof v === "object" ? Object.values(v).reduce((n, x) => n + weigh(x), 8) : 8;
 let sizes = [], parts = 0;
 const posted = [];   // what the editor sends the mirror
-G.WaffleWorkerPool = {script() {
+G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage: data => { posted.push(data); w.postMessage(data); }, terminate: () => w.terminate()};
   w.on("message", data => { if (data.type === "regions" || data.type === "regionField") sizes.push(weigh(data)); if (data.runs?.some(r => r.more)) parts++; client.onmessage?.({data}); });
@@ -110,8 +110,8 @@ require("../support/async-suite.cjs")(async () => {
     const made = [], ended = [], sent = [], session = {};
     delete G.WaffleEngine;
     G.WaffleRules = {OPT_IN: {}};
-    G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
-    G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
+    G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, };
+    G.WaffleWorkerPool = {packaged(name, before) { assert.equal(name, "WaffleDRCWorkerSource"); const k = made.push(before() + "RULES") - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
     // The board goes to the worker in time slices: a check is on its way once its own message has been sent.
     const answers = [], checks = () => sent.filter(m => m.type === "drc").length, check = async () => {
       const before = checks();

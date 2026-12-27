@@ -36,7 +36,7 @@ let sent = null, answers = null, asked = null; // (asked: called once, when the 
 // (no canvas, as in these workers: TrueType text without saved letters is in the stroke font on both sides)
 G.document = {baseURI: "https://waffle.test/app/index.html", createElement: () => ({getContext: () => null})};
 G.Worker = require("node:worker_threads").Worker;
-G.WaffleWorkerPool = {script() {
+G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
   w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
