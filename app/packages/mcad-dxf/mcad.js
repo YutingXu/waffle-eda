@@ -773,7 +773,7 @@ globalThis.WaffleMCAD = (() => {
   // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied. Returns component key -> its proposal.
   function compareParts(doc, design, snap, {seen, add}) {
     const byRef = nearestByRef(snap.parts, seen), heights = new Set(), unread = new Set(), seats = new Set(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
-    // MCAD has a component's outline as it was sent last, from the side the component was on then.
+    // MCAD has a component's outline as it was sent last, from the side the component was on then. A file of Waffle says so itself.
     const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
     const drawnOn = p => !below || !Object.hasOwn(base.objects, p.key) ? p.side : below.has(p.key) ? "Bottom" : "Top";
     for (const c of design.parts || []) {
@@ -787,7 +787,7 @@ globalThis.WaffleMCAD = (() => {
       if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) if (cur.body.unread) unread.add(cur.ref); else heights.add(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
       const side = c.side || "Top", flipped = side !== cur.side;
       // An IDX matrix turns the outline MCAD has over top to bottom, a flip here left to right: half a turn apart.
-      const angle = norm(c.angle + (design.source === "idx" && side !== drawnOn(cur) ? 180 : 0));
+      const angle = norm(c.angle + (design.source === "idx" && side !== (c.drawn || drawnOn(cur)) ? 180 : 0));
       const moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(angle, cur.angle) > ANG;
       // How far the part stands off its seat: IDF says so (lift), IDX gives the seat's height, on its own board
       // or on this one. On a flex board a moved part can have another.

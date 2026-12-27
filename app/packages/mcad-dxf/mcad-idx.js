@@ -519,7 +519,9 @@ globalThis.WaffleIDX = (() => {
   function readComponent(design, pl, sh) {
     const T = pl.T, det = T.xx * T.yy - T.xy * T.yx, theta = Math.atan2(T.yx, T.xx) / D2R;
     const side = det < 0 || /^BOT/i.test(pl.props.SIDE || "") ? "Bottom" : "Top", top = Math.max(...sh.map(s => s.z1));
-    design.parts.push({ident: pl.ident, ref: pl.props.REFDES || pl.name || pl.itemName, x: T.tx, y: -T.ty, angle: -theta, side, mechanical: pl.type === "COMPONENT_MECHANICAL",
+    // In a file of Waffle itself the outline is as the component lies on the side stated beside it.
+    const drawn = design.header.system === "Waffle" && pl.props.SIDE && (/^BOT/i.test(pl.props.SIDE) ? "Bottom" : "Top");
+    design.parts.push({...(drawn && {drawn}), ident: pl.ident, ref: pl.props.REFDES || pl.name || pl.itemName, x: T.tx, y: -T.ty, angle: -theta, side, mechanical: pl.type === "COMPONENT_MECHANICAL",
       height: !sh.length ? null : top > 0 ? top : -Math.min(...sh.map(s => s.z0)), seat: pl.z, instance: pl.instance, places: pl.places});
   }
   function readHole(design, pl, sh, [solid, openings], {say, unreadable, opts}) {

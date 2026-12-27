@@ -687,22 +687,31 @@ let saved;
   const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
   assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
 }
+// ---- an export that was not recorded, read again: the file says how its outlines lie, not the baseline --------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d, {date: DATE}); WaffleBoardEdit.flip(d, p, ["pR1"]);
+  for (const record of [false, true]) assert.equal(offers(p, d, I.read(I.baseline(p, d, {date: DATE, record}).text)), "");
+}
 // ---- a component that MCAD moves takes its own holes along ---------------------------------------------
 {
-  for (const [to, mode, ids] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [{x: 20, y: 33, angle: 30, layer: "Bottom"}, "baseline", false]]) {
-    const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, ids]);
+  const over = {x: 20, y: 33, angle: 30, layer: "Bottom"};
+  for (const [to, mode, ids, own] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [over, "baseline", false], [over, "baseline", false, true], [over, "changes", true, true]]) {
+    const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, mode, ids, own]);
     delete j.locked; I.baseline(p, d, {date: DATE, pinHoles: true});
     const q = A.clone(p), {layer, ...place} = to; if (layer) WaffleBoardEdit.flip(q.documents[0], q, ["pJ1"]);
     Object.assign(q.documents[0].items.find(i => i.id === "pJ1"), place);
     const file = I.read(I[mode](q, q.documents[0], {date: DATE, pinHoles: true, record: false}).text);
-    // MCAD turns over the outline it was sent, not the one a flip here makes: half a turn apart.
-    if (layer) file.parts.find(x => x.ref === "J1").angle += 180;
+    // MCAD turns over the outline it was sent, not the one a flip here makes: half a turn apart. Another copy of the project
+    // (own) sends the one the flip there made.
+    if (layer && !own) { const j1 = file.parts.find(x => x.ref === "J1"); j1.angle += 180; delete j1.drawn; }
     if (!ids) for (const x of [...file.parts, ...file.holes, ...file.keepouts]) x.ident = null;
     const got = () => MC.receive(p, d, file).proposals.map(x => x.kind + ":" + x.key), holes = d.items.length;
     assert.deepEqual(got(), ["place:pJ1"], label);
     MC.accept(p, d, MC.pending(d)[0].id);
     assert.deepEqual([d.items.length, MC.status(p, d).changes_since_baseline], [holes, {added: 0, changed: 0, removed: 0}], label + ": nothing is left to send");
     assert.deepEqual(got(), [], label + ": the same file again");
+    if (own) { const at = doc => { const i = doc.items.find(i => i.id === "pJ1"); return [i.layer, i.x, i.y, i.angle]; }; assert.deepEqual(at(d), at(q.documents[0]), label + ": both copies agree"); }
   }
   // MCAD moved the component alone: its holes still go out with the next change set.
   const p = mcadBoard(), d = p.documents[0];
