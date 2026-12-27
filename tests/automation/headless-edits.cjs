@@ -513,26 +513,38 @@ async function sheetSyncRegression() {
   assert.equal(fbText.text.justify, "bottom-left");
   assert.deepEqual([fbText.text.x, fbText.text.y], [11.5, 8]);
 
-  // 4. Imported boardLabels shadows refAt; valueAt warns on PCB; show_ref:true unhides hiddenBoardLabels.
+  // 4. Imported boardLabels shadows refAt; valueAt warns on PCB; hiddenBoardLabels reports hidden and stays hidden on placement.
   const imp = {id: "u2", kind: "part", def: "fp1", ref: "U2", value: "REG", x: 20, y: 10, angle: 0, layer: "Top",
     boardLabels: [], hiddenBoardLabels: [{field: "ref", at: [0, -2], angle: 0, size: 0.9, layer: "Silk", mirrored: false}]};
   pcb.items.push(imp);
   const rImp = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", refAt: [1, 1], valueAt: [2, 2]}]});
-  assert.equal(rImp.warnings?.length, 2);
+  assert.equal(rImp.warnings?.length, 3);
   assert.ok(rImp.warnings.some(w => /boardLabels/.test(w)));
+  assert.ok(rImp.warnings.some(w => /hidden/.test(w)));
   assert.ok(rImp.warnings.some(w => /valueAt.*schematic/.test(w)));
+  assert.equal(WafflePCBAppearance.labelVisible(pcb, imp, "ref"), false);
   assert.equal(activeRefText(imp), undefined, "hiddenBoardLabels stays hidden before show_ref:true");
-  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", show_ref: true}]});
+  // Moving a hidden imported part via designator_placement:{x,y} preserves hiddenness unless show_ref:true.
+  const rHiddenMove = H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2}}]});
+  assert.equal(imp.showRef, false, "designator_placement:{x,y} preserves hidden state on hiddenBoardLabels part");
+  assert.equal(rHiddenMove.warnings?.length, 1);
+  // Clear designator back to hiddenBoardLabels, then show_ref:true unhides it.
+  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: null, show_ref: true}]});
   assert.equal(imp.showRef, true);
+  assert.equal(WafflePCBAppearance.labelVisible(pcb, imp, "ref"), true);
   assert.equal(activeRefText(imp)?.kind, "annotation", "show_ref:true unhides hiddenBoardLabels");
+  // Empty designator_placement:{} and conflicting height are refused.
+  assert.throws(() => H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {}}]}), /at least one/);
+  assert.throws(() => H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", designator_placement: {x: 1, y: 2, height: 1}, designator_height: 1.5}]}), /not both/);
 
-  // 5. dnp:false overrides legacy doNotPopulate instead of deleting dnp.
-  imp.doNotPopulate = true;
-  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false}]});
-  assert.equal(imp.dnp, false);
+  // 5. dnp:false runs after parameters and delegates to Waffle.partParameters.isDnp.
+  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: "yes"}}]});
+  assert.equal(imp.dnp, false, "dnp:false overrides DNP parameter added in the same edit");
   assert.equal(WaffleBOM.isDnp(imp, defs.get(imp.def)), false);
+  H.run(project, "edit_components", {document_id: pcb.id, changes: [{component_id: "u2", dnp: false, parameters: {DNP: null, Status: "Active"}}]});
+  assert.equal(imp.dnp, undefined, "clean part with Status:Active deletes dnp instead of writing dnp:false");
 
-  // 6. model.validate rejects malformed designator; component-swap swaps PCB designator objects.
+  // 6. model.validate rejects malformed designator; component-swap swaps & cross-side mirrors PCB labels.
   const u3 = {id: "u3", kind: "part", def: "fp1", ref: "U3", value: "BUF", x: 15, y: 20, angle: 0, layer: "Top",
     designator: {x: 0, y: -1.5, angle: 90, height: 0.8}};
   pcb.items.push(u3);
@@ -543,6 +555,17 @@ async function sheetSyncRegression() {
   assert.ok(swapPlan.ok);
   assert.deepEqual(swapPlan.ops.find(o => o.id === part.id).set.designator, {x: 0, y: -1.5, angle: 90, height: 0.8});
   assert.deepEqual(swapPlan.ops.find(o => o.id === u3.id).set.designator, {x: 1, y: 2, angle: 0, height: 0.9});
+  // Cross-side swap with side:false mirrors boardLabels & designator to match destination side.
+  const bot = {id: "u4", kind: "part", def: "fp1", ref: "U4", value: "BOT", x: 25, y: 20, angle: 0, layer: "Bottom",
+    designator: {x: -2, y: 1, angle: 90, height: 0.8},
+    boardLabels: [{field: "ref", at: [-1, -1], angle: 0, size: 1, layer: "Bottom silk", mirrored: true}]};
+  pcb.items.push(bot);
+  const crossSwap = WaffleSwap.planSwap(pcb, defs, [u3.id, bot.id], {side: false, text: true});
+  assert.ok(crossSwap.ok);
+  const toTop = crossSwap.ops.find(o => o.id === u3.id).set;
+  assert.equal(toTop.boardLabels[0].layer, "Silk", "cross-side swap with side:false mirrors Bottom silk to Silk on Top part");
+  assert.equal(toTop.boardLabels[0].mirrored, false);
+  assert.deepEqual(toTop.designator, {x: 2, y: 1, angle: 270, height: 0.8});
 }
 
 require("../support/async-suite.cjs")(async () => {

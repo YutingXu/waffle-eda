@@ -134,6 +134,15 @@ globalThis.WaffleSwap = (() => {
           if(p.designator!=null||q.designator!=null)set.designator=q.designator?{...q.designator}:null;
           if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=cloneLabels(q.boardLabels);
           if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=cloneLabels(q.hiddenBoardLabels);
+          // When keeping each part on its own side across a Top/Bottom swap, reflect copied PCB
+          // designator/boardLabels to match the destination side (leaving refAt/valueAt untouched).
+          if(!flips&&q.side!==sideOf(p)&&A().pcbMirror?.partText){
+            const m={designator:set.designator,boardLabels:set.boardLabels,hiddenBoardLabels:set.hiddenBoardLabels};
+            A().pcbMirror.partText(m);
+            if("designator" in set)set.designator=m.designator;
+            if("boardLabels" in set)set.boardLabels=m.boardLabels;
+            if("hiddenBoardLabels" in set)set.hiddenBoardLabels=m.hiddenBoardLabels;
+          }
         }
       }
       ops.push({doc:doc.id,id:p.id,...(flips&&{side:q.side}),set});

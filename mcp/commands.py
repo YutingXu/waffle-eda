@@ -253,7 +253,7 @@ COMMANDS = {
                                        "mirror": BOOL, "layer": {"enum": ["Top", "Bottom"]},
                                        "link": S(256), "dnp": BOOL,
                                        "designator_placement": {
-                                           "type": ["object", "null"], "additionalProperties": False,
+                                           "type": ["object", "null"], "additionalProperties": False, "minProperties": 1,
                                            "description": "PCB explicit designator in part-local mm (text-box centre, relative angle, cap height); null clears it to fall back to boardLabels/refAt.",
                                            "properties": {
                                                "x": MM(-10000, 10000), "y": MM(-10000, 10000),
