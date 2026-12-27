@@ -180,4 +180,72 @@ const track = (id, width, points, o = {}) => ({id, net: "SIG", layer: "Top", wid
   assert.deepEqual(notes(pour, {...pour, id: "far", layer: "Bottom", fillMode: "hatched"}), [], "a hatched pour on a layer that is no reference");
 }
 
+// Issue #919: missing-reference DRC agrees with Gerber circular pour arcs (region.arcs)
+// instead of under-reporting voids on coarse circumscribed chords.
+{
+  require(require("../support/app-source-paths.cjs").appFile("pcb-pours.js"));
+  const b = A.sheet("pcb", "Board"), rules = R.create();
+  b.outline = [[0, 0], [40, 0], [40, 100], [0, 100]];
+  // Bottom trace 0.1164 mm below L5 reference plane (exact Issue #919 geometry, Y_model = 200 - Y_gerber).
+  const layers = [
+    {type: "Signal", name: "Top", thickness: 0.035},
+    {type: "Dielectric", name: "D1", thickness: 0.2, dk: 4.2},
+    {type: "Plane", name: "Inner 1", thickness: 0.035},
+    {type: "Dielectric", name: "D2", thickness: 0.1164, dk: 4.2},
+    {type: "Signal", name: "Bottom", thickness: 0.035}
+  ];
+  b.stackup = {version: 1, layers, impedanceProfiles: [{id: "z50", name: "50 Ω", type: "single", target: 50, tolerance: 10,
+    policy: "fab", layers: {Bottom: {enabled: true}}}]};
+  rules.list.find(r => r.type === "width").impedanceProfile = "z50";
+  const flipY = yg => 200 - yg;
+  // 13-sided circumscribed clearance hole centred at (18.700, 130.100) with R = hypot(0.050281, 0.414099)
+  // and vertex 0 at (18.649720, 130.514100), so edge 0->1 is (18.649720, 130.514100)->(18.463040, 130.443300).
+  const cx = 18.700001, cy = flipY(130.099999), rad = Math.hypot(0.050281, 0.414099);
+  const a0 = Math.atan2(cy - flipY(130.514100), 18.649720 - cx);
+  const hole = [];
+  for (let i = 0; i < 13; i++) {
+    const a = a0 + i * (2 * Math.PI / 13);
+    hole.push([cx + rad * Math.cos(a), cy - rad * Math.sin(a)]);
+  }
+  const outer = [[0, 0], [40, 0], [40, 100], [0, 100]];
+  const makePour = withArcs => WafflePCBPours.region([outer, hole], "Inner 1", "GND",
+    // Two semicircular arc runs covering all 13 vertices of ring 1 (indices 0..6 and 6..13).
+    withArcs ? {arcs: [1, 0, 6, cx, cy, 1, 6, 13, cx, cy]} : undefined);
+  b.items = [
+    {id: "v0", kind: "via", layer: "Multi", net: "SIG", x: 18.100, y: flipY(129.700), diameter: 0.450, drill: 0.250},
+    {id: "t0", kind: "track", layer: "Bottom", net: "SIG", width: 0.160, points: [[18.100, flipY(129.700)], [18.100, flipY(148.870)]]}
+  ];
+  const defs = new Map();
+  // Without region.arcs (coarse chords): probe exits at Y_gerber = 130.468392 -> 0.194 mm < 0.200 mm -> no finding.
+  b.pcbDrawing = {pours: [makePour(false)]};
+  const idxChord = WaffleSI.copperIndex(b, defs, "Inner 1", "Plane");
+  assert.ok(idxChord.at(18.5292, flipY(130.475)) >= 0, "chord-only index falsely sees copper inside arc sagitta");
+  assert.deepEqual(R.drc(b, defs, rules).violations.filter(x => x.check === "missingReference"), []);
+
+  // With region.arcs (Gerber arc geometry): probe exits at Y_gerber = 130.480569 -> 0.206 mm >= 0.200 mm -> flagged!
+  b.pcbDrawing = {pours: [makePour(true)]};
+  const idxArc = WaffleSI.copperIndex(b, defs, "Inner 1", "Plane");
+  assert.equal(idxArc.at(18.5292, flipY(130.475)), -1, "arc-aware index sees void at Y_gerber=130.475 inside circular clearance");
+  assert.ok(idxArc.at(18.5292, flipY(130.485)) >= 0, "arc-aware index sees copper outside circular clearance");
+  const hits = R.drc(b, defs, rules).violations.filter(x => x.check === "missingReference");
+  assert.equal(hits.length, 1, "arc-aware missingReference DRC catches the 0.206 mm void");
+  assert.ok(Math.abs(hits[0].actual - 0.206) < 0.002, "reported uncovered run matches 0.206 mm (got " + hits[0].actual + ")");
+  // copperChange detects arc-only additions/removals on identical polyline rings.
+  const arcDiff = WafflePCBPours.copperChange([makePour(false)], [makePour(true)]);
+  assert.equal(arcDiff.same, false, "copperChange flags arc-only changes");
+  assert.ok(arcDiff.changes[0].boxes.length > 0, "copperChange emits arc change box");
+  // Adversarial cardinal tangent stress: north/south extrema near column/row walls keep exact parity.
+  const bigOuter = [[0, 0], [200, 0], [200, 200], [0, 200]];
+  const holeAt = (hcx, hcy, hr, n) => Array.from({length: n}, (_, i) => {
+    const a = i * (2 * Math.PI / n); return [hcx + hr * Math.cos(a), hcy - hr * Math.sin(a)];
+  });
+  const cardPour = WafflePCBPours.region([bigOuter, holeAt(100 - 3.7e-5 - 1e-7, 75.125 + 0.05, 0.05, 16)], "Inner 1", "GND",
+    {arcs: [1, 0, 8, 100 - 3.7e-5 - 1e-7, 75.125 + 0.05, 1, 8, 16, 100 - 3.7e-5 - 1e-7, 75.125 + 0.05]});
+  b.pcbDrawing = {pours: [cardPour]};
+  const idxCard = WaffleSI.copperIndex(b, defs, "Inner 1", "Plane");
+  assert.ok(idxCard.at(99.8, 75.05) >= 0, "solid copper above north cardinal tangent keeps copper parity");
+  assert.ok(idxCard.at(99.8, 75.20) >= 0, "solid copper below north cardinal tangent keeps copper parity");
+  assert.equal(idxCard.at(100 - 3.7e-5 - 1e-7, 75.125 + 0.05), -1, "center of circular hole is void");
+}
+
 console.log("PASS impedance checks: window, neck-down budget, missing reference, reference change, untargeted layer, DRC adapter.");

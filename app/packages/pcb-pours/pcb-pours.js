@@ -1338,10 +1338,11 @@ globalThis.WafflePCBPours=(()=>{
   // same commit, each with its own copy of the list): it holds while both lists hold the same regions,
   // in the same order, with the same data.
   const changeMemo=[];
-  // A list entry records what its region held when the list was copied (its data, ring count, net and
+  // A list entry records what its region held when the list was copied (its data, arcs, ring count, net and
   // layer): unedited(x) is false once the region's fields were reassigned in place.
-  const listCopy=list=>(list||[]).map(r=>({r,d:dataKey(r),c:r.count,n:r.net,l:r.layer}));
-  const unedited=x=>x.d===dataKey(x.r)&&x.c===x.r.count&&x.n===x.r.net&&x.l===x.r.layer;
+  const arcKeyOf=r=>heldField(r,"arcs")||r.arcs;
+  const listCopy=list=>(list||[]).map(r=>({r,d:dataKey(r),a:arcKeyOf(r),c:r.count,n:r.net,l:r.layer}));
+  const unedited=x=>x.d===dataKey(x.r)&&x.a===arcKeyOf(x.r)&&x.c===x.r.count&&x.n===x.r.net&&x.l===x.r.layer;
   const sameAs=(copy,list)=>{list=list||[];if(copy.length!==list.length)return false;for(let i=0;i<list.length;i++)if(copy[i].r!==list[i]||!unedited(copy[i]))return false;return true;};
   function copperChange(before,after){
     for(const m of changeMemo)if(sameAs(m.b,before)&&sameAs(m.a,after))return m.result;
@@ -1354,51 +1355,58 @@ globalThis.WafflePCBPours=(()=>{
     const key=r=>(r.polygon??"")+"\u0000"+r.layer+"\u0000"+(r.net||""),groups=new Map();
     const kept=new Set(before||[]),group=k=>{let g=groups.get(k);if(!g)groups.set(k,g={old:[],now:[]});return g;};
     const fresh=[];
+    const sameRegionArcs=(a,b)=>{
+      const ca=heldField(a,"arcs"),cb=heldField(b,"arcs");
+      if(ca&&cb)return ca===cb||!ca.arcs&&!cb.arcs||ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>sameArcs(r.arcs,cb.runs[i].arcs));
+      return !(ca?ca.arcs:a.arcs?.length)&&!(cb?cb.arcs:b.arcs?.length)||!ca&&!cb&&sameArcs(a.arcs,b.arcs);
+    };
     for(const r of after||[])if(kept.has(r))kept.delete(r);else fresh.push(r);
     for(const r of kept)group(key(r)).old.push(r);
     for(const r of fresh){
-      const g=group(key(r)),i=g.old.findIndex(o=>o.count===r.count&&sameData(o,r));
+      const g=group(key(r)),i=g.old.findIndex(o=>o.count===r.count&&sameData(o,r)&&sameRegionArcs(o,r));
       if(i>=0)g.old.splice(i,1);else g.now.push(r);
     }
-    // Whole runs cancel by key, the rings of the runs left by content (their hashes, then their
-    // coordinates); only the rings left over are walked edge by edge.
+    // Whole runs cancel by id (bytes + arcs), the rings of the runs left by content (their hashes,
+    // coordinates, and arcs); only the rings left over are walked edge by edge.
     const changes=[];
     const sameRing=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
+    const arcsByRing=(r,run)=>{
+      const out=new Map(),a=run.run?run.run.arcs:r.arcs;
+      if(a?.length)for(let j=0;j+4<a.length;j+=5){const ri=run.run?run.k0+a[j]:a[j];if(run.run||ri>=run.k0&&ri<run.k1){let l=out.get(ri);if(!l)out.set(ri,l=[]);l.push(a[j+1],a[j+2],a[j+3],a[j+4]);}}
+      return out;
+    };
     for(const g of groups.values()){
       if(!g.old.length&&!g.now.length)continue;
       const rings=new Map();
       try{
         const runs=new Map();
         for(const [list,side] of [[g.old,0],[g.now,1]])for(const r of list){
-          const t=table(r),entries=runEntries(r);
+          const t=table(r),entries=runEntries(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
           t.runs.forEach((run,j)=>{
-            let l=runs.get(run.key);if(!l)runs.set(run.key,l=[]);
+            const rk=run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
+            let l=runs.get(rk);if(!l)runs.set(rk,l=[]);
             const twin=l.findIndex(x=>x.side!==side);
-            if(twin>=0)l.splice(twin,1);else l.push({side,t,run,e:entries[j]});
+            if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,e:entries[j]});
           });
         }
-        for(const l of runs.values())for(const {side,t,run,e} of l){
-          const stored=ringsOf(e);
+        for(const l of runs.values())for(const {side,r,t,run,e} of l){
+          const stored=ringsOf(e),byRing=arcsByRing(r,run);
           for(let k=run.k0;k<run.k1;k++){
-            const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0];
+            const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0],rArcs=byRing.get(k)||null;
             let b=rings.get(h);if(!b)rings.set(h,b=[]);
-            const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring));
-            if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,n:ring.length>>1});
+            const twin=b.findIndex(x=>x.side!==side&&x.role===role&&sameRing(x.ring,ring)&&sameArcs(x.arcs,rArcs));
+            if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,arcs:rArcs,n:ring.length>>1});
           }
         }
       }catch{return null;}
-      // The rings left: directed edges, cancelled pairwise; what remains is the changed boundary.
-      const edges=new Map();
-      for(const l of rings.values())for(const x of l){
-        const {role,side,ring}=x,n=x.n;
-        for(let i=0;i<n;i++){
-          const j=(i+1)%n,e=[ring[2*i],ring[2*i+1],ring[2*j],ring[2*j+1]],id=role+":"+e.join(","),x=edges.get(id);
-          if(x&&x.side!==side&&x.n){x.n--;if(!x.n)edges.delete(id);}
-          else if(x&&x.side===side)x.n++;
-          else edges.set(id,{e,side,n:1});
-        }
+      // The rings left: directed edges and arc runs, cancelled pairwise; what remains is the changed boundary.
+      const edges=new Map(),arcEdges=new Map();
+      const tally=(m,id,v)=>{const h=m.get(id);if(h&&h.side!==v.side&&h.n){if(!--h.n)m.delete(id);}else if(h&&h.side===v.side)h.n++;else m.set(id,v);};
+      for(const l of rings.values())for(const {role,side,ring,arcs:rArcs,n} of l){
+        for(let i=0;i<n;i++){const j=(i+1)%n,e=[ring[2*i],ring[2*i+1],ring[2*j],ring[2*j+1]];tally(edges,role+":"+e.join(","),{e,side,n:1});}
+        if(rArcs)for(let j=0;j+3<rArcs.length;j+=4){const i0=rArcs[j]%n,i1=rArcs[j+1]%n,cx=rArcs[j+2],cy=rArcs[j+3],ax=ring[2*i0],ay=ring[2*i0+1];tally(arcEdges,role+":"+ax+","+ay+","+ring[2*i1]+","+ring[2*i1+1]+","+cx+","+cy,{ax,ay,cx,cy,side,n:1});}
       }
-      if(!edges.size)continue;
+      if(!edges.size&&!arcEdges.size)continue;
       // rings: the box of every ring left over, before and after. A ring drawn simplified (display LOD:
       // simplify() keeps vertices chosen over the whole ring) can move anywhere along it when any of its
       // edges changed, so a frame at a LOD level differs within these boxes, not only the edges' (viewDamage).
@@ -1408,7 +1416,9 @@ globalThis.WafflePCBPours=(()=>{
         for(let i=0;i<ring.length;i+=2){const x=ring[i],y=ring[i+1];if(x<b[0])b[0]=x;if(y<b[1])b[1]=y;if(x>b[2])b[2]=x;if(y>b[3])b[3]=y;}
         out.rings.push(b);
       }
+      for(const {ax,ay,cx,cy} of arcEdges.values()){const rad=Math.hypot(ax-cx,ay-cy);out.boxes.push([cx-rad,cy-rad,cx+rad,cy+rad]);}
       changes.push(out);
+      if(!edges.size)continue;
       // Many changed edges (a new island, a large outline): one box around them all.
       if(edges.size>20000){
         const b=[Infinity,Infinity,-Infinity,-Infinity];

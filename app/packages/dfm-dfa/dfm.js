@@ -453,14 +453,33 @@ globalThis.WaffleDFM = (() => {
       let rings;
       try { rings = P.contours(g); } catch { continue; }
       if (!rings?.length) continue;
-      let area = 0, per = 0, at = null;
-      rings.forEach((r, k) => {
-        let a = 0;
-        const n = r.length >> 1;
-        for (let i = 0, j = n - 1; i < n; j = i++) { a += r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1]; per += Math.hypot(r[2 * i] - r[2 * j], r[2 * i + 1] - r[2 * j + 1]); }
-        area += (k ? -1 : 1) * Math.abs(a) / 2;
-        if (!k) at = [r[0], r[1]];
-      });
+      let area = 0, per = 0, at = [rings[0][0], rings[0][1]];
+      const cArc = P.heldField?.(g, "arcs");
+      if ((cArc ? !!cArc.arcs : !!g.arcs?.length) && P.contourEdges) {
+        const RAD = Math.PI / 180;
+        const pt = (c, r, deg) => [c[0] + r * Math.cos(deg * RAD), c[1] - r * Math.sin(deg * RAD)];
+        P.contourEdges(g, rings).forEach((edges, k) => {
+          let a = 0;
+          for (const e of edges) {
+            if (e.kind === "arc") {
+              const p0 = pt(e.center, e.radius, e.start), p1 = pt(e.center, e.radius, e.start + e.sweep), sw = e.sweep * RAD;
+              a += p0[0] * p1[1] - p1[0] * p0[1] - e.radius * e.radius * (sw - Math.sin(sw));
+              per += e.radius * Math.abs(sw);
+            } else {
+              a += e.a[0] * e.b[1] - e.b[0] * e.a[1];
+              per += Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]);
+            }
+          }
+          area += (k ? -1 : 1) * Math.abs(a) / 2;
+        });
+      } else {
+        rings.forEach((r, k) => {
+          let a = 0;
+          const n = r.length >> 1;
+          for (let i = 0, j = n - 1; i < n; j = i++) { a += r[2 * j] * r[2 * i + 1] - r[2 * i] * r[2 * j + 1]; per += Math.hypot(r[2 * i] - r[2 * j], r[2 * i + 1] - r[2 * j + 1]); }
+          area += (k ? -1 : 1) * Math.abs(a) / 2;
+        });
+      }
       if (per > 0 && area > 0 && 2 * area / per + EPS < min / 2)
         add("sliver", "warning", ["Poured copper on " + (g.layer || "copper") + " averages ", 2 * area / per, " wide (minimum ", min, ")."], g.polygon || null, at);
     }
