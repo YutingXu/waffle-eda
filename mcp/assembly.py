@@ -220,27 +220,95 @@ def one_spelling(au, path):
 ROUNDS = 64  # More than the levels a product may have (assembly-tree.js LIMIT), each of which asks once.
 
 
+def _cache(au):
+    """Per-session child cache keyed by engine generation and bound project path."""
+    runner = au.runner()
+    state = getattr(au, "_assembly_cache", None)
+    key = (runner.generation, au.server.path)
+    if state is None or state["id"] != key:
+        state = {"id": key, "entries": {}}
+        au._assembly_cache = state
+        return state, True
+    return state, False
+
+
+def _files_unchanged(manifest_path, read_set):
+    """Check whether every file in read_set still exists on disk with its recorded SHA-256 and no save journal is active."""
+    root = manifest_path.parent
+    try:
+        if (root / ".waffle" / "journal" / "active").exists():
+            return False
+        for rel, expected in read_set.items():
+            target = root / rel
+            if expected is None:
+                if target.exists() or target.is_symlink():
+                    return False
+                continue
+            if target.is_symlink() or hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _needs_children(edits):
+    """Whether any edit in the batch requires reading child projects."""
+    for entry in edits:
+        op = entry["op"]
+        if op in ("remove", "add_part", "set_cable"):
+            continue
+        if op == "set" and entry.get("variant") is None:
+            continue
+        if op == "place" and not (entry.get("pose") and (entry["pose"].get("on") or entry["pose"].get("datum"))):
+            continue
+        if op == "choose" and entry.get("revision") is None and entry.get("variant") is None:
+            continue
+        return True
+    return False
+
+
 def read_children(au, release=False, models=None, **ask):
     """Read every child the call needs into the engine, beside the bound project, and then what those contain. One that
-    cannot be read is kept as missing with the reason, so the answer is incomplete, not refused. release: with the import
-    data its files are made with. models: what read_models is asked, for a call that measures boards. Returns ({manifest
-    path: {member: SHA-256} of what must stay as it was read}, whether a child has import data)."""
+    cannot be read is kept as missing with the reason, so the answer is incomplete, not refused. Unchanged children stay
+    cached across calls in the same server session. release: with the import data its files are made with. models: what
+    read_models is asked, for a call that measures boards. Returns ({manifest path: {member: SHA-256} of what must stay
+    as it was read}, whether a child has import data)."""
+    cache, reset = _cache(au)
+    drop = []
+    for key, entry in list(cache["entries"].items()):
+        if (release and not entry["manufacturing"]) or not _files_unchanged(entry["manifest"], entry["read_set"]):
+            del cache["entries"][key]
+            drop.append(key)
+    cached_meta = {k: {"working": e["working"], "newest": e["newest"], "revisions": sorted(e["revisions"])} for k, e in cache["entries"].items()}
+    track = bool(release or models is not None)
     folders, versions, imported = {}, {}, False
-    rows = au.js("assembly_sources", ask, modules=ENGINE)[0]["sources"]
+    reply = au.js("assembly_sources", {**ask, "reset": reset, "drop": drop, "cached": cached_meta, "track": track}, modules=ENGINE)[0]
+    rows, used = reply["sources"], reply.get("used")
     for _ in range(ROUNDS):
         if not rows:
             break
-        imported = read_round(au, rows, release, folders, versions) or imported
-        rows = au.js("assembly_more", {}, modules=ENGINE)[0]["sources"]
+        imported = read_round(au, rows, release, folders, versions, cache["entries"]) or imported
+        reply = au.js("assembly_more", {}, modules=ENGINE)[0]
+        rows, used = reply["sources"], reply.get("used")
+    if track:
+        for key, entry in cache["entries"].items():
+            folders.setdefault(key, entry["manifest"])
+        for key in (used if used is not None else cache["entries"]):
+            entry = cache["entries"].get(key)
+            if entry:
+                versions.setdefault(entry["manifest"], {}).update(entry["versions"])
+                imported = imported or entry["imported"]
     if models is not None:
         read_models(au, folders, **models)
     return versions, imported
 
 
-def read_round(au, rows, release, folders, versions):
+def read_round(au, rows, release, folders, versions, entries):
     groups, imported = {}, False
 
     def miss(rows, reason, text):
+        for r in rows:
+            entries.pop(r["key"], None)
         au.js("assembly_missing", {"keys": [r["key"] for r in rows], "reason": reason, "text": text}, modules=ENGINE)
     for row in rows:
         path, error = find(au, row)
@@ -250,9 +318,14 @@ def read_round(au, rows, release, folders, versions):
             groups.setdefault(path, []).append(row)
     for path, rows in groups.items():
         try:
-            manifest, seen, data = read_child(au, path, rows, release)
+            manifest, full_seen, seen, data, working, newest = read_child(au, path, rows, release)
             versions.setdefault(manifest, {}).update(seen)
-            folders.update((r["key"], path) for r in rows)
+            folders.update((r["key"], manifest) for r in rows)
+            for r in rows:
+                if not r["key"].startswith("add:"):
+                    entries[r["key"]] = {"manifest": manifest, "read_set": full_seen, "versions": seen,
+                                         "revisions": set(r["revisions"]), "working": working, "newest": newest,
+                                         "manufacturing": bool(release), "imported": bool(data)}
             imported = imported or data
         except ToolLimit:
             raise
@@ -311,7 +384,10 @@ def read_child(au, path, rows, release):
             need = child.run("revision_needs", revisions=[ref for r in rows for ref in r["revisions"]], newest=newest)[0]
             child.read_packs(read, need["packs"], need["assets"])
             made = au.js("assembly_child", {"keys": keys, "path": rows[0]["path"], "working": working, "newest": newest, "uncompared": uncompared, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
-        return files.path, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"]
+        full_seen = dict(seen)
+        for p in (*(ref["path"] for ref in need["packs"]), *need["assets"]):
+            full_seen.setdefault(p, None)
+        return files.path, full_seen, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"], bool(working), bool(newest)
     finally:
         files.close()
 
@@ -407,7 +483,8 @@ def edit_assembly(au, a):
         if extra:
             raise ToolError("edits[%d].%s: %s does not take it. It takes %s." % (i, extra[0], entry["op"], ", ".join((*required, *optional))), "invalid_arguments")
     edits = [{k: one_spelling(au, v) if k in ("path", "project") else v for k, v in entry.items()} for entry in a["edits"]]
-    read_children(au, edits=edits)
+    if _needs_children(edits):
+        read_children(au, edits=edits)
     result = au.js("assembly_edit", {"edits": edits}, modules=FIT if any(e["op"] == "seat" for e in edits) else ENGINE)[0]
     return au.edited("edit_assembly", dict(a, mode=a.get("mode", "proposal")), result)
 

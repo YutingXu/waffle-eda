@@ -22,14 +22,32 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const quote = v => JSON.stringify(v);
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
-  let children = new Map(), asked = null, lids = new Map(); // lids: the boards whose enclosures are still to be read, for enclosure()
-  // The decoded children go, and what was read of their STEP files (part-models.js) with them.
-  function letGo(ctx) {
-    children = new Map();
+  let children = new Map(), asked = null, lids = new Map(), cachedKeys = new Set(), attachedEnclosures = []; // lids: the boards whose enclosures are still to be read, for enclosure()
+  // Drop temporary keys, per-call enclosures and STEP models while keeping cached decoded children alive across calls.
+  function afterCall(ctx) {
     asked = null;
     lids = new Map();
+    for (const [doc, prev] of attachedEnclosures) doc.mcad = prev;
+    attachedEnclosures = [];
+    if ([...children.keys()].some(k => !cachedKeys.has(k))) {
+      const next = T.beside(children, []);
+      for (const k of [...next.keys()]) if (!cachedKeys.has(k)) next.delete(k);
+      children = next;
+    }
     G.WafflePartModels?.forget(ctx.project());
     G.WafflePartModels?.clear();
+  }
+  function prune(keys) {
+    const dead = new Set(keys);
+    if (!dead.size) return;
+    const next = T.beside(children, []);
+    for (const k of dead) { next.delete(k); cachedKeys.delete(k); }
+    children = next;
+  }
+  function resetAll(ctx) {
+    children = new Map();
+    cachedKeys = new Set();
+    afterCall(ctx);
   }
 
   // ------------------------------------------------------------------ names
@@ -109,32 +127,80 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // key: as in children (assembly-tree.js), or the path an add_board edit gives. revisions: the ones to read, by ID or letter. newest: also the newest
   // released one. also: other paths that lead to it. Names and paths are followed through the edits, since a later one may use what an earlier one gave.
   const wanted = ({key, project, revision, also}, work) => ({key, path: project.path, ...(also && {also}), revisions: revision === "working" ? [] : [revision.id], working: revision === "working", newest: work});
-  function sources({edits = [], attempt, work = false}, ctx) {
+  const hasNested = v => typeof v === "string" ? /^[0-9a-f-]{36}\//.test(v) : v && typeof v === "object" && Object.values(v).some(hasNested);
+  const needsTree = e => ["add_board", "connect", "copy_pairing", "seat", "connect_cable", "set_connector", "accept_wiring", "publish"].includes(e.op)
+    || e.op === "place" && Boolean(e.pose?.on || e.pose?.datum) || hasNested(e);
+  function usedKeys(p) {
+    const out = new Set();
+    for (const v of [null, ...G.Waffle.variants.list(p).map(x => x.id)]) {
+      const {model} = T.flat(p, children, {variant: v, all: true});
+      for (const s of model.sources.values()) out.add(s.key);
+    }
+    return [...out];
+  }
+  function sources({edits = [], attempt, work = false, reset = false, drop = [], cached = {}, track = false}, ctx) {
     const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
-    letGo(ctx);
-    const all = edits.some(e => e.op !== "remove") || !edits.length, extra = new Map();
-    if (all) for (const row of T.needs(p, children)) rows.set(row.key, wanted(row, work));
+    if (reset) resetAll(ctx);
+    else prune([...drop, ...[...children.keys()].filter(k => !Object.hasOwn(cached, k))]);
+    const topNeeds = T.needs(p, new Map(), {work}), topMap = new Map(topNeeds.map(row => [row.key, row]));
+    for (const row of topNeeds) if (children.has(row.key)) {
+      const valid = [row.project.path, ...(row.also ?? [])];
+      if (!valid.includes(children.get(row.key).path)) prune([row.key]);
+    }
+    const all = !edits.length || edits.some(needsTree), extra = new Map(), pathOverrides = new Map();
+    if (all) for (const row of T.needs(p, children, {work})) rows.set(row.key, wanted(row, work));
     const keyOf = id => { const s = model.sources.get(id); return s ? childOf(s) : id; };
-    const ask = (key, revision) => { const row = rows.get(key); if (revision === "working") row.working = true; else if (revision !== undefined) row.revisions.push(revision); if (revision !== undefined) extra.set(key, [...(extra.get(key) || []), revision]); };
+    const ensure = key => {
+      if (rows.has(key)) return rows.get(key);
+      const top = topMap.get(key) ?? [...model.sources.values()].find(s => childOf(s) === key);
+      if (!top) return null;
+      const base = top.project ? wanted(top.key ? top : {key, project: top.project, revision: top.revision}, work) : null;
+      if (!base) return null;
+      if (pathOverrides.has(key)) { base.path = pathOverrides.get(key); delete base.also; }
+      const had = cached[key];
+      if (had && children.has(key)) {
+        for (const rev of had.revisions || []) if (!base.revisions.includes(rev)) base.revisions.push(rev);
+        if (had.working) base.working = true;
+        if (had.newest) base.newest = true;
+      }
+      rows.set(key, base);
+      return base;
+    };
+    const ask = (key, revision, force = false) => {
+      if (revision !== undefined) extra.set(key, [...(extra.get(key) || []), revision]);
+      const had = cached[key], covered = !force && children.has(key) && had && (revision === "working" ? had.working : revision === undefined || had.revisions?.includes(revision));
+      if (covered) return;
+      const row = ensure(key);
+      if (!row) return;
+      if (revision === "working") row.working = true;
+      else if (revision !== undefined && !row.revisions.includes(revision)) row.revisions.push(revision);
+    };
     const named = ref => [...names].filter(([id, {name}]) => id === ref || name.toLowerCase() === String(ref).trim().toLowerCase()).map(([, entry]) => entry);
-    for (const {op, id, name, path, project, revision} of [...edits, ...(attempt ? [attempt] : [])]) {
+    for (const {op, id, name, path, project, revision, variant} of [...edits, ...(attempt ? [attempt] : [])]) {
       if (op === "add_board") {
         const key = added(project);
         if (!rows.has(key)) rows.set(key, {key, path: project, revisions: [], working: false, newest: work});
-        ask(key, revision);
+        ask(key, revision, true);
         continue;
       }
       if (revision !== undefined) // A name nothing has is refused by the edit itself. The source of an added board has its project's name, known only once it is read.
-        for (const key of new Set([...named(id).map(e => keyOf(e.row)), ...[...rows.keys()].filter(k => k.startsWith("add:"))])) if (rows.has(key)) ask(key, revision);
-      if (path !== undefined) for (const {row} of named(id)) { const at = rows.get(keyOf(row)); if (at) { at.path = path; delete at.also; } }
+        for (const key of new Set([...named(id).map(e => keyOf(e.row)), ...[...rows.keys()].filter(k => k.startsWith("add:"))])) ask(key, revision);
+      else if ((op === "set" || op === "choose") && variant != null)
+        for (const {row} of named(id)) { const k = keyOf(row); if (!children.has(k)) ensure(k); }
+      if (path !== undefined) for (const {row} of named(id)) {
+        const k = keyOf(row);
+        pathOverrides.set(k, path);
+        if (children.has(k) && children.get(k).path !== path) prune([k]);
+        const at = rows.get(k); if (at) { at.path = path; delete at.also; }
+      }
       if (op === "set" && name !== undefined) for (const entry of named(id)) entry.name = name;
     }
-    asked = {all, work, extra, paths: new Map([...rows].map(([key, {path}]) => [key, path]))};
-    return {sources: [...rows.values()]};
+    asked = {all, work, extra, track, paths: new Map([...[...children].map(([k, c]) => [k, c.path]), ...[...rows].map(([key, {path}]) => [key, path])])};
+    return {sources: [...rows.values()], ...(track && !rows.size && {used: usedKeys(p)})};
   }
   // What the products that were read contain, in the base design and in each variant, also those that an edit is about to add.
   function more(_, ctx) {
-    if (!asked?.all) return {sources: []};
+    if (!asked?.all) return {sources: [], ...(asked?.track && {used: usedKeys(ctx.project())})};
     const out = new Map(T.needs(ctx.project(), children, {work: asked.work}).map(row => [row.key, row]));
     for (const [key, revisions] of asked.extra) for (const ref of revisions) {
       const child = children.get(key), {owner} = child ?? {};
@@ -149,7 +215,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
         for (const row of T.needs(trial, children)) if (!out.has(row.key)) out.set(row.key, row);
       } catch {} // silent: probe. The edit says why the project cannot be used.
     }
-    return {sources: [...out.values()].map(row => wanted(row, asked.work))};
+    return {sources: [...out.values()].map(row => wanted(row, asked.work)), ...(asked.track && !out.size && {used: usedKeys(ctx.project())})};
   }
   // The clearance of the boards that have a position.
   const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
@@ -195,10 +261,17 @@ globalThis.WaffleAssemblyHeadless = (() => {
   function enclosure({key, pcb, digest}, ctx, body) {
     const M = G.WaffleMCADStep, step = new TextDecoder().decode(bytes(body)), docs = lids.get([key, pcb, digest].join(" ")) ?? [];
     if (M.digest(step) !== digest) return {};
-    for (const doc of docs) try { M.attach(doc, M.enclosure(step, G.WaffleMCAD.peek(doc).enclosure)); } catch {} // silent: probe. The clearance names an enclosure that was not read.
+    for (const doc of docs) try {
+      if (!attachedEnclosures.some(([d]) => d === doc)) attachedEnclosures.push([doc, doc.mcad ? {...doc.mcad, enclosure: {...doc.mcad.enclosure}} : doc.mcad]);
+      M.attach(doc, M.enclosure(step, G.WaffleMCAD.peek(doc).enclosure));
+    } catch {} // silent: probe. The clearance names an enclosure that was not read.
     return {};
   }
-  const keep = (keys, child) => { for (const key of keys) children.set(key, child); return {}; };
+  function keep(keys, child, cache = false) {
+    children = T.beside(children, keys.map(key => [key, child]));
+    if (cache && child?.owner) for (const key of keys) if (!key.startsWith("add:")) cachedKeys.add(key);
+    return {};
+  }
 
   // ------------------------------------------------------------------ the report
   const RANK = ["Error", "Warning", "Hint"];
@@ -430,18 +503,18 @@ globalThis.WaffleAssemblyHeadless = (() => {
     assembly_sources: sources, assembly_more: more,
     assembly_child: ({keys, working, manufacturing, newest, uncompared, path, notes = []}) => {
       const child = G.WaffleMCPFolder.child({working, manufacturing});
-      keep(keys, {...child, path, working: !!working, ...(newest && {compared: true, ...(uncompared ? {uncompared} : {saved: child.owner})}), notes: [...(child.notes || []), ...notes]});
+      keep(keys, {...child, path, working: !!working, ...(newest && {compared: true, ...(uncompared ? {uncompared} : {saved: child.owner})}), notes: [...(child.notes || []), ...notes]}, true);
       return {imported: !!child.provenance?.length};
     },
-    assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
+    assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}, false),
     assembly_models: models, assembly_model: model, assembly_enclosure_files: enclosureFiles, assembly_enclosure: enclosure,
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
   };
-  // The children are let go once the call that read them has its answer.
+  // Per-call transient state and STEP models are cleared once the call finishes; cached decoded children stay.
   const READING = new Set(["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure"]);
   return Object.freeze({headless(op, a, ctx, body) {
     const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
     try { return run(a, ctx, body); }
-    finally { if (!READING.has(op)) letGo(ctx); }
+    finally { if (!READING.has(op)) afterCall(ctx); }
   }});
 })();

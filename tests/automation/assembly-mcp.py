@@ -852,6 +852,80 @@ class Assembly(Client, unittest.TestCase):
             self.assertLess(sum(len(json.dumps(tools[name], ensure_ascii=False)) for name in ASSEMBLY), 12_000)
             self.assertIn("publish_interface", json.dumps(self.call("list_commands")))
 
+    def test_cached_children_and_row_only_edits_avoid_rereading_tree(self):
+        # Hard Condition 4: repeat reports and row-only edits do not re-read unchanged children from disk;
+        # changing one child on disk re-reads only that child.
+        sys.path.insert(0, str(SERVER.parent))
+        import assembly
+        import folder_files
+        from server import Server
+
+        module, rack, card_copy = self.root / "CacheMod/CacheMod.waffle", self.root / "CacheRack/CacheRack.waffle", self.root / "CacheCard/Card.waffle"
+        shutil.copytree(self.root / "Card", self.root / "CacheCard")
+        write = ("--allow-write", "--workspace-root", str(self.root))
+        for path in (module, rack):
+            write_design(path, model(path.stem, []))
+        with self.server(module, *write):
+            self.edit([{"op": "add_board", "name": "Host", "project": HOST, "revision": "A", "variant": None},
+                       {"op": "add_board", "name": "Card", "project": "../CacheCard/Card.waffle", "revision": "A"}], "write")
+            self.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}, "overrides": [
+                {"check": c, "reason": "Test"} for c in self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]]})
+        with self.server(rack, *write):
+            self.command("variant_edit", {"op": "create", "name": "Lite"})
+            self.edit([{"op": "add_board", "name": "Mod1", "project": "../CacheMod/CacheMod.waffle", "revision": "A"},
+                       {"op": "add_board", "name": "Spare", "project": "../CacheCard/Card.waffle", "revision": "A"}], "write")
+
+        server = Server(rack, allow_write=True, workspace_roots=[str(self.root)])
+        self.addCleanup(server.close)
+        reads, folders = [], []
+        orig_read, orig_init = assembly.read_child, folder_files.FolderFiles.__init__
+
+        def count_read(au, path, rows, release):
+            reads.append(Path(path).name)
+            return orig_read(au, path, rows, release)
+
+        def count_folder(this, selected):
+            folders.append(Path(selected).name)
+            return orig_init(this, selected)
+
+        assembly.read_child = count_read
+        folder_files.FolderFiles.__init__ = count_folder
+        try:
+            out = server.automation.call("assembly_report", {"section": "findings"})
+            self.assertTrue(out["complete"])
+            self.assertEqual(sorted(reads), ["CacheMod.waffle", "Card.waffle", "Host.waffle"])
+            reads.clear()
+            folders.clear()
+
+            # Repeat assembly_report reuses cached decoded children (0 child reads, 0 FolderFiles).
+            out2 = server.automation.call("assembly_report", {"section": "tree"})
+            self.assertTrue(out2["complete"])
+            self.assertEqual((reads, folders), ([], []))
+
+            # Row-only edits (rename, add_part, origin-only place, choose installed, remove) read 0 children.
+            server.automation.call("edit_assembly", {"edits": [
+                {"op": "set", "id": "Spare", "name": "SpareRenamed"},
+                {"op": "add_part", "name": "Label", "part": {"comment": "Label", "mpn": "L-1"}},
+                {"op": "place", "id": "SpareRenamed", "pose": {"at": [10, 0, 0]}},
+                {"op": "choose", "id": "SpareRenamed", "in": "Lite", "installed": False},
+                {"op": "remove", "id": "Label"}], "mode": "write"})
+            self.assertEqual((reads, folders), ([], []))
+
+            # Post-edit assembly_report still hits the cache (0 child reads).
+            out3 = server.automation.call("assembly_report", {"section": "findings"})
+            self.assertTrue(out3["complete"])
+            self.assertEqual((reads, folders), ([], []))
+
+            # Editing one child on disk (new revision B) re-reads ONLY that child, leaving the other 2 untouched.
+            with self.server(card_copy, *write):
+                self.command("new_revision", {"letter": "B"})
+            out4 = server.automation.call("assembly_report", {"section": "findings"})
+            self.assertTrue(out4["complete"])
+            self.assertEqual(reads, ["Card.waffle"])
+        finally:
+            assembly.read_child = orig_read
+            folder_files.FolderFiles.__init__ = orig_init
+
     def test_command_line(self):
         def run(tool, args):
             return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],
