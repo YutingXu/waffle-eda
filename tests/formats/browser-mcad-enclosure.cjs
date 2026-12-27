@@ -149,6 +149,15 @@ require("../support/async-suite.cjs")(async () => {
     await redrawn(async () => { await p.keyboard.press("ControlOrMeta+z"); await turned(0); });
     await redrawn(async () => { await type("Z", "0.5"); await p.keyboard.press("Tab"); });
     await p.keyboard.type("7"); await p.keyboard.press("Tab"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 7, null, {timeout: 10000});
+    // The box follows the project's unit: its numbers, its texts and the inset of Derive. The board keeps mm.
+    await redrawn(async () => { await type("Turn", "0"); await p.keyboard.press("Enter"); await turned(0); }); await control("Derive from").selectOption("section");
+    const units = () => redrawn(() => p.evaluate(() => { WaffleNavHost.act("toggle-units"); }));
+    await units();
+    assert.deepEqual([await control("Clearance").inputValue(), await control("Inset").inputValue()], ["78.74", "19.685"]);
+    await press("Check Clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".mcad-enclosure").innerText(), /\d mm/);
+    await redrawn(async () => { await type("Z", "10"); await p.keyboard.press("Enter"); await p.waitForFunction(() => Math.abs(WaffleNavHost.doc().mcad.enclosure.offset[2] - .254) < 1e-9, null, {timeout: 10000}); });
+    await type("Inset", "40"); await press("Derive"); await pending(1);
+    assert.ok(Math.abs(await left() - before - .516) < 1e-3, "derived with an inset of 40 mil"); await clear(); await units();
     // A text that is no number is refused, not taken as no inset.
     await control("Derive from").selectOption("section"); await type("Inset", "wide"); await press("Derive");
     await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Inset"); await pending(0);
