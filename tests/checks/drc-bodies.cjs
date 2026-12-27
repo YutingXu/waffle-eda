@@ -213,6 +213,30 @@ test("batch DRC reports wantsBodies and unfitted parts, and drops bodies without
   assert.equal(C3.letGo(Infinity), 0, "batch drops body trees when the rule is off");
 });
 
+test("a linked KiCad model is asked for, checked, and re-evaluated when dropped after a folder change", async () => {
+  PM.forget({documents: [], library: []});
+  const link = "${KIPRJMOD}/parts/cap.step";
+  const library = [...LIB(), def("linked", {file: link, offset: [0, 0, 0], rotation: [0, 0, 0]})];
+  const p = page([{def: "linked", x: 10, y: 10}, {def: "plain", x: 14, y: 10}], [CLEAR], {library});
+  await p.ask("online");
+  const first = await p.ask("bodies");
+  assert.deepEqual(first.lacking, [{key: link, at: "library/linked/1"}]);
+  assert.equal(first.later, 1);
+  // First folder has a small 3x2x1 box -> clear of plain at x=14 (gap 0.5 > 0.3).
+  PM.learn([{key: link, stamp: "small/1", shape: WaffleSTEPImport.shapeOf(TEXT.small)}]);
+  const clear = await p.ask("bodies");
+  assert.deepEqual([clear.later, clear.lacking, clear.violations.length], [0, [], 0]);
+  // Folder changes: links are dropped -> worker asks for the link again even though the part had no gap.
+  assert.equal(PM.learn([{key: "${", drop: true}]), true);
+  const dropped = await p.ask("bodies");
+  assert.deepEqual(dropped.lacking, [{key: link, at: "library/linked/1"}]);
+  assert.equal(dropped.later, 1);
+  // New folder has a wider 4x4x6 box -> touches plain at x=14 (gap 0 < 0.3).
+  PM.learn([{key: link, stamp: "tall/2", shape: WaffleSTEPImport.shapeOf(TEXT.tall)}]);
+  const hit = await p.ask("bodies");
+  assert.deepEqual([hit.later, hit.lacking, hit.violations.length], [0, [], 1]);
+});
+
 (async () => {
   for (const [name, run] of cases) { await run(); console.log("ok - " + name); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -50,7 +50,7 @@
           signal?.throwIfAborted();
           stamps.set(key, file.stamp);
           assets.push({key, link, ownerId, file});
-        } catch (error) {
+        } catch (error) { // silent: probe. The error is sent in the shape for the check to report.
           signal?.throwIfAborted();
           receive({key, shape: {parts: [], error: error.message}});
         }

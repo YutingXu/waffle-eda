@@ -108,7 +108,38 @@ module.exports = async function kicadModels(browser) {
     await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
     assert.equal(await high(), 1, "tall again before replacing in place");
     await put("other-project", box(3)); assert.equal(await high(), 0, "the file that is at the path now");
+
+    // Online Component Clearance follows a KiCad model folder change without running Batch DRC.
+    const wide = (() => { const m = new StepModel(); m.product(m.shape([m.cube(60, [-30, -30, -6])]), "Body"); return m.text(); })();
+    await put("other-project", wide);
+    await page.evaluate(async () => {
+      const H = WaffleNavHost, d = H.doc();
+      H.edit(() => {
+        const rules = structuredClone(WaffleRules.stored(d, H.project()));
+        rules.list = rules.list.filter(r => r.type !== "componentClearance");
+        rules.list.push({id: "cc", type: "componentClearance", name: "Bodies", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: 0.5, vertical: 0.5});
+        WaffleProjectRules.store(H.project(), d, rules);
+      }, "clearance rule");
+    });
+    const waitBodies = (want, label) => page.waitForFunction(want => {
+      const d = WaffleNavHost.doc();
+      if (WaffleDRCView.status() !== null || WaffleDRCView.unchecked()?.busy) return false;
+      const n = WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").length;
+      return n === want;
+    }, want).catch(async e => {
+      const snap = await page.evaluate(() => {
+        const d = WaffleNavHost.doc();
+        return {status: WaffleDRCView.status(), unchecked: WaffleDRCView.unchecked(), cc: WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").map(v => v.message)};
+      });
+      throw Error(label + ": " + JSON.stringify(snap) + " (" + e.message + ")");
+    });
+    await waitBodies(0, "initial clear");
+    await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitBodies(1, "after switching to wide model folder");
+    await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    await waitBodies(0, "after switching back to small model folder");
+
     assert.deepEqual(errors, []);
-    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view and the STEP file");
+    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
 };
