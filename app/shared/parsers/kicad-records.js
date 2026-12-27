@@ -383,8 +383,12 @@ globalThis.WaffleKiCadRecords = (() => {
       if (scale?.some(v => Math.abs(v - 1) > 1e-6)) model.scale = scale;
       if (flag(node, "hide")) model.hidden = true;
       models.push(model);
-      rows.push({node, model, reason: /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." :
-        /\.wrl$/i.test(name) ? "The VRML reference points to a STEP file with the same basename." : undefined});
+      const opacity = one(node, "opacity"), changed = [
+        /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." : LOCAL.test(name) && /[\\/]/.test(name) && "Only the file name is kept of a path outside KiCad's model folders and the project.",
+        /\.wrl$/i.test(name) && "The VRML reference points to a STEP file with the same basename.",
+        opacity && num(opacity[1]) !== 1 && "The opacity of the model is not kept.",
+        scale?.some(v => v < 0) && "KiCad mirrors the model with its negative scale. Waffle shows it at its own size in that direction."];
+      rows.push({node, model, reason: changed.filter(Boolean).join(" ") || undefined});
     }
     const [first, ...others] = models;
     if (others.length) first.more = others.map(({file, link, source, ...pose}) => {
@@ -397,11 +401,12 @@ globalThis.WaffleKiCadRecords = (() => {
   // The file of a model: its name, and the way to it from a folder KiCad has a variable for (link). A path through KiCad's own
   // model folders is the name itself, which every Waffle keeps. A path without a variable is KiCad's from the project folder,
   // or from its model folders for a .3dshapes one. One on somebody's disk keeps only the name.
+  const LOCAL = /^[\\/]|^~|:/;
   function modelPath(name) {
     const path = name.replace(/\\/g, "/").replace(/^\$\((\w+)\)/, "${$1}").replace(/\.wrl$/i, ".step"), file = path.split("/").at(-1);
     if (/^\$\{KICAD[0-9]*_3DMODEL_DIR\}\//i.test(path)) return {file: path};
     if (/^\$\{\w+\}\//.test(path)) return {file, link: path};
-    if (/^\/|^~|:/.test(path)) return {file};
+    if (LOCAL.test(path)) return {file};
     return {file, link: (/^[^/]+\.3dshapes\//i.test(path) ? "${KISYS3DMOD}/" : "${KIPRJMOD}/") + path.replace(/^(\.\/)+/, "")};
   }
 
