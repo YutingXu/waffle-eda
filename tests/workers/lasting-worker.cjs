@@ -58,14 +58,14 @@ require("../support/async-suite.cjs")(async () => {
   }
   { // Past its restarts the service has failed: all that waits ends, and nothing starts until someone tries again.
     const {worker, faults, ios, log, retried, alive} = make();
-    let event = null;
-    const off = F.on(e => { event = e; });
-    faults.push("dies", null, "dies");
-    assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["service-failed", "service-failed"]);
-    assert.deepEqual([worker.state, event.state, ios.length, alive(), told], ["failed", "failed", 2, 0, 1]);
+    let stops = 0;
+    const off = F.on(e => { stops += e.stopped; });
+    faults.push("dies", null, "dies", "dies");
+    assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["worker-stopped", "service-failed"]);
+    assert.deepEqual([worker.state, stops, ios.length, alive(), told], ["failed", 1, 3, 0, 1]);
     await assert.rejects(worker.run("c"), /^Error: Tests stopped\. Out of memory$/);
-    assert.deepEqual([ios.length, log], [2, ["1:a", "1:b", "2:a"]], "after a loss each goes alone");
-    F.retry(event.key); off();
+    assert.deepEqual([ios.length, log], [3, ["1:a", "1:b", "2:a", "3:b"]], "after a loss each goes alone");
+    worker.retry(); off();
     assert.equal(retried(), 1);
     assert.equal(await said(worker.run("d")), "d!");
     worker.close();
@@ -84,6 +84,49 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["worker-stopped", "b!"]);
     assert.equal(worker.state, "ready"); worker.close();
   }
+  { // Asked again, a request builds its message anew: the one that was posted is empty by then. What is handed over
+    // itself is never asked twice, and what still waited is whole.
+    for (const recovery of ["rebuild", "discard"]) {
+      const got = [], rebuild = recovery === "rebuild"; let left = 1;
+      const worker = H.lasting({service: {id: "bytes", owner: "test", recovery, restarts: 1, name: "test check", says: "Stopped."}, start: () => ({close() {},
+        async run(bytes) {
+          const message = rebuild ? bytes.slice() : bytes, there = structuredClone(message, {transfer: [message.buffer]});
+          got.push(there.join()); assert.equal(message.length, 0);
+          await tick(); if (left-- > 0) throw lostError();
+          return there.length;
+        }})});
+      const ask = n => { const p = worker.run(new Uint8Array(n).fill(n)); return p.catch(e => e.code); };
+      assert.deepEqual([await ask(2), await ask(3)], [rebuild ? 2 : "worker-lost", 3]);
+      assert.deepEqual(got, rebuild ? ["2,2", "2,2", "3,3,3"] : ["2,2", "3,3,3"]); worker.close();
+    }
+  }
+  { // What a request is about: the one that always loses its worker is given up, and refused until it is tried again.
+    const subject = x => ({id: x[0], says: x[0] + " stopped."}), {worker, faults, ios, log, retried} = make({subject});
+    faults.push("dies", null, "dies"); const count = told;
+    assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["service-failed", "b!"]);
+    await assert.rejects(worker.run("a2"), /^Error: a stopped\. Out of memory$/);
+    assert.deepEqual([worker.state, log, ios.length, told - count], ["ready", ["1:a", "1:b", "2:a", "3:b"], 3, 1]);
+    for (let k = 0; k < 3; k++) { // Tried again it goes alone, and takes nobody along.
+      worker.retry(); faults.push(null, "dies"); log.length = 0;
+      assert.deepEqual(await Promise.all(["b1", "a3", "b2"].map(x => said(worker.run(x)))), ["b1!", "service-failed", "b2!"]);
+      assert.equal(worker.state, "ready"); assert.deepEqual(log.map(x => x.slice(2)), ["b1", "a3", "b2"]);
+    }
+    assert.equal(retried(), 3); worker.retry();
+    assert.equal(await said(worker.run("a4")), "a4!"); worker.retry(); assert.equal(retried(), 4, "nothing is given up: nothing to try");
+    worker.close();
+  }
+  { // The one that is silent, twice.
+    const {worker, faults} = make({subject: x => ({id: x[0], says: x[0] + " stopped."}), silenceMs: () => 30});
+    faults.push("hangs"); assert.equal(await said(worker.run("a")), "worker-lost");
+    faults.push("hangs"); assert.equal(await said(worker.run("a")), "service-failed");
+    assert.deepEqual([await said(worker.run("b")), await said(worker.run("a"))], ["b!", "service-failed"]); worker.close();
+  }
+  { // A loss whose request was given up by its sender is over: later ones have all their tries.
+    const {worker, faults, ios} = make(); faults.push("dies", "hangs");
+    const a = worker.run("a"), over = said(a); while (ios.length < 2 || !ios[1].waiting.size) await tick();
+    a.drop(Error("an edit")); assert.equal(await over, "an edit"); assert.equal(worker.state, "ready"); faults.push("dies");
+    assert.equal(await said(worker.run("b")), "b!"); worker.close();
+  }
   { // Silence: the request fails at once, and what waited behind it is asked again. heard() begins the time anew.
     const limits = [], {worker, faults, ios, log} = make({silenceMs: (begun, x) => { limits.push((begun ? "begun " : "") + x); return begun ? 60 : 30; }});
     faults.push("hangs", "hangs"); // (b is behind a: neither is answered)
@@ -101,10 +144,10 @@ require("../support/async-suite.cjs")(async () => {
     await worker.run("a"); ios[0].lost(lostError());
     assert.deepEqual([worker.state, ios[0].closed], ["restarting", 1]);
     assert.equal(await said(worker.run("b")), "b!");
-    ios[1].lost(lostError()); faults.push("hangs", "hangs");
+    ios[1].lost(lostError()); faults.push("hangs", "hangs", "dies");
     const [c, d] = [said(worker.run("c")), said(worker.run("d"))];
     assert.deepEqual([await c, await d], ["worker-lost", "service-failed"]); await tick();
-    assert.deepEqual([worker.state, ios.length], ["failed", 3]); worker.close();
+    assert.deepEqual([worker.state, ios.length], ["failed", 4]); worker.close();
     const other = make({recovery: "discard", restarts: 0});
     other.faults.push("hangs"); const e = said(other.worker.run("e"));
     other.ios[0].lost(lostError());
@@ -116,8 +159,8 @@ require("../support/async-suite.cjs")(async () => {
     t.block(1);
     assert.equal(await said(t.worker.run("a")), "Workers are blocked.");
     assert.equal(await said(t.worker.run("b")), "b!");
-    t.ios[0].die(); t.block(3);
-    assert.equal(await said(t.worker.run("c")), "service-failed");
+    t.block(2); t.worker.close();
+    assert.deepEqual([await said(t.worker.run("c")), await said(t.worker.run("c"))], ["Workers are blocked.", "service-failed"]);
     assert.equal(F.record().at(-1).kind, "start"); t.worker.close();
   }
   { // Discard: what was asked is given up, what waited is not asked twice, and the next request has a new worker.
@@ -210,11 +253,12 @@ require("../support/async-suite.cjs")(async () => {
     await a; assert.ok(row.used >= from && row.used <= Date.now());
     busy = true; assert.deepEqual([row.running, row.letGo(), alive()], [true, false, 1]);
     busy = false; assert.deepEqual([row.running, row.letGo(), row.letGo(), row.holds, alive()], [false, true, false, false, 0]);
-    faults.push("dies", "dies"); assert.equal(await said(worker.run("b")), "service-failed");
+    faults.push("dies", null, "dies"); assert.deepEqual(await Promise.all(["b", "b"].map(x => said(worker.run(x)))), ["worker-stopped", "b!"]);
+    faults.push("dies", null, "dies", "dies"); assert.deepEqual(await Promise.all(["b", "b"].map(x => said(worker.run(x)))), ["worker-stopped", "service-failed"]);
     assert.deepEqual([row.letGo(), row.state, H.lastings().length], [false, "failed", 1]);
     worker.close(); assert.deepEqual(list(), []);
     faults.push("dies"); assert.equal(await said(worker.run("c")), "c!");
-    assert.equal(ios.length, 5);
+    assert.equal(ios.length, 8);
     const kept = make({recovery: "replay", restarts: Infinity}); await kept.worker.run("a");
     assert.deepEqual(H.lastings().map(x => [x.recovery, x.letGo()]), [["rebuild", true], ["replay", false]]);
     kept.worker.close(); worker.close();

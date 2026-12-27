@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleJobHost && typeof require === "function") require("../../shell/loader-workers/job-host.js");
+if (!globalThis.WaffleI18n && typeof require === "function") require("../../shell/prefs-theme-i18n/i18n.js");
 // DRC and live refill both mirror a board at its committed journal position. A cold read
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.WaffleLivePourClient = (() => {
@@ -36,8 +37,24 @@ globalThis.WaffleLivePourClient = (() => {
   }
   const sameVersions = (previous, current, board) => stableVersions(previous, current, board, false);
 
-  const REFILL = {id:"refill", name:"live pour worker", says:"Polygon pours are no longer refilled."};
-  const DRC = {id:"drc", name:"design rule worker", says:"Design rule checks stopped working."};
+  const t = globalThis.WaffleI18n.define({
+    "faults.refill": "Polygon pours are no longer refilled.",
+    "faults.refill_board": "Polygon pours of “{board}” are no longer refilled.",
+    "faults.drc": "Design rule checks stopped working.",
+    "faults.drc_batch": "The design rule check of “{board}” stopped working.",
+    "faults.drc_online": "Online DRC of “{board}” stopped working.",
+    "faults.drc_part": "A design rule check of “{board}” stopped working.",
+    "faults.tiles": "Previews of polygon pours stopped working."
+  });
+  const REFILL = {id:"refill", name:"live pour worker", get says() { return t("faults.refill"); }};
+  const DRC = {id:"drc", name:"design rule worker", get says() { return t("faults.drc"); }};
+  // What a request is about: the refill of one board, or one check of it.
+  function subject(doc, defs, project, journal, still, command) {
+    if (command.type === "refill") return {id:"refill " + doc.id, says:t("faults.refill_board", {board:doc.name})};
+    const {operation, extra = "", nets = []} = command;
+    return {id:[operation, doc.id, extra, ...nets].join(" "),
+      says:t(operation === "batch" ? "faults.drc_batch" : operation === "online" ? "faults.drc_online" : "faults.drc_part", {board:doc.name})};
+  }
   // One worker with its mirror of a board, for as long as the client is used: it is replaced when it is lost, and what was
   // asked is asked again, from the board as it is then (WaffleJobHost.lasting).
   //   createWorker()  the worker, or a promise of it; nothing where none can start
@@ -46,7 +63,7 @@ globalThis.WaffleLivePourClient = (() => {
   function create(createWorker = () => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"), copy, keep, service = REFILL) {
     let worker, mirror, active, specActive, waiting = null, sequence = 0, generation = 0, revision = null; // revision: the board's, as last asked about
     const lasting = globalThis.WaffleJobHost.lasting({
-      service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, start, silenceMs,
+      service:{owner:"pcb-pours", recovery:"rebuild", restarts:1, ...service}, subject, start, silenceMs,
       idleMs:IDLE_MS, busy:() => !!specActive, keep:() => !!keep?.(), revision:() => revision
     });
     // A DRC request can wait behind a cancelled Manual DRC, which runs to the end: its own limit starts when the worker
@@ -478,8 +495,8 @@ globalThis.WaffleLivePourClient = (() => {
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
       call(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
-    // A command of the user is a reason to try a failed service again.
-    const again = () => { if (lasting.state === "failed") lasting.close(); };
+    // A command of the user is a reason to try again what was given up.
+    const again = () => lasting.retry();
     return {refill, check, accept, cancel, release, close, again, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
   /** The worker that shows an edit's copper ahead of its refill (polygon-pour.js PourTiles). What it holds cannot be told
@@ -490,7 +507,7 @@ globalThis.WaffleLivePourClient = (() => {
     const waits = new Map();
     let worker = null, sequence = 0;
     const lasting = globalThis.WaffleJobHost.lasting({
-      service:{id:"tiles", owner:"pcb-pours", recovery:"discard", restarts:1, name:"pour preview worker", says:"Previews of polygon pours stopped working.", retried},
+      service:{id:"tiles", owner:"pcb-pours", recovery:"discard", restarts:1, name:"pour preview worker", says:t("faults.tiles"), retried},
       silenceMs:() => TIMEOUT_MS,
       start(heard, gone) {
         const opened = WaffleWorkerPool.blobWorker(source());

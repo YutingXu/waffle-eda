@@ -29,7 +29,7 @@ function open() {
 }
 // id: the kernel's name for it; ask(op) -> its answer; type: the message that asks; ways: how many ways it has to start
 // a worker; short: its waiting times, made shorter
-async function losses({id, ops, ask, type, ways, close, short, revision}) {
+async function losses({id, ops, ask, type, ways, close, short, revision, board}) {
   // (Each from a new worker, as after a loss: what one has checked before shows in its counts.)
   const whole = {}, run = op => m => m.type === type && (m.operation ?? (m.probe ? "probe" : "refill")) === op;
   for (const op of ops) { close(); const {value, error} = await ended(ask(op)); assert.ok(!error, op + ": " + error?.message); whole[op] = plain(value); }
@@ -49,11 +49,7 @@ async function losses({id, ops, ask, type, ways, close, short, revision}) {
     threads.started.at(-1).die(); await until(() => !threads.alive());
     assert.ok(F.record().at(-1).time >= time, "it is known when it happens, not when the next one asks");
     lose(m => m.type === "definitions" || m.type === "items");
-    const {error} = await ended(ask(op));
-    assert.equal(error?.code, "service-failed", "two in a row, one of them found late");
-    F.retry(F.failed()[0].key);
-    lose(m => m.type === "items");
-    assert.ok(!(await ended(ask(op))).error);
+    assert.ok(!(await ended(ask(op))).error, "one that is lost at rest does not count");
   }
   { // Silence: the request fails and says so, and the next one is answered by another worker.
     Object.assign(limits, short);
@@ -71,18 +67,26 @@ async function losses({id, ops, ask, type, ways, close, short, revision}) {
     const next = ended(ask(op));
     assert.ok((await old).error.cancelled); assert.ok(!(await next).error);
   }
-  { // Lost twice, or not started twice: it has failed, starts nothing, and works again after Try Again.
-    for (const fail of [() => { lose(run(op)); lose(run(op)); }, () => { threads.started.at(-1).die(); threads.block(ways); }]) {
+  { // The same request lost twice, or a worker not started twice: that request, or the service, is given up. Asked again
+    // it starts nothing, and works after Try Again.
+    for (const all of [false, true]) {
       const count = told;
-      fail();
-      await new Promise(resolve => setTimeout(resolve, 20));
+      if (!all) { lose(run(op)); lose(run(op)); } else {
+        threads.started.at(-1).die(); await until(() => !threads.alive()); threads.block(2 * ways);
+        assert.match((await ended(ask(op))).error.message, /could not start/);
+      }
       const {error} = await ended(ask(op)), before = threads.started.length;
       assert.equal(error.code, "service-failed");
       assert.equal((await ended(ask(op), 100)).error.code, "service-failed");
       assert.deepEqual([threads.started.length, threads.alive(), told], [before, 0, count + 1]);
-      const failed = F.failed(); assert.deepEqual(failed.map(s => s.id), [id]);
+      const failed = F.failed(); assert.equal(failed.length, 1);
+      assert.ok(all ? failed[0].id === id : failed[0].id.startsWith(id + ":") && failed[0].says.includes("“" + board + "”"), "the notice names what was given up");
+      assert.ok(error.message.startsWith(failed[0].says) && !JSON.stringify(F.record()).includes(board), "the record does not");
+      // The other operations of a check go on.
+      if (!all && id === "drc") { assert.ok(!(await ended(ask(ops[1]))).error); }
       F.retry(failed[0].key);
-      assert.ok(isDeepStrictEqual(plain((await ended(ask(op))).value), whole[op]), "Try Again works");
+      const again = await ended(ask(op));
+      assert.ok(!again.error, "Try Again works: " + again.error?.message); assert.ok(isDeepStrictEqual(plain(again.value), whole[op]));
     }
   }
   { // One start that fails says why, and the next request tries again. Closed, it ends what waits and leaves nothing.
@@ -103,7 +107,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const {project, doc, defs} = open(), client = C.create(), item = {...doc.items.find(i => i.kind === "via" || i.kind === "track")};
     const refill = probe => client.refill(doc, defs, project, U, new Set(), {}, () => true, probe);
-    await losses({id: "refill", ops: ["refill", "probe"], type: "refill", ways: 2, short: {120000: 4000}, close: () => client.close(), revision: () => U.documentVersions(doc, project).seq,
+    await losses({id: "refill", ops: ["refill", "probe"], type: "refill", ways: 2, short: {120000: 4000}, close: () => client.close(), revision: () => U.documentVersions(doc, project).seq, board: doc.name,
       ask: op => refill(op === "probe")});
     // A refill ahead of the drop is given up with its worker; the drop's own is answered.
     for (const how of ["asked", "answered"]) {
@@ -118,7 +122,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   {
     const {project, doc, defs} = open(), session = {}, version = U.documentVersions(doc, project);
-    await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(), revision: () => version.seq,
+    await losses({id: "drc", ops: ["batch", "online", "extra", "report", "certificates", "nets"], type: "drc", ways: 1, short: {180000: 4000, 360000: 4000}, close: () => session.worker?.close(), revision: () => version.seq, board: doc.name,
       ask: operation => C.check(doc, defs, project, () => true, {operation, version, budget: 1e6, checkPours: true, shorts: true, unrouted: true, extra: "acuteAngle", nets: ["GND"], seedOnline: false}, session)});
     assert.ok(sources > 10 && globalThis.WaffleDRCWorkerSource === undefined, "each worker's source text is loaded for it, and let go");
   }

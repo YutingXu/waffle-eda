@@ -1,7 +1,28 @@
 "use strict";
 // Query, Find and schematic connectivity share one committed design mirror.
+if (!globalThis.WaffleI18n && typeof require === "function") require("../prefs-theme-i18n/i18n.js");
 globalThis.WaffleDesignWorker = (() => {
   const G = globalThis, clients = new WeakMap();
+  const t = G.WaffleI18n.define({
+    "faults.design": "Search, navigation and the schematic checks stopped working.",
+    "faults.design_find": "Find and Replace stopped working for this search.",
+    "faults.design_query": "Search stopped working for this query.",
+    "faults.design_compare": "The comparison of the schematic with the board stopped working.",
+    "faults.design_creepage": "The creepage check stopped working.",
+    "faults.design_navigator": "The Navigator stopped working.",
+    "faults.design_nets": "The list of nets stopped working.",
+    "faults.design_connections": "The connections between sheets stopped working.",
+    "faults.design_insights": "The insights of the schematic stopped working.",
+    "faults.design_checks": "The schematic checks stopped working.",
+    "faults.design_live": "The live connections of the schematic stopped working."
+  });
+  // What a request is about: one search, or one reading of one sheet or board.
+  const SAYS = {"eco-compare":"faults.design_compare","pcb-creepage-evidence":"faults.design_creepage","schematic-navigator":"faults.design_navigator",
+    "schematic-nets":"faults.design_nets","schematic-connections":"faults.design_connections","schematic-insights":"faults.design_insights","schematic-live":"faults.design_live"};
+  function subject({operation,args}) {
+    const says = operation === "schematic-live" && args.check ? "faults.design_checks" : SAYS[operation] ?? (operation.startsWith("find-") ? "faults.design_find" : "faults.design_query");
+    return {id:[says,operation,args.docId ?? args.documentId ?? args.boardId ?? "",args.query ?? args.options?.query ?? ""].join(" "),says:t(says)};
+  }
   const batchSize = 64, sliceMs = 3, timeoutMs = 60000, idleMs = 30000;
   const abort = () => Object.assign(Error("The design request was cancelled."), {name:"AbortError"});
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
@@ -143,8 +164,8 @@ globalThis.WaffleDesignWorker = (() => {
     // the next request sends the design again. A warm that waits for its delay keeps them.
     const service=G.WaffleJobHost.lasting({
       service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker",
-        says:"Search, navigation and the schematic checks stopped working."},
-      start, silenceMs:()=>timeoutMs, idleMs, keep:()=>!!warmTimer, revision:()=>host.revision?.()
+        says:t("faults.design")},
+      subject, start, silenceMs:()=>timeoutMs, idleMs, keep:()=>!!warmTimer, revision:()=>host.revision?.()
     });
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;

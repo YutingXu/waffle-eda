@@ -9974,6 +9974,8 @@ globalThis.WafflePolygonPour=(()=>{
       info("Couldn’t repour polygon pours. " + (e?.message || e));
     }finally{
       if(pooled===token)pooled=null;
+      // The user has asked for the copper: live refills that were given up are tried again too.
+      if(!options.only&&owned())live.client?.again();
       // A live refill waited, and this run ended without its copper.
       if(token.waiting)schedule();
       signal?.removeEventListener?.("abort",stop);

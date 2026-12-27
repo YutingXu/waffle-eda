@@ -121,7 +121,7 @@ async function queue() {
 async function client() {
   const G = globalThis;
   G.WaffleSchAppearance = {singleNegation:() => true}; // (a preference the client sends with a request)
-  require(resolve(app, "shell/loader-workers/job-host.js"));
+  for (const file of ["prefs-theme-i18n/i18n.js", "loader-workers/job-host.js"]) require(resolve(app, "shell", file));
   for (const file of ["kernel/geometry/copper.js", "packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
   const timers = new Map(), realSet = G.setTimeout, realClear = G.clearTimeout;
   let n = 0;

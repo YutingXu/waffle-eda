@@ -89,19 +89,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await old).error.name, "AbortError");
     assert.ok(!(await ended(D.run(host, "query-saved", {}))).error);
   }
-  { // Twice in a row, or not started twice: it has failed. Later requests end at once and start nothing, until Try Again.
-    for (const fail of [() => { lose(run("query-search")); lose(run("query-search")); }, () => { threads.started.at(-1).die(); threads.block(2); }]) {
-      let event = null;
-      const off = F.on(e => { if (e.state === "failed") event = e; });
-      fail();
-      await new Promise(resolve => setTimeout(resolve, 20));
-      for (let k = 0; k < 3 && !event; k++) await ended(D.run(host, "query-search", all["query-search"]));
-      assert.equal(event?.id, "design-worker");
-      const before = threads.started.length, {error} = await ended(D.run(host, "query-saved", {}), 50);
-      assert.equal(error.code, "service-failed"); assert.equal(threads.started.length, before); assert.equal(threads.alive(), 0);
-      F.retry(event.key); off();
-      const again = await ended(D.run(host, "query-search", all["query-search"]));
-      assert.ok(!again.error, "Try Again works");
+  { // The same request twice: it is given up, and the others go on. A worker not started twice: all of it. Asked again it
+    // ends at once and starts nothing, until Try Again.
+    const what = all["query-search"], says = {false: "Search stopped working for this query.", true: "Search, navigation and the schematic checks stopped working."};
+    for (const whole of [false, true]) {
+      if (!whole) { lose(run("query-search")); lose(run("query-search")); } else {
+        threads.started.at(-1).die(); while (threads.alive()) await new Promise(resolve => setTimeout(resolve, 1)); threads.block(4);
+        assert.match((await ended(D.run(host, "query-search", what))).error.message, /could not start|blocked/);
+      }
+      const {error} = await ended(D.run(host, "query-search", what)), [failed] = F.failed();
+      assert.equal(error.code, "service-failed"); assert.equal(failed.says, says[whole]); assert.ok(error.message.startsWith(failed.says));
+      if (!whole) for (const op of ["query-fields", "schematic-navigator", "schematic-live"]) assert.ok(!(await ended(D.run(host, op, all[op]))).error, op + " goes on");
+      const before = threads.started.length, again = await ended(D.run(host, whole ? "query-saved" : "query-search", whole ? {} : what), 50);
+      assert.equal(again.error.code, "service-failed"); assert.deepEqual([threads.started.length, threads.alive()], [before, whole ? 0 : 1]);
+      F.retry(failed.key);
+      assert.ok(!(await ended(D.run(host, "query-search", what))).error, "Try Again works");
     }
     assert.equal(told, 2, "the user is told once for each");
   }
