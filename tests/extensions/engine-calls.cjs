@@ -27,9 +27,10 @@ const headless = project => WaffleAPI.headless(Waffle.clone(project), {extension
 const listeners = new Map();
 let project = WaffleParts.example(), epoch = 1, revision = 0;
 const board = project.documents.find(d => d.kind === "pcb").id;
+let front = board; // the document in front
 const editor = {
   project: () => project, activeProjectId: () => "session", session: () => ({projectEpoch: epoch}), projectEpoch: () => epoch, revision: () => revision, authoredRevision: () => revision, afterWorkspaceGesture: copy => copy(),
-  doc: () => project.documents.find(d => d.id === board), currentId: () => board, documentId: () => board, folderProject: () => undefined, selection: () => new Set(), select() {},
+  doc: () => project.documents.find(d => d.id === front), currentId: () => front, documentId: () => front, folderProject: () => undefined, selection: () => new Set(), select() {},
   capture: o => WaffleProjectSession.capture(editor, o), edit(fn) { fn(); revision++; }, amend(fn) { fn(); revision++; }, info() {}, activate() {}, runAction() {}, exportFile: () => true, locate() {},
   on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); return () => listeners.get(event).delete(fn); }
 };
@@ -92,6 +93,26 @@ require("../support/async-suite.cjs")(async () => {
       const made = x => plain({...x, proposal: x.proposal?.ops});
       assert.equal(made(there), made(here), method + ": the same proposal");
       assert.ok(there.proposal?.ops.length, method + ": it proposes something");
+    }
+    // The user opens another board while the engine works: the edit goes to the board it was asked for.
+    {
+      const other = Object.assign(Waffle.clone(editor.doc()), {id: Waffle.id(), name: "Other board"});
+      for (const item of other.items) item.id = Waffle.id();
+      Waffle.validate({...project, documents: [...project.documents, other]});
+      project.documents.push(other); revision++;
+      const writer = WaffleAPI.create(editor, {extension: {id: "test.writes", permissions: WaffleAPI.SCRIPT_PERMISSIONS}, engines: (method, input) => WaffleEngineCalls.run(method, input).done});
+      for (const method of ["fanout", "autoplace"]) {
+        const items = id => JSON.stringify(project.documents.find(d => d.id === id).items), asked = items(board), shown = items(other.id);
+        const made = writer.api[method]();
+        for (let i = 0; i < 400 && !T.openSpans().some(s => s.name === "api." + method && s.type === "request"); i++) await wait(5);
+        assert.ok(T.openSpans().some(s => s.name === "api." + method), method + ": the engine is at work");
+        front = other.id;
+        const answer = await made;
+        assert.ok(answer.applied > 0, method + ": the edit is made: " + JSON.stringify(answer).slice(0, 200));
+        assert.notEqual(items(board), asked, method + ": the board it was asked for changed");
+        assert.equal(items(other.id), shown, method + ": the board now in front did not");
+        front = board;
+      }
     }
     project = routed; revision++;
     // After an edit the worker gets the design again.

@@ -62,6 +62,25 @@ module.exports = async function engineCalls(browser) {
     assert.equal(stopped.ok, false); assert.ok(stopped.ms < 1000, "Stop ends it at once: " + stopped.ms);
     assert.deepEqual(await open(), [], "after Stop");
 
+    // The user opens another board while the engine works: the edit goes to the board it was asked for, and Undo takes it back.
+    const moved = await page.evaluate(async () => {
+      const h = WaffleNavHost, project = WaffleParts.example(), board = project.documents.find(d => d.kind === "pcb"), other = {...Waffle.clone(board), id: Waffle.id(), name: "Other board"};
+      board.items = board.items.filter(i => i.kind !== "track" && i.kind !== "via");
+      for (const item of other.items) item.id = Waffle.id();
+      project.documents.push(other);
+      await h.openProject(project, {copy: true, dirty: false, forceNewSlot: true});
+      const [asked, shown] = h.project().documents.filter(d => d.kind === "pcb").map(d => d.id), items = id => JSON.stringify(h.project().documents.find(d => d.id === id).items);
+      await h.selectDocument(asked);
+      const before = [items(asked), items(shown)], run = WaffleExtensions.runScript("return await api.fanout();", {write: true});
+      while (!WaffleTrace.openSpans().some(s => s.name === "api.fanout" && s.type === "request")) await new Promise(give => setTimeout(give, 1));
+      await h.selectDocument(shown);
+      const front = h.doc().id === shown, r = await run, after = [items(asked), items(shown)];
+      h.act("undo");
+      return {front, ok: r.ok, applied: r.value?.applied, error: r.error?.message || JSON.stringify(r.value), changed: after.map((x, k) => x !== before[k]), undone: items(asked) === before[0]};
+    });
+    assert.deepEqual([moved.front, moved.ok, moved.applied > 0, moved.changed, moved.undone], [true, true, true, [true, false], true], JSON.stringify(moved));
+    assert.deepEqual(await open(), [], "after the edit");
+
     const installing = page.evaluate(async files => { await WaffleExtensions.install(files); }, PACKAGE);
     await page.getByRole("dialog", {name: "Install Counts?", exact: true}).getByRole("button", {name: "Install", exact: true}).click();
     await installing;
