@@ -672,7 +672,7 @@ globalThis.WaffleDRCView = (() => {
           let landed, checked;
           stateFor(d).landing = new Promise(done => {landed = done;});
           try {
-            try {checked = yield run.answer;} catch (e) {return run.lost(e);}
+            try {checked = yield run.answer;} catch (e) {return run.report(e);}
             return run.land(checked);
           } finally {landed();}
         }
@@ -929,12 +929,12 @@ globalThis.WaffleDRCView = (() => {
         refreshMessages(d);
         return checked;
       };
-      const lost = e => {
+      const report = e => {
         if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       };
-      return work ? {answer, land, lost} : answer.then(land, lost);
+      return work ? {answer, land, report} : answer.then(land, report);
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
     const L = globalThis.WaffleLazy;
