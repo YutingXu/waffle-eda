@@ -1011,8 +1011,7 @@ globalThis.WaffleFabOutputs = (() => {
     if (!["altium", "jlc", "macrofab", "eurocircuits"].includes(o.pnpStyle)) o.pnpStyle = "altium";
     const choices = {pnpCentroid: WafflePickAndPlace.CENTROID_MODES.map(m => m[0]), pnpPadFilter: ["electrical", "smd", "all"], pnpDirection: ["cw", "ccw"], pnpAngleRange: ["[0,360)", "(-180,180]"]};
     for (const [k, values] of Object.entries(choices)) if (!values.includes(o[k])) delete o[k];
-    if (o.pnpAssembler != null && o.pnpAssembler !== "") o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id;
-    else delete o.pnpAssembler;
+    if (o.pnpAssembler) o.pnpAssembler = WafflePickAndPlace.assembler(o.pnpAssembler).id; else delete o.pnpAssembler;
     o.pnpBottomConvention = WafflePickAndPlace.bottomConventionOf(o.pnpBottomConvention);
     if (!o.pnpBottomConvention) delete o.pnpBottomConvention;
     if (typeof o.pnpProvenance !== "boolean") delete o.pnpProvenance;
@@ -2174,7 +2173,6 @@ globalThis.WaffleFabOutputs = (() => {
       : {name: "Pick Place for " + board + ".csv", kind: "pnp", title: "Pick and place (" + o.pnpUnits + ")"});
     if (o.assemblyTop) files.push({name: board + "-Assembly-Top.svg", kind: "assembly", side: "Top", title: "Top assembly drawing"});
     if (o.assemblyBottom && model.parts.some(p => p.side === "Bottom")) files.push({name: board + "-Assembly-Bottom.svg", kind: "assembly", side: "Bottom", title: "Bottom assembly drawing"});
-    // The components of each side, and the job file that says what every Gerber file is.
     if (o.x3) files.push(...["Top", "Bottom"].filter(side => side === "Top" || model.parts.some(p => p.side === side)).map(side => ({name: board + "-Components-" + side + ".gbr",
       kind: "components", side, title: "Components on the " + side.toLowerCase() + " side (Gerber X3)"})), {name: board + ".gbrjob", kind: "components", title: "Gerber job file"});
     if (o.ipc356) files.push({name: board + ".d356", kind: "ipc356", title: "IPC-D-356A bare-board test netlist (" + (o.units === "in" ? "in" : "mm") + ")"});
@@ -2247,7 +2245,10 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "drillreport") return {content: drillReport(model, p, prepared), stats: {}};
     if (file.kind === "pnp") return pickPlace(model, p.options, prepared);
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
-    if (file.kind === "components") return globalThis.WaffleGerberComponents.generate(model, p, file, prepared);
+    if (file.kind === "components") {
+      if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files (gerber-components.js) are not available in this build.");
+      return WaffleGerberComponents.generate(model, p, file, prepared);
+    }
     if (file.kind === "ipc356") {
       if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
       const r = WaffleIPC356.build(model.project, model.doc, {...p.options, model});
