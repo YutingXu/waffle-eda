@@ -354,7 +354,7 @@ async function live() {
     finally { WaffleECO.planAsync = planAsync; console.warn = warn; }
     assert.deepEqual(of(sync(), "b2"), of(before, "b2"));
     assert.ok(of(sync(), board.id).some(row => row.includes("X2")), "the board that can be compared");
-    assert.equal(K.status(), "Cross checks: results out of date");
+    assert.equal(K.status(), "Cross checks (Board 2): results out of date");
     passed++; console.log("ok - live, a board that cannot be compared leaves the findings of the others");
 
     // An edit of what ERC does not read, while its check is under way: the answer counts.

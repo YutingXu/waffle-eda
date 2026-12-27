@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 let clock = 0;
 Object.defineProperty(globalThis, "performance", {configurable: true, value: {now: () => clock += 10}});
 globalThis.WafflePref = {get: (k, d) => d};
+globalThis.queueMicrotask = f => f(); // (the store tells its readers at once)
 for (const m of ["i18n", "power", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "copper", "messages", "erc", "net-intent", "signals",
   "component-match", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const page = require("../support/follow.cjs").page(), {jobs} = page;
@@ -62,6 +63,14 @@ const attachERC = h => { K.attach(h.host); h.finish("erc:live"); passes = 0; };
 const upToDate = (h, label) => assert.deepEqual(shown(), texts(E.run(h.project).messages), label);
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+// A page with a status line and preferences, for as long as fn runs.
+const line = {dataset: {}, setAttribute() {}, addEventListener() {}}, preferences = [];
+function badge(fn) {
+  const saved = [globalThis.document, globalThis.WafflePrefs];
+  globalThis.document = {getElementById: id => id === "status-problems" ? line : null, addEventListener() {}, removeEventListener() {}};
+  globalThis.WafflePrefs = {registerPage() {}, on: (prefix, f) => preferences.push(f)};
+  try { fn(); } finally { [globalThis.document, globalThis.WafflePrefs] = saved; }
+}
 
 test("a client that says what it reads runs once over three refills; one that does not runs once per change", () => {
   const h = editor(), runs = {sheets: [0, 0], silent: [0, 0], copper: [0, 0]};
@@ -181,9 +190,28 @@ test("a pass that failed is told: what it found before stays, out of date, until
     assert.equal(K.status(), "ERC unavailable");
   } finally { WaffleERC.steps = steps; console.warn = quiet; }
   h.edit(() => h.sheet.items.push(part(6)));
-  assert.equal(K.status(), null, "a pass is on its way"); h.finish("erc:live");
+  assert.equal(K.status(), "ERC unavailable", "it says so until the next answer"); h.finish("erc:live");
   assert.equal(K.status(), null); upToDate(h, "after the failure");
 });
+
+test("the status keeps the count beside a failure, and says the same while the check runs again", () => badge(() => {
+  const h = editor(), {steps} = WaffleERC, quiet = console.warn, seen = []; attachERC(h);
+  h.edit(() => h.sheet.items.push(part(3))); h.finish("erc:live");
+  const count = line.textContent; assert.match(count, /^[1-9][0-9]* problems$/);
+  const fail = () => { WaffleERC.steps = function* () { yield; throw Error("the check broke"); }; h.edit(() => h.sheet.items.push(part(4))); h.finish("erc:live"); WaffleERC.steps = steps; };
+  const failed = count + " · ERC: results out of date";
+  console.warn = () => {};
+  try {
+    const off = K.on(() => { if (seen.at(-1) !== line.textContent) seen.push(line.textContent); });
+    fail(); seen.length = 0; fail();
+    assert.deepEqual(seen, [failed]); off();
+    // Compile settles it, and so does switching the live check off.
+    WaffleERCLive.compiled(h.project, E.run(h.project)); assert.match(line.textContent, /^[0-9]+ problems$/, "compiled");
+    fail(); assert.match(line.textContent, / · ERC: results out of date$/);
+    WafflePref.get = (k, d) => k === "checks.liveErc" ? false : d;
+    for (const f of preferences) f({key: "checks.liveErc"}); assert.doesNotMatch(line.textContent, /ERC/, "switched off");
+  } finally { WaffleERC.steps = steps; console.warn = quiet; WafflePref.get = (k, d) => d; }
+}));
 
 test("a pass that began after its edit was recorded goes on, though the edit was planned before that", () => {
   const h = editor(); attachERC(h);
@@ -274,7 +302,7 @@ require("../support/async-suite.cjs")(async () => {
     globalThis.WaffleECO = {...WaffleECO, planAsync: async () => { throw Error("the comparison broke"); }}; console.warn = () => {};
     h.edit(() => h.sheet.items.push(part(11))); S.plan("cross", {now: true}); await settle(h);
     console.warn = quiet;
-    assert.deepEqual([K.status(), missing()], ["Cross checks: results out of date", found]);
+    assert.deepEqual([K.status(), missing()], ["Cross checks (Board): results out of date", found]);
     globalThis.WaffleECO = {...WaffleECO, planAsync: planSteps};
     h.edit(() => {}); S.plan("cross", {now: true}); await settle(h);
     assert.equal(K.status(), null); assert.notEqual(missing(), found);

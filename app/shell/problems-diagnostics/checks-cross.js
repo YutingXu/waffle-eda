@@ -209,7 +209,7 @@ globalThis.WaffleChecksCross = (() => {
   function client(h) {
     const diskVersion = () => G.WaffleUndoStore?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
-    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", () => K().t("checks.cross")),
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -243,9 +243,9 @@ globalThis.WaffleChecksCross = (() => {
             } catch (e) { result = {error:e.message}; }
             // A board that cannot be compared keeps the findings of its last comparison, and the pass fails once the others are listed.
             if (result?.error) {
-              failed ??= Error(b.name + ": " + result.error);
-              const last = plans.get(b);
-              result = last?.project === p ? {findings:last.findings || F.forBoard(p, b, last.plan)} : null;
+              const last = plans.get(b), kept = last?.project === p;
+              failed ??= Object.assign(Error(b.name + ": " + result.error), {board:b.name, kept});
+              result = kept ? {findings:last.findings || F.forBoard(p, b, last.plan)} : null;
             } else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
             for (const row of result?.findings || []) findings.push(row);
           }

@@ -171,8 +171,9 @@ globalThis.WaffleERCLive = (() => {
     WaffleFollow.plan("erc");
   }
 
-  // Compile (C C) reports through here too: the same checks, at their configured severity.
-  function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); publish(p, result, {compiled: true}); }
+  // Compile (C C) reports through here too: the same checks, at their configured severity. A live pass that failed, or is under way, is settled by it.
+  const attached = () => WaffleFollow.clients().includes("erc");
+  function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); if (attached()) WaffleFollow.cancel("erc"); publish(p, result, {compiled: true}); }
 
   // ---------------------------------------------------------------- preferences (the Design checks page)
   function preferences(c, api, P) {
@@ -193,10 +194,9 @@ globalThis.WaffleERCLive = (() => {
     if (key === "checks.liveSeverity" && live.result && live.project) publish(live.project, live.result);
     if (key === "checks.liveErc") {
       // Live checking off: the last Compile's findings stay (at their severity); live ones go.
-      const attached = WaffleFollow.clients().includes("erc");
-      if (liveOn()) { if (attached) WaffleFollow.plan("erc", {now: true}); }
+      if (liveOn()) { if (attached()) WaffleFollow.plan("erc", {now: true}); }
       else {
-        if (attached) WaffleFollow.cancel("erc");
+        if (attached()) WaffleFollow.cancel("erc");
         if (live.compiledResult && live.project) publish(live.project, live.compiledResult);
         else K.clear("project", "erc");
       }

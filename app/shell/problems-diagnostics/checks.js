@@ -549,7 +549,7 @@ globalThis.WaffleChecks = (() => {
   //   domain, check(context, board)   its run in Check Design, when that covers the domain and a document it reads: once,
   //                  or for an engine that runs per document on each board, in the engines' order
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
-  //   status()       why its findings are not today's ("Checking…", or what failed), else null; loading(): on its way
+  //   status()       "Checking…", or what failed (fault), else null; loading(): on its way
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
   //   go(host, finding)    goes to a finding, camera and all; open(raw): opens it once the camera is there
   //   text(raw, unit)      a finding's line with its values in the user's unit; undefined until its module is loaded
@@ -560,25 +560,32 @@ globalThis.WaffleChecks = (() => {
     if (attachedTo) spec.attach?.(attachedTo);
   }
   // of: an engine's id or a domain, else all of them. A failed live check of no domain counts for both.
-  function status(of) {
-    const both = of === "schematic" || of === "layout", h = attachedTo;
-    for (const e of engines.values()) { const s = !of || e.id === of || e.domain === of ? e.status?.() : null; if (s) return s; }
-    for (const [id, {name, doc}] of broken) {
+  const CHECKING = "Checking…", engineSays = of => [...engines.values()].map(e => !of || e.id === of || e.domain === of ? e.status?.() : null).filter(Boolean);
+  function status(of) { return engineSays(of).includes(CHECKING) ? CHECKING : fault(of); }
+  // What failed, for as long as WaffleFollow holds the failure: while it is checked again too.
+  function fault(of) {
+    const both = of === "schematic" || of === "layout", h = attachedTo, said = engineSays(of).find(s => s !== CHECKING);
+    if (said) return said;
+    for (const [id, name] of names) {
       const domain = engines.get(id)?.domain;
-      if (of && id !== of && !(both && (domain || of) === of) || ![h?.project?.(), h?.doc?.()].includes(doc) || !WaffleFollow.fault(id, doc)) continue;
-      return t(sources().some(l => l.source === id && l.count) ? "checks.status.old" : "checks.status.failed", {check: name()});
+      if (of && id !== of && !(both && (domain || of) === of)) continue;
+      const error = WaffleFollow.fault(id, h?.project?.()) || WaffleFollow.fault(id, h?.doc?.());
+      if (error) return t(error.kept ?? sources().some(l => l.source === id && l.count) ? "checks.status.old" : "checks.status.failed", {check: name(error)});
     }
     return null;
   }
   // The hooks of a live check's client of WaffleFollow by which a failed pass shows. What it found before stays listed,
-  // and status() says that it is out of date until a pass ends well.
-  const broken = new Map(), live = (id, name) => ({
-    failed(doc, {message}) {
-      if (broken.get(id)?.message !== message) attachedTo?.info?.(message);
-      broken.set(id, {name, doc, message}); notify();
-    },
-    done() { if (broken.delete(id)) notify(); }
-  });
+  // and fault() says that it is out of date until a pass ends well. name(error); error.kept: whether findings of what
+  // failed are listed, when they are not all of the check's.
+  const names = new Map(), told = new Map();
+  function live(id, name) {
+    names.set(id, name);
+    return {
+      failed(doc, {message}) { if (told.get(id) !== message) attachedTo?.info?.(message); told.set(id, message); notify(); },
+      done() { if (told.delete(id)) notify(); },
+      moved() { if (told.has(id)) notify(); } // (it may have been cancelled)
+    };
+  }
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   // The store holds the findings of the project shown: another's go with it, and an edit's frame drops those of
@@ -589,7 +596,7 @@ globalThis.WaffleChecks = (() => {
       const was = project;
       project = h.project?.();
       if (project === was) return false;
-      clear(); broken.clear();
+      clear(); told.clear();
       lastProblems = null; projected = {revision:-1, docs:new Map()};
       return true;
     };
@@ -614,10 +621,10 @@ globalThis.WaffleChecks = (() => {
         const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
-          const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
-          const busy = told === "Checking…" || !told && !total && WaffleFollow.pending("insights", h.doc?.());
-          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
-          const label = told || (busy ? "Checking…" : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
+          const failed = fault(), busy = status() === CHECKING || [...engines.values()].some(e => e.loading?.()) || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
+          const state = busy ? "checking" : failed ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
+          // A failure stands beside the count, never in its place.
+          const label = (busy ? CHECKING : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total})) + (failed ? " · " + failed : "");
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -654,6 +661,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    attach, engine, live, changed: notify, status, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
+    attach, engine, live, changed: notify, status, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

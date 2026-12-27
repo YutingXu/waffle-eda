@@ -792,7 +792,7 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || (list.length ? all.text + shown : "");
+    ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -850,7 +850,7 @@ globalThis.WaffleMessages = (() => {
       if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status("drc") === "Checking…") return "Checking…";
       return state.status;
     }
-    return state.fab ? null : K()?.status(state.domain) || null;
+    return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
