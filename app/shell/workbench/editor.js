@@ -874,8 +874,8 @@
   globalThis.WafflePower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
-    if(visible){syncLayerControl();redraw(true);WaffleFollow.show(true);renderComponents();if(inspectorHost.isDirty())inspect();}
-    else {takeBack("view-3d");WaffleFollow.show(false);if(frame){cancelAnimationFrame(frame);frame=0;}}
+    if(visible){syncLayerControl();redraw(true);renderComponents();if(inspectorHost.isDirty())inspect();}
+    else {takeBack("view-3d");if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function renderActive(trace){let route=chain;
     const renderedPane=trace&&activePane;

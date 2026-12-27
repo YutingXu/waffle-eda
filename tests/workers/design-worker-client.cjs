@@ -141,6 +141,27 @@ require("../support/async-suite.cjs")(async()=>{
     assert.ok(!messages.some(m=>m.type==="run"));
     dragging=false;messages.length=0;
   }
+  // A caller that knows what its request reads (stands) decides alone: an edit of something else, or a drag, leaves the
+  // answer. A copy of the design that such an edit cut short is sent again.
+  {
+    const h=host(), heard=[];
+    let rev=1, reads=1, at;
+    h.revision=()=>rev;h.on=(name,fn)=>{if (name==="change") heard.push(fn);};
+    const change=()=>{rev++;for (const fn of heard) fn({});};
+    const ask=()=>{at=reads;return stopped(WaffleDesignWorker.run(h,"schematic-live",{},{stands:()=>reads===at}));};
+    await ask();
+    messages.length=0;onRun=change;
+    assert.equal(await ask(),null,"an edit of what it does not read");
+    assert.deepEqual(messages.map(m=>m.type),["run"],"asked once");
+    messages.length=0;onRun=()=>{h.drag=()=>({before:{}});};
+    assert.equal(await ask(),null,"a drag");
+    h.drag=undefined;messages.length=0;rev++;
+    const seeding=ask();change();
+    assert.equal(await seeding,null);
+    assert.equal(messages.filter(m=>m.type==="run").length,1);
+    onRun=()=>{reads++;change();};
+    assert.equal(await ask(),"AbortError","an edit of what it reads");
+  }
   // Lazy per-document query-warm: warms only the opened sheet/PCB, deduplicates revisits, cancels on switch/edit.
   {
     const listeners = new Map();

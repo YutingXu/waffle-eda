@@ -592,7 +592,8 @@ globalThis.WaffleChecks = (() => {
       lastProblems = null; projected = {revision:-1, docs:new Map()};
       return true;
     };
-    h.on?.("change", () => { changed(); pruneLayers(); }, {frame: true});
+    h.on?.("change", changed); // (at once: a check of the new project may answer before its frame)
+    h.on?.("change", pruneLayers, {frame: true});
     h.on?.("document", () => { changed(); pruneLayers(); });
     h.on?.("replace", () => { if (changed()) G.WaffleProblemMarks?.release(); });
   }

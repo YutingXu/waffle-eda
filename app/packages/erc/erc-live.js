@@ -130,14 +130,16 @@ globalThis.WaffleERCLive = (() => {
         const t0 = now(), store = U(), worker = editor();
         if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
-        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, versions != null);
+        // The versions alone decide whether that is as it was. Without them nothing shows what an edit changed, and any counts.
+        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, false);
+        const stands = () => h.project?.() === p && (versions != null ? versionsOf(p) === versions : sameRevision() && journal === store?.outer?.());
         if (worker ? !G.WaffleLiveSchematic : !G.WaffleERC) return WaffleFollow.again(); // due() loads it
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
         const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
         let result, change;
         if (worker) {
           const controller = new AbortController(), service = G.WaffleLiveSchematic;
-          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
+          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result, stands})); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
             return WaffleFollow.again();
@@ -149,21 +151,19 @@ globalThis.WaffleERCLive = (() => {
             calculationSnapshot, publishHierarchy:false});
           for (;;) {
             if (h.project?.() !== p) return;
-            if (journal !== store?.outer?.() || !sameRevision()) return WaffleFollow.again();
+            if (!stands()) return WaffleFollow.again();
             const step = it.next();
             if (step.done) {result = step.value; break;}
             yield;
           }
         }
         if (h.project?.() !== p) return;
-        const current = versionsOf(p);
-        // The edit journal can settle while the worker runs. A certified input
-        // must still match, and a newer calculation snapshot needs a new pass.
-        if (!sameRevision() || versions != null && versions !== current ||
+        // A newer calculation snapshot needs a new pass.
+        if (!stands() ||
             (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return WaffleFollow.again(); // (at the revision versionsOf asks for)
         if (!worker && result.hierarchy) G.WaffleHierarchy.publish(p, result.hierarchy);
         live.ms = Math.round((now() - t0) * 1000) / 1000;
-        live.versions = current;
+        live.versions = versionsOf(p);
         publish(p, result, {change});
         return result;
       }});
@@ -193,9 +193,10 @@ globalThis.WaffleERCLive = (() => {
     if (key === "checks.liveSeverity" && live.result && live.project) publish(live.project, live.result);
     if (key === "checks.liveErc") {
       // Live checking off: the last Compile's findings stay (at their severity); live ones go.
-      if (liveOn()) WaffleFollow.plan("erc", {now: true});
+      const attached = WaffleFollow.clients().includes("erc");
+      if (liveOn()) { if (attached) WaffleFollow.plan("erc", {now: true}); }
       else {
-        WaffleFollow.cancel("erc");
+        if (attached) WaffleFollow.cancel("erc");
         if (live.compiledResult && live.project) publish(live.project, live.compiledResult);
         else K.clear("project", "erc");
       }

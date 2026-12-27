@@ -136,12 +136,12 @@ globalThis.WaffleDRCView = (() => {
       if (!held) pending(d);
       // The findings wait for poured copper, so its check must be on its way. The view attaches (and plans
       // "drc") after the board opened, and nothing else plans pour clearance until the next edit.
-      if (!WaffleFollow.pending("pour-drc", d) && !WaffleFollow.running("pour-drc")) WaffleFollow.plan("pour-drc");
+      if (!WaffleFollow.pending("pour-drc", d)) WaffleFollow.plan("pour-drc", {doc: d});
       return;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
     const joining = !batch && connected && !connectedNow(d, state);
-    if (joining && !WaffleFollow.pending("drc-shorts", d) && !WaffleFollow.running("drc-shorts")) WaffleFollow.plan("drc-shorts");
+    if (joining && !WaffleFollow.pending("drc-shorts", d)) WaffleFollow.plan("drc-shorts", {doc: d});
     if (joining || !batch && halves(d) && state.poursAt !== key) {
       if (!held) pending(d);
       if (!held && half(d)) {
@@ -158,7 +158,7 @@ globalThis.WaffleDRCView = (() => {
     state.pendingAt = state.errorAt = null;
     // (certsClient is due once the board's findings are current: here, whichever of the board worker's reply and
     // the connectivity came last)
-    if (enabled && state.wantsStore) WaffleFollow.plan("drc-certs");
+    if (enabled && state.wantsStore) WaffleFollow.plan("drc-certs", {doc: d});
     // Poured copper checked against other copper (drc-pours.js), kept until the next check, and
     // the whole board's shorts, from the editor's connectivity (a batch check's own, after it): the board worker
     // leaves Short-Circuit out.
@@ -704,10 +704,14 @@ globalThis.WaffleDRCView = (() => {
 
   // Online DRC after edits: a client of WaffleFollow. A large edit's check
   // continues in idle slices (engine.update mode "partial"), and a newer edit abandons it.
-  function schedule() {WaffleFollow.plan("drc");}
+  // (nothing is planned or under way before the view is attached)
+  const attached = id => WaffleFollow.clients().includes(id);
+  function schedule() {if (attached("drc")) WaffleFollow.plan("drc");}
+  // A pass of any of the board's checks that failed.
+  const failed = (d, error) => {if (visibleBoards().includes(d)) unavailable(d, error);};
   function cancelChecks() {
     for (const d of checkedProject?.documents || []) if (manual?.doc !== d) stopJob(d);
-    fixesLoad?.clear(); WaffleFollow.cancel("drc");
+    fixesLoad?.clear(); if (attached("drc")) WaffleFollow.cancel("drc");
   }
   function client(h) {
     globalThis.WaffleChecks?.attach?.(h);
@@ -722,7 +726,7 @@ globalThis.WaffleDRCView = (() => {
       rank:d => (hosted() ? stateFor(d).onlineAt : stateFor(d).engine.at()) == null ? "idle" : "check",
       delay:() => globalThis.WafflePower?.efficient?.() ? (globalThis.WafflePower.delay?.(150) ?? 300) : 0,
       enabled:() => enabled, docs:() => visibleBoards(), due:d => needsCheck(d),
-      onDocument:bindProject,
+      onDocument:bindProject, failed,
       *start(d, slice) {
         if (hosted()) {
           // One pass for an edit: what does not depend on the copper is asked at once, the rest when no refill is owed
@@ -736,7 +740,7 @@ globalThis.WaffleDRCView = (() => {
             let landed, checked;
             state.landing = new Promise(done => {landed = done;});
             try {
-              try {checked = yield run.answer;} catch (e) {return run.report(e);}
+              try {checked = yield run.answer;} catch (e) {if (!e.cancelled) throw e; return run.lost(e);}
               shown = run.land(checked);
               if (!shown) return null;
             } finally {landed();}
@@ -769,7 +773,7 @@ globalThis.WaffleDRCView = (() => {
   function pourClient() {
     WaffleFollow.client({id:"pour-drc", owner:"drc", key:d => "pour-drc:" + d.id, reads:stamp, unrecorded:"sync",
       delay:() => globalThis.WafflePower?.efficient?.() ? 2000 : 300,
-      enabled:() => enabled, docs:() => visibleBoards(),
+      enabled:() => enabled, docs:() => visibleBoards(), failed,
       due:d => {
         if (!d.pcbDrawing?.pours?.length && !d.items.some(i => i.kind === "polygon")) return false;
         if (!globalThis.WaffleDRCPours || !R()) {
@@ -790,7 +794,7 @@ globalThis.WaffleDRCView = (() => {
           while (!r.done) {yield; r = it.next();}
           const state = stateFor(d);
           if (revision !== stamp(d)) return r.value;
-          if (r.value.pending) {WaffleFollow.plan("drc"); return r.value;}
+          if (r.value.pending) {WaffleFollow.plan("drc", {doc: d}); return r.value;}
           state.poursAt = revision; state.pours = r.value.violations;
           if (state.publishedAt === stamp(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
           return r.value;
@@ -875,9 +879,9 @@ globalThis.WaffleDRCView = (() => {
   function connectionsClient() {
     WaffleFollow.client({id:"drc-shorts", owner:"drc", key:d => "drc-shorts:" + d.id, reads:authored, rank:() => "check", unrecorded:"sync",
       drag:d => dragging(d) ? "pause" : "go",
-      enabled:() => enabled, docs:() => visibleBoards(),
+      enabled:() => enabled, docs:() => visibleBoards(), failed,
       due:d => {
-        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || connectedNow(d)) return false;
+        if (!R() || !(boardShorts(d) || boardUnrouted(d)) || stateFor(d).errorAt === stamp(d) || connectedNow(d)) return false;
         if (globalThis.WaffleConnectivityLive) return true;
         const L = globalThis.WaffleLazy;
         if (!shortsLoad && L?.modules?.().includes("WaffleConnectivityLive"))
@@ -1001,12 +1005,12 @@ globalThis.WaffleDRCView = (() => {
         refreshMessages(d);
         return checked;
       };
-      const report = e => {
+      const lost = e => {
         if (!e.cancelled) reportFailure(e);
         else if (checks.get(d) === state && enabled && !homeOpen() && visibleBoards().includes(d) && needsCheck(d)) schedule();
         return null;
       };
-      return work ? {answer, land, report} : answer.then(land, report);
+      return work ? {answer, land, lost} : answer.then(land, lost);
     }
     const loadRules = (p, onDone = schedule) => (rulesLoad ??= Promise.resolve(p).then(() => { rulesLoad = null; onDone(); }, e => { rulesLoad = null; reportFailure(e); }), null);
     const L = globalThis.WaffleLazy;
@@ -1070,7 +1074,7 @@ globalThis.WaffleDRCView = (() => {
       if (!scheduled) WaffleFollow.queue("drc", d, "idle");
       return r;
     }
-    if (engine.wantsStore?.()) WaffleFollow.plan("drc-certs");
+    if (engine.wantsStore?.()) WaffleFollow.plan("drc-certs", {doc: d});
     // Pour-only rule results can change while the authored nets and components used by the extras stay current.
     const hint = ch?.ids && ch.seq != null ? {from, to:ch.seq, ids:ch.ids, items:ch.items, outer} : null;
     const x = state.extra, F = extrasFor(d);
@@ -1217,7 +1221,7 @@ globalThis.WaffleDRCView = (() => {
   // ------------------------------------------------------------------ pre-commit drag preview
   const PREVIEW_SETTLE_MS = 120;
   let dragState = null;
-  const clearPreviewTimer = () => { WaffleFollow.cancel("drc-preview"); };
+  const clearPreviewTimer = () => { if (attached("drc-preview")) WaffleFollow.cancel("drc-preview"); };
   const snapshotMarkers = doc => ({shown: shown.get(doc.id) ?? null, waived: waivedShown.get(doc.id) ?? null, pub: markerPublications.get(doc.id) ?? null});
   function currentAllViolations(d, state, saved = null) {
     if (saved) return [...(saved.shown || EMPTY), ...(saved.waived || EMPTY)];
