@@ -1471,6 +1471,17 @@ class HeadlessToolTests(HeadlessFixture):
             self.assertEqual(Path(f["path"]).parent, self.dir.resolve() / "Sensor-outputs" / "fabrication")
         top = next(Path(f["path"]) for f in fab["files"] if f["path"].endswith(".GTL")).read_text()
         self.assertIn("%MOIN*%", top)
+        # Gerber X3 component files, by option or by kind, of the parts that the rest of the set has.
+        when = {"date": "2026-01-02T03:04:05Z"}
+        named = lambda result: {Path(f["path"]).name: Path(f["path"]).read_text(encoding="utf-8") for f in result["files"]}
+        self.assertFalse([n for n in named(fab) if n.endswith((".gbr", ".gbrjob"))])
+        x3 = named(self.tool("generate_fabrication", {**when, "include": ["gerber", "components"], "output_dir": "x3"}))
+        self.assertEqual(named(self.tool("generate_fabrication", {**when, "gerber_x3": True, "include": ["gerber", "components"], "output_dir": "x3b"})), x3)
+        top = next(body for name, body in x3.items() if name.endswith("-Components-Top.gbr"))
+        self.assertIn("%TF.FileFunction,Component,L1,Top*%", top)
+        self.assertRegex(top, r"%TO\.C,\w+\*%\n%TO\.CRot,[\d.]+\*%")
+        job = json.loads(next(body for name, body in x3.items() if name.endswith(".gbrjob")))
+        self.assertLessEqual({n for n in x3 if not n.endswith(".gbrjob")}, {f["Path"] for f in job["FilesAttributes"]})
         packed = self.tool("generate_fabrication", {"zip": True, "output_dir": "release", "date": "2026-01-02T03:04:05Z", "units": "in",
                                                     "include": ["gerber", "drill", "pnp"]})
         import zipfile

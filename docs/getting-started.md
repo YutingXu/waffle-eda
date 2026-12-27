@@ -107,7 +107,7 @@ The same gestures work on every canvas, however dense the design:
 
 ## 6. Outputs
 
-- **File → Fabrication outputs…** (named after the project, for example `My-board.GTL`; change it under **File names**) writes Gerber X2, Excellon drill files, pick-and-place, assembly drawings and a readme, as one ZIP.
+- **File → Fabrication outputs…** (named after the project, for example `My-board.GTL`; change it under **File names**) writes Gerber X2, Excellon drill files, pick-and-place, assembly drawings and a readme, as one ZIP. **Component files** on the **Gerber** tab adds Gerber X3: one file per side with the centre, rotation, outline, pins, value and part number of every fitted component, and a Gerber job file (`.gbrjob`) that names each layer.
 - **File → Release…** builds a release package from repeatable output sets: presets for JLCPCB and PCBWay orders, generic fab + assembly, documentation only, or everything. Each output card shows a live preview; the Pre-flight tab runs DRC, ERC, BOM and variant checks, and every override is recorded with its reason; the Releases tab compares two releases.
 - **Tools → Panelize…** repeats a board on a panel with rails, tabs or V-score, and stays linked to it. Click a board in the preview to give that cell another board or rotation, leave it empty, or turn it over with **Flipped (bottom side up)**. Every output follows; the panel check says when the layer stack is not the same from below.
 - **Reports → Bill of materials…** opens the BOM grid. The **Optimise** tab suggests line merges.

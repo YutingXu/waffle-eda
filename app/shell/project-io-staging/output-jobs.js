@@ -27,7 +27,7 @@
 // Fabrication
 //   gerber    Gerber X2 + Excellon (WaffleFabOutputs options: units, format, origin,
 //             layers, profileWidth, maskExpansion, pasteExpansion, tentVias, overrideExpansions,
-//             drillUnits, drillFormat, drillOrigin) plus profileOnly (false), drill (true), readme (true),
+//             drillUnits, drillFormat, drillOrigin, x3) plus profileOnly (false), drill (true), readme (true),
 //             pack ("" or a zip name template, e.g. "{stem}-Gerber.zip")
 //   ipc2581   IPC-2581 rev C (default) / rev B: specRevision C|B, units mm|in, impedance (opt-in Specs)
 //   ipc356    IPC-D-356A bare-board test netlist: units mm|in, origin, tentVias, includeUnplated,
@@ -85,6 +85,7 @@ globalThis.WaffleOutputJobs = (() => {
       ["omitUnconnectedMidLayerPads", "Omit isolated inner-layer pads", "bool", false],
       ["tentVias", "Tent vias", "bool", true], ["maskExpansion", "Mask expansion (mm)", "number", .1016], ["pasteExpansion", "Paste expansion (mm)", "number", 0],
       ["overrideExpansions", "Override rule expansions", "bool", false], ["drill", "Drill files", "bool", true],
+      ["x3", "Component files (Gerber X3)", "bool", false, "The place, rotation, pins and part number of every fitted component, one file per side, and a job file."],
       ["drillUnits", "Drill units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
@@ -560,7 +561,11 @@ globalThis.WaffleOutputJobs = (() => {
         if (opt.drill !== false) kinds.push("drill", "drillmap", "drillreport");
         if (opt.readme !== false) kinds.push("readme");
       }
-      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme")}, r => {
+      // Component files are nothing but attributes, so a set without them (RS-274X alone) cannot have them.
+      const x3 = opt.x3 === true && opt.x2 !== false && opt.profileOnly !== true;
+      if (x3) kinds.push("components");
+      return fabFiles(ctx, opt, kinds, {pnp:false, assemblyTop:false, assemblyBottom:false, readme:kinds.includes("readme"), x3}, r => {
+        if (opt.x3 === true && opt.x2 === false) r.warnings = [...r.warnings, "The component files were left out: this output writes Gerber without attributes, and they hold nothing else."];
         if (opt.x2 === false) r.files = r.files.map(f => /\.G[A-Z0-9]+$/i.test(f.name) ? {...f, data:stripX2(f.data)} : f);
         const layers = r.files.filter(f => /\.G[A-Z0-9]+$/i.test(f.name) && !/\.GD1$/i.test(f.name)).length;
         const drills = r.files.filter(f => /\.TXT$/.test(f.name)).length;

@@ -97,7 +97,8 @@ globalThis.WaffleRelease = (() => {
     return outputs.map(out => {
       const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
-      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) {
+      // Component files say which parts are fitted, so they keep the variant.
+      if ((out.kind === "gerber" && !out.options?.x3 || out.kind === "ipc356") && variant != null) {
         if (!fabrication.has(variant)) {
           const record = findVariant(project, variant);
           const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);

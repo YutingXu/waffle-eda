@@ -21,9 +21,9 @@ globalThis.WaffleGerberViewer = (() => {
 
   const STACK_ORDER = [
     "Mechanical", "Profile", "Other",
-    "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
+    "Bottom components", "Bottom paste", "Bottom mask", "Bottom silk", "Bottom",
     "Inner 9", "Inner 8", "Inner 7", "Inner 6", "Inner 5", "Inner 4", "Inner 3", "Inner 2", "Inner 1",
-    "Top", "Top mask", "Top paste", "Silk", "Keepout", "Drill drawing", "Drill guide"
+    "Top", "Top mask", "Top paste", "Silk", "Top components", "Keepout", "Drill drawing", "Drill guide"
   ];
   const stackRank = info => {
     const idx = STACK_ORDER.indexOf(info?.pcbLayer);
@@ -42,6 +42,8 @@ globalThis.WaffleGerberViewer = (() => {
     "Bottom silk": "Bottom Silkscreen",
     "Top paste": "Top Paste",
     "Bottom paste": "Bottom Paste",
+    "Top components": "Top Components",
+    "Bottom components": "Bottom Components",
     "Keepout": "Keepout",
     "Drill guide": "Plated Drill",
     "Drill drawing": "Non-Plated Drill"

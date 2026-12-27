@@ -1607,5 +1607,5 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
 
   return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
-    loopArea, circleLoop, flattenLoop, packageHeight, eulerPlacement});
+    loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

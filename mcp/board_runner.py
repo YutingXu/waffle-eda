@@ -375,10 +375,11 @@ MODULES = ModuleTable({
     "panel-geometry": _app("packages/panelize/panel-geometry", "board-shape", "pcb-text", optional=True),
     "panel": _app("packages/panelize/panel", "panel-geometry", "board-edit", "body-models", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
+    "gerber-components": _app("packages/fab-outputs/gerber-components", "fab-outputs", "step-export", "part-body", "variants", "stackup", "kicad-records"),
     "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),
-    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
+    "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "gerber-components", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
     # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).

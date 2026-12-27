@@ -177,8 +177,8 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "length", "api", "scripting")
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
-FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "components", "ipc356", "readme"]
+FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "gerber_x3": "x3", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
                "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
                "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
@@ -828,6 +828,8 @@ class Automation:
                                                         "or array of rule objects ({\"ref\": \"U803\", \"centroid\": \"origin\"}). A rule's centroid (pad-bbox, pad-mean, pad-area, origin) replaces pnp_centroid for the parts it matches; a centroid-only rule leaves rotation alone."},
               "pnp_provenance": BOOL,
               "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
+              "gerber_x3": {"type": "boolean", "description": "Also write Gerber X3 component files, one per side with components, and a Gerber job file: "
+                            "centroid, rotation, outline, pins, value, manufacturer and part number of every fitted component. Off by default. The same as components in include."},
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT, "report_page": REPORT_PAGE}, (), "output")
@@ -2528,7 +2530,8 @@ class Automation:
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
-        notebook_modules = ()
+        # Component files need the part outlines of the STEP export, which no other fabrication file does.
+        notebook_modules = ("gerber-components",) if options.get("x3") or "components" in options.get("include", ()) else ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
         is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or

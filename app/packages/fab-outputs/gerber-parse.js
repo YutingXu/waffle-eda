@@ -1233,6 +1233,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       "Drillmap": "Drill drawing"
     };
     const mechanical = n => +n === 1 ? "Mechanical" : "Mechanical " + n;
+    // The film of each side for the X2 file functions that name one. No board layer holds a component file.
+    const SIDED = {Soldermask: ["Top mask", "Bottom mask"], Legend: ["Silk", "Bottom silk"], Paste: ["Top paste", "Bottom paste"], Component: ["Top components", "Bottom components"]};
     function classifyLayer(name, parsed, kind) {
       const base = String(name || "").split("/").pop();
       const ext = (/\.([A-Za-z0-9]+)$/.exec(base)?.[1] || "").toUpperCase();
@@ -1247,12 +1249,8 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         }
         const mPl = /^(Plated|NonPlated),\d+,\d+/.exec(ff);
         if (mPl) return {layer: mPl[1], pcbLayer: mPl[1] === "Plated" ? "Drill guide" : "Drill drawing", group: "Drill", polarity: filePol || "Positive"};
-        const mMask = /^Soldermask,(Top|Bot)/.exec(ff);
-        if (mMask) return {layer: "Soldermask," + mMask[1], pcbLayer: mMask[1] === "Top" ? "Top mask" : "Bottom mask", group: "Soldermask", polarity: filePol || "Negative"};
-        const mLeg = /^Legend,(Top|Bot)/.exec(ff);
-        if (mLeg) return {layer: "Legend," + mLeg[1], pcbLayer: mLeg[1] === "Top" ? "Silk" : "Bottom silk", group: "Legend", polarity: filePol || "Positive"};
-        const mPaste = /^Paste,(Top|Bot)/.exec(ff);
-        if (mPaste) return {layer: "Paste," + mPaste[1], pcbLayer: mPaste[1] === "Top" ? "Top paste" : "Bottom paste", group: "Paste", polarity: filePol || "Positive"};
+        const sided = /^(Soldermask|Legend|Paste|Component)(?:,L\d+)?,(Top|Bot)/.exec(ff);
+        if (sided) return {layer: sided[1] + "," + sided[2], pcbLayer: SIDED[sided[1]][sided[2] === "Top" ? 0 : 1], group: sided[1], polarity: filePol || (sided[1] === "Soldermask" ? "Negative" : "Positive")};
         if (/^Profile(?:,|$)/.test(ff)) return {layer: "Profile", pcbLayer: "Mechanical", group: "Profile", polarity: filePol || "Positive"};
       }
       if (kind === "excellon" || /\.(?:drl|xln|ncd)$/i.test(base) || (kind !== "gerber" && /\.txt$/i.test(base))) {

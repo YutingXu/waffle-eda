@@ -465,13 +465,10 @@ globalThis.WaffleKiCadFootprint = (() => {
 
   // What Altium's component kinds and the part's own setting leave out of the parts list (bom.js notInBOM).
   const noBom = (...parts) => parts.some(o => o?.excludeFromBOM === true || ["graphical", "mechanical", "netTieNoBom", "standardNoBom"].includes(o?.componentKind));
-  // The attributes of a footprint: mounted as most of its copper pads are (KiCad's position files and
-  // library go by it; a part of unplated holes alone has no kind), and what the part says of itself.
+  // The attributes of a footprint: how it is mounted (KiCad's position files and library go by it), and
+  // what the part says of itself.
   function attributes(file, o, footprint, def = o) {
-    const {note} = file, on = p => p.layer || (p.drill > 0 ? "Multi" : "Top");
-    const copper = (footprint.pads || []).filter(p => p.kind !== "via" && (p.drill > 0 ? WafflePCBAppearance.padPlated(p, o, on(p)) : /^(Top|Bottom)$/.test(on(p))));
-    const through = copper.filter(p => p.drill > 0).length, surface = copper.length - through;
-    const names = [surface && surface >= through ? "smd" : through ? "through_hole" : "", o.parameters?.["Board only"] === "yes" ? "board_only" : "", noBom(o, def) ? "exclude_from_bom" : "", o.dnp === true ? "dnp" : ""].filter(Boolean);
+    const {note} = file, names = [{smd: "smd", through: "through_hole"}[WafflePCBAppearance.mountOf(footprint, o)], o.parameters?.["Board only"] === "yes" ? "board_only" : "", noBom(o, def) ? "exclude_from_bom" : "", o.dnp === true ? "dnp" : ""].filter(Boolean);
     if (o.dnp === true && !file.library) note("Do-not-populate parts carry KiCad 8's footprint attribute: KiCad 6 and 7 cannot open the board.");
     return names.length ? ["(attr " + names.join(" ") + ")"] : [];
   }

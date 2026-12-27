@@ -158,8 +158,10 @@ globalThis.WaffleTranslatorManufacturing = (() => {
     const fileStem = settings.fileStem || F.defaultStem(project, doc);
     const writers = scope?.preparation;
     const requested = include == null ? null : new Set(include);
-    const planSettings = requested?.has("ipc356") && settings.ipc356 !== false
-      ? {...settings, ipc356: true} : settings;
+    // A file asked for by its kind needs no option of its own.
+    const planSettings = {...settings};
+    for (const [kind, key] of [["ipc356", "ipc356"], ["components", "x3"]]) if (requested?.has(kind) && settings[key] !== false) planSettings[key] = true;
+    if (planSettings.x3) globalThis.WaffleLoadExportModules?.(["gerber-components"]);
     const catalogue = writers?.catalogue(fm) ?? F.gerberLayers(fm), plan = F.plan(fm,{...planSettings,date,fileStem},catalogue,writers);
     const selected = plan.files.filter(f => (!fileName || f.name === fileName) &&
       (id !== "gerber" || f.kind === "gerber" || f.kind === "drillmap") &&
@@ -177,6 +179,7 @@ globalThis.WaffleTranslatorManufacturing = (() => {
       descriptors.push({name:f.name, kind:f.kind, title:f.title, stats:r.stats, ...(r.tools ? {tools:r.tools} : {})});
       if (f.kind === "drill") for (const hit of f.group.hits) out.plot(hit, true, f.name);
       if (f.layer?.key === "outline" && fm.outline.length) sink.add("Board profile", "kept", ref(doc.name, doc.id + "/outline"));
+      if (f.kind === "components" && f.side) sink.add("Gerber X3 component file", "kept", ref(doc.name, f.name));
       if (f.kind === "pnp" || f.kind === "assembly") for (const part of fm.parts) {
         if (f.side && part.side !== f.side) continue;
         const omitted = f.kind !== "pnp" ? undefined : fm.dnp.has(part.item) ? "This assembly variant marks the component as unfitted."
