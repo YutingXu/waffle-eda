@@ -590,6 +590,22 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
 }
 
 // The writer keeps source comments out of copied bodies and preserves complex part order.
+// The outline of a body that the footprint draws in pieces: a chip as its two terminals and two lines, a header as a mark over each
+// pin. A body over no pad or over one in the middle of them stays as it is drawn, and a lone mark over pin 1 says nothing.
+{
+  const box=(x0,y0,x1,y1,more)=>({kind:"path",layer:"Mechanical 13",closed:true,points:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]],...more}),line=(a,b)=>({kind:"path",layer:"Mechanical 13",points:[a,b],width:.1});
+  const at=(...xs)=>xs.map((x,i)=>({number:String(i+1),x,y:0,w:.9,h:1,shape:"rect",layer:"Top"})),mark=box(.4,-.43,.85,.43,{fill:true});
+  const seen=(pads,shapes,mirror)=>{const p=Waffle.project("Bodies"),d=p.documents.find(d=>d.kind==="pcb");d.outline=[[0,0],[40,0],[40,20],[0,20]];
+    p.library.push({id:"x",name:"X",prefix:"R",footprint:{name:"X",pads,shapes}});d.items.push({id:"p",kind:"part",def:"x",ref:"R1",x:10,y:10,angle:0,layer:"Top",mirror});
+    const [q]=S.model(p,d,{}).parts,xs=q.body.loops[0].flatMap(s=>[s.a[0]]),ys=q.body.loops[0].map(s=>s.a[1]);return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].map(v=>+v.toFixed(3));};
+  const chip=[mark,box(-.85,-.43,-.4,.43,{fill:true}),line([-.4,-.43],[.4,-.43]),line([-.4,.43],[.4,.43])];
+  assert.deepEqual(seen(at(-.85,.85),chip),[-.85,-.43,.85,.43]);
+  assert.deepEqual(seen(at(-2.5,0,2.5),[-2.5,0,2.5].map(x=>box(x-.25,-.25,x+.25,.25))),[-2.75,-.25,2.75,.25]);
+  assert.deepEqual(seen(at(-.85,.85),[mark]),[-1.35,-.5,1.35,.5]);
+  assert.deepEqual(seen(at(-.85,.85),[mark],true),[-1.35,-.5,1.35,.5]);
+  assert.deepEqual(seen(at(-2.5,0,2.5),[box(-1,-1,1,1),mark]),[-1,-1,1,1]);
+  assert.deepEqual(seen(at(-2.5,2.5),[box(-1.5,-1,1.6,1),line([-1.5,2],[1,2])]),[-1.5,-1,1.6,1]);
+}
 {
   const source = "ISO-10303-21;HEADER;ENDSEC;DATA;#1=FI/* comment */RST('O''Brien;()',*,\"0A\");#2=(A()A(1));endsec;END-ISO-10303-21;";
   const {entities} = S.parse(source);

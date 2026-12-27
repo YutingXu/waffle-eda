@@ -336,43 +336,42 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     return true;
   }
-  function hull(pts) {
-    const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const lo = [], hi = [];
-    for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-    for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
-    return lo.slice(0, -1).concat(hi.slice(0, -1));
-  }
   // Generated body outline in the part's local frame, Y up: the largest one that a layer draws, in one shape or in lines
-  // and arcs that meet.
+  // and arcs that meet. A terminal drawn over one of the pads is not the body: that is then all that is drawn, taken together.
   function bodyLoop(fp) {
+    const b = [Infinity, Infinity, -Infinity, -Infinity], pads = (fp.pads || []).map(p => {
+      const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0, c = Math.abs(Math.cos((p.angle || 0) * D2R)), s = Math.abs(Math.sin((p.angle || 0) * D2R)), r = Math.max(w, h) / 2;
+      b[0] = Math.min(b[0], p.x - r); b[1] = Math.min(b[1], -p.y - r); b[2] = Math.max(b[2], p.x + r); b[3] = Math.max(b[3], -p.y + r);
+      return [p.x, -p.y, (w * c + h * s) / 2, (w * s + h * c) / 2];
+    });
+    const over = (box, [x, y, w, h]) => x + w > box[0] && x - w < box[2] && y + h > box[1] && y - h < box[3], middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 0, 0];
+    const terminal = loop => { const box = loopBounds(loop); return pads.length > 1 && pads.filter(p => over(box, p)).length === 1 && !over(box, middle); };
+    const corners = loop => { const f = flattenLoop(loop, 0.02); return Array.from({length: f.length / 2}, (_, i) => [f[2 * i], f[2 * i + 1]]); };
     for (const [from, test] of [["outline", s => BODY(s.layer, s)], ["courtyard", s => COURTYARD(s.layer)]]) {
       let best = null, bestArea = 0;
-      const strokes = new Map(), offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
+      const drawn = [], strokes = new Map();
+      const offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (loop) drawn.push(...corners(loop)); if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
       for (const s of fp.shapes || []) {
         if (!test(s)) continue;
         if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r));
         else if (s.kind === "path" && s.points?.length >= 2) {
           const pts = s.points.map(up);
           if (!s.closed && !s.fill && dist(pts[0], pts.at(-1)) >= 1e-6) {
+            drawn.push(...pts);
             if (!strokes.has(s.layer)) strokes.set(s.layer, []);
             strokes.get(s.layer).push(...WaffleBoardShapeSources.itemSegments({...s, kind: "graphic"}));
             continue;
           }
           if (dist(pts[0], pts.at(-1)) < 1e-6) pts.pop();
           const clean = pts.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
-          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : hull(clean)));
+          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : WaffleGeometry.convexHull(clean)));
         }
       }
       for (const segments of strokes.values()) for (const {contour} of WaffleBoardShapeSources.chain(segments).loops) offer(shapeLoop(contour));
-      if (best && bestArea > 1e-4) return {loop: orient(best, true), from};
+      if (best && terminal(best)) offer(polyLoop(WaffleGeometry.convexHull(drawn)));
+      if (best && bestArea > 1e-4 && !terminal(best)) return {loop: orient(best, true), from};
     }
     // Fall back to the extents of the pads.
-    const b = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const p of fp.pads || []) {
-      const h = Math.max(p.w || p.diameter || 0, p.h || p.diameter || 0) / 2;
-      b[0] = Math.min(b[0], p.x - h); b[1] = Math.min(b[1], -p.y - h); b[2] = Math.max(b[2], p.x + h); b[3] = Math.max(b[3], -p.y + h);
-    }
     if (!(b[2] - b[0] > 1e-3 && b[3] - b[1] > 1e-3)) return null;
     return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
   }
