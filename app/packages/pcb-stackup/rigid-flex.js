@@ -668,7 +668,7 @@ globalThis.WaffleRigidFlex = (() => {
     // The stack's revision (stackup.js): in-place stack edits call WaffleStackup.touch.
     const st = doc?.stackup, sig = (st == null ? "null" : S().revision ? "rev:" + S().revision(doc) : JSON.stringify(st)) + "|" + outlineSig(doc?.outline);
     const hit = cache.get(doc);
-    if (hit && hit.sig === sig && hit.outline === doc.outline) return hit.value;
+    if (hit && hit.sig === sig && hit.outline === doc.outline && hit.shape === doc.boardShape) return hit.value;
     const stack = S().get(doc, defs), subs = S().substacks(stack), masterZ = new Map();
     let z = 0;
     for (const l of stack.layers) {if (isCopper(l)) masterZ.set(l.key, z); z += l.thickness;}
@@ -742,7 +742,7 @@ globalThis.WaffleRigidFlex = (() => {
       // split: the stack at a place has to be looked up. mixed: the board is made with more than one stack.
       // flexBoard: the flex rules, notes and fabrication layers apply.
       flex, split, made:whole ? whole.id : "main", mixed:used.size > 1, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
-    cache.set(doc, {sig, outline:doc?.outline, value});
+    cache.set(doc, {sig, outline:doc?.outline, shape:doc?.boardShape, value});
     return value;
   }
   // The stack a board is made with (regionsResolved made), for whoever plots, counts or orders it: `stack`, or one of its

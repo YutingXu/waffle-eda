@@ -517,6 +517,8 @@ globalThis.WaffleConnectivity = (() => {
     }
   }
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
+  const cutoutsOf=doc=>{const holes=globalThis.WaffleBoardShape?.holes?.(doc);return holes?.length?holes:null;};
+  // cut: the board's cutouts (cutoutsOf), read once for all its objects.
   function builder(doc,defs,cut){
     const b={entities:[],features:[],excluded:0,unassigned:0};
     const {index,padLayer}=WaffleLayers, {hasPadRows,padPlanes}=globalThis.WafflePCBAppearance;
@@ -560,7 +562,7 @@ globalThis.WaffleConnectivity = (() => {
       }else if(i.kind==="track"){
         if(!(i.width>0)||globalThis.WafflePackedBoard.pointCount(i)<2){b.excluded++;return;}
         const path=WaffleGeometryCurves.pathPoints(i,.001),line=parent?path.map(p=>A.world(p,parent)):path;
-        if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...plainRow(i),points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
+        if(cut&&!parent&&!i.clipped){const runs=WaffleBoardShape.clipPolyline(doc,line,cut);if(runs.length!==1||runs[0].length!==line.length){runs.forEach((pts,k)=>addEntity({...plainRow(i),points:pts,arc:undefined,clipped:true},null,slot+"/"+k));if(!runs.length)b.excluded++;return;}}
         for(let j=1;j<line.length;j++)shapes.push({core:[line[j-1],line[j]],radius:i.width/2});
         if(i.closed&&!A.same(line[0],line.at(-1)))shapes.push({core:[line.at(-1),line[0]],radius:i.width/2});
         points.push(line[0]);if(!A.same(line[0],line.at(-1)))points.push(line.at(-1));
@@ -570,13 +572,13 @@ globalThis.WaffleConnectivity = (() => {
           const plane=key==null?-1:index(key);
           if(plane>=0&&(plane<layers[0]||plane>layers[1]))continue;
           const geom=padGeometry(i,parent,key);
-          if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center))continue;
+          if(!geom||cut&&WaffleBoardShape.inCutout(doc,geom.center,cut))continue;
           shapes.push({...geom,layerSpan:plane<0?layers:shared([plane,plane])});
           if(!points.length)points.push(geom.center);
         }
         // Where no land covers it, the wall of its drill is the copper (WaffleResolvedLand.bare).
         const walls=WaffleResolvedLand.bareLayers(i,parent,copper,doc),center=walls.length?WafflePCBAppearance.padCenter(i,parent):null;
-        if(center&&!(cut&&WaffleBoardShape.inCutout(doc,center))){
+        if(center&&!(cut&&WaffleBoardShape.inCutout(doc,center,cut))){
           const core=WafflePCBAppearance.padDrillCore(i,parent,center);
           for(const key of walls)shapes.push({center,hole:0,core,radius:i.drill/2,layerSpan:shared([index(key),index(key)])});
           if(!points.length)points.push(center);
@@ -694,8 +696,7 @@ globalThis.WaffleConnectivity = (() => {
   function inspectFull(doc,defs,o){
     if(doc.kind!=="pcb")throw Error("Choose a PCB layout to inspect connectivity.");
     // Board cutouts (WaffleBoardShape.holes) remove copper: tracks are clipped, pads and vias inside are dropped.
-    const cut=!!globalThis.WaffleBoardShape?.holes?.(doc)?.length;
-    const B=builder(doc,defs,cut);
+    const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
@@ -778,7 +779,7 @@ globalThis.WaffleConnectivity = (() => {
   // resolved): each island a list of its entities ({id, net, kind, anchors}; a pad's id is its part's). o as inspectFull's;
   // o.pours === false leaves the pours' links out (the islands of the routed copper and pads alone).
   function islands(doc,defs,o){
-    const B=builder(doc,defs,!!globalThis.WaffleBoardShape?.holes?.(doc)?.length);
+    const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
     const union=sets(B.entities.length);
     visitCandidates(B.features,(a,b)=>{if(union.root(a.node)!==union.root(b.node)&&contact(a,b))union.join(a.node,b.node);});

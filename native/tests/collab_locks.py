@@ -162,6 +162,46 @@ def check(hosts_a, hosts_b, root, project):
     old_stage.unlink()
 
 
+def check_ended(app, locks, other, project):
+    """A Waffle on this computer that ended without closing (a crash, or killed) holds nothing."""
+    left = locks.path(project, "d-left")
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+
+    def record(machine, pid, started):
+        return json.dumps({"atrium-lock": 1, "machine": machine, "session": "gone", "pid": pid, "started": started, "written": 1, "data": {}})
+
+    def listed(*args):
+        left.write_text(record(*args))
+        shown = any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"])
+        assert shown == left.exists(), "a lock is listed, or its file is gone"
+        return shown
+    own, here = app.process_started(os.getpid()), locks.boot + ":"
+    if not locks.boot:   # no /proc: nothing is judged
+        assert listed(locks.machine, child.pid, ":1")
+    else:
+        assert json.loads(locks.record("{}"))["started"] == here + own
+        assert not listed(locks.machine, child.pid, here + "1"), "a lock whose Waffle has ended is dropped"
+        assert locks.write(project, "d-left", "{}", "create") == {"written": True}, "and its document can be locked at once"
+        assert not listed(locks.machine, os.getpid(), here + "1"), "also when another process has its id now"
+        assert listed(locks.machine, os.getpid(), here + own), "another window of a running Waffle keeps its lock"
+        assert listed(locks.machine, child.pid, "other-boot:1"), "a computer or container that shares this home folder can't be judged here"
+        assert listed(locks.machine, child.pid, "1") and listed(locks.machine, child.pid, None), "nor a lock without the mark, as older versions write"
+        assert listed(other.machine, child.pid, here + "1"), "nor another computer's"
+        # Taken over between the reading and the removal: it stays, also where the drive has no hard links.
+        for link in (os.link, lambda *a, **k: (_ for _ in ()).throw(PermissionError())):
+            left.write_text("taken over")
+            with patch.object(os, "link", link):
+                assert not locks._drop(left, b"ended") and left.read_text() == "taken over"
+        assert not list(left.parent.glob(".waffle.pending-*"))
+        left.unlink()
+        assert locks._drop(left, b"ended"), "another window removed it first"
+    left.write_text("[" * 16000)
+    assert any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"]), "a damaged lock file doesn't stop the listing"
+    locks.remove_own(project)
+    left.unlink()
+
+
 def observed_mac_writer(path):
     """Inspect the actual flushed staging file in a scratch copy of the native writer."""
     source = (NATIVE / "macos" / "ProjectWrites.swift").read_text()
@@ -211,6 +251,7 @@ def main():
                     if hasattr(h, "close"):
                         h.close()
                 runs += 1
+        check_ended(app, app.CollabLocks(root / "support-a00"), app.CollabLocks(root / "support-b00"), project)
         assert oct(os.stat(root / "support-a00" / "machine-id").st_mode & 0o777) == "0o600"
     print("collab_locks: ok (%d host pairings: %s)" % (runs, ", ".join("linux" if i == 0 else "macos" for i in range(len(factories)))))
 

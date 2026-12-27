@@ -360,13 +360,13 @@ test("a pour and the rule check ask one rule of a via whose region lacks some of
   const LIB = more => [...LIBRARY, {...copy(LIBRARY[0]), id: "VIA", name: "VIA", footprint: {name: "VIA", shapes: [], pads: [{kind: "via", number: "1", layer: "Multi", x: 0, y: 0, w: 1.2, h: 1.2, diameter: 1.2, drill: .6, ...more}]}}];
   const hole = (part, x, more = {}) => part ? comp("h", "VIA", x, 15, {}, "H") : via("h", x, 15, {diameter: 1.2, drill: .6, ...more}, "H");
   for (const part of [false, true]) {
-    // Through all its layers, though it has lands on the region's alone.
-    for (const source of ["object where multilayer", "via where multilayer", "object on layer 'Bottom'"]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+    // On each layer of its lands alone, though it is drilled through all of them.
+    for (const source of ["object on layer 'Inner 2'", "object where multilayer", "via where multilayer", "object on layer 'Bottom'"]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
       const b = scoped(board([hole(part, 45), pour("p", "Inner 2", "X", undefined, {clearance: undefined})], {library: LIB()}), source, gap, base); assert.ok(fill(b) > 0);
       assert.deepEqual(seen(b), [], `${source}, ${gap} over ${base}, in a part ${part}`);
       if (gap < base) continue;
       b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(45.9, 14, 48, 16)], "Inner 2", "X", {source: "altium"})]};
-      assert.deepEqual(seen(b), [["Pour clearance", .3, .5]], `copper of a file, ${source}, in a part ${part}`);
+      assert.deepEqual(seen(b), source.includes("Inner 2") ? [["Pour clearance", .3, .5]] : [], `copper of a file, ${source}, in a part ${part}`);
     }
     // The wall of a pad drawn on a layer the region lacks is on that layer alone.
     for (const [gap, base] of [[.12, .3], [.5, .2]]) {
@@ -393,6 +393,19 @@ test("a rule by layer reads the wall of a pad drawn on a layer its region lacks 
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], net);
     assert.notEqual(sign(b), before[net], net + ": copper from before reads stale");
     moveSeam(b, 30, 50); const p = copy(b.p); assert.equal(sign(b), sign({p, d: p.documents.find(x => x.kind === "pcb"), defs: b.defs}), net + ": the seam moves, as in the project opened again");
+  }
+});
+test("a rule by layer finds each land of a hole in the flex on its own layer, and all of them where every layer is", () => {
+  const holes = {pad: pad("h", 45, 15, {}, "H"), pin: comp("h", "PTH", 45, 15, {}, "H"), via: via("h", 45, 15, {diameter: 1.2, drill: .6}, "H")}, before = {pad: "5:f6000c1558c17055", pin: "5:57e65f610ce55ca9", via: "5:3f08d494b9d663d4"};
+  for (const [name, hole] of Object.entries(holes)) for (const [low, all] of [[.4, 1.2], [1.2, .4]]) for (const one of [false, true]) {
+    const b = board([hole, pour("p", "Inner 1", "X", undefined, {clearance: undefined})], {one}), book = copy(rules(b)), plain = book.list.find(r => r.type === "clearance"), says = name + (one ? " on one stack" : "") + ", " + low + " on Inner 2";
+    book.list = [{...copy(plain), id: "low", name: "Inner 2", priority: 1, gap: low, scope: {languageVersion: 1, source: 'object on layer "Inner 2"'}}, Object.assign(plain, {id: "all", gap: all, priority: 2})];
+    WaffleRules.store(b.d, b.p, book); S.touch(b.d); assert.ok(fill(b) > 0);
+    let from = Infinity; for (const r of b.d.pcbDrawing.pours) for (const q of P.rings(r)) { const f = [...q].flat(); for (let i = 0; i < f.length; i += 2) from = Math.min(from, Math.hypot(f[i] - 45, f[i + 1] - 15)); }
+    near(from, .6 + (one ? low : all), .02, says);
+    assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], says);
+    const sign = b => P.polygonSignatures(b.d, b.defs, {project: b.p}).p;
+    if (!one && low < all) assert.notEqual(sign(b), before[name], says + ": copper from before reads stale");
   }
 });
 test("a pour too close to the wall of a hole its region leaves no layer is reported once", () => {

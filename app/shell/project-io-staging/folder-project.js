@@ -32,12 +32,12 @@ globalThis.WaffleFolderProject = (() => {
   }
   // Puts the fields read from disk into the live object. What is equal stays, and what differs is written where the
   // undo store records it (a field, an object of a list with IDs, a field of a container down to depth), so a step
-  // meets only the changes the file really has.
+  // meets only the changes the file really has. A board shape that differs comes whole: its cutouts are known by its object.
   function assign(live, fields, depth) {
     for (const [key,value] of Object.entries(fields)) {
       const now = live[key];
       if (same(now,value)) continue;
-      if (!depth || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) { if (!same(kept(key,now),value)) live[key] = value; }
+      if (!depth || key === "boardShape" || !now || !value || typeof now !== "object" || typeof value !== "object" || Array.isArray(now) !== Array.isArray(value)) { if (!same(kept(key,now),value)) live[key] = value; }
       else if (!Array.isArray(value)) update(now,value,depth-1);
       else {
         const held = new Map(now.map(item => [item?.id,item]));

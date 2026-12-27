@@ -566,10 +566,10 @@ test("a land and the wall past it are held each to its own gap, and the nearer i
     assert.deepEqual(seen.filter(v => v.type !== "short").map(v => [v.what, +v.actual.toFixed(3), v.required]), want, text); assert.equal(seen.filter(v => v.type === "short").length, shorts, text);
   }
 });
-test("a rule by layer is asked of a landed barrel through all its layers, for its gap to holes", () => {
+test("a rule by layer is asked of a landed barrel through all its layers, or on this one where its land is apart from the others, for its gap to holes", () => {
   const HOLE = {[R.kit.clearKey("poly", "hole")]: .6};
-  for (const source of ["via on layer 'Top'", "object on layer 'Top'"]) each({"a via": {...via, diameter: 1}, "a via with a land of its own there": {...land(via, .9), diameter: 1}}, (hole, o, name) => {
-    const size = hole.padStack ? .9 : 1, every = R.migrate(R.defaults()).list.find(r => r.type === "clearance").scope;
+  for (const kind of ["via", "object"]) each({"a via": {...via, diameter: 1}, "a via with a land of its own there": {...land(via, .9), diameter: 1}}, (hole, o, name) => {
+    const source = `${kind} on layer '${hole.padStack ? LAYER : "Top"}'`, size = hole.padStack ? .9 : 1, every = R.migrate(R.defaults()).list.find(r => r.type === "clearance").scope;
     for (const sides of [{}, {scope: every, scope2: {languageVersion: 1, source}}]) { // (on either side of the rule)
       const [inner, outer] = [{}, {}].map(() => scopedTo(source, .2, {objects: {}, ...sides})); inner.list[0].objects = HOLE; outer.list.filter(r => r.type === "clearance")[1].objects = HOLE;
       for (const [rules, want] of [[inner, .6], [outer, .2 + (size - DRILL) / 2]]) { const b = fill(board(hole, [pour("B")], {...o, rules})); near(edge(b), want, `${name}, ${source}`); assert.deepEqual(verify(b), [], `${name}, ${source}, ${want}`); }

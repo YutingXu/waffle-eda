@@ -2163,7 +2163,6 @@ globalThis.WaffleRules = (() => {
     return kind==="via" ? WaffleLayers.copperSpan(i) || [0,127] : sideSpan(WaffleLayers.padLayer(parent,i),true);
   }
   // Whether the land of a via is not one circle through all its layers: free or a component's, it has a feature on each.
-  const layeredVia=i=>i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round";
   const copperNet=(i,parent)=>(i.kind==="pad"||i.kind==="via"?WafflePCBAppearance.padNet(i,parent):i.net)||"";
   // Common rule-query subject for a physical copper feature, independent of the checker or pour solver.
   // (outlined false: without a pour's box, for scopes that do not read it.)
@@ -2224,7 +2223,6 @@ globalThis.WaffleRules = (() => {
     const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const regions=stackKeys.regions===undefined?stackKeys.regions=WaffleLayers.regionsOf(doc):stackKeys.regions;
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
-    const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount,kind=i.kind,row=i){
       const partVia=!!parent&&row.kind==="via";
       const {drill}=i;
@@ -2276,7 +2274,7 @@ globalThis.WaffleRules = (() => {
         if(holesOnly)return;
         if(!net)geo.unassigned++;
         const copperVia=drill>0?{...base,bore:drill/2}:base;
-        if(here||VS&&layeredVia(i)){
+        if((here||VS)&&WaffleLayers.landsApart(i,here)){
           for(const layer of here??stackLayers()){
             const idx=copperIndex(layer),land=VS?VS.padOn(i,layer):{diameter,shape:"round"};
             if(bareAt.includes(idx)){geo.copper.push(feature({...base,span:[idx,idx],wall:true},[center],drill/2));continue;}
@@ -2290,7 +2288,7 @@ globalThis.WaffleRules = (() => {
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
       let lands=named?[i]:[];
-      if(named&&(here||(via?layeredVia(via):stackedPad(i)))){
+      if(named&&WaffleLayers.landsApart(via??i,here)){
         const own=WaffleLayers.padLayer(parent,i),layers=sp[0]===sp[1]?!here?[i.layer]:here.includes(own)?[own]:[]
           :here??stackLayers().filter(layer=>sp[0]<=copperIndex(layer)&&copperIndex(layer)<=sp[1]);
         lands=layers.map(layer=>{
@@ -4037,7 +4035,7 @@ globalThis.WaffleRules = (() => {
       size:()=>held.size
     });
   }
-  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,wallGap,clearanceSubject,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,layeredVia,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
+  const kit=Object.freeze({featureTable,boardInputs,inputMoved,membership,ruleSubjects,allScope,scopePlans,scopeDiagnostic,extract,copperSubject,padCore,openingFeature,maskSides,scopeObjects,pairs,gap,boreGap,pieceGap,nearLimit,arcSlack,MAX_SLACK,rank,feature,slotRing,compile,migrate,clearanceGap,wallGap,clearanceSubject,clearanceLimit,clearanceMax,needsClearancePairs,clearKey,copperIndex,layerSpan,closestSegments,containsConvex,sideCount,sideA,sideB,boardEdges,subjectNets,thermalTargets,judgement,EPS});
   return {kit,defaults,validate,setAside,check,make,placeRule,precedence,scopeCopy,presetRuleKey,materializePresetRules,
     create,migrate,fromFile,normalize,effective,drc,shortFindings,unroutedFindings,netLengths,staleTeardrops,fillPieces,
     query,resolver,sizeVia:A.preferredViaSize,netClasses,diffPairs,matchedGroups,detectDiffPairs,stored,store,altiumRules,widthLimits,clearanceLimits,looseObjects,looseText,leastClearance,pairClearance,PAIR_CLEARANCE,neckLength,NECK_DEFAULT,

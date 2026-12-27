@@ -401,5 +401,28 @@ require("../support/async-suite.cjs")(async () => {
     off();
   }
 
-  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore, held projects, unsaved work");
+  // putBack: the project is what its earlier text says; the documents, items and definitions still in it are the same objects.
+  {
+    const {putBack} = ctx.WaffleProjectSession, copy = v => JSON.parse(JSON.stringify(v));
+    const make = () => ({id: "p", name: "Board", rules: {gap: .2, by: [[1, 2], [3, 4]]}, library: [{id: "R", pads: [1]}, {id: "C", pads: [2]}], documents: [{id: "d", outline: [[0, 0], [9, 9]], items: [
+      {id: "a", x: 1, angle: 0, points: [[0, 0], [1, 1]]}, {id: "b", x: 2, points: [[2, 2]]}, {id: "c", x: 3}, {kind: "loose", x: 4}]}, {id: "s", items: []}]});
+    const live = make(), was = copy(live), text = JSON.stringify(live), [d, sheet] = live.documents, [a, b, c, loose] = d.items, {items, outline} = d, {rules} = live, [R] = live.library, plan = [[7, 7]];
+    a.x = 9; a.angle = 90; a.flipped = true; a.points = b.points = plan; delete b.x; b.x = 2; items.splice(2, 1); items.unshift({id: "new"}); outline.push([5, 5]); R.pads.push(3); live.library.reverse(); live.documents.reverse(); live.note = "x"; a.cache = undefined;
+    assert.equal(putBack(live, was), live);
+    assert.equal(JSON.stringify(live), text, "the text, keys in their order");
+    assert.ok(live.documents[0] === d && live.documents[1] === sheet && d.items === items && items[0] === a && items[1] === b && items[2] !== c && live.library[0] === R && live.rules === rules, "the same objects; what was deleted comes back as a copy");
+    assert.deepEqual(plan, [[7, 7]], "what the edit had put in is not written to"); assert.notEqual(a.points, b.points);
+    assert.ok(d.outline !== outline && outline.length === 3, "a field that differs is a new value");
+    assert.equal(items[3], loose, "an item without an id is known by its place");
+    const twins = [{id: "t", x: 1}, {id: "t", x: 2}], [one, two] = d.items = [...twins], then = copy(live); two.x = 9; putBack(live, then);
+    assert.ok(d.items[0] === one && d.items[1] === two && two.x === 2, "two items of one id each stay themselves");
+    d.items = [null, {x: 1}]; const odd = copy(live); d.items.reverse(); putBack(live, odd); assert.deepEqual(copy(d.items), [null, {x: 1}]);
+    // Any change at all: a small generator of its own, so a failure repeats.
+    let seed = 7; const pick = n => (seed = seed * 48271 % 2147483647) % n, times = (n, f) => Array.from({length: pick(n)}, f);
+    const value = () => [pick(3), "s", null, [pick(2), [pick(2)]], {u: pick(2)}][pick(5)], fields = () => Object.fromEntries(times(4, () => ["kvwz"[pick(4)], value()]));
+    const member = () => ({...pick(6) ? {id: "i" + pick(5)} : {}, ...fields()}), design = () => ({...fields(), id: "p", library: times(4, member), documents: times(4, () => ({id: "d" + pick(3), ...fields(), ...pick(5) ? {items: times(6, member)} : {}})), ...fields()});
+    for (let k = 0; k < 20000; k++) { const from = design(), to = design(), want = JSON.stringify(to); assert.equal(JSON.stringify(putBack(from, copy(to))), want, "round " + k); }
+  }
+
+  console.log("PASS project-session: ProjectScope, ProjectCacheStore, ProjectSession dispose, inactive WaffleLeaveProject, and per-session UndoStore, held projects, unsaved work, a project put back in place");
 });
