@@ -2000,10 +2000,8 @@ globalThis.WaffleFormat2Model = (() => {
       }
       const quantised = asRead(doc, back);
       quantised.items = live;
-      if (!quantised.pcbDrawing?.pourSignatures) return quantised;
       // The file keeps no live signatures: a verified pour is known by its copper basis.
-      const {pourSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
-      return {...quantised, pcbDrawing: drawing};
+      return G.WaffleCopper.unsigned(quantised);
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);

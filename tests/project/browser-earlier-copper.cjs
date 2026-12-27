@@ -238,6 +238,36 @@ const cases = {
       return [await T.stale(project), T.state()[2]];
     }), [["top", "bottom"], false], "the hole is new to the pours of ground alone");
   },
+  async "a board that another person has locked"(w) {
+    const {page} = w;
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, host = WaffleHost, board = T.board(await T.closure()), lock = await WaffleLazy.need("WaffleCollabLock"), key = lock.docKey(board.id);
+      const data = {kind: "edit", name: "Alice", doc: board.id, docName: board.name, started: 1}, held = {"atrium-lock": 1, machine: "other", session: "other", pid: 1, written: Date.now(), data};
+      host.collabLocks = async () => ({session: "me", machine: "me", now: Date.now(), project: null, locks: [{key, text: JSON.stringify(held)}]});
+      host.collabLockWrite = async (_grant, name) => ({written: name !== key});
+      host.collabLockRemove = async () => true;
+      host.folderGitGrant = h.folderProject().grant;
+      T.blocked = 0;
+      lock.on(event => { if (event.type === "blocked") T.blocked++; });
+      lock.attach(h);
+      await lock.enable();
+      T.sheet = h.doc();
+      h.selectDocument(board.id);
+      if (!lock.manager().blocked(board.id) || board.pcbDrawing.pourSignatures) throw Error("The lock has to be there before the board is looked at.");
+    });
+    await page.waitForFunction(() => T.board(WaffleNavHost.project()).pcbDrawing.pourSignatures);
+    assert.deepEqual(await page.evaluate(async () => {
+      const h = WaffleNavHost, {sheet} = T, board = T.board(h.project()), {items} = board, note = {id: "text", kind: "text", x: 10, y: 10, text: "Note"};
+      h.edit(() => { sheet.items.push(note); }, "Add note", [{doc: sheet, items: [note]}], {documents: [sheet.id]});
+      const other = [sheet.items.includes(note), T.blocked, board.items === items, h.folderProject().modified(board.id)], track = () => board.items.find(i => i.id === "track"), y = track().points[0][1];
+      // (An edit of the sheet that reaches the board.)
+      const move = (fill = () => {}) => h.edit(() => { track().points = track().points.map(([x, y]) => [x, y + 1]); fill(); }, "Move track", undefined, {documents: [sheet.id]});
+      move();
+      const back = async () => [T.blocked, track().points[0][1] === y, await T.stale()], moved = await back();
+      move(() => WafflePolygonPour.apply(board, T.index(h.project()), {project: h.project(), reuse: false}));
+      return [...other, ...moved, ...await back()];
+    }), [true, 0, true, false, 1, true, [], 2, true, []], "looking at it is no edit, and an edit that is put back leaves its copper current");
+  },
   async "a live session"(w, host) {
     const guest = await host.session({context: w.page.context()});
     await guest.page.evaluate(inPage);

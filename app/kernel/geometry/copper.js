@@ -184,6 +184,13 @@ globalThis.WaffleCopper = (() => {
   function lastLook(project, engine) { look(project, engine); project.documents.forEach(edited); }
   // The signatures a board has now, as the fields of its drawing. null: none.
   const evidence = ({pcbDrawing: d}) => d?.pourSignatures ? {pourSignatures: {...d.pourSignatures}, pourSignatureVersion: d.pourSignatureVersion} : null;
+  // The board without them, for who asks whether two designs are one: no edit adds them, and which boards have them depends
+  // on what was looked at. The document itself where it has none.
+  function unsigned(doc) {
+    if (!doc.pcbDrawing?.pourSignatures) return doc;
+    const {pourSignatures, pourSignatureVersion, ...pcbDrawing} = doc.pcbDrawing;
+    return {...doc, pcbDrawing};
+  }
   // The pours whose evidence of an earlier build a file must not keep: their copper is not current on the board now. (A
   // reader could take it for current again.) engine: the pour engine. Where it is not loaded nothing vouches for any.
   function lapsed(doc, defs, project, engine) {
@@ -198,6 +205,6 @@ globalThis.WaffleCopper = (() => {
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, toVerify, look, engineFrom, lookFirst, lastLook, evidence, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
+  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, signedBefore, answers, toVerify, look, engineFrom, lookFirst, lastLook, evidence, unsigned, lapsed, SIGNATURE_VERSION, reads, edited, isRead, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

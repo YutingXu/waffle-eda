@@ -218,7 +218,7 @@ const cases = {
   async "a change of the project that no copper reads, and one of its rules"() {
     const inert = globalThis.WaffleUndoStore, store = paths.appFile("undo-store.js");
     delete globalThis.WaffleUndoStore; delete require.cache[store]; require(store);
-    const U = globalThis.WaffleUndoStore, change = (key, value) => p => { p[key] = value; return [{fields: [key]}]; }, kept = ["5:", "5:"], gone = [null, null];
+    const U = globalThis.WaffleUndoStore, change = (key, value) => p => { p[key] = value; return [{fields: [key]}]; }, kept = ["5:", "5:"], gone = [null, null], id = "01a2b581-1c4b-7166-81e9-103e97dfa2d6";
     const place = p => {
       const sheet = p.documents.find(d => d.kind === "schematic"), row = {id: "new", kind: "part", def: "fresh", ref: "U9", x: 60, y: 60, angle: 0};
       p.library.push({...structuredClone(p.library[0]), id: "fresh", name: "Fresh"});
@@ -226,9 +226,14 @@ const cases = {
       return [{library: true}, {doc: sheet, items: [row]}];
     };
     const rules = p => change("rules", E.longNets().rules)(p);
-    const edits = {units: [change("units", "mil"), kept], name: [change("name", "Another name"), kept], review: [change("review", {comments: []}), kept],
-      variants: [change("variants", [{id: "lite", name: "Lite", parts: {}}]), kept], variant: [change("activeVariant", "lite"), kept],
-      revision: [p => { WaffleRevisions.start(p, {letter: "A"}); return [{fields: ["revision"]}]; }, kept], part: [place, kept], rules: [rules, gone],
+    const beside = {units: "mil", name: "Another name", variants: [{id: "lite", name: "Lite", parts: {}}], activeVariant: "lite", scripts: [{name: "Note", code: ""}],
+      links: {[id]: {id, source: {objectId: id, kind: "library"}, target: {projectId: id, objectId: id, fragment: "datasheet:page=1"}, label: "Datasheet"}},
+      linkAnchors: {[id]: {id, kind: "pin", documentId: id, ownerId: id, terminal: "1"}}, extensions: [{manifest: {id: "note"}, files: {}}],
+      numericExpressions: [{version: 1, target: {scope: "project", path: ["parameters", "gap"]}, expression: "1 mm"}], ruleSets: {version: 1, sets: []}};
+    const comment = n => p => { (p.review ??= {version: 1, records: {}}).records["note" + n] = {id: "note" + n, type: "thread", text: "Note"}; return [{fields: ["review"]}]; };
+    const start = p => { WaffleRevisions.start(p, {letter: "A"}); return [{fields: ["revision"]}]; }, next = p => { WaffleRevisions.newFrom(p, "", {letter: "B"}); return [{fields: ["revision", "revisions"]}]; };
+    const edits = {...Object.fromEntries(Object.entries(beside).map(([key, value]) => [key, [change(key, value), kept]])),
+      comment: [comment(1), kept], "a second comment": [comment(1), kept, false, comment(2)], revision: [start, kept], "the next revision": [start, kept, false, next], part: [place, kept], rules: [rules, gone],
       "rules while another program renames the project": [rules, gone, true], "units while it does": [change("units", "mil"), kept, true],
       "rules and units": [p => [...rules(p), ...change("units", "mil")(p)], gone], "rules, then units": [rules, gone, false, change("units", "mil")]};
     try {
@@ -327,6 +332,22 @@ const cases = {
       S.grid(.5);
       assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
     }
+  },
+  async "a board that was looked at is the design it was"() {
+    for (const name of ["output-jobs.js", "release.js", "history-session.js", "visual-history-commands.js"]) require(paths.appFile(name));
+    const {files, manifestPath} = written(), p = open(files, manifestPath), native = JSON.stringify(p);
+    // The comparison of the design with its commit, as MCP asks for it.
+    const compared = () => WaffleButter.invoke("visualHistory", {id: "git-compare", kind: "read", properties: {}}, {}, {source: "mcp", surface: "mcp", mode: "read", scope: {}, enabled: () => true,
+      isCurrent: () => true, signal: {aborted: false}, project: p, native}, output => output.result.total);
+    const hash = WaffleRelease.designHash(p);
+    p.documents.forEach(WaffleCopper.reads);
+    WaffleCopper.look(p, P);
+    assert.equal(Object.keys(boardOf(p).pcbDrawing.pourSignatures).length, 2);
+    assert.equal(WaffleRelease.designHash(p), hash, "a release has the hash of one made before");
+    assert.equal(await compared(), 0);
+    boardOf(p).grid = .5;
+    assert.notEqual(WaffleRelease.designHash(p), hash);
+    assert.equal(await compared(), 1);
   },
   async "a saved design read from Git, and opened as a copy"() {
     const {files, manifestPath} = written("pcb", E.longNets()), {createHash} = require("node:crypto"), blobs = {}, objects = {}, {WaffleLength: length} = globalThis;

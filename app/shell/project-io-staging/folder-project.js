@@ -1025,8 +1025,8 @@ globalThis.WaffleFolderProject = (() => {
     // What a project keeps beside its design. No pour reads it, but for the name and the revision letter that a text on
     // copper can show: every version of the signature tells the box of such a text's ink from its mirror image.
     const BESIDE = new Set([...WaffleRevisionRecord.history,"name","revision","releases","releaseDescriptors","review","waivers","units","variants","activeVariant",
-      "outputJobs","pickAndPlace","bomViews","savedQueries","savedViews","slides","datasheets","datasheetAnnotations","insights","simulation",
-      "componentFamilies","symbolPreferences","layoutBlocks","drawingTemplates","importNotes"]);
+      "outputJobs","pickAndPlace","bomViews","savedQueries","savedViews","slides","links","linkAnchors","datasheets","datasheetAnnotations",
+      "insights","simulation","numericExpressions","scripts","extensions","ruleSets","componentFamilies","symbolPreferences","layoutBlocks","drawingTemplates","importNotes"]);
     // Whether a change of the library or of the project's settings can reach the copper of boards it does not name. One of
     // a definition that no file has yet cannot: a board that places it is edited itself.
     const isShared = change => change.kind === "library" ? !!member(change.id) :
