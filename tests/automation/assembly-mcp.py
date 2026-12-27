@@ -24,7 +24,7 @@ from mcp_stdio import Client, SERVER  # noqa: E402
 from native_sample import authored_files, ensure_native_host, read_design, write_design  # noqa: E402
 
 PINS, ROLES = ("P1", "P2", "P3"), ("signal", "return", "identification")
-SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring",
+SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring", "height": 2,
           "symbol": {"pins": [{"number": "1", "name": "P1", "x": 0, "y": 0, "length": 2.54, "orientation": 0, "electrical": 4}], "shapes": []},
           "footprint": {"name": "Spring", "pads": [{"number": "1", "x": 0, "y": 0, "w": 1, "h": 2, "shape": "rect", "angle": 0, "drill": 0, "layer": "Top"}], "shapes": []}}
 
@@ -332,19 +332,26 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("Bay 1 is a harness", self.edit([seat], error=True))
             self.assertIn("There is no connection \"Bay 9\"", self.edit([dict(seat, connection="Bay 9")], error=True))
             self.assertIn("edits[0].height: set does not take it", self.edit([{"op": "set", "id": "Left", "name": "L", "height": 3}], error=True))
-            row = lambda: [(c["id"], c["status"]) for c in self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["checks"] if c["id"] in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
+            plan = lambda: self.call("release_assembly", {"build": 1, "dry_run": True})  # noqa: E731
+            row = lambda: [(c["id"], c["status"]) for c in plan()["untrusted_design_text"]["checks"] if c["id"] in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
             self.assertEqual(row(), [("fit", "skip")], "a product without positions is not checked for them")
             # The card on the springs of its bay. The other card has no position yet.
             self.edit([*touch, {"op": "place", "id": "Host", "pose": {}}, seat], "write")
             out, found = self.clearance()
-            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "estimate"), ("fit-unchecked", "position")]))
+            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "position"), ("fit-unchecked", "estimate")]))
             wire, = out["connections"]
             self.assertEqual((wire["connection"], wire["height"], wire["compression"]), ("Bay 1", [3, 3], None))
             self.assertEqual((out["simplified_total"], {s["ref"] for s in out["simplified"]}), (6, {"X%d" % n for n in range(1, 7)}))
             self.assertEqual(row(), [("fit-unchecked", "warn")], "what was not looked at does not pass")
+            dry = plan()
+            self.assertEqual((dry["ready"], dry["complete"]), (True, False), "nothing stops the release, but a board was not looked at")
+            self.assertRegex(next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if c["id"] == "fit-unchecked"), r"^1 board is not checked for clearance: Right has no position\. And 1 more")
+            for extra in ({"section": "clearance"}, {"section": "clearance", "gap": 2}, {"gap": 2}):
+                self.assertIn("try: It compares the contacts and connections, not the clearance", self.call("assembly_report", {"try": {"id": "Card", "revision": "A"}, **extra}, error=True))
             self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 30]}}], "write")
             out, found = self.clearance()
             self.assertEqual((out["complete"], out["blocking"], found), (True, 0, [("fit-unchecked", "estimate")]))
+            self.assertTrue(plan()["complete"])
             out, found = self.clearance(gap=30)
             self.assertEqual((out["gap"], {kind for kind, _ in found[:-1]}), (30, {"boards-close"}))
             self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 1]}}], "write")
@@ -355,7 +362,11 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn(("boards-collide", "fail"), row())
             self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
             overrides = [{"check": "boards-collide", "reason": "The cards are not fitted together"}]
-            self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
+            made = self.call("release_assembly", {"build": 1, "overrides": overrides})
+            self.assertEqual((made["ok"], made["complete"]), (True, True))
+            self.edit([{"op": "place", "id": "Right", "pose": None}], "write")
+            made = self.call("release_assembly", {"build": 1})
+            self.assertEqual((made["ok"], made["complete"]), (True, False))
 
     def test_the_clearance_reads_the_models_of_a_board(self):
         # A board 4 mm by 12 mm is the 3D model of a post that stands 12 mm high.

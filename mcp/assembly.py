@@ -89,7 +89,7 @@ def tools(T, edit, page):
               "connections (every wire with net, role and state), quantities (parts for a build), outputs (the PCB orders for it) or clearance (boards that go into each other or come nearer "
               "than gap, and contacts that do not meet, for boards that have a position; the 3D bodies of parts are read). uses lists the installed boards of one child, trace follows "
               "one contact through the product, and try compares the product with another revision or variant without changing it. complete is false when a row or a child could not be read: "
-              "then no finding does not mean that all is well. For clearance it is also false when a board has no position or a 3D body could not be read." + AU.UNTRUSTED_NOTE,
+              "then no finding does not mean that all is well. For clearance it is also false when a board has no position, a contact could not be compared, or the size of a part is not known. try does not compare the clearance." + AU.UNTRUSTED_NOTE,
               dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact], by name or ID; the interface may be left out when the board has one."),
@@ -105,7 +105,8 @@ def tools(T, edit, page):
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
     T.append(("release_assembly", "Make the release packages of every board a product needs, for a number of products, in <project>-outputs/releases/: one folder for each PCB order, "
               "Connections.csv, Quantities.csv and assembly.json. Every board must be used at a released revision, and the findings of the product and the checks of each board must pass "
-              "or have an override with a reason. dry_run returns the board orders, each with the output job set its files are made with, and the checks, and writes nothing. A release is recorded "
+              "or have an override with a reason. dry_run returns the board orders, each with the output job set its files are made with, and the checks, and writes nothing: ready says that nothing stops "
+              "the release, and complete is false when something was not checked, such as the clearance of a board without a position. A release is recorded "
               "in the product, so without dry_run the server must run with --allow-write. A release never replaces an earlier one. The boards' own projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(build={"type": "integer", "minimum": 1, "maximum": 1000000, "description": "Number of products."}, dry_run=BOOL, revision=S(80, description="Revision label of the product, for the package name."),
                    notes=S(4000), date=AU.DATE,

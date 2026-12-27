@@ -155,6 +155,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       findings: {new: after.findings.filter(f => !was.has(f.key)), gone: before.findings.filter(f => !now.has(f.key))}};
   }
   function report(a, ctx) {
+    if (a.attempt && (a.section === "clearance" || a.gap !== undefined)) fail("try: It compares the contacts and connections, not the clearance. Leave out " + (a.gap !== undefined ? "gap" : "section clearance") + ", or change the product and ask for section clearance.");
     const p = ctx.project(), model = S.read(p), section = a.section || (a.uses !== undefined ? "instances" : "findings"), r = S.report(p, children);
     if (a.gap !== undefined && section !== "clearance") fail("gap: It is the least distance between boards in section clearance, not in " + section + ".");
     if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
@@ -256,21 +257,22 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // ------------------------------------------------------------------ quantities, board orders and release
   // What a release checks of the positions. A product without any has no such check, and its row says so.
   const checked = (p, a) => placed(p) ? {...a, fit: clearance(p)} : a;
-  // The checks and board orders of a release, which is not made.
+  // The checks and board orders of a release, which is not made. ready: nothing stops it. complete: every board could be read and
+  // looked at, also for the clearance when a board has a position.
   function plan(a, ctx) {
-    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build, a), checks = D.gate(p, children, checked(p, a));
+    const p = ctx.project(), D = G.WaffleAssemblyRelease, {complete, jobs} = D.plan(p, children, a.build, a), given = checked(p, a), checks = D.gate(p, children, given);
     const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blocking = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]).map(c => c.id);
     // The ID of a check has that of a child's variant in it, which is the child's own text.
-    return {complete, ready: complete && !blocking.length, blocking: blocking.length, untrusted_design_text: {blocking, jobs, checks}};
+    return {complete: complete && given.fit?.complete !== false, ready: complete && !blocking.length, blocking: blocking.length, untrusted_design_text: {blocking, jobs, checks}};
   }
   // The files wait in ctx.state for release_file, as those of a board's release do.
   function release(a, ctx) {
-    const p = ctx.project();
+    const p = ctx.project(), given = checked(p, a);
     let out;
-    try { out = G.WaffleAssemblyRelease.release(p, children, checked(p, a)); }
+    try { out = G.WaffleAssemblyRelease.release(p, children, given); }
     catch (error) { throw error.gates ? Error(error.message + " With dry_run, the same build lists every check with its ID.") : error; }
     ctx.state.release = out;
-    return {name: out.name, ok: out.ok, files: out.files.length, untrusted_design_text: {notes: out.notes, instances: out.record.build.instances}};
+    return {name: out.name, ok: out.ok, complete: given.fit?.complete !== false, files: out.files.length, untrusted_design_text: {notes: out.notes, instances: out.record.build.instances}};
   }
   function record(_, ctx) {
     const {record} = ctx.state.release || fail("Make the release first.");
