@@ -892,7 +892,7 @@ globalThis.WaffleFormat2Model = (() => {
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
       const metadata = metadataEdits(base, doc, settingsBefore);
-      if (unverified.size || acceptedBases) {
+      if (unverified.size) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {
           if (written.has(id) || removed.has(id)) continue;
@@ -902,15 +902,19 @@ globalThis.WaffleFormat2Model = (() => {
           delete row.copperBasis;
           rows.push(row);
         }
-        for (const [id,basis] of acceptedBases || []) {
-          if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
-          const old = base.get(id);
-          if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
-          rows.push({...old,copperBasis:basis});
-        }
       }
       rows.push(...metadata.rows);
       remove = [...remove, ...metadata.removed];
+    }
+    if (acceptedBases) {
+      const written = new Set(rows.map(row => row.id));
+      unverified ??= savedUnverified();
+      for (const [id,basis] of acceptedBases) {
+        if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
+        const old = base.get(id);
+        if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
+        rows.push({...old,copperBasis:basis});
+      }
     }
     if (count !== undefined && !!base.header.requires?.includes(F.tableFeature) !== (count > 0))
       return {put:rows,remove,header:F.withTable(header || base.header,count > 0),featureChange:F.tableFeature};

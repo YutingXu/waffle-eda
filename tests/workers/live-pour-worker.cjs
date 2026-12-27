@@ -1247,12 +1247,42 @@ async function earlierCopper(how) {
     console.log("copper of an earlier build stays until an edit ("+how+")");
   } finally {clearInterval(frames);P.live.reset();P.live.useWorker(true);}
 }
+// The worker's first job is overtaken before it looks at the board. The page looks, a track is mirrored, and the worker
+// goes on from the board it holds: what the page knows of the copper decides, there and here.
+async function lateLook() {
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root);
+  U.record(root);
+  let asked = 0;
+  const client = WaffleLivePourClient.create(() => {
+    const worker = WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js");
+    const port = {postMessage(data) {if (data.type !== "refill" || asked++) worker.postMessage(data);}, terminate:() => worker.terminate()};
+    // (Its answers are of another board, as those of a job that an edit has overtaken.)
+    worker.onmessage = ({data}) => port.onmessage({data:data.signed ? {...data,signed:data.signed.map(([key]) => [key,"6:0"])} : data}); worker.onerror = event => port.onerror(event);
+    return port;
+  });
+  const refill = () => client.refill(doc, map, root, U, ["top","bottom"], {}, () => true), known = () => WaffleLayers.signed.pairs().filter(([key]) => /^5:/.test(key));
+  try {
+    const first = refill().catch(error => error);
+    await until(() => asked === 1, "the first job is sent");
+    client.cancel();
+    assert.ok((await first).cancelled);
+    assert.deepEqual(P.stale(doc, map, {project:root}), []);
+    const before = known(), track = doc.items.find(row => row.id === "track");
+    track.points = track.points.map(([x, y]) => [x, -y]); U.record(root, [{doc, items:[track]}]);
+    const result = await refill();
+    assert.equal(result.transport.mode, "journal", "the worker goes on from the board it held");
+    assert.deepEqual(result.ids, ["top"], "the pour round the mirrored track is filled again");
+    assert.deepEqual(known(), before, "what the page knows stays");
+    console.log("a worker that looks late goes by what the page found");
+  } finally {client.close();}
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   ...["worker","page","unseen"].map(how => [earlierCopper, how]),
-  [rejectedResult], [copperText], [drcCopperDelta]
+  [lateLook], [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

@@ -7788,9 +7788,9 @@ globalThis.WafflePolygonPour=(()=>{
   // Per-item signature cache (object -> its hash words, box and layer), checked against one number
   // of the content of every geometry field (rowWord), so a hit equals a fresh hash, also after an
   // in-place change. Undo's new objects simply miss.
-  // The stamp of an import (options.sourceInputs) is signed in version 5 for as long as the import's own fill stands, at
-  // every look: it keeps entries of its own.
-  const itemSigs={rows:new WeakMap(),certs:new WeakMap()},stampSigs={rows:new WeakMap(),certs:new WeakMap()};
+  // Version 5 keeps entries of its own, for the two that sign in it again and again: the stamp of an import, for as long
+  // as the import's own fill stands (options.sourceInputs), and the editor where an earlier build left copper stale (keptSigning).
+  const itemSigs={rows:new WeakMap(),certs:new WeakMap()},itemSigs5={rows:new WeakMap(),certs:new WeakMap()};
   // The undo journal certifies a board (what it records changed since a point is all that changed) only
   // when the board, as it is now, is a committed member of the chain it records: a document of the
   // project it records, with no edit, sync or pending change in progress (documentVersions answers
@@ -7955,28 +7955,36 @@ globalThis.WafflePolygonPour=(()=>{
   // What a basis is known by there. Two boards that are mirrored can have the same old signature, and not the same copper.
   const evidenceOf=({inputs,contours})=>EARLIER.test(inputs)?inputs+"|"+contours:inputs;
   const earlierPours=doc=>polygons(doc).filter(p=>EARLIER.test(p.copperBasis?.inputs));
-  // Copper signed by an earlier build, or over names, is read before staleFromSignatures compares it.
+  // Copper signed by an earlier build, or over names, is read before staleFromSignatures compares it. What a pass finds
+  // while a drag moves the board's objects in place is not of a board that anyone has made: it counts for that place alone.
   function* priorSignatureSteps(doc,defs,options,now,chunk){
     if(options.signatureVersion||options.traced)return;
-    const {signed}=WaffleLayers,named=WaffleLayers.named(doc,defs,copperProject(doc,options)),list=polygons(doc),stored=storedSignatures(doc.pcbDrawing);
+    const {signed}=WaffleLayers,named=WaffleLayers.named(doc,defs,copperProject(doc,options)),stored=storedSignatures(doc.pcbDrawing),passing=!!editorDrag()?.before;
     // (Version 5 never read a basis of version 4: that copper is stale.)
-    const all=list.flatMap(({id,copperBasis:b})=>[[id,b?.inputs?.startsWith("4:")?null:b?.inputs,b&&evidenceOf(b)],[id,stored[id],stored[id]]])
+    const all=polygons(doc).flatMap(({id,copperBasis:b})=>[[id,b?.inputs?.startsWith("4:")?null:b?.inputs,b&&evidenceOf(b)],[id,stored[id],stored[id]]])
       .filter(([,signature])=>typeof signature==="string"&&(named||EARLIER.test(signature)));
-    if(!all.length)return;
-    let open=all.filter(([id,signature,key])=>now[id]!=null&&signed.open(key,now[id],doc,EARLIER.test(signature)));
-    const whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined};
-    const waits=version=>open.some(([,signature])=>signature.startsWith(version+":"));
-    const take=was=>{open=open.filter(([id,signature,key])=>was?.[id]!==signature||signed.settle(key,now[id],true));};
-    if(named&&waits(SIGNATURE_VERSION))take(yield* writtenSteps(doc,defs,options,chunk));
-    for(const signatureVersion of [5,4])if(waits(signatureVersion)){
-      const as={...whole,signatureVersion};
-      take(yield* polygonSignatureSteps(doc,defs,as,chunk));
-      if(named&&waits(signatureVersion))take(yield* writtenSteps(doc,defs,as,chunk));
-      // (An earlier build of version 5 traced the scopes of a board whose signatures now end with BY_ROW.)
-      if(signatureVersion===5&&waits(5)&&list.some(p=>now[p.id]?.endsWith(BY_ROW)))take(yield* polygonSignatureSteps(doc,defs,{...as,traced:true},chunk));
+    const open=all.filter(([id,signature,key])=>now[id]!=null&&signed.open(key,now[id],doc,EARLIER.test(signature),passing));
+    if(open.length){
+      const held=yield* heldSteps(doc,defs,options,open,chunk);
+      for(const row of open)signed.settle(row[2],now[row[0]],held.has(row),passing);
     }
-    for(const [id,,key] of open)signed.settle(key,now[id],false);
-    if(named)signed.release(doc,all.map(([,,key])=>key));
+    if(named&&all.length)signed.release(doc,all.map(([,,key])=>key));
+  }
+  // Those of these signatures ([pour, signature], of whichever version) that the build which wrote them would find true.
+  function* heldSteps(doc,defs,options,open,chunk){
+    const held=new Set(),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined,earlier:undefined};
+    const waits=version=>open.some(row=>!held.has(row)&&row[1].startsWith(version+":"));
+    const take=was=>{for(const row of open)if(was?.[row[0]]===row[1])held.add(row);};
+    if(named&&waits(SIGNATURE_VERSION))take(yield* writtenSteps(doc,defs,whole,chunk));
+    for(const signatureVersion of [5,4])if(waits(signatureVersion)){
+      const as={...whole,signatureVersion},keep=signatureVersion===5?options.earlier?.():null;
+      take(yield* polygonSignatureSteps(doc,defs,keep?{...as,area:keep.area,keepItemHashes:keep.keepItemHashes}:as,chunk));
+      keep?.done();
+      if(named&&waits(signatureVersion))take(yield* writtenSteps(doc,defs,as,chunk));
+      // (An earlier build of version 5 traced every scope, also where a signature now holds each row's own answers.)
+      if(signatureVersion===5&&waits(5)&&rowScopes(pourRules(doc,options)))take(yield* polygonSignatureSteps(doc,defs,{...as,traced:true},chunk));
+    }
+    return held;
   }
   // A board mirror's per-item signature entries, by its board (live-pour-worker.js): every pass over
   // that board reads them, whoever asks (the refill, or a rule check reading the copper's state). A
@@ -8186,10 +8194,9 @@ globalThis.WafflePolygonPour=(()=>{
   function* rowBasisSteps(doc,defs,options,chunk){
     const list=polygons(doc),basis=[];if(!list.length)return basis;
     // A signature sums each pour's rows. Those of earlier builds are read only to verify copper saved with them
-    // (options.signatureVersion; nothing is kept but the stamp's): version 5 mixed with foldWord5, version 4 hashed its rows in order.
+    // (options.signatureVersion): version 5 mixed with foldWord5, version 4 hashed its rows in order.
     const version=options.signatureVersion||SIGNATURE_VERSION,projectPrecision=true,weak=version<6;
-    const stamp=!!options.sourceInputs,sigs=stamp?stampSigs:itemSigs;
-    const mirrored=stamp?null:weak?new WeakMap():options.mirrorSignatures??mirrorBoards.get(doc)??null;
+    const sigs=weak?itemSigs5:itemSigs,mirrored=!weak?options.mirrorSignatures??mirrorBoards.get(doc)??null:options.sourceInputs||options.area?null:new WeakMap();
     // A board mirror keeps the rows' table between passes (with what it signed, options.area.basis):
     // the rows, their boxes, words and layers, the page boxes. While the holder says the list is the
     // one it was but for rows replaced where they were (area.order, a stamp it changes when a row
@@ -10222,21 +10229,22 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return bases;
   }
-  // A board as a file is to keep it. Evidence of an earlier build that held here, and does not since an edit that its own
-  // version cannot see, would be taken for true again: it is written as what it stood for. The board itself where there is
-  // none. The answer is kept by the report it is from, which stays while the board does.
-  const misled = new WeakMap();
-  WaffleCopper.savedAs(function asSaved(doc, project) {
-    const stoodFor = p => WaffleLayers.signed.standsFor(evidenceOf(p.copperBasis)), before = earlierPours(doc).filter(stoodFor);
-    if (!before.length) return doc;
-    const defs = new Map(project.library.map(d => [d.id, d])), {stale} = inspectCopper(doc, defs, {project}), lapsed = before.filter(p => stale.includes(p.id));
-    if (!lapsed.length) return doc;
-    if (!misled.has(stale)) {
-      const words = polygonSignatures(doc, defs, {project, signatureVersion: 5}), named = WaffleLayers.named(doc, defs, project);
-      misled.set(stale, new Set(lapsed.filter(p => named || words[p.id] === p.copperBasis.inputs || words[p.id]?.endsWith(BY_ROW)).map(p => p.id)));
+  // What a file is to say of the pours an earlier build signed, by pour: its own evidence. But where that held here and
+  // does not since an edit that its version cannot see, the next reader would take it for true again: then the signature
+  // that it stood for, which holds again when the edit is taken back. shown: only of pours that this very board was seen
+  // current with, so that nothing found out on another copy of the design is written into it.
+  const seenCurrent = new WeakMap(), misled = new WeakMap();
+  WaffleCopper.savedAs(function priorBases(doc, project, shown) {
+    const seen = seenCurrent.get(doc), stoodFor = p => WaffleLayers.signed.standsFor(evidenceOf(p.copperBasis));
+    const before = earlierPours(doc).filter(p => stoodFor(p) && (!shown || seen?.has(evidenceOf(p.copperBasis))));
+    if (!before.length) return [];
+    // (The editor's own list of definitions: its report is then the one it keeps.)
+    const H = live.host, defs = H?.project?.() === project && H.defs?.() || new Map(project.library.map(d => [d.id, d])), {stale} = inspectCopper(doc, defs, {project});
+    if (before.some(p => stale.includes(p.id)) && !misled.has(stale)) {
+      const open = earlierPours(doc).filter(p => stoodFor(p) && stale.includes(p.id)).map(p => [p.id, p.copperBasis.inputs]);
+      misled.set(stale, new Set([...runSync(heldSteps(doc, defs, {project}, open))].map(([id]) => id)));
     }
-    const ids = misled.get(stale);
-    return ids.size ? {...doc, items: doc.items.map(p => ids.has(p.id) ? {...p, copperBasis: {...p.copperBasis, inputs: stoodFor(p)}} : p)} : doc;
+    return before.map(p => [p.id, misled.get(stale)?.has(p.id) ? {...p.copperBasis, inputs: stoodFor(p)} : p.copperBasis]);
   });
   // Asks for the copper of an earlier build on a project's boards, for a host that edits boards it does not show.
   function look(project, defs) {
@@ -10459,7 +10467,8 @@ globalThis.WafflePolygonPour=(()=>{
     keep.done();
     return {signatures,stats:{...keep.area.stats}};
   }
-  function keptSigning(doc,defs,project,rules,environment){
+  // old: for version 5, which has what it keeps for itself.
+  function keptSigning(doc,defs,project,rules,environment,old=false){
     const J=journalOf();
     if(!J?.recordedChanges||!J.projectDocumentVersions||!Array.isArray(project?.documents)||!journalCovers(doc))return null;
     const versions=J.projectDocumentVersions(project,true),at=J.recordedChanges(doc)?.seq,mine=project.documents.indexOf(doc);
@@ -10467,11 +10476,11 @@ globalThis.WafflePolygonPour=(()=>{
     // Not the assembly version (it counts part edits, which are item changes), and the board's other
     // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
     const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
-    let st=(pageSigning||=new WeakMap()).get(doc);
+    const by=(pageSigning||=[new WeakMap(),new WeakMap()])[+old];let st=by.get(doc);
     if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
         st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
       st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
-      pageSigning.set(doc,st);
+      by.set(doc,st);
     }
     const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
     const ids=since?.ids?new Set(since.ids):null;
@@ -10576,7 +10585,9 @@ globalThis.WafflePolygonPour=(()=>{
         if(fromLive)all=c.all;
         else{
           const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
-          const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)};
+          const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null),
+            // (Copper of an earlier build that is stale is asked again at every edit. The first look keeps nothing: most copper holds.)
+            ...(keep&&m?{earlier:()=>keptSigning(doc,defs,project,rules,environment,true)}:null)};
           all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing));
           keep?.done();
         }
@@ -10595,6 +10606,8 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of report.verified)owners[id]="poured";
     for(const value of [report.stale,report.verified,report.unpoured,report.imported,owners])if(value)Object.freeze(value);
     Object.freeze(report);
+    const held=report.verified.length&&!H?.drag?.()?.before?earlierPours(doc).filter(p=>owners[p.id]==="poured"):[];
+    if(held.length){if(!seenCurrent.has(doc))seenCurrent.set(doc,new Set());for(const p of held)seenCurrent.get(doc).add(evidenceOf(p.copperBasis));}
     if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo.set(doc,{doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
       items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours});

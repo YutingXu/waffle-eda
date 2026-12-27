@@ -79,14 +79,15 @@ const cases = {
     }
   },
   async "saved while stale, then put back and saved"() {
-    const S = await (await folder(written())).load();
+    const given = written(), S = await (await folder(given)).load();
     assert.deepEqual(S.stale(), []);
     S.move(12);
     assert.deepEqual(S.stale(), ["top"]);
     assert.deepEqual(evidence(await S.save()), ["6:", "5:"]);
     S.move(-12);
     assert.deepEqual(S.stale(), []);
-    await S.save();
+    // The file is the one that was opened: nothing differs in the design, so nothing does in its history.
+    assert.equal(boardFile(await S.save()).rawRecord("top"), boardFile(given.files).rawRecord("top"));
     let again = await S.reopen();
     assert.deepEqual(again.stale(), []);
     again.move(12);
@@ -112,6 +113,48 @@ const cases = {
     assert.ok(covers(again.doc, "Top", 5, 5), "the stored copper runs over the pad");
     assert.deepEqual(again.stale(), ["top", "bottom"]);
     assert.notEqual(again.films(), "current");
+  },
+  async "a pour locked in its file meanwhile: what a save says of its copper is no edit of it"() {
+    for (const choice of ["merge", "keep"]) {
+      const given = written(), S = await (await folder(given)).load(), name = boardPath(given.files), file = M.parse(given.files.get(name));
+      assert.deepEqual(S.stale(), []);
+      S.move(12);
+      assert.deepEqual(S.stale(), ["top"]);
+      const locked = F.applyDelta(file, {put: [{...file.get("top"), locked: true}]}).file;
+      await S.outside(new Map([[name, F.serialize(locked)]]));
+      await S.session.resolveConflict(S.id, choice);
+      const saved = await S.save(), again = await S.reopen();
+      assert.deepEqual([boardFile(saved).get("top").locked, ...evidence(saved)], [true, "6:", "5:"], choice);
+      assert.deepEqual(again.stale(), ["top"], choice);
+    }
+  },
+  async "a board that nobody edited keeps its file when another copy of the design was read first"() {
+    const given = written("schematic"), S = await (await folder(given)).load(), copy = structuredClone(S.project), track = boardOf(copy).items.find(i => i.id === "track");
+    track.points = track.points.map(([x, y]) => [x, -y]);
+    assert.deepEqual(P.stale(boardOf(copy), defsOf(copy), {project: copy}), [], "its copper cannot be told from the board's");
+    assert.deepEqual(S.stale(), ["top"], "the limit: one signature, two boards");
+    const row = () => S.files().then(files => boardFile(files).rawRecord("top")), was = await row();
+    S.define(owner => { owner.name = "Edited"; });
+    S.grid(.5);
+    await S.save();
+    assert.equal(await row(), was);
+  },
+  async "a save signs no board that its edits do not reach"() {
+    const S = await (await folder(written("schematic"))).load(), sheet = S.session.documents().find(d => d.kind === "schematic");
+    await S.documents();
+    assert.deepEqual(S.stale(), []);
+    const real = globalThis.WafflePCBPours;
+    let signed = 0;
+    globalThis.WafflePCBPours = {...real, signScopeLayers: (...a) => { signed++; return real.signScopeLayers(...a); }};
+    try {
+      S.session.record([{id: sheet.id, kind: "schematic", put: [JSON.stringify({id: "note", kind: "wire", points: [[0, 0], [10, 0]]})]}]);
+      S.session.record([{id: "other", kind: "library", owner: {id: "other", kind: "component", name: "Other", prefix: "U", symbol: {pins: [], shapes: []}, footprint: {name: "Other", pads: [], shapes: []}}, name: "Other"}]);
+      await S.save();
+      assert.equal(signed, 0);
+      S.pad();
+      assert.deepEqual(evidence(await S.save()), ["6:", "6:"], "the library edit that does reach it");
+      assert.ok(signed > 0);
+    } finally { globalThis.WafflePCBPours = real; }
   },
   async "a copy of the project, with the board written whole"() {
     const store = shelf(), S = await (await folder(written(), {more: {draftStore: store}})).load();
@@ -146,6 +189,63 @@ const cases = {
       T.pad();
       assert.deepEqual(T.stale(), ["top", "bottom"]);
     }
+  },
+  async "a board that was looked at is the design it was"() {
+    for (const name of ["output-jobs.js", "release.js", "history-session.js", "visual-history-commands.js"]) require(paths.appFile(name));
+    const {files, manifestPath} = written(), p = open(files, manifestPath), native = JSON.stringify(p);
+    // The comparison of the design with its commit, as MCP asks for it.
+    const compared = () => WaffleButter.invoke("visualHistory", {id: "git-compare", kind: "read", properties: {}}, {}, {source: "mcp", surface: "mcp", mode: "read", scope: {}, enabled: () => true,
+      isCurrent: () => true, signal: {aborted: false}, project: p, native}, output => output.result.total);
+    const hash = WaffleRelease.designHash(p);
+    assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
+    assert.equal(WaffleRelease.designHash(p), hash, "a release has the hash of one made before");
+    assert.equal(await compared(), 0);
+    assert.equal(JSON.stringify(p), native, "so the lock's copy and a proposal see no change either");
+    boardOf(p).grid = .5;
+    assert.notEqual(WaffleRelease.designHash(p), hash);
+    assert.equal(await compared(), 1);
+  },
+  async "a design merged from three files"() {
+    const given = written(), note = (id, y) => p => boardOf(p).items.push({id, kind: "label", layer: "Top Overlay", x: 100, y, text: "Note", size: 1, angle: 0});
+    const track = move => p => { const t = boardOf(p).items.find(i => i.id === "track"); t.points = t.points.map(move); }, stale = p => P.stale(boardOf(p), defsOf(p), {project: p});
+    const merged = (...sides) => {
+      const sources = [() => {}, ...sides].map(edit => { const p = open(given.files, given.manifestPath); edit(p); return p; });
+      const result = WaffleMerge3.merge(...sources), p = WaffleMerge3.resolve(result, {});
+      WaffleSignals.attach(p);
+      assert.equal(result.conflicts.length, 0);
+      return p;
+    };
+    const notes = merged(note("ours", 100), note("theirs", 101));
+    assert.deepEqual([stale(notes), E.inputs(boardOf(notes))], [[], ["5:", "5:"]]);
+    assert.deepEqual(stale(merged(note("ours", 100), track(([x, y]) => [x, y + 1]))), ["top"]);
+    assert.deepEqual(stale(merged(note("ours", 100), track(([x, y]) => [x, -y]))), ["top"], "mirrored, after a look at the copper");
+  },
+  async "an export of a board that nobody has shown has the copper of its file"() {
+    const end = require("../support/import-worker.cjs")({client: true}), client = WaffleTranslatorClient;
+    const gerber = async p => {
+      const {files} = await client.export("gerber", p, {documentId: boardOf(p).id});
+      return files.find(file => file.name.endsWith(".GTL")).text;
+    };
+    try {
+      // The copper is less than this build would fill, so a refill shows in the film.
+      const less = () => {
+        const p = E.project(), d = boardOf(p);
+        d.pcbDrawing.pours = d.pcbDrawing.pours.map(r => r.polygon === "top" ? {...WafflePCBPours.region([E.rect(-10, 2, 10, 12)], "Top", "GND"), polygon: "top"} : r);
+        for (const [id, basis] of P.copperBases(d, P.polygonSignatures(d, defsOf(p), {project: p}), ["top"])) d.items.find(i => i.id === id).copperBasis = basis;
+        return p;
+      };
+      const filled = p => { const q = structuredClone(p); P.apply(boardOf(q), defsOf(q), {project: q, reuse: false}); return q; };
+      const p = less(), now = await gerber(p);
+      assert.notEqual(await gerber(filled(p)), now);
+      assert.equal(await gerber(E.sign(p)), now, "copper of an earlier build, not looked at");
+      assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
+      assert.equal(await gerber(p), now, "and looked at");
+      // A board that the export worker sees for the first time after the edit.
+      const q = E.sign(less()), t = boardOf(q).items.find(i => i.id === "track");
+      assert.deepEqual(P.stale(boardOf(q), defsOf(q), {project: q}), []);
+      t.points = t.points.map(([x, y]) => [x, -y]);
+      assert.equal(await gerber(q), await gerber(filled(q)), "a track mirrored after the look: the copper is filled for the film");
+    } finally { end(); }
   },
   async "MCP: a copy that a tool works on before anything looked at the board"() {
     for (const file of [paths.appFile("canvas.js"), paths.appFile("layout-transplant.js"), "../../mcp/svg-canvas.js"]) require(file);

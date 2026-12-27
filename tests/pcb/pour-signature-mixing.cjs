@@ -122,6 +122,41 @@ test("a pour that an earlier build left stale is current again when its objects 
   assert.deepEqual(stale(p), []);
 });
 
+test("where a drag has a track says nothing of the copper once it is put down", () => {
+  const p = opened(5), doc = boardOf(p), t = find(p, "track"), right = t.points;
+  t.points = right.map(([x, y]) => [x, y + 3]); U.record(p);
+  const drag = {before: true}, {moved, close} = editor(p, {drag: () => drag.before ? drag : null});
+  drag.before = false;
+  try {
+    assert.deepEqual(stale(p), ["top"], "the board as it was opened");
+    drag.before = true;
+    t.points = mirror(right);
+    assert.deepEqual(P.inspectCopper(doc, defsOf(p), {project: p}).stale, [], "judged as the earlier build does");
+    t.points = right; drag.before = false; U.record(p); moved();
+    assert.deepEqual(stale(p), []);
+    t.points = mirror(right); U.record(p); moved();
+    assert.deepEqual(stale(p), ["top"]);
+  } finally { close(); }
+});
+
+test("copper that was stale when the board was opened is asked again at an edit by what the edit changed", () => {
+  const p = E.project(), t = find(p, "track"), right = t.points, far = {id: "far", kind: "track", layer: "Bottom", net: "S", width: .3, points: [[-20, 15], [20, 15]]};
+  boardOf(p).items.push(far);
+  P.apply(boardOf(p), defsOf(p), {project: p, reuse: false}); E.sign(p);
+  t.points = right.map(([x, y]) => [x, y + 3]); U.reset(); U.mark(p);
+  // How often a row that no edit touches is read.
+  const {width} = far, defs = defsOf(p), {host, moved, close} = editor(p, {defs: () => defs});
+  let reads = 0;
+  Object.defineProperty(far, "width", {enumerable: true, configurable: true, get() { reads++; return width; }});
+  const edit = points => { reads = 0; t.points = points; U.record(p, [{doc: boardOf(p), items: [t]}]); moved(); return P.inspectCopper(boardOf(p), host.defs(), {project: p}).stale; };
+  try {
+    assert.deepEqual(P.inspectCopper(boardOf(p), host.defs(), {project: p}).stale, ["top"]);
+    for (const dy of [4, 5, 6]) assert.deepEqual(edit(right.map(([x, y]) => [x, y + dy])), ["top"]);
+    assert.equal(reads, 0);
+    assert.deepEqual(edit(right), [], "put right");
+  } finally { close(); }
+});
+
 test("one earlier signature on two boards that are mirrored is not one answer", () => {
   const p = opened(5), q = E.project(), t = find(q, "track");
   t.points = mirror(t.points);
