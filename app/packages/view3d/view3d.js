@@ -605,8 +605,9 @@ void main(){
       deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
     // What this board uses stays with it, whatever the importer's shared cache drops.
-    const textModels = new Map(), getModel = text => {
-      const r = same && old.textModels.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+    // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
+    const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
+      const r = known?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
       if (r && r.worker !== "worker-lost") textModels.set(text, r); // that one is asked for again, but not at once
       return r;
     };
