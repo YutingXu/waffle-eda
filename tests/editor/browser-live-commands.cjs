@@ -367,7 +367,9 @@ module.exports = async function liveCommands(browser) {
     "gerber-viewer":[() => WaffleNavHost.executeKey("gerber-viewer"), () => globalThis.WaffleGerberViewer?.current()?.layers().length],
     "gerber-overlay":[() => WaffleNavHost.executeKey("gerber-overlay"), () => globalThis.WaffleGerberOverlay?.state().layers.length],
     "gerber-diff":[() => WaffleNavHost.executeKey("gerber-diff"), diff],
-    "a comparison with a given board":[() => { const H = WaffleNavHost, board = {project:H.project(), doc:H.doc()}; void WaffleLazy.need("WaffleGerberDiff").then(d => d.open(board)); }, diff]
+    "a comparison with a given board":[() => { const H = WaffleNavHost, board = {project:H.project(), doc:H.doc()}; void WaffleLazy.need("WaffleGerberDiff").then(d => d.open(board)); }, diff],
+    "a comparison of a given board with files":[() => { const H = WaffleNavHost, given = {project:H.project(), doc:H.doc(), vsPcb:true, afterFiles:[{name:"Job.GTL", data:"%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX1000000Y1000000D03*\nM02*\n"}]}; void WaffleLazy.need("WaffleGerberDiff").then(d => d.open(given)); },
+      () => { const s = globalThis.WaffleGerberDiff?.current()?.state(); return s?.beforeEntries.length && s.afterEntries.length; }]
   };
   for (const state of ["move", "object"]) for (const [what, [ask, shown]] of Object.entries(SHOWN)) await check(what + " puts a held " + state + " back and builds the board without it", async () => {
     await fresh(() => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {configurable:true, get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); });

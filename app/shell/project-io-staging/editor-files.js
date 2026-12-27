@@ -447,7 +447,8 @@ globalThis.WaffleEditorFiles = (() => {
         for (const file of selection) {
           options.current?.();
           if (/\.txt$/i.test(file.name) && !(await sniffCamText(file))) continue;
-          items.push({name: file.name, data: new Uint8Array(await file.arrayBuffer())});
+          const again = async () => new Uint8Array(await file.arrayBuffer());
+          items.push({name: file.name, data: await again(), again});
         }
         options.current?.();
         const title = selection.length === 1 ? selection[0].name : "Gerber Viewer";

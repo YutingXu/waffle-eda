@@ -63,7 +63,7 @@ globalThis.atriumWorkerProbe = (() => {
     ["import-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/translator-worker/import-worker.js"))],
     ["pdn-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/pdn/pdn-worker.js"))],
     ["thermal-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/thermal/thermal-worker.js"), w => w.postMessage({type: "solve", id: 1, job: null}))],
-    ["autorouter-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/pcb-autorouter/autorouter-worker.js"), w => w.postMessage({type: "route", id: 1, job: null}))],
+    ["autorouter-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/pcb-autorouter/autorouter-worker.js"))],
     ["field-solver-worker.js (file fallback)", "file", async () => answer(fileWorker("packages/impedance/field-solver-worker.js"), w => w.postMessage({type: "solve", id: 1, geom: null}))],
     // Blob workers built from in-page source, constructed as their modules construct them.
     ["design (bundled design-worker-source.js)", "blob", async () => {
@@ -85,6 +85,7 @@ globalThis.atriumWorkerProbe = (() => {
     }],
     ["field solver (Blob of WaffleFieldSolverFactory)", "blob", async () => { await L().need("WaffleFieldSolver"); return answer(new Worker(blob('"use strict";\n' + WaffleFieldSolverFactory + "\n" + WaffleFieldSolverServe + "\nWaffleFieldSolverServe(self, WaffleFieldSolverFactory());\n")), w => w.postMessage({type: "solve", id: 1, geom: null})); }],
     ["STEP import (Blob of STEPCore)", "blob", async () => { await L().need("WaffleSTEPJobs"); return answer(new Worker(blob(WaffleJobs.workerOf("step.read").source()))); }],
+    ["Gerber files (Blob of WaffleGerberParser)", "blob", async () => { await L().need("WaffleGerberJobs"); return answer(new Worker(blob(WaffleJobs.workerOf("gerber.read").source()))); }],
     ["extension host (Blob in the sandbox frame)", "blob", async () => {
       const t0 = performance.now();
       // The host loads and attaches when the workbench is entered, as Continue to editor does (the runner only closes Home).

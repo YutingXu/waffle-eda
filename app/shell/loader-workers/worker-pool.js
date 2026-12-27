@@ -2,9 +2,7 @@
 // @ts-check
 // A small shared worker pool. Lazy: no worker starts until a job needs
 // one, and a pool keeps its workers for the next job. A pool runs one kind of task: its worker
-// source answers {id, task} with {id, result} or {id, error}. Results come back in the order the
-// caller asks for them (map() returns them by index), never in finishing order, so a parallel
-// run merges exactly as the serial loop would.
+// source answers {id, task} with {id, result} or {id, error}.
 //
 //   const pool = WaffleWorkerPool.get("pour-solve", () => source, {local: task => solve(task)});
 //   pool.run(task, transfer?, progress?) -> Promise<result>  (a free worker, else queued; progress(p) for
@@ -13,8 +11,6 @@
 //                               this thread after `transfer` may have detached task's buffers (and what
 //                               a crash retry sends); a function is called for it only when needed
 //   promise.cancel()           cancels only that queued or in-flight job
-//   pool.map(tasks)             -> Promise<results[]> in the order of tasks
-//   pool.cancel()               stops the workers of jobs in flight; their promises reject "cancelled"
 //   pool.size, pool.available   (available: workers can start here)
 //   WaffleWorkerPool.script(url) -> Worker for a script file beside the app, started so that it runs
 //                                   from file:// in WKWebView and WebKitGTK too (see script())
@@ -24,34 +20,28 @@
 // Energy: a pool only runs work someone asked for and is waiting on (race to idle; nothing
 // speculative), a worker idle for IDLE_MS is terminated, and nothing spins. Size:
 // navigator.hardwareConcurrency less one for the page (WebKit reports at most 8), at most
-// MAX_WORKERS, at most the cap: setCap(n) (the one power hook), else 2 while
-// WafflePower.efficient() says to save energy (when that module is loaded). stats() gives the
+// MAX_WORKERS, and 2 while WafflePower.efficient() says to save energy (when that module is loaded). stats() gives the
 // jobs run and the worker time they took (post to reply), so CPU cost can be read beside wall time.
 // Where workers cannot start (headless JavaScriptCore, a host that blocks Blob
-// workers) or a worker fails, the task runs through `local` on this thread instead, after a
-// macrotask, so the caller sees the same results either way.
+// workers) the task runs through `local` on this thread instead, after a macrotask, so the caller
+// sees the same results either way.
 //
 // Watchdog: a job whose worker posts nothing (no result, no progress) for options.watchdogMs
 // (WATCHDOG_MS by default; 0 turns it off) is taken as hung. Its worker is terminated, the job
 // rejects with an error whose .hung is true (it is not rerun here: the same task would hang this
 // thread), later jobs start a fresh worker, the failure is logged (WaffleDiagnostics, the pool's
-// name only) and the status bar says so once. A worker that crashes is logged the same way.
-// With options.crash "fail" a crashed job is retried once in a fresh worker and then rejected
-// (error.crashed), never run on this thread; `local` then runs only where no worker can start.
+// name only) and the status bar says so once. A worker that crashes is logged the same way: its job
+// is retried once in a fresh worker and then rejected (error.crashed), never run on this thread.
 globalThis.WaffleWorkerPool = (() => {
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
-  let cap = 0;
   /** @type {Map<string, any>} */
   const pools = new Map();
   const cores = (reserved = 1) => {
     const n = Number(globalThis.navigator?.hardwareConcurrency) || 1;
     let limit = MAX_WORKERS;
-    if (cap > 0) limit = Math.min(limit, cap);
-    else { try { if (globalThis.WafflePower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ } }
+    try { if (globalThis.WafflePower?.efficient?.()) limit = Math.min(limit, EFFICIENT_WORKERS); } catch { /* no power module */ }
     return Math.max(1, Math.min(limit, n - reserved));
   };
-  /** Cap every pool at n workers (0: no cap). The hook for power settings. @param {number} n */
-  function setCap(n) { cap = Math.max(0, Math.floor(+n || 0)); }
   const canStart = () => typeof Worker === "function" && typeof Blob === "function" && typeof globalThis.URL?.createObjectURL === "function";
   const later = (/** @type {() => void} */ f) => setTimeout(f, 0);
   const performanceComponent = name => /^pour-solve(?:-[1-8])?$/.test(name) ? "pours"
@@ -68,7 +58,7 @@ globalThis.WaffleWorkerPool = (() => {
     told.set(kind + name, now);
     try {
       globalThis.WaffleNavHost?.info?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
-        : "A background worker (" + name + ") failed; Waffle finished its work on the main thread.");
+        : "A background task (" + name + ") stopped. Waffle restarted it; the editor kept running.");
     } catch { /* no editor */ }
   }
   // One trusted Blob launch. The object URL lives for 30s after it is created, including when
@@ -102,7 +92,7 @@ globalThis.WaffleWorkerPool = (() => {
   /**
    * @param {string} name
    * @param {() => string} source worker source, built on first use of each version
-   * @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
+   * @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number}} [options]
    */
   function create(name, source, options = {}) {
     const watchdog = options.watchdogMs ?? WATCHDOG_MS;
@@ -203,30 +193,22 @@ globalThis.WaffleWorkerPool = (() => {
         };
         w.onerror = w.onmessageerror = e => {
           e?.preventDefault?.();
-          // A worker that fails (or sends what cannot be read) is dropped; its job (and any later
-          // one, if none can start) runs here.
+          // A worker that fails (or sends what cannot be read) is dropped. A crash may be the task itself, e.g. out
+          // of memory: the job runs once more in a fresh worker, sent again from its original (the first post may
+          // have transferred its buffers); a second crash rejects it (error.crashed). Never on this thread.
           if (!workers.includes(slot)) return;
           report("worker", name);
           const job = slot.job; slot.job = null;
           retire(slot);
           if (job) finishAttempt(job, "failed");
-          // options.crash "fail" (pour solves: a crash may be the task itself, e.g. out of memory): the
-          // job runs once more in a fresh worker, sent again from its original (the first post may have
-          // transferred its buffers); a second crash rejects it (error.crashed). Never on this thread.
-          if (options.crash === "fail") {
-            if (job && !job.cancelled) {
-              if (!job.retried) { job.retried = true; if (job.original) { job.task = originalOf(job); job.transfer = []; } queue.unshift(job); }
-              else {
-                job.cancelled = true; finishRequest(job, "failed"); job.reject(new Crashed(name));
-                // Two crashes before any job ever finished: workers do not run here (later jobs go to local).
-                if (!stat.jobs) broken = true;
-              }
+          if (job && !job.cancelled) {
+            if (!job.retried) { job.retried = true; if (job.original) { job.task = originalOf(job); job.transfer = []; } queue.unshift(job); }
+            else {
+              job.cancelled = true; finishRequest(job, "failed"); job.reject(new Crashed(name));
+              // Two crashes before any job ever finished: workers do not run here (later jobs go to local).
+              if (!stat.jobs) broken = true;
             }
-            pump();
-            return;
           }
-          if (slot.source === generation && !workers.some(s => s.source === generation)) broken = true;
-          if (job && !job.cancelled) { job.useLocal = true; queue.unshift(job); }
           pump();
         };
         workers.push(slot);
@@ -237,7 +219,7 @@ globalThis.WaffleWorkerPool = (() => {
       if (queue.length && options.sourceVersion) selectSource(options.sourceVersion());
       while (!closed && queue.length && localJobs.size + workers.filter(s => s.job).length < size()) {
         if (queue[0].retried && broken && !workers.some(s => s.source === generation)) { const job = queue.shift(); job.cancelled = true; finishRequest(job, "failed"); job.reject(new Crashed(name)); continue; }
-        if (queue[0].useLocal || broken && !workers.some(s => s.source === generation)) { runLocal(queue.shift()); continue; }
+        if (broken && !workers.some(s => s.source === generation)) { runLocal(queue.shift()); continue; }
         let slot = workers.find(s => !s.job);
         if (!slot && workers.length < size()) slot = spawn();
         if (!slot) {
@@ -308,9 +290,8 @@ globalThis.WaffleWorkerPool = (() => {
       });
       return Object.assign(result, {cancel: () => cancelJob(job)});
     }
-    /** @param {any[]} tasks */
-    const map = tasks => Promise.all(tasks.map(t => run(t)));
-    function cancel() {
+    function close() {
+      closed = true;
       for (const job of queue) abandon(job);
       queue.length = 0;
       for (const job of localJobs) {
@@ -320,27 +301,17 @@ globalThis.WaffleWorkerPool = (() => {
         abandon(job);
       }
       localJobs.clear();
-      for (let i = workers.length - 1; i >= 0; i--) {
-        const s = workers[i];
-        if (!s.job) continue;
-        abandon(s.job);
-        s.job = null;
-        retire(s);
-      }
-    }
-    function close() {
-      closed = true; cancel();
-      for (const s of [...workers]) retire(s);
+      for (const s of [...workers]) { if (s.job) abandon(s.job); s.job = null; retire(s); }
       releaseSource(generation);
       pools.delete(name);
     }
-    return Object.freeze({name, get size() { return size(); }, run, map, cancel, close, stats: () => ({...stat}),
+    return Object.freeze({name, get size() { return size(); }, run, close, stats: () => ({...stat}),
       get available() { return !broken || !!options.sourceVersion && options.sourceVersion() !== generation.key && canStart(); },
       get busy() { return workers.filter(s => s.job).length + localJobs.size + queue.length; }, get started() { return workers.length; }});
   }
   /**
    * The named pool, made on first use (one per kind of task, shared by every caller).
-   * @param {string} name @param {() => string} source @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number, crash?: string}} [options]
+   * @param {string} name @param {() => string} source @param {{size?: number, reserveCores?: number, local?: (task: any) => any, sourceVersion?: () => string, watchdogMs?: number}} [options]
    */
   function get(name, source, options) {
     let p = pools.get(name);
@@ -349,5 +320,5 @@ globalThis.WaffleWorkerPool = (() => {
   }
   /** The named pool if one was made, else null. @param {string} name */
   const find = name => pools.get(name) || null;
-  return Object.freeze({get, find, create, script, blobWorker, cores, canStart, setCap, MAX_WORKERS, IDLE_MS, WATCHDOG_MS, Cancelled, Hung, Crashed});
+  return Object.freeze({get, find, create, script, blobWorker, cores, canStart, MAX_WORKERS, IDLE_MS, WATCHDOG_MS, Cancelled, Hung, Crashed});
 })();
