@@ -384,7 +384,7 @@ globalThis.WaffleKiCadRecords = (() => {
       if (flag(node, "hide")) model.hidden = true;
       models.push(model);
       const opacity = one(node, "opacity"), changed = [
-        /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." : LOCAL.test(name) && /[\\/]/.test(name) && "Only the file name is kept of a path outside KiCad's model folders and the project.",
+        /^kicad-embed:/i.test(name) ? "The model file is stored inside the KiCad file, which Waffle does not read." : !model.link && !model.file.startsWith("${") && LOCAL.test(name) && /[\\/]/.test(name) && "Only the file name is kept of a path outside KiCad's model folders and the project.",
         /\.wrl$/i.test(name) && "The VRML reference points to a STEP file with the same basename.",
         opacity && num(opacity[1]) !== 1 && "The opacity of the model is not kept.",
         scale?.some(v => v < 0) && "KiCad mirrors the model with its negative scale. Waffle shows it at its own size in that direction."];

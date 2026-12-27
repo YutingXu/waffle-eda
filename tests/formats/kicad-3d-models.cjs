@@ -86,11 +86,15 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
   M.learn(Object.entries(FILES).map(([key, text]) => ({key, text})), WaffleSTEPImport);
   near([high(project).height], [TOP], 1e-3); assert.equal(M.wanted(project, [doc], new Set(Object.keys(FILES))).length, 0);
   // Another file can come to be where a link leads, and one that was missing can be there: both are asked for in the next operation.
-  const LID = "${KIPRJMOD}/parts/lid.step", asked = () => M.wanted(project, [doc], new Set()).find(r => r.link === LID);
+  const LID = "${KIPRJMOD}/parts/lid.step", asked = () => M.wanted(project, [doc]).find(r => r.link === LID);
   assert.equal(M.learn([{key: LID, stamp: "b", text: box(1, 1, 20)}], WaffleSTEPImport), true);
   assert.ok(high(project).height > TOP + 10, "the shape of the file that is there now"); assert.equal(asked().stamp, "b");
   M.learn([{key: LID, stamp: ""}], WaffleSTEPImport); assert.match(high(project).reason, /missing or not readable/);
   assert.equal(M.learn([{key: LID, stamp: ""}], WaffleSTEPImport), false, "still missing is nothing new"); assert.equal(asked().stamp, "");
+  // Another project with the same ${KIPRJMOD} path does not inherit this project's link shapes.
+  M.learn([{key: LID, stamp: "c", text: box(1, 1, 20)}], WaffleSTEPImport);
+  const other = structuredClone(project); M.forget(other);
+  assert.equal(high(other).height ?? null, null, "forget drops link shapes even when the next design names the same path");
   M.forget({documents: [], library: []});
 }
 { // What the import report says of a path, an opacity and a scale that Waffle does not take as they are.
@@ -99,7 +103,14 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
   assert.match(reason('(model "C:\\\\x\\\\lid.step" ' + pose + ")")[1], /^Only the file name is kept/);
   assert.match(reason('(model "${KIPRJMOD}/lid.step" (opacity 0.4) ' + pose + ")")[1], /opacity of the model is not kept/);
   assert.match(reason('(model "${KIPRJMOD}/lid.step" (scale (xyz -1 1 1)))')[1], /negative scale/);
-  for (const plain of ['(model "${KIPRJMOD}/lid.step" (opacity 1) ' + pose + ")", '(model "../lid.step" ' + pose + ")", '(model ":MYLIB:lid.step" ' + pose + ")"]) assert.equal(reason(plain)[1], undefined, plain);
+  for (const plain of ['(model "${KIPRJMOD}/lid.step" (opacity 1) ' + pose + ")", '(model "../lid.step" ' + pose + ")", '(model ":MYLIB:lid.step" ' + pose + ")", '(model "${KIPRJMOD}/a:b/lid.step" ' + pose + ")"]) assert.equal(reason(plain)[1], undefined, plain);
+  // Through the board importer itself, each of those rows is reported as approximated with its reason.
+  const cases = ['(model "/home/me/x/lid.step" ' + pose + ")", '(model "${KIPRJMOD}/lid.step" (opacity 0.4) ' + pose + ")", '(model "${KIPRJMOD}/lid.step" (scale (xyz -1 1 1)))'];
+  const oneBoard = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (25 "Edge.Cuts" user))
+    (gr_rect (start 0 0) (end 20 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+    (footprint "Own:Part" (layer "F.Cu") (at 10 10) (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")) ${cases.join(" ")}))`;
+  const row = WaffleTranslators.import([{name: "Note.kicad_pcb", bytes: bytes(oneBoard)}], {name: "Note", source_rules: "use"}).report.kinds.find(k => k.kind === "model3d");
+  assert.deepEqual([row.kept, row.approximated, row.dropped], [0, 3, 0], JSON.stringify(row));
 }
 { // A height set in Waffle up to 0.8.9 copied the footprint's first model, with the list of the others, to the part. It is a pose of that model.
   const old = structuredClone(project), own = part(old, "U1"); own.model3d = {...held(old), offset: [0, 0, 2]};

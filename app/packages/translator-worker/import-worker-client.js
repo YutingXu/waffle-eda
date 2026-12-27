@@ -122,12 +122,14 @@ globalThis.WaffleImport = (() => {
     }
     return options;
   }
+  const hasModels = m => (m?.documents || []).some(d => d.model3d || d.bodyModels?.length || (d.items || []).some(i => i.model3d)) ||
+    (m?.library || []).some(def => def.model3d || def.bodyModels?.length || def.footprint?.model3d || def.footprint?.bodyModels?.length || def.footprints?.some(f => f?.model3d || f?.bodyModels?.length));
   /** The STEP files of the parts that a writer needs. The open project only refers to them (part-models.js).
    *  @param {Record<string, any>} options */
   async function partModels(id, model, options) {
     const {documentId, panelId, scope, models, signal} = options, folder = editorOf(model)?.folderProject?.();
-    if (models === false || manufacturing.has(id)) return [];
-    const M = await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
+    if (models === false || manufacturing.has(id) || !hasModels(model)) return [];
+    const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
     // KiCad finds the models of its own folders itself; those of the KiCad project the design came from go with the files.
     return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal, ...(id === "kicad" && {links: link => link.startsWith("${KIPRJMOD}/")})}) : [];
   }

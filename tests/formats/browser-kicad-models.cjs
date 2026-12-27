@@ -103,6 +103,10 @@ module.exports = async function kicadModels(browser) {
     await put("other-project", box(20));
     await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
     assert.equal(await high(), 1, "the file of the folder that is chosen now");
+    await page.evaluate(async () => { globalThis.folderToPick = "own-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    assert.equal(await high(), 0, "back to the first folder");
+    await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    assert.equal(await high(), 1, "tall again before replacing in place");
     await put("other-project", box(3)); assert.equal(await high(), 0, "the file that is at the path now");
     assert.deepEqual(errors, []);
     console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view and the STEP file");

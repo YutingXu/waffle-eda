@@ -51,12 +51,12 @@ globalThis.WafflePartModels = (() => {
   const shape = slot => unread(slot) && shapes.get(keyOf(slot))?.shape || null;
   /** The files these documents refer to that are not learnt yet: [{sha256, byteLength}], or {link, stamp} for one of KiCad's
    *  folders. asked: the keys asked for in this operation. Of the others, a link and a file that was missing are asked for again. */
-  const wanted = (project, docs, asked) => files(project, docs).filter(({slot}) => { const key = keyOf(slot), had = shapes.get(key); return !had || !asked.has(key) && (had.missing || !slot.model); })
+  const wanted = (project, docs, asked = null) => files(project, docs).filter(({slot}) => { const key = keyOf(slot), had = shapes.get(key); return !had || !asked?.has(key) && (had.missing || !slot.model); })
     .map(({slot}) => slot.model ? {sha256: slot.model.sha256, byteLength: slot.model.byteLength} : {link: linkOf(slot), stamp: shapes.get(linkOf(slot))?.stamp});
-  /** Lets go of the shapes that this design does not refer to. */
+  /** Lets go of the shapes that this design does not refer to, and every link (a path can lead to another file in another design). */
   function forget(project) {
     const used = shapes.size && new Set(files(project).map(r => keyOf(r.slot)));
-    for (const key of shapes.keys()) if (!used.has(key)) shapes.delete(key);
+    for (const key of shapes.keys()) if (key.startsWith("${") || !used.has(key)) shapes.delete(key);
   }
 
   // ---------------------------------------------------------------- in a worker that writes files

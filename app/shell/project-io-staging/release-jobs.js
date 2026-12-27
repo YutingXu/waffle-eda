@@ -54,6 +54,7 @@ globalThis.WaffleReleaseJobs = (() => {
   function take(part) {
     if (part.files) {
       held = {project: null, whole: false, record: null};
+      globalThis.WafflePartModels?.clear();
       if (part.language !== "en") { WaffleI18n.add(part.language, part.messages || {}); WaffleI18n.setLocale(part.language); }
     } else if (part.path) place(held, part);
     else if (part.model) WafflePartModels.keep([part.model]);
@@ -65,7 +66,7 @@ globalThis.WaffleReleaseJobs = (() => {
   }
   function project() {
     if (!held?.project) throw Error("The release's worker has no design.");
-    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); }
+    if (!held.whole) { held.whole = true; WaffleSignals.attach(held.project); globalThis.WafflePartModels?.fill(held.project); globalThis.WafflePartModels?.clear(); }
     return held.project;
   }
   // The design with the revision record that this request says: Board revisions releases the open design under a new one.
