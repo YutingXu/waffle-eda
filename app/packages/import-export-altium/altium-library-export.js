@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 // Binary Altium Designer® library writers (.SchLib and .PcbLib) inside MS-CFB
 // compound documents. Built strictly from public format descriptions and
 // Waffle's own Altium importers (sch-import.js, pcb-import.js) via the shared
@@ -340,7 +341,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
         canonSet(fp.pads),
         canonSet(fp.shapes, canonicalShape),
         canonSet(bodies, b => canonicalBody(b, bodyModels, digest)),
-        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || ""] : "",
+        m3 ? [m3Digest, m3.file || "", stripInstanceNoise(m3.offset || null), stripInstanceNoise(m3.rotation || null), m3.flip || "", stripInstanceNoise(m3.more || null)] : "",
         round4(height)
       ]);
     };
@@ -976,33 +977,35 @@ globalThis.WaffleAltiumLibraryExport = (() => {
           emitBody(b, embedded, (def.id || pattern) + "/3D body[" + bi + "] " + (b.identifier || b.modelId || ""));
         }
       } else {
-        const m3 = (primary ? def.model3d : null) || fp.model3d || extra?.model3d;
-        const resolved = m3 ? AR.resolveStepModel(m3, project) : null;
-        const m3Ref = m3 ? (def.id || pattern) + "/3D body " + (m3.file || "") : "";
-        if (m3 && resolved?.key && !resolved.corrupt) {
-          const box = Atr.bounds(Atr.symbolPoints(fp)) || [-1, -1, 1, 1];
-          const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
-          const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
-          const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
-          const height = Number(m3.height) || Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 1;
-          const embedded = registerEmbeddedStep(resolved.key, {
-            file: m3.file || pattern + ".step"
-          }, () => {
-            if (resolved.zlib) return {zlibBytes: decodeBase64(resolved.zlib), rawBytes: resolved.rawBytes};
-            return {zlibBytes: zlibCompress(resolved.rawBytes), rawBytes: resolved.rawBytes};
-          });
-          emitBody({
-            type: "step", layer: "Mechanical 13", side: "Top",
-            rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
-            identifier: pattern, at: [Number(off[0]) || 0, -(Number(off[1]) || 0)], angle: 0,
-            rotation: [Number(rot3[0]) || 0, Number(rot3[1]) || 0, Number(rot3[2]) || 0],
-            dz: Number(off[2]) || 0, minZ: 0, maxZ: height, file: m3.file || pattern + ".step"
-          }, embedded, m3Ref);
-        } else if (m3) {
-          counts.skippedBodies3d++;
-          const reason = resolved?.corrupt ? "STEP model payload was corrupt." : "STEP model payload was unavailable.";
-          onFeature?.("3D body", "dropped", m3Ref, reason);
-          report(resolved?.corrupt ? "A footprint's STEP model payload was corrupt and omitted." : "A footprint's STEP model payload was unavailable and omitted.");
+        const first = (primary ? def.model3d : null) || fp.model3d || extra?.model3d;
+        for (const m3 of WafflePartBody.altiumModels(WafflePartBody.modelsOf(null, first, first, fp), report)) {
+          const resolved = AR.resolveStepModel(m3, project);
+          const m3Ref = (def.id || pattern) + "/3D body " + (m3.file || "");
+          if (resolved?.key && !resolved.corrupt) {
+            const box = Atr.bounds(Atr.symbolPoints(fp)) || [-1, -1, 1, 1];
+            const x0 = box[0], y0 = box[1], x1 = box[2] > box[0] ? box[2] : box[0] + 1, y1 = box[3] > box[1] ? box[3] : box[1] + 1;
+            const off = Array.isArray(m3.offset) ? m3.offset : [0, 0, 0];
+            const rot3 = Array.isArray(m3.rotation) ? m3.rotation : [0, 0, 0];
+            const height = Number(m3.height) || Number(fp.height) || (primary ? Number(def.height) : 0) || Number(extra?.height) || 1;
+            const embedded = registerEmbeddedStep(resolved.key, {
+              file: m3.file || pattern + ".step"
+            }, () => {
+              if (resolved.zlib) return {zlibBytes: decodeBase64(resolved.zlib), rawBytes: resolved.rawBytes};
+              return {zlibBytes: zlibCompress(resolved.rawBytes), rawBytes: resolved.rawBytes};
+            });
+            emitBody({
+              type: "step", layer: "Mechanical 13", side: "Top",
+              rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]],
+              identifier: pattern, at: [Number(off[0]) || 0, -(Number(off[1]) || 0)], angle: 0,
+              rotation: [Number(rot3[0]) || 0, Number(rot3[1]) || 0, Number(rot3[2]) || 0],
+              dz: Number(off[2]) || 0, minZ: 0, maxZ: height, file: m3.file || pattern + ".step"
+            }, embedded, m3Ref);
+          } else {
+            counts.skippedBodies3d++;
+            const reason = resolved?.corrupt ? "STEP model payload was corrupt." : "STEP model payload was unavailable.";
+            onFeature?.("3D body", "dropped", m3Ref, reason);
+            report(WafflePartBody.omitted(m3, "A footprint's", resolved?.corrupt));
+          }
         }
       }
 

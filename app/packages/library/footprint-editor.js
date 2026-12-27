@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Graphical footprint editor. It opens as a large modal work surface over the design
 // rather than as a document tab: a footprint is a library def, not a project document,
@@ -883,7 +884,7 @@ globalThis.WaffleFootprintEditor = (() => {
       identifier: String(spec.identifier || file.replace(/\.[^.]+$/, "") || "STEP body"),
       modelId: spec.stepText ? modelId : (spec.modelId || ""), w: spec.w || 2, h: spec.h || 2, defaultHex: "#5b6572"
     });
-    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : null;
+    const model = typeof spec.stepText === "string" && spec.stepText.length ? {id: modelId, file, stepText: spec.stepText} : undefined;
     return {body, model};
   }
   function bodyAssetOf(fp, body) {
@@ -927,21 +928,15 @@ globalThis.WaffleFootprintEditor = (() => {
   function ensureBodiesArray(fp) {
     if (Array.isArray(fp.bodies3d)) return fp.bodies3d;
     fp.bodies3d = [];
-    if (fp.model3d) {
-      const m3 = fp.model3d;
-      const {body, model} = createStepBody({
-        file: m3.file || "model.step",
-        stepText: m3.stepText,
-        at: [r6(m3.offset?.[0] ?? 0), r6(-(m3.offset?.[1] ?? 0))],
-        dz: r6(m3.offset?.[2] ?? 0),
-        rotation: m3.rotation || [0, 0, 0],
-        height: fp.height || 2,
-        rings: [defaultEnvelopeRing(fp)],
-        sourceRecord: "waffle/model3d"
-      });
-      fp.bodies3d.push(body);
-      if (model) { fp.bodyModels = fp.bodyModels || []; fp.bodyModels.push(model); }
+    const rows = fp.bodyModels || [];
+    // Every model of the footprint becomes a body. One that KiCad finds in a folder of its own (part-body.js linkOf) keeps its path.
+    for (const {holder, ...m3} of WafflePartBody.modelsOf(null, fp.model3d, fp.model3d, fp)) {
+      const link = WafflePartBody.linkOf(m3), {body, model = link && {id: holder?.id || A.id(), file: m3.file, link}} = createStepBody({...m3, modelId: holder?.id, file: m3.file || "model.step",
+        height: fp.height || 2, rings: [defaultEnvelopeRing(fp)], sourceRecord: "waffle/model3d"});
+      fp.bodies3d.push({...body, ...(model && {modelId: model.id}), ...(m3.scale && {scale: m3.scale}), ...(m3.hidden && {hidden: true})});
+      if (model && !holder) fp.bodyModels = [...rows, model];
     }
+    delete fp.model3d?.more;
     return fp.bodies3d;
   }
   function pruneBodyModels(fp) {

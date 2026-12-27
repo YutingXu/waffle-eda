@@ -14,7 +14,7 @@ globalThis.WafflePartModels = (() => {
   const writers = new Set(["step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad"]);
   const G = globalThis, linkOf = slot => G.WafflePartBody.linkOf(slot);
   const keyOf = slot => slot.model ? slot.model.sha256 + "/" + slot.model.byteLength : linkOf(slot);
-  const unread = slot => !!slot?.model?.sha256 && typeof slot.stepText !== "string" && typeof slot.zlib !== "string" || !!linkOf(slot) && slot.hidden !== true;
+  const unread = slot => !!slot?.model?.sha256 && typeof slot.stepText !== "string" && typeof slot.zlib !== "string" || !!linkOf(slot);
   function* slotsOf(owner) {
     for (const o of [owner, owner?.footprint, ...(Array.isArray(owner?.footprints) ? owner.footprints : [])]) if (o) yield* [o.model3d, ...(o.bodyModels || [])];
   }

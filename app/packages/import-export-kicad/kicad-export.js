@@ -631,8 +631,8 @@ globalThis.WaffleKiCad = (() => {
       say("nameless","3D body","dropped","A 3D model without a file name was left out.",nameless);
       say("below","3D body","dropped","A 3D model on the other side of the board than its part was left out.",below);
       return models.map((m,i)=>{
-        const file=m.asset?exported?.place(m):m.file;
-        say(i,"3D model",file?"kept":"approximated",file?undefined:"The 3D model is named, but its file is not exported. KiCad shows it once the file is where the name says.");
+        const file=m.asset?exported?.place(m):m.file, there=file&&(m.asset||!file.startsWith("${KIPRJMOD}/"));
+        say(i,"3D model",there?"kept":"approximated",there?undefined:"The 3D model is named, but its file is not exported. KiCad shows it once the file is where the name says.");
         return model({...spun?A.pcbMirror.halfTurn(m):m,file:file||m.file});
       });
     }

@@ -144,10 +144,12 @@ globalThis.WaffleKiCadFootprint = (() => {
   function footprintModels(def, fp, isPrimary = true, placed = null) {
     const models = [], seen = new Set(), assets = new Map((fp.bodyModels || []).filter(a => a?.id != null).map(a => [a.id, a]));
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
+    // A file that KiCad finds in a folder of its own models keeps that path. One of the KiCad project goes with the board.
     const add = (m, asset) => {
-      const model = {file: String(m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
+      const link = asset && (asset.link || P.linkOf(asset)), named = link && !link.startsWith("${KIPRJMOD}/");
+      const model = {file: String(named || !m.file ? link : m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
       const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4), model.scale, model.hidden]);
-      if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
+      if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && !named && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
     };
     // A body's model can be the copy of another one (assetId), which then holds the file.
     const assetOf = id => {
@@ -164,7 +166,6 @@ globalThis.WaffleKiCadFootprint = (() => {
       else if (b.side === "Bottom") below++;
       else add({...b, file, offset: [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: [b.rotation?.[0], b.rotation?.[1], (b.rotation?.[2] || 0) + (b.angle || 0)]}, asset);
     });
-    // A file that KiCad finds through a folder of its own keeps that path.
     if (!models.length) for (const m of placed || P.modelsOf(null, named, named, fp)) if (m.file || m.link) add({...m, file: P.linkOf(m) || m.file}, m);
     return {models, extruded: bodies.length - steps.length, nameless, below};
   }

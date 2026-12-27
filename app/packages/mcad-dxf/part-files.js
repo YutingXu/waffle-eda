@@ -1,7 +1,7 @@
 "use strict";
 
-// WafflePartModels on the page: the STEP files of parts (part-models.js) read, those of the project from its folder (folder-project.js), those that a
-// KiCad part only names from the folders that the user chose for them (kicad-models.js).
+// WafflePartModels on the page, which reads the STEP files of parts (part-models.js): those of the project from its folder
+// (folder-project.js), those that a KiCad part only names from the folders that the user chose for them (kicad-models.js).
 //   open({ownerId, slot}, project, folder, signal) -> Promise of the bytes of one
 //   read(project, docs, folder, {signal})          -> Promise of [{key, bytes}], for a worker
 //   meshes(project, doc, folder, SI, J)            -> the shapes for a check on the page: {modelMesh, reading}

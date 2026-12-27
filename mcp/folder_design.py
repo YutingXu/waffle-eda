@@ -52,24 +52,31 @@ def verified_model(data, materialize):
     return proof, payload, "zlib"
 
 
-def _model_slots(project):
+def model_slots(project):
+    """Every slot of a project that can hold a STEP file (part-models.js)."""
     owners = list(project["documents"])
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
             owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))
+    for document in project["documents"]:
+        owners.extend(item for item in document.get("items") or [] if item.get("kind") == "part")
     for owner in owners:
-        for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])):
-            ref = slot.get("model") if isinstance(slot, dict) else None
-            if isinstance(ref, dict) and ref.get("mediaType") == "model/step":
-                sha, length = ref.get("sha256"), ref.get("byteLength")
-                if isinstance(sha, str) and type(length) is int:
-                    yield (sha, length), slot
+        yield from (slot for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])) if isinstance(slot, dict))
+
+
+def _model_slots(project):
+    for slot in model_slots(project):
+        ref = slot.get("model")
+        if isinstance(ref, dict) and ref.get("mediaType") == "model/step":
+            sha, length = ref.get("sha256"), ref.get("byteLength")
+            if isinstance(sha, str) and type(length) is int:
+                yield (sha, length), slot
 
 
 def carry_models(files, block):
     """Give a layout block the STEP files that its parts refer to in the folder they come from, so that it stands without
     it. One that cannot be read stays a reference."""
-    missing = [(ref, slot) for ref, slot in _model_slots({"documents": [block, *(block.get("items") or [])], "library": block.get("library") or []})
+    missing = [(ref, slot) for ref, slot in _model_slots({"documents": [block], "library": block.get("library") or []})
                if "zlib" not in slot and "stepText" not in slot]
     if not missing:
         return False

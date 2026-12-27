@@ -303,7 +303,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
   const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
   // Only model() asks for a part's body. A worker that writes a finished model (source) goes without.
-  const {paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
+  const {paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],
@@ -500,8 +500,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const old = m.components.get(id);
     if (!old || STATES.indexOf(state) > STATES.indexOf(old.state)) m.components.set(id, {id, ref, state, reason, told});
   }
-  // A project folder keeps the file, and what reads it for the scene has not (part-models.js); or it is nowhere.
-  const lacking = slot => linkOf(slot) ? "was not found in a KiCad 3D model folder." : slot?.model ? "was not read from the project." : "is not in the project.";
   const unread = e => "the 3D model could not be read (" + e.message.replace(/\.$/, "") + ").", fate = stands => stands ? " A body drawn from the footprint stands in for it." : " The part is left out.";
   // One note for each reason not told yet, with the parts it is about.
   function tellParts(m) {

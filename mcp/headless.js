@@ -311,13 +311,15 @@ globalThis.WaffleHeadless = (() => {
   // its text to model_shape and asks again (automation.py js).
   class ModelsWanted extends Error {}
   function measureBodies(p, doc, rules = WaffleRules.stored(doc, p) || WaffleRules.defaults()) {
-    if (!WaffleRules.measuresBodies(rules, doc)) return;
-    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, [doc]);
+    if (WaffleRules.measuresBodies(rules, doc)) wantBodies(p, [doc]);
+  }
+  function wantBodies(p, docs) {
+    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, docs);
     if (files.length) throw Object.assign(new ModelsWanted("The check needs the 3D models of the parts."), {files});
   }
   // body: the file's text. Without one, it could not be read, and the check says so of its parts.
-  function modelShape({sha256, byteLength}, body) {
-    WafflePartModels.learn([{key: sha256 + "/" + byteLength, text: body}], WaffleSTEPImport);
+  function modelShape(ref, body) {
+    WafflePartModels.learn([{key: ref.link || ref.sha256 + "/" + ref.byteLength, text: body}], WaffleSTEPImport);
     return {};
   }
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
@@ -2352,7 +2354,10 @@ globalThis.WaffleHeadless = (() => {
     return {...summary, examined:Waffle.examined([], checks, String(body).split("\n").filter(line => line.trim()).length), untrusted_design_text:{diagnostics}};
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
-  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, settled, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
+  for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => {
+    wantBodies(project(), project().documents.filter(d => d.kind === "pcb"));
+    return need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, settled, board, defsOf}, body);
+  }; // ECAD-MCAD (mcp/mcad.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // The dimensions attached to what an edit moved go along, as after a change in the editor (navHost.derive). A board

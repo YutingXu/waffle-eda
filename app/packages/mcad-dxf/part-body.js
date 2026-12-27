@@ -35,7 +35,8 @@ globalThis.WafflePartBody = (() => {
     const {altDef, item} = modelPart(project, doc, i, defs, variant), altFp = altDef ? footprint(altDef) : null, own = !altDef && !!i.bodies3d?.length;
     const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? altDef.model3d || altFp?.model3d || null : def.model3d || fp.model3d;
     const mDef = altDef || def, m3 = records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs);
-    return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records : null, own,
+    const shown = records?.some(b => b?.hidden === true) ? records.filter(b => b?.hidden !== true) : records;
+    return {def, fp, item, altDef, altFp, mDef, records: shown?.length ? shown : null, own,
       owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
@@ -82,6 +83,18 @@ globalThis.WafflePartBody = (() => {
       return {...file, ...place(pose), ...(m3.flip && {flip: m3.flip}), holder};
     })];
   }
+  /** The models that an Altium file shows, which has no hidden and no scaled ones; say(note) tells what is different. */
+  function altiumModels(models, say) {
+    return models.filter(m => {
+      if (m.hidden) say("A hidden 3D model was left out: an Altium file cannot hide one.");
+      else if (globalThis.WaffleGeometry.affine3D.pose(m.offset, m.rotation, m.scale).scale) say("A scaled 3D model was written at its own size: an Altium file has no scale for it.");
+      return !m.hidden;
+    });
+  }
+  // Why a model that is not here is not, after its name.
+  const lacking = slot => linkOf(slot) ? "was not found in a KiCad 3D model folder." : slot?.model ? "was not read from the project." : "is not in the project.";
+  // The note of an Altium file for such a one; whose: "A component's".
+  const omitted = (slot, whose, corrupt) => linkOf(slot) ? "The 3D model " + linkOf(slot) + " " + lacking(slot) : whose + " STEP model payload was " + (corrupt ? "corrupt" : "unavailable") + " and omitted.";
   // The stored object that holds a model (one of source.models) as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
   function fileHolder(project, {item, defM3}, m3) {
     const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m.zlib && m.zlib === m3.zlib);
@@ -187,5 +200,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY});
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY});
 })();

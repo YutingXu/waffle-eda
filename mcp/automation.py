@@ -1678,7 +1678,7 @@ class Automation:
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         if "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
-            for ref, text in self.server.folder.shapes(head["modelsWanted"]):
+            for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
                 runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
             head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         return refused(head), raw
@@ -2555,10 +2555,11 @@ class Automation:
             options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
-        if self.server.folder and not self.loaded_models and (
-                any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None
-                else export_needs_models("export_design", {"translator": translator, "options": options})):
-            body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+        if any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None \
+                else export_needs_models("export_design", {"translator": translator, "options": options}):
+            if self.server.folder and not self.loaded_models:
+                body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+            body = __import__("kicad_models").fill(self, body, translator == "kicad")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
@@ -2890,7 +2891,7 @@ class Automation:
             folder = self.output_dir(a, "kicad")
             files = []
             for f, meta in zip(head["files"], head["details"]["outputs"]):
-                saved = dict(self.save_file(folder, f["name"], payload(f)), document_id=meta["documentId"])
+                saved = dict(self.save_tree(folder, f["name"], payload(f)), document_id=meta["documentId"])
                 if "companion" in meta:
                     saved["companion"] = True
                 else:

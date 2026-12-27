@@ -180,7 +180,7 @@ globalThis.WaffleView3DEdit = (() => {
     if (!m3) return null;
     const offset = Array.isArray(m3.offset) ? m3.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
     const rotation = Array.isArray(m3.rotation) ? m3.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-    part.model3d = {...(part.model3d || (src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation, placed: m3.placed};
+    part.model3d = {...(part.model3d || (src.more || src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation, placed: m3.placed};
     if (m3.placed == null) delete part.model3d.placed;
     return part.model3d;
   }
