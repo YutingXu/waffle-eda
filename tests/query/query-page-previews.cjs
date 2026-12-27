@@ -73,8 +73,11 @@ async function putBack() {
   // What an edit does not declare the journal does not know, nor does anything that says whether a drag is on.
   const project = design(), doc = open(project), [quiet, said] = [doc.items[25], doc.items.at(-1)], [query] = about;
   await ask(project, query);
+  const verify = globalThis.ATRIUM_UNDO_VERIFY;
+  globalThis.ATRIUM_UNDO_VERIFY = false; // It leaves a change unnamed on purpose, which a strict run (scripts/test-undo-verified.py) throws.
   edit(project, doc, [said], () => { shift(quiet, -14, 0); shift(said, .1, 0); });
   assert.deepEqual(await ask(project, query), await afresh(project, query), "an object changed without being declared");
+  U.reset(); globalThis.ATRIUM_UNDO_VERIFY = verify;
 }
 
 // A drag starts while the index is being built, at any point of it, and is put back.

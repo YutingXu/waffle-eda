@@ -10674,9 +10674,9 @@ globalThis.WafflePolygonPour=(()=>{
       for(const g of groups.values()){
         const layer=g[0].layer;
         if(g[0].net!==net||!reachesLayer(p,l,layer))continue;
-        const pc=padOnLayer(doc,p,parent,layer),open=pc&&(pc.bare||pc.wall);if(!pc)continue;
-        if(!pc.holeOnly&&(open||pc.drill<Math.min(pc.w,pc.h)-1e-9))visit(g,pc.core,pc.radius,pc.center,link);
-        if(open){const drill=barrelLand(p,pc);visit(g,drill.core,drill.radius,drill.center,link);}
+        const pc=padOnLayer(doc,p,parent,layer);if(!pc)continue;
+        if(!pc.holeOnly)visit(g,pc.core,pc.radius,pc.center,link);
+        if(pc.bare||pc.wall){const drill=barrelLand(p,pc);visit(g,drill.core,drill.radius,drill.center,link);}
       }
     };
     const path=(item,net,link,parent,joined)=>{
