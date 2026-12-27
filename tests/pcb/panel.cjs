@@ -620,6 +620,30 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   assert.ok(!step.includes("PRODUCT('U1'"));
   assert.ok(P.flatten(p,d).doc.items.some(i=>i.ref==="U1"));
 }
+// ---- one board flipped over: what it carries turns, what belongs to the panel stays ----
+for(const separation of ["vscore","mousebite"]) {
+  const {p,b,d}=withPanel({rows:1,cols:2,separation,rails:{top:true,bottom:true,width:5},fiducials:{enabled:true},tooling:{enabled:true}});rectangular(b);
+  const make=()=>P.build(p,d,{date}),same=(G,H)=>assert.deepEqual(G,H,separation+": the frame does not change");
+  const frame=()=>{const G=P.layout(p,d);return [G.W,G.H,G.vlines,G.tabs.map(t=>t.rect),G.bites,G.fiducials,G.tooling];};
+  const before=frame(),plain=make();d.panel.cells={"0,1":{mirror:true}};d.panel=P.normalize(d.panel);
+  assert.deepEqual(d.panel.cells,{"0,1":{mirror:true}});same(frame(),before);
+  const turned=make(),flashes=(r,re)=>new Set(vertices(file(r,re).content.replace(/D03/g,"D01")).map(q=>q.map(v=>v.toFixed(3)).join()));
+  for(const f of turned.files.filter(f=>/\.G/.test(f.name)))assert.deepEqual(gerberCheck(f.content).errors||[],[]);
+  // A pad of the board at x from its left edge is on the other side, at x from the right edge.
+  const G=P.layout(p,d),box=G.instances[1].box,centre=box[0]+box[2],r1=b.items.find(i=>i.ref==="R1"),def=p.library.find(x=>x.id===r1.def);
+  const pad=def.footprint.pads[0],[px,py]=A.world([pad.x,pad.y],r1),at=x=>[x,G.H-(box[1]+py)].map(v=>v.toFixed(3)).join(),right=box[0]+px;
+  assert.ok(flashes(plain,/\.GTL$/).has(at(right))&&!flashes(turned,/\.GTL$/).has(at(right)),separation);
+  assert.ok(!flashes(plain,/\.GBL$/).has(at(centre-right))&&flashes(turned,/\.GBL$/).has(at(centre-right)),separation);
+  for(const re of [/\.GTL$/,/\.GBL$/])for(const f of G.fiducials)assert.ok(flashes(turned,re).has([f.at[0],G.H-f.at[1]].map(v=>v.toFixed(3)).join()),"the panel's fiducials stay on both sides");
+  // Boards of one build-up both ways up: said only where the layers are not the same from below.
+  const said=()=>P.check(p,d,{date}).items.filter(i=>i.code==="stack-difference").map(i=>i.message);
+  b.stackup=WaffleStackup.preset(4);assert.deepEqual(said(),[]);
+  const sheets=b.stackup.layers.filter(l=>l.type==="Dielectric");sheets[0].thickness+=.1;
+  assert.equal(said().length,1);assert.match(said()[0],/Sensor board \(flipped\) have different layer stacks/);
+}
+{ // A cell that says it is not flipped is an ordinary one.
+  assert.deepEqual(P.normalize({board:"b",rows:1,cols:2,cells:{"0,0":{mirror:false},"0,1":{mirror:true,later:1}}}).cells,{"0,1":{mirror:true,later:1}});
+}
 // ---- the BOM, its cost and the order notes cover every board of the panel ----
 {
   const {p,b,d}=withPanel({rows:1,cols:3});

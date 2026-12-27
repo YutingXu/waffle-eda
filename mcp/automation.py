@@ -902,7 +902,7 @@ class Automation:
                   hole={"type": "number", "minimum": 0, "maximum": 3, "description": "Mouse-bite hole diameter in mm (0: solid tabs)."},
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
-                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, mirror, skip}. mirror: true flips that board over (bottom side up) in every output."},
                   cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
                         "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
                                        "other gaps use separation. V-score gaps beside routed ones are 0 wide."},

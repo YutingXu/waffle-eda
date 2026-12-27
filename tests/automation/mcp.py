@@ -2850,6 +2850,12 @@ class HeadlessToolTests(HeadlessFixture):
         self.assertIn("borders the V-score gap between rows 1 and 2", " ".join(i["message"] for i in mixed["check"]))
         self.assertIn("not a gap", self.tool("panelize", {"rows": 2, "cols": 2, "cuts": {"x:1": "vscore"}}, error=True))
         self.assertIn("cell", self.tool("panelize", {"rows": 2, "cols": 2, "cells": {"2,0": {"skip": True}}}, error=True))
+        # One board flipped over: the others and the frame stay, and the parts of that one are on the bottom.
+        flipped = self.tool("panelize", {"rows": 1, "cols": 2, "cells": {"0,1": {"mirror": True}}, "generate": True, "output_dir": "flipped"})
+        self.assertEqual([i.get("mirror", False) for i in flipped["instances"]], [False, True])
+        self.assertEqual(flipped["panel"]["cells"], {"0,1": {"mirror": True}})
+        with zipfile.ZipFile(flipped["zip"]["path"]) as archive:
+            self.assertIn("flipped (bottom side up)", archive.read(next(n for n in archive.namelist() if n.endswith("-Panel.txt"))).decode())
         proposed = self.tool("panelize", {"rows": 2, "cols": 2, "mode": "proposal"})
         self.assertEqual(len(self.proposals()), 1)
         self.assertTrue(proposed["panel_id"])
