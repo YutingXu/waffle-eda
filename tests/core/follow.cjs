@@ -1,6 +1,6 @@
 "use strict";
 // The work that follows an edit (app/kernel/jobs/follow.js): its order, what a newer edit drops and what goes on, holds,
-// drags, hidden windows, answers from outside, failures and the way without a page. Timers and Promise.then are removed:
+// drags, hidden windows, answers from outside and failures. Timers and Promise.then are removed:
 // the service waits for nothing, in Node and under JavaScriptCore. Its driver is in tests/editor/follow-host.cjs.
 const assert = require("node:assert/strict");
 const kept = {}, GONE = ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "queueMicrotask"];
@@ -325,15 +325,19 @@ cases["a manual client: only its owner starts it"] = h => {
   F.queue("solve", a, "derive", {why: "refill"}); edited(h, a);
   h.settle(true); assert.equal(e.take().length, 3, "an edit leaves it");
 };
-cases["without a page the same work runs in the same order"] = () => {
-  const run = go => { const a = {id: "a", at: 1}, b = {id: "b", at: 1}, e = engine("rules", [a, b]); go(); return e.take(); };
-  const h = follow(), paged = run(() => { F.plan("rules"); h.settle(true); });
-  h.done(); F.drive({});
-  assert.deepEqual(run(() => F.runNow("rules")).sort(), paged.sort());
-  engine("asks", [{id: "a", at: 1}], {*start() { yield {ask: 1}; }});
-  assert.throws(() => F.runNow("asks"), /Nothing waits for an answer here/);
-  engine("broken", [{id: "a", at: 1}], {start() { throw Error("no engine"); }});
-  assert.throws(() => F.runNow("broken"), /no engine/);
+cases["one document of a client is planned or cancelled, and the work of the others goes on"] = h => {
+  const a = {id: "a", at: 1}, b = {id: "b", at: 1}, e = engine("rules", [a, b], {*start(d) { e.log.push("start " + d.id); e.done.set(d, yield {ask: d.id}); return ""; }});
+  F.plan("rules"); h.settle(); e.take();
+  F.plan("rules", {doc: a}); h.settle();
+  assert.deepEqual([e.take(), h.waits.map(w => w.value.ask)], [["start a"], ["a", "b", "a"]]);
+  F.cancel("rules", a);
+  assert.deepEqual([F.pending("rules", a), F.pending("rules", b)], [false, true]);
+  h.say({value: 1}, 1); assert.deepEqual(e.take(), ["done b"]);
+  engine("slow", [a, b], {delay: () => 300}); F.plan("slow"); F.plan("slow", {doc: a}); F.cancel("slow", a);
+  assert.deepEqual([F.pending("slow", a), F.pending("slow", b), h.timers.size], [false, true, 1]);
+};
+cases["an unknown client is a mistake"] = () => {
+  for (const ask of [() => F.plan("ruels"), () => F.cancel("ruels"), () => F.queue("ruels", {})]) assert.throws(ask, /ruels is not a client/);
 };
 
 for (const [name, run] of Object.entries(cases)) {
@@ -343,4 +347,4 @@ for (const [name, run] of Object.entries(cases)) {
 }
 Promise.prototype.then = then;
 for (const name of GONE) globalThis[name] = kept[name];
-console.log("PASS follow: order, holds, dispatch, drags, hidden windows, answers, failures and the way without a page (" + Object.keys(cases).length + " cases)");
+console.log("PASS follow: order, holds, dispatch, drags, hidden windows, answers, failures and unknown clients (" + Object.keys(cases).length + " cases)");

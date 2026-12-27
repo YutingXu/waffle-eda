@@ -3,8 +3,8 @@
 // It decides and never waits: it names no timer, promise, frame, worker or part of the page. Its driver
 // (shell/workbench/follow-host.js) has those, and tells it of edits, drags and the window.
 //
-// Ranks, in the order they run: base (others need it: connectivity), view (drawn from it: airwires), derive (content
-// made from content: copper), check, idle. After an edit nothing runs before its frame is painted, except work that is
+// Ranks, in the order they run: base (others read it), view (drawn from it), derive (content made from content),
+// check, idle. After an edit nothing runs before its frame is painted, except work that is
 // dispatched: a request to a warm worker, which computes while the frame paints.
 //
 //   stage(rank, key, fn, {short, dispatch}) -> {current, cancel}   work done once. The last one of a key counts, an
@@ -25,17 +25,17 @@
 //     heavy, owes(doc)   in Efficiency mode a pass with o.heavy follows later, when the work is owed
 //     efficiency   plan again when Efficiency mode changes           manual   only queue() starts it, an edit leaves it
 //     onDocument(replaced)   done(doc, value)   failed(doc, error)   moved()   its work was planned or has ended
-//   plan(id, o)    again from the start, whatever is in flight: what reads() cannot tell has changed. o: now, force
-//   queue(id, doc, rank, o)   cancel(id)   pending(id, doc)   running(id)
+//   plan(id, o)    again from the start, whatever is in flight: what reads() cannot tell has changed. o: now, force, and
+//                  doc: only that document's, the others' work goes on
+//   queue(id, doc, rank, o)   cancel(id, doc)   pending(id, doc)   running(id)
 //   state(id, doc) -> "current" | "pending" | "old" | "failed"     fault(id, doc) -> the error of a failed one
 //   again(o)       returned by a pass that gave up: it is planned again
 //   hold(rank, {owner, reason, limit}) -> release    nothing of this rank or later starts, dispatched work included
-//   runNow(id, o)  without a page: all of a client's work, here and now, in the same order
 globalThis.WaffleFollow = (() => {
   const RANKS = Object.freeze({base: 0, view: 1, derive: 2, check: 3, idle: 4}), NAMES = Object.keys(RANKS), IDLE = RANKS.idle;
   const WAIT = Object.freeze({wait: true}), AGAIN = Symbol("again"), call = (fn, ...a) => fn(...a), now = () => globalThis.performance?.now?.() ?? Date.now();
-  // Until a driver takes over, nothing is waited for: only runNow() runs work.
-  const NONE = {next() {}, dispatch() {}, timer() {}, untimer() {}, wait() { throw Error("Nothing waits for an answer here."); }, follow() {}, dragging: () => null, sparing: () => false,
+  // Until a driver takes over, nothing runs.
+  const NONE = {next() {}, dispatch() {}, timer() {}, untimer() {}, wait() {}, follow() {}, dragging: () => null, sparing: () => false,
     unrecorded: () => false, record() {}, span: () => null, carry: fn => fn, report() {}};
   const clients = new Map(), staged = new Map(), newest = new Map(), holds = new Set(), timers = new Map(), answers = new Map();
   const stats = {runs: 0, slices: 0, abandoned: 0, kept: 0, last: {}};
@@ -86,7 +86,7 @@ globalThis.WaffleFollow = (() => {
   function turn(job, deadline) {
     const end = now() + 6, share = {timeRemaining: () => Math.max(0, end - now())};
     deliver(job, job.short && job.rank === RANKS.view ? share : deadline);
-    // Short neighbours share the turn while there is time. When airwires take another slice, that comes before tiles.
+    // Short neighbours share the turn while there is time. When a view takes another slice, that comes before derived work.
     while (painted && job.rank < RANKS.derive && share.timeRemaining() >= 2) {
       const next = first();
       if (!next?.short || next.rank <= job.rank || next.rank > RANKS.derive) return;
@@ -149,10 +149,11 @@ globalThis.WaffleFollow = (() => {
     c.moved?.();
   }
   function untime(c, d) { const t = c.timers.get(d); if (t) { untimer(t.id); c.timers.delete(d); c.moved?.(); } }
-  function stop(c) {
-    for (const d of [...c.timers.keys()]) untime(c, d);
-    for (const key of [...c.tasks.keys()]) drop(c, key);
-    c.heavyTimer = untimer(c.heavyTimer);
+  // only: one document's work; without it, all of the client's.
+  function stop(c, only) {
+    for (const d of [...c.timers.keys()]) if (!only || d === only) untime(c, d);
+    for (const task of [...c.tasks.values()]) if (!only || task.d === only) drop(c, task.key);
+    if (!only) c.heavyTimer = untimer(c.heavyTimer);
   }
   function put(task, rank) {
     const {c, d, key} = task, job = {key, rank, task};
@@ -263,23 +264,24 @@ globalThis.WaffleFollow = (() => {
   // ---------------------------------------------------------------- planning
   // o.follows: after an edit, or another document came in front. Work that read nothing of it goes on.
   // o.since (an edit): a client given work since that edit, before it was planned, keeps that.
-  function planClient(c, o) {
+  function planClient(c, {doc: only, ...o}) {
     if (c.manual) return;
     if (o.since != null && [...c.timers.values(), ...c.tasks.values()].some(work => work.edit >= o.since)) return;
-    if (!o.follows || c.enabled && !c.enabled() || !seen) stop(c);
+    if (!o.follows || c.enabled && !c.enabled() || !seen) stop(c, only);
     if (c.enabled && !c.enabled()) return;
     if (!seen) { c.missed = true; return; }
     let docs, due;
     try {
-      docs = c.docs?.() || [];
+      const mine = d => !only || d === only;
+      docs = (c.docs?.() || []).filter(mine);
       const goes = d => { const work = c.tasks.get(c.key(d)) || c.timers.get(d); return !!work && work.d === d && work.reads !== null && !moved(work); };
       const kept = new Set(docs.filter(goes));
-      for (const d of [...c.timers.keys()]) if (!kept.has(d)) untime(c, d);
-      for (const task of [...c.tasks.values()]) if (kept.has(task.d)) { task.over = true; stats.kept++; } else drop(c, task.key);
+      for (const d of [...c.timers.keys()]) if (mine(d) && !kept.has(d)) untime(c, d);
+      for (const task of [...c.tasks.values()]) if (kept.has(task.d)) { task.over = true; stats.kept++; } else if (mine(task.d)) drop(c, task.key);
       due = docs.filter(d => !kept.has(d) && c.due(d, o));
       docs = docs.filter(d => kept.has(d) || due.includes(d));
     } catch (error) { driver.report(c.id, error); return; }
-    if (due.length || !docs.length) c.heavyTimer = untimer(c.heavyTimer);
+    if (due.length || !docs.length && !only) c.heavyTimer = untimer(c.heavyTimer);
     if (!due.length) return;
     const wait = o.now ? 0 : Math.max(0, +c.delay?.(o, now() - editedAt) || 0);
     for (const d of due) {
@@ -316,20 +318,20 @@ globalThis.WaffleFollow = (() => {
   }
 
   // ---------------------------------------------------------------- what the driver says
-  /** An edit is being made: what was staged for the design before it goes. Copper that lands changes nothing the rest
-   *  was staged for, which only waits for its paint. resume() when the edit has staged its own. */
-  function edit(copper = false) {
+  /** An edit is being made: what was staged for the design before it goes. Derived content that lands changes
+   *  nothing the rest was staged for, which only waits for its paint. resume() when the edit has staged its own. */
+  function edit(derived = false) {
     repaint();
-    if (copper) return;
+    if (derived) return;
     for (const [key, job] of staged) if (!job.task) { job.span?.end("cancelled"); staged.delete(key); }
     newest.clear();
   }
   /** An edit was made. It is planned in a task of its own (the driver's follow), so that the edit's does not wait and a
    *  request leaves at once. Those that come after it and before the next frame are planned once, in that frame: one
    *  request carries them all, and at most one leaves between two frames. */
-  function changed(copper = false) {
+  function changed(derived = false) {
     edits++; cause = driver.carry(call);
-    if (!copper) editedAt = now();
+    if (!derived) editedAt = now();
     if (owed || !clients.size) return;
     owed = true;
     if (!sent) driver.follow();
@@ -358,20 +360,10 @@ globalThis.WaffleFollow = (() => {
     for (const c of clients.values()) if (c.missed) { c.missed = false; planClient(c, {}); }
     arrange();
   }
-  function runNow(id, o = {}) {
-    const c = known(id);
-    planClient(c, {...o, now: true});
-    for (let task; (task = c.tasks.values().next().value);) {
-      if (task.waits) { drop(c, task.key); throw Error(id + " waits for an answer, and has none now."); }
-      staged.delete(task.key);
-      within(slice, {rank: IDLE, task});
-      if (c.last.get(task.d)?.state === "failed") throw c.last.get(task.d).error;
-    }
-  }
 
-  return Object.freeze({WAIT, again: (o = {}) => ({[AGAIN]: o}), ranks: Object.freeze(NAMES), stage, hold, client, pending, state, runNow,
-    plan: (id, o = {}) => { const c = clients.get(id); if (c) cause(planClient, c, {...o, follows: false}); },
-    queue: (id, d, rank = "idle", o) => queue(known(id), d, rank, o), cancel: id => { const c = clients.get(id); if (c) { stop(c); arrange(); } },
+  return Object.freeze({WAIT, again: (o = {}) => ({[AGAIN]: o}), stage, hold, client, pending, state,
+    plan: (id, o = {}) => cause(planClient, known(id), {...o, follows: false}),
+    queue: (id, d, rank = "idle", o) => queue(known(id), d, rank, o), cancel: (id, d) => { stop(known(id), d); arrange(); },
     fault: (id, d) => state(id, d) === "failed" ? clients.get(id).last.get(d).error : null,
     running: id => (id ? [clients.get(id)] : [...clients.values()]).some(c => c && [...c.tasks.values()].some(task => task.it)),
     clients: () => [...clients.keys()],

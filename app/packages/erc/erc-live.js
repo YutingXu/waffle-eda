@@ -193,9 +193,10 @@ globalThis.WaffleERCLive = (() => {
     if (key === "checks.liveSeverity" && live.result && live.project) publish(live.project, live.result);
     if (key === "checks.liveErc") {
       // Live checking off: the last Compile's findings stay (at their severity); live ones go.
-      if (liveOn()) WaffleFollow.plan("erc", {now: true});
+      const attached = WaffleFollow.clients().includes("erc");
+      if (liveOn()) { if (attached) WaffleFollow.plan("erc", {now: true}); }
       else {
-        WaffleFollow.cancel("erc");
+        if (attached) WaffleFollow.cancel("erc");
         if (live.compiledResult && live.project) publish(live.project, live.compiledResult);
         else K.clear("project", "erc");
       }

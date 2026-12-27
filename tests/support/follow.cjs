@@ -36,7 +36,7 @@ function page({runs = false} = {}) {
   const p = {asked: null, deadline: {timeRemaining: () => 100, didTimeout: false},
     turn(deadline = p.deadline) { const was = p.asked; if (!was) return false; p.asked = null; F.step(was === "idle" ? deadline : undefined); return true; },
     settle(deadline) { F.follow(); for (let n = 0; p.turn(deadline); n++) if (n > 1e4) throw Error("The work never ends."); }};
-  const waiting = () => F.stats().waiting, first = list => F.ranks.map(rank => list.find(job => job.rank === rank)).find(Boolean);
+  const waiting = () => F.stats().waiting, RANKS = ["base", "view", "derive", "check", "idle"], first = list => RANKS.map(rank => list.find(job => job.rank === rank)).find(Boolean);
   const job = ({key, rank}) => ({key, rank, run(deadline) {
     for (let n = 0; n < 1e4; n++) {
       const next = first(waiting()), its = next?.key === key && (p.asked !== "paint" || next.rank !== "idle");

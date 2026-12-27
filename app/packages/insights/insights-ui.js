@@ -743,7 +743,7 @@ globalThis.WaffleInsightsUI = (() => {
   function setEnabled(on, o = {}) {
     enabled = !!on;
     if (!o.quiet) try { G.WafflePref?.set?.("insights.enabled", enabled); } catch { /* storage */ }
-    if (!enabled) { closeCard(); WaffleFollow.cancel("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
+    if (!enabled) { closeCard(); if (host) WaffleFollow.cancel("insights"); engine?.reset(); seqs.clear(); shown.clear(); stamps.clear(); workerResults.clear(); G.WaffleChecks?.clear?.(null, "insights"); } else schedule({now: true});
     host?.invalidate?.();
   }
   function setMarkers(on) {
