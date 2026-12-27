@@ -23,17 +23,32 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
 {
   const parts = build(), amounts = lines(parts);
   assert.deepEqual(amounts.cables.map(({name, supply, length, each, quantity, runs}) => [name, supply, length, each, quantity, runs.length]), [["RC10", "parts", 140, 2, 10, 2]]);
-  assert.deepEqual(amounts.parts.filter(l => l.uses.some(u => u.run)).map(l => [l.comment, l.mpn, l.each, l.quantity]), [["Grey ribbon, Flat ribbon, 10 ways, cut 140 mm", "R-10", 2, 10], ["Socket 2x5", "S-10", 4, 20]]);
-  assert.deepEqual(cells(parts, "quantities").filter(r => r[0] === "Cable" || /W1/.test(r.at(-1))), [["Cable", "RC10, Flat ribbon, 10 ways, cut 140 mm. 1.4 m in all", "", "", "", 2, 10, "W1; W2"],
-    ["Part", "Grey ribbon, Flat ribbon, 10 ways, cut 140 mm", "", "R-10", "Maker", 2, 10, "W1; W2"], ["Part", "Socket 2x5", "", "S-10", "Maker", 4, 20, "W1 (2); W2 (2)"]]);
+  assert.deepEqual(amounts.parts.filter(l => l.uses.some(u => u.run)).map(l => [l.comment, l.mpn, l.each, l.quantity]), [["Grey ribbon, Flat ribbon, 10 ways, cut 146.1 mm", "R-10", 2, 10], ["Socket 2x5", "S-10", 4, 20]]);
+  assert.deepEqual(cells(parts, "quantities").filter(r => r[0] === "Cable" || /W1/.test(r.at(-1))), [["Cable", "RC10, Flat ribbon, 10 ways, cut 146.1 mm. 1.461 m in all", "", "", "", 2, 10, "W1; W2"],
+    ["Part", "Grey ribbon, Flat ribbon, 10 ways, cut 146.1 mm", "", "R-10", "Maker", 2, 10, "W1; W2"], ["Part", "Socket 2x5", "", "S-10", "Maker", 4, 20, "W1 (2); W2 (2)"]]);
   // To a drawing: one line, and nothing else is ordered for it.
-  assert.deepEqual(cells(build("drawing"), "quantities").filter(r => /W1/.test(r.at(-1))), [["Cable", "RC10, Flat ribbon, 10 ways, cut 140 mm, to drawing", "", "", "", 2, 10, "W1; W2"]]);
+  assert.deepEqual(cells(build("drawing"), "quantities").filter(r => /W1/.test(r.at(-1))), [["Cable", "RC10, Flat ribbon, 10 ways, 140 mm between the outer sockets, to drawing", "", "", "", 2, 10, "W1; W2"]]);
   // Bought ready: one part number.
   assert.deepEqual(cells(build("ready", {bought: {comment: "Ribbon cable 14 cm", mpn: "RC-10-14", manufacturer: "Maker"}}), "quantities").filter(r => /W1/.test(r.at(-1))), [["Part", "Ribbon cable 14 cm", "", "RC-10-14", "Maker", 2, 10, "W1; W2"]]);
   // A part that nobody chose is still counted.
   const none = build("parts", {ribbon: undefined});
   none.edit({op: "set_cable", id: none.made, values: {ends: none.row(none.made).ends.map(({part, ...e}) => e)}});
-  assert.deepEqual(lines(none).parts.filter(l => l.uses.some(u => u.run)).map(l => [l.comment, l.quantity]), [["Flat ribbon, 10 ways, cut 140 mm", 10], ["IDC socket, 10 ways", 20]]);
+  assert.deepEqual(lines(none).parts.filter(l => l.uses.some(u => u.run)).map(l => [l.comment, l.quantity]), [["Flat ribbon, 10 ways, cut 146.1 mm", 10], ["IDC socket, 10 ways", 20]]);
+}
+// ---- cables that are not the same are not one line, unless one number says that they are, and then that is an error
+{
+  const two = (more, ends, other = {}) => { const q = product(Object.fromEntries(["A", "B", "C", "D"].map(n => [n, board(n, TEN, NET)])));
+    [["W1", "One", ["A", "B"], [at(0), at(100)]], ["W2", "Two", ["C", "D"], ends]].forEach(([run, name, on, e], k) => q.cable(run, {kind: "ribbon", name, ...more, ...(k && other)}, on.map((n, i) => [n, e[i]]))); return q; };
+  const ordered = q => cells(q, "quantities", 1).filter(r => r[0] === "Part" && /W/.test(r.at(-1)) && !/Socket/.test(r[1])).map(r => [r[1], r[6], r.at(-1)].join("|")), data = q => X.gate(q.p, q.children, {build: 1}).find(r => r.id === "cable-data"), RC = {supply: "ready", bought: {comment: "Ribbon", mpn: "RC-10"}};
+  const last = {stripe: "last"}, front = {face: "front"};
+  assert.deepEqual(ordered(two({supply: "ready"}, [at(0), at(100, last)])), ["One, Flat ribbon, 10 ways, 100 mm between the outer sockets|1|W1", "Two, Flat ribbon, 10 ways, 100 mm between the outer sockets|1|W2"]);
+  assert.deepEqual(ordered(two({supply: "ready", bought: {comment: "Ribbon"}}, [at(0), at(100)])), ["One, Ribbon|1|W1", "Two, Ribbon|1|W2"]);
+  for (const ends of [[at(0), at(100, last)], [at(0), at(250)], [at(0), at(100, front)]]) { const q = two(RC, ends), told = data(q); assert.deepEqual([ordered(q), told.status, told.summary], [["Ribbon|2|W1; W2"], "fail", "RC-10 is the part number of One and Two, which differ in length or wiring."]); }
+  // The same cable, drawn from its other end, or with conductor 1 at the bottom, or counted from another place.
+  for (const ends of [[at(0), at(100)], [at(30), at(130)], [at(0, front), at(100, front)], [at(0, {...front, ...last}), at(100, {...front, ...last})], [at(0, last), at(100, last)]]) assert.equal(data(two(RC, ends)), undefined, JSON.stringify(ends));
+  assert.equal(data(two(RC, [at(0), at(250)], {bought: {comment: "Ribbon", mpn: "RC-25"}})), undefined);
+  // Strips of one length are the same piece of ribbon, however their sockets sit.
+  assert.deepEqual(ordered(two({supply: "parts"}, [at(0), at(100, last)])), ["Flat ribbon, 10 ways, cut 106.1 mm|2|W1; W2"]);
 }
 // ---- the connections: one line for each conductor and each two plugs that follow each other
 {
@@ -43,6 +58,15 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
   const three = product({A: board("A", TEN, NET), B: board("B", TEN, NET), C: board("C", TEN, NET)});
   three.cable("W1", {kind: "ribbon"}, [["A", at(0)], ["B", at(60)], ["C", at(120)]]);
   assert.deepEqual(cells(three, "connections").slice(0, 2).map(r => [r[1], r[2], r[9]]), [[1, "A", "B"], [1, "B", "C"]]);
+  // The state of a line is that of its two ends. A socket that joins nothing is open, and the next one is told from the last that does.
+  const V = globalThis.WaffleVariants, bare = board("B", TEN, NET), key = V.keyOf(C.boardOf(bare).items[0]);
+  V.create(bare, {name: "Bare"});
+  V.setParts(bare, V.find(bare, "Bare").id, [key], {fitted: false});
+  const four = product({A: board("A", TEN, NET), B: bare, C: board("C", TEN, [...NET.slice(0, 8), "", "+3V3"]), D: board("D", header(10, {name: "KEYED", without: ["7"]}), NET)});
+  four.cable("W1", {kind: "ribbon", ways: 10, pitch: 1.27}, ["A", "B", "C", "D"].map((n, k) => [n, at(k * 50)]));
+  four.edit({op: "set", id: four.id("B"), values: {variant: V.find(bare, "Bare").id}});
+  const states = wire => cells(four, "connections").filter(r => r[1] === wire).map(r => [r[2], r[9], r.at(-2), r.at(-1)].join(" "));
+  assert.deepEqual([states(3), states(9), states(7)], [["A B Open unfitted", "A C Connected ", "C D Connected "], ["A B Open unfitted", "A C Open no-net", "A D Connected "], ["A B Open unfitted", "A C Connected ", "C  Open no-pad"]]);
   // A product without a flat cable has the table it always had.
   const old = C.build();
   assert.equal(X.tables(old.product, old.children, {build: 1, date: DATE}).connections.columns.some(c => c.key === "wire"), false);
@@ -76,7 +100,7 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
   // Another length shows in a comparison, and so does another wiring.
   q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map((e, i) => ({...e, along: i * 150}))}});
   const next = X.release(q.p, q.children, options);
-  assert.deepEqual(L.compare(made.record, next.record).bom.changed.map(c => [c.ref, c.after.comment]), [["RC10 part 1", "Flat ribbon, 10 ways, cut 150 mm, to drawing"]]);
+  assert.deepEqual(L.compare(made.record, next.record).bom.changed.map(c => [c.ref, c.after.comment]), [["RC10 part 1", "Flat ribbon, 10 ways, 150 mm between the outer sockets, to drawing"]]);
   assert.equal(next.record.build.report, made.record.build.report);
   q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map(e => ({...e, stripe: "last"}))}});
   assert.notEqual(X.release(q.p, q.children, options).record.build.report, made.record.build.report);
@@ -103,6 +127,9 @@ const dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0), page = (cable, fac
   // The sockets are listed as they lie along the cable, whatever the order of the rows.
   assert.deepEqual([table(html)[0], table(html)[9], html.includes("60 mm")], [["1", "10", "1"], ["10", "1", "10"], true]);
   assert.match(html, /This table decides if the drawing and the table disagree/);
+  // The strip goes through both outer sockets. Whoever makes the cable to a drawing knows his own sockets.
+  assert.match(html, /60 mm between the middles of the outer sockets\. Cut the ribbon to about 66\.1 mm/);
+  assert.doesNotMatch(page({supply: "drawing", ends: [{id: "a", face: "front", stripe: "first", along: 60}, {id: "b", face: "front", stripe: "last", along: 0}]}), /Cut the ribbon/);
   // What is not known says so and never shows a default.
   const bare = page({ends: [{id: "a"}, {id: "b", face: "front", stripe: "first"}]});
   assert.match(bare, /Not known: the length, the face of a socket, where contact 1 of a socket is\. Do not make this cable before it is\./);
