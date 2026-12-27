@@ -358,6 +358,7 @@ interface WaffleModelAPI {
     group<T extends object>(items: readonly T[], options?: {moves?: Set<string> | null}): {items: readonly T[]; held: T[]; refusal: string | null; blame: string; opened: () => number; readonly kept: string};
   };
   /** host.edit for a panel that reports its own result: throws the reason when the edit was refused. */
+  isCoordinate(value: unknown): value is number;
   editOrThrow(host: object, fn: () => unknown, label?: string, touched?: unknown, scope?: unknown): void;
   nearSegment(p: readonly number[], a: readonly number[], b: readonly number[]): number;
   offsetPoly(points: readonly (readonly number[])[], by: number): [number, number][] | null;

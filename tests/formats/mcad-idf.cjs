@@ -176,7 +176,7 @@ const DATE = "2026-11-19T12:00:00Z";
   }
 }
 // A hole edited far from the origin (X 1e16 mm, past 2^53 grid cells of 1 mm) is a new hole, as a
-// linear scan finds; matching it against a board of ten mounting holes returns.
+// linear scan finds, and too far out for a board to hold; matching it against a board of ten mounting holes returns.
 {
   const p = mcadBoard(), d = p.documents[0];
   for (let i = 0; i < 10; i++) d.items.push({id: "m" + i, kind: "pad", number: "", x: 5 + i * 4, y: 10, w: 3.2, h: 3.2, drill: 3.2, shape: "round", layer: "Multi", net: "", plated: false});
@@ -185,7 +185,7 @@ const DATE = "2026-11-19T12:00:00Z";
     const f = lines[at].trim().split(/\s+/);
     f[1] = x;
     const edited = [...lines.slice(0, at), f.join(" "), ...lines.slice(at + 1)].join("\n");
-    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => o.kind), ["hole-add"], "a hole at X " + x);
+    assert.deepEqual(MC.compare(p, d, F.read(edited, w.emp.text)).map(o => [o.kind, /no board can hold: New non-plated hole/.test(o.label)]), [["info", true]], "a hole at X " + x);
   }
 }
 // A footprint that repeats a pad number (two "MH" mounting holes), two parts sharing the designator

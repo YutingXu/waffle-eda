@@ -667,6 +667,16 @@ let saved;
   assert.ok(out.every(x => x.kind === "place" && Math.abs(x.after.x - x.before.x - .01) < 1e-9), "each part takes the one beside it");
   assert.ok(calls < 60 * N, "distance checks: " + calls);
 }
+// ---- a number that no board can hold is named, never proposed ----------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text, far = {ident: null, x: 1e9, y: 0, d: 1, plated: false};
+  const file = I.read(text.replace(/(<pdm:tx>\s*<property:Value>)10(<)/, "$11e9$2"));
+  assert.equal(file.parts.filter(x => x.x === 1e9).length, 1);
+  const keepouts = [{ident: null, kind: "component", points: [[0, 0], [1e308, 0], [0, 5]], z0: 0, z1: null}];
+  const {proposals} = MC.receive(p, d, {...file, holes: [...file.holes, far], keepouts: [...file.keepouts, ...keepouts]});
+  assert.deepEqual(proposals.map(x => [x.kind, /^MCAD states a position or size that no board can hold: .* \(not applied\)\.$/.test(x.label)]), [["info", true], ["info", true], ["info", true]]);
+  A.validate(p);
+}
 // ---- a change file without identifiers, read again -----------------------------------------------
 {
   const p = mcadBoard(), d = p.documents[0], square = [[2, 2], [4, 2], [4, 4], [2, 4]];

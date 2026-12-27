@@ -920,6 +920,8 @@ globalThis.WaffleMCAD = (() => {
     }
     for (const r of refusals(doc, design)) add("info", null, r.ident, r.label, null, null);
     for (const n of design.notes || []) add("info", null, null, String(n), null, null);
+    const holds = v => typeof v === "number" ? A().isCoordinate(v) : v === null || typeof v !== "object" || Object.values(v).every(holds);
+    for (const p of out) if (p.kind !== "info" && !holds(p.after)) Object.assign(p, {kind: "info", before: null, after: null, label: "MCAD states a position or size that no board can hold: " + p.label + " (not applied)."});
     // A board can be plain "board" in IDX: then only its objects tell whose file this is.
     const ours = objectsOf(design).filter(i => i !== design.board?.ident && i.scope === SCOPE && i.number), base = peek(doc)?.baseline, sent = base?.objects || {};
     // MCAD worked on what it was sent: an object that is otherwise here by now was changed on both sides.
