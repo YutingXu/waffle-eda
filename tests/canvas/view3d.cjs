@@ -803,12 +803,12 @@ async function viewerLifetime(){
       // 70 models by their text, and an importer that keeps the last 64 it read.
       const kept=new Map();let read=0;
       install("WaffleSTEPImport",{cached:text=>kept.get(text),async load(text){
-        read++;kept.set(text,mesh());if(kept.size>64)kept.delete(kept.keys().next().value);return kept.get(text);}});
+        read++;kept.set(text,text===texts[0]?{parts:[],stats:{},notes:[],error:"damaged"}:mesh());if(kept.size>64)kept.delete(kept.keys().next().value);return kept.get(text);}});
       const b=boardOf(Array.from({length:70},(_,i)=>({model3d:{stepText:texts[0]+" ".repeat(i),offset:[0,0,0],rotation:[0,0,0]}})));
       await settle();
-      assert.deepEqual([read,b.drawn().length],[70,70]);
+      assert.deepEqual([read,b.drawn().length],[70,69],"the first cannot be read and stays a box");
       await b.edit(()=>{b.d.items[0].x+=1;});
-      assert.deepEqual([read,b.drawn().length],[70,70],"moving a part reads no model again");
+      assert.deepEqual([read,b.drawn().length],[70,69],"moving a part reads no model again, also none that failed");
       b.view.close();run(timers);
     }
     {
@@ -852,7 +852,13 @@ async function viewerLifetime(){
       const collide=async rules=>{const set=WaffleRules.create();set.list=rules;WaffleRules.store(b.d,b.p,set);const found=await b.view.collisions(true);return [found.map(f=>f.a.ref+f.b.ref).sort(),b.view.collisions().text.replace(/ · [\d.]+ ms$/,"")];};
       assert.deepEqual(await collide([rule("near",1,.25)]),[["U0U1","U2U3"],"2 clearance issues (closer than 0.25 / 0.25 mm): U0 ↔ U1 0.10 mm, U2 ↔ U3 0.10 mm"]);
       assert.deepEqual(await collide([rule("exempt",1,.05,{mode:"boxes"},"U0"),rule("rest",2,.25)]),[["U2U3"],"1 clearance issue (closer than their rules allow): U2 ↔ U3 0.10 mm"]);
-      assert.deepEqual(await collide([rule("source",1,.25,{mode:"authored"})]),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked"]);
+      const source=[rule("source",1,.25,{mode:"authored"})];
+      assert.deepEqual(await collide(source),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked"]);
+      // An enclosure the board names, whose shape is not there, is no part and was not checked.
+      b.d.mcad={enclosure:{name:"case.step",gap:1}};
+      assert.deepEqual(await collide(source),[[],"No collisions (closer than 0.25 / 0.25 mm) · 4 parts not fully checked · enclosure case.step not loaded, not checked"]);
+      assert.deepEqual(await collide([]),[[],"No collisions (touching) · enclosure case.step not loaded, not checked"]);
+      delete b.d.mcad;
       WaffleRigidFlex.addBend(b.d,{name:"B",a:[70,-1],b:[70,81],angle:90,radius:2});
       assert.deepEqual(await collide([rule("bent",1,.25,{fold:"folded"})]),[[],"Collisions not checked: no Component Clearance rule covers the flat board"]);
       assert.deepEqual(await collide([]),[[],"No collisions (touching)"]);b.d.items[1].x=11;
@@ -880,6 +886,14 @@ async function viewerLifetime(){
   const kept=V.meshFor(p,d,rev,false);
   edit(()=>{p.library.push(def("unrelated",2));});
   assert.equal(V.meshFor(p,d,rev,false),kept,"another definition keeps the meshes");
+  // So does the alternate of a part that is not fitted. When nothing can name what changed, the meshes are built again.
+  p.variants[0].parts.gone={fitted:false,alternate:{def:"unfitted"}};d.items.push({id:"gone",kind:"part",def:"base",ref:"U2",x:15,y:9,angle:0,layer:"Top",pinNets:{}});
+  edit(()=>{p.library.push(def("unfitted",2));});
+  const before=V.meshFor(p,d,rev,false);
+  edit(()=>{p.library[p.library.findIndex(x=>x.id==="unfitted")]=def("unfitted",4);});
+  assert.equal(V.meshFor(p,d,rev,false),before,"an alternate that is not fitted");
+  p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleUndoStore.record(p);
+  assert.equal(height(),7,"a change the journal does not name");
   WaffleUndoStore.reset();
 }
 

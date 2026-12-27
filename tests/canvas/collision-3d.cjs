@@ -181,6 +181,18 @@ function flexBoard(angle,hA,hB,xA=12,xB=88){
   assert.equal(F.plan(tail,defs).notes.filter(n=>note.test(n)).length,1,"a fold note");
   assert.ok(S.model({name:"x",documents:[tail],library:[]},tail,{fold:1}).notes.some(n=>note.test(n)),"and a note of the folded STEP file");
   assert.deepEqual([[[40,90],[55,-90]],[[30,180],[60,-180]],[[40,90],[55,90],[88,90]],[[40,180,1]]].map(b=>self(strip(b))),[[],[],[],[]],"steps, a stack of three and a frame that stays open");
+  // With rules of several modes, the folded board, the board against itself and the enclosure are each judged once, by the first rule.
+  {
+    const {doc,defs}=flexBoard(180,6,.5,12,60),wall={name:"Wall",tris:Float64Array.of(12,-40,-20,12,40,-20,12,40,40, 12,-40,-20,12,40,40,12,-40,40)};
+    const rule=(id,mode)=>({id,m1:()=>true,gap:.25,vertical:.25,mode,board:true}),two=[rule("one","boxes"),rule("two","bodies")];
+    const got=(doc,defs,rules,o)=>C.check(doc,defs,{rules,...o}).findings.map(f=>f.rule?.id+" "+f.kind+" "+f.a.ref).sort();
+    for(const o of [{t:1},{t:0,enclosure:wall},{t:1,enclosure:wall}]){
+      const both=got(doc,defs,two,o);
+      assert.ok(both.length&&!both.some(k=>k.startsWith("two ")),both.join(", "));
+      assert.deepEqual(both,got(doc,defs,two.slice(0,1),o),"the second rule adds nothing");
+    }
+    assert.equal(got(tail,new Map(),two,{t:1}).filter(k=>k.includes(" self ")).length,1);
+  }
   // Folded in half at an inside radius of 1 mm, the faces are 2 mm apart: two stiffeners of 0.9 mm fit between them, of 1.1 mm not.
   for(const [thick,hits] of [[.9,0],[1.1,1]])assert.equal(self(strip([[50,180,1]],[["Top",thick,10,40],["Top",thick,60,90]])).length,hits,thick+" mm stiffeners");
   // Two ends folded in over the middle meet unless the middle is as long as both.

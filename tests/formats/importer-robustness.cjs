@@ -78,6 +78,15 @@ async function regressions() {
   assert.notEqual(await local.S.load(empty), old, "evicted foreground reads leave the in-flight map");
   assert.match((await local.S.load(null)).error, /not text/);
   assert.equal(local.S.cached(null), null);
+  // Bodies stored with a project are kept the same way, by size. One that is read twice at once counts once.
+  const body = n => ({stepText: empty + " ".repeat(30000000 + n)}), twice = body(0), once = body(1);
+  const loadAll = assets => { const all = Promise.all(assets.map(a => local.S.loadAsset(a))); for (const fn of local.timers.values()) fn(); local.timers.clear(); return all; };
+  await loadAll([twice, twice, twice, twice]);
+  await loadAll([once]);
+  assert.ok(local.S.cachedAsset(twice) && local.S.cachedAsset(once), "60 MB are kept");
+  for (let n = 2; n < 5; n++) await loadAll([body(n)]);
+  assert.equal(local.S.cachedAsset(twice), null, "150 MB are not");
+  assert.ok(local.S.cachedAsset(once));
   console.log("IPC references, Excellon tools and STEP worker and cache regressions passed.");
 }
 require("../support/async-suite.cjs")(() => regressions().then(() => {

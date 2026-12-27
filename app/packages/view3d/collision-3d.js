@@ -1671,7 +1671,13 @@ globalThis.WaffleCollision3D = (() => {
     stats.meshBuilds = meshBuilds - builds;
     if (unassessed.size) stats.unassessedComponents = unassessed.size;
     if (missingEnclosure) stats.missingEnclosure = missingEnclosure;
-    return {findings, unassessed: Array.from(unassessed, id => ({id})), stats, folded: B.folded, t: B.t};
+    const left = [...unassessed].map(id => ({id}));
+    return {findings, unassessed: missingEnclosure ? [...left, {id: null, ref: missingEnclosure}] : left, stats, folded: B.folded, t: B.t};
+  }
+  // What a check's `unassessed` says in the 3D view, "" when it is empty. The enclosure has no id.
+  function leftOut(unassessed) {
+    const parts = new Set(unassessed.filter(u => u.id != null).map(u => u.id)).size, enc = unassessed.find(u => u.id == null);
+    return (parts ? " · " + parts + (parts === 1 ? " part" : " parts") + " not fully checked" : "") + (enc ? " · enclosure " + enc.ref + " not loaded, not checked" : "");
   }
 
   // ---------------------------------------------------------------- DRC hooks (rules.js)
@@ -1791,7 +1797,7 @@ globalThis.WaffleCollision3D = (() => {
   }
 
   return Object.freeze({
-    bodies, check, enclosureCheck, drc, drcEnclosure, hasEnclosure, resolveEnclosure,
+    bodies, check, leftOut, enclosureCheck, drc, drcEnclosure, hasEnclosure, resolveEnclosure,
     buildBVH, bvhMeshDistance, pointInsideBVH, pointBVHDistance, triTriDistance,
     gjk, hull, polyDist, pairs
   });
