@@ -410,8 +410,8 @@ test("a new via is refused where its land would hang over a part without a layer
   const made = (left, items = []) => book(board(items, {stacks: {left, right: INNER}, regions: [["left", rect(0, 0, 30, 30)], ["right", rect(30, 0, 60, 30)]]}));
   const reported = (left, x) => found(made(left, [via("v", x, 15)]), "flexLayers").length > 0;
   const placed = (left, x) => { const b = made(left), s = WaffleRouter.begin(b.d, b.defs, {project: b.p, net: "N", layer: "Inner 1", start: [36, 15], width: .2, mode: "walkaround"}); s.move([x, 15]); return s.addVia().ok; };
-  // Left of the line a part of Top and Bottom, or of Top, Inner 1 and Bottom; right of it the via joins Inner 1 and Inner 2.
-  for (const left of [["Top", "Bottom"], ["Top", "Inner 1", "Bottom"]]) {
+  // Left of the line a part of Top and Bottom, or one that has one of the two layers the via joins right of it as well.
+  for (const left of [["Top", "Bottom"], ["Top", "Inner 1", "Bottom"], ["Top", "Inner 2", "Bottom"]]) {
     const b = made(left), limits = WaffleRegionLimits.of(b.d, b.defs), zones = limits.vias(() => null, "N", 0, 127);
     for (const x of [30.2, 30.29, 30.31, 31]) {
       const free = x > 30.3, said = left.join(" and ") + " at " + x;
@@ -420,6 +420,9 @@ test("a new via is refused where its land would hang over a part without a layer
     }
     for (const x of [28, 29.2, 29.5, 29.75, 29.95, 30.05]) if (limits.viaDenial(zones, [x, 15], .3, .15) === "") assert.equal(reported(left, x), false, left.join(" and ") + " at " + x);
   }
+  // A via in no region that is back-drilled up to Inner 2 joins nothing on Bottom, so its land may lie over a part without it.
+  const drilled = book(board([via("v", 20.2, 15, {backdrill: {from: "bottom", toLayer: "Inner 2"}})], {flex: ["Top", ...INNER], regions: [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 60, 30)]]})), limits = WaffleRegionLimits.of(drilled.d, drilled.defs);
+  assert.deepEqual([limits.viaDenial(limits.vias(() => null, "v", 0, 127, drilled.d.items[0]), [20.2, 15], .3, .15), found(drilled, "flexLayers").length], ["", 0]);
 });
 test("no router puts a via on the line between two regions, or beside a flex in board area that no region covers", () => {
   const book = b => { const k = copy(rules(b)); k.list.find(r => r.type === "flexVias").allowInFlex = true; WaffleRules.store(b.d, b.p, k); S.touch(b.d); return b; };
@@ -568,6 +571,19 @@ test("a hole that lies in no region has the heights and layers of the main stack
     const seen = more => { const b = board([item], more), bar = WaffleView3DMeasureLayers.collectPlatedFeatures(b.p, b.d, {}).barrels[0], step = WaffleSTEP.build(b.p, b.d, {copper: true, silk: false, mask: false, date}).text;
       return [bar.connectedLayers.map(l => l.key || l.layer || l), [bar.zBot ?? bar.z0, bar.zTop ?? bar.z1].map(z => +z.toFixed(4)), [...step.matchAll(/MANIFOLD_SOLID_BREP\('([^']*)'/g)].map(m => m[1]).filter(n => /copper|layer|inner|top|bottom/i.test(n)).sort()]; };
     assert.deepEqual(seen(), seen({one: true})); assert.deepEqual(seen()[0], ["Top", ...INNER, "Bottom"]);
+  }
+});
+test("where no region uses the main stack, a hole in no region has the copper in 3D and STEP that its films have", () => {
+  const halves = [["a", rect(0, 0, 30, 30)], ["b", rect(30, 0, 60, 30)]], gap = [["flex", rect(0, 0, 20, 30)], ["flex", rect(30, 0, 60, 30)]];
+  // The last board is made with none of its two stacks, so it is plotted with the main one.
+  for (const [more, x, layers, z] of [[{regions: gap}, 25, INNER, [1.19, 1.31]], [{regions: [["flex", rect(0, 0, 60, 30)]]}, 62, INNER, [1.19, 1.31]], [{regions: gap, flex: ["Top", "Inner 1"]}, 25, ["Top", "Inner 1"], null],
+    [{stacks: {a: ["Inner 1"], b: INNER}, regions: halves}, -2, INNER, [1.19, 1.31]], [{stacks: {a: INNER, b: ["Inner 1"]}, regions: halves}, 62, INNER, [1.19, 1.31]],
+    [{stacks: {a: ["Top", "Inner 1"], b: ["Inner 2", "Bottom"]}, regions: halves}, 62, ["Top", "Bottom"], [-.035, 1.545]]]) for (const item of [via("h", x, 15), pad("h", x, 15)]) {
+    const b = board([item], more), said = JSON.stringify([more, x, item.kind]), films = build(b).files.filter(f => /\.G(TL|BL|\d+)$/.test(f.name) && /D03\*/.test(f.content)).map(f => f.name.split(".").pop());
+    const solids = WaffleSTEP.model(b.p, b.d, {copper: true}).layers.filter(l => l.kind === "copper" && l.prisms.length).map(l => l.key), bar = WaffleView3DMeasureLayers.collectPlatedFeatures(b.p, b.d, {}).barrels[0];
+    assert.deepEqual(solids.sort(), layers.slice().sort(), said);
+    for (const key of layers) assert.ok(films.includes({Top: "GTL", Bottom: "GBL"}[key] || "G" + key.split(" ")[1]), "film of " + key + ": " + said);
+    if (z) assert.deepEqual([bar.z0, bar.z1].map(v => +v.toFixed(4)), z, said);
   }
 });
 

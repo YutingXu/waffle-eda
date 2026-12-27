@@ -50,7 +50,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   // R is the board's resolved regions (WaffleRigidFlex.regionsResolved). Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
   // (the key of the copper on each face of the body), z (body and copper), regions}.
   // at(p) is the stack at a point, the nearest region's off them all, for what lies on the board; hole(p) that of a hole
-  // centred there, which has the main stack in no region (WaffleLayers.holeLayers).
+  // centred there: in no region the stack the board is made with (R.made), which is where the films plot its lands.
   function places(R, {top, copper, substrate}) {
     if (!substrate || !R?.flexBoard) return null;
     const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
@@ -83,8 +83,8 @@ globalThis.WaffleGeometryMaterial = (() => {
     const away = (p, r) => r.points.reduce((d, a, i) => Math.min(d, W.pointSegmentDistance(p, a, r.points[(i + 1) % r.points.length])), Infinity);
     const regionAt = p => R.regionAt(p) || R.regions.reduce(([best, d], r) => { const e = away(p, r); return e < d ? [r, e] : [best, d]; }, [R.regions[0], Infinity])[0];
     const at = p => list.length === 1 ? list[0] : stackOf.get(regionAt(p));
-    let main = stacks.get("main");
-    const hole = p => stackOf.get(R.regionAt(p)) || (main ||= stack("main", false, undefined, copper, substrate));
+    const made = stacks.get(R.made) || stack("main", false, undefined, copper, substrate);
+    const hole = p => stackOf.get(R.regionAt(p)) || made;
     const stiffeners = R.stiffeners.map(s => ({side: s.side, points: s.points, box: s.box, z: up(s.z0, s.z1)}));
     // The outer face of the stiffeners over a point, or null.
     function stiffened(side, [x, y]) {
@@ -95,7 +95,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     const same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
     // An area cut where a layer changes height: [{area, z}] with z = heightOf(stack), null where that stack has no such layer.
     // z is [z0, z1] and may end with what else to tell apart, such as the colour over it. drill: the centre of the hole
-    // whose land the area is; in no region the land is whole, in the main stack.
+    // whose land the area is; in no region the land is whole, in the stack of hole().
     function cut(area, heightOf, drill = null) {
       if (drill && !R.regionAt(drill)) return [{area, z: heightOf(hole(drill)) || null}];
       // A layer's shapes come one after the other with the same heightOf.

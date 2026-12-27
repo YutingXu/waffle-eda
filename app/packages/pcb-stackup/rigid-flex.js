@@ -723,6 +723,9 @@ globalThis.WaffleRigidFlex = (() => {
         id:s.id, name:s.name, region:null, points:s.points, box:b});
     }
     const split = regs.length > 1 || subs.length > 1, flex = regs.some(r => r.flex), used = new Set(regs.map(r => r.stack));
+    // The stack the board is made with (builtStack): the main one, unless no region uses it and one of those in use has
+    // the copper of all the others.
+    const whole = !used.has("main") && subs.map(s => facts.get(s.id)).find(f => used.has(f.id) && [...used].every(id => facts.get(id).copper.every(k => f.copper.includes(k))));
     // unreadable: why the saved stack is not the one resolved here (stackup.js), or "".
     // skipped: the stored regions, bends and stiffeners without a usable shape, which nothing here covers.
     const skipped = [["regions", "board region", kept], ["bends", "bend line", bends], ["stiffeners", "stiffener", shapes]].map(([key, noun, read]) => {
@@ -738,21 +741,20 @@ globalThis.WaffleRigidFlex = (() => {
       coverage:{outlineArea:o ? cover.boardArea - holes(doc).reduce((s, h) => s + Math.abs(area(h)), 0) : 0, ...cover, gone:kept.filter(r => !list.some(g => g.id === r.id)).map(r => r.name || r.id)},
       // split: the stack at a place has to be looked up. mixed: the board is made with more than one stack.
       // flexBoard: the flex rules, notes and fabrication layers apply.
-      flex, split, mixed:used.size > 1, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
+      flex, split, made:whole ? whole.id : "main", mixed:used.size > 1, flexBoard:split || flex || bl.length > 0 || stiffeners.length > 0};
     cache.set(doc, {sig, outline:doc?.outline, value});
     return value;
   }
-  // The stack a board is made with, for whoever plots, counts or orders it: `stack`, unless no region uses its main
-  // stack and one of the stacks in use has the copper of all the others. That one is then the main stack (main.id is
-  // its substack), with the copper keys it shares, and the others in use are its substacks. A one-layer flex is such a
-  // board: a substack on one copper layer of a main stack that is nowhere on the board.
+  // The stack a board is made with (regionsResolved made), for whoever plots, counts or orders it: `stack`, or one of its
+  // substacks. That one is then the main stack (main.id is its substack), with the copper keys it shares, and the
+  // others in use are its substacks. A one-layer flex is such a board: a substack on one copper layer of a main stack
+  // that is nowhere on the board.
   function builtStack(doc, defs, stack = S().get(doc, defs)) {
     if (!stack?.substacks?.length) return stack;
-    const ids = new Set(regionsResolved(doc, defs).regions.map(g => g.stack)), used = S().substacks(stack).filter(s => ids.has(s.id));
-    const keysOf = s => s.layers.filter(isCopper).map(l => l.key);
-    const whole = !ids.has("main") && used.find(s => {const own = new Set(keysOf(s)); return used.every(o => keysOf(o).every(k => own.has(k)));});
+    const {regions, made} = regionsResolved(doc, defs), ids = new Set(regions.map(g => g.stack)), used = S().substacks(stack).filter(s => ids.has(s.id));
+    const whole = made !== "main" && used.find(s => s.id === made);
     if (!whole) return stack;
-    const keys = new Set(keysOf(whole));
+    const keys = new Set(whole.layers.filter(isCopper).map(l => l.key));
     return {...stack, main:{name:whole.name, flex:!!whole.flex, id:whole.id}, layers:whole.layers, substacks:used.filter(s => s !== whole),
       drillPairs:(stack.drillPairs || []).filter(p => keys.has(p.from) && keys.has(p.to)), backdrillPairs:(stack.backdrillPairs || []).filter(p => keys.has(p.toLayer))};
   }
