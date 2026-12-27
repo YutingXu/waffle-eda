@@ -26,7 +26,7 @@ SI_PACKAGE = APP / "extensions" / "packages" / "waffle.si.js"
 SI_SUPPORT = ("api", "stackup", "impedance", "field-solver", "via-stubs")
 
 
-NODE_OWN = ("headless", "journal")  # what headless.js loads itself when it is Node's main script
+NODE_OWN = ("headless", "fixed-journal")  # what headless.js loads itself when it is Node's main script
 
 
 def _app(name, *deps, optional=False):
@@ -56,8 +56,9 @@ class ModuleTable(dict):
 
 
 MODULES = ModuleTable({
-    "journal": (APP / "kernel/journal/journal.js", (), False),  # first: headless.js puts its own in front of the kernel's caches
-    "headless": (HERE / "headless.js", ("journal",), False),
+    "fixed-journal": (APP / "kernel/journal/fixed-journal.js", (), False),  # first: headless.js puts its own in front of the kernel's caches
+    "journal": (APP / "kernel/journal/journal.js", ("fixed-journal",), False),
+    "headless": (HERE / "headless.js", ("fixed-journal",), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures", "trace"),
     "motion": _app("shell/workbench/editor-motion"),

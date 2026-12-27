@@ -356,6 +356,7 @@
     "app/packages/editor-tools/templates.js",
     "app/shell/prefs-theme-i18n/theme-picker.js",
     "app/packages/pcb-routing/timing-vision.js",
+    "app/kernel/journal/fixed-journal.js",
     "app/kernel/journal/journal.js",
     "app/kernel/transactions/undo-store.js",
     "app/shared/geometry-graphics/vectorize.js",

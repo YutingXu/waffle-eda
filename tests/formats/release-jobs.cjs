@@ -60,7 +60,7 @@ assert.deepEqual(["check", "package", "preview", "freeze"].map(id => WaffleJobs.
 const raw = x => x.drc[0][1].all;
 // Everything but how long it took, how many 3D meshes were at hand from the check before (meshBuilds), and the undo
 // store, which a worker has and this process does not.
-const plain = x => JSON.stringify(x, (k, v) => k === "modules" ? v.split(",").filter(name => name !== "WaffleJournal") : k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
+const plain = x => JSON.stringify(x, (k, v) => k === "modules" ? v.split(",").filter(name => !/^Waffle(Fixed)?Journal$/.test(name)) : k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
 function here(p) {
   const {drc, found, ...result} = WaffleRelease.examine(p, JOB, options);
   return {...result, drc: [...drc], found: [...found]};

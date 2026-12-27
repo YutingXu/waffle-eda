@@ -27,6 +27,7 @@ require("../support/async-suite.cjs")(async () => {
   loadScript(ctx, "app/kernel/records/revision-record.js");
   loadScript(ctx, "app/kernel/runtime/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
+  loadScript(ctx, "app/kernel/journal/fixed-journal.js");
   loadScript(ctx, "app/kernel/journal/journal.js");
   loadScript(ctx, "app/kernel/transactions/undo-store.js");
 

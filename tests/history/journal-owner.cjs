@@ -93,8 +93,10 @@ b.dispose();
   assert.deepEqual([early.root(), early.documentVersions(doc, p), early.recordedChanges(doc, 0).ids, early.unrecorded(), early.stats().full], [null, null, null, false, 0]);
 }
 
-assert.throws(() => J.fixed({root: () => p1, recordedChange: () => null}), /no recordedChange/);
-const mirror = J.fixed({root: () => p1});
+const fixed = globalThis.WaffleFixedJournal, names = {...a.journal, documentIndex: () => 0, itemPositions: () => 0};
+assert.throws(() => fixed({root: () => p1, recordedChange: () => null}), /no recordedChange/);
+for (const k of read(appFile("fixed-journal.js")).match(/new Set\(\[([^\]]*)/)[1].match(/\w+(?=")/g)) assert.ok(k in names, "a journal has " + k);
+const mirror = fixed({root: () => p1});
 assert.equal(globalThis.WaffleJournal, J, "the open project's journal stays in front");
 assert.equal(mirror.root(), p1);
 assert.equal(mirror.changed, undefined);

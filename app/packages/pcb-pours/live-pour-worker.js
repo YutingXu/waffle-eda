@@ -28,8 +28,8 @@
   // The board's own fields as rules read them (drc-view.js outerOf): less the meander records no rule
   // reads; the imported-copper flag stays counted, as the pours read it.
   const ruleOuter = v => v.outer - (v.meanders || 0);
-  if (!G.WaffleJournal) importScripts("../../kernel/journal/journal.js");
-  const journal = G.WaffleJournal.fixed({
+  if (!G.WaffleFixedJournal) importScripts("../../kernel/journal/fixed-journal.js");
+  const journal = G.WaffleFixedJournal({
     root: () => project,
     outer: () => versions ? outerVer + "/" + [versions.floor, ruleOuter(versions), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
     libraryVersion: () => versions?.library ?? libVer,

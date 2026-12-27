@@ -270,7 +270,7 @@ p.library.push(real);
   // (touched()). Gate views are kept across read-only commands; a command that regates a symbol and
   // recompiles in one call, and the commands after it, read the new gates.
   const had = globalThis.WaffleJournal;
-  delete globalThis.WaffleJournal; delete require.cache[require.resolve("../../app/kernel/journal/journal.js")];
+  delete globalThis.WaffleJournal; delete require.cache[require.resolve("../../app/kernel/journal/fixed-journal.js")];
   require("../../app/kernel/transactions/proposal.js");
   require("../../mcp/headless.js");
   const H = (op, args = {}, body) => { const r = WaffleHeadless(JSON.stringify({op, args}), body), head = JSON.parse(r.split("\n")[0]); if (head.error) throw Error(op + ": " + head.error); return [head, r.slice(r.indexOf("\n") + 1)]; };

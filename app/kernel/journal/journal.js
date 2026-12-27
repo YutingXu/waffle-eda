@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
+if (!globalThis.WaffleFixedJournal && typeof require === "function") require("./fixed-journal.js");
 // WaffleJournal: what changed in the open project, for everyone who keeps something worked out from it. It answers which
 // version of a kind of content a project has (documentVersions), what changed since one (recordedChanges, recordedSides,
 // itemEdits) and where an object stands in its list. It knows nothing of undo: undo-store.js makes the journals, one for
@@ -2350,25 +2351,13 @@ globalThis.WaffleJournal = (() => {
   // The journal in front, and what every reader asks: a call goes to the journal of the project in front. Until the undo
   // store puts its own there (its script comes next) this one stands: it takes no project, and answers that it holds none.
   const none = () => {};
-  let active = Object.freeze({...create().api, touch: none, record: none, recordLater: none, sync: none}), owned = false;
+  let active = WaffleFixedJournal({...create().api, touch: none, record: none, recordLater: none, sync: none});
   const facade = {
     create,
-    fixed,
-    use(journal) { active = journal; owned = true; globalThis.WaffleJournal = facade; },
+    use(journal) { active = journal; globalThis.WaffleJournal = facade; },
     currentInstance: () => active,
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); }
   };
-  const names = Object.keys(active);
-  for (const k of names) facade[k] = (...args) => active[k](...args);
-  // The journal of a host that edits nothing in place (a worker's mirror of a design, an export, a headless command). It
-  // answers what `members` answers and has nothing else, so a reader can see what it may ask. It stands as WaffleJournal
-  // there, unless the journal of an open project does (one process may hold both).
-  const MIRROR = new Set(["documentIndex", "itemPositions"]);   // where a mirror has a document and its objects
-  function fixed(members) {
-    for (const k of Object.keys(members)) if (!names.includes(k) && !MIRROR.has(k)) throw Error("A journal has no " + k);
-    const journal = Object.freeze({create, fixed, use: facade.use, ...members});
-    if (!owned && globalThis.WaffleJournal === facade) globalThis.WaffleJournal = journal;
-    return journal;
-  }
+  for (const k of Object.keys(active)) facade[k] = (...args) => active[k](...args);
   return Object.freeze(facade);
 })();

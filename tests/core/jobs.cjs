@@ -17,8 +17,8 @@ const {scan} = require("../support/app-scripts.cjs");
   for (const file of ["jobs/jobs.js", "trace/trace.js"])
     assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel", file), "utf8"))), [], file + " stays free of the page, workers and timers");
   // (The journal still names the modules layer-direction-baseline.json lists; its timers are its owner's, undo-store.js.)
-  assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel/journal/journal.js"), "utf8"))).filter(n => !/^Waffle/.test(n)), [],
-    "the journal stays free of the page, workers and timers");
+  for (const file of ["journal/journal.js", "journal/fixed-journal.js"])
+    assert.deepEqual(names(String(fs.readFileSync(path.join(__dirname, "../../app/kernel", file), "utf8"))).filter(n => !/^Waffle/.test(n)), [], file + " stays free of the page, workers and timers");
 }
 
 const kept = {}, GONE = ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "queueMicrotask"];

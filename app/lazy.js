@@ -571,7 +571,7 @@ globalThis.WaffleLazy = (() => {
   // The change journal and the undo steps kept from it. They come together: a journal that no undo store has in front
   // hears of no edit, so a reader must find both or neither.
   // History panel (history-panel.js): undo steps, branches and the local history timeline.
-  register("WaffleUndoStore", {scripts: ["kernel/journal/journal.js", "kernel/transactions/undo-store.js"]});
+  register("WaffleUndoStore", {scripts: ["kernel/journal/fixed-journal.js", "kernel/journal/journal.js", "kernel/transactions/undo-store.js"]});
   // What the edits between two journal positions changed, shared by every reader of the journal
   // (each names it as a module it needs, and hands it the journal it reads).
   register("WaffleEditSummary", {scripts: ["kernel/transactions/edit-summary.js"]});
