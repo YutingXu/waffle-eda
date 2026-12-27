@@ -175,26 +175,42 @@ Releases 0.8.0 to 0.8.7 keep these settings as unknown settings byte for byte th
 
 ### Product assemblies
 
-A product made of boards of other projects is an ordinary project with more project settings, one for each row (a beta feature, `butter.assemblies`). The other projects, its children, are referenced and never copied. The key of a row is `assembly.<uuid>` or `interface.<uuid>`, so rows added on two branches stay apart. Rows have no order.
+A product made of boards of other projects is an ordinary project with more project settings, one for each row. The other projects, its children, are referenced and never copied. A child can be a product itself, so a product may be several levels deep. The key of a row is `assembly.<uuid>` or `interface.<uuid>`, so rows added on two branches stay apart. Rows have no order.
 
 ```json
 {"format":"waffle-assembly-1","type":"source","name":"Card","project":{"id":"…","path":"../Card/Card.waffle"},"pcb":"…","revision":{"id":"…","root":"9f8d6373…","letter":"A"}}
 {"format":"waffle-assembly-1","type":"instance","name":"Left","source":"…","variant":null,"pose":{"datum":null,"on":{"instance":"…","contact":"…"},"at":[0,0,3350000],"turn":[180,0,0]}}
 {"format":"waffle-assembly-1","type":"mate","name":"Bay 1","from":["…","…"],"to":["…","…"],"pins":[{"from":"…","to":"…","via":"…"}],"harness":{"name":"Lead","parts":[{"id":"…","comment":"1k","footprint":"0603","mpn":"…","manufacturer":"…","quantity":1}]}}
+{"format":"waffle-assembly-1","type":"part","name":"Mains lead","quantity":1,"part":{"comment":"EU mains lead","mpn":"…","manufacturer":"…"},"installed":false,"choices":{"<variant>":{"installed":true}}}
 {"format":"waffle-interface-1","name":"Edge","pcb":"…","contacts":[{"id":"…","name":"P3","role":"identification","required":true,"ownerId":"…","terminal":"3","land":true}]}
+{"format":"waffle-interface-1","name":"Link","on":["…","…"],"contacts":[{"id":"…","name":"SDA","of":"…"}]}
 {"format":"waffle-assembly-1","type":"cable","name":"RC10","kind":"ribbon","ways":10,"pitch":1270000,"supply":"drawing","tolerance":[2,5],"ends":[{"id":"…","along":0,"face":"front","stripe":"first"},{"id":"…","along":120,"face":"back","stripe":"first","clamp":true,"part":{"comment":"Socket 2x5","mpn":"…","manufacturer":"…"}}],"ribbon":{"comment":"…","mpn":"…","manufacturer":"…","thickness":900000,"radius":9500000}}
 {"format":"waffle-assembly-1","type":"run","name":"W1","cable":"…","plugs":[{"id":"…","on":["…","…"]},{"id":"…","on":["…","…"],"turned":true}],"want":[{"<end>":{"contact":"…","role":"data","net":"SDA"},"<other end>":{"pad":"3","net":"SDA"}}]}
 ```
 
 | Row | What it holds |
 |---|---|
-| `source` | One board of a child at one revision. `project.id`, `pcb` and `revision` (`id` and `root`, or `"working"` for the saved design) say which. `project.path` is relative to the product's folder. It is a hint for finding the project and grants no access. `letter` and `name` are labels for a child that cannot be read. |
-| `instance` | One installed board: its `source`, and the `variant` that is installed, by ID, or `null` for the base design. The child's active variant is not followed. `pose` is optional: the contact `datum` of this board (`null` for its origin) is put on a contact of another instance (`on`, `null` for the product's origin), moved by `at` in nanometres and turned by `turn` in degrees about X, then Y, then Z. The axes are those of a STEP file of the board: X right and Y up seen from the top, and Z = 0 at the underside. A contact lies in the middle of its land, on the outer face of the copper. |
-| `mate` | A connection of two interfaces, each named as `[instance, interface]`. `pins` pairs their contacts by ID. Without `harness` the boards touch. With it a cable joins them, and `via` names the part of `harness.parts` that a wire runs through. |
+| `source` | One board of a child at one revision, or with `pcb` `null` the whole product that the child is. `project.id`, `pcb` and `revision` (`id` and `root`, or `"working"` for the saved design) say which. `project.path` is relative to the product's folder. It is a hint for finding the project and grants no access. `letter` and `name` are labels for a child that cannot be read. |
+| `instance` | One installed board or product: its `source`, and the `variant` that is installed, by ID, or `null` for the base design. The child's active variant is not followed. `pose` is optional: the contact `datum` of this board (`null` for its origin) is put on a contact of another instance (`on`, `null` for the product's origin), moved by `at` in nanometres and turned by `turn` in degrees about X, then Y, then Z. The axes are those of a STEP file of the board: X right and Y up seen from the top, and Z = 0 at the underside. A contact lies in the middle of its land, on the outer face of the copper. |
+| `mate` | A connection of two interfaces, each named as `[instance, interface]`. `pins` pairs their contacts by ID. Without `harness` the boards touch. With it a cable or single leads join them, and `via` names the part of `harness.parts` that a wire runs through. |
 | `interface` | The contacts one board offers, kept in the child and frozen with its revisions. A contact is a pad by its owner (`ownerId`) and pad number (`terminal`), or a free pad by `ownerId` alone. `land` marks bare copper that stays when the part is not fitted. With `project`, the ID of a child, the row is kept in the product, for a board that was released without one. |
-
+| `interface` with `on` | A connector that a product publishes for the products that contain it. `on` is `[instance, interface]` in this product, which may be a published connector of a product inside. Each contact has an `id` of its own and names the contact that it stands for (`of`). Rows of the outer product name the product's `instance`, this row and these contacts, so a board inside can be exchanged and its connections outside stay. |
+| `part` | Something without a board: a mains lead, screws. `quantity` is for one product, and `part` says what is bought. |
 | `cable` | A flat cable as it is made or bought: a `ribbon` with IDC sockets or an `ffc`. Conductor 1 is the marked edge. `front` is the face seen when the cable runs to the right with conductor 1 at the top. Each of `ends` has its place `along` the cable in millimetres (`tolerance` too: shorter, longer) and its `face`: where a socket is pressed on, or where the contacts of an FFC are bare. `stripe` says whether contact 1 of a socket is at the `first` or the `last` conductor. `clamp` is a strain relief that leads the cable back over its socket. `supply` is `parts`, `drawing` (a cable maker makes it) or `ready` (then `bought` has its part number). A field that is left out is not known. |
 | `run` | One installed cable. `plugs` say which interface each end is plugged into, by the end's `id`: `turned` the wrong way round, `behind` from the other side of the board, `contacts` for a connector with contacts on both sides. `want` is the wiring the user accepted, a list of wires with the contact (or the `pad` when nobody published it), role and net of each end. |
+
+**Variants of a product** are the ordinary variants of its project. An `instance`, a `run`, a `part` and a `mate` with a `harness` may have `installed`, which is only ever written as `false`, and `choices`: for a variant ID the fields that are different in it. What counts is the row with these fields written over it, also when they are the same as in the base design.
+
+| Row | Fields of a choice |
+|---|---|
+| `instance` | `installed`, `variant` (of the child, `null` for its base design), `source` (another revision of the same board) |
+| `mate` with `harness` | `installed`, `harness` |
+| `run` | `installed`, `cable`, `want` |
+| `part` | `installed`, `quantity`, `part` |
+
+A product decides only about its own rows. What a product inside installs follows from the variant of it that is chosen here, and so on down. A choice for a variant that is gone counts for nothing. A merge takes each choice as one answer.
+
+**Reading the tree.** The path in a `source` is relative to the folder of the project that has the row, at every level. A product that is installed at a frozen revision names frozen revisions of its own children; one that names a saved design is told, and is not released. A project that contains itself at any level is refused. A reader stops at 8 levels, 2,000 boards, 4,000 places and 100 different revisions, and says so. A place in the tree is the list of instance IDs from the top, joined by `/` where it is shown. No row stores one.
 
 **Which contact meets which is never stored** for a flat cable. A reader works it out from the places of the pads, the cable, the plugs and the connector. What no drawing tells about a connector is a statement in `connectors` of an `interface` row:
 
@@ -206,9 +222,24 @@ A product made of boards of other projects is an ordinary project with more proj
 - `seen` is the part as it was then. The statement counts only while the footprint name, the part number and `pads` are the same, so several statements for one part can stand side by side. `pads` is the first 32 hexadecimal digits of the SHA-256 of one line `number x y` for each pad whose number is letters followed by digits, with x and y in nanometres in the footprint as the library has it. Equal lines count once. The lines are sorted by number as text, then x, then y, and joined by line feeds.
 - With the board's own project the statement is in the interface that has the part, and is frozen with its revisions. In a product, a row without contacts that has `connectors` holds statements only, and is no interface to connect to. A statement in the product counts before one in the child.
 
-A reader checks each row on its own. A damaged row, or one over a limit (64 sources, 200 instances, 500 mates, 64 cables, 500 runs, 16 ends and 100 ways for a cable, 64 interfaces for a board, 2,000 contacts for an interface), is reported and the project still opens. Keep unknown fields of a row that is edited. A row with another `format` or `type` is from a newer version: keep it as it is, and do not edit the assembly. So is a `cable` or `run` row with an unknown field, `kind`, `supply`, `face`, `stripe` or `contacts`, since that may decide the wiring. Unknown fields inside `ribbon`, `bought`, `part` and `info` are kept and ignored. The kind `table` is reserved for a cable whose wiring is given as a list. A ribbon has an even number of ways from 6 up, since the pads of 2 or 4 do not show which side of the connector is the long one. After a merge, a run whose cable is gone, or that has a plug for an end that is gone, is reported and none of its wires counts as joined. Releases without this feature keep all these rows as unknown settings.
+A reader checks each row on its own. A damaged row, or one over a limit (64 sources, 200 instances, 500 mates, 64 cables, 500 runs, 200 loose parts, 16 ends and 100 ways for a cable, 64 interfaces for a board, 2,000 contacts for an interface), is reported and the project still opens. A row with another `format` or `type` is from a newer version: keep it as it is, and do not edit the assembly. So is a row with a field that is not described here, at any depth, or with an unknown `kind`, `supply`, `face`, `stripe` or `contacts`, since that may decide what is ordered or wired. `info` of a row is the exception: whatever it holds is kept and ignored. The kind `table` is reserved for a cable whose wiring is given as a list. A ribbon has an even number of ways from 6 up, since the pads of 2 or 4 do not show which side of the connector is the long one. After a merge, a run whose cable is gone, or that has a plug for an end that is gone, is reported and none of its wires counts as joined. Releases without this feature keep all these rows as unknown settings.
 
-The record of a product's release is an ordinary `release` row with the job `Assembly` and one more field, `build`: the `quantity`, a hash of the connection `report`, and for each installed board its project, board, revision, variant and, when its files are the same, the ID of the child's own release. `cables` lists the flat cables to make or buy, when there are any.
+The record of a product's release is an ordinary `release` row with the job `Assembly` and one more field, `build`, which says all the way down what was built. It can be read, compared and checked without any of the children.
+
+```json
+{"format":"waffle-build-1",
+ "things":[
+  {"project":"…","name":"Sensor board","letter":"A","root":"…","pcb":{"id":"…","name":"Main"},"variant":{"id":"…","name":"Low cost"}},
+  {"project":"…","name":"Sensor module","letter":"A","root":"…","pcb":null,"variant":null,"holds":[["<instance>","Sensor",0]],"items":[["<run>","W1","RC10 short, …",1]],"joins":"<sha256>"}],
+ "variants":[{"id":"…","name":"Europe","quantity":10,"thing":1}],
+ "orders":[{"thing":0,"quantity":40,"release":null}],
+ "report":{"rule":1,"hash":"<sha256>"}}
+```
+
+- `things` has each product or board at one revision and variant once, however often it is installed, with what a thing holds before the thing itself. A thing is named by its place in this list. `pcb` is `null` for a product. `holds` lists what a product installs, as row ID, name and thing. `items` lists its cables, leads and loose parts, as row ID, name, what is ordered, and quantity.
+- `joins` is a hash over the connections of that product alone, so a wire that moved is seen though no part changed. `report` is a hash over the whole connection report of every variant. `rule` is the version of both: hashes of different rules are not compared.
+- `variants` has the variants that were built, with their quantity and the thing at the top. The base design has the ID `null`.
+- `orders` has the bare boards, with the ID of the child's own release when its files are the same.
 
 ## Rule scopes
 
