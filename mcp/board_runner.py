@@ -387,9 +387,12 @@ MODULES = ModuleTable({
     "project-selection": _app("kernel/model/project-selection", "revision-store"),
     "revisions": _app("packages/history-diff-merge/revisions", "project-selection", "variants"),  # board revisions: loaded with every command (read-only gate)
     # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).
-    "assembly": _app("packages/assemblies/assembly", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry"),
-    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "collision-3d", "geometry-material", "part-models"),
-    "assembly-release": _app("packages/assemblies/assembly-release", "assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"),
+    "assembly-cable": _app("packages/assemblies/assembly-cable", "revision-store", "net-intent", "geometry"),
+    "assembly": _app("packages/assemblies/assembly", "assembly-cable", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry"),
+    "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
+    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),
+    "assembly-cable-sheet": _app("packages/assemblies/assembly-cable-sheet", "assembly-cable", "bom"),
+    "assembly-release": _app("packages/assemblies/assembly-release", "assembly", "assembly-cable-sheet", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"),
     "assembly-jobs": _app("packages/assemblies/assembly-jobs", "jobs", "assembly", "format-2-closure", "format-2-models"),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),

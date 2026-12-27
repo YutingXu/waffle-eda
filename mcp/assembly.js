@@ -42,8 +42,9 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const source = (model, ref, arg) => one(model.sources.values(), ref, arg, "board source", LISTED);
   const instance = (model, ref, arg) => one(model.instances.values(), ref, arg, "installed board", LISTED);
   const mate = (model, ref, arg) => one(model.mates.values(), ref, arg, "connection", LISTED);
+  const cable = (model, ref, arg) => one(model.cables.values(), ref, arg, "cable", LISTED), installed = (model, ref, arg) => one(model.runs.values(), ref, arg, "installed cable", LISTED);
   const anyRow = (model, ref, arg) => model.interfaces.get(ref) || model.problems.find(p => p.id === ref) ||
-    one([...model.sources.values(), ...model.instances.values(), ...model.mates.values()], ref, arg, "row", LISTED);
+    one([model.sources, model.instances, model.mates, model.cables, model.runs].flatMap(rows => [...rows.values()]), ref, arg, "row", LISTED);
   // The selection of an installed board, for its interfaces, or why it cannot be read.
   function chosen(p, ref, arg) {
     const {id, name} = instance(S.read(p), ref, arg), {selected, missing} = S.select(p, children), hit = selected.find(s => s.path[0] === id);
@@ -169,14 +170,24 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return installed().filter(i => at.has(i.id) && !seen.has(i.source) && seen.add(i.source)).flatMap(i => at.get(i.id).interfaces.map(f => ({source: i.source, source_name: model.sources.get(i.source).name, interface: f.id, name: f.name,
         kept_in: f.project === undefined ? "child" : "product", contacts: f.contacts.map(({id, name, role = "", required}) => ({contact: id, name, role, required: required === true}))})));
     }
-    return report.rows.map(r => ({connection: model.mates.get(r.mate).name, ...r}));
+    if (section === "cables") return cables(p, model, report);
+    return [...report.rows.map(r => ({connection: model.mates.get(r.mate).name, ...r})), ...report.wires.map(w => ({connection: model.runs.get(w.run).name, ...w}))];
   }
+  // Each installed flat cable, its sockets numbered as they lie along it. proposal: what an unknown connector may be, with the reason, for
+  // the user to confirm. It is used nowhere.
+  const cables = (p, model, report) => report.cables.map(({run, cable: id, wiring, judged, plugs}) => {
+    const row = model.cables.get(id), {kind, ways, pitch, supply} = row;
+    return {name: model.runs.get(run).name, run, cable: {id, name: row.name, kind, ways, pitch, supply}, wiring, judged, ends: plugs.map((plug, k) => {
+      const {along, face, stripe, clamp} = row.ends.find(e => e.id === plug.end), asks = ["entry", "contacts", "first", "changed", "differ"].includes(plug.state);
+      return {number: k + 1, ...plug, along, face, stripe, clamp, ...(plug.instance && {board: model.instances.get(plug.instance)?.name}), ...(asks && {proposal: S.connector(p, children, [plug.instance, plug.interface], kind)})};
+    })};
+  });
   // The same product with another revision or variant, compared with it as it is. Nothing is kept.
   function tried(p, before, {id, revision, variant}) {
     const copy = {...p}, model = S.read(p), sources = [...model.sources.values()];
     // A child's only board often has the child's name. A revision then means the source, as in update_revision.
     const row = variant !== undefined ? instance(model, id, "try.id") : anyRow({...model, instances: new Map(sources.some(s => s.name === id) ? [] : model.instances)}, id, "try.id");
-    if (row.type === "mate") fail("try.id: " + quote(id) + " is a connection. Name a board source or an installed board.");
+    if (["mate", "cable", "run"].includes(row.type)) fail("try.id: " + quote(id) + " is a connection or a cable. Name a board source or an installed board.");
     apply(copy, {op: variant !== undefined ? "set" : "update_revision", id: row.type === "instance" && revision !== undefined ? row.source : row.id,
       ...(revision !== undefined && {revision, ...(row.type === "instance" && {instances: [row.id]})}), ...(variant !== undefined && {variant})}, "try");
     const after = S.report(copy, children), {complete, changes, added, gone} = S.compare(before, after);
@@ -189,14 +200,14 @@ globalThis.WaffleAssemblyHeadless = (() => {
     if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
     const names = new Map([...model.sources.values()].map(s => [s.id, s.name])), design = {sources: r.sources.map(s => ({...s, name: names.get(s.source)}))};
     const head = {complete: r.complete, blocking: countOf(r.findings).errors, findings: countOf(r.findings),
-      examined: {...G.Waffle.examined([], CHECKS, r.rows.length), sources: model.sources.size, instances: model.instances.size, connections: model.mates.size, not_checked: ["placement and clearance"]}};
+      examined: {...G.Waffle.examined([], CHECKS, r.rows.length + r.wires.length), sources: model.sources.size, instances: model.instances.size, connections: model.mates.size + model.runs.size, not_checked: ["placement and clearance"]}};
     if (a.attempt) {
       const {complete, counts, changes, findings} = tried(p, r, a.attempt), {items, total, next_offset} = ctx.page(changes, a);
       return {...head, complete, blocking: counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings}};
     }
     if (a.trace) {
       const at = contactOf(p, a.trace, "trace"), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
-      return {...head, untrusted_design_text: {...design, ...at, net: path.group?.members ?? null, rows: path.rows, through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
+      return {...head, untrusted_design_text: {...design, ...at, net: path.group?.members ?? null, rows: [...path.rows, ...path.wires], through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
     }
     let items = r.findings;
     if (section === "quantities" || section === "outputs") {
@@ -204,19 +215,21 @@ globalThis.WaffleAssemblyHeadless = (() => {
       head.complete &&= out.complete;
       head.build = a.build ?? 1;
       items = section === "outputs" ? out.jobs : out.parts;
-      if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, unplaced: out.unplaced, unlisted: out.unlisted});
+      if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, cables: out.cables, unplaced: out.unplaced, unlisted: out.unlisted});
     } else if (section === "clearance") {
       const fit = clearance(p, a.gap), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
       items = fit.findings;
       Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
       head.examined.not_checked = [];
-      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
+      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: G.WaffleAssemblyFit.cables(p, children, {propose: true}).cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (section !== "findings") items = table(p, model, r, section, a.uses);
     const shown = ctx.page(items, a);
     return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};
   }
 
   // ------------------------------------------------------------------ edits
+  const inOrder = row => G.WaffleAssemblyCable.inOrder(row.ends);
+  const endRow = (row, ref, arg) => inOrder(row).find((e, k) => e.id === ref || String(k + 1) === String(ref)) || fail(arg + ": " + row.name + " has no end " + quote(ref) + ". Give a number from 1 to " + row.ends.length + ", or an ID.");
   // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it.
   const EDITS = {
     add_board(p, {name, project, board, revision, variant}, at) {
@@ -263,6 +276,19 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const model = S.read(p), row = instance(model, id, at + ".id");
       return S.edit(p, {op: "place", instance: row.id, pose: G.WaffleAssemblyFit.seat(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height})});
     },
+    // The end of a cable is named by its number along it, or by its ID.
+    connect_cable(p, {id, name, like, cable: which, plugs}, at) {
+      const model = S.read(p), known = ref => ref === undefined ? undefined : installed(model, ref, at + (ref === id ? ".id" : ".like")), old = known(id), copy = known(like), made = which && typeof which === "object";
+      const row = made ? null : which === undefined ? model.cables.get((old || copy)?.cable) : cable(model, which, at + ".cable");
+      return S.edit(p, {op: "connect_cable", ...(old && {id: old.id}), ...(copy && {like: copy.id}), ...(name !== undefined && {name}), ...(which !== undefined && {cable: made ? which : row.id}),
+        ...(plugs && {plugs: plugs.map(({on, end, ...plug}, k) => (made && end !== undefined ? fail(at + ".plugs[" + k + "].end: The plugs of a new cable go in the order of its ends. Leave end out.") : {...plug, on: endOf(p, on, at + ".plugs[" + k + "].on").ids, ...(end !== undefined && row && {id: endRow(row, end, at + ".plugs[" + k + "].end").id})}))})}, children);
+    },
+    set_cable(p, {id, cable: values}, at) {
+      const row = cable(S.read(p), id, at + ".id"), ends = inOrder(row);
+      return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id}))})}}, children);
+    },
+    set_connector: (p, {connector, contact_side: contacts, kind, entry, first, source}, at) => S.edit(p, {op: "set_connector", on: endOf(p, connector, at + ".connector").ids, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, source}).filter(([, v]) => v !== undefined))}, children),
+    accept_wiring: (p, {id, wiring}, at) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring}, children),
     publish(p, {id, name, interface: which, contacts}, at) {
       const model = S.read(p), row = source(model, id, at + ".id"), {selected} = S.select(p, children), hit = selected.find(s => model.instances.get(s.path[0]).source === row.id);
       if (!hit) fail(at + ".id: The board of " + row.name + " cannot be read. " + (children.get(row.id)?.text || ""));
@@ -276,10 +302,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
     catch (error) { fail(error.message.startsWith(at) ? error.message : at + ": " + error.message); }
   }
   function edit({edits}, ctx) {
-    const p = ctx.mutable(), keys = new Set(edits.flatMap((e, k) => apply(p, e, "edits[" + k + "]").keys));
+    const p = ctx.mutable(), done = edits.map((e, k) => apply(p, e, "edits[" + k + "]")), keys = new Set(done.flatMap(d => d.keys)), notes = done.flatMap(d => d.notes || []);
     ctx.touched();
     const rows = [...keys].sort(text).map(key => ({id: key.slice(key.indexOf(".") + 1), type: p[key] ? p[key].type || "interface" : "removed", ...(p[key] && {name: p[key].name})}));
-    return {rows: rows.length, untrusted_design_text: {rows}};
+    return {rows: rows.length, untrusted_design_text: {rows, ...(notes.length && {notes})}};
   }
 
   // ------------------------------------------------------------------ quantities, board orders and release

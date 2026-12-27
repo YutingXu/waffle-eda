@@ -1,0 +1,177 @@
+"use strict";
+// The way of a flat cable (app/packages/assemblies/assembly-cable-route.js) and what the boards of a product make of it
+// (assembly-fit.js): the length it needs, its folds, its solids in 3D and STEP, and what it goes through.
+const assert = require("node:assert/strict");
+const C = require("../support/cable-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["step-export", "flex-fold", "step-import", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "assembly-cable-route", "assembly-fit"]) require(appFile(m + ".js"));
+const S = globalThis.WaffleAssembly, F = globalThis.WaffleAssemblyFit, R = globalThis.WaffleCableRoute, STEP = globalThis.WaffleSTEP, {header, slot, board, product} = C;
+const near = (a, b, e = 1e-6, why = "") => assert.ok([].concat(a).every((v, i) => Math.abs(v - [].concat(b)[i]) <= e), why + " " + JSON.stringify(a) + " is not " + JSON.stringify(b));
+const X = [1, 0, 0], Y = [0, 1, 0], minus = v => v.map(x => -x + 0), end = (p, t, w) => ({p, t, w}), r = 9.45, STOCK = {width: 12.7, thickness: .9, radius: r}, PI = Math.PI;
+// The area inside a loop of lines and arcs.
+function area(loop) {
+  return Math.abs(loop.reduce((n, {a, b, c, r, ccw}) => {
+    let s = (a[0] * b[1] - a[1] * b[0]) / 2;
+    if (c) { const turn = Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.atan2(a[1] - c[1], a[0] - c[0]), T = 2 * PI, d = ccw ? (turn % T + T) % T : -((-turn % T + T) % T); s += r * r * (d - Math.sin(d)) / 2; }
+    return n + s;
+  }, 0));
+}
+const volume = (way, stock) => R.solids(way, stock).reduce((n, {body: {loops, z0, z1}}) => n + area(loops[0]) * (z1 - z0), 0);
+
+// ------------------------------------------------------------------ the shortest way
+{
+  const A = end([0, 0, 10], X, Y), W = 12.7;
+  // Turns of the least radius, straights, and the width for each crease. The second was worked out by another router.
+  const cases = [["in line", end([90, 0, 10], X, Y), 90, 0], ["it arrives from behind", end([90, 0, 10], minus(X), Y), 121.68, 0, .01], ["one over the other", end([0, 0, 40], minus(X), Y), PI * r + (30 - 2 * r), 0],
+    ["a little to the side", end([90, 3, 10], X, Y), 90, 0], ["a step to the side", end([90, 40, 10], X, Y), 130, 2, .1], ["a step the other way", end([90, -40, 10], X, Y), 130, 2, .1], ["a small step", end([90, 6, 10], X, Y), 96, 2, .1],
+    ["turned by 90", end([120, 60, 10], Y, X), 180, 1, .1], ["turned by 90, the wires the other way", end([120, -60, 10], minus(Y), minus(X)), 180, 1, .1]];
+  for (const [name, B, length, creases, e = .01] of cases) {
+    const way = R.route(A, B, STOCK);
+    near(way.length, length, e, name);
+    assert.equal(way.creases, creases, name);
+    // Nothing of the cable is lost or counted twice, at its least length and with some to spare.
+    for (const w of [way, R.shaped(way, way.length + 17, [0, 0, 1])]) for (const mark of [0, 1.27]) near(volume(w, {...STOCK, mark}), w.length * W * .9, .5, name + ", volume");
+  }
+  assert.equal(R.route(A, end([90, 0, 10], X, minus(Y)), STOCK), null, "only a twist joins these");
+  assert.equal(R.route(A, end([90, 40, 10], X, minus(Y)), STOCK).creases, 2, "it turns back by two folds");
+  // Every way ends where it should, and none is shorter than the straight line. The same way back is as long.
+  let seed = 7;
+  const random = (a, b) => a + (seed = seed * 16807 % 2147483647) / 2147483647 * (b - a);
+  for (let i = 0; i < 400; i++) {
+    const h = random(0, 2 * PI), t = [Math.cos(h), 0, Math.sin(h)], B = end([random(-100, 100), 0, random(-40, 60)], t, Y), way = R.route(A, B, STOCK), last = R.trace(way.runs.at(-1)).at(-1);
+    near([...last.p, ...last.t], [...B.p, ...t], 1e-6, "the end");
+    assert.ok(way.length >= Math.hypot(B.p[0], B.p[2] - 10) - 1e-9);
+    near(R.route(end(B.p, minus(t), Y), end(A.p, minus(X), Y), STOCK).length, way.length, 1e-6, "back");
+  }
+  // It goes straight on first when asked.
+  const led = R.route(A, end([90, 0, 40], X, Y), STOCK, [20, 5]);
+  near(R.trace(led.runs[0]).at(-1).p, [20, 0, 10]);
+  assert.ok(led.length > R.route(A, end([90, 0, 40], X, Y), STOCK).length);
+}
+
+// ------------------------------------------------------------------ between boards that stand somewhere
+const TEN = header(10), kinds = r => r.findings.filter(f => f.kind.startsWith("cable") || f.reason === "cable").map(f => f.kind + "/" + f.reason);
+// Two boards of 60 x 40 with a header in the middle, and a ribbon between them.
+function ribbon(at, turn, ends = [{}, {}], {def = TEN, says = {entry: "up"}, cable = {}, boards = [{}, {}], plugs = [{}, {}]} = {}) {
+  const q = product({A: board("A", def, [], boards[0]), B: board("B", def, [], boards[1])});
+  q.place("A", [0, 0, 0]);
+  if (at) q.place("B", at, turn);
+  if (says) for (const n of ["A", "B"]) q.describe(n, says);
+  q.run = q.cable("W1", {kind: "ribbon", ...cable}, ["A", "B"].map((n, i) => [n, {face: "back", stripe: "first", ...ends[i]}, plugs[i]]));
+  q.fit = o => F.clearance(q.p, q.children, o);
+  q.length = o => F.cables(q.p, q.children, o);
+  return q;
+}
+{
+  const long = (length, more) => ribbon([100, 0, 0], [0, 0, 0], [{along: 0}, {along: length}], more), span = q => q.length().cables[0].spans[0];
+  // needs: from one socket to the other. A finding for each thing the user has to know, and nothing when it fits.
+  for (const [length, more, expected] of [[120, {}, []], [80, {}, ["cable-length/short"]], [101, {}, ["cable-length/tight"]], [104, {cable: {tolerance: [2, 2]}}, ["cable-length/tight"]], [106, {cable: {tolerance: [2, 2]}}, []]]) {
+    const q = long(length, more);
+    assert.deepEqual(kinds(q.fit()), expected, length + " mm");
+    assert.deepEqual([span(q).needs, span(q).has, span(q).spare, span(q).creases], [100, length, length - 100, 0]);
+  }
+  assert.equal(long(80).fit().findings.find(f => f.reason === "short").severity, "Error");
+  const missing = ribbon([100, 0, 0], [0, 0, 0]);
+  assert.match(missing.fit().findings.find(f => f.kind === "cable-length").text, /It needs 100 mm\. 110 mm would leave some to spare\.$/);
+  // Both faces of the cable are tried. The shortest way is proposed, and then it fits.
+  const wrong = long(120, {}), cable = wrong.row(wrong.row(wrong.run).cable);
+  wrong.edit({op: "set_cable", id: cable.id ?? wrong.row(wrong.run).cable, values: {ends: cable.ends.map(e => ({...e, face: "front"}))}});
+  const {proposals: [best], spans: [now]} = wrong.length({propose: true}).cables[0];
+  assert.ok(now.needs > 150, "it leaves to the wrong side");
+  assert.deepEqual([Object.values(best.faces), best.needs, Object.values(best.along)], [["back", "back"], [100], [0, 110]]);
+  // Turning the product as a whole changes nothing.
+  const whole = ribbon([0, 100, 0], [0, 0, 90]);
+  whole.place("A", [0, 0, 0], [0, 0, 90]);
+  near(span(whole).needs, 100, .05);
+  // Boards turned to each other, and one to the side: a fold is told with what to ask.
+  const folded = ribbon([100, 25, 0], [0, 0, 0], [{along: 0}, {along: 150}]).fit(), fold = folded.findings.find(f => f.reason === "folds");
+  assert.deepEqual([fold.severity, fold.values], ["Hint", [2]]);
+  assert.match(fold.text, /Ask the cable maker whether this cable may be creased\./);
+  assert.deepEqual(kinds(ribbon([160, -40, 0], [0, 0, 180], [{along: 0}, {along: 150}]).fit()), ["cable-route/twist"]);
+}
+// ---- a missing fact makes the check incomplete, and is named
+{
+  const reason = q => { const r = q.fit(), f = r.findings.find(f => f.reason === "cable"); assert.equal(r.complete, false); assert.equal(f.kind, "fit-unchecked"); return r.cables[0].spans[0].reason; };
+  assert.equal(reason(ribbon([100, 0, 0], [0, 0, 0], undefined, {says: null})), "entry");
+  assert.equal(reason(ribbon(null)), "position");
+  assert.equal(reason(ribbon([100, 0, 0], [0, 0, 0], [{face: undefined}, {}])), "face");
+  assert.equal(reason(ribbon([100, 0, 0], [0, 0, 0], [{stripe: undefined}, {}])), "wires");
+  const three = product({A: board("A", TEN), B: board("B", TEN), C: board("C", TEN)});
+  ["A", "B", "C"].forEach((n, i) => three.place(n, [i * 100, 0, 0]).describe(n, {entry: "up"}));
+  const run = three.cable("W1", {kind: "ribbon"}, ["A", "B", "C"].map((n, i) => [n, {face: "back", stripe: "first", along: i * 120}])), spans = () => F.cables(three.p, three.children).cables[0].spans.map(s => s.reason ?? s.needs);
+  assert.deepEqual(spans(), [100, 100]);
+  const id = three.row(run).cable, clamped = i => three.edit({op: "set_cable", id, values: {ends: three.row(id).ends.map((e, k) => { const {clamp, ...rest} = e; return k === i ? {...rest, clamp: true} : rest; })}});
+  clamped(1);
+  assert.deepEqual(spans(), ["clamp", "clamp"]);
+  // A strain relief on the first socket leads the cable back over it: half a turn more.
+  clamped(0);
+  assert.ok(spans()[0] > 100 + PI * 9 - 1 && spans()[1] === 100, spans().join());
+  assert.deepEqual(F.cables(C.build().product, new Map()), {cables: [], findings: []});
+}
+// ---- right-angle headers, boards on top of each other, and the edge of a board
+{
+  // The header looks over the left edge. The socket is in front of it, and the cable leaves up or down.
+  const side = faces => ribbon([0, 0, 40], [0, 0, 0], faces.map(face => ({face})), {says: {entry: "left"}}), straight = side(["front", "front"]), {spans: [s]} = straight.length().cables[0];
+  near(s.needs, 40, .05, "straight up from one to the other");
+  assert.match(straight.fit().findings.find(f => f.reason === "through").text, /^W1 goes through B \(the board\)/, "the header is in the middle of its board");
+  const round = side(["front", "back"]);
+  near(round.length({propose: true}).cables[0].proposals[0].needs, 40, .05);
+  assert.ok(round.length().cables[0].spans[0].needs > 60, "it comes down on the upper one");
+  // A board below the edge of the other: the cable goes on past the edge first.
+  const below = ribbon([100, 0, -60], [0, 0, 0], [{along: 0}, {along: 200}]);
+  assert.deepEqual(kinds(below.fit()), []);
+  const flat = ribbon([100, 0, 0], [0, 0, 0], [{along: 0}, {along: 200}], {boards: [{x: 5}, {x: 5}]});
+  assert.deepEqual(kinds(flat.fit()), []);
+}
+// ---- FFC: both types of cable are offered, and the end in the connector counts
+{
+  const def = slot(15), q = product({A: board("A", def, [], {y: 36}), B: board("B", def, [], {y: 36})});
+  // Pad 1 at the left, and the opening on the right hand from pad 1 to 15: over the lower edge of A, which is the upper one of B turned round.
+  q.place("A", [0, 0, 0]).place("B", [60, -110, 0], [0, 0, 180]);
+  for (const n of ["A", "B"]) q.describe(n, {entry: "right", contacts: "board"});
+  const run = q.cable("F1", {kind: "ffc"}, [["A", {face: "front"}], ["B", {face: "front"}]]), {cables: [c]} = F.cables(q.p, q.children, {propose: true});
+  near(c.width, 8); near(c.radius, 3);
+  // The rows are 38 mm apart: (-36) to (-110 + 36).
+  assert.deepEqual([c.spans[0].needs, c.spans[0].creases], [38, 0]);
+  const types = () => F.cables(q.p, q.children, {propose: true}).cables[0].proposals.map(p => [Object.values(p.faces).join(), p.creases]);
+  assert.deepEqual(types(), [["front,front", 0]], "the other type would have to be twisted here");
+  q.place("B", [90, -110, 0], [0, 0, 180]);
+  assert.deepEqual(types().sort(), [["front,back", 2], ["front,front", 2]]);
+  assert.equal(q.row(run).plugs.length, 2);
+}
+
+// ------------------------------------------------------------------ what it goes through
+{
+  // A tall block between the two headers.
+  const wall = C.component("WALL", ["1"]);
+  wall.footprint.bodies3d = [{type: "extruded", side: "Top", ownerSide: "Top", minZ: 0, maxZ: 20, sourceRecord: "body", rings: [[[-2, -15], [2, -15], [2, 15], [-2, 15]]]}];
+  const between = C.project("Wall", [C.placed(wall, "K1", 20, 20, {})], [wall], 40), q = product({A: board("A", TEN), B: board("B", TEN), Wall: between});
+  q.place("A", [0, 0, 0]).place("B", [140, 0, 0]).place("Wall", [80, 0, 0]);
+  for (const n of ["A", "B"]) q.describe(n, {entry: "up"});
+  q.cable("W1", {kind: "ribbon"}, [["A", {face: "back", stripe: "first", along: 0}], ["B", {face: "back", stripe: "first", along: 160}]]);
+  // With 20 mm to spare it bows up over the block. With none it goes through it.
+  assert.deepEqual(kinds(F.clearance(q.p, q.children)), []);
+  const cable = Object.values(q.p).find(r => r?.type === "cable"), id = Object.keys(q.p).find(k => q.p[k] === cable).slice(9);
+  q.edit({op: "set_cable", id, values: {ends: cable.ends.map((e, i) => ({...e, along: i * 140}))}});
+  const [told] = F.clearance(q.p, q.children).findings.filter(f => f.reason === "through");
+  assert.match(told.text, /^W1 goes through Wall \(K1\) as it is drawn, by at least /);
+  assert.deepEqual([told.severity, told.ends[0].instance, told.ends[0].ref], ["Warning", q.id("Wall"), "K1"]);
+}
+
+// ------------------------------------------------------------------ 3D and STEP
+{
+  const q = ribbon([100, 25, 0], [0, 0, 0], [{along: 0}, {along: 150}]), [cable] = F.cableBodies(q.p, q.children), count = kind => cable.parts.filter(p => p.kind === kind).length;
+  assert.deepEqual([cable.name, count("socket"), count("mark") > 0], ["W1", 2, true]);
+  // The strip and its marked conductor have the volume of the cable at its length as made.
+  const solid = cable.parts.filter(p => p.kind !== "socket").reduce((n, {body}) => n + area(body.loops[0]) * (body.z1 - body.z0), 0);
+  near(solid / 12.7 / .9, 150, .1);
+  const model = {name: "Product", frame: "The frame of the product", options: {}, board: {bodies: [], holes: [], color: [0, 0, 0]}, parts: cable.parts, layers: [], missing: []}, mesh = STEP.mesh(model);
+  assert.equal(mesh.parts.length, cable.parts.length);
+  // Of the mesh: the marked conductor is at pad 1 of both boards, and the cable starts 10 mm over the board.
+  const world = p => { const out = []; for (let i = 0; i < p.positions.length; i += 3) out.push(globalThis.WaffleGeometry.affine3D.point(p.matrix, [...p.positions.slice(i, i + 3)])); return out; };
+  const marked = mesh.parts.filter((_, i) => cable.parts[i].kind === "mark").flatMap(world), first = marked.filter(p => p[0] < 31), last = marked.filter(p => p[0] > 129);
+  for (const [points, y] of [[first, -20], [last, 5]]) assert.ok(points.length && points.every(p => p[1] > y + 5.07 && p[1] < y + 6.36), "conductor 1 is on the side of pad 1");
+  const file = STEP.step(model), text = typeof file === "string" ? file : file.text, parsed = STEP.parse(text), of = type => [...parsed.entities.values()].filter(e => e.type === type).length;
+  assert.equal(of("MANIFOLD_SOLID_BREP"), cable.parts.length);
+  assert.ok([...parsed.entities.values()].some(e => e.type === "PRODUCT" && JSON.stringify(e.args).includes("W1")), "one product with the name of the run");
+}
+console.log("assembly-cable-route: ok");

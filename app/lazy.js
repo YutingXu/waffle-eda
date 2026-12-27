@@ -475,9 +475,9 @@ globalThis.WaffleLazy = (() => {
   register("WaffleProjectSelection", {scripts: ["kernel/model/project-selection.js"], deps: ["WaffleRevisionStore"]});
   register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleProjectSelection"]});
   // Product assemblies: the boards of other projects a product is made of, and how their contacts meet (assembly.js).
-  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings"]});
-  register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
-  register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup", "WafflePartModels"]});
+  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent"]});
+  register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-cable-route.js", "packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
+  register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-cable-sheet.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleBOM", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup", "WafflePartModels"]});
   // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
   register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleJobs"]});
   register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});

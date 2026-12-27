@@ -57,7 +57,28 @@ CONTACTS = dict(commands.CONTACTS, description="publish: as for run_command publ
 # What each edit needs and what else it takes.
 EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant")), "set": (("id",), ("name", "variant", "path")), "remove": (("id",), ()),
          "connect": (("from", "to"), ("id", "name", "pins", "harness")), "copy_pairing": (("id", "copies"), ()),
-         "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("id", "name", "contacts"), ("interface",))}
+         "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("id", "name", "contacts"), ("interface",)),
+         "connect_cable": ((), ("id", "name", "like", "cable", "plugs")), "set_cable": (("id", "cable"), ()), "set_connector": (("connector",), ("kind", "entry", "contact_side", "first", "source")),
+         "accept_wiring": (("id", "wiring"), ())}
+BOUGHT = {"comment": S(1024), "mpn": S(1024), "manufacturer": S(1024)}
+MM = {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}
+FACTS = {"entry": {"enum": ["up", "left", "right", None]}, "contact_side": {"enum": ["board", "away", "left", "right", "both", None]}}
+CABLE = {"type": ["string", "object"], "minLength": 1, "maxLength": 160, "additionalProperties": False, "description": "connect_cable: a cable of this product by ID or name, or a new one. set_cable: the fields to change; null takes one away.", "properties": {
+    "kind": {"enum": ["ribbon", "ffc"]}, "name": S(160, minLength=1),
+    "ways": {"type": "integer", "minimum": 2, "maximum": 100, "description": "Omitted: read from the pads of the first connector."}, "pitch": dict(MM, maximum=100, description="mm between conductors, 1.27 for the usual ribbon. Omitted: read from the pads."),
+    "supply": {"enum": ["parts", "drawing", "ready"], "description": "Made here from its parts, made by a cable maker to the drawing in the release, or bought ready (then bought has its part number)."},
+    "ends": {"type": "array", "minItems": 2, "maxItems": 16, "description": "The whole list of sockets, or the two ends of an FFC. Leave out what is not known: the report asks for it.", "items": {"type": "object", "additionalProperties": False, "properties": {
+        "id": S(36, minLength=1, description="ID of an end that is there. Omitted in set_cable: the end at this place."), "along": {"type": "number", "minimum": -1000000, "maximum": 1000000, "description": "Place along the cable in mm. The length is the distance of the outer ones."},
+        "face": {"enum": ["front", "back"], "description": "Ribbon: the face the socket is pressed on. FFC: the face with the bare contacts, so equal faces are a same-side cable. front is the face seen when the cable runs to the right with conductor 1 at the top."},
+        "stripe": {"enum": ["first", "last"], "description": "Ribbon: contact 1 of the socket is at conductor 1 (the marked edge) or at the last one."},
+        "clamp": {"const": True, "description": "A strain relief leads the cable back over the socket."}, "part": {"type": "object", "additionalProperties": False, "properties": BOUGHT}}}},
+    "ribbon": {"type": ["object", "null"], "additionalProperties": False, "properties": dict(BOUGHT, thickness=MM, radius=dict(MM, description="Least bend radius of the maker in mm."))},
+    "bought": {"type": ["object", "null"], "additionalProperties": False, "properties": BOUGHT},
+    "tolerance": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2, "description": "mm the cable may be shorter and longer."}, "note": {"type": ["string", "null"], "maxLength": 4000}}}
+PLUGS = {"type": "array", "minItems": 1, "maxItems": 16, "description": "connect_cable: what each end is plugged into, in the order of the ends.", "items": {"type": "object", "additionalProperties": False, "required": ["on"], "properties": {
+    "on": END, "end": {"type": ["integer", "string"], "maxLength": 36, "description": "Which end, by its number along the cable or its ID. Omitted: the next one."},
+    "turned": {"const": True, "description": "Plugged the wrong way round, where no key stops it."}, "behind": {"const": True, "description": "Plugged on the pins from the other side of the board."},
+    "contacts": {"enum": ["board", "away", "left", "right"], "description": "For a connector with contacts on both sides: the one this cable touches."}}}}
 
 
 def tools(T, edit, page):
@@ -86,11 +107,17 @@ def tools(T, edit, page):
         "connection": dict(NAME, description="seat: a connection without a harness."),
         "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts (default 0)."},
         "interface": dict(NAME, description="publish: the one to change, when name is new."),
-        "contacts": CONTACTS}}
-    T.append(("assembly_report", "Report on a product made of boards of other Waffle projects. section: findings (default), instances, interfaces, connections, quantities, outputs (PCB orders) "
+        "contacts": CONTACTS,
+        "like": dict(NAME, description="connect_cable: the installed cable to repeat at the places in plugs, with its turns and accepted wiring."), "cable": CABLE, "plugs": PLUGS,
+        "connector": dict(END, description="set_connector: [installed board, interface]."), "kind": {"enum": ["ribbon", "ffc"]},
+        "entry": dict(FACTS["entry"], description="Where the plug or cable goes in, seen on the side the part is on, from pad 1 to the last pad."),
+        "contact_side": dict(FACTS["contact_side"], description="FFC: where the contacts of the connector are. board: towards the board (bottom contact)."),
+        "first": {"type": ["string", "null"], "maxLength": 160, "description": "The pad that contact 1 comes to."}, "source": S(1024, minLength=1, description="Where this was read, such as a datasheet page."),
+        "wiring": S(64, minLength=1, description="accept_wiring: the wiring of this cable in assembly_report section cables.")}}
+    T.append(("assembly_report", "Report on a product made of boards of other Waffle projects. section: findings (default), instances, interfaces, connections, cables (ribbons and FFCs), quantities, outputs (PCB orders) "
               "or clearance (boards with a position). uses lists where a child is installed, trace follows one contact, try compares with another revision or variant. "
               "complete: false means that something could not be read or compared, so no finding does not mean that all is well. With try, blocking and findings count those of the changed product." + AU.UNTRUSTED_NOTE,
-              dict(section={"enum": ["findings", "instances", "interfaces", "connections", "quantities", "outputs", "clearance"]},
+              dict(section={"enum": ["findings", "instances", "interfaces", "connections", "cables", "quantities", "outputs", "clearance"]},
                    uses=S(256, minLength=1, description="A child by project ID, or a board source by ID or name."),
                    trace=dict(CONTACT, description="[installed board, interface, contact]; the interface may be left out when the board has one."),
                    **{"try": {"type": "object", "additionalProperties": False, "required": ["id"], **AU.needs("revision", "variant", only=True), "properties": {
@@ -99,7 +126,8 @@ def tools(T, edit, page):
                    gap={"type": "number", "minimum": 0, "maximum": 1000, "description": "clearance: least distance in mm (default 1)."}, **page), [], "read"))
     T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. Edits run in order, all or none, and take IDs or names of "
               "assembly_report. remove also takes away what depends on the row; connect with id replaces a connection; seat works out a position from the contacts of a connection; "
-              "publish keeps contacts here for a board released without them. The other projects are never changed." + AU.UNTRUSTED_NOTE,
+              "publish keeps contacts here for a board released without them. connect_cable installs a ribbon or an FFC, whose wires follow from the cable, the pads and the connectors. set_connector records what no drawing tells "
+              "about a connector: ask the user for a fact the report calls not known, and never guess it. set_cable changes a cable everywhere it is installed. The other projects are never changed." + AU.UNTRUSTED_NOTE,
               dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": entry}, **edit), ["edits"], "edit"))
     T.append(("release_assembly", "Make the release packages of every board of a product, with its connections and quantities, in <project>-outputs/releases/. Boards must be at released revisions, "
               "and every check must pass or have an override. dry_run writes nothing and returns the board orders and checks: ready means that nothing stops the release, complete that "

@@ -1011,6 +1011,6 @@ globalThis.WaffleBOM = (() => {
 
   // The dialog (bom-ui.js) also uses localQueryMatches, viewVariant, gridDefaults, sortList, dnpValue and previousMismatchOrder.
   return {collect, combine, isDnp, optimise, applyOptimisation, columns, build, filterRows, prepareSearch, queryMatches, localQueryMatches, rowHints, prepare, prepareReport, report, views, findView, saveView, deleteView, normaliseView, viewSettings,
-    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xlsxFiles, xlsx, html, printable, fileName,
+    viewVariant, gridDefaults, sortList, editable: editableKey, planEdit, applyChanges, dnpValue, tsv, field, statusText: STATUS_TEXT, compress, naturalCompare, csv, csvCell, xml, xlsxFiles, xlsx, html, printable, fileName,
     previousMismatchOrder, defaults: {columns: defaultColumns, groupBy: defaultGroups}};
 })();

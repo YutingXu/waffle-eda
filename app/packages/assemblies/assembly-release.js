@@ -4,7 +4,7 @@
 // Children are only read. children is the Map of assembly.js. It throws for what a caller asked wrongly and for a
 // release that must not be made. What a file holds comes back as a row, and a total that lacks something says so.
 //
-//   quantities(product, children, build) -> {complete, build, own, unplaced, boards, parts, harness}
+//   quantities(product, children, build) -> {complete, build, own, unplaced, boards, parts, harness, cables}
 //   plan(product, children, build, options) -> {complete, jobs: [Job]}
 //   tables(product, children, {build, date}) -> {connections, quantities}, for WaffleBOM.csv, xlsx, html and printable
 //   gate(product, children, options)     -> [{id, label, status, summary, overridable, items, more, job?, carried?, incomplete?}], for
@@ -21,7 +21,7 @@
 // A child may also have {provenance, notes}: the import data its exporters need (WaffleImportSidecars.manufacturingProvenance),
 // as for a release of the child itself, and what of it could not be read.
 globalThis.WaffleAssemblyRelease = (() => {
-  const G = globalThis, A = G.Waffle, S = G.WaffleAssembly, R = G.WaffleRelease, J = G.WaffleOutputJobs, B = G.WaffleBOM;
+  const G = globalThis, A = G.Waffle, S = G.WaffleAssembly, R = G.WaffleRelease, J = G.WaffleOutputJobs, B = G.WaffleBOM, Sheet = G.WaffleCableSheet;
   const PRESET = "Generic fab + assembly", REFERENCED = "Children are referenced, not included.";
   const fail = message => { throw Error(message); };
   const add = (map, key, make) => { let value = map.get(key); if (value === undefined) map.set(key, value = make()); return value; };
@@ -85,12 +85,14 @@ globalThis.WaffleAssemblyRelease = (() => {
   // unplaced: [{source, name, revision, refs}], schematic parts of a child that are on none of its boards. They are not counted either.
   // unlisted: the same for parts on an installed board that its schematic does not have. Without them the quantities are not complete.
   // boards:  [{job, source, name, revision, variant, each, quantity, instances}]
-  // parts:   [{comment, footprint, mpn, manufacturer, each, quantity, uses: [{instance, refs} | {mate, quantity}]}]
+  // parts:   [{comment, footprint, mpn, manufacturer, each, quantity, uses: [{instance, refs} | {mate, quantity} | {run, quantity}]}]
   // harness: [{mate, name, wires, quantity}]
+  // cables:  [{cable, name, supply, text, length: mm between the outer sockets or tips of one | null, cut: mm of ribbon or FFC in one | null, each, quantity, runs}], the flat cables that are installed. One that is
+  //          bought ready is a line of parts. The parts of one that is made here are lines too. Of one made to drawing nothing else is ordered.
   function quantities(product, children, build) { return counted(product, build, jobsOf(product, children, build)); }
   function counted(product, build, {complete, jobs, selected, designs}) {
-    const lines = new Map(), {clean} = A.partParameters, FIELDS = ["comment", "footprint", "mpn", "manufacturer"], harness = [];
-    const line = part => { const row = Object.fromEntries(FIELDS.map(k => [k, clean(part[k])])); return add(lines, JSON.stringify(Object.values(row)), () => ({...row, each: 0, uses: []})); };
+    const lines = new Map(), {clean} = A.partParameters, FIELDS = ["comment", "footprint", "mpn", "manufacturer"], harness = [], flat = cablesOf(product);
+    const line = (part, apart = null) => { const row = Object.fromEntries(FIELDS.map(k => [k, clean(part[k])])); return add(lines, JSON.stringify([...Object.values(row), apart]), () => ({...row, each: 0, uses: []})); };
     const placed = selected.map(s => ({id: s.path[0], project: s.owner, revision: s.revision?.id, variant: s.variant?.id ?? null, board: s.board}));
     const bom = G.WaffleRevisions.bom({id: product.id, name: product.name, documents: [], library: []}, {designs, children: s => s.path.length ? [] : placed});
     for (const l of bom.lines) {
@@ -107,17 +109,37 @@ globalThis.WaffleAssemblyRelease = (() => {
         row.uses.push({mate, quantity: part.quantity});
       }
     }
+    for (const {row, runs} of flat) for (const part of partsOf(row)) {
+      // Without a number nothing says that two cables bought ready are the same.
+      const l = line(part, row.supply === "ready" && !part.mpn ? row.id : null);
+      l.each += runs.length;
+      for (const {id: run} of runs) { const use = l.uses.find(u => u.run === run); if (use) use.quantity++; else l.uses.push({run, quantity: 1}); }
+    }
     const [unplaced, unlisted] = [bom.unplacedOccurrences, bom.unlistedOccurrences].map(list => jobs.map(({source, name, revision, variants}) => {
       const mine = new Set(variants.flatMap(v => v.instances));
       return {source, name, revision, refs: [...new Set(list.filter(o => mine.has(o.path[0])).map(o => o.ref))].sort(natural)};
     }).filter(u => u.refs.length));
     return {complete: complete && !unlisted.length, build, own: ownParts(product), unplaced, unlisted,
       boards: jobs.flatMap(j => j.variants.map(v => ({job: j.key, source: j.source, name: j.name, revision: j.revision, variant: v.id === null ? null : {id: v.id, name: v.name}, each: v.instances.length, quantity: v.quantity, instances: v.instances}))),
-      parts: [...lines.values()].map(l => ({...l, quantity: l.each * build})).sort((a, b) => FIELDS.reduce((d, k) => d || natural(a[k], b[k]), 0)), harness};
+      parts: [...lines.values()].map(l => ({...l, quantity: l.each * build})).sort((a, b) => FIELDS.reduce((d, k) => d || natural(a[k], b[k]), 0)), harness,
+      cables: flat.map(({row, runs}) => ({cable: row.id, name: row.name, supply: row.supply, text: Sheet.describe(row), length: lengthOf(row), cut: Sheet.cutOf(row), each: runs.length, quantity: runs.length * build, runs: runs.map(r => r.id)}))};
+  }
+  // The flat cables that are installed: [{row, runs}], by name.
+  function cablesOf(product) {
+    const {cables, runs} = S.read(product), on = new Map();
+    for (const run of runs.values()) add(on, run.cable, () => []).push(run);
+    return [...on].filter(([id]) => cables.has(id)).map(([id, list]) => ({row: cables.get(id), runs: list.sort((a, b) => natural(a.name, b.name) || order(a.id, b.id))})).sort((a, b) => natural(a.row.name, b.row.name) || order(a.row.id, b.row.id));
+  }
+  const lengthOf = ({ends}) => ends.some(e => e.along === undefined) ? null : Math.max(...ends.map(e => e.along)) - Math.min(...ends.map(e => e.along));
+  // What is ordered for one cable. A part that nobody chose is named by what it must be.
+  function partsOf(row) {
+    if (row.supply === "ready") return [{...row.bought, comment: (row.bought?.mpn ? "" : row.name + ", ") + (row.bought?.comment || Sheet.describe(row))}];
+    if (row.supply === "drawing") return [];
+    return [...(row.kind === "ribbon" ? row.ends.map(({part}) => ({...part, comment: part?.comment || "IDC socket, " + row.ways + " ways"})) : []), {...row.ribbon, comment: [row.ribbon?.comment, Sheet.describe(row)].filter(Boolean).join(", ")}];
   }
 
   // ------------------------------------------------------------------ tables
-  const STATE = {joined: "Connected", through: "Connected through a part", open: "Open", unknown: "Not checked"};
+  const STATE = {joined: "Connected", through: "Connected through a part", open: "Open", unknown: "Not checked", unused: "Not used"};
   const UNREAD = "a row or a board of this product could not be read.", UNLISTED = "On the board but not in its schematic, and not included.";
   const refsOf = list => [...new Set(list.map(u => revised(u) + ": " + B.compress(u.refs)))].join("; ") + ". ";
   // lacks: what the table does not have, said in its first rows.
@@ -132,20 +154,32 @@ globalThis.WaffleAssemblyRelease = (() => {
     return tablesOf(product, chosen, S.report(product, children), counted(product, build, chosen), at);
   }
   function tablesOf(product, {selected, complete}, report, amounts, date) {
-    const {instances, mates, interfaces} = S.read(product), nameOf = id => instances.get(id)?.name ?? "Removed board";
+    const {instances, mates, runs, interfaces} = S.read(product), nameOf = id => instances.get(id)?.name ?? "Removed board";
     // Each board by the interfaces of its own revision, which may have another name than in another one.
     const faces = new Map(selected.map(s => [s.path[0], new Map(s.interfaces.map(f => [f.id, f]))]));
     const end = e => [nameOf(e.instance), (faces.get(e.instance) ?? interfaces).get(e.interface)?.name ?? "", e.name ?? "", e.role ?? "", e.ref === undefined ? "" : e.ref + "." + e.terminal, e.net ?? ""];
     const ENDS = ["board", "connector", "contact", "role", "pin", "net"], heads = side => ENDS.map(k => [side + k, side + " " + k]);
     const wires = report.rows.map(r => [mates.get(r.mate).name, ...end(r.from), mates.get(r.mate).harness?.parts.find(p => p.id === r.via)?.comment ?? "", ...end(r.to), STATE[r.state], r.reason ?? ""]);
-    const uses = l => l.uses.map(u => u.mate ? mates.get(u.mate).name + (u.quantity > 1 ? " (" + u.quantity + ")" : "") : nameOf(u.instance) + " " + B.compress(u.refs)).sort(natural).join("; ");
+    // A conductor of a flat cable has a line for each plug after the first: from the one before it, or from the last one that it does join. The
+    // state is that of the two ends of the line. The table has the column of the wires only then.
+    const flat = report.wires.length > 0, blank = ENDS.map(() => ""), plugged = new Map(report.cables.map(c => [c.run, c.plugs.map((p, i) => p.instance ? i : -1).filter(i => i >= 0)]));
+    if (flat) for (const row of wires) row.splice(1, 0, "");
+    for (const w of report.wires) {
+      const at = plugged.get(w.run), told = w.state === "joined" || w.state === "open", cells = i => w.ends[i] ? end(w.ends[i]) : blank;
+      at.slice(1).forEach((to, k) => {
+        const from = (told ? at.slice(0, k + 1).findLast(i => !w.lacks[i]) : undefined) ?? at[k], why = told ? w.lacks[from] ?? w.lacks[to] : w.reason ?? null;
+        wires.push([runs.get(w.run).name, w.wire, ...cells(from), "", ...cells(to), STATE[told ? why ? "open" : "joined" : w.state], why ?? ""]);
+      });
+    }
+    const uses = l => l.uses.map(u => u.mate || u.run ? (mates.get(u.mate) ?? runs.get(u.run)).name + (u.quantity > 1 ? " (" + u.quantity + ")" : "") : nameOf(u.instance) + " " + B.compress(u.refs)).sort(natural).join("; ");
     return {
-      connections: sheet(product, "Connections", date, report.complete ? [] : [UNREAD], [["connection", "Connection"], ...heads("From"), ["via", "Through"], ...heads("To"), ["state", "State"], ["reason", "Reason"]],
+      connections: sheet(product, "Connections", date, report.complete ? [] : [UNREAD], [["connection", "Connection"], ...(flat ? [["wire", "Wire", true]] : []), ...heads("From"), ["via", "Through"], ...heads("To"), ["state", "State"], ["reason", "Reason"]],
         wires.map((row, i) => [row, i]).sort(([a, i], [b, j]) => natural(a[0], b[0]) || i - j).map(([row]) => row)),
       quantities: sheet(product, "Quantities", date, [...(complete ? [] : [UNREAD]), ...(amounts.unlisted.length ? [refsOf(amounts.unlisted) + UNLISTED] : [])], [["type", "Type"], ["item", "Item"], ["footprint", "Footprint"], ["mpn", "Manufacturer part number"], ["manufacturer", "Manufacturer"],
         ["each", "Per product", true], ["quantity", "Quantity", true], ["uses", "Used on"]], [
         ...amounts.boards.map(b => ["Board", revised(b) + (b.variant ? " (" + b.variant.name + ")" : ""), "", "", "", b.each, b.quantity, b.instances.map(nameOf).sort(natural).join("; ")]),
         ...amounts.harness.map(h => ["Harness", h.name, "", "", "", 1, h.quantity, mates.get(h.mate).name]).sort((a, b) => natural(a[1], b[1]) || natural(a[7], b[7])),
+        ...amounts.cables.filter(c => c.supply !== "ready").map(c => ["Cable", c.name + ", " + c.text + (c.supply === "drawing" ? ", to drawing" : "") + (c.supply === "parts" && c.cut !== null ? ". " + Math.round(c.cut * c.quantity) / 1000 + " m in all" : ""), "", "", "", c.each, c.quantity, c.runs.map(id => runs.get(id).name).join("; ")]),
         ...amounts.parts.map(l => ["Part", l.comment, l.footprint, l.mpn, l.manufacturer, l.each, l.quantity, uses(l)])])
     };
   }
@@ -153,13 +187,14 @@ globalThis.WaffleAssemblyRelease = (() => {
   // ------------------------------------------------------------------ the gate
   const LABEL = Object.freeze({"row-unreadable": "Rows of the assembly", "child-unavailable": "Boards that cannot be read", "child-unreleased": "Unreleased boards", "child-newer": "Newer revisions",
     "source-unused": "Boards that are not installed", "child-nested": "Boards with an assembly of their own", "contact-missing": "Missing contacts", "contact-open": "Open contacts", "contact-twice": "Contacts used twice", "role-mismatch": "Contact roles",
-    "nets-joined": "Nets joined outside a board", "pin-conflict": "Pin types", "pose-unresolved": "Board positions", "contact-apart": "Contacts that do not meet", "boards-collide": "Collisions",
+    "nets-joined": "Nets joined outside a board", "pin-conflict": "Pin types", "cable-plug": "Cable connectors", "cable-unknown": "Cable wiring not known", "cable-wiring": "Cable wiring", "cable-changed": "Accepted cable wiring", "cable-unjudged": "Cable wiring not judged", "cable-unused": "Cables that are not installed",
+    "cable-data": "Data for the cable maker", "cable-length": "Cable lengths", "cable-route": "Way of the cables", "pose-unresolved": "Board positions", "contact-apart": "Contacts that do not meet", "boards-collide": "Collisions",
     "boards-close": "Clearance between boards", "fit-unchecked": "Clearance not fully checked"});
   const row = (id, label, status, summary, more) => ({id, label, status, summary, overridable: true, items: [], more: 0, ...more});
   // The findings of the product itself, one row for each kind. A child that is not released is a hint in the report and
   // stops a release.
   function productRows(product, report, fit, {own, unplaced, unlisted}) {
-    const kinds = new Map(), rows = [], {instances, mates} = S.read(product);
+    const kinds = new Map(), rows = [], {instances, mates, runs} = S.read(product);
     for (const f of [...report.findings, ...(fit?.findings || [])]) add(kinds, f.kind, () => []).push(f);
     if (!instances.size) rows.push(row("boards", "Boards", "fail", "This product has no boards.", {overridable: false}));
     for (const kind of [...new Set([...Object.keys(LABEL), ...kinds.keys()])]) {
@@ -169,8 +204,15 @@ globalThis.WaffleAssemblyRelease = (() => {
       rows.push(row(kind, LABEL[kind] ?? kind, stops ? "fail" : "warn", found[0].text + (found.length > 1 ? " And " + (found.length - 1) + " more." : ""),
         {overridable: found.every(f => f.overridable), items: found.slice(0, 50).map(f => ({text: f.text, level: f.severity === "Error" ? "fail" : "warn", ends: f.ends})), more: Math.max(0, found.length - 50)}));
     }
-    if (!mates.size) rows.push(row("connections", "Connections", "skip", "This product has no connections, so none were checked."));
-    else if (report.complete && !report.findings.some(f => f.severity !== "Hint")) rows.push(row("connections", "Connections", "pass", count(report.rows.length, "wire") + " checked."));
+    // Nobody can make a cable that is not told in full. One that is bought ready has its number for that.
+    const unsaid = cablesOf(product).flatMap(({row}) => { const lost = Sheet.lacks(row), bought = row.supply === "ready"; return lost.length ? [{text: row.name + ": " + lost.join(", ") + (lost.length > 1 ? " are" : " is") + " not known.", level: bought ? "warn" : "fail"}] : bought && !row.bought?.mpn ? [{text: row.name + " is bought ready and has no part number.", level: "warn"}] : []; });
+    // One number buys one kind of cable.
+    const numbers = new Map();
+    for (const {row} of cablesOf(product)) if (row.supply === "ready" && row.bought?.mpn && !Sheet.lacks(row).length) add(numbers, JSON.stringify([row.bought.mpn, row.bought.manufacturer ?? ""]), () => []).push(row);
+    for (const [first, ...rest] of numbers.values()) { const other = rest.filter(r => !Sheet.alike(first, r)); if (other.length) unsaid.push({text: first.bought.mpn + " is the part number of " + [first, ...other].map(r => r.name).join(" and ") + ", which differ in length or wiring.", level: "fail"}); }
+    if (unsaid.length) rows.push(row("cable-data", LABEL["cable-data"], unsaid.some(i => i.level === "fail") ? "fail" : "warn", unsaid[0].text + (unsaid.length > 1 ? " And " + (unsaid.length - 1) + " more." : ""), {items: unsaid}));
+    if (!mates.size && !runs.size) rows.push(row("connections", "Connections", "skip", "This product has no connections, so none were checked."));
+    else if (report.complete && !report.findings.some(f => f.severity !== "Hint")) rows.push(row("connections", "Connections", "pass", count(report.rows.length + report.wires.filter(w => w.state !== "unused").length, "wire") + " checked."));
     if (!fit) rows.push(row("fit", "Positions and clearance", "skip", "Not checked."));
     else if (!fit.findings.length) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
     if (own) rows.push(row("own-parts", "Parts of the product project", "warn", count(own, "part") + " in this project's own documents " + (own === 1 ? "is" : "are") + " on no installed board and not included."));
@@ -275,15 +317,22 @@ globalThis.WaffleAssemblyRelease = (() => {
     });
 
     const placed = ({project, pcb, revision, key, variants}) => variants.flatMap(v => v.instances.map(id => ({id, name: instances.get(id).name, source: instances.get(id).source, project, pcb, revision, variant: v.id, release: releases.get(key)})));
-    const made = {quantity: build, report: J.sha256(R.canon(report.rows)), instances: jobs.flatMap(placed).sort((a, b) => order(a.id, b.id))};
+    const made = {quantity: build, report: J.sha256(R.canon(report.wires.length ? [report.rows, report.wires] : report.rows)), ...(amounts.cables.length && {cables: amounts.cables}), instances: jobs.flatMap(placed).sort((a, b) => order(a.id, b.id))};
     const gates = rows.map(({id, label, status, summary}) => ({id, label, status, summary})), {connections, quantities: totals} = tablesOf(product, chosen, report, amounts, date);
     const ok = packages.every(p => p.ok), top = [["Connections.csv", B.csv(connections)], ["Quantities.csv", B.csv(totals)]];
     const own = ([path, data]) => { const bytes = J.utf8(data); files.push({name: name + "/" + path, data: bytes}); return {path, bytes: bytes.length, sha256: J.sha256(bytes), stable: R.stableHash(bytes)}; };
+    const taken = new Set(), {selected} = chosen, boards = new Map(selected.map(s => [s.path[0], instances.get(s.path[0]).name]));
+    for (const {row, runs} of cablesOf(product)) {
+      const each = amounts.cables.find(c => c.cable === row.id), here = report.cables.filter(c => c.cable === row.id);
+      top.push(["Cables/" + freeName(J.safe(row.name).replace(/\//g, "-") || "Cable", taken) + ".html", Sheet.page(row, {product: product.name || "Product", revision, date: J.dateText(date), quantity: each.quantity + (build > 1 ? " (" + each.each + " for each of " + build + " products)" : ""), installed: runs.map(r => r.name),
+        assumed: G.WaffleAssemblyCable.assumedAt(here.flatMap(c => c.plugs.filter(p => p.assumed).map(p => [boards.get(p.instance) + " " + p.ref, p.one])))})]);
+    }
     const mine = top.map(own);
     mine.push(own(["assembly.json", JSON.stringify({format: "waffle-assembly-release-1", name, product: {id: product.id, name: product.name}, revision, date: date.toISOString(), ok, tool: {name: "Waffle", version: tool}, notes, about: said,
       build: made, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
-    // The parts of the harnesses, in the form in which a release keeps its bill of materials.
+    // The parts of the harnesses and the flat cables, in the form in which a release keeps its bill of materials.
     const leads = [...mates.values()].flatMap(m => (m.harness?.parts || []).map((p, i) => [(m.name + " part " + (i + 1)).replace(/,/g, " "), p.comment ?? "", p.footprint ?? "", p.mpn ?? "", 0]));
+    leads.push(...cablesOf(product).flatMap(({row}) => (row.supply === "drawing" ? [{comment: Sheet.describe(row) + ", to drawing"}] : partsOf(row)).map((p, i) => [(row.name + " part " + (i + 1)).replace(/,/g, " "), p.comment ?? "", "", p.mpn ?? "", 0])));
     packages.push({variant: "Product", variantId: "", name, ok: true, files: mine, archive: null, bom: leads});
     const designHash = R.designHash(product);
     const record = {id: "r" + J.sha256(R.canon([name, date.toISOString(), designHash, packages.map(p => p.files.map(f => f.sha256))])).slice(0, 12), name, date: date.toISOString(), revision, job: "Assembly", from: null,

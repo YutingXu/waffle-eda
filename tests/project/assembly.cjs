@@ -103,7 +103,7 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
   const edge = row(product, mates[0]).to[1], tie = {op: "connect", name: "Tie", from: [instances.cards[0], edge], to: [instances.cards[1], edge], pins: [{from: bay.pins[2].to, to: bay.pins[2].to}], harness: {name: "Tie", parts: []}};
   const far = S.trace(reported(demo, tie), instances.host, bay.pins[2].from);
   assert.deepEqual([far.rows.length, far.through.map(t => t.mate)], [3, [mates[0], mates[1]]]);
-  assert.deepEqual(S.trace(base, instances.host, "nothing"), {group: null, rows: [], through: []});
+  assert.deepEqual(S.trace(base, instances.host, "nothing"), {group: null, rows: [], wires: [], through: []});
 }
 
 // ---- every finding that needs no position, from the state that causes it

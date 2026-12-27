@@ -6,7 +6,7 @@
 const {appFile} = require("./app-source-paths.cjs");
 for (const name of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "multichannel", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup",
   "board-shape", "rigid-flex", "zip", "fab-outputs", "mask-openings", "variants", "bom", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
-  "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revisions", "assembly"]) require(appFile(name + ".js"));
+  "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revisions", "net-intent", "assembly-cable", "assembly"]) require(appFile(name + ".js"));
 const {nativeRoundTrip: reopen} = require("./native-cad.cjs");
 const A = globalThis.Waffle, S = globalThis.WaffleAssembly, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, uuid = globalThis.WaffleUUID.next;
 const NETS = ["SIG", "GND", "ID"], ROLES = ["signal", "return", "identification"], BAYS = ["Left", "Centre left", "Centre right", "Right"];
