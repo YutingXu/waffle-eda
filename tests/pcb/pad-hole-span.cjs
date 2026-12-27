@@ -239,6 +239,11 @@ function earlier(f, holes = false) {
 // The board as that build poured and signed it.
 const before = b => { earlier(() => PP.apply(b.d, b.defs, {project: b.p, reuse: false})); return H.reopen(b.p); };
 const stale = p => { const d = H.boardOf(p); return PP.inspectCopper(d, H.defsOf(p), {project: p}).stale; };
+// The copper of a board as that of a file.
+const ofFile = b => {
+  const d = b.d.pcbDrawing; for (const i of b.d.items) delete i.copperBasis;
+  for (const g of d.pours) g.source = "altium"; delete d.pourSignatures; delete d.pourSignatureVersion; d.sourceFill = true; WafflePCBPours.storeSignature(b.d, b.defs, b.p);
+};
 const films = p => { const out = outputs(p); return {again: out.warnings.some(w => /out of date/.test(w)), copper: out.files.filter(f => /Copper,L/.test(f.content)).map(f => f.content.replace(/%TF\.(?:CreationDate|ProjectId).*/g, ""))}; };
 // A rule set whose first clearance rule is a query: what a pour's signature holds then are the gaps it gives, row by row.
 function queryRules(source, gap) {
@@ -260,18 +265,20 @@ function queryRules(source, gap) {
   const via = {id: "V", kind: "via", net: "A", layer: "Multi", x: 7, y: 7, diameter: .6, drill: .3}, blind = {...via, id: "W", x: 13, y: 7, fromLayer: "Top", toLayer: "Inner 1"}, back = {...via, id: "X", x: 7, y: 13, drill: .2, backdrill: {from: "bottom", toLayer: "Inner 1", stubMax: .2}};
   const plain = [via, blind, back, {id: "SMD", kind: "pad", net: "B", layer: "Bottom", number: "2", x: 13, y: 13, w: 1, h: 1, drill: 0, angle: 0, shape: "rect"}];
   for (const o of HOSTS) for (const form of ["multi", "removed"]) for (const layer of ["Top", "Inner 1", "Bottom"]) {
-    const b = board(form, [pour("B", layer), ...plain], o), old = before(b), is = d => json([copper({d}), d.items.find(i => i.id === "POUR").copperBasis.inputs]), was = is(H.boardOf(old));
-    assert.deepEqual(stale(old), [], `a board without such a pad keeps its copper (${form}, ${layer})`);
+    // (Which copper an earlier build gave a wall without a land is not known: it needs a fill, once.)
+    const bare = o.plated !== false && (form === "removed" && layer !== "Top" || o.w === .8), b = board(form, [pour("B", layer), ...plain], o), old = before(b), is = d => json([copper({d}), ...bare ? [] : [d.items.find(i => i.id === "POUR").copperBasis.inputs]]), was = is(H.boardOf(old));
+    assert.deepEqual(stale(old), bare ? ["POUR"] : [], `a board without such a pad keeps its copper (${form}, ${layer})`);
     const q = H.boardOf(old); PP.apply(q, H.defsOf(old), {project: old, reuse: false});
     assert.ok(is(q) === was, "and is poured and signed as it was");
   }
-  // Where a plated pad itself has the greater gap, copper that kept the hole's alone needs a fill, once. Copper of a file does not, nor
-  // does any round an unplated hole: that is poured and signed as it was.
-  for (const part of [false, true]) for (const plated of [true, false]) for (const holes of [false, true]) for (const [th, source, altium = true] of [[.4, null], [.4, "altium"], [.1, null], [.4, null, false]]) {
+  // Copper beside the bare wall of a plated pad needs a fill, once, also where the pad's gap is less than the hole's (but for
+  // that of a build that signed the hole as this one does: holes). Copper of a file
+  // does not, nor does any round an unplated hole: that is poured and signed as it was.
+  for (const part of [false, true]) for (const plated of [true, false]) for (const holes of [false, true]) for (const [th, source, altium = true] of [[.4, null], [.4, true], [.1, null], [.4, null, false]]) {
     const rules = holeRules("poly", .2); rules.list.find(r => r.type === "clearance").objects[R.kit.clearKey("poly", "th")] = th;
     const b = board("removed", [pour("B", "Bottom"), {...pour("B", "Top"), id: "OWN"}], {part, plated, rules, altium});
-    earlier(() => { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); if (source) for (const g of b.d.pcbDrawing.pours) g.source = source; }, holes); near(edge(b), .6, "the hole's gap");
-    const old = H.reopen(b.p); assert.deepEqual(stale(old), th > .2 && !source && plated ? ["POUR"] : [], `Poly-TH Pad ${th}, ${source}, ${altium}, ${plated}, ${holes}`);
+    earlier(() => { PP.apply(b.d, b.defs, {project: b.p, reuse: false}); if (source) ofFile(b); }, holes); near(edge(b), .6, "the hole's gap");
+    const old = H.reopen(b.p); assert.deepEqual(stale(old), !source && plated && (!holes || th > .2) ? ["POUR"] : [], `Poly-TH Pad ${th}, ${source}, ${altium}, ${plated}, ${holes}`);
     if (!plated) { const q = H.boardOf(old), is = () => json([copper({d: q}), q.items.find(i => i.id === "POUR").copperBasis.inputs]), was = is(); PP.apply(q, H.defsOf(old), {project: old, reuse: false}); assert.ok(is() === was); }
     if (!source) { const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(H.reopen(now)), []); }
   }
@@ -286,7 +293,7 @@ function queryRules(source, gap) {
   const all = "object where net.name = 'A'", bottom = "pad on layer 'Bottom'";
   for (const o of HOSTS) for (const [rules, changed] of [[null, false], [queryRules(all, .45), o.w === .8], ...(o.w === .8 ? [[queryRules(bottom, .45), true]] : [])]) {
     const b = board("top", [pour("B", "Top")], {...o, rules}), old = before(b), q = H.boardOf(old), was = json(copper({d: q}));
-    assert.deepEqual(stale(old), changed ? ["POUR"] : [], `a pour on the land's layer and a ${hostName(o)}`);
+    assert.deepEqual(stale(old), changed || o.w === .8 && o.plated !== false ? ["POUR"] : [], `a pour on the land's layer and a ${hostName(o)}`);
     PP.apply(q, H.defsOf(old), {project: old, reuse: false}); assert.equal(json(copper({d: q})) !== was, changed); assert.deepEqual(stale(H.reopen(old)), []);
   }
   // Under a query the word holds the gap of the hole: what gives it another one, here the pad's comment, needs a fill.
@@ -313,9 +320,7 @@ function queryRules(source, gap) {
   // Copper that came with the board, poured by the program that made it: it kept clear of the hole, so it is as good as
   // it was. An import is adopted by the build that reads it, and every build signs it alike.
   const imported = b => {
-    PP.apply(b.d, b.defs, {project: b.p, reuse: false}); const d = b.d.pcbDrawing;
-    for (const i of b.d.items) delete i.copperBasis;
-    for (const g of d.pours) g.source = "altium"; delete d.pourSignatures; delete d.pourSignatureVersion; d.sourceFill = true; WafflePCBPours.storeSignature(b.d, b.defs, b.p); return b;
+    PP.apply(b.d, b.defs, {project: b.p, reuse: false}); ofFile(b); return b;
   };
   const again = b => { const p = structuredClone(b.p); WaffleSignals.attach(p); return {p, d: H.boardOf(p), defs: H.defsOf(p)}; };
   const adopt = b => { PP.adopt(b.d, b.defs, {project: b.p}, false); return b; }, signed = b => b.d.pcbDrawing.pourSignatures;

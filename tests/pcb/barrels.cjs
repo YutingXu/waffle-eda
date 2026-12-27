@@ -137,7 +137,7 @@ test("it is joined by its own rule and leaves a land or another such hole of the
     };
     const text = `${name}, ${mine}, ${first ? "before" : "after"} ${what}, ${its}`, b = fill(make("1")), old = make("1"); earlier(() => fill(old));
     assert.deepEqual(poured(b.d), poured(fill(make("2")).d), text);
-    assert.deepEqual(stale(H.reopen(old.p)), json(poured(old.d)) === json(poured(b.d)) ? [] : ["POUR"], text + ": its copper from before");
+    if (json(poured(old.d)) !== json(poured(b.d))) assert.deepEqual(stale(H.reopen(old.p)), ["POUR"], text + ": its copper from before");
     // (the same copper under the signature before this one)
     const first4 = make("1"), d4 = first4.d; earlier(() => { fill(first4); d4.pcbDrawing.pourSignatures = PP.polygonSignatures(d4, first4.defs, {project: first4.p, signatureVersion: 4}); });
     d4.pcbDrawing.pourSignatureVersion = 4; for (const i of d4.items) delete i.copperBasis;
@@ -233,8 +233,7 @@ test("only copper near such a hole needs a fill, and once", () => {
   each({"a via with its land removed": BARE["a via with its land removed"], "a pad with its land removed": land(pad, 0), "a slot with its land removed": slot}, (hole, o, name) => {
     for (const net of ["A", "B"]) {
       const old = before(board(hole, [pour(net), {...pour(net), id: "TOP", layer: "Top"}, {...pour(net), id: "FAR", points: rect(1, 1, 4, 4)}], o));
-      // (another net's pour kept its gap from the hole of such a pad already)
-      assert.deepEqual(stale(old), net === "A" || hole.kind === "via" ? ["POUR"] : [], `${name} and a pour of ${net}`);
+      assert.deepEqual(stale(old), ["POUR"], `${name} and a pour of ${net}`);
       const now = H.mcp(old, "pour", {action: "repour_stale"}).project; assert.deepEqual(stale(now), []); assert.deepEqual(stale(H.reopen(now)), [], "also when it is opened again");
     }
   });
@@ -259,22 +258,28 @@ test("its copper from before is found in a mirrored part, and on a plane that ke
 test("a pour that ends short of such a hole stays current", () => {
   // (0.1 mm from the wall is not short of it: the pour kept 0.2 mm clear)
   const by = board(land(pad, 0), [pour("A", {points: rect(10.5, 4, 16, 16)})], {rules: connect(CONNECT.direct)}); earlier(() => fill(by)); assert.deepEqual(stale(H.reopen(by.p)), ["POUR"]);
+  // (nor is one that its spokes reach across a wide air gap)
+  const wideGap = board(land(via, 0), [pour("A", {points: rect(11.7, 4, 16, 16)})], {rules: connect({style: "relief", conductorWidth: .3, airGap: 1.2, entries: 4, angle: 90})}); earlier(() => fill(wideGap)); assert.deepEqual(stale(H.reopen(wideGap.p)), ["POUR"]);
   each(BARE, (hole, o, name) => {
     if (hole.kind === "pad" && hole.layer !== "Multi") return; // (its own word, tests/pcb/pad-hole-span.cjs)
-    for (const net of ["A", "B", ""]) { const b = board(hole, [pour(net, {points: rect(11.9, 4, 16, 16)})], o); earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], `${name} and a pour of ${json(net)}`); }
+    for (const net of ["A", "B", ""]) { const b = board(hole, [pour(net, {points: rect(hole.slotLength ? 13.2 : 11.9, 4, 16, 16)})], o); earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], `${name} and a pour of ${json(net)}`); }
     if (o.part) { // (also beside a text of the hole's part, where the pour signs what it reads of that part)
-      const b = board(hole, [pour("B", {points: rect(12.5, 4, 16, 16)})], {...o, rules: wide()}); b.defs.get("hole").footprint.shapes.push({kind: "text", layer: LAYER, text: "A", x: 2.5, y: 0, size: 1, angle: 0});
+      const b = board(hole, [pour("B", {points: rect(hole.slotLength ? 13.2 : 12.5, 4, 16, 16)})], {...o, rules: wide()}); b.defs.get("hole").footprint.shapes.push({kind: "text", layer: LAYER, text: "A", x: 2.5, y: 0, size: 1, angle: 0});
       earlier(() => fill(b)); assert.deepEqual(stale(H.reopen(b.p)), [], name + ", with a text in its part");
     }
   });
 });
+// The copper of a board as that of a file, signed by `adopt`.
+function ofFile(b, adopt = run => run()) {
+  const d = b.d, c = d.pcbDrawing; for (const i of d.items) delete i.copperBasis;
+  for (const g of c.pours) g.source = "altium"; delete c.pourSignatures; delete c.pourSignatureVersion; c.sourceFill = true;
+  adopt(() => { WafflePCBPours.storeSignature(d, b.defs, b.p); PP.adopt(d, b.defs, {project: b.p}, false); });
+  return b;
+}
 // Copper of `net` that a file brought, poured on the board without the hole or with it, adopted by `adopt`.
 function brought(b, without, adopt) {
   const d = b.d, hole = without && d.items.shift(); fill(b); if (hole) d.items.unshift(hole);
-  for (const i of d.items) delete i.copperBasis;
-  const c = d.pcbDrawing; for (const g of c.pours) g.source = "altium"; delete c.pourSignatures; delete c.pourSignatureVersion; c.sourceFill = true;
-  adopt(() => { WafflePCBPours.storeSignature(d, b.defs, b.p); PP.adopt(d, b.defs, {project: b.p}, false); });
-  return b;
+  return ofFile(b, adopt);
 }
 test("copper a file brought is not called out of date for it, and is joined to it", () => {
   // (rules asked of each object: their answers are signed by themselves)
@@ -329,7 +334,7 @@ test("a pour of another net keeps clear of the wall past a land too, and copper 
     const want = Math.max(hole ?? .2, th), cells = {"th-poly": th, ...(hole && {"poly-hole": hole})}, make = () => holed(item, [pour("B")], {...o, rules: cellsOf(cells)}), text = `${name}, hole ${hole}, pad ${th}`;
     const b = fill(make()); near(edge(b), want, text); assert.deepEqual(verify(b), [], text); assert.deepEqual(joined(b).shorts, 0, text);
     const old = make(); landOnly(() => fill(old));
-    if (hole >= th) { near(edge(old), want, text); assert.deepEqual(stale(H.reopen(old.p)), [], text + ": the same copper is not out of date"); return; }
+    if (hole >= th) { near(edge(old), want, text); return; }
     assert.ok(edge(old) < want - .01, text + ": the land alone keeps less");
     assert.deepEqual(stale(H.reopen(old.p)), ["POUR"], text); assert.equal(verify(old).length, 1, text + ": one finding"); assert.equal(verify(old)[0].required, want, text);
   });
@@ -368,7 +373,7 @@ test("a pour or plane near a hole keeps clear of it or joins it however far its 
       if (net === "B" || !plated) { near(edge(b), cells["poly-hole"] ?? .2, say); assert.deepEqual(verify(b), [], say); }
       assert.notDeepEqual(poured(b.d), poured(old.d), say); assert.deepEqual(stale(H.reopen(old.p)), ["POUR"], say); assert.deepEqual(stale(H.reopen(b.p)), [], say);
       if (net === "A") continue; // (its connection was signed before too)
-      for (const g of old.d.pcbDrawing.pours) g.source = "altium"; assert.deepEqual(stale(H.reopen(old.p)), [], say + ": copper of a file");
+      assert.deepEqual(stale(H.reopen(ofFile(old, landSought).p)), [], say + ": copper of a file");
     }
   });
 });
@@ -384,9 +389,58 @@ test("such a pour or plane is told however large the drill is, up to the farthes
 });
 test("copper of a file round a land that leaves the wall out is not called out of date, but is checked", () => {
   each(EXPOSED, (item, o, name) => {
-    const b = holed(item, [pour("B")], o); landOnly(() => fill(b)); for (const g of b.d.pcbDrawing.pours) g.source = "altium";
+    const b = holed(item, [pour("B")], o); landOnly(() => fill(b)); ofFile(b, landOnly);
     assert.deepEqual(stale(H.reopen(b.p)), [], name); assert.equal(verify(b).length, 1, name);
   });
+});
+// polygonSignatures that the build before this rule stored: of its own copper and of that of a file, for boards whose copper is
+// another now and for some whose is not.
+const STORED = {
+  far: ["5:619ec649e90b49fb", "5:c6ccd673f7b9d5a7"], placed: ["5:3bbe74dc9f498a88", "5:3bbe74dc9f498a88"], imported: ["5:3bbe74dc9f498a88", "5:3bbe74dc9f498a88"],
+  seam: ["5:7dca943fc45f4389", "5:be97c6ab5a1a3aef"], "a hole over the seam": ["5:1aaa943fa73f4389", "5:eff7c6abb37a3aef"], "an unplated hole over the seam": ["5:833526a64a1ad3b6", "5:e7e22a0e821f0910"],
+  "a hole over the seam beside a plane": ["5:334f396a5df225b8", "5:246455da54167c1e"], apart: ["5:5102fa7d9f617d99", "5:5102fa7d9f617d99"], slot: ["5:dd720f9a24911698", "5:dd720f9a24911698"],
+  "a via": ["5:cfc72603b75cd66f", "5:cfc72603b75cd66f"], "an unplated hole": ["5:791245e660bc4490", "5:791245e660bc4490"],
+};
+// (A signature holds the ids of the rules, which are made at random.)
+const named = s => { s.list.forEach((r, k) => { r.id = "rule" + k; }); return s; };
+const seam = (rules, hole = via, to = 9.9, more = {}) => { const b = board(hole, [pour("B", {points: rect(4, 4, to, 16), ...more})], {rules: named(rules)}); split(b.d, 9.95); return b; };
+const STORES = {
+  // (a land far beside an unplated hole, under a rule for its net)
+  far: () => board({...land({...pad, w: 1.4, h: 1.4, plated: false}, 1.2), padStack: {[LAYER]: {x: 16, y: 10, w: 1.2, h: 1.2}}}, [pour("B", {points: rect(2, 4, 10.8, 16)})], {rules: named(scopedTo("object where net.name = 'A'", .4))}),
+  // (a wall past a small land, under a rule by position: of this program, and from Altium)
+  placed: () => placed(false), imported: () => placed(true),
+  // (a hole over the seam to a part of the board without the layer)
+  seam: () => seam(cellsOf({"via-poly": .6, "poly-hole": .3})), "a hole over the seam": () => seam(cellsOf({"via-poly": .3, "poly-hole": .3})), "an unplated hole over the seam": () => seam(cellsOf({"th-poly": .6, "poly-hole": .3}), {...pad, plated: false}),
+  "a hole over the seam beside a plane": () => seam(cellsOf({"via-poly": .6, "poly-hole": .3}), via, 9.9, {powerPlane: {sourceLayer: "PLANE1"}}),
+  // (one that a rule by position holds and its land not, and a pour that ends beyond what the land is given)
+  apart: () => seam(scopedTo("pad where x < 10.1 mm", .3, {objects: {[R.kit.clearKey("poly", "th")]: 1.2}}), {...land(pad, 1.6), padStack: {[LAYER]: {x: 10.3, y: 10, w: 1.6, h: 1.6}}}, 8.6),
+  // (an unplated slot whose land's clearance covers its own but for the tolerance they are drawn with)
+  slot: () => {
+    const cells = (hole, th) => ({[R.kit.clearKey("poly", "hole")]: hole, [R.kit.clearKey("poly", "th")]: th}), rules = scopedTo("object where x < 10.427 mm and net.name = 'A'", .12, {objects: cells(.15, .6)});
+    rules.list.filter(r => r.type === "clearance")[1].objects = cells(.6, .45);
+    return board({...pad, w: .6, h: .6, drill: .4, slotLength: .6, slotAngle: 0, angle: 70, shape: "roundrect", roundrectRadiusRatio: .25, plated: false}, [pour("", {clearance: .4, clearanceMode: "minimum"})], {rules: named(rules)});
+  },
+  "a via": () => board(via, [pour("B")], {rules: named(cellsOf({"via-poly": .6, "poly-hole": .3}))}), "an unplated hole": () => board({...pad, plated: false}, [pour("B")], {rules: named(cellsOf({"th-poly": .6, "poly-hole": .3}))}),
+};
+function placed(altium) {
+  const s = R.migrate(R.defaults()), c = s.list.find(r => r.type === "clearance"), cells = (hole, th) => ({[R.kit.clearKey("poly", "hole")]: hole, [R.kit.clearKey("poly", "th")]: th}); c.priority = 2; c.objects = cells(.3, .2);
+  s.list.unshift({...structuredClone(c), id: "own", name: "Own", priority: 1, objects: cells(.35, .5), scope: {languageVersion: 1, source: "pad where x < 10.1 mm"}}); named(s);
+  const b = board({...pad, w: 1.4, h: 1.4, drill: 1, stackMode: "full", padStack: {[LAYER]: {x: 10.2, y: 10, w: .4, h: .4}}}, [pour("B")]);
+  R.store(b.d, b.p, s, altium ? new Map(s.list.filter(r => r.type === "clearance").map(({id}, k) => [id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: k + 1}}])) : undefined); return b;
+}
+// Right of `x` the board has its outer layers alone.
+function split(d, x) {
+  const s = d.stackup; delete s.derived; s.substacks = [{id: "flex", name: "flex", flex: true, layers: WaffleStackup.flexLayers(["Top", "Bottom"], s.layers.filter(WaffleStackup.isCopper))}];
+  s.regions = [["main", rect(0, 0, x, 20)], ["flex", rect(x, 0, 20, 20)]].map(([stack, points], k) => ({id: "r" + k, name: "Region " + k, stack, points})); d.stackup = structuredClone(s); WaffleStackup.touch(d);
+}
+test("copper an earlier build stored beside a wall that no land covers needs a fill once, however its rules are written", () => {
+  const signed = b => b.d.pcbDrawing.pourSignatures.POUR;
+  for (const [name, make] of Object.entries(STORES)) {
+    const b = fill(make()), [own, file] = STORED[name], same = /^an? /.test(name); assert.equal(signed(b) === own, same, `${name}: ${signed(b)}`); assert.deepEqual(verify(b), [], name);
+    b.d.pcbDrawing.pourSignatures.POUR = own; for (const i of b.d.items) delete i.copperBasis;
+    const p = H.reopen(b.p); assert.deepEqual(stale(p), same ? [] : ["POUR"], name); PP.apply(H.boardOf(p), H.defsOf(p), {project: p, reuse: false}); assert.deepEqual(stale(H.reopen(p)), [], name + ", filled again");
+    assert.equal(signed(ofFile(fill(make()))), file, name + ", copper of a file");
+  }
 });
 test("a pour of its own net joins a land and the wall past it as one, by the connect rule", () => {
   each(EXPOSED, (item, o, name) => {

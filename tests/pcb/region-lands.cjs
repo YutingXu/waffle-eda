@@ -377,7 +377,8 @@ const SIGNED = {
   "Inner_1 X all deep": ["5:5a33cf4d91ecd855", "5:5a33cf4d91ecd855"], "Inner_1 X all left": ["5:ec31089410503c9c", "5:ec31089410503c9c"], "Inner_1 G all over": ["5:c344a9640d25f5b6", "5:c344a9640d25f5b6"],
   "Inner_1 G all bore": ["5:10ad0f34e4e584b6", "5:10ad0f34e4e584b6"], "Inner_1 G all undrilled": ["5:c0116c25ee24136f", "5:c0116c25ee24136f"], "Inner_1 G all deep": ["5:14f385c008bdff8a", "5:14f385c008bdff8a"],
   "Inner_1 G all left": ["5:a9a4f5e95d28cdc3", "5:a9a4f5e95d28cdc3"]};
-// The pad of the pour's own net with no more land than its drill, on Inner 1 of a flex that has Top and Inner 2.
+// The pad of the pour's own net with no more land than its drill, on Inner 1 of a flex that has Top and Inner 2. (Its wall
+// is bare: what an earlier build did there is not known, and a pour that reaches it needs a fill once.)
 const NO_RING = {split: "5:502fca4655b0f5c0", one: "5:da494e420c3e2b32"};
 const CASES = {to: rect(1, 1, 30, 29), short: rect(1, 1, 29.9, 29), all: rect(1, 1, 59, 29)}, HOLE = {over: via("G", 30.2, 15), bore: via("G", 30.05, 15), undrilled: via("G", 30.2, 15, {drill: 0}), deep: via("G", 45, 15), left: via("G", 20, 15), bare: pad("G", 30.05, 15, {plated: false, w: .6, h: .6})};
 const signs = (key, one = false) => { const [layer, net, shape, hole] = key.split(" "), b = board([pour("p", layer.replace("_", " "), net, CASES[shape]), HOLE[hole]], {one}); return P.polygonSignatures(b.d, b.defs, {project: b.p}).p; };
@@ -386,7 +387,7 @@ test("stored copper reads stale once, where a land that is gone reached it", () 
     const [layer, , , hole] = key.split(" "), changed = layer === "Top" && !["deep", "left", "bare"].includes(hole);
     assert.equal(signs(key) !== split, changed, key); assert.equal(signs(key, true), one, key + " on a board of one stack");
   }
-  for (const [k, one] of [["split", false], ["one", true]]) { const b = board([pour("p", "Inner 1", "G", CASES.all), pad("G", 40, 10, {w: .6, h: .6})], {flex: ["Top", "Inner 2"], one}); assert.equal(P.polygonSignatures(b.d, b.defs, {project: b.p}).p, NO_RING[k], "no ring, " + k); }
+  for (const [k, one] of [["split", false], ["one", true]]) { const b = board([pour("p", "Inner 1", "G", CASES.all), pad("G", 40, 10, {w: .6, h: .6})], {flex: ["Top", "Inner 2"], one}); assert.notEqual(P.polygonSignatures(b.d, b.defs, {project: b.p}).p, NO_RING[k], "no ring, " + k); }
   const b = board([pour("p", "Top", "X"), via("G", 30.2, 15)]), stale = () => P.stale(b.d, b.defs, {project: b.p});
   fill(b); assert.deepEqual(stale(), []);
   b.d.pcbDrawing.pourSignatures.p = SIGNED["Top X all over"][0]; delete b.d.items[0].copperBasis; assert.deepEqual(stale(), ["p"]);
