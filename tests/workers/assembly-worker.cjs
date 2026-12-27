@@ -12,7 +12,7 @@ threads.install();
 require(app + "shell/loader-workers/job-host.js");
 const S = WaffleAssembly, plain = v => JSON.parse(JSON.stringify(v));
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {product, children} = D.build(), given = WaffleAssemblyJobs.given(product);
   const held = WaffleJobHost.open({init: () => [{assembly: true, settings: {text: {}}, language: "en", messages: null}]});
   const ask = async (work, input) => (await held.run(work, {...input, load: "one"}).done).value;
@@ -28,5 +28,4 @@ const S = WaffleAssembly, plain = v => JSON.parse(JSON.stringify(v));
   assert.equal((await ask("assembly.report", {product: given})).refused.code, "not-loaded");
   held.close();
   console.log("PASS assembly-worker: report, edit, placement and quantities on a real thread");
-  process.exit(0);
-})().catch(error => { console.error(error); process.exit(1); });
+}, {exit: true});

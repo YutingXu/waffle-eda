@@ -320,7 +320,7 @@ globalThis.WaffleAssemblyCable = (() => {
   const tokenOf = ({run, cable, plugs}) => chunkHash(canon([run.id, cable.id, plugs.map(p => [p.id, p.reason ?? null, p.ends.map(e => e && [e.contact ?? null, e.terminal, e.role, e.net])])]));
 
   // ------------------------------------------------------------------ the report
-  const someOf = (list, limit = 4) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : "");
+  const someOf = (list, limit = 4) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : ""), count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   // Where contact 1 of plugs is by assumption: "at pad 1 of A J1, B J1 and at pad 2 of C J1". list: [[connector, pad | null]]
   function assumedAt(list) {
     const at = new Map();
@@ -328,11 +328,11 @@ globalThis.WaffleAssemblyCable = (() => {
     return [...at].map(([pad, names]) => (pad === null ? "at a place without a pin of " : "at pad " + pad + " of ") + someOf([...new Set(names)], 8)).join(" and ");
   }
   const misfit = (made, p, at) => {
-    const {run, cable} = made, what = run.name + ": " + at, w = cable.ways + " ways";
+    const {run, cable} = made, what = run.name + ": " + at, w = count(cable.ways, "way");
     return {
       board: ["cable-plug", run.name + " has a plug on an installed board that was removed."], interface: ["cable-plug", run.name + " has a plug on an interface that no longer exists."],
       parts: ["cable-plug", p.gone ? what + " is no longer there: the part that its interface names is not on the board. Publish the interface again." : what + " is not one connector: " + (p.has > 1 ? "its interface has contacts of " + p.has + " parts" : "its contacts are bare pads") + ". A cable needs the interface of one part."],
-      ways: ["cable-plug", what + " does not fit. The cable has " + w + ", and " + (p.has ? "the connector has " + p.has + " numbered pads" : "the connector has not") + "."],
+      ways: ["cable-plug", what + " does not fit. The cable has " + w + ", and " + (p.has ? "the connector has " + count(p.has, "numbered pad") : "the connector has not") + "."],
       pitch: ["cable-plug", what + " does not fit. The cable has a pitch of " + cable.pitch + " mm, and the connector needs " + p.has + " mm."],
       pads: ["cable-unknown", what + " cannot be read: its pads do not stand in one row at even steps."],
       entry: ["cable-unknown", what + ": say on which side of the connector the cable goes in. Without it nobody knows which wire is which."],
@@ -406,9 +406,9 @@ globalThis.WaffleAssemblyCable = (() => {
     for (const a of sure) for (const b of sure) if (a < b) found.push({a, b, ...judge(cable.kind, plugs[a], plugs[b], run.want)});
     const pairs = settle(found);
     for (const {a, b, state} of pairs) if (state !== "unjudged") linked.join(a, b);
-    const wire = (n, a, b) => "wire " + n + " joins " + pinOf(plugs[a], plugs[a].ends[n - 1], nameOf) + " to " + pinOf(plugs[b], plugs[b].ends[n - 1], nameOf), endsAt = (n, a, b) => [a, b].map(x => plugs[x].ends[n - 1]).filter(Boolean);
+    const wire = (idx, a, b) => "wire " + idx + " joins " + pinOf(plugs[a], plugs[a].ends[idx - 1], nameOf) + " to " + pinOf(plugs[b], plugs[b].ends[idx - 1], nameOf), endsAt = (idx, a, b) => [a, b].map(x => plugs[x].ends[idx - 1]).filter(Boolean);
     for (const [x, map] of blame(plugs.length, pairs)) {
-      const p = plugs[x], pair = (map && pairs.find(q => q.state === "wrong" && q.best && (q.a === x || q.b === x))) || pairs.find(q => q.state === "wrong" && (q.a === x || q.b === x)) || pairs.find(q => q.state === "wrong"), {wrong: [first], wrong: all, by, a, b} = pair, repair = map && repairOf({cable}, p, map), {same, could} = pair, joins = (n, what, other) => " " + (n === 1 ? "1 wire joins" : (n || "No") + " wires join") + what + ". The other way it would be " + (other || "none") + ".";
+      const p = plugs[x], pair = (map && pairs.find(q => q.state === "wrong" && q.best && (q.a === x || q.b === x))) || pairs.find(q => q.state === "wrong" && (q.a === x || q.b === x)) || pairs.find(q => q.state === "wrong"), {wrong: [first], wrong: all, by, a, b} = pair, repair = map && repairOf({cable}, p, map), {same, could} = pair, joins = (n, what, other) => " " + (!n ? "No wires join" : n === 1 ? "1 wire joins" : n + " wires join") + what + ". The other way it would be " + (other || "none") + ".";
       const counts = !could || by !== "names" ? "" : could.supplies > same.supplies ? joins(same.supplies, " equal supplies", could.supplies) : joins(same.clashes, " supplies that must not meet", could.clashes);
       const cure = !map ? " No change of the cable makes every wire right. Compare the pins of the two boards." :
         repair?.field === "stripe" ? " With contact 1 of that socket at the other edge of the cable it would be right." : repair?.field === "turned" ? " Plugged the right way round it would be right." :
@@ -480,7 +480,8 @@ globalThis.WaffleAssemblyCable = (() => {
       if (!model && (cable === undefined || !plugs?.length)) fail("Give the cable and what it is plugged into.");
       if (!old && !plugs?.length) fail("Say what the copy is plugged into.");
       const key = plain(cable) ? newCable(draft, cable, plugs) : cable ?? model.cable, row = need(draft.rows.cables, key, "cable"), before = model && cables.get(model.cable), ends = plain(cable) ? row.ends : inOrder(row.ends), moved = before && before.id !== key;
-      if ((plugs ?? model.plugs).length > ends.length) fail(row.name + " has " + ends.length + " ends, and " + (plugs ?? model.plugs).length + " plugs are given.");
+      const given = (plugs ?? model.plugs).length;
+      if (given > ends.length) fail(row.name + " has " + count(ends.length, "end") + ", and " + count(given, "plug") + (given === 1 ? " is" : " are") + " given.");
       const places = before && inOrder(before.ends).map(e => e.id), at = p => moved ? ends[places.indexOf(p.id)]?.id : p.id, was = (model?.plugs || []).map(p => ({...p, id: at(p)})).filter(p => p.id);
       const next = plugs ? plugs.map((p, k) => { const end = p.id ?? ends[k].id, base = was.find(x => x.id === end); return plugRow({...(base && keep(base, "turned", "behind", "contacts")), ...p}, end); }) : was;
       if (moved && !plugs) draft.note("The ends of " + before.name + " and " + row.name + " were matched by their order.");

@@ -10,7 +10,7 @@ const reader = require("../support/assembly-reader.cjs");
 const S = globalThis.WaffleAssembly, J = globalThis.WaffleAssemblyJobs, B = globalThis.WaffleAssemblyRelease;
 const plain = v => JSON.parse(JSON.stringify(v));
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   const {product, children, owners} = D.build(), given = J.given(product), r = reader(owners);
 
   // Before the children are there, and after the worker was lost, a work says so and does not answer for no children.
@@ -91,4 +91,4 @@ const plain = v => JSON.parse(JSON.stringify(v));
     globalThis.WaffleAssembly = S;
   }
   console.log("PASS assembly-jobs: " + report.rows.length + " rows, quantities and edits as the open project gives them");
-})().catch(error => { console.error(error); process.exit(1); });
+});

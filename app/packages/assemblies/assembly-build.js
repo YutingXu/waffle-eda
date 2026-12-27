@@ -23,7 +23,7 @@ globalThis.WaffleAssemblyBuild = (() => {
   const FORMAT = "waffle-build-1", RULE = 1, BASE = "Base design";
   const fail = message => { throw Error(message); };
   const add = (map, key, make) => { let value = map.get(key); if (value === undefined) map.set(key, value = make()); return value; };
-  const hash = value => G.WaffleOutputJobs.sha256(canon(value));
+  const hash = value => G.WaffleOutputJobs.sha256(canon(value)), count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const last = path => path.slice(path.lastIndexOf("/") + 1), upOf = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
   function buildsOf(product, build) {
@@ -44,7 +44,7 @@ globalThis.WaffleAssemblyBuild = (() => {
   function partsOf(row) {
     if (row.supply === "ready") return [{...row.bought, comment: (row.bought?.mpn ? "" : row.name + ", ") + (row.bought?.comment || Sheet.describe(row))}];
     if (row.supply === "drawing") return [];
-    return [...(row.kind === "ribbon" ? row.ends.map(({part}) => ({...part, comment: part?.comment || "IDC socket, " + row.ways + " ways"})) : []), {...row.ribbon, comment: [row.ribbon?.comment, Sheet.describe(row)].filter(Boolean).join(", ")}];
+    return [...(row.kind === "ribbon" ? row.ends.map(({part}) => ({...part, comment: part?.comment || "IDC socket, " + count(row.ways, "way")})) : []), {...row.ribbon, comment: [row.ribbon?.comment, Sheet.describe(row)].filter(Boolean).join(", ")}];
   }
   const told = p => [p.comment, p.manufacturer, p.mpn].filter(Boolean).join(" "), listOf = parts => parts.map(p => (p.quantity > 1 ? p.quantity + " × " : "") + told(p)).join("; ");
   const orderText = row => row.type === "cable" ? [row.name, Sheet.describe(row), row.supply === "drawing" ? "to drawing" : listOf(partsOf(row).filter(p => p.mpn))].filter(Boolean).join(", ") : row.type === "part" ? told(row.part ?? {}) : [row.harness.name, listOf(row.harness.parts)].filter(Boolean).join(": ");

@@ -9,7 +9,7 @@
 //   page(cable, facts)  -> HTML. facts: {product, revision, date, quantity, installed: names, assumed: where contact 1 is by assumption, as WaffleAssemblyCable.assumedAt says it}
 globalThis.WaffleCableSheet = (() => {
   const Cable = globalThis.WaffleAssemblyCable, {xml} = globalThis.WaffleBOM;
-  const mm = v => Math.round(v * 100) / 100 + " mm", part = (p, none) => [p?.comment, p?.manufacturer, p?.mpn].filter(Boolean).join(", ") || none;
+  const mm = v => Math.round(v * 100) / 100 + " mm", part = (p, none) => [p?.comment, p?.manufacturer, p?.mpn].filter(Boolean).join(", ") || none, count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
   const lengthOf = ends => ends.some(e => e.along === undefined) ? null : ends.at(-1).along - ends[0].along;
   const cutOf = ({kind, ends}) => { const length = lengthOf(Cable.inOrder(ends)); return length === null ? null : length + (kind === "ribbon" ? Cable.DEPTH : 0); };
   // A cable drawn from the other end has its faces exchanged. With conductor 1 at the bottom its faces and its stripes are.
@@ -23,7 +23,7 @@ globalThis.WaffleCableSheet = (() => {
   const contactsOf = ends => ends.some(e => !e.face) ? "contact sides not known" : ends[0].face === ends[1].face ? "contacts on the same side" : "contacts on opposite sides";
   function describe(cable) {
     const ends = Cable.inOrder(cable.ends), length = lengthOf(ends), long = length === null ? "length not known" : cable.kind === "ffc" ? mm(length) : cable.supply === "parts" ? "cut " + mm(cutOf(cable)) : mm(length) + " between the outer sockets";
-    return cable.kind === "ribbon" ? "Flat ribbon, " + cable.ways + " ways, " + long : "FFC, " + cable.ways + " ways, " + cable.pitch + " mm, " + contactsOf(ends) + ", " + long;
+    return cable.kind === "ribbon" ? "Flat ribbon, " + count(cable.ways, "way") + ", " + long : "FFC, " + count(cable.ways, "way") + ", " + cable.pitch + " mm, " + contactsOf(ends) + ", " + long;
   }
   function lacks({kind, ends}) {
     return [...(lengthOf(ends) === null ? ["the length"] : []), ...(ends.some(e => !e.face) ? [kind === "ribbon" ? "the face of a socket" : "the side of the contacts"] : []), ...(kind === "ribbon" && ends.some(e => !e.stripe) ? ["where contact 1 of a socket is"] : [])];
@@ -63,14 +63,15 @@ globalThis.WaffleCableSheet = (() => {
     measure(0, n - 1, y1 + (n > 2 ? 80 : 50), spread);
     return `<svg viewBox="0 0 1000 ${y1 + 100}" role="img" aria-label="The cable laid flat">${out.join("")}</svg>`;
   }
-  const STYLE = `:root{color-scheme:light}body{font:13px/1.45 system-ui,sans-serif;color:#1d2321;background:#fff;margin:24px;max-width:1000px}h1{font-size:19px;margin:0 0 8px}h2{font-size:14px;margin:18px 0 6px}
-dl{display:grid;grid-template-columns:max-content auto;gap:2px 14px;margin:0 0 12px}dt{font-weight:600}dd{margin:0}table{border-collapse:collapse}th,td{border:1px solid #c8cfcc;padding:3px 8px;text-align:left}th{background:#eceff0}
-svg{width:100%;font-size:13px}.strip{fill:#dfe3e3;stroke:#555}.wire{stroke:#aab;fill:none}.one{fill:#d9534f;opacity:.6}.front{fill:#444a4a;stroke:#000}.back{fill:none;stroke:#000;stroke-dasharray:5 3;stroke-width:1.5}.pin{fill:#fff}.pinback{fill:none;stroke:#000}
-.bare{fill:#d8b24a;stroke:#555}.stiff{fill:#4a78c8;stroke:#555}.measure{stroke:#333;fill:none}.paper{fill:#fff}.bold{font-weight:700}.small{font-size:11px}.missing{border:1px solid #b3261e;padding:6px 10px}@media print{body{margin:0}tr{break-inside:avoid}}`;
+  const TONE = {ink: "#1d2321", bg: "#fff", line: "#c8cfcc", head: "#eceff0", strip: "#dfe3e3", stroke: "#555", wire: "#aab", one: "#d9534f", front: "#444a4a", black: "#000", bare: "#d8b24a", stiff: "#4a78c8", measure: "#333", missing: "#b3261e"};
+  const STYLE = `:root{color-scheme:light;${Object.entries(TONE).map(([k, v]) => `--${k}:${v}`).join(";")}}body{font:13px/1.45 system-ui,sans-serif;color:var(--ink);background:var(--bg);margin:24px;max-width:1000px}h1{font-size:19px;margin:0 0 8px}h2{font-size:14px;margin:18px 0 6px}
+dl{display:grid;grid-template-columns:max-content auto;gap:2px 14px;margin:0 0 12px}dt{font-weight:600}dd{margin:0}table{border-collapse:collapse}th,td{border:1px solid var(--line);padding:3px 8px;text-align:left}th{background:var(--head)}
+svg{width:100%;font-size:13px}.strip{fill:var(--strip);stroke:var(--stroke)}.wire{stroke:var(--wire);fill:none}.one{fill:var(--one);opacity:.6}.front{fill:var(--front);stroke:var(--black)}.back{fill:none;stroke:var(--black);stroke-dasharray:5 3;stroke-width:1.5}.pin{fill:var(--bg)}.pinback{fill:none;stroke:var(--black)}
+.bare{fill:var(--bare);stroke:var(--stroke)}.stiff{fill:var(--stiff);stroke:var(--stroke)}.measure{stroke:var(--measure);fill:none}.paper{fill:var(--bg)}.bold{font-weight:700}.small{font-size:11px}.missing{border:1px solid var(--missing);padding:6px 10px}@media print{body{margin:0}tr{break-inside:avoid}}`;
   function page(cable, {product, revision, date, quantity, installed = [], assumed = ""}) {
     const ends = Cable.inOrder(cable.ends), ribbon = cable.kind === "ribbon", ready = cable.supply === "ready", lost = lacks(cable), length = lengthOf(ends);
     const row = (cells, tag = "td") => "<tr>" + cells.map(v => `<${tag}>${xml(v)}</${tag}>`).join("") + "</tr>", table = (heads, rows) => `<table><thead>${row(heads, "th")}</thead><tbody>${rows.map(r => row(r)).join("")}</tbody></table>`;
-    const facts = [["Product", product + (revision ? " Rev " + revision : "")], ["Date", date], ["Quantity", quantity], ["Cable", (ribbon ? "Flat ribbon" : "FFC") + ", " + cable.ways + " ways, " + cable.pitch + " mm pitch" + (ribbon ? "" : ", " + contactsOf(ends))],
+    const facts = [["Product", product + (revision ? " Rev " + revision : "")], ["Date", date], ["Quantity", quantity], ["Cable", (ribbon ? "Flat ribbon" : "FFC") + ", " + count(cable.ways, "way") + ", " + cable.pitch + " mm pitch" + (ribbon ? "" : ", " + contactsOf(ends))],
       ...(ready ? [["Part", part(cable.bought, "Not chosen")]] : [["Wire", part(cable.ribbon, "Not chosen")]]), ["Length", length === null ? "Not known" : mm(length) + (ribbon ? " between the middles of the outer sockets" + (cable.supply === "parts" ? ". Cut the ribbon to about " + mm(cutOf(cable)) : "") : " from tip to tip")], ["Installed as", installed.join(", ")], ...(cable.note ? [["Note", cable.note]] : [])];
     const sockets = ends.map((e, i) => ["S" + (i + 1), part(e.part, "Not chosen"), !e.face ? "Not known" : e.face === "front" ? "this side" : "the other side", !e.stripe ? "Not known" : e.stripe === "first" ? "conductor 1, the marked edge" : "conductor " + cable.ways,
       e.clamp ? "yes" : "no", e.along === undefined || ends[0].along === undefined ? "Not known" : mm(e.along - ends[0].along)]);
