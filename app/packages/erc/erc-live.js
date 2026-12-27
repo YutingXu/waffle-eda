@@ -11,6 +11,7 @@
 globalThis.WaffleERCLive = (() => {
   const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, {holdRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
   const t = G.WaffleI18n.define({
+    "checks.erc.out_of_date": "Schematic checks out of date",
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
     "checks.pref.live_hint": "Hints until compile",
@@ -18,7 +19,7 @@ globalThis.WaffleERCLive = (() => {
     "checks.pref.live_help": "Show hints until compile confirms a finding.",
     "checks.pref.live_erc": "Check the schematic while editing"
   });
-  const blank = () => ({project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, compiledResult: null, cache: null, ms: 0}), live = blank();
+  const blank = () => ({project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, compiledResult: null, cache: null, ms: 0, failed: false}), live = blank();
   const realSeverity = () => G.WafflePref.get("checks.liveSeverity", "hint") === "real";
   const liveOn = () => G.WafflePref.get("checks.liveErc", true) !== false;
   const hasEditor = (h = scheduler.host()) => G.WaffleNavHost === h && !!h && typeof document !== "undefined";
@@ -84,9 +85,14 @@ globalThis.WaffleERCLive = (() => {
       live.compiledResult = result;
       live.compiledAt = Date.now();
     }
-    live.result = result;
+    live.result = result; live.failed = false;
     if (result.titles) named(result.titles);
     K.publish("project", "erc", result.messages, adapter(), {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms}, o.change);
+  }
+  // The checks cannot run (their worker failed, and is not started until someone tries again): what they found stays, marked.
+  function outOfDate() {
+    live.failed = true;
+    K.publish("project", "erc", live.result?.messages || [], adapter(), {pending: true, compiled: live.compiledAt, ms: live.ms});
   }
   function attach(h) {
     let loading = null, planned = null;
@@ -150,6 +156,7 @@ globalThis.WaffleERCLive = (() => {
           const controller = new AbortController(), service = G.WaffleLiveSchematic;
           try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
           catch (error) {
+            if (error?.code === "service-failed") { outOfDate(); return; }
             if (error?.name !== "AbortError") throw error;
             return retry();
           } finally { controller.abort(); }
@@ -223,6 +230,6 @@ globalThis.WaffleERCLive = (() => {
     try { await G.WaffleERCUI.compile(ctx); } catch (e) { if (ctx.isCurrent()) ctx.info?.(e.message); }
   }
 
-  K.engine({id: "erc", domain: "schematic", attach, check, state: () => live.result, preferences, preference});
+  K.engine({id: "erc", domain: "schematic", attach, check, state: () => live.result, status: () => live.failed ? t("checks.erc.out_of_date") : null, preferences, preference});
   return Object.freeze({compiled, live: () => ({...live, compiled: live.compiled.size})});
 })();

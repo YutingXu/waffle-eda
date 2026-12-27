@@ -1,14 +1,13 @@
 "use strict";
-// Persist only bounded editor failure counts for the current and previous six UTC days.
+// Persist only bounded editor failure counts, and the background services' failures (WaffleFaults.record), for the current
+// and previous six UTC days. No text of a project is in either.
 // Node and JavaScriptCore unit tests load the source directly. The browser loads the recorder on demand.
 if (typeof require === "function" && typeof module === "object") require("./performance-diagnostics.js");
 globalThis.WaffleDiagnostics = (() => {
   const G = globalThis, MAX = 32, DAY = 86400000, KEY = "atrium-diagnostics-counts-v2";
   const RESET_KEY = "atrium-diagnostics-clear-v2", LEGACY_KEY = "atrium-diagnostics-v1", UNDATED_KEY = "atrium-diagnostics-counts-v1";
-  const emptyCounts = {javascriptErrors: 0, unhandledRejections: 0, scriptLoadFailures: 0, autosaveFailures: 0,
-    workerFailures: 0, workerTimeouts: 0};
-  const workerKinds = new Map([["worker", "workerFailures"], ["hang", "workerTimeouts"]]);
-  const legacyKinds = new Map([...workerKinds, ["error", "javascriptErrors"], ["rejection", "unhandledRejections"],
+  const emptyCounts = {javascriptErrors: 0, unhandledRejections: 0, scriptLoadFailures: 0, autosaveFailures: 0};
+  const legacyKinds = new Map([["error", "javascriptErrors"], ["rejection", "unhandledRejections"],
     ["script-load", "scriptLoadFailures"], ["autosave", "autosaveFailures"]]);
   const autosaveKinds = new Set(["serialize", "large", "error", "quota"]);
   let observed = new WeakSet();
@@ -16,6 +15,7 @@ globalThis.WaffleDiagnostics = (() => {
   const utcDay = () => Math.floor(Date.now() / DAY);
   const within = (day, today) => Number.isInteger(day) && day >= today - 6 && day <= today;
   let lastNotice = -Infinity, lastHandledError = -Infinity;
+  let services = [];
   let days = new Map(), generation = 0, lastRaw = null, legacyScanned = false, legacyRemoved = false, clearPending = false;
 
   function parse(raw, limit) {
@@ -27,9 +27,14 @@ globalThis.WaffleDiagnostics = (() => {
     const value = Number(store.getItem(RESET_KEY));
     return Number.isSafeInteger(value) && value >= 0 ? value : 0;
   }
+  // One service failure as it is kept: codes and numbers, whatever a saved row holds.
+  function serviceRow({service, kind, attempt, outcome, revision, time} = {}) {
+    const code = value => typeof value === "string" && /^[\w .-]{1,40}$/.test(value) ? value : "unknown", whole = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    return {service: code(service), kind: code(kind), attempt: whole(attempt), outcome: code(outcome), revision: whole(revision), time: whole(time)};
+  }
   function save(store, previous = lastRaw) {
     if (!store) return;
-    const raw = JSON.stringify({generation, days: [...days]});
+    const raw = JSON.stringify({generation, days: [...days], services});
     if (raw === previous) { lastRaw = raw; return; }
     try {
       // Even if a sibling clears after this check, it can reject the stale generation.
@@ -48,6 +53,7 @@ globalThis.WaffleDiagnostics = (() => {
   }
   function sync(today) {
     for (const day of days.keys()) if (!within(day, today)) days.delete(day);
+    services = services.filter(row => within(Math.floor(row.time / DAY), today));
     try {
       const store = G.localStorage;
       if (!store) return null;
@@ -64,7 +70,8 @@ globalThis.WaffleDiagnostics = (() => {
         generation = current;
         lastRaw = null;
         days = new Map();
-        const saved = parse(raw, 4096);
+        const saved = parse(raw, 16384), rows = saved?.generation === current && Array.isArray(saved.services) ? saved.services : [];
+        services = rows.slice(-MAX).map(row => serviceRow(row ?? {})).filter(row => within(Math.floor(row.time / DAY), today));
         if (saved?.generation === current && Array.isArray(saved.days)) for (const entry of saved.days.slice(-7)) {
           if (!Array.isArray(entry) || !within(entry[0], today)) continue;
           const row = {};
@@ -94,7 +101,7 @@ globalThis.WaffleDiagnostics = (() => {
           legacyRemoved = true;
         } catch { /* retry removal on the next access */ }
       }
-      if (raw != null || days.size) save(store, raw);
+      if (raw != null || days.size || services.length) save(store, raw);
       return store;
     } catch { return null; }
   }
@@ -104,6 +111,7 @@ globalThis.WaffleDiagnostics = (() => {
   }
   function clearFailures() {
     days.clear();
+    services = [];
     observed = new WeakSet();
     lastNotice = lastHandledError = -Infinity;
     legacyRemoved = false;
@@ -167,11 +175,11 @@ globalThis.WaffleDiagnostics = (() => {
     clearFailures,
     failed,
     autosaveFailure(kind) { if (autosaveKinds.has(kind)) increment("autosaveFailures"); },
-    record(kind) {
-      const key = workerKinds.get(kind);
-      if (!key) return false;
-      increment(key);
-      return true;
+    services() { sync(utcDay()); return services.slice(); },
+    record(row) {
+      const store = sync(utcDay());
+      services = [...services, serviceRow(row)].slice(-MAX);
+      save(store);
     }
   });
 })();

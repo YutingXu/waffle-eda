@@ -75,6 +75,7 @@
   "category.tools": "Tools",
   "category.view": "View",
   "category.window": "Window",
+  "checks.erc.out_of_date": "Schematic checks out of date",
   "checks.pref.courtyard": "Report footprints without a courtyard",
   "checks.pref.courtyard_help": "Off by default: Altium does not check this, and many imported footprints have no courtyard.",
   "checks.pref.layout": "Layout checks",

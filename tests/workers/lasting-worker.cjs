@@ -6,6 +6,8 @@ const assert = require("node:assert/strict");
 require("../../app/shell/loader-workers/job-host.js");
 const F = WaffleFaults, H = WaffleJobHost, warn = console.warn;
 console.warn = () => {};
+let told = 0;
+globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleFaultNotice"); return {show() { told++; }}; }};
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lostError = () => Object.assign(Error("Out of memory"), {code: "worker-lost"});
@@ -15,7 +17,7 @@ const said = promise => Promise.race([promise.then(value => value, error => erro
 function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
   const log = [], faults = [], ios = [];
   let blocked = 0, retried = 0;
-  const service = {id: "test", owner: "test", recovery, restarts, name: "test check", retried: () => retried++};
+  const service = {id: "test", owner: "test", recovery, restarts, name: "test check", says: "Tests stopped.", retried: () => retried++};
   const worker = H.lasting({service, start(heard) {
     if (blocked) { blocked--; throw Error("Workers are blocked."); }
     const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, waiting,
@@ -60,8 +62,8 @@ require("../support/async-suite.cjs")(async () => {
     const off = F.on(e => { event = e; });
     faults.push("dies", null, "dies");
     assert.deepEqual(await Promise.all([said(worker.run("a")), said(worker.run("b"))]), ["service-failed", "service-failed"]);
-    assert.deepEqual([worker.state, event.state, ios.length, alive()], ["failed", "failed", 2, 0]);
-    await assert.rejects(worker.run("c"), /The test check stopped: its background worker failed 2 times in a row\. Out of memory/);
+    assert.deepEqual([worker.state, event.state, ios.length, alive(), told], ["failed", "failed", 2, 0, 1]);
+    await assert.rejects(worker.run("c"), /^Error: Tests stopped\. Out of memory$/);
     assert.deepEqual([ios.length, log], [2, ["1:a", "1:b", "2:a"]], "after a loss each goes alone");
     F.retry(event.key); off();
     assert.equal(retried(), 1);

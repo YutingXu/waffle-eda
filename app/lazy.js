@@ -237,7 +237,7 @@ globalThis.WaffleLazy = (() => {
     WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours", "WafflePCBTextRich", "WaffleQueryFields", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours"]},
     WafflePolygonPourUI: {scripts: ["packages/pcb-pours/polygon-pour-ui.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WafflePolygonPour"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
-    WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
+    WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"], deps: ["WaffleFaults"]},
     WaffleLiveSchematic: {scripts: ["packages/schematic-authoring/schematic-wire.js", "packages/schematic-authoring/live-schematic.js"], deps: ["WaffleDesignWorker", "WaffleDesignQueryRecord"]},
     WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore","WaffleJobHost"]},
     WaffleDesignWorkerSource: {scripts:["design-worker-source.js"]},
@@ -513,7 +513,8 @@ globalThis.WaffleLazy = (() => {
   // Long calculations as jobs, and the trace of what ran; loaded with their first user.
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
-  register("WaffleFaults", {scripts: ["kernel/faults/faults.js"], deps: []});
+  register("WaffleFaults", {scripts: ["kernel/faults/faults.js"]});
+  register("WaffleFaultNotice", {scripts: ["shell/problems-diagnostics/fault-notice.js"], css: ["shell/problems-diagnostics/fault-notice.css"], deps: ["WaffleUIKit", "WaffleFaults"]});
   register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs", "WaffleFaults"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});

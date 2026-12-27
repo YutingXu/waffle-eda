@@ -29,10 +29,13 @@
 // Watchdog: a job whose worker posts nothing (no result, no progress) for options.watchdogMs
 // (WATCHDOG_MS by default; 0 turns it off) is taken as hung. Its worker is terminated, the job
 // rejects with an error whose .hung is true (it is not rerun here: the same task would hang this
-// thread), later jobs start a fresh worker, the failure is logged (WaffleDiagnostics, the pool's
+// thread), later jobs start a fresh worker, the failure is recorded (WaffleFaults, the pool's
 // name only) and the status bar says so once. A worker that crashes is logged the same way: its job
 // is retried once in a fresh worker and then rejected (error.crashed), never run on this thread.
+if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
 globalThis.WaffleWorkerPool = (() => {
+  // What fails in the background is kept over a restart, for the diagnostics report.
+  globalThis.WaffleFaults.on(({row}) => { if (row) globalThis.WaffleDiagnostics?.record(row); });
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
   /** @type {Map<string, any>} */
   const pools = new Map();
@@ -52,7 +55,7 @@ globalThis.WaffleWorkerPool = (() => {
   class Crashed extends Error { constructor(name) { super("The background task " + name + " crashed in two workers."); this.crashed = true; } }
   const told = new Map();
   function report(kind, name) {
-    try { globalThis.WaffleDiagnostics?.record?.(kind, name); } catch { /* no log */ }
+    globalThis.WaffleFaults.note({service: name, kind: kind === "hang" ? "silent" : "crash", outcome: "restarted"});
     const now = Date.now();
     if (now - (told.get(kind + name) || -Infinity) < 60000) return;
     told.set(kind + name, now);

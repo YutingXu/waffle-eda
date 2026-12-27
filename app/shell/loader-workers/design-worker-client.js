@@ -142,7 +142,8 @@ globalThis.WaffleDesignWorker = (() => {
     // The worker and its copy of the design are let go after idleMs without a request, and replaced when they are lost;
     // the next request sends the design again. A warm that waits for its delay keeps them.
     const service=G.WaffleJobHost.lasting({
-      service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker"},
+      service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker",
+        says:"Search, navigation and the schematic checks stopped working."},
       start, silenceMs:()=>timeoutMs, idleMs, keep:()=>!!warmTimer, revision:()=>host.revision?.()
     });
     function finish(job,error,result) {

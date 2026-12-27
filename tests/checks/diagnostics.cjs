@@ -294,7 +294,7 @@ async function main() {
   let wall = firstDay * day + day - 1, unavailable = false;
   Date.now = () => wall;
   const marker = "PRIVATE_MARKER_48B1", privatePath = "file:///fixtures/example/" + marker + ".waffle";
-  const oldRows = [{at: wall - 6 * day, kind: "hang", type: marker, module: privatePath},
+  const oldRows = [{at: wall - 6 * day, kind: "script-load", type: marker, module: privatePath},
     {at: wall - 7 * day, kind: "error"}, {at: wall + 1, kind: "error"}, {at: "invalid", kind: "error"},
     {at: wall, kind: marker, module: privatePath}];
   const storage = new Map([[legacy, JSON.stringify(oldRows)],
@@ -347,7 +347,7 @@ async function main() {
 
   const thrown = {get stack() { return privateGetter(); }, get message() { return privateGetter(); }};
   const errorEvent = HANDLERS.get("error"), muted = () => errorEvent(new G.ErrorEvent("Script error."));
-  assert.equal(D.failures().workerTimeouts, 1, "only eligible dated legacy failures are imported");
+  assert.equal(D.failures().scriptLoadFailures, 1, "only eligible dated legacy failures are imported");
   assert.equal(storage.has(legacy), false, "migration removes the old detailed log");
   assert.equal(storage.has(oldCounts), false, "undated totals cannot be assigned a retention day");
   muted();
@@ -367,15 +367,15 @@ async function main() {
   HANDLERS.get("unhandledrejection")({reason: {name: "AbortError", message: marker}});
   D.autosaveFailure({name: "quota", data: marker});
   D.autosaveFailure("quota");
-  assert.equal(D.record("worker", {toString: () => "known-worker", privatePath}), true);
-  assert.equal(D.record("hang", privatePath), true);
-  assert.equal(D.record({toString: () => "worker", privatePath}, marker), false);
+  D.record({service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, time: wall, text: marker});
+  D.record({service: privatePath, kind: {toString: () => marker}, attempt: marker, outcome: "failed", revision: -1, time: wall - 120000});
   assert.equal(infos.length, 1, "a burst of editor failures shows one notice");
   assert.match(infos[0], /Help › Troubleshooting › Crash diagnostics/);
 
-  const expected = {javascriptErrors: 3, unhandledRejections: 1, scriptLoadFailures: 1, autosaveFailures: 1,
-    workerFailures: 1, workerTimeouts: 2};
+  const expected = {javascriptErrors: 3, unhandledRejections: 1, scriptLoadFailures: 2, autosaveFailures: 1};
   assert.deepEqual(D.failures(), expected);
+  assert.deepEqual(D.services(), [{service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, time: wall},
+    {service: "unknown", kind: "unknown", attempt: null, outcome: "failed", revision: null, time: wall - 120000}], "codes and numbers alone");
   assert.ok(writes.every(([k, v]) => k === key && !v.includes(marker) && !v.includes("Users") &&
     JSON.parse(v).days.every(([number, fields]) => Number.isInteger(number) &&
       Object.keys(fields).every(name => Object.hasOwn(expected, name)))));
@@ -399,8 +399,10 @@ async function main() {
       displayPresentedFps: "not-measured", systemCpuUtilization: "not-measured", activity: {version: 1, recording: true, rows: [],
         frame: {drawCpuP95: "4-to-8ms", wheelToDrawP95: "16-to-33ms", commitCpuP95: "under-4ms",
           followUpCpuP95: "8-to-16ms", callbackIntervalP95: "33-to-67ms"}}},
-    recordedEditorFailures: {javascriptErrors: "two-to-four", unhandledRejections: "one", scriptLoadFailures: "one",
-      autosaveFailures: "one", workerFailures: "one", workerTimeouts: "two-to-four"},
+    recordedEditorFailures: {javascriptErrors: "two-to-four", unhandledRejections: "one", scriptLoadFailures: "two-to-four",
+      autosaveFailures: "one"},
+    serviceFailures: [{service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, minutesAgo: 0},
+      {service: "unknown", kind: "unknown", attempt: null, outcome: "failed", revision: null, minutesAgo: 2}],
     rendererTerminations: {exited: "none", unresponsive: "two-to-four", browserExited: "unknown",
       memoryLimit: "five-or-more", terminated: "one"}
   });
@@ -481,11 +483,13 @@ async function main() {
   assert.deepEqual(D.failures(), expected, "bounded safe counts survive a reload");
   assert.equal(storage.has(legacy), false, "a valid v2 store also removes old detailed data without re-importing it");
   wall++;
-  assert.equal(D.failures().workerTimeouts, 1, "the oldest UTC day expires at the midnight boundary");
-  for (let n = 0; n < 200; n++) D.record("hang", marker);
-  assert.equal(D.failures().workerTimeouts, 32, "recorded counts saturate");
+  assert.equal(D.failures().scriptLoadFailures, 1, "the oldest UTC day expires at the midnight boundary");
+  const row = (service, n = 1) => ({service, kind: "silent", attempt: n, outcome: "restarted", revision: null, time: wall});
+  for (let n = 0; n < 200; n++) { D.record(row("drc", n)); D.autosaveFailure("quota"); }
+  assert.equal(D.failures().autosaveFailures, 32, "recorded counts saturate");
+  assert.deepEqual([D.services().length, D.services().at(-1).attempt], [32, 199], "the last service failures are kept");
   const saturatedWrites = writes.length;
-  D.record("hang");
+  D.autosaveFailure("quota");
   assert.equal(writes.length, saturatedWrites, "a saturated counter does not write storage");
   const saturated = {writes: writes.length, reads: reads.length};
   performanceRecorder(D);
@@ -494,22 +498,22 @@ async function main() {
   const stale = storage.get(key);
   sibling.failures(); // Another page has already read these nonzero counts.
   D.clearFailures();
-  assert.deepEqual(D.failures(), zero);
+  assert.deepEqual([D.failures(), D.services()], [zero, []]);
   assert.deepEqual(sibling.failures(), zero, "an open sibling observes the clear");
   storage.set(key, stale); // A write begun before the clear arrived afterward.
   assert.deepEqual(sibling.failures(), zero, "a late pre-clear write cannot restore cleared counts");
-  sibling.record("worker");
-  assert.equal(D.failures().workerFailures, 1, "new failures are recorded after clearing");
+  sibling.autosaveFailure("quota"); sibling.record(row("refill"));
+  assert.deepEqual([D.failures().autosaveFailures, D.services().length], [1, 1], "new failures are recorded after clearing");
   unavailable = true;
-  D.record("worker");
-  assert.equal(D.failures().workerFailures, 2, "failures still count in memory when storage is unavailable");
+  D.autosaveFailure("quota"); D.record(row("refill"));
+  assert.deepEqual([D.failures().autosaveFailures, D.services().length], [2, 2], "failures still count in memory when storage is unavailable");
   D.clearFailures();
   assert.deepEqual(D.failures(), zero, "clear works in memory while the store is unavailable");
   unavailable = false;
   assert.deepEqual(D.failures(), zero, "recovering storage cannot undo a local clear");
-  D.record("hang");
+  D.autosaveFailure("quota"); D.record(row("refill"));
   wall += 7 * day;
-  assert.deepEqual(D.failures(), zero, "even the newest UTC bucket expires after seven days");
+  assert.deepEqual([D.failures(), D.services()], [zero, []], "even the newest UTC bucket expires after seven days");
   storage.set(key, "{malformed" + marker);
   storage.set(legacy, JSON.stringify(oldRows));
   new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();

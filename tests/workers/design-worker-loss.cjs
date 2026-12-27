@@ -6,6 +6,8 @@ const assert = require("node:assert/strict"), {isDeepStrictEqual} = require("nod
 require("../support/pour-oracle.cjs");
 for (const name of ["project-session", "undo-store", "worker-pool", "job-host", "design-worker-client"]) require(appFile(name + ".js"));
 const {warn} = console;
+let told = 0;
+globalThis.WaffleLazy = {need: async () => ({show() { told++; }})};
 const limits = {}, threads = require("../support/worker-loss.cjs").install({limits}), {lose} = threads;
 const D = WaffleDesignWorker, F = WaffleFaults, U = WaffleUndoStore;
 const run = op => m => m.type === "run" && m.operation === op, answer = (data, m) => data.type === "result" && data.id === m.id;
@@ -99,6 +101,7 @@ require("../support/async-suite.cjs")(async () => {
       const again = await ended(D.run(host, "query-search", all["query-search"]));
       assert.ok(!again.error, "Try Again works");
     }
+    assert.equal(told, 2, "the user is told once for each");
   }
   { // The project is replaced: nothing of the old one is asked again, and a failure of its worker is over.
     lose(run("query-search"));

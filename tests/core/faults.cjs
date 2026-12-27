@@ -10,9 +10,9 @@ const then = Promise.prototype.then;
 Promise.prototype.then = () => { throw Error("the kernel waits for nothing"); };
 require("../../app/kernel/faults/faults.js");
 const F = WaffleFaults, heard = [];
-const off = F.on(({key, id, name, state, row}) => heard.push([key, id, name, state, row?.kind].join(" ")));
+const off = F.on(({key, id, says, state, row}) => heard.push([key, id, says, state, row?.kind].join(" ")));
 const rows = () => F.record().map(r => [r.service, r.kind, r.attempt, r.outcome, r.revision].join(" "));
-const open = (o = {}) => F.service({id: "check", owner: "test", recovery: "rebuild", restarts: 2, name: "design rule check", ...o});
+const open = (o = {}) => F.service({id: "check", owner: "test", recovery: "rebuild", restarts: 2, name: "board worker", says: "Checks stopped.", ...o});
 
 {
   let retried = 0;
@@ -27,6 +27,7 @@ const open = (o = {}) => F.service({id: "check", owner: "test", recovery: "rebui
   F.ok(a);
   assert.equal(F.state(a), "failed", "a late answer does not bring it back");
   assert.deepEqual(F.lost(a, "crash"), {do: "fail"});
+  assert.deepEqual(F.failed(), [{key: a, id: "check", says: "Checks stopped."}]);
   assert.equal(F.state(b), "ready", "one that fails leaves the others alone");
   F.retry(b); assert.equal(retried, 0, "only a failed service is tried again");
   F.retry(a);
@@ -36,10 +37,10 @@ const open = (o = {}) => F.service({id: "check", owner: "test", recovery: "rebui
   for (let k = 0; k < 50; k++) assert.deepEqual(F.lost(c, "crash"), {do: "restart", again: true});
   assert.deepEqual(F.lost(open({recovery: "discard"}), "crash"), {do: "restart", again: false}, "what was asked of it is given up");
   assert.deepEqual(rows().slice(0, 6), ["check crash 1 restarted 7", "check crash 1 restarted ", "check silent 2 restarted ", "check start 3 failed 9", "check crash 3 failed ", "check crash 1 restarted "]);
-  assert.deepEqual(heard.slice(0, 5), [a + " check design rule check restarting crash", a + " check design rule check ready ", a + " check design rule check restarting crash",
-    a + " check design rule check restarting silent", a + " check design rule check failed start"]);
+  assert.deepEqual(heard.slice(0, 5), [a + " check Checks stopped. restarting crash", a + " check Checks stopped. ready ", a + " check Checks stopped. restarting crash",
+    a + " check Checks stopped. restarting silent", a + " check Checks stopped. failed start"]);
   F.close(b);
-  assert.deepEqual([F.state(b), heard.at(-1), F.lost(b, "crash")], ["closed", b + " check design rule check closed ", {do: "fail"}]);
+  assert.deepEqual([F.state(b), heard.at(-1), F.lost(b, "crash")], ["closed", b + " check Checks stopped. closed ", {do: "fail"}]);
 }
 {
   // The record is bounded, holds nothing but its six fields, and is nobody's to change.

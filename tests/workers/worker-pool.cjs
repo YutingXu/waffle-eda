@@ -93,7 +93,7 @@ require("../support/async-suite.cjs")(async () => {
   delete globalThis.WafflePower;
   const logged = [], told = [];
   globalThis.WaffleDiagnostics = {get performance() { return diagnostics.performance; },
-    record: (kind, type) => logged.push(kind + ":" + type)};
+    record: ({time, ...row}) => logged.push(Object.values(row).join(" "))};
   globalThis.WaffleNavHost = {info: m => told.push(m)};
   let localRuns = 0;
   const dog = W.create("hang-test", () => "", {size: 1, watchdogMs: 40, local: x => { localRuns++; return x; }});
@@ -117,14 +117,14 @@ require("../support/async-suite.cjs")(async () => {
   answer(busy); assert.equal(await slow, "slow but alive", "progress re-arms the watchdog");
   const second = dog.run("hang again"); inbox.splice(0);
   assert.equal((await second.then(() => null, e => e))?.hung, true);
-  assert.deepEqual(logged, ["hang:hang-test", "hang:hang-test"], "each hang is logged with the pool name only");
+  assert.deepEqual(logged, ["hang-test silent 1 restarted ", "hang-test silent 1 restarted "], "each hang is logged with the pool name only");
   assert.equal(told.length, 1, "the status bar tells a repeated hang once");
   // A crash (error or unreadable message) is logged, and the job is sent again.
   const crash = dog.run("crash"), [crashed] = inbox.splice(0);
   crashed.worker.onmessageerror({preventDefault() {}});
   answer(); assert.equal(await crash, "crash");
   assert.equal(told.length, 2); assert.equal(told[1], "A background task (hang-test) stopped. Waffle restarted it; the editor kept running.");
-  assert.ok(logged.includes("worker:hang-test"));
+  assert.ok(logged.includes("hang-test crash 1 restarted "));
   dog.close();
   // A crashed job is sent again, from its original, to a fresh worker;
   // a second crash rejects it (error.crashed). The local solver never runs it.

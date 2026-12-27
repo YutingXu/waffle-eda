@@ -591,7 +591,7 @@
   "shell/loader-workers/design-worker.js|.catch": 2,
   "shell/loader-workers/design-worker.js|catch": 1,
   "shell/loader-workers/worker-pool.js|.catch": 1,
-  "shell/loader-workers/worker-pool.js|catch": 12,
+  "shell/loader-workers/worker-pool.js|catch": 11,
   "shell/loader-workers/worker-pool.js|dependency": 4,
   "shell/navigation/crossprobe.js|catch": 2,
   "shell/navigation/crossprobe.js|dependency": 1,
