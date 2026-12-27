@@ -27,7 +27,7 @@ const placed = (def, ref, x, y, pinNets) => ({id: uuid(), kind: "part", def: def
 const land = (number, x, y, net) => ({id: uuid(), kind: "pad", number, x, y, w: 1, h: 2, shape: "rect", angle: 0, layer: "Bottom", net});
 const contact = (name, role, ownerId, terminal) => ({name, role, required: true, ownerId, ...(terminal && {terminal})});
 const publish = (p, name, contacts, more = {}) => S.edit(p, {op: "publish", name, pcb: boardOf(p).id, contacts, ...more}).keys[0]?.slice("interface.".length);
-const release = (p, letter) => { const {id, root} = R.freeze(p, {date: "2026-12-26", letter}); return {id, root, letter}; };
+const release = (p, wanted) => { const {id, root, letter} = R.freeze(p, {date: "2026-12-26", letter: wanted}); return {id, root, letter}; };
 const about = p => ({id: p.id, name: p.name, path: p.name + "/" + p.name + ".waffle"});
 const idOf = (p, type, name) => Object.keys(p).find(k => k.startsWith("assembly.") && p[k].type === type && p[k].name === name)?.slice("assembly.".length);
 // The loaded children of a product, by the source row that uses each: owners is a list of projects, matched by ID.

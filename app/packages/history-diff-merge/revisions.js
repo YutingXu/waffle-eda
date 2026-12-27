@@ -18,12 +18,14 @@ globalThis.WaffleRevisions = (() => {
       for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return natural(a[i], b[i]);
       return a.length - b.length;
     });
-    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [];
+    const lines = new Map(), reports = new Map(), notFitted = [], excluded = [], away = [];
     // Keep just the grouped refs, so repeated positions reuse collection and
     // grouping without retaining the BOM's applied model or its query indexes.
     function prepare(project, board) {
-      const {parts, dnp} = B.collect(project, board === null ? {} : {board});
-      const rows = parts.map(e => {
+      const {parts, dnp, source} = B.collect(project, board === null ? {} : {board});
+      // A placement that installs one board takes the parts on it. What is only in the schematic is told apart.
+      const on = e => board === null || source === "pcb" || !!e.mate;
+      const rows = parts.filter(on).map(e => {
         const comment = clean(e.comment), footprint = clean(e.footprint), mpn = clean(e.mpn);
         const manufacturer = clean(e.manufacturer), key = JSON.stringify([comment, footprint, mpn, manufacturer]);
         let line = lines.get(key);
@@ -34,14 +36,14 @@ globalThis.WaffleRevisions = (() => {
         }
         return {line, ref: e.ref};
       });
-      return {rows, omitted: dnp.map(e => e.ref)};
+      return {rows, omitted: dnp.map(e => e.ref), unplaced: parts.filter(e => !on(e)).map(e => e.ref)};
     }
     for (const {project, path, variant: chosen, board} of selected) {
       if (chosen && !G.WaffleVariants) fail("Assembly variants need variants.js.");
       let boards = reports.get(project);
       if (!boards) reports.set(project, boards = new Map());
       if (!boards.has(board)) boards.set(board, prepare(project, board));
-      const {rows, omitted} = boards.get(board);
+      const {rows, omitted, unplaced} = boards.get(board);
       for (const {line, ref} of rows) {
         line.designators.push(ref);
         if (children) line.occurrences.push({path, ref});
@@ -50,13 +52,14 @@ globalThis.WaffleRevisions = (() => {
         notFitted.push(ref);
         if (children) excluded.push({path, ref});
       }
+      for (const ref of unplaced) away.push({path, ref});
     }
     const out = [...lines.values()].map(l => ({...l, designators: l.designators.sort(natural), quantity: l.designators.length}))
       .sort((a, b) => natural(a.designators[0], b.designators[0]));
     const v = selected[0].variant;
     return {variant: v ? {id: v.id, name: v.name} : null, revision: labelOf(p, revision),
       lines: out, parts: out.reduce((n, l) => n + l.quantity, 0), notFitted: notFitted.sort(natural),
-      ...(children ? {notFittedOccurrences: excluded} : {})};
+      ...(children ? {notFittedOccurrences: excluded, unplacedOccurrences: away} : {})};
   }
   function summary(p) {
     const w = working(p), s = storeStats(p);

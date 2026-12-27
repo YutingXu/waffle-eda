@@ -104,6 +104,63 @@ const shape = (p, children = demo.children, build = 5) => {
   assert.deepEqual(X.plan(q, load(q, [two]), 3).jobs.map(j => j.quantity), [6, 3]);
 }
 
+// ---- the thickness of a flexible board is that of each of its stacks
+{
+  require(appFile("rigid-flex.js"));
+  const T = globalThis.WaffleStackup, p = D.project("Flex", [D.land("1", 5, 5, "A")]), board = boardOf(p), stack = T.preset(4), q = A.project("Folded");
+  delete stack.derived;
+  board.stackup = {...stack, substacks: [{id: "flex", name: "Flex", flex: true, layers: T.flexLayers(["Top", "Bottom"], stack.layers.filter(T.isCopper))}],
+    regions: [{id: "r1", name: "Rigid", stack: "main", points: [[0, 0], [50, 0], [50, 40], [0, 40]]}, {id: "r2", name: "Tail", stack: "flex", points: [[50, 0], [100, 0], [100, 40], [50, 40]]}]};
+  install(q, p, "Flex", D.release(p, "A"));
+  const [{facts}] = X.plan(q, load(q, [p]), 1).jobs;
+  assert.ok(facts.thickness.length === 2 && facts.thickness[0] > 1 && facts.thickness[1] < .5, JSON.stringify(facts));
+}
+
+// ---- two folders at their saved designs are two orders, although nothing tells their boards apart
+{
+  const p = A.project("Two copies"), path = k => ({...D.about(demo.card), path: k + "/Card.waffle"});
+  for (const k of ["a", "b"]) S.edit(p, {op: "add_board", name: k, project: path(k), pcb: boardOf(demo.card).id, revision: "working", variant: null});
+  assert.deepEqual(X.plan(p, load(p, [demo.card]), 2).jobs.map(j => [j.folder, j.quantity]), [["Card-working", 2], ["Card-working-2", 2]]);
+}
+
+// ---- schematic parts on no board are told, not counted
+{
+  const def = D.component("Resistor", ["1"]), part = (ref, x) => ({...D.placed(def, ref, x, 5, {}), link: uuid()}), [r1, r2, r3] = [part("R1", 5), part("R2", 9), part("R3", 13)];
+  const p = D.project("Split", [r1], [def]), first = boardOf(p), second = {...copy(first), id: uuid(), name: "Second", items: [r2]};
+  p.documents.push(second);
+  p.documents.find(d => d.kind === "schematic").items.push(...[r1, r2, r3].map(i => ({...copy(i), id: uuid()})));
+  const revision = D.release(p, "A"), q = A.project("Uses both");
+  install(q, p, "One", revision); install(q, p, "Two", revision, null, second.id); install(q, p, "Three", revision, null, second.id);
+  const out = X.quantities(q, load(q, [p]), 2);
+  assert.deepEqual([out.parts.map(l => l.quantity), out.parts[0].uses.flatMap(u => u.refs).sort()], [[6], ["R1", "R2", "R2"]]);
+  assert.deepEqual(out.unplaced.map(u => u.refs), [["R3"], ["R3"]]);
+  const said = X.gate(q, load(q, [p]), {build: 2}).find(r => r.id === "unplaced-parts");
+  assert.deepEqual([said.status, said.summary], ["warn", "Split Rev A: R3. In the schematic but on no board, and not included."]);
+}
+
+// ---- the letter is the one the child gives the revision, not what the product's row kept
+{
+  const p = edited(demo);
+  for (const letter of ["Z", undefined]) {
+    p["assembly." + card].revision = {...p["assembly." + card].revision, letter};
+    const {files, record} = X.release(p, demo.children, {build: 1, date: DATE, overrides: reasons(p, demo.children)}), release = JSON.parse(text(L.storedEntries(files.find(f => f.name.includes("/Card-A/")).data).find(e => e.name.endsWith("/release.json")).data));
+    assert.deepEqual([release.revision, record.packages[1].variant, record.build.instances[1].revision, S.report(p, demo.children).sources[1].letter], ["A", "Card Rev A / Base", demo.revisions.card, "A"]);
+    assert.match(text(files.at(-2).data), /^Board,Card Rev A,/m);
+  }
+  p["assembly." + card].revision.letter = {};
+  assert.deepEqual(S.read(p).problems.map(x => x.reason), ["damaged"]);
+}
+
+// ---- a connector has the name its board's own revision gives it
+{
+  const d = D.build(), edge = D.faceOf(d.card, "Edge");
+  R.newFrom(d.card, d.revisions.card.id, {});
+  D.publish(d.card, "Rim", edge.contacts, {id: edge.id});
+  const p = edited(d, {op: "update_revision", source: sourceOf(d.product, "Card"), revision: D.release(d.card, "B"), instances: [d.instances.cards[3]]});
+  const csv = B.csv(X.tables(p, load(p, d.owners), {build: 1, date: DATE}).connections).split("\r\n").filter(l => /^Bay \d,Host,Bay \d,P1,/.test(l));
+  assert.deepEqual(csv.map(l => l.split(",")[9]), ["Edge", "Edge", "Edge", "Rim"]);
+}
+
 // ---- parts of the product's own project, and a total that lacks a board
 {
   const p = edited(demo), def = D.component("Screw", ["1"]);
@@ -211,6 +268,14 @@ const made = X.release(demo.product, demo.children, {build: 5, date: DATE, overr
   assert.deepEqual(L.compare(record, X.release(swap, demo.children, {build: 5, date: DATE, overrides: own}).record).bom.changed.map(c => [c.ref, c.before.comment, c.after.comment]), [["Bay 2 part 1", "1k", "2k"]]);
 }
 
+// ---- the package never has the name of one that is there, and what a child's import data lacks is said
+{
+  const named = taken => X.release(demo.product, demo.children, {build: 1, date: DATE, overrides: own, taken}).name;
+  assert.deepEqual([named([]), named(["Other", "instrument-1-2026-12-26"]), named(["Instrument-1-2026-12-26", "Instrument-1-2026-12-26-2"])], ["Instrument-1-2026-12-26", "Instrument-1-2026-12-26-2", "Instrument-1-2026-12-26-3"]);
+  const children = new Map(demo.children).set(card, {owner: demo.card, notes: ["One import record is damaged."]});
+  assert.deepEqual(X.release(demo.product, children, {build: 1, date: DATE, overrides: own}).notes, ["Children are referenced, not included.", "Card-A: One import record is damaged."]);
+}
+
 // ---- two children with one name keep their files apart, in the order of their rows
 {
   const [a, b] = ["SIG", "OTHER"].map(net => D.project("Card", [D.land("1", 5, 5, net)], [], 20)), p = A.project("Two cards");
@@ -241,15 +306,32 @@ const made = X.release(demo.product, demo.children, {build: 5, date: DATE, overr
   assert.ok(names.some(n => /^Gerber\/.*\.GTL$/.test(n)), names.join(" "));
   const pnp = text(out.files.find(f => f.name.startsWith(at + "Assembly/")).data);
   assert.match(pnp, /X9\b/, "the population of the product, not the one pinned in the set");
+  // A set without fabrication files is never chosen. Asked for, it needs a reason, and the order says which set it is.
+  const order = options => X.plan(p, d.children, 1, options).jobs[0], fabrication = options => X.gate(p, d.children, {build: 1, ...options}).find(r => r.id === source + "/fabrication");
+  assert.deepEqual([order().jobSet, fabrication()], ["Fab", undefined]);
   assert.deepEqual([out.ok, out.notes.length, out.notes[1]], [true, 2, "Host-B: PDF documents: The release of a product does not make PDF documents. Release this board from its own project for them."]);
   assert.deepEqual(JSON.parse(text(out.files.at(-1).data)).about, out.notes);
+
+  // A set without fabrication files is never chosen. Asked for, it needs a reason, and the order says which set it is.
+  {
+    const k = D.build(), c = k.card, key = sourceOf(k.product, "Card");
+    R.newFrom(c, k.revisions.card.id, {});
+    J.save(c, {name: "Documents", outputs: [{kind: "bom"}, {kind: "gerber", enabled: false}, {kind: "odb"}]});
+    const q = edited(k, {op: "update_revision", source: key, revision: D.release(c, "B")}), look = more => [X.plan(q, k.children, 1, more).jobs.find(j => j.source === key).jobSet, X.gate(q, k.children, {build: 1, ...more}).find(r => r.id === key + "/fabrication")?.status];
+    assert.deepEqual([look({odbEnabled: false}), look({odbEnabled: true}), look({odbEnabled: false, jobs: {[key]: "Documents"}})], [["Generic fab + assembly", undefined], ["Documents", undefined], ["Documents", "fail"]]);
+    const drcOnly = reasons(q, k.children), asked = {jobs: {[key]: "Documents"}, odbEnabled: false};
+    refused(q, k.children, {...asked, overrides: drcOnly}, /give a reason for Card Rev B: Fabrication files/);
+    const passed = X.release(q, k.children, {build: 1, date: DATE, ...asked, overrides: [...drcOnly, {check: key + "/fabrication", reason: "Boards are in stock."}]});
+    assert.equal(JSON.parse(text(passed.files.at(-1).data)).jobs.find(j => j.source === key).jobSet, "Documents");
+    refused(q, k.children, {jobs: {gone: "Documents"}}, /orders no board gone\. Its board orders are .*\(Card\)/);
+  }
 
   // A set that makes a panel says that the quantity counts boards, and a panel without this board is refused.
   R.newFrom(h, revision.id, {});
   const [panel, elsewhere] = [boardOf(h), other].map(b => globalThis.WafflePanel.create(h, {name: "Array of " + b.name, board: b.id, rows: 1, cols: 2}));
   for (const [name, doc] of [["Array", panel], ["Elsewhere", elsewhere]]) h.documents.push(doc), J.save(h, {name, panel: doc.id, package: {mode: "folder"}, gates: {drc: false}, outputs: [{kind: "gerber"}]});
   const q = edited(d, {op: "update_revision", source, revision: D.release(h, "D")}), array = jobs => ({build: 3, date: DATE, jobs: {[source]: jobs}});
-  assert.equal(X.release(q, d.children, array("Array")).notes[1], "Host-D: Made as the panel Array of Board layout. Its quantity is in single boards, not panels: 3.");
+  assert.equal(X.release(q, d.children, array("Array")).notes[1], "Host-C: Made as the panel Array of Board layout. Its quantity is in single boards, not panels: 3.");
   refused(q, d.children, array("Elsewhere"), /does not include board Board layout/);
 
   // The release the child made of that revision itself is cited by its ID, when its files are the ones made here.
