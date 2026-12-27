@@ -525,7 +525,9 @@ globalThis.WaffleFootprintEditor = (() => {
     if (shape === "custom" && Array.isArray(pad.poly) && pad.poly.length >= 3) row.poly = clone(pad.poly);
     return row;
   }
-  function normalizePadStack(pad, mode = pad.stackMode || "simple", innerLayers = ["Inner 1", "Inner 2"]) {
+  // innerLayers: the inner copper layers of the boards the pad is for. Where none is known, those down to the pad's last
+  // inner row, or two.
+  function normalizePadStack(pad, mode = pad.stackMode || "simple", innerLayers) {
     const m = PADSTACK_MODES.includes(mode) ? mode : "simple";
     if (m === "simple") {
       delete pad.stackMode;
@@ -534,8 +536,7 @@ globalThis.WaffleFootprintEditor = (() => {
     }
     const base = defaultStackRow(pad), prev = pad.padStack || {};
     const sizeOr = (v, own) => r6(Number.isFinite(v) && v >= 0 ? v : own);
-    const copyRow = (src, fallback) => {
-      const s = src || fallback || base;
+    const copyRow = s => {
       const shape = normalizeShapeName(s.shape ?? base.shape);
       const row = {w: sizeOr(s.w, base.w), h: sizeOr(s.h, base.h), shape};
       if (shape === "roundrect" && Number.isFinite(s.roundrectRadiusRatio)) row.roundrectRadiusRatio = r6(clamp(s.roundrectRadiusRatio, 0, .5));
@@ -546,24 +547,18 @@ globalThis.WaffleFootprintEditor = (() => {
       return row;
     };
     pad.stackMode = m;
-    const existingInner = Object.keys(prev).filter(k => /^Inner \d+$/.test(k));
+    const depth = k => +k.slice(6), rowed = Object.keys(prev).filter(k => /^Inner \d+$/.test(k)).sort((a, b) => depth(a) - depth(b));
+    const layers = innerLayers?.length ? innerLayers : Array.from({length: rowed.length ? depth(rowed.at(-1)) : 2}, (_, i) => "Inner " + (i + 1));
+    const inners = [...new Set([...layers, ...rowed])].sort((a, b) => depth(a) - depth(b));
+    // What a layer reads now: its row, else Mid, else the pad's own land (WaffleResolvedLand.row).
+    const rowOf = k => prev[k] || prev.Mid || base;
+    const next = pad.padStack = {Top: copyRow(prev.Top || base)};
     if (m === "tmb") {
-      // Mid takes the first middle row with a land.
-      const mids = [prev.Mid, ...existingInner.map(k => prev[k])].filter(Boolean);
-      pad.padStack = {
-        Top: copyRow(prev.Top, base),
-        Mid: copyRow(mids.find(row => !noLand(row)), mids[0]),
-        Bottom: copyRow(prev.Bottom, base)
-      };
-    } else {
-      const inners = [...new Set([...innerLayers, ...existingInner])].sort((a, b) => +a.slice(6) - +b.slice(6));
-      const next = {Top: copyRow(prev.Top, base)};
-      for (const k of inners) next[k] = copyRow(prev[k], prev.Mid);
-      // Inner layers without a row of their own read Mid (WaffleResolvedLand.row).
-      if (prev.Mid && noLand(prev.Mid)) next.Mid = copyRow(prev.Mid);
-      next.Bottom = copyRow(prev.Bottom, base);
-      pad.padStack = next;
-    }
+      // Mid takes the first middle land, of a layer with a row before one without.
+      const mids = [...rowed, ...inners].map(rowOf);
+      next.Mid = copyRow(mids.find(row => !noLand(row)) || mids[0]);
+    } else for (const k of inners) next[k] = copyRow(rowOf(k));
+    next.Bottom = copyRow(prev.Bottom || base);
     return pad;
   }
   function padStackLayers(pad) {
@@ -574,7 +569,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const ordered = [];
     if (keys.includes("Top")) ordered.push("Top");
     ordered.push(...inners);
-    if (keys.includes("Mid")) ordered.push("Mid");
+    if (keys.includes("Mid") && !inners.length) ordered.push("Mid");
     if (keys.includes("Bottom")) ordered.push("Bottom");
     for (const k of keys) if (!ordered.includes(k)) ordered.push(k);
     return ordered;
@@ -2244,7 +2239,7 @@ globalThis.WaffleFootprintEditor = (() => {
         // Full per-layer padstack editor (simple, tmb, full).
         const curMode = same("stackMode") || (pads.every(p => !p.stackMode) ? "simple" : "");
         const stackValues = [["simple", "Simple (same on all layers)"], ["tmb", "Top / Middle / Bottom"], ["full", "Full per-layer stack"]];
-        field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v)), {
+        field(parent, "Pad stack", curMode, v => v && apply(p => normalizePadStack(p, v, ctx.innerLayers?.())), {
           values: curMode === "" ? [["", "—"], ...stackValues] : stackValues,
           title: "Per-layer pad stack: shape, size, corner radius and offset per copper layer."
         });

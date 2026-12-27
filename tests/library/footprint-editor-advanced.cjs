@@ -90,22 +90,33 @@ const makeMockCtx = (onFill, onStroke) => ({
 
 // 2b. A land of size 0 is removed: only a size given to its own row brings it back.
 {
-  const copper = ["Top", "Inner 1", "Inner 2", "Inner 3", "Inner 4", "Bottom"], land = size => ({w: size, h: size, shape: "round"});
+  const copper = ["Top", "Inner 1", "Inner 2", "Inner 3", "Inner 4", "Bottom"], inners = copper.slice(1, -1), land = size => ({w: size, h: size, shape: "round"});
   const lands = p => copper.map(layer => RL.geometry(p, layer, copper)?.w ?? 0);
   const pad = (stackMode, rows) => ({number: "1", x: 0, y: 0, ...land(1.8), drill: .8, layer: "Multi", plated: true, stackMode, padStack: rows});
   const p = pad("tmb", {Top: land(1.8), Mid: land(0), Bottom: land(1.8)});
   F.normalizePadStack(p, "tmb");
   assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8]);
-  F.normalizePadStack(p, "full");
-  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "on a board with more inner layers than the stack has rows for too");
-  assert.deepEqual(F.padStackLayers(p), ["Top", "Inner 1", "Inner 2", "Mid", "Bottom"]);
+  F.normalizePadStack(p, "full", inners);
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "Full has a row for each inner layer of the board");
+  assert.deepEqual(F.padStackLayers(p), copper);
   F.setPadStackLayer(p, "Inner 2", {shape: "rect", offsetX: .1});
   assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "a shape or an offset is no size");
   F.setPadStackLayer(p, "Inner 2", {w: 1.4});
   assert.deepEqual([p.padStack["Inner 2"].w, p.padStack["Inner 2"].h], [1.4, 1.4]);
   assert.deepEqual(lands(p), [1.8, 0, 1.4, 0, 0, 1.8]);
-  F.normalizePadStack(p, "tmb");
+  F.normalizePadStack(p, "tmb", inners);
   assert.deepEqual(lands(p), [1.8, 1.4, 1.4, 1.4, 1.4, 1.8], "Mid keeps the land some middle layers have");
+  F.normalizePadStack(p, "full", inners);
+  assert.deepEqual(lands(p), [1.8, 1.4, 1.4, 1.4, 1.4, 1.8], "Full keeps the size of Mid on every layer");
+  delete p.padStack["Inner 1"];
+  assert.deepEqual(lands(p), [1.8, 1.8, 1.4, 1.4, 1.4, 1.8], "a layer whose row is taken away has the pad's own size");
+
+  // A layer without a row has the pad's own land, which counts among the middle ones.
+  const full = rows => pad("full", {Top: land(1.8), ...rows, Bottom: land(1.8)}), tmb = (p, layers) => lands(F.normalizePadStack(p, "tmb", layers));
+  assert.deepEqual(tmb(full({"Inner 2": land(0)})), lands(full({})), "above the last row");
+  assert.deepEqual(tmb(full({"Inner 1": land(0), "Inner 2": land(0)}), inners), lands(full({})), "below it, on a board with more layers");
+  assert.deepEqual(tmb(full({"Inner 1": land(0), "Inner 2": land(0)}), ["Inner 1", "Inner 2"]), [1.8, 0, 0, 0, 0, 1.8]);
+  assert.deepEqual(tmb(full(Object.fromEntries(inners.map(k => [k, land(0)])))), [1.8, 0, 0, 0, 0, 1.8]);
 
   const inner = pad("full", {Top: land(1.8), "Inner 1": land(1.8), "Inner 2": land(1.8), "Inner 3": land(0), "Inner 4": land(1.8), Bottom: land(1.8)});
   F.normalizePadStack(inner, "full");
