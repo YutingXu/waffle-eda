@@ -57,7 +57,7 @@ namespace Waffle.Windows
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out FILE_ID_INFO info, uint size);
 
-        public const int FileDispositionInfo = 4;
+        public const int FileDispositionInfo = 4, FileDispositionInfoEx = 21;
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int info, uint size);
 

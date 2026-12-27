@@ -194,6 +194,8 @@ def check_ended(app, locks, other, project):
             with patch.object(os, "link", link):
                 assert not locks._drop(left, b"ended") and left.read_text() == "taken over"
         assert not list(left.parent.glob(".waffle.pending-*"))
+        left.unlink()
+        assert locks._drop(left, b"ended"), "another window removed it first"
     left.write_text("[" * 16000)
     assert any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"]), "a damaged lock file doesn't stop the listing"
     locks.remove_own(project)

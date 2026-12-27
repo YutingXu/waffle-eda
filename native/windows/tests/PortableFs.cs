@@ -187,6 +187,7 @@ namespace Waffle.Windows.Tests
         public bool RemoveIfUnchanged(string path, byte[] bytes)
         {
             BeforeRemove?.Invoke(path);
+            if (!File.Exists(path)) return true;
             if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes)) return false;
             File.Delete(path);
             return true;

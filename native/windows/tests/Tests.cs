@@ -926,6 +926,8 @@ namespace Waffle.Windows.Tests
             var taken = Left(b.Machine, ended, "other:1");
             fs.BeforeRemove = path => File.WriteAllText(path, taken);
             Check(Listed(Left(a.Machine, ended, here + "1")) && File.ReadAllText(left) == taken, "a lock taken over meanwhile stays");
+            fs.BeforeRemove = File.Delete;
+            Check(!Listed(Left(a.Machine, ended, here + "1")), "a lock another window removed first is not listed");
             fs.BeforeRemove = null;
             File.Delete(left);
             a.Write(project, "s-a", "{\"kind\":\"presence\"}", "create");

@@ -774,10 +774,13 @@ class CollabLocks:
 
     @staticmethod
     def _drop(path, payload):
-        """Removes the lock file if it still holds payload; False when it doesn't, or can't be removed."""
+        """Removes the lock file if it still holds payload: True once it is gone, also when another window was first.
+        False when it holds something else, or can't be removed."""
         aside = path.with_name(".waffle.pending-" + uuid.uuid4().hex + ".waffle-lock")
         try:
             os.rename(str(path), str(aside))
+        except FileNotFoundError:
+            return True
         except OSError:
             return False
         try:
