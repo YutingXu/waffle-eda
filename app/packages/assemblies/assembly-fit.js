@@ -231,17 +231,23 @@ globalThis.WaffleAssemblyFit = (() => {
     const flat = G.WaffleSTEP.flattenLoop(loop, C.CHORD), pts = Array.from({length: flat.length / 2}, (_, i) => [flat[2 * i], flat[2 * i + 1]]), [xs, ys] = [0, 1].map(i => pts.map(p => p[i]));
     return standing({...more, box: bounds(M, [Math.min(...xs), Math.min(...ys), z0, Math.max(...xs), Math.max(...ys), z1]), body: {pts, holes: null, z0, z1, M, hasStepMesh: false}}, null, IDENTITY);
   });
-  // The shortest way between two ends that keeps out of their own boards, by going straight on past an edge first. When none
+  // The shortest way found between two ends that keeps out of their own boards, by going straight on towards an edge first. When none
   // does, the shortest one: that it goes through a board is told then.
   function between(stage, a, b, stock) {
     const {matrices, list} = stage, slabs = list.filter(v => v.id === "board" && (v.instance === a.instance || v.instance === b.instance));
     const free = way => { let hit = false; if (slabs.length) C.pairs([...piecesOf(way, {...stock, mark: 0}), ...slabs], EPS, true, (p, q) => { hit ||= (p.instance === null) !== (q.instance === null) && meet(p, q, 0)?.depth !== undefined; }); return !hit; };
-    const leads = [[a, 1], [b, -1]].map(([end, k]) => { const board = slabs.find(v => v.instance === end.instance), past = board ? pastEdge(matrices.get(end.instance), board.own, end.p, end.t.map(v => k * v)) : 0; return past > 0 ? [end.lead, Math.max(end.lead, past + stock.thickness + .5)] : [end.lead]; });
+    const leads = [[a, 1], [b, -1]].map(([end, k]) => { const board = slabs.find(v => v.instance === end.instance), past = board ? pastEdge(matrices.get(end.instance), board.own, end.p, end.t.map(v => k * v)) : 0, most = Math.max(end.lead, past + stock.thickness + .5); return past > 0 ? PARTS.map(k => end.lead + k * (most - end.lead)) : [end.lead]; });
     const ways = Way.routes(a, b, stock, [a.lead, b.lead]), [first] = ways, told = (way, free) => ({...way, free});
     if (!first || free(first)) return first ? told(first, true) : null;
-    const others = leads[0].flatMap(m => leads[1].map(n => [m, n])).slice(1).flatMap(lead => Way.routes(a, b, stock, lead)), clear = [...ways.slice(1), ...others].sort((x, y) => costOf(x, stock) - costOf(y, stock)).find(free);
+    let clear = null;
+    for (const lead of leads[0].flatMap(m => leads[1].map(n => [m, n]))) {
+      const list = lead[0] === a.lead && lead[1] === b.lead ? ways.slice(1) : Way.routes(a, b, stock, lead);
+      clear = list.filter(way => !clear || costOf(way, stock) < costOf(clear, stock)).find(free) ?? clear;
+    }
     return clear ? told(clear, true) : told(first, false);
   }
+  // How far of the way to the edge a cable goes straight on, to find a way past it that is not much too long.
+  const PARTS = [0, .3, .6, 1];
   // More than any cable is long: a way through a board loses to every other.
   const THROUGH = 1e6;
   // A fold is work: it must save two widths.

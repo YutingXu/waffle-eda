@@ -128,6 +128,9 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
   assert.equal(best.free, true);
   assert.equal(through(take(stack, best)), false);
   assert.equal(through(take(stack, {...best, faces: Object.fromEntries(Object.keys(best.faces).map(k => [k, "front"])), along: Object.fromEntries(Object.keys(best.along).map((k, i) => [k, i * 81.6]))})), true, "the shorter one goes through a board");
+  // Round the edge of a board it does not go on further than it must: 72 mm when it goes straight on past the edge first.
+  const round = ribbon([0, 0, 25], [0, 0, 0], [{face: "front"}, {face: "back"}], {boards: [{x: 20, y: 10}, {x: 20, y: 10}]}).length({propose: true}).cables[0];
+  assert.ok(round.spans[0].needs < 60 && round.proposals[0].free, round.spans[0].needs + " mm");
   const none = ribbon([0, 0, 25], [0, 0, 0], undefined, {says: {entry: "left"}, boards: [{x: 8}, {x: 8}]}).length({propose: true}).cables[0].proposals[0];
   assert.equal(none.free, false);
   // One answer has both.
