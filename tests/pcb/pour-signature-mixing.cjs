@@ -144,6 +144,21 @@ test("undo and redo keep what the board had as read", () => {
   }
 });
 
+test("what is found on a board holds in every state its history has", () => {
+  const p = E.sign(E.project()), d = boardOf(p), sheet = p.documents.find(row => row.kind === "schematic"), back = [], forward = [];
+  WaffleCopper.reads(d); U.reset(); U.mark(p);
+  for (const text of ["One", "Two"]) {
+    U.checkpoint(back, forward, U.mark(p));
+    sheet.items.push({id: text, kind: "label", x: 0, y: 0, text}); U.record(p, {doc: sheet, items: [sheet.items.at(-1)]});
+  }
+  assert.deepEqual(stale(p), []);
+  const copy = U.project(back[0]);
+  WaffleSignals.attach(copy);
+  assert.deepEqual(stale(copy), [], "a copy of the state before the edits");
+  for (const step of [-1, -1, 1, 1]) { assert.ok(U.jump(back, forward, U.mark(p), step)); assert.deepEqual(stale(p), [], "step " + step); }
+  assert.equal(sheet.items.length, 2);
+});
+
 test("nothing is decided inside an edit, on a view, or before the library is read", () => {
   const moved = d => { const t = d.items.find(row => row.id === "track"); return {...d, items: d.items.map(row => row === t ? {...t, points: mirror(t.points)} : row)}; };
   {
@@ -274,6 +289,30 @@ test("what the evidence is judged with is loaded before a copy is made", async (
   try { await P.evidenceReady(q); WaffleCopper.look(q, P); } finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
   assert.ok(WaffleCopper.isRead(boardOf(q)));
   assert.equal(boardOf(q).pcbDrawing.pourSignatures, undefined);
+});
+
+test("whoever is about to copy boards looks first, and loads the engine only for such evidence", async () => {
+  let asked = 0;
+  for (const [p, loads] of [[opened(5), 1], [E.project(), 0]]) {
+    WaffleCopper.reads(boardOf(p)); U.reset(); U.mark(p); asked = 0;
+    WaffleCopper.engineFrom(async () => { asked++; return P; });
+    try { await WaffleCopper.lookFirst(p); } finally { WaffleCopper.engineFrom(() => P); }
+    assert.equal(asked, loads);
+    const copy = JSON.parse(JSON.stringify(p));
+    assert.deepEqual(stale(copy), []);
+  }
+  // It waits for a gesture on the open project, and for the record of an edit elsewhere in it.
+  const p = opened(5), d = boardOf(p), sheet = p.documents.find(row => row.kind === "schematic");
+  let done;
+  const {close} = editor(p, {afterWorkspaceGesture: () => new Promise(resolve => { done = resolve; })});
+  try {
+    const looked = WaffleCopper.lookFirst(p);
+    await new Promise(setImmediate);
+    assert.equal(d.pcbDrawing.pourSignatures, undefined, "the gesture runs");
+    sheet.name = "Renamed"; U.touch(p, {doc: sheet, items: []});
+    done(); await looked;
+    assert.deepEqual(Object.keys(d.pcbDrawing.pourSignatures), ["top", "bottom"]);
+  } finally { close(); }
 });
 
 test("nothing is decided while a track is in the hand", () => {

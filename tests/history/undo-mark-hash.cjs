@@ -5,7 +5,7 @@
 // differently): every mark's hash equals one worked out afresh. A restore's hash check waits for the frame
 // when the editor asks for marks there, and is made at once otherwise; either way a restore that differs
 // from its state is reported, and one followed by another change before the frame is not checked against
-// the wrong project.
+// the wrong project. What is learned about a board (learn) stays through all of it, and no step is checked against it.
 // Runs under Node and JavaScriptCore.
 const assert = require("node:assert/strict");
 globalThis.ATRIUM_UNDO_VERIFY = false; // It changes things unsignalled on purpose, which a strict run (scripts/test-undo-verified.py) throws.
@@ -35,15 +35,18 @@ function run(n, seed) {
     () => { p.library.push({id: "d" + serial++, name: "C"}); return [{library: true}]; },
   ];
   const mark = () => U.mark(p, {current: "b"});
+  let known;
   for (let step = 0; step < 160; step++) {
     const x = r();
     if (x < .15 && history.length) { const t = U.jump(history, future, mark(), -1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
     else if (x < .25 && future.length) { const t = U.jump(history, future, mark(), 1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
+    else if (x < .3) { const word = "w" + serial++; U.learn(p, () => { board().pcbDrawing = {word}; }, {doc: board(), items: [], fields: ["pcbDrawing"]}); known = word; }
     else {
       const before = mark(), e = edits[Math.floor(r() * edits.length)], told = e();
       U.checkpoint(history, future, before);
       U.record(p, told.some(h => h.kind) ? [{doc: board(), items: told}] : told);
     }
+    assert.equal(board().pcbDrawing?.word, known, n + " objects, seed " + seed + ", step " + step + ": what was learned stays");
     // The editor's frame comes after some actions and not after others.
     if (r() < .6) U.prepareMark();
     if (r() < .5) {

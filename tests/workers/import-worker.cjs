@@ -85,7 +85,7 @@ if (!isMainThread) {
       }
       terminate(){this.thread?.terminate();}
     }
-    const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
+    const page = vm.createContext({WaffleNavHost:{afterWorkspaceGesture:copy=>copy()}, Worker:noWorker?undefined:BrowserWorker, Blob, URL, Uint8Array, ArrayBuffer, setTimeout, clearTimeout, Waffle, WaffleCopper, WaffleRevisionRecord, WaffleImportSidecars, WaffleSchAppearance,
       WafflePrefs:{get:key=>key === "butter.odb" && odbEnabled},
       WaffleSourceCopy:{usedLibrary:WaffleSourceCopy.usedLibrary, prepare(...args){stats.sourceFallback++;return WaffleSourceCopy.prepare(...args);}},
       TextDecoder, location:{href:pathToFileURL(path.join(__dirname,"../../app/index.html")).href}, WaffleLazy:{need:async()=>{}}, performance, AbortController, WaffleDiagnostics:{performance:null}, WaffleIO:{read(name,bytes){stats.fallback++;return WaffleIO.read(name,bytes);}}});

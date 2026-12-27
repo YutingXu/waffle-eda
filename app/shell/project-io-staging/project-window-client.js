@@ -471,15 +471,11 @@ globalThis.WaffleProjectWindowClient = (() => {
     for (;;) {
       const revision = editor.authoredRevision();
       const documents = await session.workspaceDocuments(id);
-      // The copy that the other window gets cannot say that a board is as its file has it: copper that an earlier build
-      // signed is judged here, once.
-      const engine = documents.some(G.WaffleCopper.toVerify) ? await G.WaffleLazy.need("WafflePolygonPour") : null;
-      await engine?.evidenceReady(editor.project(), documents);
+      await G.WaffleCopper.lookFirst(editor.project(), documents);
       const packet = await editor.afterWorkspaceGesture(() => {
         checkWriter(session);
         if (revision !== editor.authoredRevision()) return null;
         if (documents[0]?.id !== id) throw Error("The selected project tab is unavailable.");
-        G.WaffleCopper.look(editor.project(), engine, documents);
         return {document:id, revision, epoch:writerEpoch, project:copy({...editor.project(), documents}),
           draft:G.WaffleRevisionRecord.lineage(editor.project()),
           auxiliary:auxiliary?.snapshot ?? null};

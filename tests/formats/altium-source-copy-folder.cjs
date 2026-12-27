@@ -156,6 +156,22 @@ async function pairedRepour() {
     assert.deepEqual((await wider(older,other)).files[0].bytes,(await wider(saved.model,other)).files[0].bytes);
     assert.deepEqual((await copy(older,saved.retained)).files[0].bytes,warm.files[0].bytes);
   }
+  {
+    // Both pours refilled, one of them by a build with another signature: the copy is the same, also after a look at the board.
+    const all=pcb.items.filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved).map(i=>i.id), both=structuredClone(saved.model), b=board(both), index=new Map(both.library.map(d=>[d.id,d]));
+    WaffleSignals.attach(both);
+    WafflePolygonPour.apply(b,index,{project:both,only:all});
+    delete b.pcbDrawing.pourSignatures; delete b.pcbDrawing.pourSignatureVersion;
+    const bytes=(await copy(both,saved.retained)).files[0].bytes, words=WafflePolygonPour.polygonSignatures(b,index,{project:both,signatureVersion:5});
+    const row=b.items.find(i=>i.id===polygon.id);
+    row.copperBasis={...row.copperBasis,inputs:words[row.id]};
+    for (const looked of [false,true]) {
+      const mixed=structuredClone(both);
+      WaffleSignals.attach(mixed); WaffleCopper.reads(board(mixed));
+      if (looked) assert.deepEqual(WafflePolygonPour.stale(board(mixed),index,{project:mixed}),[]);
+      assert.deepEqual((await copy(mixed,saved.retained)).files[0].bytes,bytes,looked?"looked at":"not looked at");
+    }
+  }
   for (const key of ["inputs","contours"]) {
     const changed=structuredClone(saved.model), p=board(changed).items.find(i=>i.id===polygon.id);
     p.copperBasis[key]="unverified";

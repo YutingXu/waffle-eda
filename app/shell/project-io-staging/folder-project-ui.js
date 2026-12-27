@@ -199,6 +199,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     const say = notes => { if (notes.length) host.info?.(notes.join(" ") + " The other changes are recovered."); };
     if (!separate) {
       if (needsRevisions) await session.revisionStore();
+      await WaffleCopper.lookFirst(session.project);
       const saved = session.savedRevisions?.() ?? [], open = R && await parkedOpen(R,session,saved,bundle.header.settings?.value);
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)

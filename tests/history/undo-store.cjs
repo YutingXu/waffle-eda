@@ -1183,4 +1183,15 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
     console.log("outside changes: " + runs + " sequences, " + json(count) + ", " + Math.round(clock() - t) + " ms");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; U.reset(); }
 }
+// What is learned about a board is no change since it was saved. A reader of edits compares the whole project after it.
+{
+  U.reset();
+  const via = {id: "v", kind: "via", x: 0}, board = {id: "b", kind: "pcb", items: [via]}, p = {name: "Learned", library: [], documents: [board]};
+  U.record(p); U.prime();
+  const {cursor} = U.itemEdits(p, null), saved = U.savedMark(p);
+  U.learn(p, () => { board.pcbDrawing = {pourSignatures: {v: "6:1"}}; }, {doc: board, items: [], fields: ["pcbDrawing"]});
+  assert.equal(U.savedChanges(saved).size, 0);
+  assert.equal(U.itemEdits(p, cursor).updates, null);
+  U.reset();
+}
 console.log("PASS undo store: round trips, identity, random sequences, outside changes, derived changes, branches, labels, legacy, budget and compact tables");

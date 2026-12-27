@@ -649,6 +649,7 @@ globalThis.WaffleCollabPresence = (() => {
           session.pairing = o.pairing;
           o.pairing?.onEnd?.(() => { if (S === session) { leave(true); say("The pairing with the host ended. Ask them for a new pairing code to join again.", "warning"); } });
         } else if (G.WaffleHost?.lanSocket && /^ws:\/\//i.test(url)) WebSocket = await G.WaffleHost.lanSocket();   // ws:// on this network through the host (Windows)
+        if (mode === "start") await G.WaffleCopper.lookFirst(host.project());
         if (S !== session) return;
         const t = await T.connect({url: address, WebSocket, roomKey, salt, hostToken, persist: true, host: hostId, owner, path, cancelled: () => S !== session,
           heartbeat: HEARTBEAT, onBeat() { if (S === session) heartbeat(session); },
@@ -693,7 +694,7 @@ globalThis.WaffleCollabPresence = (() => {
       if (folderSession?.on) S.offs.push(folderSession.on(kind => {
         if (S !== session) return;
         if (kind === "saved") auditSoon();
-        else if (kind === "loaded") onLocal();   // what another window saved is shared like an edit
+        else if (kind === "loaded") G.WaffleCopper.lookFirst(host.project()).then(onLocal, onLocal);   // what another window saved is shared like an edit
       }));
       const move = e => {
         const canvas = e.target, client = [e.clientX, e.clientY];

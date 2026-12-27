@@ -663,6 +663,7 @@ globalThis.WaffleHeadless = (() => {
   // a.variant: id or name of an assembly variant; null or "" for the base design; omitted for the
   // project's active variant. Returns the resolved copy the outputs read.
   function variantOf(p, a) {
+    if (p === S.base) lookFirst();
     try { return Waffle.variants.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
   const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;
@@ -1000,7 +1001,7 @@ globalThis.WaffleHeadless = (() => {
     const LT = need("WaffleLayoutTransplant", "packages/pcb-placement/layout-transplant.js");
     const apply = a.mode === "proposal" || a.mode === "write";
     // Work on an isolated deep clone so any mid-transplant error leaves S.work intact, and so DRC runs uncached.
-    const working = JSON.parse(JSON.stringify(apply ? mutable() : design()));
+    const working = apply ? JSON.parse(JSON.stringify(mutable())) : scratch();
     let block;
     if (a.saved_block != null) {
       const found = WaffleBlocks.find(working, String(a.saved_block));

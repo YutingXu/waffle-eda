@@ -7937,7 +7937,7 @@ globalThis.WafflePolygonPour=(()=>{
   // pass (it records what waits to be recorded first; a read does not). keep(): what the page keeps of its signing (keptSigning).
   function* settleSteps(doc,defs,options,chunk=Infinity,keep){
     if(!WaffleCopper.isRead(doc))return null;
-    const J=journalOf(),H=pageHost(),project=copperProject(doc,options),d=doc.pcbDrawing;
+    const J=journalOf(),project=copperProject(doc,options),d=doc.pcbDrawing;
     if(chunk!==Infinity&&J?.unrecorded?.())J.sync?.();
     const still=()=>J?.atRest?.(doc,live.host)!==false&&WaffleCopper.isRead(doc);
     if(!still())return null;
@@ -7958,9 +7958,10 @@ globalThis.WafflePolygonPour=(()=>{
     if(!still())return null; // (edited between two steps)
     WaffleCopper.edited(doc);
     if(!Object.keys(held).length)return now;
-    d.pourSignatures=held;d.pourSignatureVersion=SIGNATURE_VERSION;WaffleLayers.signed.made(Object.values(held),doc,defs,project);
-    // (Derived: an open project stays saved. Before the undo store has its baseline there is nothing to tell it.)
-    if(J?.root?.()?.documents?.includes(doc))noteAdoption(doc,hintFor(doc),H?.project?.()===J.root()?H:undefined);
+    const put=()=>{d.pourSignatures=held;d.pourSignatureVersion=SIGNATURE_VERSION;},shown=J?.root?.();
+    // (No edit: an open project stays saved, and every step of its history has the board so.)
+    if(J?.learn&&shown?.documents?.includes(doc))J.learn(shown,put,{doc,items:[],fields:["pcbDrawing"]});else put();
+    WaffleLayers.signed.made(Object.values(held),doc,defs,project);
     return now;
   }
   // ---- Copper signed while the board's objects had layer names in place of keys (WaffleLayers.asWritten). A board with
@@ -10342,6 +10343,10 @@ globalThis.WafflePolygonPour=(()=>{
     for(const doc of boards)if(WaffleCopper.toVerify(doc))
       try{await queryReady(doc,{project});await readMembers(doc,project);}
       catch{/* silent: probe (without it the evidence does not count, and the pour is filled again) */}
+    // Nothing is judged while an edit is open: what is in the hand lands, and what waits to be recorded is recorded.
+    const H=pageHost(),J=journalOf();
+    if(H?.project?.()===project)await H.afterWorkspaceGesture?.(()=>{});
+    if(J?.unrecorded?.())J.sync();
   }
   // A project that was merged from others is as no file has it. Its copper that an earlier build signed counts by what was
   // found on the boards of those others (WaffleCopper.look): a pour takes the signature of the ones that have its evidence,
@@ -11475,8 +11480,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(lazy?.need)await lazy.need("WaffleLength");
         else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
       }
-      // The worker's copy vouches for nothing that an earlier build signed: that is settled here. (Where it changed
-      // something the revision moved, and the refill starts again.)
+      // The worker's copy vouches for nothing that an earlier build signed: that is settled here.
       if(WaffleCopper.isRead(doc))await driveSlices(settleSteps(doc,defs,{project},SLICE_CHUNK),still);
       if(!still())return;
       const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
@@ -12989,3 +12993,4 @@ globalThis.WafflePolygonPour=(()=>{
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
     mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();
+WaffleCopper.engineFrom(()=>globalThis.WafflePolygonPour);

@@ -238,7 +238,7 @@ globalThis.WaffleUndoStore = (() => {
   }
   const branchRecs = br => [...(br.ancestry || []), ...br.trees.flatMap(t => t.recs || [])];
 
-  let diskEpoch = epochBase;
+  let diskEpoch = epochBase, learned = 0;   // (learned: learn)
   let root = null;            // the shadow of the live project
   let log = [], base = 0;     // records; base is the absolute position of log[0]
   let logBytes = 0;
@@ -499,20 +499,22 @@ globalThis.WaffleUndoStore = (() => {
       warming = 0; warmIdle = false;
     }
   }
+  // What was put in without a record, so that an earlier state differs from what was recorded then.
+  const contentEpoch = () => diskEpoch + "/" + learned;
   // The restored project's hash against the state's. For an editor that asks for marks in its frames
   // (prepareMark) it is compared in the frame after the undo or redo, provided nothing changed the shadow
   // since, as reading the hash costs the restore more than the rest of its bookkeeping; with verification
   // on, and for any other caller, at once.
   let owedHash = null, framed = false;
   function checkHash(state) {
-    if (!warm || state?.hash == null || !root || state.diskEpoch !== diskEpoch) return;
+    if (!warm || state?.hash == null || !root || state.content !== contentEpoch()) return;
     if (framed && !strict()) { owedHash = {state, root, gen: shadowGen}; return; }
     compareHash(state);
   }
   function settleHash() {
     const o = owedHash;
     owedHash = null;
-    if (o && o.root === root && o.gen === shadowGen && warm && o.state.diskEpoch === diskEpoch) compareHash(o.state);
+    if (o && o.root === root && o.gen === shadowGen && warm && o.state.content === contentEpoch()) compareHash(o.state);
   }
   function compareHash(state) {
     vs.verified++;
@@ -1744,7 +1746,7 @@ globalThis.WaffleUndoStore = (() => {
     if (pos < base || pos > end()) return null;
     const record = log[pos - base - 1] || root;
     let cursor = recordCursors.get(record);
-    if (cursor?.pos !== pos || cursor.diskEpoch !== diskEpoch) recordCursors.set(record, cursor = {pos, diskEpoch});
+    if (cursor?.pos !== pos || cursor.content !== contentEpoch()) recordCursors.set(record, cursor = {pos, content: contentEpoch()});
     return cursor;
   }
   function itemEdits(project, since, settle = false) {
@@ -2243,6 +2245,19 @@ globalThis.WaffleUndoStore = (() => {
     keepMark(held);
     return lost;
   }
+  // What holds in every state the history has, and was found out late (which copper a board had current in its file): Undo,
+  // Redo and a copy of an earlier state keep it, and it is no change since a saved moment. fn writes what no step wrote;
+  // hint names it.
+  function learn(project, fn, hint) {
+    if (!root) { reconcile(project, fn, {doc: hint.doc}); return; }
+    sync(project);
+    fn();
+    const out = [];
+    addScope(hint); only = scope; scope = null;
+    try { visit(root, out); } finally { only = null; }
+    for (const r of out) journal(r, 1);
+    learned++; gen++;
+  }
   // A drag's mark outlasts the records before it: where they went, its step starts at the first one left.
   function keepMark(held) { if (held && held.pos < base) { held.pos = base; held.hash = null; } }
   const elements = r => r.t === "e" ? [r.ref] : r.t === "s" ? [...r.removed, ...r.inserted].map(op => op[1]) : [];
@@ -2319,7 +2334,7 @@ globalThis.WaffleUndoStore = (() => {
   function mark(project, meta = {}) {
     syncTold(project); open = true;
     if (!root) { legacyMade = true; return {project: JSON.stringify(project), ...meta}; }
-    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, draft: meta.draft, act: liveAct, time: now(), diskEpoch, libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
+    return {id: ++seq, pos: end(), current: meta.current, selected: meta.selected, ids: meta.ids, fileSession: meta.fileSession, imports: meta.imports, projectEpoch: meta.projectEpoch, draft: meta.draft, act: liveAct, time: now(), diskEpoch, content: contentEpoch(), libraryEpoch:libraryVersion, hash: warm ? rootHash() : null};
   }
   const recsBytes = recs => recs.reduce((a, r) => a + weigh(r), 0);
   // The records' own bytes (copper apart): the steps, the Redo states and the branches. The shadow is no part of the
@@ -2979,7 +2994,7 @@ globalThis.WaffleUndoStore = (() => {
     dragging, unrecorded: () => dirty || !!scope && !later,
     // Whether no edit is open or waits to be recorded, and nothing of the document is in the hand. (A document of another
     // project, as of a revision being opened, is not what the edit changes.)
-    atRest: (doc, host) => (root?.ref ?? pending)?.documents?.includes(doc) === false || !editing && !dirty && !scope && !dragging(doc, host), outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile,
+    atRest: (doc, host) => (root?.ref ?? pending)?.documents?.includes(doc) === false || !editing && !dirty && !scope && !dragging(doc, host), outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch, reconcile, learn,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing

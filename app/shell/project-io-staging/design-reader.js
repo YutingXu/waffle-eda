@@ -211,6 +211,7 @@ globalThis.WaffleDesignReader = (() => {
     if (folder && additive) {
       await host.requireProjectClosure({purpose:options.into ? "import" : "library-import",signal:work.signal});
       if (options.into && input.model.documents.length) await folder.ensureImportReports?.();
+      await WaffleCopper.lookFirst(current);
       work.check();
       if (!unchanged()) throw Error("The project changed. Open the files again.");
     }

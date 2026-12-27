@@ -464,6 +464,7 @@ globalThis.WaffleLivePourClient = (() => {
   }
   async function check(doc, defs, project, still, {copy,keep,...options}, session) {
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    await WaffleCopper.lookFirst(project, [doc]);
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
     // first, or one after a crash) loads it again above. The worker has the engine if the page did when it

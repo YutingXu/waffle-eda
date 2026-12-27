@@ -143,16 +143,16 @@ globalThis.WaffleMergeUI = (() => {
     // files have them (openFiles), and what holds there goes with that copper.
     async function mergedDesign() {
       const project = resolved(), {WaffleCopper} = G;
-      if (!o.active && project.documents.some(doc => WaffleCopper.signedBefore(doc).length)) {
+      if (project.documents.some(doc => WaffleCopper.signedBefore(doc).length)) {
         const engine = await G.WaffleLazy.need("WafflePolygonPour"), sources = [o.base, o.ours, o.theirs];
-        for (const source of sources) { await engine.evidenceReady(source); WaffleCopper.look(source, engine); }
+        for (const source of sources) await WaffleCopper.lookFirst(source);
         engine.carryEvidence(project, sources);
       }
       return project;
     }
     const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
     const compareResult = async () => {
-      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: resolved(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
+      try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: await mergedDesign(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
       return false;
     };
     const d = G.WaffleShell.dialog({title: (conflictCount ? "Resolve merge conflicts" : "Merge result") + " · " + (o.merging || labels.theirs + " into " + labels.ours),
@@ -283,7 +283,7 @@ globalThis.WaffleMergeUI = (() => {
         try {
           const P = await G.WaffleLazy.need("WaffleProposal");
           if (!ready()) return;
-          await host.requireProjectClosure({purpose:"comparison",assets:false});
+          await G.WaffleCopper.lookFirst(await host.requireProjectClosure({purpose:"comparison",assets:false}));
           await o.verifyStages();
           if (!ready()) return;
           const {proposal} = P.build(o.ours, project, {allowV1:false});
@@ -390,7 +390,6 @@ globalThis.WaffleMergeUI = (() => {
     const base = await pick("base (common ancestor)"); if (!base) return null;
     const ours = await pick("ours"); if (!ours) return null;
     const theirs = await pick("theirs"); if (!theirs) return null;
-    for (const {project} of [base, ours, theirs]) project.documents.forEach(G.WaffleCopper.reads);
     return open(host, {base: base.project, ours: ours.project, theirs: theirs.project, merging: theirs.name + " into " + ours.name,
       labels: {base: "Base · " + base.name, ours: "Ours · " + ours.name, theirs: "Theirs · " + theirs.name}}, current);
   }

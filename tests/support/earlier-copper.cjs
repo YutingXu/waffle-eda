@@ -54,7 +54,7 @@ function longNets() {
 // The evidence as that build wrote it. A file holds nothing else of it.
 function sign(p, signatureVersion = 5) {
   const doc = boardOf(p), words = WafflePolygonPour.polygonSignatures(doc, defsOf(p), {project: p, signatureVersion});
-  for (const row of doc.items) if (row.kind === "polygon") row.copperBasis = {...row.copperBasis, inputs: words[row.id]};
+  for (const row of doc.items) if (row.kind === "polygon" && row.copperBasis) row.copperBasis = {...row.copperBasis, inputs: words[row.id]};
   delete doc.pcbDrawing.pourSignatures;
   delete doc.pcbDrawing.pourSignatureVersion;
   return p;
@@ -62,7 +62,7 @@ function sign(p, signatureVersion = 5) {
 // The files of a project as an earlier build wrote them: its evidence is of the project as read from them.
 function written(entry = "pcb", p = project()) {
   const {manifestPath, files} = WaffleFormat2Model.fromEditor(p, {entryDocument: p.documents.find(d => d.kind === entry).id});
-  const read = sign(open(new Map(files.map(m => [m.path, WaffleFormat2.serialize(m.file)])), manifestPath)), rows = boardOf(read).items.filter(i => i.kind === "polygon");
+  const read = sign(open(new Map(files.map(m => [m.path, WaffleFormat2.serialize(m.file)])), manifestPath)), rows = boardOf(read).items.filter(i => i.kind === "polygon" && i.copperBasis);
   const bytes = files.map(({path: name, file}) => [name, WaffleFormat2.serialize(file.header.kind !== "pcb" ? file :
     WaffleFormat2.applyDelta(file, {put: rows.map(row => ({...file.get(row.id), copperBasis: row.copperBasis}))}).file)]);
   return {manifestPath, files: new Map(bytes)};

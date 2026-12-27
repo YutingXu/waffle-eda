@@ -193,6 +193,16 @@ const cases = {
       assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
       assert.deepEqual(evidence(signedNow(p)), ["5:", "5:"]);
     }
+    // So does the one that parks the open draft, whose board nobody has looked at.
+    const {manifestPath, files} = written("pcb", E.longNets());
+    p = open(files, manifestPath);
+    WaffleRevisions.start(p, {letter: "A"});
+    WaffleCopper.reads(boardOf(p));
+    globalThis.WaffleRules = globalThis.WaffleLength = undefined;
+    globalThis.WaffleLazy = {...lazy, need: async name => { if (name in late) globalThis[name] = late[name]; }};
+    try { assert.ok(await WaffleRevisionsUI.newFrom({}, ""), said.at(-1)); } finally { Object.assign(globalThis, late, {WaffleLazy: lazy}); }
+    WaffleRevisions.switchTo(p, "A");
+    assert.deepEqual(P.stale(boardOf(p), defsOf(p), {project: p}), []);
   },
   async "a library edit reaches a board that is not read yet"() {
     for (const late of [true, false]) {
@@ -260,7 +270,7 @@ const cases = {
       Object.assign(globalThis, {WafflePrefs: {get: () => true}, WaffleLazy: {need: async name => globalThis[name] = kept[name]},
         WaffleHost: {async workspaceWindow({operation}) { return operation !== "describe" || {writer: true, project: S.project.id, window: main, tab: sheet}; }},
         WaffleNavHost: {project: () => S.project, folderProject: () => S.session, authoredRevision: () => 1, afterWorkspaceGesture: run => run(), on() {}, onEdit() {}, currentId: () => sheet, info() {}}});
-      if (late) globalThis.WaffleRules = globalThis.WafflePolygonPour = undefined;
+      if (late) { globalThis.WaffleRules = globalThis.WafflePolygonPour = undefined; WaffleCopper.engineFrom(() => WaffleLazy.need("WafflePolygonPour")); }
       try {
         await S.session.setView({projectWindows: {version: WaffleWindowWorkspace.version, project: S.project.id, owner: main, current: {focused: main, windows: [{id: main, tabs: [sheet], active: sheet}, {id: second, tabs: [S.id], active: S.id}]}, saved: []}}, {strict: true});
         delete require.cache[paths.appFile("project-window-client.js")];
@@ -269,29 +279,39 @@ const cases = {
         const {project} = JSON.parse(JSON.stringify(await WaffleProjectWindowClient.serve({operation: "snapshot", from: second, value: {document: S.id}})));
         WaffleSignals.attach(project);
         assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), [], "the second window has it as current");
-      } finally { Object.assign(globalThis, {WaffleRules: kept.WaffleRules, WafflePolygonPour: P}); for (const name of ["WafflePrefs", "WaffleLazy", "WaffleHost", "WaffleNavHost"]) delete globalThis[name]; }
+      } finally { WaffleCopper.engineFrom(() => P); Object.assign(globalThis, {WaffleRules: kept.WaffleRules, WafflePolygonPour: P}); for (const name of ["WafflePrefs", "WaffleLazy", "WaffleHost", "WaffleNavHost"]) delete globalThis[name]; }
       // An edit made there arrives here as any other.
       S.grid(.5);
       assert.deepEqual(evidence(await S.save()), ["5:", "5:"]);
     }
   },
-  async "a commit opened as a copy"() {
+  async "a saved design read from Git, and opened as a copy"() {
     const {files, manifestPath} = written("pcb", E.longNets()), {createHash} = require("node:crypto"), blobs = {}, objects = {}, {WaffleLength: length} = globalThis;
+    const commit = "c".repeat(40), revisions = [commit, "index", "base", "ours", "theirs"].map(revision => ({revision, blob: null, manifest: manifestPath, files: blobs}));
     for (const [name, bytes] of files) { blobs[name] = createHash("sha1").update(bytes).digest("hex"); objects[blobs[name]] = Buffer.from(bytes).toString("base64"); }
-    const read = async () => structuredClone((await WaffleFormat2Git.run({project: "c1", bundle: {revisions: [{revision: "c1", blob: blobs[manifestPath], manifest: manifestPath, files: blobs}], objects}})).value.project);
-    globalThis.document = {currentScript: null, baseURI: "https://waffle.test/"};
-    try { require(paths.appFile("git-picker.js")); } finally { delete globalThis.document; }
-    // The measuring of nets is not loaded yet, or cannot be.
-    for (const [edited, offline] of [[false, false], [true, false], [false, true]]) {
-      let shown = null;
-      globalThis.WaffleLength = undefined;
-      globalThis.WaffleLazy = {need: async name => name !== "WaffleLength" ? globalThis[name] : offline ? assert.fail("offline") : globalThis.WaffleLength = length};
-      try { assert.equal(await WaffleGit.openPrivateCopy({replaceProject: async p => { shown = p; return true; }}, await read(), "c1"), true); }
-      finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
-      WaffleSignals.attach(shown);
-      if (edited) Object.assign(shown.library.find(d => d.id === "land").footprint.pads[0], {x: 5, y: 5});
-      assert.deepEqual(P.stale(boardOf(shown), defsOf(shown), {project: shown}), edited || offline ? ["top", "bottom"] : [], edited ? "edited before anything showed the board" : offline ? "nothing tells whether it was edited since" : "as the commit has it");
-    }
+    for (const row of revisions) row.blob = blobs[manifestPath];
+    globalThis.document = {currentScript: null, baseURI: "https://waffle.test/", querySelector: () => null};
+    try { for (const name of ["git-picker.js", "project-history-data.js"]) require(paths.appFile(name)); } finally { delete globalThis.document; }
+    // The comparison worker, whose answer is a copy.
+    const host = {gitQuery: async () => ({revisions, objects: {...objects}}), folderGitGrant: "grant", projectGeneration: 1};
+    const pool = {script: () => ({terminate() {}, postMessage(m) { WaffleFormat2Git.run(m.folder).then(result => this.onmessage({data: {result: structuredClone(result)}})); }})};
+    const given = {WaffleHost: globalThis.WaffleHost, WaffleWorkerPool: globalThis.WaffleWorkerPool};
+    Object.assign(globalThis, {WaffleHost: host, WaffleWorkerPool: pool});
+    const read = async (spec = {type: "commit", rev: commit}) => (await WaffleGit.readSpec(spec, {project: () => host})).project;
+    try {
+      for (const p of [await read(), await read({type: "index"}), ...(await WaffleGit.readStages([])).stages.map(side => side.project)]) assert.ok(WaffleCopper.isRead(boardOf(p)));
+      // The measuring of nets is not loaded yet, or cannot be.
+      for (const [edited, offline] of [[false, false], [true, false], [false, true]]) {
+        let shown = null;
+        globalThis.WaffleLength = undefined;
+        globalThis.WaffleLazy = {need: async name => name !== "WaffleLength" ? globalThis[name] : offline ? assert.fail("offline") : globalThis.WaffleLength = length};
+        try { assert.equal(await WaffleGit.openPrivateCopy({replaceProject: async p => { shown = p; return true; }}, await read(), commit), true); }
+        finally { delete globalThis.WaffleLazy; globalThis.WaffleLength = length; }
+        WaffleSignals.attach(shown);
+        if (edited) Object.assign(shown.library.find(d => d.id === "land").footprint.pads[0], {x: 5, y: 5});
+        assert.deepEqual(P.stale(boardOf(shown), defsOf(shown), {project: shown}), edited || offline ? ["top", "bottom"] : [], edited ? "edited before anything showed the board" : offline ? "nothing tells whether it was edited since" : "as the commit has it");
+      }
+    } finally { Object.assign(globalThis, given); }
   },
   async "a design merged from three files"() {
     const given = written(), note = (id, y) => p => boardOf(p).items.push({id, kind: "label", layer: "Top Overlay", x: 100, y, text: "Note", size: 1, angle: 0});
@@ -365,6 +385,32 @@ const cases = {
       assert.deepEqual(T.stale(), ["top", "bottom"]);
     }
   },
+  async "a private draft of the library alone, recovered here or in a copy"() {
+    // (A copy holds what the draft has, and one document of the folder: here the board.)
+    const p = E.project();
+    p.documents = [boardOf(p)];
+    const given = written("pcb", p);
+    for (const how of ["restore", "separate"]) for (const [edit, stale] of [["name", []], ["pad", ["top", "bottom"]]]) {
+      const store = shelf();
+      let copy = null;
+      const window = async () => {
+        let S;
+        const host = {project: () => S.project, info() {}, markUnsaved() {}, revision: () => 1, touchedAll() {}, async replaceProject(p) { copy = p; return true; },
+          edit(fn) { fn(); S.whole({restored: true}); return true; }};
+        const restoreDraft = await captureRestore(host, () => S.session);
+        return S = await (await folder(given, {more: {draftStore: store, restoreDraft}})).load();
+      };
+      const S = await window();
+      S[edit]();
+      await S.session.flushDrafts({required: true});
+      // Nobody has looked at the board there.
+      const T = await window(), [offer] = await T.session.listDrafts();
+      await T.session.resolveDraft(offer, how);
+      const project = how === "separate" ? copy : T.project;
+      WaffleSignals.attach(project);
+      assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), stale, how + ", " + edit);
+    }
+  },
   async "a library edit leaves a board that this version signed unread"() {
     const {manifestPath, files} = M.fromEditor(E.project()), given = new Map(files.map(m => [m.path, F.serialize(m.file)]));
     assert.deepEqual(evidence(given), ["6:", "6:"]);
@@ -405,6 +451,28 @@ const cases = {
       const {pours} = call("pour", {action: "list"});
       assert.deepEqual(pours.map(row => row.state), ["stale", "stale"]);
       assert.deepEqual(evidence(signedNow(JSON.parse(WaffleHeadless(JSON.stringify({op: "export", args: {}})).split("\n")[1]))), [null, null]);
+    } finally { call("release"); }
+  },
+  async "MCP: a copy that a tool works on before anything looked at the board"() {
+    for (const file of [paths.appFile("canvas.js"), paths.appFile("layout-transplant.js"), "../../mcp/svg-canvas.js"]) require(file);
+    // Two vias that the copper connects, a variant, and a layout block that goes beside the board.
+    const project = E.project(), call = (op, args = {}, body) => WaffleHeadless(JSON.stringify({op, args}), body);
+    for (const x of [-25, 25]) boardOf(project).items.push({id: "via" + x, kind: "via", layer: "Multi", net: "GND", x, y: 10, diameter: .8, drill: .4});
+    P.apply(boardOf(project), defsOf(project), {project, reuse: false});
+    const given = written("schematic", project), p = open(given.files, given.manifestPath);
+    p.variants = [{id: "lite", name: "Lite", parts: {part: {fitted: false}}}];
+    const block = {id: "block", format: "atrium-block", version: 1, name: "Block", size: [3, 2], library: [], items: [{id: "note", kind: "label", layer: "Top Overlay", x: 1, y: 1, text: "Note", size: 1, angle: 0}]};
+    const tools = [() => call("render", {variant: "Lite", format: "svg"}),
+      () => JSON.parse(call("transplant_layout_block", {mode: "plan", at: [300, 300], verify: true}, JSON.stringify(block))).verification.drc];
+    try {
+      for (const tool of tools) {
+        const [first, shown] = [false, true].map(looked => {
+          call("load", {digest: "a"}, JSON.stringify(p));
+          if (looked) assert.deepEqual(JSON.parse(call("pour", {action: "list"})).pours.map(row => row.state), ["current", "current"]);
+          return tool();
+        });
+        assert.deepEqual(first, shown, "as after a look at the board");
+      }
     } finally { call("release"); }
   },
   async "MCP: a proposal, a folder save and what is read again after it"() {

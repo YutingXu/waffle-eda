@@ -98,6 +98,8 @@ globalThis.WaffleGit = (() => {
     if (!active()) throw Error("The active project changed. Open revision review again.");
     const result = await diffRequest({folder:request}, "The comparison worker could not read the saved revision.");
     if (!active()) throw Error("The active project changed. Open revision review again.");
+    // (A saved design, or the three of a conflict.)
+    for (const {project} of result?.value?.stages ?? [result?.value]) project?.documents.forEach(G.WaffleCopper.reads);
     return result?.value;
   }
   async function graph(request, signal) {
@@ -133,13 +135,9 @@ globalThis.WaffleGit = (() => {
   // After a verified read, open that historical project as a dirty unsaved copy.
   async function openPrivateCopy(host, project, revision, current) {
     project.name = String(project.name || "Untitled") + " (" + short(revision) + ")";
-    // The project is as the commit's files have it. Copper that an earlier build signed is judged now: nothing tells of
-    // the edits of a copy that has no folder.
-    const {WaffleCopper} = G;
-    project.documents.forEach(WaffleCopper.reads);
-    const engine = project.documents.some(WaffleCopper.toVerify) ? await G.WaffleLazy.need("WafflePolygonPour") : null;
-    await engine?.evidenceReady(project);
-    WaffleCopper.lastLook(project, engine);
+    // Copper that an earlier build signed is judged now: nothing tells of the edits of a copy that has no folder.
+    await G.WaffleCopper.lookFirst(project);
+    project.documents.forEach(G.WaffleCopper.edited);
     return host.replaceProject(project, {copy: true, dirty: true, current});
   }
   // {project, label, spec}. host: WaffleNavHost (for the working design).
@@ -165,6 +163,8 @@ globalThis.WaffleGit = (() => {
       const U = G.WaffleUndoStore || await G.WaffleLazy.need("WaffleUndoStore");
       check();
       if (s.reviewed ? !U.sinceReview(mark) : !U.timeline(host).has(mark)) throw Error("This undo state has expired.");
+      await G.WaffleCopper.lookFirst(opened);   // (a copy of an earlier state holds what was found on these boards)
+      check();
       const project = U.project(mark);
       if (!project) throw Error("This undo state has expired.");
       return {project, label:s.label};

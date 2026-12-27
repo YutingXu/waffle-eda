@@ -1236,15 +1236,17 @@ async function earlierCopper(how) {
   globalThis.WafflePCBPours = {...real,signScopeLayers:(...a) => {passes++;return real.signScopeLayers(...a);}};
   const frames = how !== "unseen" && setInterval(() => P.displayState(doc, map), 1);
   try {
-    U.mark(root);
+    const before = U.mark(root);
     U.touch(root); // Something derived still waits to be recorded.
     P.live.setMode("live");P.live.useWorker(how === "worker");P.live.attach(H);P.live.schedule();
     await until(() => doc.pcbDrawing.pourSignatures && !P.live.busy, "the copper is verified");
     assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
     assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
     assert.deepEqual(P.stale(doc, map, {project:root}), []);
-    assert.equal(landed, 1, "only the verdict is told");
+    assert.equal(landed, 0, "no edit is told");
     assert.ok(passes <= (how === "worker" ? 2 : 4), passes + " signings");
+    const early = U.project(before);
+    assert.deepEqual(P.stale(E.boardOf(early), E.defsOf(early), {project:early}), [], "a copy of the state before has the verdict");
     console.log("copper of an earlier build stays ("+how+")");
   } finally {clearInterval(frames);globalThis.WafflePCBPours = real;P.live.reset();P.live.useWorker(true);}
 }

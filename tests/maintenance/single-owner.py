@@ -574,9 +574,14 @@ KIT_FAMILIES = {
               "optimizing compiler answers Number.isSafeInteger(Math.floor(x)) and Number.isInteger(Math.floor(x)) "
               "with true for every x once the code is hot",
               re.compile(r'\bNumber\.is(?:Safe)?Integer\(\s*Math\.(?:floor|round|ceil|trunc)\('), {}),
+    # A copy of a board, for a worker or another project, cannot say that it is as its file has it.
+    "KIT09": ("look at the copper of an earlier build, step by step", "WaffleCopper.lookFirst",
+              re.compile(r'\bevidenceReady\s*\(|\bWaffleCopper\s*\.\s*look\s*\('), {
+        "kernel/geometry/copper.js": 1, "packages/pcb-pours/polygon-pour.js": 1,
+    }),
 }
 # The roots a family is counted in, beyond app/.
-KIT_ROOTS = {"KIT08": ("app", "mcp", "native/bridge.js")}
+KIT_ROOTS = {"KIT08": ("app", "mcp", "native/bridge.js"), "KIT09": ("app", "mcp")}
 
 
 def kit_counts(pattern, root, roots=("app",)):
@@ -1542,6 +1547,7 @@ def controls():
         "KIT07": ("const t = l ? Math.max(0, Math.min(1, (x * dx + y * dy) / l)) : 0;", "const d = K.pointSegmentDistance(p, a, b);"),
         "KIT08": ("const walkable = v => Number.isSafeInteger(Math.floor(v / size));", "const walkable = v => K.safeCell(Math.floor(v / size));"),
         "KIT08 isInteger": ("if (!Number.isInteger( Math.round(t * 1e6))) return;", "const exact = Math.round(t * 1e6); if (Number.isSafeInteger(exact) && exact / 1e6 === t) return exact;"),
+        "KIT09": ("await engine.evidenceReady(source); WaffleCopper.look(source, engine);", "await WaffleCopper.lookFirst(source);"),
         "KIT07 min": ("const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));", "const t = Math.max(0, Math.min(1, u));"),
     }
     for row, (copy, delegate) in kit.items():

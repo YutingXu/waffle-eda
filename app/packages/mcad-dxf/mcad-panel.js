@@ -250,6 +250,8 @@ globalThis.WaffleMCADPanel = (() => {
   }
   async function review() {
     if (!ui.current?.()) return schedule();
+    await G.WaffleCopper.lookFirst(host.project());
+    if (!ui.current?.()) return schedule();
     const {project: p, board: d, current} = target(), pv = MC().preview(p, d);
     if (!G.WaffleGit) await G.WaffleLazy.need("WaffleGitPicker");
     if (!current()) return;
