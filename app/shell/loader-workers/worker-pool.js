@@ -35,7 +35,7 @@
 if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
 globalThis.WaffleWorkerPool = (() => {
   // What fails in the background is kept over a restart, for the diagnostics report.
-  globalThis.WaffleFaults.on(({row}) => { if (row) globalThis.WaffleDiagnostics?.record(row); });
+  globalThis.WaffleDiagnostics?.follow(globalThis.WaffleFaults);
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
   /** @type {Map<string, any>} */
   const pools = new Map();
@@ -54,8 +54,10 @@ globalThis.WaffleWorkerPool = (() => {
   class Hung extends Error { constructor(name) { super("The background task " + name + " stopped responding and was restarted."); this.hung = true; } }
   class Crashed extends Error { constructor(name) { super("The background task " + name + " crashed in two workers."); this.crashed = true; } }
   const told = new Map();
-  function report(kind, name) {
-    globalThis.WaffleFaults.note({service: name, kind: kind === "hang" ? "silent" : "crash", outcome: "restarted"});
+  // job: the one it was lost with. A crash has it run once more; what hung, or crashed twice, has failed.
+  function report(kind, name, job) {
+    globalThis.WaffleFaults.note({service: name, kind: kind === "hang" ? "silent" : "crash", attempt: job?.retried ? 2 : 1,
+      outcome: job && !job.cancelled && (kind === "hang" || job.retried) ? "failed" : "restarted"});
     const now = Date.now();
     if (now - (told.get(kind + name) || -Infinity) < 60000) return;
     told.set(kind + name, now);
@@ -200,8 +202,8 @@ globalThis.WaffleWorkerPool = (() => {
           // of memory: the job runs once more in a fresh worker, sent again from its original (the first post may
           // have transferred its buffers); a second crash rejects it (error.crashed). Never on this thread.
           if (!workers.includes(slot)) return;
-          report("worker", name);
           const job = slot.job; slot.job = null;
+          report("worker", name, job);
           retire(slot);
           if (job) finishAttempt(job, "failed");
           if (job && !job.cancelled) {
@@ -221,7 +223,8 @@ globalThis.WaffleWorkerPool = (() => {
     function pump() {
       if (queue.length && options.sourceVersion) selectSource(options.sourceVersion());
       while (!closed && queue.length && localJobs.size + workers.filter(s => s.job).length < size()) {
-        if (queue[0].retried && broken && !workers.some(s => s.source === generation)) { const job = queue.shift(); job.cancelled = true; finishRequest(job, "failed"); job.reject(new Crashed(name)); continue; }
+        if (queue[0].retried && broken && !workers.some(s => s.source === generation)) { const job = queue.shift(); job.cancelled = true; finishRequest(job, "failed");
+          globalThis.WaffleFaults.note({service: name, kind: "start", attempt: 2, outcome: "failed"}); job.reject(new Crashed(name)); continue; }
         if (broken && !workers.some(s => s.source === generation)) { runLocal(queue.shift()); continue; }
         let slot = workers.find(s => !s.job);
         if (!slot && workers.length < size()) slot = spawn();
@@ -250,7 +253,7 @@ globalThis.WaffleWorkerPool = (() => {
         if (!job || !workers.includes(slot)) return;
         slot.job = null;
         retire(slot);
-        report("hang", name);
+        report("hang", name, job);
         if (!job.cancelled) { job.cancelled = true; finishRequest(job, "failed"); job.reject(new Hung(name)); }
         pump();
       }, watchdog);

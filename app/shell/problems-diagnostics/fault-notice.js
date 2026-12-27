@@ -1,30 +1,40 @@
 "use strict";
 // The one notice of the background work that has failed (WaffleFaults): what stopped, in plain words, and Try Again.
-// show() brings it up to date: with nothing failed it goes. Dismissed, it comes back with the next failure.
+// Loaded with the first failure, it follows them from then on: with nothing failed it goes. Dismissed, it comes back with
+// the next failure. An undo is a Try Again too: it may take back the edit that the work could not stand.
 globalThis.WaffleFaultNotice = (() => {
   const G = globalThis, F = G.WaffleFaults;
+  const t = G.WaffleI18n.define({
+    "faults.several": "Some background work stopped.",
+    "faults.text": "What it showed may be out of date. Your design is not affected.",
+    "faults.dismiss": "Dismiss",
+    "faults.retry": "Try Again"
+  });
   let shown = null, of = "", dismissed = new Set();
+  const named = ({key, id}) => key + " " + id;
   function retry() {
     const failed = F.failed();
-    for (const {key} of failed) F.retry(key);
+    if (!failed.length) return;
+    for (const key of new Set(failed.map(s => s.key))) F.retry(key);
     // The checks that read what failed have an old answer, or none.
     G.WaffleChecks?.scheduler.plan(undefined, {now: true});
   }
   function show() {
     const failed = F.failed(), K = G.WaffleUIKit;
-    dismissed = new Set(failed.map(s => s.key).filter(key => dismissed.has(key)));
-    const now = failed.map(s => s.key).join();
+    dismissed = new Set(failed.map(named).filter(name => dismissed.has(name)));
+    const now = failed.map(named).join();
     if (shown?.isConnected && now === of && !dismissed.size) return;
     shown?.remove(); shown = null; of = now;
-    if (failed.every(s => dismissed.has(s.key))) return;
+    if (failed.every(s => dismissed.has(named(s)))) return;
     const says = [...new Set(failed.map(s => s.says))], one = says.length === 1;
-    shown = K.notice({tone: "warning", floating: true, live: true, title: one ? says[0] : "Some background work stopped.",
-      text: "What it showed may be out of date. Your design is not affected.", items: one ? [] : says, actions: [
-        K.button("Dismiss", {size: "sm", run: () => { dismissed = new Set(F.failed().map(s => s.key)); show(); }}),
-        K.button("Try Again", {size: "sm", variant: "primary", run: retry})]});
+    shown = K.notice({tone: "warning", floating: true, live: true, title: one ? says[0] : t("faults.several"),
+      text: t("faults.text"), items: one ? [] : says, actions: [
+        K.button(t("faults.dismiss"), {size: "sm", run: () => { dismissed = new Set(F.failed().map(named)); show(); }}),
+        K.button(t("faults.retry"), {size: "sm", variant: "primary", run: retry})]});
     shown.classList.add("fault-notice");
     document.body.append(shown);
   }
-  F.on(({state}) => { if (state) show(); });
+  F.on(show);
+  G.WaffleNavHost?.on?.("change", detail => { if (detail?.source === "undo") retry(); });
   return Object.freeze({show});
 })();
