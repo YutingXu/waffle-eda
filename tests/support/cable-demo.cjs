@@ -23,10 +23,10 @@ function board(name, def, nets = [], {roles = {}, angle = 0, flip = false, publi
   if (publish) D.publish(p, "J1", def.footprint.pads.filter(q => publish === true ? def.symbol.pins.some(pin => pin.number === q.number) : publish.includes(q.number)).map(q => ({name: q.number, role: roles[q.number] || "", required, ownerId: part.id, terminal: q.number})));
   return p;
 }
-// A product of boards at their saved design: boards is {name: project}.
-function product(boards) {
-  const p = A.project("Product"), owners = [...new Set(Object.values(boards))];
-  for (const [name, owner] of Object.entries(boards)) S.edit(p, {op: "add_board", name, project: D.about(owner), pcb: boardOf(owner).id, revision: "working", variant: null});
+// A product of boards at their saved design, or at a revision made of it: boards is {name: project}.
+function product(boards, {released = false} = {}) {
+  const p = A.project("Product"), owners = [...new Set(Object.values(boards))], revisions = new Map(owners.map(o => [o, released ? D.release(o, "A") : "working"]));
+  for (const [name, owner] of Object.entries(boards)) S.edit(p, {op: "add_board", name, project: D.about(owner), pcb: boardOf(owner).id, revision: revisions.get(owner), variant: null});
   const q = {
     p, boards, get children() { return D.load(p, owners); }, id: name => idOf(p, "instance", name),
     on: name => [idOf(p, "instance", name), D.faceOf(boards[name], "J1").id],

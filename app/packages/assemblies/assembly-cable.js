@@ -298,7 +298,6 @@ globalThis.WaffleAssemblyCable = (() => {
 
   // ------------------------------------------------------------------ the report
   const someOf = (list, limit = 4) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : "");
-  const SIDE_TYPE = cable => cable.ends[0].face === cable.ends[1].face ? "the same side" : "opposite sides";
   const misfit = (made, p, at) => {
     const {run, cable} = made, what = run.name + ": " + at, w = cable.ways + " ways";
     return {
@@ -386,7 +385,7 @@ globalThis.WaffleAssemblyCable = (() => {
         " " + (pair.same[0] === 1 ? "1 wire joins" : (pair.same[0] || "No") + " wires join") + " equal supplies. The other way it would be " + pair.could[0] + "." : "";
       const cure = !map ? " No change of the cable makes every wire right. Compare the pins of the two boards." :
         repair?.field === "stripe" ? " With contact 1 of that socket at the other edge of the cable it would be right." : repair?.field === "turned" ? " Plugged the right way round it would be right." :
-          repair ? " A cable with its contacts on " + (SIDE_TYPE(cable) === "the same side" ? "opposite sides" : "the same side") + " would be right, or the pins of " + nameOf(p) + " in the other order on its board." :
+          repair ? " A cable with its contacts on " + (cable.ends[0].face === cable.ends[1].face ? "opposite sides" : "the same side") + " would be right, or the pins of " + nameOf(p) + " in the other order on its board." :
             p.plug.behind ? " The plug comes from behind, which exchanges the rows. No cable repairs that." : " No cable repairs exchanged rows. Look at the footprint, or say which pad contact 1 comes to.";
       say("cable-wiring", "Error", [run.id, p.id], run.name + " " + (map ? ARRIVES[map] + " at " + nameOf(p) : "joins contacts that do not belong together at " + nameOf(p)) + (first ? ": " + wire(first, a, b) + (all.length > 1 ? ", and " + (all.length - 1) + " more " + (all.length > 2 ? "are" : "is") + " wrong" : "") + "." : ".") +
         (by === "want" ? " Another wiring was accepted." : "") + counts + cure, first ? endsAt(first, a, b) : [], {reason: {want: "wanted", roles: "role", names: "names"}[by], values: all, end: p.id, map, ...(repair && {repair})});
@@ -532,7 +531,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, KEY_DEPTH, SIDES, ENTRIES, CHECK, MAP, MAPS, ARRIVES, inOrder, orphans, readable, connector, plugged, seenOf, statementFor, install, known, judge, blame, repairOf, patternOf, clash, tokenOf, report, trimmed, EDITS, propose, SIDE_TYPE,
-    vec: {cross, dot, times, minus}, fail});
+  return Object.freeze({LIMIT, CHECK, MAP, inOrder, orphans, readable, seenOf, install, report, trimmed, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

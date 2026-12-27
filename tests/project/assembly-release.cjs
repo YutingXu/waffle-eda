@@ -4,7 +4,7 @@
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-fit", "assembly-release"]) require(appFile(name + ".js"));
+for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-cable-route", "assembly-fit", "assembly-cable-sheet", "assembly-release"]) require(appFile(name + ".js"));
 const S = globalThis.WaffleAssembly, X = globalThis.WaffleAssemblyRelease, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, A = globalThis.Waffle, B = globalThis.WaffleBOM,
   L = globalThis.WaffleRelease, J = globalThis.WaffleOutputJobs, uuid = globalThis.WaffleUUID.next;
 const {boardOf, idOf, load} = D, DATE = "2026-12-26T12:00:00Z";
