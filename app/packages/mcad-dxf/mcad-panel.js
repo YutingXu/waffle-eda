@@ -426,6 +426,7 @@ globalThis.WaffleMCADPanel = (() => {
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
+    if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) schedule(); });
     if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
     const num = (label, key, idx, step) => {
       const l = el("label", "mcad-field"), i = el("input", "ui-field"); i.type = "number"; i.dataset.numericUnit = key === "rz" ? "deg" : "mm"; i.step = String(step);
