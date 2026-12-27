@@ -506,7 +506,21 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     binding.groups = groups;
     binding.activePlan = plan;
-    binding.layers = immutable([...new Map([...groups.values()].flatMap(g => g.geometry.layers.map(l => [l.name, l]))).values()]);
+    binding.layers = immutable(unionLayers([...groups.values()].map(g => g.geometry.layers)));
+  }
+  // The layers of every placed board, each once. A stack may name several dielectrics alike (two "Core" rows), so a
+  // layer is told by its name and which one of that name it is in its own board.
+  function unionLayers(boards) {
+    const union = new Map();
+    for (const layers of boards) {
+      const met = new Map();
+      for (const layer of layers) {
+        const nth = met.get(layer.name) || 0;
+        met.set(layer.name, nth + 1);
+        union.set(JSON.stringify([layer.name, nth]), layer);
+      }
+    }
+    return [...union.values()];
   }
   // byDefinition: the parts of each definition. shown (WaffleNoteFields.shownIndex): the objects whose
   // printed text shows a field of a named object (a label, a part's footprint text or value), resolved

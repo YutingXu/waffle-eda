@@ -686,7 +686,16 @@
   // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;const revive=(s,h,way="rollback")=>UNDO?UNDO[way](s,h):JSON.parse(s.project);
+  let UNDO=globalThis.WaffleUndoStore;
+  // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
+  // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
+  const revive=(s,hint,way="rollback")=>{
+    if(UNDO&&s.project==null)return UNDO[way](s,hint);
+    const was=JSON.parse(s.project);
+    if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
+    PS.putBack(project,was);(UNDO||=globalThis.WaffleUndoStore)?.touch(project);
+    return project;
+  };
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
