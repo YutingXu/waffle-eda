@@ -447,7 +447,7 @@ function split(d, x) {
   s.regions = [["main", rect(0, 0, x, 20)], ["flex", rect(x, 0, 20, 20)]].map(([stack, points], k) => ({id: "r" + k, name: "Region " + k, stack, points})); d.stackup = structuredClone(s); WaffleStackup.touch(d);
 }
 test("copper an earlier build stored beside a wall that no land covers needs a fill once, however its rules are written", () => {
-  const signed = b => b.d.pcbDrawing.pourSignatures.POUR;
+  const signed = b => PP.polygonSignatures(b.d, b.defs, {project: b.p, signatureVersion: 5}).POUR;
   for (const [name, make] of Object.entries(STORES)) {
     const b = fill(make()), [own, file] = STORED[name], same = /^an? /.test(name); assert.equal(signed(b) === own, same, `${name}: ${signed(b)}`); assert.deepEqual(verify(b), [], name);
     b.d.pcbDrawing.pourSignatures.POUR = own; for (const i of b.d.items) delete i.copperBasis;
