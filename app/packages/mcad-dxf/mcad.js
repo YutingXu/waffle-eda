@@ -134,6 +134,8 @@ globalThis.WaffleMCAD = (() => {
     const B = BS(), r = d / 2, t = B.angleOf(a, b), at = (c, k) => B.pointAt(c, r, k);
     return [B.line(at(a, t - 90), at(b, t - 90)), B.arc(b, r, t - 90, t + 90, true), B.line(at(b, t + 90), at(a, t + 90)), B.arc(a, r, t + 90, t + 270, true)];
   }
+  const holeContour = h => h.slot ? slotContour(h.slot[0], h.slot[1], h.d) : [BS().arc([h.x, h.y], h.d / 2, 0, 360, true)];
+  const holeRing = h => BS().flattenContour(holeContour(h), .005);
   const footprintModel = def => def?.model3d || def?.footprint?.model3d;
   function heightOf(item, def, project, defs) {
     const S = G.WaffleSTEP;
@@ -401,7 +403,7 @@ globalThis.WaffleMCAD = (() => {
     return out;
   }
   // An outline less its cutouts: one that meets the edge is a notch in the outline (as STEP writes it).
-  const materialOf = (outline, cutouts) => { const [a] = G.WaffleGeometryMaterial.profile(outline, cutouts); return {outline: a.outer.map(s => s.a), cutouts: a.holes.map(h => h.map(s => s.a))}; };
+  const materialOf = (outline, cutouts) => { const {profile, pointsOf} = G.WaffleGeometryMaterial, [a] = profile(outline, cutouts); return {outline: pointsOf(a.outer), cutouts: a.holes.map(pointsOf)}; };
   const boardMaterial = snap => snap.material ||= materialOf(snap.board.outline, snap.board.cutouts);
   const centroid = P => { let x = 0, y = 0; for (const p of P) { x += p[0]; y += p[1]; } return [x / P.length, y / P.length]; };
 
@@ -569,7 +571,7 @@ globalThis.WaffleMCAD = (() => {
     // IDF 3.0 carries a slotted hole as a board cutout, and a STEP section reads a hole wider than 6.5 mm as one:
     // a cutout on a hole's outline is that hole.
     const cutouts = design.board?.cutouts || [], own = c => snap.board.cutouts.some(bc => samePoly(c, bc, tol)), rings = new Map(), drop = new Set();
-    const ring = h => { let r = rings.get(h.key); if (!r) rings.set(h.key, r = BS().flattenContour(slotContour(h.slot[0], h.slot[1], h.d), .005)); return r; };
+    const ring = h => { let r = rings.get(h.key); if (!r) rings.set(h.key, r = holeRing(h)); return r; };
     const holesAsCutouts = () => cutouts.forEach((c, i) => {
       if (drop.has(i)) return;
       const [x, y] = centroid(c), on = h => h.slot ? samePoly(c, ring(h), tol) : Math.hypot(h.x - x, h.y - y) <= tol && c.every(p => Math.abs(Math.hypot(p[0] - h.x, p[1] - h.y) - h.d / 2) <= tol);
@@ -620,6 +622,13 @@ globalThis.WaffleMCAD = (() => {
     const byRef = nearestByRef(snap.parts, seen);
     const matched = matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating: opts.ignorePlating}), {near, holeGrid} = matched;
     design = matched.design;
+    const unlike = partOfTheWay(doc, design, snap, {seen, tol, ...matched});
+    if (unlike.length) add("info", null, null, "MCAD has " + (unlike.length === 1 ? "an opening that goes" : unlike.length + " openings that go") + " only part of the way through the board, " +
+      (unlike.length === 1 ? "" : "the first ") + "at " + unlike[0].map(fmt).join(", ") + " (not applied).", null, null);
+    // Waffle's STEP file has a hole that touches the board's edge or another hole a little smaller, clear of it.
+    const clearedHole = (h, cur) => design.source === "step" && !h.slot && cur.d > h.d && cur.d - h.d <= same + G.WaffleGeometryMaterial.CLEARED &&
+      [snap.board.outline, ...snap.board.cutouts, ...holeGrid().query([cur.x - cur.d, cur.y - cur.d, cur.x + cur.d, cur.y + cur.d]).filter(o => o !== cur).map(holeRing)]
+        .some(ring => Math.abs(polyDist([cur.x, cur.y], ring) - cur.d / 2) <= 0.01);
     const heights = [], moves = new Map(); // component key -> its proposed place
     // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied.
     for (const c of design.parts || []) {
@@ -649,6 +658,7 @@ globalThis.WaffleMCAD = (() => {
     for (let h of design.holes || []) {
       const key = matched.keyOf(h);
       const cur = key && snap.index.get(key);
+      if (h.partial && !cur) continue;
       if (carried && (!cur || cur.owner)) {
         const c = carried().query([h.x - tol, h.y - tol, h.x + tol, h.y + tol]).find(c => (key ? c.key === key : !seen.has(c.key)) && Math.hypot(c.x - h.x, c.y - h.y) <= tol &&
           Math.abs(c.d - h.d) <= tol && !!c.plated === !!h.plated && sameSlot(c.slot, h.slot, tol));
@@ -657,7 +667,7 @@ globalThis.WaffleMCAD = (() => {
       if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
       seen.add(key);
       if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
-      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= same && Math.abs(h.d - cur.d) <= same && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
+      if (Math.hypot(h.x - cur.x, h.y - cur.y) <= same && (Math.abs(h.d - cur.d) <= same || clearedHole(h, cur)) && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
       if (cur.owner) { add("info", key, h.ident, "MCAD changed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null); continue; }
       const slotChanged = !sameSlot(h.slot, cur.slot, Math.max(tol, EPS));
       const label = (h.slot || cur.slot ? "Slot " + holeDesc(cur) + " → " + holeDesc(h) : "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm")
@@ -723,7 +733,7 @@ globalThis.WaffleMCAD = (() => {
   // What a STEP file shows otherwise than the board has it, so that it is no change made in MCAD: a hole outside the
   // material shows nowhere; slots and holes that meet each other, a cutout or the edge are one opening.
   function asExported(design, snap, seen, tol) {
-    const b = snap.board, B = BS(), W = G.WaffleGeometry, file = design.board, at = h => [h.x, h.y, h.x, h.y];
+    const b = snap.board, W = G.WaffleGeometry, file = design.board, at = h => [h.x, h.y, h.x, h.y];
     let drawn = null; // made at the first hole without a match
     const shown = h => (drawn ||= G.WaffleSpatial.create(design.holes || [], at, 1)).query([h.x - tol, h.y - tol, h.x + tol, h.y + tol]).some(d => !d.slot && Math.hypot(d.x - h.x, d.y - h.y) <= tol);
     let lost = snap.holes.filter(h => !seen.has(h.key) && (h.slot || !shown(h)));
@@ -732,23 +742,23 @@ globalThis.WaffleMCAD = (() => {
     const segments = G.WaffleSpatial.create(edges.flatMap(r => r.map((p, i) => [p, r[(i + 1) % r.length]])), A().bounds);
     // How far (x, y) is from the board's edges, up to r.
     const edge = ([x, y], r) => segments.query([x - r, y - r, x + r, y + r]).reduce((d, [p, q]) => Math.min(d, A().nearSegment([x, y], p, q)), r);
-    const ringOf = h => B.flattenContour(h.slot ? slotContour(h.slot[0], h.slot[1], h.d) : [B.arc([h.x, h.y], h.d / 2, 0, 360, true)], .005);
     const filled = p => within(p, [file.outline]) && !within(p, file.cutouts || []) && !(design.holes || []).some(d => Math.hypot(d.x - p[0], d.y - p[1]) <= d.d / 2);
     lost = lost.filter(h => {
-      if (h.slot ? !ringOf(h).every(p => !solid(p) || edge(p, tol) < tol) : solid([h.x, h.y]) || edge([h.x, h.y], h.d / 2) < h.d / 2 - tol) return true;
+      if (h.slot ? !holeRing(h).every(p => !solid(p) || edge(p, tol) < tol) : solid([h.x, h.y]) || edge([h.x, h.y], h.d / 2) < h.d / 2 - tol) return true;
       if (filled([h.x, h.y])) return true;
       seen.add(h.key); return false;
     });
     const ends = h => h.slot || [[h.x, h.y], [h.x, h.y]], far = lost.reduce((m, h) => Math.max(m, h.d / 2 + (h.slot ? Math.hypot(h.slot[1][0] - h.slot[0][0], h.slot[1][1] - h.slot[0][1]) / 2 : 0)), 0);
     const places = G.WaffleSpatial.create(lost, at, 1), meets = (h, o) => W.polylineDistance(ends(h), ends(o)) < (h.d + o.d) / 2;
     const around = h => places.query([h.x - 2 * far, h.y - 2 * far, h.x + 2 * far, h.y + 2 * far]).filter(o => o !== h && meets(h, o));
-    let openings = lost.filter(h => h.slot || edge([h.x, h.y], h.d / 2) < h.d / 2 || around(h).length).map(h => ({h, ring: ringOf(h)}));
+    let openings = lost.filter(h => h.slot || edge([h.x, h.y], h.d / 2) < h.d / 2 || around(h).length).map(h => ({h, ring: holeRing(h)}));
     // The ones the file has: what shows of an opening in the material, outside the others, is on an edge of the file.
     const rings = [file.outline, ...(file.cutouts || [])], ringAt = new Map(openings.map(o => [o.h, o.ring]));
     openings = openings.filter(({h, ring}) => { const others = around(h).map(o => ringAt.get(o)).filter(Boolean); return ring.every(p => !solid(p) || within(p, others) || edge(p, tol) < tol || rings.some(r => polyDist(p, r) <= tol)); });
     if (!openings.length) return design;
     openings.push(...b.cutouts.map(ring => ({ring})));
-    const written = materialOf(b.outline, openings.map(o => o.ring)), plain = boardMaterial(snap), holds = (area, ring) => ring.every(p => within(p, [area]) || polyDist(p, area) <= tol), board = {...file};
+    // By their exact contours: chords can miss an edge that the circle just crosses.
+    const written = materialOf(b.outline, openings.map(({h, ring}) => h ? holeContour(h) : ring)), plain = boardMaterial(snap), holds = (area, ring) => ring.every(p => within(p, [area]) || polyDist(p, area) <= tol), board = {...file};
     if (board.cutouts) board.cutouts = board.cutouts.flatMap(c => {
       const area = !b.cutouts.some(q => samePoly(c, q, tol)) && written.cutouts.find(w => samePoly(c, w, tol)), parts = area ? openings.filter(o => holds(area, o.ring)) : [];
       for (const {h} of parts) if (h) seen.add(h.key);
@@ -756,9 +766,30 @@ globalThis.WaffleMCAD = (() => {
     });
     if (!samePoly(written.outline, plain.outline, tol) && samePoly(board.outline, written.outline, tol)) {
       board.outline = plain.outline;
-      for (const {h, ring} of openings) if (h && !holds(written.outline, ring)) seen.add(h.key);
+      for (const {h} of openings) if (h && !within([h.x, h.y], [written.outline])) seen.add(h.key);
     }
     return {...design, board};
+  }
+  // A STEP file shows blind and buried holes and back-drills by openings that go only part of the way through the board: round
+  // ones (holes marked partial), others where several holes meet (board.pockets), and an outline that is notched at some depths
+  // (board.edges). The board's holes in them are seen. Returns the middle of each opening that no holes of the board make up.
+  function partOfTheWay(doc, design, snap, {seen, tol, keyOf, holeGrid}) {
+    const {pockets = [], edges = []} = design.board || {}, round = (design.holes || []).filter(h => h.partial && !keyOf(h)), W = G.WaffleGeometry;
+    if (!pockets.length && !edges.length && !round.length) return [];
+    let vias = null; // by id, for their back-drills
+    const bores = h => { vias ||= new Map(doc.items.filter(i => i.kind === "via").map(i => [i.id, i])); return [h.d, ...A().backdrillsOf(vias.get(h.key)).map(b => b.diameter)]; };
+    const off = (p, h, d) => Math.abs(A().nearSegment(p, ...h.slot || [[h.x, h.y], [h.x, h.y]]) - d / 2) <= tol, holds = (area, p) => W.inRingAt(p[0], p[1], area) || polyDist(p, area) <= tol;
+    const left = round.filter(h => !holeGrid().query([h.x - tol, h.y - tol, h.x + tol, h.y + tol]).some(o => bores(o).some(d => Math.abs(d - h.d) <= tol))).map(h => [h.x, h.y]);
+    for (const area of pockets) {
+      const inside = holeGrid().query(A().bounds(area)).filter(h => holeRing(h).every(p => holds(area, p)));
+      for (const h of inside) seen.add(h.key);
+      if (!area.every(p => inside.some(h => bores(h).some(d => off(p, h, d))) || snap.board.cutouts.some(c => polyDist(p, c) <= tol))) left.push(centroid(area));
+    }
+    if (edges.length) for (const h of snap.holes) if (!seen.has(h.key)) {
+      const ring = holeRing(h);
+      if (edges.some(edge => ring.every(p => !W.inRingAt(p[0], p[1], edge) || polyDist(p, edge) <= tol))) seen.add(h.key);
+    }
+    return left;
   }
   const byText = (a, b) => a < b ? -1 : +(a > b);
   const fmt = v => String(Math.round(v * 1000) / 1000);

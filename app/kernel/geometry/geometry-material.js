@@ -303,10 +303,12 @@ globalThis.WaffleGeometryMaterial = (() => {
   const spotOf = rim => rim.r ? rim.at : rim.points[0];
   const spacing = (p, rim) => rim.r ? Math.abs(Math.hypot(p[0] - rim.at[0], p[1] - rim.at[1]) - rim.r) : G.WaffleGeometry.pointSegmentDistance(p, ...rim.side);
   // A round cut that only touches a side, give or take a few TOL, stays that much clear of it: the boolean's chords
-  // cannot tell whether its circle meets the side, and the circle would then cross it.
+  // cannot tell whether its circle meets the side, and the circle would then cross it. Its diameter gets smaller by
+  // CLEARED at most, which a reader of the finished board has to allow for.
+  const CLEAR = 2 * TOL, CLEARED = 4 * CLEAR;
   function cleared(cut, sides) {
-    const near = cut.r ? sides.map(s => spacing(cut.at, s)).filter(d => d >= cut.r - 2 * TOL && d <= cut.r + TOL) : [];
-    return near.length ? rimOf(circle(cut.at, Math.min(...near) - 2 * TOL)) : cut;
+    const near = cut.r ? sides.map(s => spacing(cut.at, s)).filter(d => d >= cut.r - CLEAR && d <= cut.r + TOL) : [];
+    return near.length ? rimOf(circle(cut.at, Math.min(...near) - CLEAR)) : cut;
   }
   // Does a filled contour come within TOL of a rim: a contour, or one side of it?
   function reaches(cut, rim) {
@@ -469,5 +471,5 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
 
   return Object.freeze({datum, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
-    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, simple, crossed, places, split, carve, filmPieces: feature => filmArea(feature, true)});
+    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, simple, crossed, places, split, carve, pointsOf, CLEARED, filmPieces: feature => filmArea(feature, true)});
 })();

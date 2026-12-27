@@ -161,11 +161,9 @@ globalThis.WaffleMCADStep = (() => {
     }
     return chain(segs);
   }
-  // band [lo, hi]: only triangles lying within it (the walls of one slab, not of the solids passing through it).
-  function section(enc, z, band) {
+  function section(enc, z) {
     const T = enc.tris, segs = [], zz = z + 1.37e-7;
     for (let t = 0; t < T.length; t += 9) {
-      if (band && !(Math.min(T[t + 2], T[t + 5], T[t + 8]) >= band[0] && Math.max(T[t + 2], T[t + 5], T[t + 8]) <= band[1])) continue;
       const pts = [];
       for (let e = 0; e < 3; e++) {
         const a = t + e * 3, b = t + ((e + 1) % 3) * 3, da = T[a + 2] - zz, db = T[b + 2] - zz;
@@ -239,13 +237,14 @@ globalThis.WaffleMCADStep = (() => {
 
   // ---------------------------------------------------------------- board outline from a STEP
   const STACK = 64; // slabs of one board read each way from the first
+  const DEPTH = 2e-3; // level faces closer than this are one
   // The board is a slab: an upward-facing horizontal level over a downward one of about the same area
-  // (through holes and cutouts leave both faces alike). A slab's section takes only the walls within it, and
-  // only loops that go through it (found again near each face): a pin through a hole or a part sunk into the
-  // board is not a hole. Of the three largest slabs, the one with the most holes and cutouts is the board (a
-  // display module overhanging the board is a slab without holes); with no slab, the largest upward level.
-  // Its section half way through (robust where the top face's triangulation bridges its holes) gives the
-  // outline; round inner loops up to 6.5 mm are holes, the other inner loops are cutouts.
+  // (through holes and cutouts leave both faces alike). Of the three largest slabs, the one with the most holes and
+  // cutouts is the board (a display module overhanging the board is a slab without holes); with no slab, the largest
+  // upward level. Slabs of one outline, face to face, are one board (Waffle wrote one for each depth of hole until 0.9).
+  // Round openings up to 6.5 mm are holes, the others cutouts. One that is not open all the way is `partial` (a hole) or one
+  // of board.pockets, and board.edges are the outlines at depths where a hole of that kind notches the edge: they show which
+  // blind and buried holes the file has (WaffleMCAD).
   function boardFromStep(text, o = {}) {
     const res = typeof text === "string" ? SI().tessellate(text) : text;
     if (res.error || !res.parts?.length) throw Error("The STEP file could not be read" + (res.error ? ": " + res.error : "."));
@@ -254,35 +253,49 @@ globalThis.WaffleMCADStep = (() => {
     const all = levels(enc), lv = all.filter(l => l.up);
     if (!lv.length) throw Error("The STEP has no horizontal faces: it does not look like a board.");
     const below = t => all.filter(l => !l.up && l.z < t.z - 1e-3), twin = t => below(t).filter(l => Math.abs(l.area - t.area) <= 0.05 * t.area).sort((a, b) => b.z - a.z)[0];
-    // A slab's loops go through it: each has one with its centre at a tenth of the thickness from each face too.
-    const centre = l => { const b = boxOf(l); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
-    const cut = top => {
-      const under = twin(top) || below(top)[0], bottom = under ? under.z : top.z - 1.6, band = under && [bottom - 1e-3, top.z + 1e-3];
-      const at = f => { const m = new Map(); for (const l of section(enc, bottom + f * (top.z - bottom), band)) { const [x, y] = centre(l); m.set(Math.round(x * 100) + "," + Math.round(y * 100), [x, y]); } return m; };
-      const near = (m, [x, y]) => { const i = Math.round(x * 100), j = Math.round(y * 100); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const c = m.get((i + a) + "," + (j + b)); if (c && Math.hypot(c[0] - x, c[1] - y) <= 0.01) return true; } return false; };
-      const lo = at(0.1), hi = at(0.9), loops = section(enc, (top.z + bottom) / 2, band).filter(l => { const c = centre(l); return near(lo, c) && near(hi, c); }).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a)));
-      return {top, bottom, loops, voids: voids(loops)};
-    };
+    const cut = (top, bottom = (twin(top) || below(top)[0])?.z) => ({top, ...slabAt(enc, all, bottom ?? top.z - 1.6, top.z, bottom != null)});
     const slabs = o.z != null ? [lv.find(l => Math.abs(l.z - o.z) < 1e-3) || lv[0]] : lv.filter(twin).slice(0, 3);
-    const board = (slabs.length ? slabs : [lv[0]]).map(cut).reduce((a, b) => b.voids.length > a.voids.length ? b : a), {loops, voids: inner} = board;
-    let {top, bottom} = board;
-    // Holes of several depths make the board a stack of slabs with one outline, face to face: it has the holes of them all.
-    const box = boxOf(loops[0] || []), alike = l => l && boxOf(l).every((v, k) => Math.abs(v - box[k]) <= 0.01), key = l => boxOf(l).map(v => Math.round(v * 100)).join(), had = new Set(inner.map(key));
-    const add = next => { const more = next && cut(next); if (!more || !alike(more.loops[0])) return null; for (const l of more.voids) if (!had.has(key(l))) { had.add(key(l)); inner.push(l); } return more; };
+    let board = (slabs.length ? slabs : [lv[0]]).map(top => cut(top)).reduce((a, b) => b.voids.length > a.voids.length ? b : a), {top, bottom} = board;
+    const box = boxOf(board.loops[0] || []), alike = l => l && boxOf(l).every((v, k) => Math.abs(v - box[k]) <= 0.01), add = next => { const more = next && cut(next); return more && alike(more.loops[0]) ? more : null; };
     for (let n = 0, more; o.z == null && n < STACK && (more = add(lv.find(l => Math.abs(l.z - bottom) < 1e-3 && twin(l)))); n++) bottom = more.bottom;
     for (let n = 0, more; o.z == null && n < STACK && (more = add(lv.find(l => l.z > top.z + 1e-3 && Math.abs((twin(l)?.z ?? Infinity) - top.z) < 1e-3))); n++) top = more.top;
-    const outer = loops[0], design = {source: "step", kind: "baseline", full: true, ours: !!res.ours, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
+    if (top !== board.top || bottom !== board.bottom) board = cut(top, bottom);
+    const outer = board.loops[0], design = {source: "step", kind: "baseline", full: true, ours: !!res.ours, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
       header: {system: "STEP", creator: "", transaction: "Board top at z = " + top.z}, board: null};
     if (!outer) throw Error("The board top face has no closed outline.");
-    const cutouts = [];
-    for (const l of inner) {
+    const cutouts = [], pockets = [];
+    for (const [list, partial] of [[board.voids, false], [board.partial, true]]) for (const l of list) {
       const fit = circleFit(l);
-      if (fit && fit.d <= (o.maxHole ?? 6.5)) design.holes.push({ident: null, x: Math.round(fit.c[0] * 1e4) / 1e4, y: Math.round(-fit.c[1] * 1e4) / 1e4, d: Math.round(fit.d * 1e3) / 1e3, plated: false});
-      else cutouts.push(down(l));
+      if (fit && fit.d <= (o.maxHole ?? 6.5)) design.holes.push({ident: null, x: Math.round(fit.c[0] * 1e4) / 1e4, y: Math.round(-fit.c[1] * 1e4) / 1e4, d: Math.round(fit.d * 1e3) / 1e3, plated: false, ...(partial && {partial})});
+      else (partial ? pockets : cutouts).push(down(l));
     }
-    let w = outer; if (area(w) < 0) w = w.slice().reverse();
-    design.board = {ident: null, outline: down(w), cutouts, thickness: Math.round((top.z - bottom) * 1e4) / 1e4};
+    const wound = l => down(area(l) < 0 ? l.slice().reverse() : l);
+    design.board = {ident: null, outline: wound(outer), cutouts, thickness: Math.round((top.z - bottom) * 1e4) / 1e4, ...(pockets.length && {pockets}), ...(board.edges.length && {edges: board.edges.map(wound)})};
     return design;
+  }
+  // A slab from its sections: one in each range of depths between two level faces in it, since a blind or buried hole is open in
+  // some of them only. Only the walls within the slab count (closed): a pin through a hole is not a hole.
+  // Returns {bottom, loops: the section of the thickest range, the largest loop first, voids: the openings that all ranges have,
+  // or a wider one round them, partial: the others, edges: the outlines that take up another area than the first}.
+  function slabAt(enc, all, bottom, top, closed) {
+    const T = enc.tris, tris = [], depths = [bottom], near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 0.01), grown = b => [b[0] - 0.01, b[1] - 0.01, b[2] + 0.01, b[3] + 0.01];
+    if (closed) for (let t = 0; t < T.length; t += 9) if (Math.min(T[t + 2], T[t + 5], T[t + 8]) >= bottom - 1e-3 && Math.max(T[t + 2], T[t + 5], T[t + 8]) <= top + 1e-3) for (let k = 0; k < 9; k++) tris.push(T[t + k]);
+    if (closed) for (const z of all.map(l => l.z).sort((a, b) => a - b)) if (z > depths.at(-1) + DEPTH && z < top - DEPTH) depths.push(z);
+    const cuts = depths.map((z, i) => ({z, end: depths[i + 1] ?? top})).sort((a, b) => b.end - b.z - (a.end - a.z)).map(({z, end}) => section(closed ? {tris} : enc, (z + end) / 2).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a))));
+    const [loops] = cuts, size = Math.abs(area(loops[0] || [])), index = list => G.WaffleSpatial.create(list, l => l.box, 1);
+    // A section without the board's outline says nothing of its holes.
+    const ranges = cuts.filter(c => c.length && Math.abs(Math.abs(area(c[0])) - size) <= 0.05 * size).map(c => {
+      const open = c.filter(l => area(l) * area(c[0]) < 0).map(loop => ({loop, box: boxOf(loop)}));
+      return {outer: c[0], voids: voids(c).map(loop => ({loop, box: boxOf(loop)})), open: index(open)};
+    });
+    const middle = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], round = (o, l) => near(o.box, l.box) || grown(o.box).every((v, k) => k < 2 ? v <= l.box[k] : v >= l.box[k]) && inside(o.loop, ...middle(l.box));
+    const found = index([]), through = [], partial = [], edges = [];
+    for (const {voids} of ranges) for (const l of voids) if (!found.query(l.box).some(o => near(o.box, l.box))) {
+      found.insert(l);
+      (ranges.every(r => r.open.query(l.box).some(o => round(o, l))) ? through : partial).push(l.loop);
+    }
+    for (const {outer} of ranges) if (![loops[0], ...edges].some(l => Math.abs(Math.abs(area(l)) - Math.abs(area(outer))) <= 1e-6)) edges.push(outer);
+    return {bottom, loops, voids: through, partial, edges};
   }
   // The board's holes and cutouts in a section sorted largest first: loops directly inside the outline (the
   // nearest loop around them) that run against it. A section keeps material on the left, so a loop running with
@@ -290,15 +303,12 @@ globalThis.WaffleMCADStep = (() => {
   const boxOf = l => l.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
   function voids(loops) {
     if (!loops.length) return [];
-    const box = loops.map(boxOf);
-    const sign = Math.sign(area(loops[0])), out = [];
-    for (let i = 1; i < loops.length; i++) {
-      const [x, y] = loops[i][0];
-      let parent = -1;
-      for (let j = i - 1; j >= 0 && parent < 0; j--) if (box[j][0] <= x && x <= box[j][2] && box[j][1] <= y && y <= box[j][3] && inside(loops[j], x, y)) parent = j;
-      if (parent === 0 && Math.sign(area(loops[i])) !== sign) out.push(loops[i]);
-    }
-    return out;
+    const sign = Math.sign(area(loops[0])), rank = new Map(loops.map((l, i) => [l, i])), index = G.WaffleSpatial.create(loops, boxOf);
+    return loops.filter((l, i) => {
+      if (!i || Math.sign(area(l)) === sign) return false;
+      const [x, y] = l[0];
+      return index.query([x, y, x, y]).filter(o => rank.get(o) < i && inside(o, x, y)).at(-1) === loops[0];
+    });
   }
   function circleFit(P) {
     if (P.length < 6) return null;
