@@ -2970,7 +2970,7 @@ globalThis.WaffleRules = (() => {
     // What a check asked for could not look at: a note, and data (fullyChecked), so that no reader takes the result for a full one.
     const skip=(type,text,parts=[],reason="")=>{
       const refs=parts.map(p=>p.ref||"?"),note=[text+(refs.length?": "+refs.slice(0,12).join(", ")+(refs.length>12?" and "+(refs.length-12)+" more":""):""),refs.length&&reason?[" (",reason,")"]:"","."];
-      notes.push(note);unassessed.push({type,text:A.units.sentence(note),...(parts.length?{ids:parts.map(p=>p.id)}:null)});
+      notes.push(note);unassessed.push(A.units.record({type,text:note,...(parts.length?{ids:parts.map(p=>p.id)}:null)},"text"));
     };
     // What Waffle's defaults of these kinds govern is not checked (WHILE_DEFAULT): their findings are none.
     const unheld=new Set((selection??[]).some(t=>t.endsWith(WHILE_DEFAULT))?set.list.filter(r=>selection.includes(r.type+WHILE_DEFAULT)&&stockRule(r)).map(r=>r.id):[]);

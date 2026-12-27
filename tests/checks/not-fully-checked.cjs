@@ -61,4 +61,17 @@ const V = WaffleDRCView, board = () => {
   const rows = V.toMessages(result, {doc, expanded: true}).filter(m => m.source === "Rule summary").map(m => m.text);
   assert.deepEqual([rows.filter(t => /: not checked in full$/.test(t)).length, rows.filter(t => /: passed$/.test(t)).length, rows.some(t => /^2 rules passed/.test(t))], [1, 2, true], rows.join("\n"));
 }
+// What was left out names its lengths in the project's unit where a person reads it, and in mm in files and for an agent.
+{
+  const p = project(), doc = p.documents[0], defs = new Map(p.library.map(d => [d.id, d]));
+  p.units = "mil";
+  doc.items.push({id: "k", kind: "graphic", layer: "Top", keepout: true, points: [[0, 0], [20, 0], [20, 20], [0, 20]], fill: true, closed: true, width: 0, mcadKind: "component", keepoutRestrictions: 0, mcadZ: [0, 2.54]});
+  const gate = WaffleRelease.preflight(p, {name: "Job", outputs: [{id: "drc", kind: "drc", options: {}}]}, {}).checks.find(c => c.id === "drc");
+  assert.match(gate.summary, /a component keep-out up to 2\.54 mm that/);
+  assert.match(Waffle.units.told(gate, "summary", p.units), /a component keep-out up to 100 mil that/);
+  const agent = H.mcp(p, "check", {checks: ["layout.componentArea"]}).result.diagnostics;
+  assert.match(agent[0].message, /up to 2\.54 mm that/); assert.ok(!("said" in agent[0]));
+  const left = R.drc(doc, defs, R.stored(doc, p), {project: p}).unassessed[0];
+  assert.match(Waffle.units.told(left, "text", "mil"), /up to 100 mil that/);
+}
 console.log("PASS not-fully-checked: run_drc, run_checks, release check, report, output job and messages");

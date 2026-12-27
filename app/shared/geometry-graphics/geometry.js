@@ -340,16 +340,19 @@ globalThis.WaffleGeometry = (() => {
         length += Math.max(Math.abs(x[i] - x[j]), Math.abs(y[i] - y[j]));
       }
       if (n < 4 || !(length > 0 && length < Infinity)) return 0;
-      const root = Math.sqrt(n), grid = boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root);
+      // (A grid takes longer to make than a short ring takes to go through.)
+      const root = Math.sqrt(n), grid = n > 128 ? boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root) : null;
       const past = (a, b, c) => Math.abs(orient(a, b, c)) / Math.hypot(b[0] - a[0], b[1] - a[1]);
       let depth = 0;
       for (let i = 0, j = n - 1; i < n; j = i++) {
-        const box = [Math.min(x[i], x[j]), Math.min(y[i], y[j]), Math.max(x[i], x[j]), Math.max(y[i], y[j])];
-        grid.query(...box, k => {
+        const left = Math.min(x[i], x[j]), low = Math.min(y[i], y[j]), right = Math.max(x[i], x[j]), high = Math.max(y[i], y[j]);
+        const meet = k => {
           const a = ring[j], b = ring[i], c = ring[(k || n) - 1], d = ring[k];
           if (strictCrossing(a, b, c, d)) depth = Math.max(depth, Math.min(past(a, b, c), past(a, b, d), past(c, d, a), past(c, d, b)));
-        });
-        grid.insert(i, ...box);
+        };
+        if (grid) { grid.query(left, low, right, high, meet); grid.insert(i, left, low, right, high); }
+        else for (let k = 0, m = n - 1; k < i; m = k++)
+          if (Math.min(x[k], x[m]) <= right && Math.max(x[k], x[m]) >= left && Math.min(y[k], y[m]) <= high && Math.max(y[k], y[m]) >= low) meet(k);
       }
       return depth;
     }

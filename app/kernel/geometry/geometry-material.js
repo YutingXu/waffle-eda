@@ -346,16 +346,36 @@ globalThis.WaffleGeometryMaterial = (() => {
   // resolves the others with the contours they meet and no more, and the arcs of all these come back (withArcs).
   function carve(area, contours) {
     if (!area.length || !contours.length) return area;
-    const index = (list, n = 0) => G.WaffleSpatial.create(list, r => extend(r.box, n)), sides = [];
+    const rawCuts = contours.map(rimOf);
+    // Most copper features are one round land with one round drill; resolve those without spatial indexes.
+    if (area.length === 1 && !area[0].holes.length && rawCuts.length === 1 && rawCuts[0].r) {
+      const o = rimOf(area[0].outer), c = rawCuts[0];
+      if (o.r) {
+        const d = Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]);
+        if (d + o.r <= c.r + TOL) return [];
+        if (d + c.r < o.r - CLEAR) return [{outer: area[0].outer, holes: [c.loop]}];
+        if (d > o.r + c.r + TOL) return area;
+      }
+    }
+    const index = (list, n = 0) => {
+      const boxOf = r => n ? extend(r.box, n) : r.box;
+      if (list.length > 24) return G.WaffleSpatial.create(list, boxOf);
+      let tree = null;
+      const items = list.map(item => ({item, box: boxOf(item)}));
+      return {
+        query(b) { if (tree) return tree.query(b); const out = []; for (let i = 0; i < items.length; i++) if (overlaps(items[i].box, b)) out.push(items[i].item); return out; },
+        insert(item) { if (tree) return tree.insert(item); items.push({item, box: boxOf(item)}); if (items.length > 24) tree = G.WaffleSpatial.create(items.map(e => e.item), boxOf); }
+      };
+    }, sides = [];
     // Of a round land no wider than its hole nothing is left. Chords of the two circles would leave slivers of it.
-    const bored = index(contours.map(rimOf).filter(c => c.r), TOL), gone = o => o.r && bored.query(o.box).some(c => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) + o.r <= c.r + TOL);
+    const bored = index(rawCuts.filter(c => c.r), TOL), gone = o => o.r && bored.query(o.box).some(c => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) + o.r <= c.r + TOL);
     const rims = area.map(({outer, holes}) => [outer, ...holes].map(rimOf)).filter(([outer]) => !gone(outer));
     for (const island of rims) for (const rim of island) {
       rim.island = island;
       if (rim.r) sides.push({...rim, rim});
       else rim.points.forEach((p, i, all) => { const side = [p, all[(i + 1) % all.length]]; sides.push({side, rim, box: bounds(side)}); });
     }
-    const edges = index(sides, TOL), cuts = contours.map(rimOf).map(c => cleared(c, edges.query(c.box))), near = index(cuts, TOL);
+    const edges = index(sides, TOL), cuts = rawCuts.map(c => cleared(c, edges.query(c.box))), near = index(cuts, TOL);
     const met = new Map(), meet = (a, b) => { if (met.has(a)) met.get(a).add(b); else met.set(a, new Set([b])); };
     for (const cut of cuts) for (const {rim, ...side} of edges.query(cut.box)) if (!met.get(cut)?.has(rim) && reaches(cut, side)) { meet(cut, rim); meet(rim, cut); }
     const free = rims.flat().filter(r => !met.has(r)), voids = free.filter(r => r !== r.island[0]), seen = new Set(), homes = index([]), out = [];
@@ -391,12 +411,38 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   // The boolean works on chords. Those of an arc of the given contours become that arc again, from corner to corner.
   function withArcs(area, loops) {
-    const slack = 2e-6, {pointSegmentDistance, selfCrossing} = G.WaffleGeometry, chords = [];
-    for (const loop of loops) for (const arc of loop) if (arc.kind === "arc")
-      curves().project([arc], TOL).forEach((p, i, all) => { if (i) chords.push({arc, side: [all[i - 1], p], box: extend(bounds([all[i - 1], p]), slack)}); });
-    if (!chords.length) return area;
-    const index = G.WaffleSpatial.create(chords, c => c.box);
-    const arcOf = ({a, b}) => index.query(bounds([a, b])).find(c => pointSegmentDistance(a, ...c.side) <= slack && pointSegmentDistance(b, ...c.side) <= slack)?.arc;
+    area = area.filter(solid);
+    if (!area.length) return [];
+    const slack = 2e-6, {pointSegmentDistance, selfCrossing} = G.WaffleGeometry, arcs = [];
+    for (const loop of loops) for (const a of loop) if (a.kind === "arc") {
+      const r0 = Math.max(0, a.radius - TOL - slack), r1 = a.radius + slack;
+      arcs.push({arc: a, cx: a.center[0], cy: a.center[1], r0: r0 * r0, r1: r1 * r1, chords: null});
+    }
+    if (!arcs.length) return area;
+    const arcChords = entry => {
+      if (entry.chords) return entry.chords;
+      const pts = curves().project([entry.arc], TOL), list = [];
+      for (let i = 1; i < pts.length; i++) list.push([pts[i - 1], pts[i],
+        Math.min(pts[i - 1][0], pts[i][0]) - slack, Math.min(pts[i - 1][1], pts[i][1]) - slack,
+        Math.max(pts[i - 1][0], pts[i][0]) + slack, Math.max(pts[i - 1][1], pts[i][1]) + slack]);
+      return (entry.chords = list);
+    };
+    const arcOf = ({a, b}) => {
+      for (let i = 0; i < arcs.length; i++) {
+        const e = arcs[i], da = (a[0] - e.cx) ** 2 + (a[1] - e.cy) ** 2;
+        if (da < e.r0 || da > e.r1) continue;
+        const db = (b[0] - e.cx) ** 2 + (b[1] - e.cy) ** 2;
+        if (db < e.r0 || db > e.r1) continue;
+        const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+        const list = arcChords(e);
+        for (let k = 0; k < list.length; k++) {
+          const c = list[k];
+          if (c[2] <= x1 && c[4] >= x0 && c[3] <= y1 && c[5] >= y0 &&
+            pointSegmentDistance(a, c[0], c[1]) <= slack && pointSegmentDistance(b, c[0], c[1]) <= slack) return e.arc;
+        }
+      }
+      return undefined;
+    };
     const angle = (c, p) => Math.atan2(c[1] - p[1], p[0] - c[0]) * 180 / Math.PI, gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
     const turn = (c, p, q) => { const d = angle(c, q) - angle(c, p); return d - 360 * Math.round(d / 360); };
     const onto = ({center: c, radius}, p) => c.map((v, k) => v + (p[k] - v) * radius / gap(p, c));
@@ -435,7 +481,7 @@ globalThis.WaffleGeometryMaterial = (() => {
       }) ? loop : edges;
     }
     // What the rounding of the boolean leaves between two contours is no shape and no opening.
-    return area.filter(solid).map(({outer, holes}) => ({outer: sound(outer), holes: holes.filter(h => solid({outer: h, holes: []})).map(sound)}));
+    return area.map(({outer, holes}) => ({outer: sound(outer), holes: holes.filter(h => solid({outer: h, holes: []})).map(sound)}));
   }
   function subtract(area, entries) {
     if (!area.length || !entries.length) return area;

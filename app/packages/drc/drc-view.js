@@ -1355,7 +1355,7 @@ globalThis.WaffleDRCView = (() => {
     if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
     const total = result?.total ?? result?.violations?.length ?? 0, label = nets.length === 1 ? "Net " + nets[0] : nets.length + " nets";
     const count = total + " violation" + (total === 1 ? "" : "s"), rest = !result || R().fullyChecked(result) ? "" : ". Not everything was checked";
-    host.info?.(label + ": " + (total ? total + " DRC violation" + (total === 1 ? "" : "s") : "no DRC violations") + rest + (rest && result.unassessed?.length ? ": " + result.unassessed.map(u => u.text).join(" ") : ""));
+    host.info?.(label + ": " + (total ? total + " DRC violation" + (total === 1 ? "" : "s") : "no DRC violations") + rest + (rest && result.unassessed?.length ? ": " + result.unassessed.map(u => Waffle.units.told(u, "text", host.units?.())).join(" ") : ""));
     if (typeof document !== "undefined") C.toast?.(label + (total || rest ? " DRC: " + count + rest : " DRC passed · 0 violations"), {kind: total || rest ? "warn" : "ok"});
     return {...result, nets, checkedNets, netWide: state.netWide || []};
   }
