@@ -839,15 +839,19 @@ globalThis.WaffleGerberDiff = (() => {
       rebuildPairs();
     }
 
+    const target = {}; // for each side: whether the open board is still what its newest load is made of
     async function loadPcbAs(sideKey = "before", opts = {}) {
       const signal = begin(sideKey);
-      const current = U().captureTarget();
+      let current = target[sideKey] = U().captureTarget();
       const fab = FAB() || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
-      const project = opts.project || host?.project?.() || state.project;
+      // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
+      host?.putMoveBack?.();
+      current = target[sideKey] = U().captureTarget();
+      const own = U().openBoard(host, opts), project = own.project || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
-      const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
+      const doc = own.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
@@ -1039,9 +1043,9 @@ globalThis.WaffleGerberDiff = (() => {
       const after = opts.afterEntries?.length ? opts.afterEntries : opts.afterFiles;
       const fromBoard = !before?.length && (opts.vsPcb === true || (opts.vsPcb !== false && !state.beforeEntries.length)) && pcbAvailable;
       if (before?.length || fromBoard) {
-        const current = U().captureTarget(), loading = fromBoard ? loadPcbAs("before", opts) : loadFilesFor("before", before, opts.beforeLabel), {signal} = work.before;
+        const loading = fromBoard ? loadPcbAs("before", opts) : loadFilesFor("before", before, opts.beforeLabel), {signal} = work.before;
         const read = await loading;
-        if (signal.aborted || fromBoard && !current()) return;
+        if (signal.aborted || fromBoard && !target.before()) return;
         if (!read.length) { state.beforeEntries = []; state.beforeLabel = "Baseline (A)"; rebuildPairs(); }
       }
       if (state.disposed || later.aborted || !after?.length) return;

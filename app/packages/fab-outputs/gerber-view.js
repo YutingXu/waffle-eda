@@ -814,7 +814,7 @@ globalThis.WaffleGerberViewer = (() => {
 
     async function loadFromPCB(opts = {}) {
       const signal = beginLoad();
-      const current = U().captureTarget();
+      let current = U().captureTarget();
       const fab = G.WaffleFabOutputs || await G.WaffleLazy?.need?.("WaffleFabOutputs");
       if (state.disposed || signal.aborted || !current()) return [];
       const host = G.WaffleNavHost;
@@ -822,9 +822,12 @@ globalThis.WaffleGerberViewer = (() => {
         host?.info?.("Open a PCB document first to inspect generated fabrication outputs.");
         return [];
       }
-      const project = opts.project || host?.project?.() || state.project;
+      // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
+      host?.putMoveBack?.();
+      current = U().captureTarget();
+      const own = U().openBoard(host, opts), project = own.project || state.project;
       const hostDoc = host?.doc?.()?.kind === "pcb" ? host.doc() : null;
-      const doc = opts.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
+      const doc = own.doc || (hostDoc && (!project?.documents || project.documents.includes(hostDoc)) ? hostDoc : null)
         || (state.pcbDoc && project?.documents?.includes(state.pcbDoc) ? state.pcbDoc : null)
         || project?.documents?.find?.(d => d.kind === "pcb");
       if (!project || !doc) {
