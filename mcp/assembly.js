@@ -153,27 +153,28 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   // The clearance of the boards that have a position.
   const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
-  // A board is measured when it has a position and, for the checks of a release, when its own rules measure bodies. Those checks
-  // also tell which models the files would lack, so a dry run reads the same as the release.
+  // A board is measured when it has a position; a release asks for both what its checks measure and what its files hold.
   function models({release, variant, ...a}, ctx) {
     if (release) a.build = buildOf(ctx.project(), a.build);
     const PM = G.WafflePartModels, files = new Map(), enclosures = new Map(), D = G.WaffleAssemblyRelease;
     // A child at its saved design is released at the revision that is the same, and read from its folder under the key it was given.
     const {product: p, children: kids} = release ? D.taken(ctx.project(), children) : {product: ctx.project(), children}, own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
-    const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
+    const ask = (key, {sha256, byteLength}, use) => { const id = key + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {key, sha256, byteLength}), [use]: true}); };
     const reads = (release ? D.builds(p, a.build).map(b => b.id) : [ownVariant(p, variant)]).map(v => S.select(p, kids, {variant: v}));
     lids = new Map();
     for (const {selected, flat: {model}} of reads) for (const {path, project, board} of selected) {
       const {source, pose} = model.instances.get(path[0]), key = own(model.sources.get(source).key), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
-      if (!pose && !(release && PM.measured(project, doc))) continue;
-      for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
-      if (e?.digest && typeof e.text !== "string") {
+      if (pose) for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
+      if ((pose || release) && e?.digest && typeof e.text !== "string") {
         const row = {key, pcb: board, digest: e.digest}, at = Object.values(row).join(" ");
         enclosures.set(at, row);
         lids.set(at, (lids.get(at) ?? new Set()).add(doc));
       }
     }
-    if (release) for (const {child, ...ref} of D.models(ctx.project(), children, a)) ask(child, ref, "text");
+    if (release) for (const {child, sha256, byteLength, shape, text} of D.models(ctx.project(), children, a)) {
+      if (shape) ask(child, {sha256, byteLength}, "shape");
+      if (text) ask(child, {sha256, byteLength}, "text");
+    }
     return {models: [...files.values()], enclosures: [...enclosures.values()]};
   }
   const bytes = body => G.WaffleBase64.decode(body);

@@ -4,7 +4,7 @@
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-cable-route", "assembly-fit", "assembly-cable-sheet", "assembly-build", "assembly-release"]) require(appFile(name + ".js"));
+for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "kicad-export", "assembly-cable-route", "assembly-fit", "assembly-cable-sheet", "assembly-build", "assembly-release"]) require(appFile(name + ".js"));
 const S = globalThis.WaffleAssembly, X = globalThis.WaffleAssemblyRelease, R = globalThis.WaffleRevisions, V = globalThis.WaffleVariants, A = globalThis.Waffle, B = globalThis.WaffleBOM,
   L = globalThis.WaffleRelease, J = globalThis.WaffleOutputJobs, uuid = globalThis.WaffleUUID.next;
 const {boardOf, idOf, load} = D, DATE = "2026-12-26T12:00:00Z";
@@ -122,7 +122,7 @@ const shape = (p, children = demo.children, build = 5) => {
   install(p, tall, "Tall", D.release(tall, "A"));
   const children = load(p, [tall]), [key] = X.plan(p, children, 1).jobs.map(j => j.key), ask = set => ({build: 1, date: DATE, jobs: {[key]: set}, overrides: reasons(p, children, {jobs: {[key]: set}})});
   assert.deepEqual(X.models(p, children, ask("Tables")), []);
-  assert.deepEqual(X.models(p, children, ask("Mechanical")), [{child: D.keyOf(p, sourceOf(p, "Tall")), ...ref}]);
+  assert.deepEqual(X.models(p, children, ask("Mechanical")), [{child: D.keyOf(p, sourceOf(p, "Tall")), ...ref, text: true}]);
   // The checks say it before the release and in its record, and neither is complete then.
   const lost = set => {
     const row = X.gate(p, children, ask(set)).find(r => r.id === key + "/models"), {notes, complete, record} = X.release(p, children, ask(set)), said = notes.filter(n => n.includes("could not be read"));
@@ -144,14 +144,33 @@ const shape = (p, children = demo.children, build = 5) => {
   two.documents.push(both);
   J.save(two, {name: "Mechanical", outputs: [{kind: "step"}]});
   J.save(two, {name: "Array", panel: both.id, outputs: [{kind: "step"}]});
+  J.save(two, {name: "KiCad", outputs: [{kind: "kicad"}]});
+  J.save(two, {name: "Bare STEP", outputs: [{kind: "step", options: {components: false}}]});
   const revision = D.release(two, "A");
   for (const [label, {id: pcb}, populations, set, asked] of [["another board", first, [null], "Mechanical", 0], ["its board", second, [null], "Mechanical", 1], ["an alternate", first, [tallOne], "Mechanical", 1],
-    ["replaced", second, [low], "Mechanical", 0], ["not fitted", second, [bare], "Mechanical", 0], ["fitted on one of two", second, [bare, null], "Mechanical", 1], ["its panel", first, [null], "Array", 1]]) {
+    ["replaced", second, [low], "Mechanical", 0], ["not fitted", second, [bare], "Mechanical", 0], ["fitted on one of two", second, [bare, null], "Mechanical", 1], ["its panel", first, [null], "Array", 1],
+    ["KiCad only", second, [null], "KiCad", 0], ["STEP without components", second, [null], "Bare STEP", 0]]) {
     const q = A.project("Holder of two");
     populations.forEach((v, i) => install(q, two, "Two " + i, revision, v, pcb));
     const kids = load(q, [two]), jobs = Object.fromEntries(X.plan(q, kids, 1).jobs.map(j => [j.key, set])), options = {build: 1, date: DATE, jobs};
     const rows = X.gate(q, kids, options).filter(r => r.id.endsWith("/models"));
     assert.deepEqual([X.models(q, kids, options).length, rows.length, X.release(q, kids, {...options, overrides: reasons(q, kids, {jobs})}).complete], [asked, asked, !asked], label);
+  }
+  // When a board's rules measure bodies, models() asks for shapes on every board the job checks, including unfitted parts on another board of its panel.
+  R.newFrom(two, revision.id, {});
+  const rules = globalThis.WaffleRules.create();
+  rules.list.push({id: "h", type: "componentHeight", name: "Low", comment: "", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all"), min: 0, preferred: 5, max: 5});
+  globalThis.WaffleProjectRules.store(two, second, rules);
+  const measured = D.release(two, "B");
+  for (const [label, {id: pcb}, population, set, expected] of [
+    ["unfitted on panel board", first, bare, "Array", {shape: true}],
+    ["fitted with STEP", second, null, "Mechanical", {text: true, shape: true}],
+    ["fitted with KiCad", second, null, "KiCad", {shape: true}]
+  ]) {
+    const q = A.project("Measured");
+    install(q, two, "Two", measured, population, pcb);
+    const kids = load(q, [two]), [jobKey] = X.plan(q, kids, 1).jobs.map(j => j.key);
+    assert.deepEqual(X.models(q, kids, {build: 1, jobs: {[jobKey]: set}}), [{child: D.keyOf(q, sourceOf(q, "Two")), ...ref, ...expected}], label);
   }
 }
 

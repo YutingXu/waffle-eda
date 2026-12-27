@@ -123,4 +123,79 @@ let first;
   D.release(n.module, "B");
   assert.deepEqual([ladder().ready, ladder().takes.map(t => t.revision.letter)], [true, ["B"]]);
 }
+// ---- referenced 3D models across nested products and product variants (text vs shape, panel boards, KiCad / STEP without components)
+{
+  const {appFile} = require("../support/app-source-paths.cjs");
+  require(appFile("kicad-export.js"));
+  const A = globalThis.Waffle, V = globalThis.WaffleVariants, J = globalThis.WaffleOutputJobs, uuid = globalThis.WaffleUUID.next;
+  const ref = {sha256: "b".repeat(64), byteLength: 11};
+  const post = D.component("Post", ["1"]), plain = D.component("Plain", ["1"]);
+  post.footprint.model3d = {file: "post.step", model: {mediaType: "model/step", ...ref}, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const two = D.project("NestedTwo", [D.placed(plain, "H2", 5, 5, {})], [plain, post]), first = boardOf(two), second = {...copy(first), id: uuid(), name: "Second", items: [D.placed(post, "H1", 5, 5, {})]};
+  two.documents.push(second);
+  const bare = V.create(two, {name: "Bare"}).id;
+  V.setParts(two, bare, [V.keyOf(second.items[0])], {fitted: false});
+  const both = globalThis.WafflePanel.create(two, {name: "Both", board: first.id, rows: 1, cols: 2, cells: {"0,1": {board: second.id}}});
+  two.documents.push(both);
+  J.save(two, {name: "Mechanical", outputs: [{kind: "step"}]});
+  J.save(two, {name: "Array", panel: both.id, outputs: [{kind: "step"}]});
+  J.save(two, {name: "KiCad", outputs: [{kind: "kicad"}]});
+  J.save(two, {name: "Bare STEP", outputs: [{kind: "step", options: {components: false}}]});
+  const rules = globalThis.WaffleRules.create();
+  rules.list.push({id: "h", type: "componentHeight", name: "Low", comment: "", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all"), min: 0, preferred: 5, max: 5});
+  globalThis.WaffleProjectRules.store(two, second, rules);
+  const twoRev = D.release(two, "A");
+  // Sub-product installs first (base) or second (with fitted or bare population); top product chooses which variant to build.
+  const sub = A.project("Sub"), subFirst = N.install(sub, [two], "First", two, twoRev);
+  S.edit(sub, {op: "add_board", name: "Second", project: D.about(two), pcb: second.id, revision: twoRev, variant: null}, load(sub, [two]));
+  const subSecond = D.idOf(sub, "instance", "Second");
+  const subArrayOnly = V.create(sub, {name: "Array only"}).id, subArrayBare = V.create(sub, {name: "Array bare"}).id, subBare = V.create(sub, {name: "Bare second"}).id;
+  N.choose(sub, [two], subSecond, subArrayOnly, {installed: false});
+  N.choose(sub, [two], subSecond, subArrayBare, {installed: false});
+  N.choose(sub, [two], subFirst, subArrayBare, {variant: bare});
+  N.choose(sub, [two], subFirst, subBare, {installed: false});
+  N.choose(sub, [two], subSecond, subBare, {variant: bare});
+  const subRev = D.release(sub, "A"), plainBoard = D.project("BaseOnly", [D.placed(plain, "P1", 5, 5, {})], [plain]), plainRev = D.release(plainBoard, "A");
+  const top = A.project("Top"), allOwners = [two, sub, plainBoard];
+  N.install(top, allOwners, "Base", plainBoard, plainRev);
+  const mod = N.install(top, allOwners, "Mod", sub, subRev, {product: true});
+  const [vFull, vArray, vArrayBare, vBare, vEmpty] = ["Full", "Array", "Array bare", "Bare", "Empty"].map(name => V.create(top, {name}).id);
+  N.choose(top, allOwners, mod, vArray, {variant: subArrayOnly});
+  N.choose(top, allOwners, mod, vArrayBare, {variant: subArrayBare});
+  N.choose(top, allOwners, mod, vBare, {variant: subBare});
+  N.choose(top, allOwners, mod, vEmpty, {installed: false});
+  const kids = load(top, allOwners), twoChild = T.keyOf({project: D.about(two), revision: twoRev});
+  const jobKey = (build, pcb) => X.plan(top, kids, build).jobs.find(j => j.project === two.id && j.pcb === pcb).key;
+  assert.deepEqual(X.models(top, kids, {build: [{variant: vEmpty, quantity: 1}]}), [], "omitted nested sub-product asks for no models");
+  // Variant Array builds only first, on panel Array: second's height rule asks for shape, and post is fitted in Base (text + shape) vs unfitted in Bare (shape only).
+  const arrayKey = jobKey([{variant: vArray, quantity: 1}], first.id);
+  assert.deepEqual(X.models(top, kids, {build: [{variant: vArray, quantity: 1}], jobs: {[arrayKey]: "Array"}}), [{child: twoChild, ...ref, text: true, shape: true}]);
+  const arrayBareKey = jobKey([{variant: vArrayBare, quantity: 1}], first.id);
+  assert.deepEqual(X.models(top, kids, {build: [{variant: vArrayBare, quantity: 1}], jobs: {[arrayBareKey]: "Array"}}), [{child: twoChild, ...ref, shape: true}]);
+  // Variant Bare builds second with H1 unfitted: STEP wants neither text nor /models warning, only shape for the height rule.
+  const bareKey = jobKey([{variant: vBare, quantity: 1}], second.id);
+  for (const [label, set, expected] of [
+    ["nested unfitted STEP", "Mechanical", {shape: true}],
+    ["nested unfitted KiCad", "KiCad", {shape: true}],
+    ["nested unfitted bare STEP", "Bare STEP", {shape: true}]
+  ]) {
+    const opts = {build: [{variant: vBare, quantity: 1}], jobs: {[bareKey]: set}};
+    assert.deepEqual(X.models(top, kids, opts), [{child: twoChild, ...ref, ...expected}], label);
+    assert.equal(X.gate(top, kids, opts).some(r => r.id.endsWith("/models")), false, label + " has no /models warning");
+  }
+  // Variant Full fits H1 on second; KiCad and bare STEP still ask only for shape and never warn on /models, while Mechanical asks for both text and shape.
+  const fullKey = jobKey([{variant: vFull, quantity: 1}], second.id);
+  for (const [label, set, expected, warns] of [
+    ["nested fitted Mechanical", "Mechanical", {text: true, shape: true}, true],
+    ["nested fitted KiCad", "KiCad", {shape: true}, false],
+    ["nested fitted bare STEP", "Bare STEP", {shape: true}, false]
+  ]) {
+    const opts = {build: [{variant: vFull, quantity: 1}], jobs: {[fullKey]: set}};
+    assert.deepEqual(X.models(top, kids, opts), [{child: twoChild, ...ref, ...expected}], label);
+    assert.equal(X.gate(top, kids, opts).some(r => r.id.endsWith("/models")), warns, label);
+  }
+  // Building Bare + Full together merges both populations into one job and deduplicates the model with both text and shape.
+  const mixedOpts = {build: [{variant: vBare, quantity: 2}, {variant: vFull, quantity: 1}], jobs: {[fullKey]: "Mechanical"}};
+  assert.deepEqual(X.models(top, kids, mixedOpts), [{child: twoChild, ...ref, text: true, shape: true}]);
+}
 console.log("assembly-nested-release: ok");

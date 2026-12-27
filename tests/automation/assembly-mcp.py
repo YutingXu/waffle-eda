@@ -579,6 +579,34 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("Tall-A: 1 3D model could not be read: post.step.", " ".join(made["untrusted_design_text"]["notes"]))
             self.assertNotEqual(list(models(made["files"]).values()), [step])
 
+    def test_release_checks_height_on_another_board_of_a_panel(self):
+        post = dict(SPRING, id="post", name="Post", footprint=dict(SPRING["footprint"], name="Post", model3d={"file": "post.step", "stepText": self.plate(4, 12), "offset": [0, 0, 0], "rotation": [-90, 0, 0]}))
+        post.pop("height", None)
+        design = model("Panelled", [dict(spring(1, "SIG"), x=20)], [SPRING, post])
+        small = dict(design["documents"][0], id="small-pcb", name="Small board", items=[dict(spring(1, "SIG"), id="h1", **{"def": "post", "ref": "H1", "x": 20, "dnp": True})])
+        panel = {"id": "both-panel", "kind": "panel", "name": "Both", "grid": 1, "items": [], "outline": [], "notes": [],
+                 "panel": {"board": design["documents"][0]["id"], "rows": 1, "cols": 2, "cells": {"0,1": {"board": small["id"]}}}}
+        design["documents"].extend([small, panel])
+        design["outputJobs"] = [{"name": "Array", "panel": panel["id"], "outputs": [{"kind": "gerber"}, {"kind": "step"}]}]
+        child = write_design(self.root / "Panelled/Panelled.waffle", design)
+        with self.server(child, "--allow-write"):
+            self.call("propose_rule_change", {"changes": [{"action": "add", "type": "componentHeight", "name": "Low", "set": {"max": 5}}], "mode": "write"})
+            self.command("release_revision", {"letter": "A", "overrides": [{"check": "drc", "reason": "The post may stand out"}]})
+            own = self.call("release", {"job": "Array", "revision": "A", "mode": "plan"})
+            own_drc, = [(c["status"], c["summary"]) for c in own["checks"] if c["id"] == "drc"]
+            self.assertEqual(own_drc[0], "fail")
+            self.assertIn("1 violation on Small board", own_drc[1])
+        with self.product("--allow-write"):
+            self.edit([{"op": "add_board", "name": "Panelled", "project": "../Panelled/Panelled.waffle", "board": "Panelled board", "revision": "A"}], "write")
+            order = {"build": 1, "date": "2026-12-26T12:00:00Z", "dry_run": True}
+            key, = [j["key"] for j in self.call("release_assembly", order)["untrusted_design_text"]["jobs"] if j["name"] == "Panelled"]
+            plan = self.call("release_assembly", dict(order, jobs={key: "Array"}))
+            checks = plan["untrusted_design_text"]["checks"]
+            drc, = [(c["status"], c["summary"]) for c in checks if c["id"] == key + "/drc"]
+            self.assertEqual(drc, own_drc)
+            self.assertIn(key + "/drc", plan["untrusted_design_text"]["blocking"])
+            self.assertFalse(any(c["id"] == key + "/models" for c in checks))
+
     def test_release(self):
         with self.product():
             plan = self.call("release_assembly", {"build": 5, "dry_run": True})
