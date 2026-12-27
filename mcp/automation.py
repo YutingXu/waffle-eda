@@ -1677,7 +1677,7 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
-        if "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
+        while "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
             for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
                 runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
             head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)

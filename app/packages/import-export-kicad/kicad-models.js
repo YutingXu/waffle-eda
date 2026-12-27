@@ -2,12 +2,16 @@
 // The folders where KiCad's 3D models are on this device, and the files read from them. A design names such a file by a path that
 // starts with a variable (part-body.js linkOf); only files below a folder that the user chose for it are read. Neither the
 // chosen path nor its grant is written into a project.
-//   read(link, projectId) -> Promise of the file's bytes; its error says why there are none
+//   find(link, projectId) -> Promise of {stamp, bytes()}: the file, and what tells it from any other that was at its path. Its error says why there is none
+//   read(link, projectId) -> Promise of its bytes
 //   known(link, projectId): whether a folder is chosen for it
+//   look() -> Promise: finds the files asked for so far again. changes(): how often what they are has changed here: another folder,
+//   or another file at the path. "atrium-kicad-models-change" tells of each
 globalThis.WaffleKiCadModels = (() => {
   // PROJECT is the folder of a KiCad project. Two projects can have different files at one path, so each has its own.
   const KEY = "atrium.kicad-model-folders.v1", LIBRARY = /^(KICAD[0-9]*_3DMODEL_DIR|KISYS3DMOD)$/, VARIABLE = /^[A-Z_][A-Z0-9_]{0,63}$/, PROJECT = "KIPRJMOD", DEFAULT = "*", MAX_BYTES = 32 << 20;
-  let mappings = {};
+  let mappings = {}, folders = 0, replaced = 0;
+  const seen = new Map();   // folder and path -> its link, its project and the stamp of the file last found there ("" for none)
   const shared = globalThis.WaffleShared(KEY, {changed, text: () => JSON.stringify(mappings), read(text) {
     mappings = Object.fromEntries(Object.entries(JSON.parse(text || "{}")).filter(([key, folder]) =>
       (key === DEFAULT || key.startsWith(PROJECT + ":") || VARIABLE.test(key)) && folder?.name && (folder.kind === "native" || folder.kind === "directory")));
@@ -31,7 +35,8 @@ globalThis.WaffleKiCadModels = (() => {
     if (!globalThis.WaffleLibrarySources) await globalThis.WaffleLazy?.need("WaffleLibrarySourcesUI");
     return globalThis.WaffleLibrarySources?.db;
   }
-  function changed() {
+  function changed() { folders++; seen.clear(); tell(); }
+  function tell() {
     if (globalThis.CustomEvent) globalThis.dispatchEvent?.(new CustomEvent("atrium-kicad-models-change"));
   }
   async function choose(name = DEFAULT, projectId = "") {
@@ -67,31 +72,44 @@ globalThis.WaffleKiCadModels = (() => {
     if (removed?.kind === "directory") await (await db())?.del("handles", KEY + variable);
     await forgetUnused(removed);
   }
-  async function read(link, projectId) {
+  // The file of a folder: {size, stamp, bytes()}, or an error with the reason. An app's host gives no date, so its file is read for the stamp.
+  async function openFile(root, key, path) {
+    const gone = "There is no such file in the folder " + root.name + ".", again = "Choose the folder " + root.name + " again.";
+    if (root.kind === "native") {
+      const [result] = await globalThis.WaffleHost.libraryFolderRead(root.grant, [path]);
+      if (!result?.data) throw Error(gone);
+      const bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
+      return {size: bytes.byteLength, stamp: bytes.byteLength + "/" + globalThis.WaffleGeometry.textDigest(result.data), bytes: async () => bytes};
+    }
+    let handle = await (await db())?.get("handles", KEY + key);
+    if (!handle) throw Error(again);
+    const p = path.split("/"), name = p.pop();
+    try {
+      for (const part of p) handle = await handle.getDirectoryHandle(part);
+      const file = await (await handle.getFileHandle(name)).getFile();
+      return {size: file.size, stamp: file.size + "/" + file.lastModified, bytes: async () => new Uint8Array(await file.arrayBuffer())};
+    } catch (e) { throw Error(e?.name === "NotAllowedError" ? again : gone); }
+  }
+  async function find(link, projectId) {
     const lost = why => Error(why + " The KiCad 3D model " + link + " was not found.");
-    const ref = resolve(link), key = ref && folderOf(ref.variable, projectId), root = mappings[key];
+    const ref = resolve(link), key = ref && folderOf(ref.variable, projectId), root = mappings[key], chosen = folders;
     if (!ref) throw lost("The path leads out of the folders that Waffle reads, or the file is not a STEP file.");
     if (!root) throw lost("No folder is chosen for " + ref.variable + " under KiCad 3D model folders.");
-    const gone = "There is no such file in the folder " + root.name + ".", large = Error("The KiCad 3D model " + link + " is larger than 32 MB.");
-    let bytes;
-    if (root.kind === "native") {
-      const [result] = await globalThis.WaffleHost.libraryFolderRead(root.grant, [ref.path]);
-      if (!result?.data) throw lost(gone);
-      bytes = Uint8Array.from(atob(result.data), c => c.charCodeAt(0));
-    } else {
-      let handle = await (await db())?.get("handles", KEY + key);
-      if (!handle) throw lost("Choose the folder " + root.name + " again.");
-      const p = ref.path.split("/"), name = p.pop();
-      let selected;
-      try {
-        for (const part of p) handle = await handle.getDirectoryHandle(part);
-        selected = await (await handle.getFileHandle(name)).getFile();
-      } catch (e) { throw lost(e?.name === "NotAllowedError" ? "Choose the folder " + root.name + " again." : gone); }
-      if (selected.size > MAX_BYTES) throw large;
-      bytes = new Uint8Array(await selected.arrayBuffer());
+    let file = null, why = "";
+    try { file = await openFile(root, key, ref.path); } catch (e) { why = e.message; } // silent: probe (thrown below, once the change is counted)
+    const id = key + "/" + ref.path, stamp = file ? chosen + "/" + file.stamp : "", had = seen.get(id);
+    if (chosen === folders) {
+      seen.set(id, {link, projectId, stamp});
+      if (had && had.stamp !== stamp) { replaced++; tell(); }
     }
-    if (bytes.byteLength > MAX_BYTES) throw large;
-    return bytes;
+    if (!file) throw lost(why);
+    if (file.size > MAX_BYTES) throw Error("The KiCad 3D model " + link + " is larger than 32 MB.");
+    return {stamp, bytes: file.bytes};
   }
-  return Object.freeze({resolve, supported, known, choose, remove, read, list: () => Object.entries(mappings)});
+  const read = async (link, projectId) => (await find(link, projectId)).bytes();
+  async function look() {
+    for (const {link, projectId} of [...seen.values()]) try { await find(link, projectId); } catch {/* silent: probe (what needs the file says that it is not there) */}
+  }
+  const changes = () => folders + replaced;
+  return Object.freeze({resolve, supported, known, choose, remove, find, read, look, changes, list: () => Object.entries(mappings)});
 })();

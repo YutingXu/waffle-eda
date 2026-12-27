@@ -1,6 +1,7 @@
 "use strict";
 // The 3D models that a KiCad board names, as a user meets them: the board opens with bodies drawn from the footprints and a line
-// that says why, the folder is chosen in the dialog, the 3D view then has the models, and the STEP file has the same ones.
+// that says why, the folder is chosen in the dialog, the 3D view then has the models, and the STEP file has the same ones. A release
+// that is already open, and a full check after another folder or another file at the path, have the files that are there now.
 // The chosen folders are the browser's own private ones, so that no system window opens. SHOTS=<folder> keeps pictures.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {createStaticServer} = require("../support/browser-app-server.cjs");
@@ -42,6 +43,16 @@ module.exports = async function kicadModels(browser) {
     assert.match(await hud(), /3 KiCad 3D models were not found\. No folder is chosen for KICAD8_3DMODEL_DIR under KiCad 3D model folders\..*Bodies drawn from the footprints stand in for them\./);
     await shot("1-no-folder");
 
+    // A release that is open before the folders are chosen.
+    await page.evaluate(async () => { for (const n of ["WaffleOutputJobs", "WaffleReleaseUI"]) await WaffleLazy.need(n); globalThis.release = WaffleReleaseSession.open(); });
+    const lost = () => page.evaluate(async () => {
+      const set = {id: "s", name: "S", folder: "", outputs: [{id: "o", kind: "step", enabled: true, options: {format: "step", copper: false, silkscreen: false}}]};
+      const r = await release.preview(WaffleNavHost.project(), set, {}).done;
+      const text = JSON.stringify(r, (k, v) => v instanceof Uint8Array || typeof v === "string" && v.length > 4000 ? undefined : v);
+      return ["body.step", "lid.step", "gone.step"].filter(f => text.includes(f + " was not found"));
+    });
+    assert.deepEqual(await lost(), ["body.step", "gone.step"], "a part gives its first reason");
+
     // The folders, chosen as a user does.
     await page.evaluate(async () => (await WaffleLazy.need("WaffleLibrarySourcesUI")).modelFolders());
     const dialog = page.getByRole("dialog", {name: "KiCad 3D model folders"}), choose = async (folder, variable) => {
@@ -70,6 +81,29 @@ module.exports = async function kicadModels(browser) {
     assert.ok(Math.abs(made.box[5] - (1.6 + 6 + 3)) < .1, "the lid stands 6 mm over the board: " + made.box);
     assert.ok(made.notes.some(n => /U2.*gone\.step was not found/.test(n)) && !made.notes.some(n => /lid|body\.step/.test(n)), made.notes.join("\n"));
     assert.equal(made.saved, false, "the project keeps the names, not the files");
+    assert.deepEqual(await lost(), ["gone.step"], "the open release has the files too");
+    await page.evaluate(() => release.close());
+
+    // A full check of a height rule: the lid is 9 mm up here, 26 mm in another folder, and then another file is saved there.
+    await page.evaluate(async () => {
+      for (const n of ["WaffleRules", "WaffleLivePourClient"]) await WaffleLazy.need(n);
+      const H = WaffleNavHost, d = H.doc();
+      H.edit(() => {
+        const rules = structuredClone(WaffleRules.stored(d, H.project())); rules.list = rules.list.filter(r => r.type !== "componentHeight");
+        rules.list.push({id: "h", type: "componentHeight", name: "Height", comment: "", enabled: true, priority: 1, scope: structuredClone(rules.list[0].scope), min: 0, max: 12});
+        WaffleProjectRules.store(H.project(), d, rules);
+      }, "rule");
+    });
+    const high = () => page.evaluate(async () => { await WaffleDRCView.run(); return WaffleDRCView.violations(WaffleNavHost.doc().id).filter(v => v.type === "componentHeight").length; });
+    const put = (folder, text) => page.evaluate(async ([folder, text]) => {
+      const root = await navigator.storage.getDirectory(), at = await (await root.getDirectoryHandle(folder, {create: true})).getDirectoryHandle("parts", {create: true});
+      const out = await (await at.getFileHandle("lid.step", {create: true})).createWritable(); await out.write(text); await out.close();
+    }, [folder, text]);
+    assert.equal(await high(), 0);
+    await put("other-project", box(20));
+    await page.evaluate(async () => { globalThis.folderToPick = "other-project"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id); });
+    assert.equal(await high(), 1, "the file of the folder that is chosen now");
+    await put("other-project", box(3)); assert.equal(await high(), 0, "the file that is at the path now");
     assert.deepEqual(errors, []);
     console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }

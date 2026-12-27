@@ -91,7 +91,7 @@ globalThis.WaffleLivePourClient = (() => {
     function close(error = moved()) {
       clearTimeout(retire); retire = 0;
       worker?.terminate();
-      worker = null; mirror = null; known = new Set();
+      worker = null; mirror = null; known = new Map();
       if (specActive) finishSpec(specActive, null, null);
       if (active) finish(active, error);
     }
@@ -108,14 +108,14 @@ globalThis.WaffleLivePourClient = (() => {
     // mirror of the board stays.
     function release() { worker?.postMessage({type:"release"}); }
     // The STEP files of parts that a rule measures (part-models.js): the worker keeps the shape of each for as long as
-    // it runs. One that could not be read is asked for again by the next check.
-    let known = new Set(), reading = Promise.resolve();
+    // it runs. One that could not be read is asked for again by the next check. known: each file's key and stamp.
+    let known = new Map(), reading = Promise.resolve();
     function learn(read) {
       const next = async () => {
         open();
         const to = worker, rows = await read(known);
         if (worker !== to || !rows.length) return;
-        for (const {key, bytes} of rows) if (bytes) known.add(key);
+        for (const {key, stamp, bytes} of rows) if (bytes) known.set(key, stamp); else known.delete(key);
         worker.postMessage({type:"models", rows});
       };
       return reading = reading.then(next, next); // one after the other: the next finds what this one sent

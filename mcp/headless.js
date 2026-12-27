@@ -160,7 +160,7 @@
 })();
 
 globalThis.WaffleHeadless = (() => {
-  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
+  const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null, models: new Set()};
   // The change journal the kernel's caches read (gate views, candidate pins, land bounds), as the design and
   // live-pour workers install theirs: the project commands read, and the session version as the library
   // version, which every edit moves through touched(). An editor journal loaded first is left in place.
@@ -308,18 +308,21 @@ globalThis.WaffleHeadless = (() => {
   // ---------------------------------------------------------------- DRC and rules
   // The STEP files that a check of these boards measures and this session has not read. A project of a folder holds only
   // references to them (part-models.js), so the operation stops here and says which it needs: the host reads each, gives
-  // its text to model_shape and asks again (automation.py js).
+  // its text to model_shape and asks again (automation.py js). What a link names, and a file that was missing, are asked for in
+  // each operation: another file can be there by then. S.models: the keys asked for in this one.
   class ModelsWanted extends Error {}
   function measureBodies(p, doc, rules = WaffleRules.stored(doc, p) || WaffleRules.defaults()) {
     if (WaffleRules.measuresBodies(rules, doc)) wantBodies(p, [doc]);
   }
   function wantBodies(p, docs) {
-    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, docs);
+    const files = need("WafflePartModels", "packages/mcad-dxf/part-models.js").wanted(p, docs, S.models);
     if (files.length) throw Object.assign(new ModelsWanted("The check needs the 3D models of the parts."), {files});
   }
-  // body: the file's text. Without one, it could not be read, and the check says so of its parts.
-  function modelShape(ref, body) {
-    WafflePartModels.learn([{key: ref.link || ref.sha256 + "/" + ref.byteLength, text: body}], WaffleSTEPImport);
+  // body: the file's text. Without one, it could not be read, and the check says so of its parts. same: it is as it was learnt.
+  function modelShape({same, stamp, ...ref}, body) {
+    const key = ref.link || ref.sha256 + "/" + ref.byteLength;
+    S.models.add(key);
+    if (!same && WafflePartModels.learn([{key, stamp, text: body}], WaffleSTEPImport)) { S.baseCache.clear(); S.cache.clear(); }
     return {};
   }
   const ruleSource = (doc, p) => p.rules ? "project" : "defaults";
@@ -330,12 +333,12 @@ globalThis.WaffleHeadless = (() => {
     const R = WaffleRules;
     const mode = R.checkMode({types, checkMode});
     const key = "drc|" + doc.id + "|" + (types?.join(",") ?? "*") + "|" + (ruleSet || "") + "|" + mode + "|" + antennae;
+    const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
+    measureBodies(p, doc, rules);
     return cached(key, () => {
       const defs = defsOf(p);
       // Link imported fill (or pour Eagle polygons that store none) before checking connectivity.
       if (doc.pcbDrawing?.sourceFill) globalThis.WafflePolygonPour?.adopt(doc, defs, {project:p});
-      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
-      measureBodies(p, doc, rules);
       const connections = () => globalThis.WaffleConnectivity ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p}), p) : null;
       const result = need("WaffleDRC", "packages/drc/drc.js").batch(doc, defs, rules, {types, limit:Infinity, connections, project:p, checkMode:mode});
       if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, doc, defs, {types:["netAntennae"], checkMode:mode});
@@ -2450,11 +2453,12 @@ globalThis.WaffleHeadless = (() => {
     let out;
     try { out = dispatch(fn, inLayerKeys(h.args || {}), body, companion); }
     catch (error) {
-      if (!(error instanceof ModelsWanted)) throw error;
+      if (!(error instanceof ModelsWanted)) { S.models.clear(); throw error; }
       if (S.work !== work) { S.work = work; touched(); }
       return JSON.stringify({modelsWanted: error.files});
     }
     left = {work: S.work, version: S.version};
+    if (fn !== modelShape) S.models.clear();
     const [head, raw] = Array.isArray(out) ? out : [out];
     const modules = h.op !== "settlement" && before !== S.version ? settlementModules(S.work) : [];
     if (modules.length) head.settlementModules = modules;

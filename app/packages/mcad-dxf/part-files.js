@@ -4,23 +4,31 @@
 // (folder-project.js), those that a KiCad part only names from the folders that the user chose for them (kicad-models.js).
 //   open({ownerId, slot}, project, folder, signal) -> Promise of the bytes of one
 //   read(project, docs, folder, {signal})          -> Promise of [{key, bytes}], for a worker
+//   changes()                                      -> how often a file of KiCad's folders has become another one
 //   meshes(project, doc, folder, SI, J)            -> the shapes for a check on the page: {modelMesh, reading}
 (() => {
   const G = globalThis, {files, keyOf, unread, linkOf} = G.WafflePartModels;
+  const models = async () => G.WaffleKiCadModels || await G.WaffleLazy.need("WaffleKiCadModels");
   async function open({ownerId, slot}, project, folder, signal) {
     const link = linkOf(slot);
-    if (link) return (G.WaffleKiCadModels || await G.WaffleLazy.need("WaffleKiCadModels")).read(link, project.id);
+    if (link) return (await models()).read(link, project.id);
     if (!folder?.readModel) throw Error("The project's folder is not open.");
     return folder.readModel({ownerId, modelRef: slot.model, signal});
   }
-  // known: keys to leave out; links(link): which files of KiCad's folders are read. The bytes may be the folder's own (a file not
+  // known: key -> stamp of what the asker has, which is left out; a file of KiCad's folders is known only as long as it is the
+  // same one (its stamp goes with its bytes). links(link): which files of KiCad's folders are read. The bytes may be the folder's own (a file not
   // saved yet): send them, never transfer them.
   async function read(project, docs, folder, {signal, known, links = () => true} = {}) {
     const rows = [];
     for (const {ownerId, slot} of files(project, docs)) {
       const key = keyOf(slot);
-      if (known?.has(key) || (slot.model ? !folder?.readModel : !links(key))) continue;
-      try { rows.push({key, bytes: await open({ownerId, slot}, project, folder, signal)}); }
+      if (slot.model ? known?.has(key) || !folder?.readModel : !links(key)) continue;
+      try {
+        const file = !slot.model && await (await models()).find(key, project.id);
+        signal?.throwIfAborted();
+        if (!file) rows.push({key, bytes: await open({ownerId, slot}, project, folder, signal)});
+        else if (known?.get(key) !== file.stamp) rows.push({key, stamp: file.stamp, bytes: await file.bytes()});
+      }
       catch { signal?.throwIfAborted(); rows.push({key}); } // silent: probe. It stays a reference, and what needs it says that it was not read.
     }
     return rows;
@@ -41,5 +49,7 @@
     return {reading: own.reading, modelMesh: (asset, text) => text ? SI.ensure(text) : unread(asset) && held.get(keyOf(asset)) || SI.cachedAsset(asset)};
   }
   G.addEventListener?.("atrium-kicad-models-change", () => { shown = new WeakMap(); });
-  Object.assign(globalThis.WafflePartModels, {open, read, meshes});
+  // What a check has read of the files is out of date after a change.
+  const changes = () => G.WaffleKiCadModels?.changes() || 0;
+  Object.assign(globalThis.WafflePartModels, {open, read, meshes, changes});
 })();

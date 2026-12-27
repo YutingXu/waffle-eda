@@ -218,6 +218,18 @@ class MCADTools(unittest.TestCase):
                 self.assertIn('(model "${KIPRJMOD}/Board.3dshapes/tray.step"', board.read_text())
             # The saved project keeps the names, not the files.
             self.assertNotIn("stepText", library.read_text())
+            # The same server follows a file that goes, comes back and gives way to another one.
+            def values():
+                idx = self.call("export_idx", {"kind": "baseline", "date": DATE})
+                return tall in Path(idx["files"][0]["path"]).read_text()
+            file = models / "3dmodels" / "Box.3dshapes" / "tray.step"
+            self.assertTrue(values())
+            file.unlink()
+            self.assertFalse(values(), "the file is gone")
+            shutil.copy(FIX / "tray.step", file)
+            self.assertTrue(values(), "it is back")
+            file.write_text("ISO-10303-21;\nEND-ISO-10303-21;\n")
+            self.assertFalse(values(), "another file is there")
 
     def test_kicad_model_paths(self):
         """A name in a board opens no file outside the folder it stands for."""

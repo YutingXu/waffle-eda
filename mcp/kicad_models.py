@@ -5,6 +5,7 @@ given: KiCad's own models in a folder of ATRIUM_LIBRARY_FOLDERS that has the .3d
 has them, and ${KIPRJMOD} in the folder of the project. What is not there stays a name, and the outputs say so.
 """
 import base64
+import hashlib
 import json
 import re
 import zlib
@@ -65,11 +66,14 @@ def fill(automation, body, project_only=False):
 
 
 def shapes(automation, wanted):
-    """(reference, text) of each file that a check asks for (headless.js wantBodies). The text is None for one that is not there."""
+    """(reference, text) of each file that a check asks for (headless.js wantBodies). The text is None for one that is not there, or
+    that is the same as before."""
     for ref in wanted:
         if "link" in ref:
             data = read(automation, ref["link"])
-            yield ref, data and data.decode("utf-8-sig", "replace").replace("\0", " ")
+            stamp = hashlib.sha256(data).hexdigest() if data else ""
+            same = ref.get("stamp") == stamp
+            yield {**ref, "stamp": stamp, "same": same}, None if same or not data else data.decode("utf-8-sig", "replace").replace("\0", " ")
     files = [ref for ref in wanted if "link" not in ref]
     if files:
         yield from automation.server.folder.shapes(files)

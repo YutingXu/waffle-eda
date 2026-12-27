@@ -126,7 +126,7 @@ globalThis.WaffleImport = (() => {
    *  @param {Record<string, any>} options */
   async function partModels(id, model, options) {
     const {documentId, panelId, scope, models, signal} = options, folder = editorOf(model)?.folderProject?.();
-    if (models === false) return [];
+    if (models === false || manufacturing.has(id)) return [];
     const M = await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
     // KiCad finds the models of its own folders itself; those of the KiCad project the design came from go with the files.
     return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal, ...(id === "kicad" && {links: link => link.startsWith("${KIPRJMOD}/")})}) : [];

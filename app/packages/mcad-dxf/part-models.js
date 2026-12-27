@@ -33,18 +33,26 @@ globalThis.WafflePartModels = (() => {
   const files = (project, docs) => [...new Map([...references(project, docs)].map(r => [keyOf(r.slot), r])).values()];
 
   // ---------------------------------------------------------------- where a design is checked (drc-worker.js, headless.js)
-  // key -> the shape of a file (shapeOf of SI, WaffleSTEPImport), without parts when it could not be read.
+  // key -> {shape, stamp, missing}. shape: of the file (shapeOf of SI, WaffleSTEPImport), without parts when it could not be read.
+  // A key of the project's own files names the content. A link is only a path: another file can come to be there.
   const shapes = new Map();
   /** rows: {key, bytes}, or {key, text} with the text already read. Each is read to its shape, and is not kept itself. One
-   *  without either could not be read, until it comes again. */
+   *  without either could not be read, until it comes again. Gives whether a shape is new. */
   function learn(rows, SI) {
-    for (const {key, bytes, text = bytes && new TextDecoder().decode(bytes)} of rows) if (!shapes.has(key) || shapes.get(key).error && text != null)
-      shapes.set(key, text == null ? SI.failure("The 3D model file could not be read.") : SI.shapeOf(text));
+    let news = false;
+    for (const {key, stamp, bytes, text = bytes && new TextDecoder().decode(bytes)} of rows) {
+      const had = shapes.get(key), missing = text == null;
+      if (had && (missing ? had.missing || !key.startsWith("${") : !had.missing && !key.startsWith("${"))) continue;
+      shapes.set(key, {stamp, missing, shape: missing ? SI.failure("The 3D model file could not be read.") : SI.shapeOf(text)}); news = true;
+    }
+    return news;
   }
   /** The shape of an unread reference, or null when no file has been learnt for it. */
-  const shape = slot => unread(slot) && shapes.get(keyOf(slot)) || null;
-  /** The files these documents refer to that are not learnt yet: [{sha256, byteLength}], or {link} for one of KiCad's folders. */
-  const wanted = (project, docs) => files(project, docs).filter(r => !shapes.has(keyOf(r.slot))).map(({slot}) => slot.model ? {sha256: slot.model.sha256, byteLength: slot.model.byteLength} : {link: linkOf(slot)});
+  const shape = slot => unread(slot) && shapes.get(keyOf(slot))?.shape || null;
+  /** The files these documents refer to that are not learnt yet: [{sha256, byteLength}], or {link, stamp} for one of KiCad's
+   *  folders. asked: the keys asked for in this operation. Of the others, a link and a file that was missing are asked for again. */
+  const wanted = (project, docs, asked) => files(project, docs).filter(({slot}) => { const key = keyOf(slot), had = shapes.get(key); return !had || !asked.has(key) && (had.missing || !slot.model); })
+    .map(({slot}) => slot.model ? {sha256: slot.model.sha256, byteLength: slot.model.byteLength} : {link: linkOf(slot), stamp: shapes.get(linkOf(slot))?.stamp});
   /** Lets go of the shapes that this design does not refer to. */
   function forget(project) {
     const used = shapes.size && new Set(files(project).map(r => keyOf(r.slot)));

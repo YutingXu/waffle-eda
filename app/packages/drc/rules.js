@@ -1675,7 +1675,7 @@ globalThis.WaffleRules = (() => {
   }
   // What can change a check without an edit: the day (=CurrentDate in board text) and the Single "\" negation preference,
   // which letter text, the language of its findings, imported copper becoming Waffle's own (polygon-pour.js adopt, in place),
-  // the 3D models and the enclosure loaded for the board, and which of the lazy modules below are loaded: those checkBoard() and
+  // the 3D models and the enclosure loaded for the board, the files of KiCad's 3D model folders, and which of the lazy modules below are loaded: those checkBoard() and
   // the modules it calls use when present.
   // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
   // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
@@ -1687,7 +1687,7 @@ globalThis.WaffleRules = (() => {
     "WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
   // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
   const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
-    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest];
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,globalThis.WafflePartModels?.changes?.()||0];
   const surroundings=doc=>JSON.stringify([...unrecorded(doc),...READ_MODULES.filter(name=>globalThis[name])]);
   // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
   function firstOfEach(all,limit){

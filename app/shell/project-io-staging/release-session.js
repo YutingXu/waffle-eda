@@ -69,10 +69,11 @@ globalThis.WaffleReleaseSession = (() => {
     const begin = body => {
       if (closed) throw Error("The release's session is closed.");
       current?.cancel();
-      return current = task(body);
+      // A 3D model of KiCad's folders that is another file by now is a change (WaffleRules.unrecorded).
+      return current = task(async x => { await globalThis.WaffleKiCadModels?.look(); return body(x); });
     };
     // All that the worker's copy holds of the open design: its edits, what changes without one (WaffleRules.unrecorded: a
-    // loaded enclosure or 3D model, adopted copper, the day, the language) and the user's settings.
+    // loaded enclosure or 3D model, a file of KiCad's model folders, adopted copper, the day, the language) and the user's settings.
     const state = () => {
       const H = WaffleNavHost, project = H.project();
       return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), project.activeVariant, WaffleTranslatorClient.userSettings(),

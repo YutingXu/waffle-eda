@@ -114,6 +114,17 @@ async function tables() {
     await WaffleKiCadModels.choose("KIPRJMOD", "p1");
     assert.deepEqual(known(), [true, true, true, false]);
     await assert.rejects(WaffleKiCadModels.read(own, "p2"), /No folder is chosen for KIPRJMOD/);
+    // What tells a file from another at its path: it is looked for again, and a change is counted once and told.
+    let data = "SVNP", told = 0; const K = WaffleKiCadModels, dispatch = globalThis.dispatchEvent, stamp = async () => (await K.find(own, "p1")).stamp;
+    globalThis.WaffleHost.libraryFolderRead = async () => [{data}]; globalThis.CustomEvent ||= class { constructor(type) { this.type = type; } }; // the shell of JavaScriptCore has none
+    globalThis.dispatchEvent = e => { told += e.type === "atrium-kicad-models-change"; return true; };
+    try {
+      const first = await stamp(), at = K.changes(); await K.look(); assert.deepEqual([await stamp(), K.changes(), told], [first, at, 0]);
+      data = "SVNQ"; await K.look(); assert.deepEqual([K.changes(), told], [at + 1, 1], "another file of the same size"); const second = await stamp(); assert.notEqual(second, first);
+      data = ""; await K.look(); await K.look(); assert.deepEqual([K.changes(), told], [at + 2, 2], "it is gone"); await assert.rejects(stamp(), /There is no such file/);
+      data = "SVNQ"; await K.look(); assert.deepEqual([K.changes(), told, await stamp()], [at + 3, 3, second], "it is back");
+      await K.choose("KIPRJMOD", "p1"); assert.equal(K.changes(), at + 4); assert.notEqual(await stamp(), second, "the same content in another folder is asked for again");
+    } finally { globalThis.dispatchEvent = dispatch; }
     for (const [key] of WaffleKiCadModels.list()) await WaffleKiCadModels.remove(key);
     assert.deepEqual(known(), [false, false, false, false]);
   } finally { globalThis.WaffleHost = original; }
