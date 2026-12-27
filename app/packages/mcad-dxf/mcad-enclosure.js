@@ -3,6 +3,7 @@
 // enclosure stands and the digest of its STEP file; the file is with the project's imports.
 //
 //   WaffleMCADEnclosure.restore(doc) -> Promise: the placed enclosure (WaffleMCADStep.current), or null without its file
+//   WaffleMCADEnclosure.once(doc)    -> Promise: the same for a 3D view, which asks at each edit: null when it was tried before
 //   WaffleMCADEnclosure.ready(docs)  -> Promise: before a check of these boards
 globalThis.WaffleMCADEnclosure = (() => {
   const G = globalThis, ST = G.WaffleMCADStep, MC = G.WaffleMCAD;
@@ -33,8 +34,15 @@ globalThis.WaffleMCADEnclosure = (() => {
     reading.set(doc, {digest: e.digest, done});
     return done;
   }
+  const tried = new WeakMap();
+  function once(doc) {
+    const digest = MC.peek(doc)?.enclosure?.digest;
+    if (tried.get(doc) === digest) return reading.get(doc)?.done ?? Promise.resolve(null);
+    tried.set(doc, digest);
+    return restore(doc);
+  }
   // The check says of an enclosure that is not there that it is not loaded; a file that cannot be read says why here. One
   // kept on the board as text needs nothing: the check reads it itself (collision-3d.js).
   const ready = docs => Promise.all(docs.filter(doc => !MC.peek(doc)?.enclosure?.text).map(doc => restore(doc).catch(error => G.WaffleNavHost.info(error.message))));
-  return Object.freeze({restore, ready});
+  return Object.freeze({restore, once, ready});
 })();

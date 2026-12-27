@@ -1,6 +1,6 @@
 "use strict";
-// An enclosure in a project folder, opened again in a fresh window of the real app in Chromium: the DRC and a release
-// read it from the project's imports before the MCAD panel is ever opened, and the panel shows it where it was placed.
+// An enclosure in a project folder, opened again in a fresh window of the real app in Chromium: the DRC, a release and
+// the 3D view read it from the project's imports before the MCAD panel is ever opened, and the panel shows it where it was placed.
 // Run: node tests/formats/browser-mcad-enclosure.cjs
 const assert = require("node:assert/strict"), fs = require("node:fs"), os = require("node:os"), path = require("node:path");
 const {chromium} = require("../support/playwright.cjs"), {createStaticServer} = require("../support/browser-app-server.cjs"), {folderHost} = require("../support/browser-folder-host.cjs");
@@ -75,6 +75,21 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.ok(release.some(t => /nclosure/.test(t)), "the release checks the enclosure: " + release);
     assert.deepEqual(s.errors, []); await s.close();
-    console.log("PASS a saved enclosure is read again by the DRC, a release and the MCAD panel of a fresh window");
+    // The 3D view draws it and checks it for collisions; one whose file is gone is named, and never passes as clear.
+    const v = await open();
+    const view = await v.page.evaluate(async () => {
+      const H = WaffleNavHost, d = H.doc(), hud = () => document.querySelector(".v3d-hud").textContent;
+      const until = async test => { for (let end = Date.now() + 20000; !test() && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
+      H.act("view-3d"); await until(() => globalThis.WaffleMCADStep?.current(d) && document.querySelector(".v3d-hud"));
+      const drawn = !!WaffleMCADStep.current(d);
+      H.act("view3d-collisions"); await until(() => /tray\.step/.test(hud()));
+      const loaded = hud();
+      WaffleMCADStep.attach(d, null); d.mcad.enclosure.digest = "0".repeat(16);
+      H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));
+      return {drawn, loaded, lost: hud()};
+    });
+    assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, /^Enclosure tray\.step is not loaded and was not checked · /);
+    assert.deepEqual(v.errors, []); await v.close();
+    console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }
 });
