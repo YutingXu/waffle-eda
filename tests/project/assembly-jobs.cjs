@@ -71,5 +71,24 @@ const plain = v => JSON.parse(JSON.stringify(v));
   const [record] = d.product.releases;
   assert.equal((await nested.ask("assembly.again", {product: own, record})).same, true);
   assert.deepEqual((await nested.ask("assembly.compare", {before: record, after: record})).lines, []);
+  // Hard Condition 4: hold() keeps decoded revisions across multi-round loads and single-child updates, and assembly.report opens once.
+  const Store = globalThis.WaffleRevisionStore;
+  let decodes = 0, opens = 0;
+  globalThis.WaffleRevisionStore = {...Store, designOf(...args) { decodes++; return Store.designOf(...args); }};
+  globalThis.WaffleAssembly = {...S, open(...args) { opens++; return S.open(...args); }};
+  try {
+    await nested.load(own);
+    assert.equal(decodes, 1, "each nested module revision is decoded once during multi-round load");
+    await nested.ask("assembly.report", {product: own, variant: ids.us});
+    assert.equal(decodes, 1, "report reuses the decoded module revision");
+    assert.equal(opens, 1, "assembly.report opens the product once");
+    const sensorKey = [...kids.keys()].find(k => k.startsWith(d.sensor.id + "@"));
+    await nested.ask("assembly.child", {keys: [sensorKey], owner: d.sensor});
+    await nested.ask("assembly.report", {product: own, variant: ids.us});
+    assert.equal(decodes, 1, "updating one child does not re-decode untouched module revisions");
+  } finally {
+    globalThis.WaffleRevisionStore = Store;
+    globalThis.WaffleAssembly = S;
+  }
   console.log("PASS assembly-jobs: " + report.rows.length + " rows, quantities and edits as the open project gives them");
 })().catch(error => { console.error(error); process.exit(1); });

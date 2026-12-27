@@ -217,8 +217,8 @@ globalThis.WaffleAssembly = (() => {
     }
     return severity && {severity, ends};
   }
-  function report(product, children, options) {
-    const view = open(product, children, options), {modules, loose, flat: f} = view, made = reported(view), rank = {Error: 0, Warning: 1, Hint: 2};
+  function report(product, children, options, view = open(product, children, options)) {
+    const {modules, loose, flat: f} = view, made = reported(view), rank = {Error: 0, Warning: 1, Hint: 2};
     return {...made, variant: f.variant && {id: f.variant.id, name: f.variant.name}, tree: Tree.outline(f), loose: loose.map(({path, name, type, because}) => ({path, name, type, because})),
       modules: [...modules].map(([instance, {faces}]) => ({instance, interfaces: [...faces.values()].map(({id, name, contacts}) => ({id, name, contacts}))})),
       findings: folded(view, made.findings).sort((a, b) => rank[a.severity] - rank[b.severity] || order(a.key, b.key))};
@@ -674,6 +674,6 @@ globalThis.WaffleAssembly = (() => {
     const view = open(product, children, {variant: null, all: true}), at = view.connector(end), part = at?.face.contacts[0]?.ownerId;
     return part ? Cable.propose(at.chosen.contacts.of(part), kind, {about: at.chosen.contacts.part(part), stated: [...view.faces.values()].flatMap(f => f.stated)}) : null;
   }
-  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, select, report, folded, changes, compare, attempt, trace, cables, connector, edit});
+  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, open, select, report, folded, changes, compare, attempt, trace, cables, connector, edit});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly;

@@ -206,8 +206,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const CHECKS = ["rows", "children", "revisions", "contacts", "fitted parts", "nets", "roles", "pin types"];
   const flatOf = (p, variant) => S.select(p, children, {variant});
   const revisionText = r => r === "working" ? "working" : r.letter;
-  function table(p, variant, report, section, uses) {
-    const {selected, flat: {model}} = flatOf(p, variant), state = new Map(report.sources.map(s => [s.source, s])), at = new Map(selected.map(s => [s.path[0], s])), nameOf = id => (model.places.get(id) ?? model.instances.get(id))?.name;
+  function table(p, variant, report, section, uses, view = S.open(p, children, {variant})) {
+    const {selected: at, flat: {model}} = view, state = new Map(report.sources.map(s => [s.source, s])), nameOf = id => (model.places.get(id) ?? model.instances.get(id))?.name;
     const used = uses === undefined ? null : new Set([...model.sources.values()].filter(s => [s.id, s.project.id].includes(uses) || s.name.toLowerCase() === uses.trim().toLowerCase()).map(s => s.id));
     if (used && !used.size) fail("uses: No board source has the ID, project ID or name " + quote(uses) + ". " + LISTED);
     const rows = [...model.instances.values(), ...[...model.modules].map(([id, m]) => ({...m, ...model.places.get(id), id}))].filter(i => !used || used.has(i.source)).sort(byName);
@@ -247,8 +247,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {complete, counts: countOf(after.findings), changes, findings: {new: added, gone}, variants: variants.map(({added, gone, changes, id, ...v}) => ({...v, changes: changes.length, new: added, gone}))};
   }
   // The rows of what is not one of the tables above: the tree, the variants, what must be released first, the releases.
-  function listed(p, section, variant, {compare}) {
-    if (section === "tree") return {items: T.outline(flatOf(p, variant).flat).map(({revision, variant: v, by, dark, ...x}) => ({...x, ...(revision && {revision: revisionText(revision)}), ...(v && {variant: v.name}), decided_in: by.name, ...(by.variant && {decided_by_variant: by.variant.name}), ...(dark && {read: false})}))};
+  function listed(p, section, variant, {compare}, view) {
+    if (section === "tree") return {items: T.outline((view ?? flatOf(p, variant)).flat).map(({revision, variant: v, by, dark, ...x}) => ({...x, ...(revision && {revision: revisionText(revision)}), ...(v && {variant: v.name}), decided_in: by.name, ...(by.variant && {decided_by_variant: by.variant.name}), ...(dark && {read: false})}))};
     if (section === "variants") { const {variants, rows} = T.table(p, children), names = new Map(variants.map(v => [v.id, v.name])); return {head: {variants}, items: rows.map(({cells, ...r}) => ({...r, in: Object.fromEntries(Object.entries(cells).map(([id, cell]) => [names.get(id), cell]))}))}; }
     if (section === "before_release") { const {steps, used, newer, ahead, takes, ready} = T.ladder(p, children), brief = ({project, name, path, letter, newer}) => ({project, name, path, letter, ...(newer && {newer: newer.letter})}); return {head: {ready, used: used.map(s => ({...brief(s), state: s.state})), newer: newer.map(brief), changed_after: ahead.map(brief), taken_up: takes.map(t => ({name: t.name, revision: t.revision.letter}))}, items: steps}; }
     const B = G.WaffleAssemblyBuild, all = G.WaffleRelease.list(p).filter(r => B.readable(r.build));
@@ -258,7 +258,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const LISTS = ["tree", "variants", "before_release", "releases"];
   function report(a, ctx) {
     if (a.attempt && (a.section === "clearance" || a.gap !== undefined)) fail("try: It compares the contacts and connections, not the clearance. Leave out " + (a.gap !== undefined ? "gap" : "section clearance") + ", or change the product and ask for section clearance.");
-    const p = ctx.project(), section = a.section || (a.uses !== undefined ? "instances" : a.compare ? "releases" : "findings"), variant = ownVariant(p, a.variant), r = S.report(p, children, {variant}), {flat: {model, name}} = flatOf(p, variant);
+    const p = ctx.project(), section = a.section || (a.uses !== undefined ? "instances" : a.compare ? "releases" : "findings"), variant = ownVariant(p, a.variant), view = S.open(p, children, {variant}), r = S.report(p, children, {variant}, view), {flat: {model, name}} = view;
     if (a.gap !== undefined && section !== "clearance") fail("gap: It is the least distance between boards in section clearance, not in " + section + ".");
     if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
     if (a.compare && section !== "releases") fail("compare: It compares two releases, in section releases, not in " + section + ".");
@@ -291,8 +291,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
       head.examined.not_checked = [];
       Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
-    } else if (LISTS.includes(section)) { const made = listed(p, section, variant, a); ({items} = made); Object.assign(design, made.head); }
-    else if (section !== "findings") items = table(p, variant, r, section, a.uses);
+    } else if (LISTS.includes(section)) { const made = listed(p, section, variant, a, view); ({items} = made); Object.assign(design, made.head); }
+    else if (section !== "findings") items = table(p, variant, r, section, a.uses, view);
     const shown = ctx.page(items, a);
     return {section, ...head, total: shown.total, next_offset: shown.next_offset, untrusted_design_text: {...design, items: shown.items}};
   }

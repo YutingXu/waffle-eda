@@ -49,8 +49,8 @@ globalThis.WaffleAssemblyJobs = (() => {
     // variant, everywhere: of the product, null for the base design
     // {product, variant} -> {report, missing, boards: [{instance: path, child: key, revision, variant, interfaces}]}
     "assembly.report": ({product, variant}) => {
-      const {selected, missing, flat: {model}} = S().select(product, children, {variant});
-      return {report: S().report(product, children, {variant}), missing, boards: selected.map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key,
+      const view = S().open(product, children, {variant}), {selected, missing, flat: {model}} = view;
+      return {report: S().report(product, children, {variant}, view), missing, boards: [...selected.values()].map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key,
         revision: s.revision && {id: s.revision.id, root: s.revision.root, letter: s.revision.letter}, variant: brief(s.variant), interfaces: s.interfaces}))};
     },
     // {product, all} -> what each variant has of its own (WaffleAssemblyTree.table)
@@ -89,7 +89,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // {product: at the revision of the record, record} -> whether the same is made of the children again
     "assembly.again": ({product, record}) => builds().again(product, children, record)
   };
-  function hold(keys, child) { children = new Map(children); for (const key of keys) children.set(key, child); }
+  function hold(keys, child) { children = tree().beside(children, keys.map(key => [key, child])); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
   const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
   const needs = work => FIT.includes(work) ? ["assembly-fit"] : BUILD.includes(work) ? ["assembly-release"] : [];
