@@ -393,12 +393,14 @@ test("copper of a file round a land that leaves the wall out is not called out o
     assert.deepEqual(stale(H.reopen(b.p)), [], name); assert.equal(verify(b).length, 1, name);
   });
 });
-// polygonSignatures that the build before this rule stored: of its own copper and of that of a file, for boards whose copper is
+// polygonSignatures that a build before this rule stored: of its own copper and of that of a file, for boards whose copper is
 // another now and for some whose is not.
 const STORED = {
   far: ["5:619ec649e90b49fb", "5:c6ccd673f7b9d5a7"], placed: ["5:3bbe74dc9f498a88", "5:3bbe74dc9f498a88"], imported: ["5:3bbe74dc9f498a88", "5:3bbe74dc9f498a88"],
   seam: ["5:7dca943fc45f4389", "5:be97c6ab5a1a3aef"], "a hole over the seam": ["5:1aaa943fa73f4389", "5:eff7c6abb37a3aef"], "an unplated hole over the seam": ["5:833526a64a1ad3b6", "5:e7e22a0e821f0910"],
   "a hole over the seam beside a plane": ["5:334f396a5df225b8", "5:246455da54167c1e"], apart: ["5:5102fa7d9f617d99", "5:5102fa7d9f617d99"], slot: ["5:dd720f9a24911698", "5:dd720f9a24911698"],
+  "slot on one layer": ["5:20198e3f6a6b5afb", "5:20198e3f6a6b5afb"], "a slot on one layer farther off": ["5:deed8e3f72875afb", "5:deed8e3f72875afb"],
+  "a slot on one layer farther off, one of its rules imported": ["5:40254df5d92c8291", "5:40254df5d92c8291"], "a slot on one layer farther off, its rules imported": ["5:922f018cfc07f36e", "5:40254df5d92c8291"],
   "a via": ["5:cfc72603b75cd66f", "5:cfc72603b75cd66f"], "an unplated hole": ["5:791245e660bc4490", "5:791245e660bc4490"],
 };
 // (A signature holds the ids of the rules, which are made at random.)
@@ -420,13 +422,24 @@ const STORES = {
     rules.list.filter(r => r.type === "clearance")[1].objects = cells(.6, .45);
     return board({...pad, w: .6, h: .6, drill: .4, slotLength: .6, slotAngle: 0, angle: 70, shape: "roundrect", roundrectRadiusRatio: .25, plated: false}, [pour("", {clearance: .4, clearanceMode: "minimum"})], {rules: named(rules)});
   },
+  // (a pad on one layer, under a rule for another layer: beside a pour, and too far from one for its wall)
+  "slot on one layer": () => slotted(8), "a slot on one layer farther off": () => slotted(13), "a slot on one layer farther off, one of its rules imported": () => slotted(13, 1), "a slot on one layer farther off, its rules imported": () => slotted(13, 0),
   "a via": () => board(via, [pour("B")], {rules: named(cellsOf({"via-poly": .6, "poly-hole": .3}))}), "an unplated hole": () => board({...pad, plated: false}, [pour("B")], {rules: named(cellsOf({"th-poly": .6, "poly-hole": .3}))}),
 };
+const imported = s => new Map(s.list.filter(r => r.type === "clearance").map(({id}, k) => [id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: k + 1}}]));
+// (first: the first of its Clearance rules that is an imported one)
+function slotted(from, first) {
+  const altium = first >= 0;
+  const rules = scopedTo("object on layer 'Top'", .3, {objects: {[R.kit.clearKey("poly", "hole")]: .4}}); rules.list.filter(r => r.type === "clearance")[1].gap = .5;
+  if (altium) for (const r of rules.list) if (r.type === "clearance") r.objects = {[R.kit.clearKey("poly", "hole")]: .4, [R.kit.clearKey("poly", "th")]: .6};
+  const b = board({...pad, layer: LAYER, w: 1.2, h: 1.2, slotLength: 2, slotAngle: 0}, [pour("B", {points: rect(from, 4, 16, 16)}), ...(altium ? [{...pad, id: "BARE", net: "A", layer: LAYER, x: 11, y: 13, w: DRILL, h: DRILL}] : [])]);
+  R.store(b.d, b.p, named(rules), altium ? new Map([...imported(rules)].slice(first)) : undefined); return b;
+}
 function placed(altium) {
   const s = R.migrate(R.defaults()), c = s.list.find(r => r.type === "clearance"), cells = (hole, th) => ({[R.kit.clearKey("poly", "hole")]: hole, [R.kit.clearKey("poly", "th")]: th}); c.priority = 2; c.objects = cells(.3, .2);
   s.list.unshift({...structuredClone(c), id: "own", name: "Own", priority: 1, objects: cells(.35, .5), scope: {languageVersion: 1, source: "pad where x < 10.1 mm"}}); named(s);
   const b = board({...pad, w: 1.4, h: 1.4, drill: 1, stackMode: "full", padStack: {[LAYER]: {x: 10.2, y: 10, w: .4, h: .4}}}, [pour("B")]);
-  R.store(b.d, b.p, s, altium ? new Map(s.list.filter(r => r.type === "clearance").map(({id}, k) => [id, {boards: ["board"], origin: {kind: "import", tool: "Altium", board: "board", record: k + 1}}])) : undefined); return b;
+  R.store(b.d, b.p, s, altium ? imported(s) : undefined); return b;
 }
 // Right of `x` the board has its outer layers alone.
 function split(d, x) {

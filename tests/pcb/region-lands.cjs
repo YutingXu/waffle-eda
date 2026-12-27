@@ -368,6 +368,11 @@ test("a pour and the rule check ask one rule of a via whose region lacks some of
       b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(45.9, 14, 48, 16)], "Inner 2", "X", {source: "altium"})]};
       assert.deepEqual(seen(b), [["Pour clearance", .3, .5]], `copper of a file, ${source}, in a part ${part}`);
     }
+    // The wall of a pad drawn on a layer the region lacks is on that layer alone.
+    for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const b = scoped(board([pad("h", 30.2, 15, {layer: "Top"}, "H"), pour("p", "Top", "X", undefined, {clearance: undefined})]), "object on layer 'Bottom'", gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `a pad on Top, ${gap} over ${base} on Bottom`);
+    }
     // Over the seam its hole has its net where the region lacks the layer, back-drilled there or not.
     for (const net of ["X", ""]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
       const more = {stackMode: "full", padStack: {Top: {diameter: 1.3}}, backdrill: {from: "bottom", toLayer: "Inner 2", diameter: .8}};
