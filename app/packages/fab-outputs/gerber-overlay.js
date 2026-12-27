@@ -326,10 +326,11 @@ globalThis.WaffleGerberOverlay = (() => {
     invalidateOverlay(wasActive !== state.active);
   }
 
-  let loadGen = 0;
+  let loadGen = 0, target = null; // target: what the newest load is for
   function beginLoad() {
-    const current = U()?.captureTarget(), gen = ++loadGen;
-    return () => gen === loadGen && (!current || current());
+    const gen = ++loadGen;
+    target = U()?.captureTarget();
+    return () => gen === loadGen && (!target || target());
   }
   async function loadRawFiles(items, current = beginLoad()) {
     const parser = P() || await G.WaffleLazy?.need?.("WaffleGerberParser");
@@ -352,7 +353,11 @@ globalThis.WaffleGerberOverlay = (() => {
   async function loadFromPCB(current = beginLoad()) {
     await G.WaffleLazy?.need?.(["WaffleFabOutputs", "WaffleGerberParser"]);
     if (!current()) return [];
-    const { project, doc } = activeDocAndProject();
+    // A move in the hand goes back first. That can renew the project and its documents, so all is taken after it.
+    const { host } = activeDocAndProject();
+    host?.putMoveBack?.();
+    target = U().captureTarget();
+    const { project, doc } = U().openBoard(host, activeDocAndProject());
     if (!project || !doc) {
       G.WaffleNavHost?.info?.("Open a PCB layout to generate Gerber overlay layers.");
       return [];
