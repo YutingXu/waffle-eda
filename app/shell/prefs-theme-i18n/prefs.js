@@ -179,14 +179,13 @@ globalThis.WafflePrefs = (() => {
   const SNAP = {"pcb.snapGrid": "grid", "pcb.snapObjects": "objects", "pcb.snapRadius": "radius"};
   function apply(key, value) {
     if (key === "general.autosave" || key === "general.autosaveMinutes") {
-      const active = host();
-      active?.folderProject?.()?.configureDrafts?.();
-      globalThis.WaffleForeignDrafts?.configure(active);
+      host()?.folderProject?.()?.configureDrafts?.();
+      globalThis.WaffleForeignDrafts?.configure(host());
     }
     if (SNAP[key]) { try { globalThis.WafflePCBEdit?.setSnap?.(SNAP[key], value); host()?.redraw?.(); } catch {} return; }
     if (LIVE.test(key)) host()?.setPref?.(key, value);
     if (key === "schematic.singleNegation") globalThis.WaffleSchAppearance?.singleNegation?.(value, true); // redraws
-    if (key === "schematic.convertSpecialStrings") { globalThis.WaffleSchAppearance?.convertSpecialStrings?.(value); globalThis.WaffleNavHost?.redraw?.(true); }
+    if (key === "schematic.convertSpecialStrings") { globalThis.WaffleSchAppearance?.convertSpecialStrings?.(value); host()?.redraw?.(true); }
   }
   // Editor state a preference drives directly (WaffleNavHost.setPref); the menu toggles for the
   // same state write back through WafflePref.set, so both stay in step.
@@ -212,9 +211,9 @@ globalThis.WafflePrefs = (() => {
   // Auto-junctions: delegates to the single WaffleWireEdit owner.
   function junctions(doc, wire, opts = {}) {
     if (!get("schematic.autoJunctions") && !opts.force) return [];
-    return globalThis.WaffleWireEdit?.autoJunctions ? WaffleWireEdit.autoJunctions(doc, wire, {...opts, force: true}) : [];
+    return globalThis.WaffleWireEdit?.autoJunctions?.(doc, wire, {...opts, force: true}) ?? [];
   }
-  on(e => apply(e.key, e.value));
+  on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
   // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
   on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
   on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
@@ -279,9 +278,12 @@ globalThis.WafflePrefs = (() => {
     if (options.name) b.setAttribute("aria-label", options.name);
     return setting(container, caption, b, options);
   }
-  // Preference rows: [key, label, help?, {options, unit, step, keywords}]; returns the input.
+  // Preference rows: [key, label, help?, {options, unit, step, keywords}] → the input.
   function row(container, key, label, help, o = {}) {
     const K = kit(), d = DEFAULTS[key], id = "prf-" + key.replace(/\W/g, "-");
+    // A length is kept in mm, and shown and typed in the open project's unit.
+    const U = Waffle.units, unit = o.unit === "mm" ? U.normal(host()?.units?.()) : o.unit, mil = unit === "mil";
+    const shown = v => String(mil ? U.value(v, unit) : v), typed = () => mil && input.value ? U.toMm(+input.value, unit) : input.value;
     let input, control;
     if (typeof d === "boolean") {
       control = K.switchRow(label, {checked: !!get(key), hideLabel: true});
@@ -292,18 +294,18 @@ globalThis.WafflePrefs = (() => {
       input.addEventListener("change", () => commit(key, typeof d === "number" ? +input.value : input.value, input));
     } else {
       // The shown page adopts it as a stepper, unit inside (prefs-controls.js).
-      input = el("input", "ui-field"); input.type = "number"; input.step = String(o.step || "any"); const r = RANGES[key]; if (r) { input.min = String(r[0]); input.max = String(r[1]); }
-      if (o.unit === "mm" || o.unit === "%") input.dataset.numericUnit = o.unit;
-      input.dataset.increment = String(o.unit === "mm" ? .01 : 1); input.dataset.defaultValue = String(d);
-      input.value = String(get(key));
-      input.addEventListener("change", () => { commit(key, input.value, input); input.value = String(get(key)); });
-      control = o.unit ? [input, el("span", "ui-field-unit prf-unit", o.unit)] : input;
+      input = el("input", "ui-field"); input.type = "number"; input.step = mil ? "any" : String(o.step || "any"); const r = RANGES[key]; if (r) [input.min, input.max] = r.map(shown);
+      if (o.unit === "mm" || unit === "%") input.dataset.numericUnit = unit;
+      input.dataset.increment = String(unit === "mm" ? .01 : 1); input.dataset.defaultValue = shown(d);
+      input.value = shown(get(key));
+      input.addEventListener("change", () => { commit(key, typed(), input); input.value = shown(get(key)); });
+      control = unit ? [input, el("span", "ui-field-unit prf-unit", unit)] : input;
     }
     input.id = id;
     const r = setting(container, label, control, {id, help, search: label + " " + (help || "") + " " + key + " " + (o.keywords || ""),
       modified: get(key) !== d, onReset() {
         reset([key]);
-        if (input.type === "checkbox") input.checked = !!get(key); else input.value = String(get(key));
+        if (input.type === "checkbox") input.checked = !!get(key); else input.value = shown(get(key));
         r.setModified(false); input.focus();
       }});
     r.querySelector(".ui-settings-reset").setAttribute("aria-label", "Reset " + label + " to default");
@@ -359,7 +361,7 @@ globalThis.WafflePrefs = (() => {
     const milOpts = (list, key) => {
       const a = list.slice(), cur = key ? +get(key) : 0;
       if (cur > 0 && !a.some(v => Math.abs(v - cur) < 1e-9)) a.push(cur);
-      return a.sort((x, y) => x - y).map(v => [v, Math.round(v / .0254 * 100) / 100 + " mil (" + +v.toFixed(3) + " mm)"]);
+      return a.sort((x, y) => x - y).map(v => [v, Waffle.units.format(v, "mil") + " (" + Waffle.units.format(v, "mm") + ")"]);
     };
     row(g, "schematic.grid", "Snap grid", null, {options: milOpts(globalThis.Waffle?.units?.presets?.("mil", "schematic") || [.254, 1.27, 2.54], "schematic.grid")});
     row(g, "schematic.visibleGrid", "Visible grid", null, {options: [[0, "Match snap grid"], ...milOpts([1.27, 2.54, 5.08], "schematic.visibleGrid")]});
@@ -457,11 +459,10 @@ globalThis.WafflePrefs = (() => {
   async function addStarter() {
     try {
       const h = host(), current = WaffleProjectSession.capture(h), added = [];
-      if (!globalThis.WaffleStarterLibrary) await WaffleLazy.need("WaffleStarterLibrary");
+      await WaffleLazy.need("WaffleStarterLibrary");
       if (!current()) return status("The project changed. Add the starter library again.", true);
-      let n = 0;
-      Waffle.editOrThrow(h, () => { n = WaffleStarterLibrary.addTo(h.project(), added); }, undefined, [{library: added}]);
-      status(n ? n + " starter parts added to the project library." : "This project already has the starter library.");
+      Waffle.editOrThrow(h, () => { WaffleStarterLibrary.addTo(h.project(), added); }, undefined, [{library: added}]);
+      status(added.length ? WaffleI18n.plural(added.length, "starter part") + " added to the project library." : "This project already has the starter library.");
     } catch (e) { status(e.message, true); }
   }
 
@@ -771,15 +772,17 @@ globalThis.WafflePrefs = (() => {
     const request = ++opening; pendingPage = page;
     if (page) { ui.search.value = ""; selectPage(page); }
     render(); status("");
+    const stay = host()?.focusMoved?.(); // the keyboard is elsewhere since this was asked for
     if (!dialog.open) {
       const from = doc.activeElement;
       ui.opener = from?.closest(".work-menu")?.querySelector("summary") || from;
-      dialog.show();
+      if (stay) dialog.setAttribute("open", ""); else dialog.show();
     }
     const pagePicker = ui.jump.getClientRects?.()?.length ? ui.jump : ui.list.querySelector('[aria-current="page"]');
-    const focusedSection = focusSection(page);
-    if (!focusedSection) (page ? pagePicker : ui.search)?.focus();
-    const waitingForSection = !focusedSection && Object.hasOwn(parents,page);
+    const focusedSection = !stay && focusSection(page);
+    const unplaced = !focusedSection && !stay;
+    if (unplaced) (page ? pagePicker : ui.search)?.focus();
+    const waitingForSection = unplaced && Object.hasOwn(parents,page);
     const initialFocus = doc.activeElement;
     const L = globalThis.WaffleLazy;
     const modules = ["WaffleCanvasGPUPref", "WaffleExtensionDev", "WaffleCollabPresence", "WaffleCamera",

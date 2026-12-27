@@ -1,7 +1,77 @@
 "use strict";
 const assert=require("node:assert/strict"),path=require("node:path"),{pathToFileURL}=require("node:url");
 const {takesTouch}=require("../support/page-checks.cjs");
+// A refused edit says why in the editor, which covers the status bar, and the field shows what is stored: for every
+// widget type when the widget is locked, and in a second window when the main window refuses. There an edit that the
+// main window takes shows from the start. A refused number stays, to be put right, until Escape.
+async function refusedEdits(browser){
+  const page=await browser.newPage({viewport:{width:1250,height:900}}),errors=[];
+  page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(7000);
+  await page.goto(pathToFileURL(path.join(__dirname,"../../app/index.html")).href);
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();await page.locator("#doc-name",{hasText:"Sensor board"}).waitFor();
+  const editor=page.locator("dialog.sw-editor[open]"),first=":is(.ui-split-manager,.sw-table,.sw-body) :is(input,select:has(option + option))";
+  const state=(at=first)=>page.evaluate(at=>{const d=document.querySelector("dialog.sw-editor[open]"),e=d.querySelector(at);
+    return {value:e.type==="checkbox"?e.checked:e.value,why:d.querySelector(".ui-status-text").textContent};},at);
+  const shows=async(expected,what,at)=>{
+    let now;for(let n=0;n<60;n++){now=await state(at);if(JSON.stringify(now)===JSON.stringify(expected))return;await page.waitForTimeout(50);}
+    assert.deepEqual(now,expected,what);
+  };
+  const close=async()=>{await editor.getByRole("button",{name:"Close",exact:true}).click();await editor.waitFor({state:"hidden"});};
+  const types=await page.evaluate(async()=>{
+    const h=WaffleNavHost;await h.selectDocument(h.project().documents.find(d=>d.kind==="schematic").id);
+    await WaffleLazy.need(["WaffleSheetWidgetEditor","WaffleNumericFields","WaffleCalc"]);return Object.keys(WaffleSheetWidgets.types);
+  });
+  for(const type of types){
+    const why=await page.evaluate(async type=>{
+      const h=WaffleNavHost,i=WaffleSheetWidgets.make(type,[100,100],{argument:"First"});
+      if(type==="power-budget")i.widget.state.sources.push({id:Waffle.id(),rail:"VDD",use:"load",input:{kind:"literal",text:"0 mA"}});
+      h.edit(()=>h.doc().items.push(i),"Place widget",[i]);h.edit(()=>{i.locked=true;},"Lock widget",[i]);await WaffleSheetWidgetEditor.open(i.id);
+      return Waffle.locks.message([i]);
+    },type);
+    // The calculator has its numbers, and the choice of the calculator before them.
+    for(const at of type==="calculator"?[".sw-body input",first]:[first]){
+      const field=editor.locator(at).first();await field.waitFor();
+      const kind=await field.evaluate(e=>e.waffleNumeric?"number":e.type),{value}=await state(at);
+      if(kind==="checkbox")await field.click();
+      else if(kind==="select-one")await field.selectOption({index:await field.evaluate(e=>e.selectedIndex?0:1)});
+      else {await field.fill("7");await field.press("Tab");}
+      if(kind!=="number"){await shows({value,why},type+", "+kind+": a locked widget",at);continue;}
+      await shows({value:"7",why},type+": a number of a locked widget",at);
+      await editor.getByRole("button",{name:"Close",exact:true}).click();
+      await shows({value:"7",why},"Close keeps the number and its reason",at);
+      await field.press("Escape");await shows({value,why:""},"Escape brings back the stored number, without the reason",at);
+    }
+    await close();
+  }
+  await page.evaluate(async()=>{
+    await WaffleLazy.need(["WaffleUndoStore","WaffleProposal"]);
+    const client=await WaffleLazy.need("WaffleProjectWindowClient"),copy=v=>JSON.parse(JSON.stringify(v)),project=Waffle.project("Second window",[]),doc=project.documents.find(d=>d.kind==="schematic");
+    const item=WaffleSheetWidgets.make("todo",[50,50],{argument:"First"});project.id="main";doc.items=[item];
+    let revision=1;const main=copy(project);window.takes=false;
+    window.WaffleHost={workspaceWindow:async({operation,value})=>{
+      if(operation==="describe")return {writer:false,project:"main",window:"second",tab:doc.id};
+      if(operation==="snapshot")return copy({document:doc.id,revision,epoch:"main",project:main});
+      if(value?.kind!=="edit")return true;
+      await new Promise(resolve=>{window.answer=resolve;});
+      if(!window.takes)return {refused:"The main window takes no edit."};
+      main.documents.find(d=>d.id===doc.id).items[0].widget.state.rows[0].done=true;revision++;
+      setTimeout(()=>client.receive({type:"change"}));return {id:value.id,revision};
+    }};
+    await client.receive({type:"arrival",tab:doc.id});await WaffleSheetWidgetEditor.open(item.id);
+  });
+  const frames=()=>page.evaluate(async()=>{for(let n=0;n<5;n++)await new Promise(requestAnimationFrame);});
+  for(const takes of [false,true]){
+    await page.evaluate(takes=>{window.takes=takes;window.answer=null;},takes);
+    await editor.locator(first).first().click();await page.waitForFunction(()=>window.answer);await frames();
+    assert.equal((await state()).value,true,"the tick stays while the main window has not answered");
+    await page.evaluate(()=>window.answer());
+    await shows({value:takes,why:takes?"":"The main window takes no edit."},"the main window "+(takes?"takes":"refuses")+" the tick");await frames();
+    assert.equal((await state()).value,takes);
+  }
+  assert.deepEqual(errors,[]);await page.close();
+}
 module.exports=async function(browser){
+  await refusedEdits(browser);
   for(const theme of ["light","dark"]){
     const page=await browser.newPage({viewport:{width:1250,height:900},hasTouch:true}),errors=[];
     page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(7000);
@@ -124,6 +194,6 @@ module.exports=async function(browser){
       }
     }catch(e){console.error(await page.evaluate(()=>({dialog:document.querySelector(".sw-editor")?.textContent,selected:WaffleNavHost.selection(),active:WaffleNavHost.doc().items.filter(i=>i.widget).map(i=>[i.id,i.widget.type])})));throw e;}finally{await page.close();}
   }
-  console.log("browser-sheet-widgets: palette insertion, keyboard and touch editing, assignments, undo/redo, open Insights and live pin map in both themes passed");
+  console.log("browser-sheet-widgets: palette insertion, keyboard and touch editing, assignments, undo/redo, open Insights and live pin map in both themes, and refused edits passed");
 };
 if(require.main===module)(async()=>{const b=await require("../support/playwright.cjs").chromium.launch({channel:"chrome"});try{await module.exports(b);}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

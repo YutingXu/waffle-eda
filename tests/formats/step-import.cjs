@@ -256,7 +256,7 @@ function cylinderModel(r=2,h=5){
     for(const [name,bad] of [["an arc there and back",there],["a bound that is none",f=>f.face(f.plane(),[f.add("EDGE_LOOP('',5)")])]]){
       const f=new StepModel(),kinds=[];f.shape([f.sheet([bad(f)]),f.cube()]);const r=SI.tessellate(f.text(),{faceResult:(id,kind)=>kinds.push(kind)});
       near(area(r)>10?area(r)-4*P:area(r),6,.3,name);assert.equal(r.stats.faces,7,name);
-      if(name!=="an arc there and back"){assert.equal(kinds.filter(k=>k==="skipped").length,1,name);assert.match(r.notes.join(" "),/^1 faces could not be read or drawn/,name);}
+      if(name!=="an arc there and back"){assert.equal(kinds.filter(k=>k==="skipped").length,1,name);assert.match(r.notes.join(" "),/^1 face could not be read or drawn/,name);}
     }
     // Balls with holes in their sides, up to one of 200 mm: no triangle folds over, and the ends join the middle without a crack.
     for(const r of [2,100,200]){
@@ -469,7 +469,7 @@ for(const bound of ["none","vertex","seam"]){
 // Damaged records: a coordinate past single precision costs its faces, a list that is none costs its items.
 {
   const f=new StepModel();f.shape([f.solid([f.face(f.plane(),[f.polygon([[0,0,0],[1,0,0],[1,1,0]])]),f.face(f.plane(),[f.polygon([[0,0,0],[1e300,0,0],[1,1,0]])])])]);const r=SI.tessellate(f.text());
-  assert.equal(r.stats.skipped,1);assert.deepEqual(r.bbox,[0,0,0,1,1,0]);assert.match(r.notes.join(),/1 faces could not be read/);
+  assert.equal(r.stats.skipped,1);assert.deepEqual(r.bbox,[0,0,0,1,1,0]);assert.match(r.notes.join(),/1 face could not be read/);
   const g=new StepModel(),shell=/(#\d+)=CLOSED/.exec((g.solid([g.face(g.plane(),[g.polygon([[0,0,0],[1,0,0],[1,1,0]])])]),g.lines.join("\n")))[1];
   const top=g.shape([g.add(`SHELL_BASED_SURFACE_MODEL('',${shell})`),g.add(`BREP_WITH_VOIDS('',${shell},${shell})`),...g.mapped(g.add(`SHAPE_REPRESENTATION('',${shell},#2)`),[0,0,0])]);g.product(top,"part");
   assert.equal(SI.tessellate(g.text()).stats.faces,1);
@@ -482,6 +482,10 @@ assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is n
   const first=texts.map(t=>SI.ensure(t));
   assert.ok(first.every(r=>r.parts.length));
   assert.ok(texts.every((t,i)=>SI.cached(t)===first[i]&&SI.ensure(t)===first[i]),"no result was dropped for another");
+  // Large files are let go, the first read first, past 128 MB in all; the last 64 stay.
+  const large=Array.from({length:70},(_,i)=>("unread"+(i+10)+";").repeat(2.4e5));
+  for(const t of large)SI.ensure(t);
+  assert.ok(texts.concat(large.slice(0,6)).every(t=>!SI.cached(t)));assert.ok(large.slice(6).every(t=>SI.cached(t)));
 }
 // 6. Speed: a 400-hole plate.
 {

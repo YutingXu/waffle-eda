@@ -58,17 +58,17 @@ globalThis.WafflePartBody = (() => {
   const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
   // A STEP model is read at its own size, whatever scale the footprint gives it.
   const isScaled = m3 => m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
-  // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a native model.
+  // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
   function fileHolder(project, {m3, item, defM3}) {
-    const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m3.model && m.zlib && m.zlib === m3.zlib);
+    const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m.zlib && m.zlib === m3.zlib);
     return [project?.blobs?.[m3.sha256], item.model3d, defM3, m3].find(holds);
   }
   function paramHeight(item, def) {
     const fp = globalThis.Waffle?.resolveFootprint ? Waffle.resolveFootprint(def, item) : def?.footprint;
     for (const v of [item.height, item.model3d?.height, def?.height, fp?.height]) { const h = parseLength(v); if (h) return h; }
-    for (const src of [item.parameters, def?.parameters, fp?.parameters]) {
-      if (!src || typeof src !== "object") continue;
-      for (const [k, v] of Object.entries(src)) if (HEIGHT_KEYS.includes(String(k).toUpperCase().replace(/[_\s]+/g, " ").trim())) { const h = parseLength(v); if (h) return h; }
+    for (const table of [item.parameters, def?.parameters, fp?.parameters]) {
+      if (!table || typeof table !== "object") continue;
+      for (const [k, v] of Object.entries(table)) if (HEIGHT_KEYS.includes(String(k).toUpperCase().replace(/[_\s]+/g, " ").trim())) { const h = parseLength(v); if (h) return h; }
     }
     return null;
   }
@@ -96,15 +96,20 @@ globalThis.WafflePartBody = (() => {
     if (d?.content !== content) digests.set(holder, d = {content, key: globalThis.WaffleGeometry.textDigest(content) + ":" + content.length});
     return d.key;
   }
-  // holder: {zlib or stepText}, a catalogue's asset or a part's model.
+  const measured = r => ({box: r?.parts?.length && r.bbox ? [...r.bbox] : null, partly: partlyRead(r)});
+  // holder: a catalogue's asset or a part's model, {zlib or stepText} or a reference to a file ({model}, part-models.js).
   function extent(holder, live) {
+    if (!holder.zlib && !holder.stepText) {
+      const shape = globalThis.WafflePartModels?.shape(holder);
+      return shape || !live ? measured(shape) : null;
+    }
     const key = digestOf(holder.zlib || holder.stepText, holder);
     if (!extents.has(key)) {
       if (live) return null;
       let r = null;
       try { const t = holder.stepText || globalThis.WaffleImportFormats?.stepText(holder); r = t ? globalThis.WaffleSTEP.reading(t) : null; } catch { r = null; } // silent: probe. The height tells of a model without an extent.
       if (extents.size >= 512) extents.delete(extents.keys().next().value);
-      extents.set(key, {box: r?.parts?.length && r.bbox ? [...r.bbox] : null, partly: partlyRead(r)});
+      extents.set(key, measured(r));
     }
     return extents.get(key);
   }
@@ -119,7 +124,7 @@ globalThis.WafflePartBody = (() => {
       let reason = null;
       const stands = (side, z) => { if (Number.isFinite(z)) sides[side] = Math.max(sides[side] ?? 0, z); else reason ??= UNREAD; };
       const read = holder => {
-        const e = holder?.zlib || holder?.stepText ? extent(holder, live) : {box: null};
+        const e = holder?.zlib || holder?.stepText || holder?.model ? extent(holder, live) : {box: null};
         if (!e?.box) reason = e ? UNREAD : LATER; else if (e.partly) reason ??= PARTLY;
         return e?.box ? e : null;
       };
@@ -130,7 +135,7 @@ globalThis.WafflePartBody = (() => {
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation) : b.maxZ);
       }
       if (s.m3) {
-        const e = read(fileHolder(project, s));
+        const e = read(fileHolder(project, s) || s.m3);
         if (e) stands(own, top(e, s.m3.offset, s.m3.rotation));
         if (isScaled(s.m3)) reason ??= SCALED;
       }
@@ -159,5 +164,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, modelText, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, modelText, fileHolder, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
 })();

@@ -9,7 +9,7 @@ globalThis.WaffleMCPFolder = (() => {
   const utf8 = new TextDecoder("utf-8", {fatal: true});
   const stepUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
   let opened, writing; // writing: the steps of a new project (initial).
-  // The reader of a project read beside the bound one (args.beside): a product's child.
+  // The reader of a project read beside the bound one (args.beside): a product's child, or the source of a layout block.
   // The bound project's own reader stays as it was, so what is saved next is still planned against it.
   let beside;
 
@@ -342,6 +342,7 @@ globalThis.WaffleMCPFolder = (() => {
     return [{missing: path}];
   }
   const actions = {start, feed, owner, project, refresh, revision_needs: revisionNeeds, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
+    let_go: () => { opened = undefined; return {}; },
     read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, initial_stop:initialStop, template};
   function run(args, body) {
     const action = actions[args.action];

@@ -1,6 +1,6 @@
 /* Full-window Library workspace tab (library-workspace.js, lazy).
    Layout and placement only; all control faces come from app/ui/. */
-.lib-ws {inline-size:100%;block-size:100%;--ui-split-list:204px;background:var(--surface)}
+.lib-ws {inline-size:100%;block-size:100%;--ui-split-list:204px;background:var(--surface);container-type:inline-size}
 .lib-ws-side {overflow:auto;min-block-size:0;padding:var(--s-6) var(--s-4)}
 .lib-ws-inner {min-inline-size:0;min-block-size:0;grid-template-columns:minmax(0,1fr) 1px minmax(240px,var(--ui-split-insp,304px))}
 .lib-ws-main {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0}
@@ -21,6 +21,12 @@
 .lib-ws-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-ws-insp {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:auto}
 .lib-ws-insp > .lib-inspector-body {padding:var(--s-8)}
+/* A tab beside both side bars in a small window: the inspector goes under the table. */
+@container (max-width:559px) {
+  .lib-ws-inner {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,45%)}
+  .lib-ws-inner > .ui-splitter {display:none}
+  .lib-ws-insp {border-block-start:1px solid var(--line)}
+}
 @media (max-width:960px) {
   .lib-ws {grid-template-columns:minmax(0,1fr)}
   .lib-ws-side,.lib-ws > .ui-splitter {display:none}

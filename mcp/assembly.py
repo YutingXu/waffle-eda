@@ -18,7 +18,7 @@ import zlib
 
 from board_runner import APP, HERE, MODULES, ToolLimit
 import commands
-from folder_design import FolderProject, verified_model
+from folder_design import FolderProject, model_path, verified_model
 from folder_files import FolderError, FolderFiles, is_folder_selection
 from foreign_design import resolve_workspace_path
 
@@ -200,11 +200,12 @@ def read_child(au, path, rows, release, models):
             child.read_packs(read, need["packs"], need["assets"])
             made = au.js("assembly_child", {"keys": keys, "working": working, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
             for ref in au.js("assembly_models", {"keys": keys}, modules=FIT)[0]["models"] if models else ():
+                path = model_path(ref["sha256"])
                 try:
-                    packed.append((ref, read(ref["path"])))
+                    packed.append((ref, read(path)))
                 except FolderError as error:
                     # The model is missing or not what its name says. The clearance names the part that has it.
-                    if error.state == "conflict" and list(error.paths) != [ref["path"]]:
+                    if error.state == "conflict" and list(error.paths) != [path]:
                         raise
         for ref, data in packed:
             read_model(au, ref, data)
@@ -223,7 +224,7 @@ def read_model(au, ref, data):
         return
     if encoding == "zlib":
         material = zlib.decompress(material)
-    au.js("assembly_model", ref, material.decode("utf-8", "replace").replace("\0", " "), modules=FIT)
+    au.js("model_shape", ref, material.decode("utf-8", "replace").replace("\0", " "), modules=FIT)
 
 
 def unchanged(au, path, read_set):

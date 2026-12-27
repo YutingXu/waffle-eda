@@ -141,6 +141,7 @@ globalThis.WafflePartChoices = (() => {
   const formatAlternates = choices => usable(choices).slice(1).map(fmtEntry).join("; ");
 
   // ------------------------------------------------------------------ shared compact UI editor
+  // onSave(choices, what) returns true once they are saved: only then are the fields of a new choice emptied.
   function renderEditor(container, opts) {
     const doc = container?.ownerDocument || document, K = globalThis.WaffleUIKit;
     const el = (tag, text, cls, attrs) => {
@@ -204,11 +205,11 @@ globalThis.WafflePartChoices = (() => {
       e.preventDefault();
       const mpn = clean(inputs.mpn.value);
       if (!mpn) { inputs.mpn.focus(); return; }
-      onSave([...list, {
+      if (onSave([...list, {
         id: makeId(), mpn, manufacturer: clean(inputs.manufacturer.value) || undefined,
         supplier: clean(inputs.supplier?.value) || undefined, supplierPn: clean(inputs.supplierPn?.value) || undefined,
         rank: list.length + 1, status: list.length === 0 ? "preferred" : "alternate"
-      }], "add part choice " + mpn);
+      }], "add part choice " + mpn)) form.reset();
     };
     form.append(...Object.values(inputs), Object.assign(K.button("Add choice", {size: "sm"}), {type: "submit"}));
     wrap.append(form);

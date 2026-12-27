@@ -187,7 +187,7 @@ globalThis.WaffleVariantsUI = (() => {
           focusChosen();
         }});
         const box = el("div", null, "variants-confirm");
-        box.append(el("span", "Delete variant “" + v.name + "” and its " + Object.keys(v.parts || {}).length + " part override(s)? Undo restores it."), cancel, go);
+        box.append(el("span", "Delete variant “" + v.name + "” and its " + WaffleI18n.plural(Object.keys(v.parts || {}).length, "part override") + "? Undo restores it."), cancel, go);
         panel.append(box); go.focus(); return;
       }
       const picked = selectedRowObjs();

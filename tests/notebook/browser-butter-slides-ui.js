@@ -20,24 +20,25 @@ module.exports = async function slidesUI(browser) {
     assert.equal(await panelEntry.textContent(), "Slides");
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
 
-    // Quick Search hides argument-only butter.slides.* commands while WaffleKeymap.commands() keeps them all.
+    // Quick Search offers the slide commands that act by themselves while WaffleKeymap.commands() keeps them all.
     await page.locator('.work-menu[data-menu="view"] > summary').click();
     await page.locator('.work-menu[data-menu="view"] [data-action="search"]').click();
     const paletteInput = page.locator("#palette").getByRole("combobox");
     const slideTitles = await page.evaluate(() => {
-      const specs = WaffleButterCatalog.slides.commands, needsArgs = spec => !!WaffleButter.argumentSchema(spec).required?.length;
-      return {zeroArg: specs.filter(spec => !needsArgs(spec)).map(spec => spec.title), withArgs: specs.filter(needsArgs).map(spec => spec.title)};
+      const titles = shown => WaffleButterCatalog.slides.commands
+        .filter(spec => (WaffleKeymap.command("butter.slides." + spec.id).palette !== false) === shown).map(spec => spec.title);
+      return {offered: titles(true), hidden: titles(false)};
     });
-    assert.ok(slideTitles.zeroArg.includes("List slides") && slideTitles.zeroArg.includes("Start slide presentation"));
-    assert.ok(slideTitles.withArgs.includes("Add slide") && slideTitles.withArgs.includes("Go to slide"));
+    assert.ok(slideTitles.offered.includes("Start slide presentation") && slideTitles.offered.includes("Export slides as PDF"));
+    assert.ok(["List slides", "Add slide", "Go to slide"].every(title => slideTitles.hidden.includes(title)));
     await paletteInput.fill(">butter.slides.");
-    // Wait for the filtered results, not just the list: every zero-argument command is offered.
+    // Wait for the filtered results, not just the list: every command that acts by itself is offered.
     await page.waitForFunction(titles => {
       const shown = new Set([...document.querySelectorAll("#palette [role=option]")].map(r => r.textContent.trim()));
       return titles.every(t => shown.has(t));
-    }, slideTitles.zeroArg);
+    }, slideTitles.offered);
     const paletteRows = await page.locator("#palette [role=option]").evaluateAll(rows => rows.map(r => r.textContent.trim()));
-    assert.deepEqual(paletteRows.filter(t => slideTitles.withArgs.includes(t)), [], "argument-only slide commands stay out of Quick Search: " + paletteRows.join(", "));
+    assert.deepEqual(paletteRows.filter(t => slideTitles.hidden.includes(t)), [], "slide commands that only answer a caller stay out of Quick Search: " + paletteRows.join(", "));
     await page.keyboard.press("Escape");
 
     await windowPanel(page, "views");

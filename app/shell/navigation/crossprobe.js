@@ -541,6 +541,9 @@ globalThis.WaffleCrossProbe = (() => {
   // run(hierarchy, current) goes ahead only while current(): a newer request of its kind, or a change of the project, of
   // document docId, of the active document, of the revision or of the selection drops it. Without need, or headless (no
   // worker), run(undefined, current) runs now and compiles what it needs. h: the navigation host (split-follow.js passes its own).
+  // While objects are carried the worker cannot read the design. Unless it had, run(null, current) goes by the names of the
+  // document where they are the project's: with one sheet, or for a highlight on a board.
+  const oneSheet = p => Hier().instancesCached(p).instances.length <= 1;
   function withHierarchy(kind, docId, run, need = true, h = host) {
     const request = requests[kind] = {}, p = h.project(), from = h.docById?.(docId), active = h.currentId();
     const revision = h.revision?.(), selection = String(h.selection?.());
@@ -548,7 +551,10 @@ globalThis.WaffleCrossProbe = (() => {
       h.currentId() === active && h.revision?.() === revision && String(h.selection?.()) === selection;
     if (!need || !globalThis.document?.createElement) return run(undefined, current);
     const ask = (api, retries = 0) => api.request(h).then(r => r.hierarchy, error =>
-      error?.name === "AbortError" && current() && retries < 3 ? ask(api, retries + 1) : Promise.reject(error));
+      error?.name !== "AbortError" || !current() ? Promise.reject(error) :
+        !h.drag?.()?.before ? retries < 3 ? ask(api, retries + 1) : Promise.reject(error) :
+          oneSheet(p) || kind === "highlight" && from?.kind === "pcb" ? null :
+            Promise.reject(Error("The nets of several sheets cannot be read while objects are being moved. Place them first.")));
     Promise.resolve(globalThis.WaffleLiveSchematic || globalThis.WaffleLazy.need("WaffleLiveSchematic"))
       .then(api => current() ? ask(api) : null).then(hierarchy => current() ? run(hierarchy, current) : null)
       .catch(error => {if (current()) h.info(error.message || String(error));});
@@ -606,7 +612,7 @@ globalThis.WaffleCrossProbe = (() => {
       }
       if (probeTarget.parts) { // several parts: every one that is in that document
         const to = p.documents.find(d => d.id === res.docId), ids = mirror(p, host.defs(), fromId, probeTarget.parts, res.docId, hierarchy), found = new Set(ids);
-        Object.assign(res, {ids, label:ids.length + " components", box:to.items.filter(i => found.has(i.id)).reduce((box, i) => C.union(box, C.itemBox(to, host.defs(), i)), null)});
+        Object.assign(res, {ids, label:ids.length + (ids.length === 1 ? " component" : " components"), box:to.items.filter(i => found.has(i.id)).reduce((box, i) => C.union(box, C.itemBox(to, host.defs(), i)), null)});
       }
       return go(res, keyboard, compiledHighlightScope(p, host.defs(), res.net, hierarchy));
     };
@@ -662,7 +668,8 @@ globalThis.WaffleCrossProbe = (() => {
           if (!curInst || !occs.has(curInst)) activateOccurrence(pane.docId, occs.keys().next().value);
         }
       }
-      host.setHighlight(net, resolved?.scope || null);
+      // (No sheet lights a net of a board whose occurrences are not known.)
+      host.setHighlight(net, resolved?.scope || (hierarchy === null && !oneSheet(host.project()) ? new Map() : null));
       host.info("Net " + net + " highlighted. [{query-clear} or a click|A click] on empty canvas clears it.");
       return true;
     }, !carried);

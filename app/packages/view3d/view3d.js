@@ -605,8 +605,9 @@ void main(){
       deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
     // What this board uses stays with it, whatever the importer's shared cache drops.
-    const textModels = new Map(), getModel = text => {
-      const r = same && old.textModels.get(text) || globalThis.WaffleSTEPImport?.cached(text);
+    // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
+    const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
+      const r = known?.get(text) || globalThis.WaffleSTEPImport?.cached(text);
       if (r && r.worker !== "worker-lost") textModels.set(text, r); // that one is asked for again, but not at once
       return r;
     };
@@ -655,7 +656,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
@@ -681,6 +682,7 @@ void main(){
   async function loadBodyMeshes(c, importer, {signal, selected, current, update} = {}) {
     if (c.loadingBodies || !c.pendingBodies.size || signal?.aborted) return;
     c.loadingBodies = true;
+    const away = new Set();
     try {
       const first = selected?.size ? [...c.pendingBodies].sort((a, b) =>
         Number(b[1].some(p => selected.has(p.id))) - Number(a[1].some(p => selected.has(p.id)))) : c.pendingBodies;
@@ -695,6 +697,7 @@ void main(){
           c.model.notes.push(warning);
           c.bodyWarnings.push(warning);
           if (bytes) c.leftOut.set(key, {bytes, warning});
+          else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
           const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
           for (const p of more.parts) c.meshed.parts.push(p);
@@ -707,12 +710,23 @@ void main(){
       const assets = [...first].map(([asset]) => asset);
       await importer.readAssets(assets, {
         signal,
-        readModel: ({ownerId, model}) => {
+        readModel: asset => {
+          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal});
+          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // The files that could not be read from the project folder are asked for again: one that was away may be back.
+  function readAgain(c) {
+    if (!c?.awayBodies.size || c.loadingBodies) return false;
+    for (const [asset, {parts, warning}] of c.awayBodies) {
+      c.pendingBodies.set(asset, parts);
+      for (const list of [c.bodyWarnings, c.model.notes]) list.splice(list.indexOf(warning), 1);
+    }
+    c.awayBodies.clear();
+    return true;
   }
   const VIEW_LAYERS = ["Top", "Bottom", "Top mask", "Bottom mask", "Silk", "Bottom silk"];
   const BARRELS_KEY = "__barrels__";
@@ -1036,6 +1050,7 @@ void main(){
     // The pane's board can change: each board keeps its own fold, and one without bend lines is flat.
     const fold = {t: 0, anim: null, board: null, project: null}, folds = new Map();
     let foldSrc = null;
+    const foldNotes = () => { const notes = foldPlan()?.notes || []; return notes.map((_, i) => Waffle.units.told(notes, i, displayUnit())); };
     const foldPlan = () => { try { return globalThis.WaffleFlexFold.plan(foldSrc.d, new Map((foldSrc.project?.library || []).map(x => [x.id, x]))); } catch { return null; } };
     const foldLabel = to => { foldBtn.setAttribute("aria-pressed", String(to > 0)); foldBtn.textContent = to > 0 ? "Unfold" : "Fold"; };
     function foldBoard(d, project, has) {
@@ -1106,13 +1121,14 @@ void main(){
       const n = res.findings.length;
       const touches = f => ["collision", "board", "self", "enclosure-collision"].includes(f.kind), hasClearance = !res.findings.every(touches);
       const encGap = C.resolveEnclosure(d).enc ? (d.mcad?.enclosure?.gap ?? 1) : 0;
-      const gaps = [...new Set(rules.map(r => r.gap + " / " + r.vertical))];
-      const what = gaps.length > 1 ? "closer than their rules allow" : gaps.length ? "closer than " + gaps[0] + " mm" : encGap > 0 ? "touching / " + encGap + " mm enclosure" : "touching";
+      const len = mm => Waffle.units.format(mm, displayUnit());
+      const gaps = [...new Set(rules.map(r => Waffle.units.value(r.gap, displayUnit()) + " / " + len(r.vertical)))];
+      const what = gaps.length > 1 ? "closer than their rules allow" : gaps.length ? "closer than " + gaps[0] : encGap > 0 ? "touching / " + len(encGap) + " enclosure" : "touching";
       const noun = hasClearance ? (n === 1 ? "clearance issue" : "clearance issues") : (n === 1 ? "collision" : "collisions");
       const found = " (" + what + ")" + (res.folded ? " folded " + Math.round(fold.t * 100) + " %" : "");
       const idle = !n && rules.length && globalThis.WaffleFlexFold?.hasBends(d) && rules.every(r => r.fold === (res.folded ? "flat" : "folded"));
       coll.text = idle ? "Collisions not checked: no Component Clearance rule covers the " + (res.folded ? "folded" : "flat") + " board"
-        : (n ? n + " " + noun + found + ": " + res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + f.actual.toFixed(2) + " mm")).join(", ") + (n > 4 ? " …" : "")
+        : (n ? n + " " + noun + found + ": " + res.findings.slice(0, 4).map(f => f.a.ref + " ↔ " + (f.b?.ref || f.enclosure || "board") + (touches(f) ? "" : " " + Waffle.units.readout(f.actual, displayUnit(), 2))).join(", ") + (n > 4 ? " …" : "")
           : "No collisions" + found) + C.leftOut(res.unassessed) + " · " + res.stats.ms.toFixed(0) + " ms";
       colorsDirty = true; hudText(); invalidate();
     }
@@ -1120,7 +1136,7 @@ void main(){
       coll.on = on; collBtn.setAttribute("aria-pressed", String(on)); collBtn.classList.toggle("is-on", on);
       if (!on) { coll.ids = new Set(); coll.findings = []; coll.text = ""; colorsDirty = true; hudText(); invalidate(); return Promise.resolve(null); }
       const L = globalThis.WaffleLazy, ready = globalThis.WaffleCollision3D ? Promise.resolve() : L ? L.need("WaffleCollision3D") : Promise.reject(Error("unavailable"));
-      return ready.then(() => { runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
+      return ready.then(() => { if (readAgain(cache.get(docOf()))) refresh(); runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
     }
     const collisionsSoon = () => { if (!coll.on || !visible()) return; clearTimeout(coll.timer); coll.timer = setTimeout(runCollisions, fold.anim ? 120 : 0); };
     // The folded STEP export, read back with the STEP reader and shown instead of the live model.
@@ -1155,8 +1171,8 @@ void main(){
         const parts = res.parts.map((g, i) => ({kind: "preview", name: "STEP " + i, color: g.color, matrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), positions: g.positions, normals: g.normals, indices: g.indices}));
         scene = buildScene({parts}); scene.notes = out.notes; scene.thickness = foldSrc?.c.model.board.thickness || 1.6; R.upload(scene); colorsDirty = true;
         const b = res.bbox || [0, 0, 0, 0, 0, 0];
-        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + " solids · " + (out.stats.entities || 0) + " entities · " + (out.text.length / 1024).toFixed(0) + " KB · " +
-          [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(1)).join(" × ") + " mm · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
+        preview = {t, text: "STEP preview, folded " + Math.round(t * 100) + " % · " + (res.stats.solids || 0) + (res.stats.solids === 1 ? " solid" : " solids") + " · " + (out.stats.entities || 0) + (out.stats.entities === 1 ? " entity" : " entities") + " · " + (out.text.length / 1024).toFixed(0) + " KB · " +
+          [0, 1, 2].map(k => Waffle.units.reading(b[k + 3] - b[k], displayUnit(), 1)).join(" × ") + " " + displayUnit() + " · " + Math.round(now() - t0) + " ms", stats: res.stats, bbox: res.bbox, notes: out.notes, solids: res.stats.solids, bytes: out.text.length};
         if (editCtrl?.mode?.()) editCtrl.setMode(null);
         editCtrl?.onSceneRebuild?.();
         hudText(); fit(); invalidate();
@@ -1271,7 +1287,7 @@ void main(){
         const fs = K.slider({value: fold.t, min: 0, max: 1, step: 0.01, label: "Fold sequence", output: v => Math.round(v * 100) + " %", onInput: v => setFold(v, false)});
         const previewButton = small(preview ? "Back to the live model" : "Preview folded STEP", "Write the STEP export at this fold (fully folded when flat) and show it read back", () => { command("view3d-step-preview"); renderPop(); }, "preview");
         previewButton.setAttribute("aria-pressed", String(!!preview));
-        const notes = foldPlan()?.notes || [];
+        const notes = foldNotes();
         body.push(section("Rigid-flex", K.propRow("Fold", fs), ...(notes.length ? [K.notice({tone: "warning", items: notes})] : []), buttons(previewButton)));
       }
       const shortcut = globalThis.WaffleKeymap?.hintKey?.("measure", "pcb"), measureLabel = "Measure the distance between two points";
@@ -1289,8 +1305,8 @@ void main(){
     }
     function statsText() {
       const s = stats();
-      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + " bodies · " +
-        s.draws + " draws · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
+      return "GPU " + (s.gpuBytes / 1048576).toFixed(2) + " MB · " + Math.round(s.triangles / 1000) + "k triangles · " + s.batches + (s.batches === 1 ? " body" : " bodies") + " · " +
+        s.draws + (s.draws === 1 ? " draw" : " draws") + " · " + s.frameMs.toFixed(1) + " ms · WebGL" + s.webgl + (s.samples ? " · MSAA ×" + s.samples : "");
     }
 
     // ---- scene
@@ -1500,7 +1516,7 @@ void main(){
         editCtrl?.onSceneRebuild?.();
         if (!cam || !same) { cam = initialCamera(c); savedCam = cam; }
         if (clip) clip.pos = Math.max(scene.box[clip.axis === "x" ? 0 : 1], Math.min(scene.box[clip.axis === "x" ? 3 : 4], clip.pos));
-        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + " components");
+        canvas.setAttribute("aria-label", "3D view of " + (d.name || "the board") + ": " + scene.parts.length + (scene.parts.length === 1 ? " component" : " components"));
         span?.ready(); span?.end("completed"); span = null;
         if (openingSpan && completeScene()) readyOpening();
         invalidate(); collisionsSoon();
@@ -1781,8 +1797,8 @@ void main(){
       if (hover) { const it = docOf()?.items?.find(i => i.id === hover.id); hud.textContent = [hover.ref, it?.value, hover.side, hover.boundsOnly ? "model box" : "", coll.ids.has(hover.id) ? "collides" : ""].filter(Boolean).join(" · "); return; }
       const warnings = (built.mesh?.layers && wantLayers() ? built.mesh.layerWarnings : []).concat(built.mesh?.bodyWarnings || []);
       // What the fold could not do as drawn; the view options list all of it.
-      const bends = !preview && fold.t > 0 && foldSrc && foldPlan()?.notes || [], more = bends.length - 1;
-      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + " more shapes could not be displayed." : warnings[0],
+      const bends = !preview && fold.t > 0 && foldSrc ? foldNotes() : [], more = bends.length - 1;
+      const text = preview ? preview.text : coll.text || [warnings.length > 1 ? warnings[0] + " " + (warnings.length - 1) + (warnings.length - 1 === 1 ? " more shape" : " more shapes") + " could not be displayed." : warnings[0],
         more > 0 ? bends[0] + " View lists " + more + " more " + (more === 1 ? "note" : "notes") + " on bends." : bends[0]].filter(Boolean).join(" ");
       const busy = !text && showProgress && pendingText();
       if (!busy) { hud.textContent = text; return; }
@@ -2071,6 +2087,7 @@ void main(){
       refresh(); invalidate();
       collisionsSoon();
     }
+    const powerChanged = () => { if (visible()) readAgain(cache.get(docOf())); visibilityChanged(); };
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       // Observation starts after the synchronous opening draw. Redraw only
       // if the viewport changed or drawing was suspended while it was hidden.
@@ -2081,8 +2098,8 @@ void main(){
       visibilityChanged();
     }) : null;
     ro?.observe(stage);
-    const offPower = globalThis.WafflePower?.onChange?.(visibilityChanged);
-    if (!offPower) document.addEventListener?.("visibilitychange", visibilityChanged);
+    const offPower = globalThis.WafflePower?.onChange?.(powerChanged);
+    if (!offPower) document.addEventListener?.("visibilitychange", powerChanged);
     const offTheme = globalThis.WafflePCBAppearance?.onChange?.(() => invalidate());
     const onTheme = () => { colorsDirty = true; invalidate(); };
     globalThis.addEventListener?.("atrium-theme", onTheme);
@@ -2160,7 +2177,7 @@ void main(){
       previewPending = null; previewController?.abort();
       ro?.disconnect(); offPower?.(); offTheme?.(); offShortcuts?.();
       globalThis.removeEventListener?.("blur", cancelInput);
-      if (!offPower) document.removeEventListener?.("visibilitychange", visibilityChanged);
+      if (!offPower) document.removeEventListener?.("visibilitychange", powerChanged);
       globalThis.removeEventListener?.("atrium-theme", onTheme);
       globalThis.removeEventListener?.("atrium-kicad-models-change", modelsChanged);
       canvas.removeEventListener("webglcontextlost", onLost); canvas.removeEventListener("webglcontextrestored", onRestored);

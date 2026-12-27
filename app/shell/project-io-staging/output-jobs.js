@@ -700,12 +700,9 @@ globalThis.WaffleOutputJobs = (() => {
         summary: count(r.stats.records, "test point") + ", " + count(r.stats.nets, "net") + ", format check passed"};
     }),
     pdf(ctx, opt) {
-      // WafflePrint.exportPDF (print.js: schematic sheets and board layer sets
-      // drawn by the editor's renderer), else a WafflePDF entry point.
-      const Pr = globalThis.WafflePrint, P = globalThis.WafflePDF;
-      if (!P && !Pr) return {files: [], warnings: [], status: "skipped", message: "The PDF module is not loaded in this build.", summary: "skipped"};
-      const fn = typeof Pr?.exportPDF === "function" ? Pr.exportPDF.bind(Pr) : [P?.export, P?.build, P?.exportPDF].find(f => typeof f === "function")?.bind(P);
-      if (!fn) return {files: [], warnings: [], status: "skipped", message: "PDF output needs the print module (print.js).", summary: "skipped"};
+      // print.js: schematic sheets and board layer sets drawn by the editor's renderer.
+      const Pr = globalThis.WafflePrint;
+      if (!Pr) return {files: [], warnings: [], status: "skipped", message: "PDF output needs the print module (print.js).", summary: "skipped"};
       const base = opt.name ? expand(opt.name, ctx.vars).replace(/\.pdf$/i, "") : safe(ctx.vars.project);
       const finish = r => {
         const items = (Array.isArray(r) ? r : [r]).filter(Boolean).map((x, i) => x instanceof Uint8Array || str(x)
@@ -715,7 +712,7 @@ globalThis.WaffleOutputJobs = (() => {
       const o = {attachments:!!(ctx.preparePDF || globalThis.WaffleNetlistText), ...opt, date: ctx.date, title: ctx.project.name, board: covered(ctx).board?.id, signal: ctx.signal};
       if (ctx.namedBoard) o.documents = ctx.project.documents.filter(covered(ctx).hasDocument).map(d => d.id);
       delete o.name;
-      const r = ctx.preparePDF && Pr?.preparePDF ? Pr.preparePDF(ctx.project,o,ctx.pdfProviders) : fn(ctx.project,o);
+      const r = ctx.preparePDF ? Pr.preparePDF(ctx.project,o,ctx.pdfProviders) : Pr.exportPDF(ctx.project,o);
       return r && typeof r.then === "function" ? {pending: r.then(finish)} : finish(r);
     },
     drawing(ctx, opt) {

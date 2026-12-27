@@ -130,6 +130,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(made[1], /ENGINE\s+RULES$/, "a worker started once the engine has loaded carries it");
     session.worker.close();
     for (const answer of await Promise.all(answers)) assert.equal(answer.cancelled, true);
+    // Two checks that begin together both get a worker: the first lets go of the source text once it has its own.
+    delete G.WaffleDRCWorkerSource; made.length = 0;
+    G.WaffleLazy = {release(name) { delete G[name]; }, need: async name => G[name] = "RULES"};
+    const failed = [];
+    for (const operation of ["online", "online"]) WaffleLivePourClient.check(board, defs, project, () => true, {operation}).catch(error => failed.push(error.message));
+    await new Promise(done => setImmediate(done));
+    assert.deepEqual([made.length, failed], [2, []]);
   }
   console.log("PASS live-pour-messages: worker replies stay within 128 KB a message, copper exact");
 }, {exit: true});

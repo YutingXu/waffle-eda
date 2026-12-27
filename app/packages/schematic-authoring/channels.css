@@ -5,7 +5,7 @@
   position:absolute;
   z-index:var(--z-float);
   box-sizing:border-box;
-  inline-size:min(var(--properties),calc(100% - 2 * var(--s-8)));
+  inline-size:min(var(--properties-default),calc(100% - 2 * var(--s-8)));
   max-block-size:calc(100% - 2 * var(--s-8));
   overflow:auto;
   overscroll-behavior:contain;
@@ -16,6 +16,10 @@
    so every segment keeps room for its label. */
 @container (width < 290px) {
   .sch-channels-card .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
+}
+/* A touch stepper in the card of the smallest window does too: its two buttons leave the value no room beside a caption. */
+@media (any-pointer:coarse) {
+  @container (width < 200px) {.sch-channels-card .ui-prop-row:has(> .ui-stepper) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}}
 }
 /* The repeater (K.popover): the body scrolls; its warnings and footer stay below it. Its nets are two even columns. */
 .sch-channels-card:has(> .sch-channels-body) {display:flex;flex-direction:column;overflow:hidden}

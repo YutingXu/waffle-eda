@@ -48,7 +48,7 @@ exports.activate = function (api, context) {
     await api.ui.setPanel("netColours", [
       {type: "text", text: "Click a preset to colour its nets on " + doc.name + ". You review the change; it is one undo step.", muted: true},
       {type: "table", rowCommand: "netColours.apply", columns: [{key: "name", title: "Preset"}, {key: "nets", title: "Nets", align: "right"}, {key: "example", title: "For example"}], rows},
-      {type: "kv", rows: [["Coloured by a preset", Object.keys(applied).length + " nets"]]},
+      {type: "kv", rows: [["Coloured by a preset", Object.keys(applied).length + (Object.keys(applied).length === 1 ? " net" : " nets")]]},
       {type: "buttons", items: [{label: "Clear preset colours", command: "netColours.clear"}, {label: "Refresh", command: "netColours.show"}]}
     ]);
   }

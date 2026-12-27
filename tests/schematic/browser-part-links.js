@@ -95,6 +95,28 @@ module.exports = async function partLinks(browser) {
     await field.waitFor();
     await field.fill(TEXT_URL); await field.press("Enter");
     assert.equal(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).url, at), TEXT_URL, "a URL can be added in Properties");
+
+    // A refusal by the host is reported for every link: a row of Properties, a text of the sheet, a run of a rich text.
+    const refused = async (name, open) => {
+      await page.evaluate(() => { WaffleHost.openURL = () => Promise.reject(Error("The link could not be opened.")); WaffleNavHost.info("-"); });
+      await open();
+      await page.waitForFunction(() => document.querySelector("#status").textContent === "The link could not be opened.", null, {timeout: 3000}).catch(() => assert.fail(name + ": the refusal is not reported"));
+    };
+    const follow = ({x, y}) => async () => { await page.keyboard.down("ControlOrMeta"); await page.mouse.click(x, y); await page.keyboard.up("ControlOrMeta"); };
+    await refused("a row", () => page.getByRole("link", {name: /^Open link \(/}).click());
+    await refused("a text", follow(point));
+    const run = await page.evaluate(async ({id, href}) => {
+      const H = WaffleNavHost, d = H.doc(), {x, y} = d.items.find(i => i.id === id), R = await WaffleLazy.need("WaffleRichText").then(() => WaffleRichText);
+      const note = {id: "rich", kind: "textframe", x: x - 30, y: y + 2, w: 60, h: 16, size: 3, border: false, text: "Rich link", richText: {font: "sans", blocks: [{style: "paragraph", runs: [{type: "text", text: "Rich link", href}]}]}};
+      H.edit(() => { d.items.push(note); }, "Rich text");
+      for (let dx = 0; dx < 60; dx += .25) for (let dy = 0; dy < 16; dy += .25) {
+        const w = [note.x + dx, note.y + dy];
+        if (R.hit(H.project(), d, note, w)?.r?.href && H.hitAt(w) === note) { const r = H.canvas().getBoundingClientRect(), s = H.view().worldToScreen(w); return {x: s[0] + r.left + 2, y: s[1] + r.top + 2}; }
+      }
+      return null;
+    }, {id: at, href: TEXT_URL});
+    assert.ok(run, "the rich text's link can be hit");
+    await refused("a rich text", follow(run));
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 };

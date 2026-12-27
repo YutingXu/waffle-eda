@@ -10,10 +10,12 @@
 //      and the GPU board layer's view stays exactly under the overlay canvas.
 //   4. Dragging a document tab to the left, top or bottom edge splits there; the preview is the pane it
 //      fills; dragover handlers stay cheap.
+//   5. A dragged dock edge restyles what it sizes, not the page, and its size comes back before first paint.
 // Run: node tests/editor/browser-dock-beta.cjs   (CHROME=/path/to/chrome to choose the browser)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {resizeWindow} = require("../support/dialog-geometry.cjs");
 const {pathToFileURL} = require("node:url");
 
 async function dockBeta(browser) {
@@ -115,6 +117,13 @@ async function dockBeta(browser) {
       return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
     });
     assert.equal(exportFits, true, "the wide Messages Export menu fits inside the viewport");
+    // A window made smaller hides its button behind ⋯, and the menu with it; both come back together.
+    const exportAt = () => page.locator(".msg-export-items").evaluate(menu => { const r = menu.getBoundingClientRect(); return [r.left, r.top].map(Math.round); });
+    const exportOpened = await exportAt();
+    const size = page.viewportSize();
+    await resizeWindow(page, {width: 770, height: 500});
+    await resizeWindow(page, size);
+    assert.deepEqual(await exportAt(), exportOpened, "the Export menu comes back beside its button");
     await exportSummary.click();
     // Columns: drag a divider, double-click to fit, hide and show from the header's context menu; kept per user.
     const widths = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll(".msg-grid thead th")].map(t => [t.className.replace("msg-col-", ""), Math.round(t.getBoundingClientRect().width)])));
@@ -508,6 +517,57 @@ async function dockBeta(browser) {
   }
 }
 
+const SIDE_DEFAULTS = {1440: [230, 331], 900: [170, 200], 700: [150, 176]}; // style.css: a share of the window, then two fixed steps
+async function dockEdges(browser) {
+  for (const [width, defaults] of Object.entries(SIDE_DEFAULTS)) {
+    const context = await browser.newContext({viewport: {width: +width, height: 900}}), page = await context.newPage();
+    const open = async () => {
+      await page.goto(pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href);
+      await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
+    };
+    const sizes = () => page.evaluate(() => {
+      const box = id => document.getElementById(id)?.getBoundingClientRect();
+      return [box("navigator").width, box("properties").width, box("dock-bottom")?.height || 0].map(Math.round);
+    });
+    try {
+      await open();
+      assert.deepEqual((await sizes()).slice(0, 2), defaults, "the side bars start at their default widths in a " + width + " px window");
+      await page.evaluate(async () => {
+        for (const d of document.querySelectorAll("dialog[open]")) d.close();
+        await WaffleLazy.need("WaffleDock");
+        WaffleDock.moveTo("components", {area: "bottom", mode: "end"});
+      });
+      for (const [edge, index, dx, dy] of [["left", 0, 40, 0], ["right", 1, -40, 0], ["bottom", 2, 0, -40]]) {
+        const before = (await sizes())[index], b = await page.locator(".dock-sash-" + edge).boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        await page.mouse.move(x, y); await page.mouse.down(); await page.waitForTimeout(100);
+        await browser.startTracing(page, {categories: ["devtools.timeline"]});
+        for (let i = 1; i <= 8; i++) {await page.mouse.move(x + dx * i / 8, y + dy * i / 8); await page.waitForTimeout(20);}
+        const styled = JSON.parse((await browser.stopTracing()).toString()).traceEvents.filter(e => e.name === "UpdateLayoutTree").map(e => e.args.elementCount || 0);
+        await page.mouse.up();
+        // (One step may bring the active bar's More tools button.)
+        assert.ok(styled.length >= 4 && styled.filter(n => n > 100).length <= 1, "a step of the " + edge + " edge restyles the page: " + styled.join(" "));
+        assert.equal((await sizes())[index], before + 40, "the " + edge + " edge follows the pointer");
+      }
+      const saved = await sizes();
+      await page.waitForFunction(h => JSON.parse(localStorage.getItem("atrium.prefs"))?.values?.["workbench.layout"]?.sizes?.bottom === h, saved[2]);
+      for (const [name, folded] of [["hide-left", [0, 1]], ["hide-right", [1, 0]], ["dock-zen", [0, 0]]]) {
+        await page.evaluate(name => document.body.classList.add(name), name);
+        assert.deepEqual((await sizes()).slice(0, 2), saved.slice(0, 2).map((w, i) => w * folded[i]), name + " folds a resized side bar");
+        await page.evaluate(name => document.body.classList.remove(name), name);
+      }
+      // Without dock.js, only what index.html does before the first paint is left.
+      await context.route("**/workbench/dock.js", route => route.abort(), {times: 1});
+      await open();
+      assert.deepEqual((await sizes()).slice(0, 2), saved.slice(0, 2), "the saved widths are there before dock.js at " + width + " px");
+      await open();
+      await page.waitForFunction(() => document.getElementById("dock-bottom")?.getBoundingClientRect().height);
+      assert.deepEqual(await sizes(), saved, "a reload keeps every size at " + width + " px");
+    } finally { await context.close(); }
+  }
+  console.log("browser-dock-beta: dock edges ok");
+}
+
 module.exports = dockBeta;
 
 async function main() {
@@ -520,7 +580,7 @@ async function main() {
     return;
   }
   const browser = await chromium.launch({headless: true, executablePath, args: ["--allow-file-access-from-files"]});
-  try { await dockBeta(browser); }
+  try { await dockBeta(browser); await dockEdges(browser); }
   finally { await browser.close(); }
 }
 

@@ -33,7 +33,7 @@ globalThis.WaffleEditorKeyDialogs = (() => {
       const value=editing?U.parse(custom.value,unit):Number(step.value);
       if(!Number.isFinite(value))return refuse("Enter a spacing such as "+(unit==="mil"?"5mil":"0.1mm")+".");
       if(!editing && value===current && (value<min || value>max))return;
-      if(value<min)return refuse(board?"The snap grid must be at least "+U.format(min,"mm")+".":"The snap grid must be at least 1mil (0.0254mm).");
+      if(value<min)return refuse(board?"The snap grid must be at least "+U.format(min,unit)+".":"The snap grid must be at least 1mil (0.0254mm).");
       if(value>max)return refuse("This spacing is too large.");
       apply(value,editing ? entry : undefined);
     }

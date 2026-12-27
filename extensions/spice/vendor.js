@@ -59,12 +59,6 @@
     return out;
   }
 
-  function sha256Hex(str) {
-    if (globalThis.WaffleSHA256?.text) return globalThis.WaffleSHA256.text(str);
-    try { if (typeof require === "function") return require("node:crypto").createHash("sha256").update(String(str ?? "")).digest("hex"); } catch {}
-    return "";
-  }
-
   // Extract vendor pin-order comments immediately preceding a .subckt card (key=desc, TI/PSpice ladder, inline pin order).
   function extractCommentHints(commentLines, ports) {
     const hints = {};
@@ -296,7 +290,7 @@
     return {
       ok: true, encrypted: false, dialect: top[1] > 0 ? top[0] : "spice",
       engine: needsFullEngine ? "ngspice-wasm" : "builtin",
-      sha256: options.hash === false ? "" : sha256Hex(raw), file: options.file || "",
+      file: options.file || "",
       subckts, models, firstSubckt: subckts[0] || null, firstModel: models[0] || null,
       rewrites, warnings, stripped, unsupported,
       text: outLines.join("\n") + (outLines.length ? "\n" : "")
@@ -316,7 +310,7 @@
     return Object.keys(map).length ? map : null;
   }
 
-  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, uniqueSymbolPins, parseKicadSimPins, sha256Hex, joinCards, splitTokens, FORBIDDEN_CARD, CTRL_RE, LIMITS};
+  const api = {importText, detectEncrypted, extractCommentHints, suggestPinMap, uniqueSymbolPins, parseKicadSimPins, joinCards, splitTokens, FORBIDDEN_CARD, CTRL_RE, LIMITS};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpiceVendor = api;
 })();

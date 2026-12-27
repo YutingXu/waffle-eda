@@ -760,7 +760,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
   }
   const emptyShell = value => Array.isArray(value) ? !value.length : object(value) && Object.values(value).every(emptyShell);
-  function metadataEdits(base, doc, before) {
+  function metadataEdits(base, doc, before, state, blobs) {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
     const earlier = new Map();
@@ -783,7 +783,7 @@ globalThis.WaffleFormat2Model = (() => {
     const visible = beforeSettings ?? {...documentDefaults(doc.kind),...saved};
     const values = retainedValue(saved,visible,nextSettings);
     const prior = priorMembers(base, earlier.values());
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior);
+    const rows = memberRecords(values, subdocuments, doc.id, allocate, state, blobs, prior);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
       const raw = earlier.get(row.id);
@@ -806,7 +806,7 @@ globalThis.WaffleFormat2Model = (() => {
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
   // does not load this model (the folder session retries with whole records).
   const staleTable=()=>new F.FormatError("table-edit-stale","The saved table changed before the cell edit could be applied.");
-  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state} = {}) {
+  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state, blobs} = {}) {
     if (doc && doc.id !== base.header.id || settingsBefore && settingsBefore.id !== base.header.id)
       fail("The edit belongs to a different document.");
     let tail = base.tailOrder;
@@ -891,7 +891,7 @@ globalThis.WaffleFormat2Model = (() => {
         const changed = retainedValue(prior ?? absent, baseline ?? absent, sheet ?? absent);
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
-      const metadata = metadataEdits(base, doc, settingsBefore);
+      const metadata = metadataEdits(base, doc, settingsBefore, state, blobs);
       if (unverified.size || acceptedBases) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {

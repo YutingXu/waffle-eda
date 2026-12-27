@@ -25,7 +25,7 @@
 .pane-caption i {flex:none;width:6px;height:6px;border-radius:50%;background:var(--line-strong)}
 .split-pane.is-active .pane-caption i {background:var(--accent)}
 
-.split-sash {flex:none;position:relative;z-index:4;width:4px;margin:0 -1px;background:var(--app);cursor:col-resize;touch-action:none}
+.split-sash {flex:none;position:relative;z-index:4;width:4px;margin:0 -1px;background:var(--app);cursor:col-resize}
 .split-down>.split-sash {width:auto;height:4px;margin:-1px 0;cursor:row-resize}
 
 /* The tab drop preview: editor.js sets its box (in the window) to exactly the pane the document will fill. */

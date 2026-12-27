@@ -714,7 +714,7 @@ namespace Waffle.Windows
             }
             request.TryGetValue("extensions", out var requested);
             var types = picking ? Policy.Extensions(requested) : translators.OpenTypes(requested);
-            if (picking && (types == null || types.Count == 0 || !types.TrueForAll(Policy.ExchangeInputs.Contains)))
+            if (picking && (types == null || types.Count == 0 || !types.TrueForAll(Policy.ImportTypes.Contains)))
             { Reply(id, null, "Unrecognised exchange file type."); return; }
             if (types.Count == 0) { Reply(id, null, "The import formats could not be loaded."); return; }
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
@@ -937,7 +937,7 @@ namespace Waffle.Windows
         {
             var filename = Policy.BaseName(Str(request, "name") ?? "");
             var ext = Policy.Extension(filename);
-            if (!Policy.ExchangeOutputs.Contains(ext) && filename != "waffle-diagnostics.json") { Reply(id, null, "Unrecognised save type."); return; }
+            if (!Policy.ExportTypes.Contains(ext)) { Reply(id, null, "Unrecognised save type."); return; }
             byte[] payload;
             var text = Str(request, "text");
             var data = Str(request, "data");

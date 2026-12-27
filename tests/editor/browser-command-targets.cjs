@@ -72,14 +72,10 @@ async function opened(browser) {
       WaffleNavHost.canvas().focus(); return WaffleNavHost.doc().kind === k && document.activeElement === WaffleNavHost.canvas();
     }, kind);
   };
-  const select = async ids => {
-    // A change first, so that controls which joined the page since the last one are brought up to date too.
-    await page.evaluate(() => {WaffleNavHost.select([WaffleNavHost.doc().items[0]?.id]); WaffleNavHost.flushChrome();});
-    return page.waitForFunction(ids => {
+  const select = ids => page.waitForFunction(ids => {
     if (String(WaffleNavHost.selection()) !== String(ids)) { WaffleNavHost.select(ids, ids[0]); WaffleNavHost.flushChrome(); return false; }
     return true;
-    }, ids, {polling:60});
-  };
+  }, ids, {polling:60});
   const at = p => page.evaluate(p => {const c = WaffleNavHost.canvas().getBoundingClientRect(), s = WaffleNavHost.view().worldToScreen(p); return [c.left + s[0], c.top + s[1]];}, p);
   const items = () => page.evaluate(() => WaffleNavHost.doc().items.map(i => i.id));
   return {page, errors, setup, select, at, items, selection:() => page.evaluate(() => [...WaffleNavHost.selection()].sort())};
@@ -109,6 +105,14 @@ const RUN = async ([action, param]) => {
   return {changed:JSON.stringify([H.doc().items, H.selection()]) !== before, said:document.querySelector("#status").textContent, dialog:!!document.querySelector("dialog[open]")};
 };
 
+// A menu row that joins late, as a lazy module's does, has its state in the next frame: every row is put in again.
+const LATE = async actions => {
+  const rows = () => [...document.querySelectorAll(".menubar [data-action]")].filter(b => actions.includes(b.dataset.action));
+  for (const b of rows()) {const late = b.cloneNode(true); late.disabled = false; b.replaceWith(late);}
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return rows().map(b => [b.dataset.action, !b.disabled]);
+};
+
 async function commands(h) {
   const seen = new Set(), asked = new Set();
   for (const [kind, all, mixed] of [["pcb", PCB, ["part", "part2", "track", "pour", "string"]], ["schematic", SCH, ["part", "part2", "wire", "text"]]]) {
@@ -118,6 +122,10 @@ async function commands(h) {
     const params = new Map(await h.page.evaluate(kind => WaffleKeymap.commands().filter(c => c.needs && c.whenTest?.({kind, tool:"select"}, true) !== false).map(c => [c.action, c.param]), kind)), actions = [...params.keys()];
     assert.deepEqual(actions.filter(a => !ALLOWED[a]), [], kind + ": commands this test does not know");
     for (const a of actions) asked.add(a);
+    await h.select([]);
+    const late = await h.page.evaluate(LATE, actions);
+    assert.ok(late.length > 10, kind + ": rows that joined late: " + late);
+    for (const [action, enabled] of late) assert.equal(enabled, ALLOWED[action]([]), kind + " late row " + action + ": enabled");
     for (const ids of states) {
       const chosen = ids.map(id => all.find(i => i.id === id)), name = kind + " [" + ids + "] ";
       await h.select(ids);

@@ -159,7 +159,7 @@ function carriedModels(project, doc) {
   assert.equal(board.bodyModels.length, 1 + clip.bodyModels.length, "each model once");
   const block = WaffleBlocks.capture(doc, defsOf(project), [-1e4, -1e4], [1e4, 1e4], "All"), empty = A.project("Block", []), at = empty.documents.find(d => d.kind === "pcb") || (empty.documents.push(A.sheet("pcb", "B")), empty.documents.at(-1));
   const plan = WaffleBlocks.prepare(empty, block, [0, 0]);
-  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, block); at.items.push(...plan.items); at.outline = doc.outline;
+  empty.library.push(...plan.library); WaffleBodyModels.add(at, plan.items, plan.models); at.items.push(...plan.items); at.outline = doc.outline;
   assert.equal(modelsOf(empty, at).length, modelsOf(project, doc).length, "a block brings the models of its parts");
   // A panel of two boards that name different models with one id, turned over and rotated: each body where its board has it.
   const own = A.clone(project), left = own.documents.find(d => d.id === doc.id);
@@ -185,17 +185,25 @@ function carriedModels(project, doc) {
 
 // A STEP file attached to a part is what every output shows, whatever bodies the import gave the part or its footprint.
 function attachedModel(given) {
-  const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def), routes = {}, saved = globalThis.WaffleButter;
+  const routes = {}, saved = globalThis.WaffleButter;
   globalThis.WaffleButter = {...saved, register: (name, handlers) => { routes[name] = handlers; }};
   try { require(require("../support/app-source-paths.cjs").appFile("design-drop-service.js")); } finally { globalThis.WaffleButter = saved; }
-  const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}), users = doc.items.filter(i => i.def === def.id);
-  users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
-  def.footprint.bodies3d = A.clone(part.bodies3d);
-  const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
-  WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
-  A.validate(project);
-  const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
-  assert.deepEqual(shown.map(p => p.model?.text === text), users.map(() => true));
+  for (const comment of ["plate", "plaqu\u00e9"]) {
+    const project = structuredClone(given), doc = project.documents[0], part = doc.items.find(i => i.bodies3d), def = project.library.find(d => d.id === part.def);
+    const plate = {...A.sheet("pcb", "B"), outline: [[0, 0], [2, 0], [2, 2], [0, 2]]}, text = S.export({name: "Plate", documents: [plate], library: []}, plate, {components: false}).replace("DATA;", "DATA; /* " + comment + " */"), users = doc.items.filter(i => i.def === def.id);
+    users.push({...A.clone(part), id: "own", x: 5, model3d: {file: "own.step", stepText: "ISO-10303-21;"}}); doc.items.push(users.at(-1));
+    def.footprint.bodies3d = A.clone(part.bodies3d);
+    const {ops} = routes.drop["attach-model"]({documentId: doc.id, partId: part.id}, {project, services: {native: {file: {name: "plate.step", data: btoa(text)}}}});
+    WaffleProposal.apply(project, WaffleProposal.guarded(project, "butter.drop.attach-model", ops));
+    A.validate(project);
+    const shown = S.model(project, doc, {}).parts.filter(p => users.some(u => u.id === p.id));
+    const read = text.replace("\u00e9", "\ufffd");
+    assert.deepEqual(shown.map(p => p.model?.text === read), users.map(() => true));
+    // A file that is not UTF-8 is held as its bytes. It is measured, and sent to MCAD, like any other, before the project is saved too.
+    const defs = new Map(project.library.map(d => [d.id, d])), top = WafflePartBody.heights(project, doc, defs)(part);
+    assert.equal(top.reason, null); assert.ok(Math.abs(top.height - S.reading(text).bbox[5]) < 1e-6, "the plate's own height");
+    for (const own of [{offset: [0, 0, 1], rotation: [0, 0, 0]}, {zlib: "x", file: "o.step"}]) assert.equal(!!A.pcbMirror.modelHolder({model3d: own}, def.model3d || def.footprint.model3d).zlib, comment.includes("\u00e9") || !!own.zlib);
+  }
 }
 
 async function run() {
@@ -226,9 +234,24 @@ async function run() {
   const savedDoc=stored.project.documents[0];
   assert.deepEqual(savedDoc.bodyModels.map(m=>[m.id,m.file]),doc.bodyModels.map(m=>[m.id,m.file]));
   assert.ok(savedDoc.bodyModels.every(m=>m.model?.sha256 && !m.stepText && !m.zlib));
+  // Parts that go from a saved project to another leave their files behind, and it is said; not in their own project, nor with the files loaded.
+  {
+    const from=stored.project,to=A.project("Other",[]),defs=p=>new Map(p.library.map(d=>[d.id,d])),part=savedDoc.items.find(i=>i.bodies3d?.some(b=>b.type==="step"));
+    const clip=p=>{const d=p.documents.find(d=>d.id===savedDoc.id)||p.documents[0];return WaffleEditSelection.capture(d,defs(p),new Set([d.items.find(i=>i.sourceRecord===part.sourceRecord).id]),false,p.blobs,p);};
+    const left=(p,c)=>WaffleEditSelection.prepare(p,p.documents.find(d=>d.kind==="pcb")||A.sheet("pcb","B"),c,defs(p)).left;
+    assert.match(left(to,clip(from)),/^3D models left behind in the folder of the project the parts come from: \S+/i);
+    assert.equal(left(from,clip(from)),""); assert.equal(left(to,clip(project)),"");
+    assert.match(WaffleBlocks.prepare(to,WaffleBlocks.capture(savedDoc,defs(from),[-1e4,-1e4],[1e4,1e4],"All"),[0,0]).left,/ and \d+ more\.$/);
+  }
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
   assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
+  // With the models loaded, one of them not UTF-8 text: that one is held packed, otherwise than Altium packs it.
+  const loaded=change=>({...savedDoc,bodyModels:savedDoc.bodyModels.map((m,i)=>{const bytes=fmt.stepBytes(doc.bodyModels[i]);return i?{...m,stepText:fmt.stepText(doc.bodyModels[i])}:{...m,zlib:fmt.stepZlib(change?.(bytes)||bytes)};})});
+  const copied=change=>WaffleSourceCopy.prepare(loaded(change),stored.project.library,original,{provenance:stored.retained}).bytes;
+  assert.notEqual(loaded().bodyModels[0].zlib,doc.bodyModels[0].zlib);
+  assert.deepEqual(copied(),original);
+  assert.throws(()=>copied(b=>b.with(b.length-1,b.at(-1)^1)),/STEP bytes differ from the selected original/);
   U.reset();
   const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
   const before = mark(), cache = V.meshFor(project, doc, 0, false), track = doc.items.find(i => i.kind === "track");

@@ -221,10 +221,11 @@ globalThis.WaffleWorkbench = (() => {
     activeMenu=menu;menuBack=back;menuState(menu,true,switching);for(const f of opened)try{f(menu);}catch{}
     if(entering)menuHints(document.body.dataset.kind);
     for (const item of menu.querySelectorAll('[role^="menuitem"]')) item.tabIndex = -1;
-    fit(menu.querySelector(".menu-items"));
+    keepFitted(menu.querySelector(".menu-items"));
   }
-  // menu-fit: keep menus and submenus inside the window (WaffleContextMenu.fitMenu, lazy; loads on the first open)
-  const fit=(l,r)=>{const C=globalThis.WaffleContextMenu;if(C)C.fitMenu(l,r);else globalThis.WaffleLazy?.need("WaffleContextMenu").then(C=>C.fitMenu(l,r),()=>{});};
+  // menu-fit: keep menus and submenus inside the window (WaffleContextMenu, lazy; loads on the first open)
+  const fit=(l,r,how="fitMenu")=>{const C=globalThis.WaffleContextMenu;if(C)C[how](l,r);else globalThis.WaffleLazy?.need("WaffleContextMenu").then(C=>C[how](l,r),()=>{});};
+  const keepFitted=(l,r)=>fit(l,r,"keepFitted");
   // integ-submenu: arrow keys move within one level; Right/Enter opens a submenu, Left/Escape closes it.
   function level(menu,node){return node?.closest?.(".submenu.open > .menu-items")||menu.querySelector(".menu-items");}
   function commands(menu,node){
@@ -241,7 +242,7 @@ globalThis.WaffleWorkbench = (() => {
   function openSub(sub,focus){for(const s of sub.parentElement.querySelectorAll(":scope > .submenu.open"))if(s!==sub)closeSubs(s.parentElement);
     if (focus) hoverSubmenus.delete(sub);
     sub.classList.add("open");sub.querySelector(":scope > .submenu-trigger").setAttribute("aria-expanded","true");
-    const inner=sub.querySelector(":scope > .menu-items");sub.classList.remove("flip");fit(inner,sub.querySelector(":scope > .submenu-trigger"));
+    const inner=sub.querySelector(":scope > .menu-items");sub.classList.remove("flip");keepFitted(inner,sub.querySelector(":scope > .submenu-trigger"));
     // As in a context menu: a submenu with no enabled item takes the focus itself, so Escape closes only the submenu.
     if(focus){const first=commands(sub.closest(".work-menu"),inner)[0];if(first)first.focus();else{inner.tabIndex=-1;inner.focus();}}}
   for(const menu of menus){

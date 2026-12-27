@@ -42,6 +42,12 @@ globalThis.WaffleMCADPanel = (() => {
     const d = board(), project = host.project(), current = capture();
     return {board: d, project, current: () => current() && project.documents.includes(d)};
   }
+  // An export's board, held through a change of tab. here(): its project and draft are still in front.
+  function source() {
+    const PS = G.WaffleProjectSession, d = board(), project = host.project(), previous = MC().peek(d)?.baseline, current = PS.capture(host, {revision: true});
+    const check = G.WaffleProjectSession.exportCheck(() => current() && project.documents.includes(d) && MC().peek(d)?.baseline === previous);
+    return {board: d, project, previous, check, here: PS.capture(host, {object: false})};
+  }
   const nowISO = () => new Date().toISOString().slice(0, 19);
   const plural = (n, w) => globalThis.WaffleI18n?.plural?.(n, w) ?? n + " " + (n === 1 ? w : w + "s");
   const motion = () => G.WaffleMotion;
@@ -68,11 +74,12 @@ globalThis.WaffleMCADPanel = (() => {
     return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
   const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
-  async function exchange(id, {project, board: d, current}, options) {
+  async function exchange(id, {project, board: d, check}, options) {
     const client = await translator();
-    if (!current()) return null;
+    check();
     const provenance = G.WaffleImportReports?.provenance();
     const r = await client.export(id, project, {documentId:d.id, ...options, provenance});
+    check();
     return {...r.files[0], ...r.details, files:r.files};
   }
   // An edit of the board's MCAD exchange record (doc.mcad) and nothing else, for the undo journal.
@@ -110,22 +117,21 @@ globalThis.WaffleMCADPanel = (() => {
   const exportBaseline = () => exportIDX("baseline");
   const exportChanges = () => exportIDX("changes");
   async function exportIDX(mode) {
-    const selected = target(), d = selected.board, previous = MC().peek(d)?.baseline;
+    const selected = source(), {board: d, previous, check} = selected;
     const changes = mode === "changes";
     if (changes && !previous) { notice("Export IDX changes", "Changes are sent relative to an IDX baseline, and this board has none yet. Export the baseline first and send it to MCAD.", exportBaseline, "Export baseline…"); return; }
     const r = await exchange("idx", selected, {date:nowISO(), mode, captureBaseline:true});
-    if (!r || !selected.current() || MC().peek(d)?.baseline !== previous) return;
     if (changes && !r.stats.added && !r.stats.changed && !r.stats.removed) { notice("Export IDX changes", "Nothing changed since the last IDX baseline or change set.", null); return; }
     if (r.problems.length) say("IDX check: " + r.problems[0].message);
     if (!await host.exportFile(r.name, r.text)) return;
-    if (!selected.current() || MC().peek(d)?.baseline !== previous) return;
-    if (host.edit(() => setSent(d, r.baseline), changes ? "Export IDX changes" : "Export IDX baseline", record(d)) === false) return say(host.lastInfo());
+    check(); // an edit during the save: this file's baseline is not the board's
+    if (host.edit(() => setSent(d, r.baseline), changes ? "Export IDX changes" : "Export IDX baseline", record(d), {documents: [d.id]}) === false) return say(host.lastInfo());
     if (changes) say("Exported " + r.name + " · " + r.stats.changed + " changed, " + r.stats.added + " added, " + r.stats.removed + " removed.");
     else say("Exported " + r.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.holes, "hole") + ", " + plural(r.stats.keepouts, "keep-out") + ". Later changes go out with File › Export › IDX changes….");
     schedule();
   }
   async function exportResponse() {
-    const selected = target(), d = selected.board;
+    const selected = source(), {board: d, check} = selected;
     if (!MC().decisions(d).length) {
       notice("Export IDX response", "A response answers a file received from MCAD. Import its changes, accept or reject them in the MCAD panel, then export the response.", importChanges, "Import MCAD changes…");
       return;
@@ -134,20 +140,22 @@ globalThis.WaffleMCADPanel = (() => {
     const waiting = MC().unanswered(d), done = [];
     for (const batch of waiting.length ? waiting : [undefined]) {
       const r = await exchange("idx", selected, {date:nowISO(), mode:"response", batch});
-      if (!r || !selected.current() || !await host.exportFile(r.name, r.text) || !selected.current()) break;
+      if (!await host.exportFile(r.name, r.text)) break;
       done.push(r);
     }
-    if (!done.length || !selected.current()) return;
-    if (waiting.length && host.edit(() => MC().answered(d, done.map(r => r.stats.batch)), "Export IDX response", record(d)) === false) return say(host.lastInfo());
-    say("Exported " + done.map(r => r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "")).join("; ") + ".");
+    if (!done.length) return;
+    if (waiting.length) {
+      check(); // a decision made during the save is in none of these files
+      if (host.edit(() => MC().answered(d, done.map(r => r.stats.batch)), "Export IDX response", record(d), {documents: [d.id]}) === false) return say(host.lastInfo());
+    }
+    if (selected.here()) say("Exported " + done.map(r => r.name + " · " + r.stats.accepted + " accepted, " + r.stats.rejected + " rejected" + (r.stats.file ? " (answers " + r.stats.file + ")" : "")).join("; ") + ".");
   }
   async function exportIDF() {
-    const selected = target(), r = await exchange("idf", selected, {date:new Date().toISOString()});
-    if (!r || !selected.current()) return;
+    const selected = source(), r = await exchange("idf", selected, {date:new Date().toISOString()});
     // The two files are one export. Once saving starts, finish the same translated pair.
     const [emn, emp] = r.files;
     if (!await host.exportFile(emn.name, emn.text)) return;
-    if (!await host.exportFile(emp.name, emp.text) || !selected.current()) return;
+    if (!await host.exportFile(emp.name, emp.text) || !selected.here()) return;
     say("Exported " + emn.name + " and " + emp.name + " · " + plural(r.stats.parts, "component") + ", " + plural(r.stats.packages, "package") + ".");
   }
 
@@ -158,7 +166,7 @@ globalThis.WaffleMCADPanel = (() => {
     if (host.edit(() => { r = MC().receive(p, d, design, {file, at: nowISO(), source}); }, "Receive MCAD changes (" + file + ")", record(d)) === false) { say(host.lastInfo()); return null; }
     const n = r.proposals.filter(x => x.status === "pending").length;
     toggle(true);
-    if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected." + (r.refused.length ? " " + r.refused[0].label + (r.refused.length > 1 ? " The others are in the MCAD panel." : "") : ""));
+    if (design.kind === "response") say(file + ": MCAD answered " + design.responses.filter(x => x.accepted).length + " accepted, " + design.responses.filter(x => !x.accepted).length + " rejected." + (r.refused.length ? " " + labelOf(r.refused[0]) + (r.refused.length > 1 ? " The others are in the MCAD panel." : "") : ""));
     else say(file + ": " + (n ? plural(n, "proposal") + " to review in the MCAD panel" : "the board already matches") + ".");
     return r;
   }
@@ -253,9 +261,10 @@ globalThis.WaffleMCADPanel = (() => {
   }
   // What a clearance result comes to. A rule may hold components to another gap or exempt them, and the flat board may touch.
   function verdict({findings, incomplete, ruled, gap}) {
-    if (findings.length) return plural(findings.length, "clearance problem") + " with the enclosure (" + gap + " mm)";
+    const by = Waffle.units.format(gap, host.units?.());
+    if (findings.length) return plural(findings.length, "clearance problem") + " with the enclosure (" + by + ")";
     if (incomplete.length) return "No clearance problem found, but not everything was checked";
-    return (ruled.length ? "All but the components listed" : "All components") + " clear the enclosure by " + gap + " mm" + (ruled.some(x => x.board && x.gap == null) ? "" : ", and the board does not go into it");
+    return (ruled.length ? "All but the components listed" : "All components") + " clear the enclosure by " + by + (ruled.some(x => x.board && x.gap == null) ? "" : ", and the board does not go into it");
   }
   function refresh3D(d, colorsOnly) {
     for (const v of G.Waffle3D?.viewers?.values?.() || []) {
@@ -273,8 +282,7 @@ globalThis.WaffleMCADPanel = (() => {
     try {
       // Rejecting writes the exchange record alone; accepting also changes what its result names.
       let r = null;
-      Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id); }, (ok ? "Accept" : "Reject") + " MCAD change: " + x.label, () => ok ? accepted(d, [r]) : record(d));
-      if (ok && x.kind === "place") { const part = d.items.find(i => i.id === x.key); if (part) motion()?.settle?.(d, [part]); }
+      Waffle.editOrThrow(host, () => { r = ok ? MC().accept(p, d, id) : MC().reject(p, d, id); }, (ok ? "Accept" : "Reject") + " MCAD change: " + labelOf(x), () => ok ? accepted(d, [r]) : record(d));
       if (recheck) runClearance();
     } catch (e) { say(e.message); }
     hover = null; host.invalidate?.(); schedule();
@@ -286,7 +294,7 @@ globalThis.WaffleMCADPanel = (() => {
     const recheck = clearance(d), errors = [];
     let results = [];
     if (host.edit(() => {
-      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(list.find(x => x.id === id).label + ": " + e.message), true));
+      if (ok) ({results} = MC().acceptAll(p, d, list.map(x => x.id), (e, id) => errors.push(labelOf(list.find(x => x.id === id)) + ": " + e.message), true));
       else for (const x of list) MC().reject(p, d, x.id);
     }, (ok ? "Accept " : "Reject ") + plural(list.length, "MCAD change"), () => ok ? accepted(d, results) : record(d)) === false) return say(host.lastInfo());
     say((ok ? "Accepted " : "Rejected ") + plural(list.length - errors.length, "MCAD change") + (errors.length ? " · " + errors[0] : "") + ". File › Export › IDX response… sends the answer.");
@@ -363,7 +371,7 @@ globalThis.WaffleMCADPanel = (() => {
     await G.WaffleLazy.need("WaffleRules");
     if (!current()) return;
     const [hit] = MC().affected(project, d, [x]), few = list => list.slice(0, 6).join(", ") + (list.length > 6 ? " and " + (list.length - 6) + " more" : "");
-    if (hit) say(x.label + " · " + (hit.nets.length ? "nets " + few(hit.nets) : "no nets") + " · " + (hit.near.length ? "too close there to " + few(hit.near.map(n => (n.net || "copper without a net") + " (" + n.distance + " mm)")) :
+    if (hit) say(labelOf(x) + " · " + (hit.nets.length ? "nets " + few(hit.nets) : "no nets") + " · " + (hit.near.length ? "too close there to " + few(hit.near.map(n => (n.net || "copper without a net") + " (" + Waffle.units.format(n.distance, host.units?.()) + ")")) :
       "no other copper too close there") + ". Poured copper is not counted.");
   }
 
@@ -386,17 +394,18 @@ globalThis.WaffleMCADPanel = (() => {
     const encBox = el("div", "mcad-enclosure");
     panel.append(head, status, tools, list, bulk, decided, encBox);
     side.append(panel);
-    ui = {status, list, bulk, decided, decidedList, encBox};
+    ui = {status, list, bulk, decided, decidedList, encBox, keys: G.WaffleEditorKeys.handsBack(encBox)};
     const spec = {id: "mcad", title: "MCAD", element: panel, area: "right", action: "mcad-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
     return true;
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
+  const labelOf = x => Waffle.units.told(x, "label", host.units?.());
   function row(x, live, stale) {
     const current = ui.current, edited = [stale?.has(x.id) ? "Changed here since the import" : live && x.unsent && "Changed here since the last export", live && x.outdated && "MCAD worked on an older version", live && x.board && "Made for the board " + x.board].filter(Boolean).join(" · ");
-    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = x.label + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
+    const r = el("div", "mcad-row is-" + x.status); r.setAttribute("role", "listitem"); r.title = labelOf(x) + (x.ident?.number ? " · " + (x.ident.scope ? x.ident.scope + " " : "") + x.ident.number : "") + (edited && " · " + edited);
     const text = el("span", "mcad-text");
-    text.append(el("span", "mcad-label", x.label), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
+    text.append(el("span", "mcad-label", labelOf(x)), el("span", "mcad-meta", [KIND[x.kind] || x.kind, x.source?.toUpperCase(), edited, x.status !== "pending" ? x.status : "", x.comment || ""].filter(Boolean).join(" · ")));
     r.append(el("span", "mcad-dot"), text);
     if (live) {
       function choose(ok) {
@@ -421,18 +430,52 @@ globalThis.WaffleMCADPanel = (() => {
     Mo.animate({duration: "fast", ease: "accelerate", step: k => { r.style.opacity = String(1 - k); }, done: go});
     setTimeout(go, Mo.duration("fast") + 40); // the decision never waits on a frame that does not come (hidden page)
   }
-  function paintEnclosure(d) {
-    const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
+  const units = () => { const U = Waffle.units, unit = U.normal(host.units?.()); return {U, unit, len: mm => U.format(mm, unit)}; };
+  // Outline and keep-outs from a section or a horizontal face. What Derive is asked for is stored nowhere, so the row stays
+  // the same one over every redraw of an enclosure, with what Numeric fields shows beside its number.
+  function deriveRow(d, enc, e) {
+    const {U, unit, len} = units();
+    if (ui.derive?.digest !== e.digest || ui.derive.unit !== unit || !ui.derive.current()) {
+      const row = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field"), {current} = ui;
+      mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
+      level.setAttribute("aria-label", "Height");
+      inset.type = "number"; inset.dataset.numericUnit = unit; inset.step = unit === "mm" ? "0.1" : "any"; inset.value = String(U.value(.5, unit)); inset.setAttribute("aria-label", "Inset");
+      row.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(async () => {
+        const fields = G.WaffleNumericFields;
+        if (fields && !await fields.flush(ui.encBox)) return; // the field says what is wrong with its text
+        const now = current() && MC().peek(d)?.enclosure, shape = now && ST().current(d);
+        if (!shape || now.digest !== e.digest) return schedule();
+        deriveRow(d, shape, now); // a height as it is now, when the enclosure was moved just before
+        const [zs, up] = level.value.split("|"), m = mode.value;
+        const des = ST().derive(host.project(), d, shape, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: U.toMm(+inset.value || 0, unit)});
+        receive(des, now.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
+      }), "Propose a board outline and keep-outs from the enclosure at that height"));
+      ui.derive = {digest: e.digest, unit, current, row, level, lift: e.offset?.[2] || 0};
+    }
+    // The heights move with the enclosure, and the chosen face with them.
+    const {level, row} = ui.derive, lift = e.offset?.[2] || 0, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
+    level.replaceChildren();
+    for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + len(lv.z) + " · " + (lv.up ? "up" : "down") + " · " + U.sentence([U.area(lv.area)], unit), lv.z + "|" + (lv.up ? 1 : 0)));
+    level.add(new Option("Section " + len(.5) + " above the board", "auto|1"));
+    level.value = [...level.options].map(o => o.value).find(v => { const at = v.split("|"); return at[1] === up && Math.abs(at[0] - z - moved) < .002; }) || "auto|1";
+    ui.derive.lift = lift;
+    return row;
+  }
+  function drawEnclosure() {
+    const box = ui.encBox, d = shown();
+    if (!d) return box.replaceChildren();
+    const current = ui.current, e = MC().peek(d)?.enclosure, enc = ST()?.current(d), {U, unit, len} = units();
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
     if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
+    if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) schedule(); });
     if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
     const num = (label, key, idx, step) => {
-      const l = el("label", "mcad-field"), i = el("input", "ui-field"); i.type = "number"; i.dataset.numericUnit = key === "rz" ? "deg" : "mm"; i.step = String(step);
+      const l = el("label", "mcad-field"), i = el("input", "ui-field"), angle = key === "rz"; i.type = "number"; i.dataset.numericUnit = angle ? "deg" : unit; i.step = angle || unit === "mm" ? String(step) : "any";
       const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
-      i.value = String(cur); i.setAttribute("aria-label", label);
+      i.value = String(angle ? cur : U.value(cur, unit)); i.setAttribute("aria-label", label);
       i.onchange = () => {
-        const v = +i.value; if (!Number.isFinite(v)) return;
+        const v = angle ? +i.value : U.toMm(+i.value, unit); if (!Number.isFinite(v)) return;
         const m = MC().peek(d)?.enclosure;
         if (!current() || !m || m.digest !== e.digest) return schedule();
         if (host.edit(() => {
@@ -459,27 +502,13 @@ globalThis.WaffleMCADPanel = (() => {
             if (f.id) r.onclick = () => current() && clearance(d) === clear && host.select?.([f.id]);
             l.append(r);
           };
-          for (const f of bad.slice(0, 50)) row(f, " is-bad", (f.kind === "collision" ? "collides" : f.distance + " mm") + (f.folded ? " (folded)" : ""));
+          for (const f of bad.slice(0, 50)) row(f, " is-bad", (f.kind === "collision" ? "collides" : len(f.distance)) + (f.folded ? " (folded)" : ""));
           for (const f of open.slice(0, 50)) row(f, "", "not checked in full: " + f.reason);
-          for (const f of ruled.slice(0, 50)) row(f, "", f.gap == null ? "exempt from the enclosure check by a rule" : "held to " + f.gap + " mm by a rule");
+          for (const f of ruled.slice(0, 50)) row(f, "", f.gap == null ? "exempt from the enclosure check by a rule" : "held to " + len(f.gap) + " by a rule");
           box.append(l);
         }
       }
-      // Outline and keep-outs from a section or a horizontal face.
-      const row2 = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field");
-      mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
-      level.setAttribute("aria-label", "Height");
-      for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
-      level.add(new Option("Section 0.5 mm above the board", "auto|1"));
-      level.value = "auto|1";
-      inset.type="number";inset.dataset.numericUnit="mm";inset.step = "0.1"; inset.value = "0.5"; inset.setAttribute("aria-label", "Inset");
-      row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(() => {
-        if (!current() || ST().current(d) !== enc) return schedule();
-        const [zs, up] = level.value.split("|"), m = mode.value;
-        const des = ST().derive(host.project(), d, enc, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: +inset.value || 0});
-        receive(des, e.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
-      }), "Propose a board outline and keep-outs from the enclosure at that height"));
-      box.append(row2);
+      box.append(deriveRow(d, enc, e));
     }
   }
   // The exchange status and the proposals under a later edit, measured over the whole board: once for each revision of it.
@@ -490,28 +519,29 @@ globalThis.WaffleMCADPanel = (() => {
     catch (e) { read.problem = e.message; }
     return read;
   }
+  // The board whose exchange is shown, if one is in front.
+  const shown = () => { const d = host.doc(); return d?.kind === "pcb" ? d : null; };
+  function drawProposals() {
+    const d = shown(), inbox = d && MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), {stale} = d ? measured(d) : {};
+    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : d ? [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")] : []));
+    ui.bulk.hidden = !live.length;
+  }
   function paint() {
     clearTimeout(paintTimer); paintTimer = 0;
     if (!panel || panel.hidden || !host) return;
     // A delayed repaint must not select a board after the user switched to a sheet.
-    const d = host.doc();
-    if (d?.kind !== "pcb") {
-      ui.current = null;
-      ui.status.textContent = "Open a board layout to exchange it with MCAD.";
-      ui.list.replaceChildren(); ui.encBox.replaceChildren(); ui.bulk.hidden = ui.decided.hidden = true;
-      return;
-    }
-    ui.current = capture(false);
-    const {stale, status: s, problem} = measured(d), ch = s?.changes_since_baseline;
-    ui.status.textContent = problem || (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
-      " · " + plural(s.inbox.pending, "pending proposal");
-    const inbox = MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), done = inbox.filter(x => x.status !== "pending").slice(-200).reverse();
-    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")]));
-    ui.bulk.hidden = !live.length;
-    ui.decided.hidden = !done.length;
-    ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";
-    ui.decidedList.replaceChildren(...done.map(x => row(x, false)));
-    paintEnclosure(d);
+    const d = shown(), K = G.WaffleUIKit, subject = () => [[shown()?.id, MC().peek(shown())?.enclosure?.digest].join(), host.project(), shown()];
+    ui.current = d && capture(false);
+    if (d) {
+      const {status: s, problem} = measured(d), ch = s?.changes_since_baseline, done = (MC().peek(d)?.inbox || []).filter(x => x.status !== "pending").slice(-200).reverse();
+      ui.status.textContent = problem || (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
+        " · " + plural(s.inbox.pending, "pending proposal");
+      ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";
+      ui.decidedList.replaceChildren(...done.map(x => row(x, false)));
+      ui.decided.hidden = !done.length;
+    } else { ui.status.textContent = "Open a board layout to exchange it with MCAD."; ui.decided.hidden = true; }
+    K.redraw(ui.list, drawProposals, subject, {keep: () => false}); // after Accept the keys are the drawing's
+    K.redraw(ui.encBox, drawEnclosure, subject, {keep: ui.keys});
   }
   function schedule() { if (!panel || panel.hidden || paintTimer) return; paintTimer = setTimeout(paint, 60); }
   function toggle(show) {
@@ -530,11 +560,7 @@ globalThis.WaffleMCADPanel = (() => {
     } else { hover = null; host?.invalidate?.(); }
     return on;
   }
-  async function run(fn) {
-    const current = capture(false);
-    try { await fn(); }
-    catch (e) { if (current()) say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message); }
-  }
+  const run = fn => G.WaffleProjectSession.attempt(host, fn, e => say(e.code === "mcad-outline-required" && t ? t("mcad.export.closed_outline") : e.message));
 
   function attach(h) {
     host = h;

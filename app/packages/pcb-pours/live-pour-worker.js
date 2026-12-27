@@ -625,7 +625,7 @@
           Object.assign(d, m.fields);
           const meta = docMeta.get(d); if (meta) meta.outer++; outerVer++; versions = null;
           unlist();
-        } else if (m.type === "models") G.WafflePartModels.keep(m.rows);
+        } else if (m.type === "models") G.WafflePartModels.learn(m.rows, G.WaffleSTEPImport);
         else if (m.type === "drc") {
           const doc = project.documents[board], ids = area.changedItems;
           previousCopper = incoming = null;

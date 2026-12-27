@@ -607,7 +607,7 @@ test("a net check that could not measure all copper does not say passed", async 
   const {project, doc, defs} = makeBoardProject("NetNotFull", [], {items: [track("t1", "A", [[0, 0], [5, 0]]), {id: "x", kind: "graphic", layer: "Top", net: "B", points: [[0, 9], [5, 9]], width: 0}]}, R.create()), host = makeHost({project, doc, defs});
   startOnline(host, doc);
   await V.checkNet("A");
-  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations. Not everything was checked: Clearance: 1 copper objects with unsupported shapes were not checked.");
+  assert.equal(host.state.infos.at(-1), "Net A: no DRC violations. Not everything was checked: Clearance: 1 copper object with an unsupported shape was not checked.");
   doc.items.pop(); rec(project, doc, []);
   await V.checkNet("A");
   assert.equal(host.state.infos.at(-1), "Net A: no DRC violations");

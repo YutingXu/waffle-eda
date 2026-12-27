@@ -1262,6 +1262,16 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.deepEqual(run([{def: "guess", x: 10, y: 10}], [area("a", "component", [0, 0, 60, 20], [5, null])]), [[], [not("U1", "no 3D body or height")]]);
   assert.deepEqual(run(parts, [area("a", "route", [0, 0, 60, 20])]), [[], []]);
 }
+// A check on the editor's thread asks for the module that measures bodies where a mechanical exchange bounds them, whatever the rules.
+{
+  const collisions = globalThis.WaffleCollision3D, lazy = globalThis.WaffleLazy, board = items => ({kind: "pcb", items});
+  try {
+    delete globalThis.WaffleCollision3D;
+    globalThis.WaffleLazy = {modules: () => ["WaffleCollision3D"]};
+    assert.deepEqual([[], [{mcadKind: "component"}], [{mcadKind: "keepin"}], [{mcadKind: "route"}]].map(items => WaffleRules.modulesFor({list: []}, board(items))), [[], ["WaffleCollision3D"], ["WaffleCollision3D"], []]);
+    assert.deepEqual(WaffleRules.modulesFor({list: []}, {...board([]), mcad: {enclosure: {name: "case"}}}), ["WaffleCollision3D"]);
+  } finally { globalThis.WaffleCollision3D = collisions; globalThis.WaffleLazy = lazy; }
+}
 // What a height remembers of a STEP file does not keep the file once its project is gone.
 {
   let gc = null;

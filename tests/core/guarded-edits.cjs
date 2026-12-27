@@ -14,7 +14,7 @@
 // WaffleProjectSession.capture, hold, holdDraft or command (or of a function that returns such a check), of
 // isCurrent, of a method whose body checks, or of the editor's revision() or authoredRevision() compared with an
 // earlier one (every edit and draft switch moves it on). A call of a function that throws when its check fails
-// (if (…check…) throw …) counts as it stands.
+// (if (…check…) throw …), or of a name bound to WaffleProjectSession.exportCheck, counts as it stands.
 // It counts only where it runs on the way to the edit: in the edit's own function or one around it. An edit inside
 // a command's whileCurrent(fn) is checked. The editor's command contexts (boardCommand, schCtx, workflowContext,
 // ctx.edit) are guarded where they are made (app/shell/workbench/editor.js), so an edit through them is not counted.
@@ -28,7 +28,7 @@ const path = require("node:path");
 const {scan, structure, appScripts, closure} = require("../support/app-scripts.cjs");
 const {settle, lower} = require("../support/ratchet.cjs");
 
-const HOST = /^(?:host|h|H|HOST|navHost|WaffleNavHost|editor)$/, KERNEL = /^(?:capture|hold|holdDraft|command)$/;
+const HOST = /^(?:host|h|H|HOST|navHost|WaffleNavHost|editor)$/, KERNEL = /^(?:capture|hold|holdDraft|command|exportCheck)$/;
 const CONDITION = new Set(["if", "while", "return"]);
 const USES = new Set(["!", "&&", "||", "?", ":", "===", "!==", "==", "!=", "=>"]);
 // The cases of one script: [{line, rule, fn}], fn the name of the function the edit is in.
@@ -45,7 +45,7 @@ function cases(src) {
       if (P(j, ")") || P(j, "]") || P(j, "}")) depth++;
       else if (P(j, "(") || P(j, "[") || P(j, "{")) { if (!depth--) break; }
       else if (!depth && (P(j, ";") || P(j, ","))) break;
-      else if (!depth && P(j, "=") && I(j - 1) && (I(j - 2, "const") || I(j - 2, "let") || I(j - 2, "var") || P(j - 2, ","))) { bound.add(tok[j - 1].v); break; }
+      else if (!depth && P(j, "=") && I(j - 1) && (I(j - 2, "const") || I(j - 2, "let") || I(j - 2, "var") || P(j - 2, ","))) { (I(k + 2, "exportCheck") ? throwing : bound).add(tok[j - 1].v); bound.add(tok[j - 1].v); break; }
     }
   }
   const declared = j => P(j + 1, "=") && (I(j - 1, "const") || I(j - 1, "let") || I(j - 1, "var") || P(j - 1, ","));
@@ -202,6 +202,8 @@ function cases(src) {
     ['async function f(host) { const cmd = WaffleProjectSession.command(host); await need("K"); cmd.whileCurrent(() => host.edit(() => {}))(); }', []],
     ['async function f(host) { const held = WaffleProjectSession.capture(host); const check = () => { if (!held()) throw Error("x"); };\n' +
       'await need("K"); check(); host.edit(() => {}); }', []],
+    ['async function f(host) { const check = WaffleProjectSession.exportCheck(WaffleProjectSession.capture(host)); await need("K"); check(); host.edit(() => {}); }', []],
+    ['async function f(host) { const check = WaffleProjectSession.exportCheck(WaffleProjectSession.capture(host)); await need("K"); host.edit(() => {}); }', ["wait"]],
     ['async function f(host) { const held = WaffleProjectSession.capture(host); const t = {current: () => held() && ok};\n' +
       'await need("K"); if (!t.current()) return; host.edit(() => {}); }', []],
     // A tool that passes isCurrent closes when its work is stale: its controls wait on nothing before the spec.

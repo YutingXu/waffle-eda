@@ -19,7 +19,7 @@ const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
 const EagleOracle = require("./eagle-oracle.cjs");
-const {TOL, face, faceRow, segRow, arcRow} = require("./pipeline-rows.cjs");
+const {TOL, face, faceRow, landOf, segRow, arcRow} = require("./pipeline-rows.cjs");
 const Render = require("./render.cjs");
 const NativeSave = require("../support/native-save.cjs");
 
@@ -93,8 +93,9 @@ function pathRows(rows, layer, item, place, net, ref) {
   const pts = item.points || [];
   for (let i = 0; i + 1 < pts.length; i++) rows.tracks.push(segRow(layer, place(pts[i]), place(pts[i + 1]), item.width || 0, net, ref));
 }
-// Placed copper from the Waffle model, in the Waffle frame (mm, Y down).
-function waffleCopper(model) {
+// Placed copper from the Waffle model, in the Waffle frame (mm, Y down). A part's angle is its rotation as KiCad and Altium
+// count it. EAGLE (eagle) counts that of a part on the bottom half a turn apart, as Waffle stores it (model.js pcbMirror).
+function waffleCopper(model, {eagle = false} = {}) {
   const A = Waffle, board = boardOf(model), defs = defsOf(model);
   const rows = {tracks:[], arcs:[], pads:[], vias:[], slots:[]}, parts = [];
   const path = (layer, item, place, net, ref) => pathRows(rows, layer, item, place, net, ref);
@@ -116,8 +117,7 @@ function waffleCopper(model) {
       if (p.plated === false && p.drill > 0 && p.drill >= Math.min(s.w, s.h) - 1e-6) continue;  // the hole removes the land
       const g = face(shape, s.w, s.h, angle, radius);
       const poly = shape === "custom" && (s.poly || p.poly);
-      const area = poly ? Math.abs(poly.reduce((n, a, i) => { const b = poly[(i + 1) % poly.length]; return n + a[0] * b[1] - b[0] * a[1]; }, 0) / 2) : undefined;
-      if (g) rows.pads.push(faceRow(f, g, at[0], at[1], p.drill, ref, area));
+      if (g) rows.pads.push(faceRow(f, g, at[0], at[1], p.drill, ref, poly ? landOf(poly, angle, mirror) : undefined));
     }
   }
   const keep = item => !(item.keepout || item.layer === "Keepout" || item.sourcePour != null || item.fill || item.closed);
@@ -130,7 +130,7 @@ function waffleCopper(model) {
     else if (item.kind === "pad") pad(item, [item.x, item.y], item.angle || 0, neutralLayer(item.layer || "Multi"), "free pad " + (item.number || ""));
     else if (item.kind === "part") {
       const def = defs.get(item.def);
-      parts.push({ref:item.ref, x:item.x, y:item.y, angle:item.angle || 0, side:item.layer === "Bottom" ? "bottom" : "top"});
+      parts.push({ref:item.ref, x:item.x, y:item.y, angle:eagle ? item.angle || 0 : -A.pcbMirror.rotation(item, defs), side:item.layer === "Bottom" ? "bottom" : "top"});
       for (const s of def?.footprint?.shapes || []) {
         const l = neutralLayer(WaffleLayers.shapeLayer(item, s));
         if (COPPER(l) && !s.fill && !s.closed && !s.keepout && (s.kind === "path" || s.kind === "track" || s.points || s.arc))
@@ -348,7 +348,7 @@ function oracleBoard(file) {
 // The Waffle model against a board read by its oracle: primitives, placement, netlist, outline, pours.
 // Rows are pushed to `out` as they are made, so the ones before a throw are kept.
 function sourceChecks(source, model, label, out = []) {
-  out.push(...primitiveChecks(source.copper, waffleCopper(model), label));
+  out.push(...primitiveChecks(source.copper, waffleCopper(model, source), label));
   const nets = compareNets(source.nets, waffleBoardNets(model));
   out.push(check("model.netlist", !nets.missing.length && !nets.extra.length && !nets.renamed.length,
     {groups:nets.groups, missing:nets.missing.length, extra:nets.extra.length, renamed:nets.renamed.length}, [...nets.diff, ...nets.renamed]));

@@ -335,8 +335,9 @@ view.resized(observed);
 const observedCentre = [observed.width / 2, observed.height / 2];
 assert.deepEqual(view.screenToWorld(observedCentre), c1);
 assert.deepEqual(view.worldToScreen(c1), observedCentre);
-const ed = require("fs").readFileSync(__dirname + "/../../app/shell/workbench/editor.js", "utf8");
+const source = file => require("fs").readFileSync(__dirname + "/../../app/" + file, "utf8"), ed = source("shell/workbench/editor.js");
 assert.ok(ed.includes('function trackHit(p){return view.hit(doc(),defs,p,{...lineOpts(),kinds:["track"]});}'), "track tools pick tracks only");
-for (const tool of ["lengthClick", "diffpair-retrace", "diffpair-gloss", "route-tabs"]) assert.ok(ed.includes(tool), tool);
-assert.ok(/const d=doc\(\),at=pointer\|\|p,item=trackHit\(at\)/.test(ed), "length tuning uses trackHit");
+for (const tool of ["diffpair-retrace", "diffpair-gloss", "route-tabs"]) assert.ok(ed.includes(tool), tool);
+for (const [file, by] of [["length-tuning-ui.js", "H.trackHit(point)"], ["route-feel.js", "ui.trackHit(host.pointer() || point)"]])
+  assert.ok(source("packages/pcb-routing/" + file).includes(by), file + " uses trackHit");
 console.log("hit-kinds: ok");

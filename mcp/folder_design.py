@@ -12,6 +12,10 @@ MODEL_HEADER = bytes.fromhex("1f8b08000000000002ff")
 MODEL_LIMIT = 32 << 20
 
 
+def model_path(sha256):
+    return "models/" + sha256 + ".step.gz"
+
+
 def verified_model(data, materialize):
     decoder = zlib.decompressobj(31)
     digest = hashlib.sha256()
@@ -64,6 +68,29 @@ def _model_slots(project):
                 sha, length = ref.get("sha256"), ref.get("byteLength")
                 if isinstance(sha, str) and type(length) is int:
                     yield (sha, length), slot
+
+
+def carry_models(files, block):
+    """Give a layout block the STEP files that its parts refer to in the folder they come from, so that it stands without
+    it. One that cannot be read stays a reference."""
+    missing = [(ref, slot) for ref, slot in _model_slots({"documents": [block, *(block.get("items") or [])], "library": block.get("library") or []})
+               if "zlib" not in slot and "stepText" not in slot]
+    if not missing:
+        return False
+    payloads = {}
+    with files.snapshot() as (read, _):
+        for ref, slot in missing:
+            if ref not in payloads:
+                try:
+                    proof, material, encoding = verified_model(read(model_path(ref[0])), True)
+                except FolderError:
+                    proof = None
+                payloads[ref] = None if proof != {"length": ref[1], "sha256": ref[0]} or material is None else \
+                    {"stepText": material.decode("utf-8")} if encoding == "utf-8" else {"zlib": base64.b64encode(material).decode("ascii")}
+            if payloads[ref]:
+                del slot["model"]
+                slot.update(payloads[ref])
+    return True
 
 
 class ReadOnlyFormat(ValueError):
@@ -315,6 +342,20 @@ class FolderProject:
             if "zlib" not in slot and "stepText" not in slot and ref in payloads:
                 slot.update(payloads[ref])
         return json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    def shapes(self, refs):
+        """(ref, text) of each of these STEP files of the version that was read, one at a time, for a check that keeps only
+        their shapes. The text is None for a file that is not a member of it."""
+        for ref in refs:
+            path = model_path(ref["sha256"])
+            if path not in self.last["read_set"]:
+                yield ref, None
+                continue
+            with self.files.snapshot() as (read, seen):
+                raw = read(path)
+                if seen[path] != self.last["read_set"][path]:
+                    raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [path])
+            yield ref, zlib.decompress(raw, 31).decode("utf-8-sig", "replace").replace("\0", " ")
 
     def historical(self, snapshot, objects=None):
         if not snapshot.exists:

@@ -14,3 +14,5 @@
 .hdi-swatch.is-laser {background:var(--accent);margin-inline-start:8px}
 .hdi-hint {color:var(--faint)}
 .hdi-bad {color:var(--error)}
+/* In the smallest window the rail gives the drill pairs' table the room its five columns need. */
+@container ui-split (max-width:754px) {.hdi-dialog .ui-split-workspace {--ui-workspace-side:50%}}

@@ -894,6 +894,9 @@ async function viewerLifetime(){
   assert.equal(V.meshFor(p,d,rev,false),before,"an alternate that is not fitted");
   p.library[p.library.findIndex(x=>x.id==="other")]=def("other",7);WaffleUndoStore.reset();WaffleUndoStore.record(p);
   assert.equal(height(),7,"a change the journal does not name");
+  const store=WaffleUndoStore;
+  try{globalThis.WaffleUndoStore={...store,libraryChanges:()=>null};assert.equal(edit(()=>{p.library[p.library.findIndex(x=>x.id==="other")]=def("other",9);}),9,"nor when its log no longer reaches back");}
+  finally{globalThis.WaffleUndoStore=store;}
   WaffleUndoStore.reset();
 }
 
@@ -951,7 +954,26 @@ async function viewerLifetime(){
   assert.equal(hb.inst?.kind,"board","surface pick reaches the board");
   log("synthetic: model+mesh "+(t1-t0).toFixed(0)+" ms, scene "+(t2-t1).toFixed(1)+" ms, "+scene.triangles+" triangles (no copper/silk), "+(scene.cpuBytes/1048576).toFixed(1)+" MB; hover pick "+((t4-t3)/200).toFixed(3)+" ms ("+hits+"/200 hits); board surface pick "+(t6-t5).toFixed(1)+" ms");
 }
+// Every edit builds the view again: the state before it goes, or the memory of an open view grows with each edit.
+async function earlierStates() {
+  const gc=globalThis.gc||(()=>{try{require("node:v8").setFlagsFromString("--expose-gc");return require("node:vm").runInNewContext("gc");}catch{return null;}})();
+  if(!gc)return;
+  const p=A.project("States"),d=p.documents.find(d=>d.kind==="pcb"),part={id:"u",kind:"part",def:"base",ref:"U1",x:9,y:9,angle:0,layer:"Top",pinNets:{}},states=[];
+  d.outline=[[0,0],[20,0],[20,20],[0,20]];d.items.push(part);
+  p.library.push({id:"base",name:"base",prefix:"U",footprint:{name:"base",height:1,pads:[{number:"1",x:0,y:0,w:1,h:1,shape:"rect",layer:"Top"}],shapes:[]}});
+  WaffleUndoStore.reset();WaffleUndoStore.record(p);
+  for(let k=0;k<8;k++){
+    part.x+=.1;WaffleUndoStore.record(p,{doc:d,items:[part]});
+    states.push(new WeakRef(V.meshFor(p,d,k+1,false).meshed));
+    await new Promise(done=>setTimeout(done));
+  }
+  gc();await new Promise(done=>setTimeout(done));gc();
+  const held=states.map(state=>state.deref()!==undefined);
+  assert.equal(held.at(-1),true);assert.ok(held.filter(Boolean).length<=2,"states held: "+held);
+  WaffleUndoStore.reset();
+}
 require("../support/async-suite.cjs")(async()=>{
   await viewerLifetime();
+  await earlierStates();
   log("PASS view3d: camera maths, instanced scene, picking, layer compaction, cache, GL and STEP lifetime, fallback and lazy loading.");
 });

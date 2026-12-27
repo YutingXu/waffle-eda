@@ -129,7 +129,7 @@ MODULES = ModuleTable({
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
     "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
-    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves", "net-ties"),
+    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary"),
     "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
@@ -317,7 +317,7 @@ MODULES = ModuleTable({
     "import-formats": (None, ("sexpr", "polygon-pour", "import-kicad", "library-import-kicad", "import-eagle", "import-easyeda", "import-link", "board-shape-sources", "stackup", "hierarchy", "altium-io", "format-2-model"), False),
     "netlist": _app("packages/eco-netlist/netlist", "model", "hierarchy", optional=True),
     "dxf": _app("packages/mcad-dxf/dxf", "model", "board-shape", optional=True),
-    "mcad": _app("packages/mcad-dxf/mcad", "model", "board-shape", "board-edit", "step-export", "stackup", optional=True),
+    "mcad": _app("packages/mcad-dxf/mcad", "model", "sha256", "board-shape", "board-edit", "step-export", "stackup", optional=True),
     "mcad-xml": _app("shared/parsers/mcad-xml", optional=True),
     "mcad-idx": _app("packages/mcad-dxf/mcad-idx", "mcad-xml", "mcad", optional=True),
     "mcad-idf": _app("packages/mcad-dxf/mcad-idf", "mcad", "mcad-idx", optional=True),
@@ -359,7 +359,7 @@ MODULES = ModuleTable({
     "collision-3d": _app("packages/view3d/collision-3d", "mesh-distance", "step-export", "flex-fold", "step-import", optional=True),
     # Creepage and clearance by voltage (app/packages/drc/creepage.js): the Creepage Distance rule's DRC hook and the layout hint.
     "creepage": _app("packages/drc/creepage", "geometry", "rules", "signals", "net-intent-index", "pcb-pours", "board-shape", optional=True),
-    "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
+    "drc": _app("packages/drc/drc", "rules", "drc-pours", "connectivity", "length", "via-fence", "via-stubs", "ipc2152", "z-clearance", "same-net-clearance", "more-rules", "flex-drc", "collision-3d", "part-models", "query", "xsignals", "topology", "parallel-segment", "return-path", "impedance-checks", "creepage",
                 "pcb-appearance", "pcb-text", "designator-place", "mask-openings", optional=True),
     "drc-fixes": _app("packages/drc/drc-fixes", "rules", "edit-summary"),
     "findings": _app("kernel/findings/findings", "geometry"),

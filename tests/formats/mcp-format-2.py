@@ -614,14 +614,74 @@ class FolderTests(unittest.TestCase):
         with patch.dict(os.environ, self.env):
             service = Server(manifest, output_root=outputs, allow_write=True)
             try:
-                for measured in (False, True):
-                    if measured:
-                        service.automation.call("propose_rule_change", {"mode": "write", "changes": [
-                            {"action": "add", "type": "componentClearance", "name": "Bodies", "set": {"gap": 0.2, "vertical": 0.2}}]})
-                    service.automation.call("run_drc", {})
-                    self.assertEqual(service.automation.loaded_models, measured)
+                call = service.automation.call
+                reads = []
+                shapes = service.folder.shapes
+                service.folder.shapes = lambda refs: (reads.extend(refs), shapes(refs))[1]
+                call("run_drc", {})
+                self.assertEqual(reads, [], "no rule measures the parts")
+                rule = {"tool": "propose_rule_change", "args": {"changes": [{"action": "add", "type": "componentHeight", "name": "Low", "set": {"max": 0.5}}]}}
+                # The rule stands in the working copy only, and the check of it reads the files of the board and of U1.
+                found = call("pipeline", {"steps": [rule, {"tool": "run_drc", "args": {"rules": ["componentHeight"]}}]})["steps"][1]["result"]
+                self.assertEqual([(row["type"], row["actual"]) for row in found["items"]], [("componentHeight", 11)])
+                self.assertNotIn("unassessed", found)
+                self.assertEqual(len(reads), 2)
+                # A component keep-out of the saved board bounds the parts too, without a rule. No file is read again, and
+                # the design holds no text of it.
+                board = root / "Instrument.wpcb"
+                area = {"kind": "graphic", "id": "area", "closed": True, "fill": True, "keepout": True, "layer": "Top", "mcadKind": "component",
+                        "mcadZ": [5, None], "order": "k", "points": [[0, 0], [9000000, 0], [9000000, 9000000], [0, 9000000]], "width": 0}
+                board.write_bytes(board.read_bytes() + json.dumps(area, separators=(",", ":")).encode() + b"\n")
+                found = call("run_drc", {})
+                self.assertEqual([row["title"] for row in found["items"] if row["type"] == "componentArea"], ["U1 is in a component keep-out that starts 5 mm above the board"])
+                self.assertEqual(len(reads), 2)
+                self.assertFalse(service.automation.loaded_models)
             finally:
                 service.close()
+
+    def test_transplant_brings_saved_models_along(self):
+        root, vendor, utf8, _ = self.encoded_step_folder()
+        source = {"source_project": str(root / "Instrument.waffle"), "components": ["U1"]}
+        place = {"at": [20, 20], "verify": False, "mode": "write"}
+
+        def target(name):
+            return shutil.copytree(ROOT / "tests/fixtures/mcad/native", self.temp / name) / "Board.waffle"
+
+        def models(manifest):  # what the saved project holds, read back in full
+            self.cli(manifest, "project_summary", access="--read-only")
+            return sorted(gzip.decompress(p.read_bytes()) for p in (manifest.parent / "models").glob("*"))
+
+        def session(manifest):
+            return MCP(manifest, self.env, "--allow-write", ("--workspace-root", str(self.temp)))
+
+        # From another saved project, by the block's id, from its file, or in one call.
+        with session(target("by id")) as client:
+            taken = client.tool("extract_layout_block", {**source, "save_file": True, "inline": True})
+            made = client.tool("transplant_layout_block", {"block_id": taken["block_id"], **place})
+            self.assertNotIn("models_left_behind", made["untrusted_design_text"])
+            self.assertNotIn("stepText", json.dumps(taken["block"]))
+        self.assertEqual(models(self.temp / "by id/Board.waffle"), sorted([vendor, utf8]))
+        with session(target("in one call")) as client:
+            client.tool("transplant_layout_block", {"source": source, **place})
+        self.assertEqual(models(self.temp / "in one call/Board.waffle"), sorted([vendor, utf8]))
+        # A file that is gone from there is named, and the project that takes the part does not refer to it.
+        gone = next(p for p in (root / "models").glob("*") if gzip.decompress(p.read_bytes()) == utf8)
+        with session(target("one gone")) as client:
+            block = client.tool("extract_layout_block", source)["block_id"]
+            gone.unlink()
+            made = client.tool("transplant_layout_block", {"block_id": block, **place})
+            self.assertRegex(made["untrusted_design_text"]["models_left_behind"], "^3D models left behind in the folder")
+            self.assertTrue(any("models_left_behind" in text for text in made["warnings"]))
+        self.assertEqual(models(self.temp / "one gone/Board.waffle"), [vendor])
+        with session(target("by file")) as client:
+            client.tool("transplant_layout_block", {"block_file": taken["saved_file"]["path"], **place})
+        self.assertEqual(models(self.temp / "by file/Board.waffle"), sorted([vendor, utf8]))
+        # In its own project the part keeps the reference, and no file is read.
+        own = shutil.copytree(self.temp / "by id", self.temp / "own") / "Board.waffle"
+        with session(own) as client:
+            block = client.tool("extract_layout_block", {"components": ["U2"]})["block_id"]
+            client.tool("transplant_layout_block", {"block_id": block, **place, "at": [30, 20]})
+        self.assertEqual(models(own), sorted([vendor, utf8]))
 
     def test_malformed_current_sibling_of_additive_manifest(self):
         fixture = ROOT / "tests/fixtures/format-2/future"

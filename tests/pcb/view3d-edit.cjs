@@ -555,7 +555,7 @@ function buildWorldScene(project, doc) {
 // ---- 9b. What a face snap says is what it did --------------------------------------------
 // Snaps a face of U1 (given by its normal) to the board top. Afterwards: the plan, and how far the scene's U1 stands off.
 // faces(face, top, U1's world box) puts other faces in their place.
-function snapU1(set, axis, sign, faces = (face, top) => [face, top]) {
+function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {}) {
   const {project, doc, ctx} = makeBoardFixture(), item = doc.items.find(i => i.ref === "U1"), def = ctx.defsOf().get(item.def);
   Object.assign(item, {x: 30, y: 10, angle: 0});
   delete item.model3d; delete def.model3d; delete def.footprint.model3d; delete def.footprint.bodies3d;
@@ -563,7 +563,7 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top]) {
   const before = JSON.stringify(item), built = buildWorldScene(project, doc), at = b => b.scene.parts.filter(p => p.id === item.id);
   const top = E.extractPlanarFaces(built.scene.batches.find(b => b.kind === "board").instances[0]).find(f => f.normal[2] > 0.999);
   const face = E.extractPlanarFaces(at(built)[0]).find(f => f.normal[axis] * sign > 0.9);
-  const plan = E.computeFaceSnapTransform(...faces(face, top, at(built)[0].box), {doc, project, defs: ctx.defsOf(), item, def, thickness: built.scene.thickness, seatingZ: at(built)[0].matrix[14]}, {mode: "mate"});
+  const plan = E.computeFaceSnapTransform(...faces(face, top, at(built)[0].box), {doc, project, defs: ctx.defsOf(), item, def, thickness: built.scene.thickness, seatingZ: at(built)[0].matrix[14]}, {mode: "mate", ...options});
   if (plan.ok) E.applyFaceSnap(ctx, plan, {moved() {}, ended() {}});
   const {batch: {positions: P}, matrix: M} = at(buildWorldScene(project, doc))[0], z = [];
   for (let i = 0; i < P.length; i += 3) z.push(M[2] * P[i] + M[6] * P[i + 1] + M[10] * P[i + 2] + M[14] - top.centroid[2]);
@@ -620,6 +620,9 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top]) {
   const flatPart = snapU1(() => {}, 2, -1, face => [face, quad([40, -20, 1.6], [40, 0, 1.6], [36, 0, 4.6], [36, -20, 4.6])]);
   assert.equal(flatPart.plan.kind, "board-plane-fallback");
   assert.match(flatPart.plan.summary, /^Aligned U1 to .* on the board only: the faces are still 36\.87° and \d+\.\d\d mm apart$/);
+  // The same where it goes to the other side: turned over, its top is still as far from the face as that one slopes.
+  const turned = snapU1(() => {}, 2, 1, face => [face, quad([40, -20, 1.6], [40, 0, 1.6], [36, 0, 2.3], [36, -20, 2.3])], {allowSideFlip: true});
+  assert.equal(turned.plan.kind, "side-flip"); near(turned.plan.residualAngleDeg, 9.9262, 1e-3);
   // A part with bodies is drawn with those, not with its model: a snap does not set the model nobody sees.
   const both = snapU1((item, def, doc) => { bodies(step)(item, def); item.model3d = {stepText: boxStep(-9, -9, 0, 9, 9, 9, "Unseen"), offset: [0, 0, 0], rotation: [0, 0, 0]}; }, 0, 1);
   assert.equal(both.plan.ok, true); assert.ok(both.plan.bodies3d && !both.plan.model3d);

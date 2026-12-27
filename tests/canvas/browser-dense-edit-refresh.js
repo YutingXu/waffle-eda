@@ -33,7 +33,8 @@ module.exports = async function denseEditRefresh(browser) {
       const controls=!!panel.querySelector("#selection-filter"), board=panel.textContent.includes("Board"), copper=hasCopper();
       const visible=WafflePower.visible();
       // Lazy scripts run in the order they are asked for, and a visible board asks for the held one when idle.
-      await WaffleLazy.need(["WaffleUndoStore","WaffleSyncStatus","WaffleNavigator","WaffleDock"]);
+      // The overview has rows of its own for board shape, component classes and rooms.
+      await WaffleLazy.need(["WaffleUndoStore","WaffleSyncStatus","WaffleNavigator","WaffleDock","WaffleBoardShape","WaffleComponentClasses","WaffleRooms"]);
       WafflePower.host({occluded:false});
       return {before,closed,controls,board,paintedBefore,copper,visible};
     });

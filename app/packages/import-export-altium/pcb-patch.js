@@ -1035,7 +1035,7 @@ globalThis.WafflePCBPatch = (() => {
     });
     for(const f of fill){
       const poly=(context.afterDoc||context.beforeDoc)?.items?.find(i=>i.id===f.polygon||i.sourceRecord==="polygons6/data#"+f.index);
-      changes.push({record:"polygons6/data#"+f.index,object:poly?describeItem(poly):"Copper polygon",field:"fill",before:"stored",after:f.regions.length+" island(s)"});
+      changes.push({record:"polygons6/data#"+f.index,object:poly?describeItem(poly):"Copper polygon",field:"fill",before:"stored",after:f.regions.length+(f.regions.length===1?" island":" islands")});
     }
     return {replacements,records,changes,renamed};
   }
@@ -2014,6 +2014,7 @@ globalThis.WafflePCBPatch = (() => {
         ["GROUPNUM",0],["COUNT",0],
         ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
         ...(Number.isFinite(item.height)?[["HEIGHT",milText(units(item.height,label))]]:[]),
+        ...R.componentKindFields(item.componentKind),
         ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
         ["UNIQUEID",compUid]
       ];

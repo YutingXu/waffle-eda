@@ -29,7 +29,7 @@ async function recorded(page, run) {
   await page.waitForFunction(was => WaffleNavHost.undoSteps().history.length > was, was);
 }
 // A tool that takes clicks is loaded before its action runs, so the clicks do not race the loader.
-const need = (page, names) => page.evaluate(names => WaffleLazy.need(names), names);
+const need = (page, names) => page.evaluate(names => WaffleLazy.need([...names, "WaffleCanvasInput"]), names);
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 const sections = {
@@ -181,9 +181,9 @@ const sections = {
     await step(page, "reject every MCAD change", () => panel.getByRole("button", {name: "Reject All"}).click());
 
     // The IDX baseline is kept with the board once its file is saved.
-    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")));
+    await step(page, "export an IDX baseline", () => recorded(page, () => act(page, "export-idx-baseline")), {sent: true});
     await page.evaluate(() => { const h = WaffleNavHost, d = h.doc(); h.edit(() => { d.items.find(i => i.id === "br2").x += 1; }, "Set up"); });
-    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")));
+    await step(page, "export IDX changes", () => recorded(page, () => act(page, "export-idx-changes")), {sent: true});
 
     // An enclosure: read from STEP, then placed.
     await step(page, "import an enclosure", () => recorded(page, () => page.evaluate(async () => {

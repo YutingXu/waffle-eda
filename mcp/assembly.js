@@ -4,8 +4,8 @@
 //   op assembly_child    {keys, working, manufacturing, notes}  takes the project folder-project.js read beside the bound
 //                                                  one, for a release with the import data its files are made with
 //   op assembly_missing  {keys, reason, text}      or why it could not be read
-//   op assembly_models   {keys}                    -> {models: [{sha256, byteLength, path}]}, the STEP files the clearance of
-//                                                  these children needs; assembly_model takes the text of one, as its shape
+//   op assembly_models   {keys}                    -> {models: [{sha256, byteLength}]}, the STEP files the clearance of
+//                                                  these children needs; model_shape (headless.js) takes the text of each
 //   op assembly_report   {section, uses, trace, attempt, build, gap, offset, limit}
 //   op assembly_edit     {edits}                   on the working copy
 //   op assembly_plan     {build, date, overrides, ...}  the checks and board orders of a release
@@ -18,9 +18,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const quote = v => JSON.stringify(v);
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
-  let children, shapes; // shapes: of the STEP models the children only refer to
-  const letGo = () => { children = new Map(); shapes = new Map(); };
-  letGo();
+  let children = new Map();
+  // The decoded children go, and the shapes of their STEP files (part-models.js) with them.
+  function letGo(ctx) {
+    children = new Map();
+    G.WafflePartModels?.forget(ctx.project());
+  }
 
   // ------------------------------------------------------------------ names
   // One row of a list by its ID or name. A name that several have is refused.
@@ -81,7 +84,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // Names and paths are followed through the edits, since a later one may use what an earlier one gave.
   function sources({edits = [], attempt}, ctx) {
     const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
-    letGo();
+    letGo(ctx);
     const ask = (row, revision) => { if (revision === "working") row.working = true; else if (revision !== undefined) row.revisions.push(revision.id ?? revision); };
     const named = ref => [...names].filter(([id, {name}]) => id === ref || name.toLowerCase() === String(ref).trim().toLowerCase()).map(([, entry]) => entry);
     if (edits.some(e => e.op !== "remove") || !edits.length) for (const s of model.sources.values()) if (s.project.id !== p.id) {
@@ -103,21 +106,13 @@ globalThis.WaffleAssemblyHeadless = (() => {
     }
     return {sources: [...rows.values()]};
   }
-  // The clearance of the boards that have a position. A shape is kept by the file it is in, and its text is not.
-  const fileOf = ref => ref.sha256 + "/" + ref.byteLength, placed = p => [...S.read(p).instances.values()].some(i => i.pose);
-  const clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap, modelMesh: (asset, text) => text ? G.WaffleSTEPImport.ensure(text) : asset?.model && shapes.get(fileOf(asset.model)) || G.WaffleSTEPImport.cachedAsset(asset)});
+  // The clearance of the boards that have a position.
+  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, gap) => G.WaffleAssemblyFit.clearance(p, children, {gap});
   function models({keys}, ctx) {
     const p = ctx.project(), {instances} = S.read(p), need = new Map();
     for (const {path, project, board} of S.select(p, children).selected) if (instances.get(path[0]).pose && keys.includes(instances.get(path[0]).source))
-      for (const {slot: {model}} of G.WafflePartModels.files(project, [project.documents.find(d => d.id === board)])) if (!shapes.has(fileOf(model))) need.set(fileOf(model), model);
-    return {models: [...need.values()].map(ref => ({sha256: ref.sha256, byteLength: ref.byteLength, path: G.WaffleFormat2Model.modelPath(ref)}))};
-  }
-  function model(ref, _, body) {
-    const SI = G.WaffleSTEPImport;
-    let shape;
-    try { shape = SI.tessellate(body); } catch (error) { shape = SI.failure(error.message); } // silent: probe. The clearance names the part whose model has no shape.
-    shapes.set(fileOf(ref), shape);
-    return {};
+      for (const ref of G.WafflePartModels.wanted(project, [project.documents.find(d => d.id === board)])) need.set(ref.sha256, ref);
+    return {models: [...need.values()]};
   }
   const keep = (keys, child) => { for (const key of keys) children.set(key, child); return {}; };
 
@@ -288,14 +283,14 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return {imported: !!child.provenance?.length};
     },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}),
-    assembly_models: models, assembly_model: model,
+    assembly_models: models,
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
   };
-  // The decoded children and the shapes are let go once the call that read them has its answer.
-  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing", "assembly_models", "assembly_model"]);
+  // The children are let go once the call that read them has its answer.
+  const READING = new Set(["assembly_sources", "assembly_child", "assembly_missing", "assembly_models"]);
   return Object.freeze({headless(op, a, ctx, body) {
     const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
     try { return run(a, ctx, body); }
-    finally { if (!READING.has(op)) letGo(); }
+    finally { if (!READING.has(op)) letGo(ctx); }
   }});
 })();

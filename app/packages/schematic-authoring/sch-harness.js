@@ -32,7 +32,7 @@ globalThis.WaffleSchHarness = (() => {
     if (i.kind === "signalharness") return (i.points || []).map(p => p.slice());
     return i.kind === "harnessconnector" ? [pinPoint(i), ...(i.entries || []).map(e => entryPoint(i, e))] : [];
   }
-  const netSources = i => i.kind === "harnessconnector" ? (i.entries || []).map(e => [entryPoint(i, e), ""]) : [];
+  const netSources = i => i.kind === "harnessconnector" ? (i.entries || []).map(e => [entryPoint(i, e), "", e.id]) : [];
   function box(i) {
     if (i.kind === "signalharness") {
       const b = A().bounds(i.points), r = (i.width || 0.85) / 2 + 0.25;
@@ -61,11 +61,6 @@ globalThis.WaffleSchHarness = (() => {
     return SO().reflow(c, grid);
   }
   function fitConnector(c, o = {}) {
-    if (o.doc) {
-      const t = SO().withEntryWires(o.doc, o.defs, c, () => fitConnector(c, {snug: o.snug}));
-      o.touched?.push(...t);
-      return c;
-    }
     const side = k => (c.entries || []).filter(e => k.includes(e.side));
     const rows = Math.max(0, ...side(["left", "right"]).map(e => e.offset));
     const cols = Math.max(0, ...side(["top", "bottom"]).map(e => e.offset));
@@ -77,7 +72,6 @@ globalThis.WaffleSchHarness = (() => {
     c.offset = pinOffset({...c, offset: null});
     return c;
   }
-  const connectorWires = (doc, defs, c, selected = new Set([c.id])) => SO().entryWires(doc, defs, c, selected);
 
   function make(kind, at, o = {}) {
     const base = {id: A().id(), kind};
@@ -364,7 +358,7 @@ globalThis.WaffleSchHarness = (() => {
   return {
     SIDES, OPPOSITE, GRID, INK, PRESETS,
     cleanType, oppositeSide, pinSide, pinOffset, pinPoint, entryPoint, entryAngle,
-    hotspots, netSources, box, hit, edgeAt, minSize, reflow, fitConnector, connectorWires,
+    hotspots, netSources, box, hit, edgeAt, minSize, reflow, fitConnector,
     make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, linkedMembers, linkHierarchy, draw
   };
 })();

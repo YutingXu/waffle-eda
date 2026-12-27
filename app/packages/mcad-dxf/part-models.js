@@ -3,7 +3,8 @@
 // The STEP files of parts that a project folder keeps. An opened project holds a reference to each, model: {sha256,
 // byteLength}, and not its text (stepText or zlib), which what needs the shape reads first:
 //   read(project, docs, folder, {signal}) -> Promise of [{key, bytes}]   on the page, from the folder (folder-project.js)
-//   keep(rows), then fill(project)                                       in a worker, on its own copy of the design
+//   keep(rows), then fill(project)                                       in a worker that writes files, on its own copy of the design
+//   learn(rows), then shape(slot)                                        where a design is checked: each file's shape, without its text
 //   meshes(project, doc, folder, SI, J)  -> the shapes for a check on the page: {modelMesh, reading}
 // The open project itself never gets the texts: they are most of the memory of a large board. A file that could not be
 // read stays a reference, and the readers of the shape say so (step-export.js components).
@@ -40,7 +41,26 @@ globalThis.WafflePartModels = (() => {
     return rows;
   }
 
-  // ---------------------------------------------------------------- in a worker
+  // ---------------------------------------------------------------- where a design is checked (drc-worker.js, headless.js)
+  // key -> the shape of a file (shapeOf of SI, WaffleSTEPImport), without parts when it could not be read.
+  const shapes = new Map();
+  /** rows: {key, bytes}, or {key, text} with the text already read. Each is read to its shape, and is not kept itself. One
+   *  without either could not be read, until it comes again. */
+  function learn(rows, SI) {
+    for (const {key, bytes, text = bytes && new TextDecoder().decode(bytes)} of rows) if (!shapes.has(key) || shapes.get(key).error && text != null)
+      shapes.set(key, text == null ? SI.failure("The 3D model file could not be read.") : SI.shapeOf(text));
+  }
+  /** The shape of an unread reference, or null when no file has been learnt for it. */
+  const shape = slot => slot?.model?.sha256 && shapes.get(keyOf(slot)) || null;
+  /** The files these documents refer to that are not learnt yet: [{sha256, byteLength}]. */
+  const wanted = (project, docs) => files(project, docs).filter(r => !shapes.has(keyOf(r.slot))).map(({slot: {model}}) => ({sha256: model.sha256, byteLength: model.byteLength}));
+  /** Lets go of the shapes that this design does not refer to. */
+  function forget(project) {
+    const used = shapes.size && new Set(files(project).map(r => keyOf(r.slot)));
+    for (const key of shapes.keys()) if (!used.has(key)) shapes.delete(key);
+  }
+
+  // ---------------------------------------------------------------- in a worker that writes files
   const kept = new Map();
   function keep(rows) {
     for (const {key, bytes} of rows) if (bytes && !kept.has(key)) {
@@ -56,18 +76,20 @@ globalThis.WafflePartModels = (() => {
   const clear = () => kept.clear();
 
   // ---------------------------------------------------------------- on the page
-  const shapes = new WeakMap();   // document -> key -> mesh, for as long as the document is open
-  /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (WaffleSTEPJobs). modelMesh as WaffleSTEP.mesh
-   *  takes it. reading: a promise while files are read that it does not have yet. A file that cannot be read is held
-   *  without a shape, and not read again. */
+  const shown = new WeakMap();   // document -> key -> mesh, for as long as the document is open
+  /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (step-jobs.js). modelMesh as WaffleSTEP.mesh
+   *  takes it. reading: a promise while files are read that it does not have yet: ask again after it. A file that cannot be
+   *  read is without a shape in that answer, and the next check reads it again. */
   function meshes(project, doc, folder, SI, J) {
-    if (!shapes.has(doc)) shapes.set(doc, {held: new Map(), reading: null});
-    const own = shapes.get(doc), wanted = files(project, [doc]).filter(r => !own.held.has(keyOf(r.slot)));
+    if (!shown.has(doc)) shown.set(doc, {held: new Map(), reading: null});
+    const own = shown.get(doc), wanted = files(project, [doc]).filter(r => !own.held.has(keyOf(r.slot)));
     if (wanted.length && !own.reading) own.reading = J.readAssets(wanted.map(({ownerId, slot}) => ({...slot, ownerId})),
       {readModel: a => { if (!folder?.readModel) throw Error("The project's folder is not open."); return folder.readModel({ownerId: a.ownerId, modelRef: a.model}); }},
       (asset, mesh) => { own.held.set(keyOf(asset), mesh); }).catch(error => { for (const r of wanted) if (!own.held.has(keyOf(r.slot))) own.held.set(keyOf(r.slot), {parts: [], error: error.message}); }) // silent: probe. The held row says it, as for a file that cannot be read.
       .finally(() => { own.reading = null; });
-    return {reading: own.reading, modelMesh: (asset, text) => text ? SI.ensure(text) : asset?.model && own.held.get(keyOf(asset)) || SI.cachedAsset(asset)};
+    const held = new Map(own.held);
+    if (!own.reading) for (const [key, mesh] of held) if (mesh.error) own.held.delete(key);
+    return {reading: own.reading, modelMesh: (asset, text) => text ? SI.ensure(text) : asset?.model && held.get(keyOf(asset)) || SI.cachedAsset(asset)};
   }
-  return Object.freeze({writers, measured, files, read, keep, fill, clear, meshes});
+  return Object.freeze({writers, measured, read, learn, shape, wanted, forget, keep, fill, clear, meshes});
 })();

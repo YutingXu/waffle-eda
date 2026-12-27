@@ -6,6 +6,7 @@
 // response; incremental SendChanges; the identity map surviving save and load.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 require("../support/app-source-paths.cjs").need("WaffleMCAD", "WafflePCBEdit");
+if (!globalThis.WaffleView3DEdit) require(require("../support/app-source-paths.cjs").appFile("view3d-edit.js"));
 require("./mcad-board.js");
 const X = WaffleXML, MC = WaffleMCAD, I = WaffleIDX, A = Waffle;
 // An instant, not local wall time: the header writes UTC, so a zone-less string would move with the host's TZ.
@@ -666,6 +667,16 @@ let saved;
   assert.ok(out.every(x => x.kind === "place" && Math.abs(x.after.x - x.before.x - .01) < 1e-9), "each part takes the one beside it");
   assert.ok(calls < 60 * N, "distance checks: " + calls);
 }
+// ---- a number that no board can hold is named, never proposed ----------------------------------------
+{
+  const p = mcadBoard(), d = p.documents[0], text = I.baseline(p, d, {date: DATE}).text, far = {ident: null, x: 1e9, y: 0, d: 1, plated: false};
+  const file = I.read(text.replace(/(<pdm:tx>\s*<property:Value>)10(<)/, "$11e9$2"));
+  assert.equal(file.parts.filter(x => x.x === 1e9).length, 1);
+  const keepouts = [{ident: null, kind: "component", points: [[0, 0], [1e308, 0], [0, 5]], z0: 0, z1: null}];
+  const {proposals} = MC.receive(p, d, {...file, holes: [...file.holes, far], keepouts: [...file.keepouts, ...keepouts]});
+  assert.deepEqual(proposals.map(x => [x.kind, /^MCAD states a position or size that no board can hold: .* \(not applied\)\.$/.test(x.label)]), [["info", true], ["info", true], ["info", true]]);
+  A.validate(p);
+}
 // ---- a change file without identifiers, read again -----------------------------------------------
 {
   const p = mcadBoard(), d = p.documents[0], square = [[2, 2], [4, 2], [4, 4], [2, 4]];
@@ -686,22 +697,31 @@ let saved;
   const board = {...I.read(I.baseline(p, d, {date: DATE, record: false}).text).board, ident: null}, offered = b => { send({parts: [], holes: [], keepouts: [], board: b}); return waiting().includes("outline"); };
   assert.deepEqual([offered({...board, outline: board.outline.map(([x, y]) => [x, y > 39 ? 42 : y]), contour: null}), offered(board)], [true, false]);
 }
+// ---- an export that was not recorded, read again: the file says how its outlines lie, not the baseline --------
+{
+  const p = mcadBoard(), d = p.documents[0];
+  I.baseline(p, d, {date: DATE}); WaffleBoardEdit.flip(d, p, ["pR1"]);
+  for (const record of [false, true]) assert.equal(offers(p, d, I.read(I.baseline(p, d, {date: DATE, record}).text)), "");
+}
 // ---- a component that MCAD moves takes its own holes along ---------------------------------------------
 {
-  for (const [to, mode, ids] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [{x: 20, y: 33, angle: 30, layer: "Bottom"}, "baseline", false]]) {
-    const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, ids]);
+  const over = {x: 20, y: 33, angle: 30, layer: "Bottom"};
+  for (const [to, mode, ids, own] of [[{x: 45.5}, "changes", true], [{x: 45.5, angle: 90}, "baseline", true], [over, "baseline", false], [over, "baseline", false, true], [over, "changes", true, true]]) {
+    const p = mcadBoard(), d = p.documents[0], j = d.items.find(i => i.id === "pJ1"), label = JSON.stringify([to, mode, ids, own]);
     delete j.locked; I.baseline(p, d, {date: DATE, pinHoles: true});
     const q = A.clone(p), {layer, ...place} = to; if (layer) WaffleBoardEdit.flip(q.documents[0], q, ["pJ1"]);
     Object.assign(q.documents[0].items.find(i => i.id === "pJ1"), place);
     const file = I.read(I[mode](q, q.documents[0], {date: DATE, pinHoles: true, record: false}).text);
-    // MCAD turns over the outline it was sent, not the one a flip here makes: half a turn apart.
-    if (layer) file.parts.find(x => x.ref === "J1").angle += 180;
+    // MCAD turns over the outline it was sent, not the one a flip here makes: half a turn apart. Another copy of the project
+    // (own) sends the one the flip there made.
+    if (layer && !own) { const j1 = file.parts.find(x => x.ref === "J1"); j1.angle += 180; delete j1.drawn; }
     if (!ids) for (const x of [...file.parts, ...file.holes, ...file.keepouts]) x.ident = null;
     const got = () => MC.receive(p, d, file).proposals.map(x => x.kind + ":" + x.key), holes = d.items.length;
     assert.deepEqual(got(), ["place:pJ1"], label);
     MC.accept(p, d, MC.pending(d)[0].id);
     assert.deepEqual([d.items.length, MC.status(p, d).changes_since_baseline], [holes, {added: 0, changed: 0, removed: 0}], label + ": nothing is left to send");
     assert.deepEqual(got(), [], label + ": the same file again");
+    if (own) { const at = doc => { const i = doc.items.find(i => i.id === "pJ1"); return [i.layer, i.x, i.y, i.angle]; }; assert.deepEqual(at(d), at(q.documents[0]), label + ": both copies agree"); }
   }
   // MCAD moved the component alone: its holes still go out with the next change set.
   const p = mcadBoard(), d = p.documents[0];
@@ -1091,20 +1111,57 @@ const spline = (text, n, tag = "PolyLine") => { let k = 0; return text.replace(n
   cube.library[0].footprint.bodies3d = [{type: "extruded", sourceRecord: "c", side: "Top", rings: [[[-2, -1], [2, -1], [2, 1], [-2, 1]]], minZ: 0, maxZ: 3}];
   cube.documents[0].items = cube.documents[0].items.filter(i => i.id === "pR1").map(i => ({...i, x: 0, y: 0, angle: 0}));
   const scene = WaffleSTEP.model(cube, cube.documents[0], {}), stepText = WaffleSTEP.step({...scene, board: {...scene.board, bodies: []}}, {}), top = WaffleSTEP.extentOf(stepText)[5];
+  const saved = text => ({sha256: WaffleSHA256.text(text), byteLength: new TextEncoder().encode(text).length}), other = stepText + "\n", packed = text => WaffleImportFormats.stepZlib(new TextEncoder().encode(text)), changed = () => MC.changesSince(d, MC.snapshot(p, d)).changed;
   const asset = {id: "m", file: "cube.step", stepText}, part = () => MC.snapshot(p, d).index.get("pR1");
   Object.assign(p.library[0].footprint, {bodyModels: [asset], bodies3d: [{type: "step", modelId: "m", sourceRecord: "s", side: "Top", rings: [[[-.1, -.1], [.1, -.1], [.1, .1]]], minZ: 0, maxZ: .254, at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]}]});
   assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);
   assert.deepEqual(Waffle.bounds(part().body.outline).map(v => Math.round(v * 1e3) / 1e3), [-2, -1, 2, 1]);
   const text = I.baseline(p, d, {date: DATE}).text;
-  delete asset.stepText; asset.model = {sha256: "0".repeat(64), byteLength: 1};
+  // Another file of the same name is a change, loaded or not.
+  asset.stepText = other; assert.deepEqual(changed(), ["pR1"]);
+  delete asset.stepText; asset.zlib = packed(other); assert.deepEqual(changed(), ["pR1"]);
+  asset.zlib = packed(stepText); assert.deepEqual(changed(), []);
+  delete asset.zlib; asset.model = saved(other); assert.deepEqual(changed(), ["pR1"]);
+  asset.model = saved(stepText);
   assert.deepEqual([part().height, part().body.unread], [.254, true]);
-  assert.equal(offers(p, d, I.read(text)), "");
+  const unread = /^The heights of these components were not compared, because their 3D models are not loaded: R1\.$/;
+  assert.match(offers(p, d, I.read(text)), unread);
   assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
   // Beside it, a body with a height of its own is still compared.
   const own = {type: "extruded", sourceRecord: "e", side: "Top", rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], minZ: 0, maxZ: 3};
   p.library[0].footprint.bodies3d.push(own);
   I.baseline(p, d, {date: DATE});
   own.maxZ = 8;
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"]);
+  // The same for a part that names its model instead: read, from its text or its packed bytes, and then only a reference.
+  Object.assign(p.library[0].footprint, {bodyModels: [], bodies3d: []});
+  const slot = p.library[0].model3d = {file: "cube.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  assert.deepEqual([part().height, part().body.source, part().body.unread], [Math.round(top * 1e4) / 1e4, "model", false]);
+  const read = I.baseline(p, d, {date: DATE}).text;
+  assert.equal(offers(p, d, I.read(read)), "");
+  delete slot.stepText; slot.zlib = packed(stepText); assert.deepEqual(changed(), [], "packed bytes that are not saved yet"); slot.model = saved(stepText);
+  assert.deepEqual([part().height, part().body.unread], [Math.round(top * 1e4) / 1e4, false]);
+  assert.deepEqual(changed(), []);
+  delete slot.zlib; assert.deepEqual(changed(), []);
+  slot.model = saved(other); assert.deepEqual(changed(), ["pR1"]);
+  delete slot.model; slot.stepText = other; assert.deepEqual(changed(), ["pR1"]);
+  delete slot.stepText; slot.model = saved(stepText);
+  assert.deepEqual([part().body.source, part().body.unread], ["generated", true]);
+  assert.match(offers(p, d, I.read(read)), unread);
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)), {added: [], changed: [], removed: []});
+  slot.offset = [0, 0, 1];
+  assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"], "moved, whether it is loaded or not");
+}
+// Raised in 3D, a STEP body stands higher in the exchange too, on either side of the board.
+for (const layer of ["Top", "Bottom"]) {
+  const p = mcadBoard(), d = p.documents[0], r1 = d.items.find(i => i.id === "pR1");
+  p.library[0].footprint.bodies3d = [{type: "step", modelId: "m", sourceRecord: "s", side: "Top", rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]], minZ: 0, maxZ: 3, at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0]}];
+  r1.layer = layer;
+  I.baseline(p, d, {date: DATE});
+  const height = () => MC.snapshot(p, d).index.get("pR1").height, raise = (z, absolute) => assert.ok(WaffleView3DEdit.setPartStandoff({doc: d, project: p}, new Set(["pR1"]), z, {absolute}).ok);
+  assert.equal(height(), 3);
+  raise(5, true); assert.equal(height(), 8);
+  raise(layer === "Bottom" ? 1 : -1, false); assert.equal(height(), 7);
   assert.deepEqual(MC.changesSince(d, MC.snapshot(p, d)).changed, ["pR1"]);
 }
 // The nets a proposed place touches: its own, and those whose copper is too close there.

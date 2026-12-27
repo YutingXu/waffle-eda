@@ -12,10 +12,12 @@ globalThis.WafflePastePlan = (() => {
     const cutIds=clip.cut && clip.doc===doc.id?new Set(clip.items.map(i=>i.id)):null;
     const cutRefs=cutIds?new Set(clip.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase())):null;
     const restore=cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
+    // left: what to tell of the 3D models that do not come along from another project.
+    const {source:from,left}=WaffleBodyModels.arriving(clip,project);
     const newDefs=[],mapping=new Map(),dynamic=new Map(),libraryKeys=new Map();
     let nextRef,packageRef;
     const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
-    for(const source of clip.library){
+    for(const source of from.library){
       if(!restore&&source.dynamic){dynamic.set(source.id,source);continue;}
       let target=defs.get(source.id);
       const geometry=target && (PCB ? PCB.readDefinition(defs,target.id,doc) : target);
@@ -46,7 +48,7 @@ globalThis.WafflePastePlan = (() => {
     // A group's kind prefix ("union:", "fence:", "teardrop:", "logo-") stays, so a pasted
     // union is still a union that Break Union can break.
     const regroup=(map,g)=>{if(!map.has(g)){const m=/^([A-Za-z]+[:-])/.exec(String(g));map.set(g,(m?m[1]:"")+A.id());}return map.get(g);};
-    const items=clip.items.map(src=>{
+    const items=from.items.map(src=>{
       const i=A.clone(src);
       if(i.kind==="part"){
         const source=dynamic.get(i.def);
@@ -87,13 +89,13 @@ globalThis.WafflePastePlan = (() => {
     const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
     const media=globalThis.WaffleClipboardMedia,transfer=media?.binding(clip);
     // library: the definitions commit adds to the project.
-    return {items,defs:defsForPreview,bounds,library:newDefs,cancel(){if(transfer)media.cancel(transfer);},commit(at){
+    return {items,defs:defsForPreview,bounds,library:newDefs,left,cancel(){if(transfer)media.cancel(transfer);},commit(at){
       checkImages();
       if(transfer)media.commit(clip,doc,transfer);
       for(const def of newDefs)project.library.push(def);
       // A reused definition names the same 3D model as the copied one, so its STEP blob comes along too.
       if(clip.blobs)for(const k in clip.blobs)(project.blobs||={})[k]||=clip.blobs[k];
-      WaffleBodyModels.add(doc,items,clip);
+      WaffleBodyModels.add(doc,items,from);
       for(const item of items){
         if(item.kind!=="imageMarkup")A.moveItem(item,at[0],at[1]);
         doc.items.push(item);

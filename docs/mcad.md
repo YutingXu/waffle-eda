@@ -49,7 +49,7 @@ Each file but IDF states this in words, with the step between the two zeros for 
 
 If you accept an IDX proposal for an object with unsent local edits, Waffle sends that object once more on the next changes export. Waffle tracks changes per object, so even overlapping moves can trigger a resend. This keeps a placement decision from hiding a local package or height change.
 
-Waffle compares the fitted package geometry as well as its name and height. Older baselines without this information can resend unchanged components once, on the first changes export. So can baselines from Waffle 0.8.7 and earlier for components with 3D bodies, whose heights and outlines were not those of the bodies.
+Waffle compares the fitted package geometry as well as its name and height. For a component with a STEP model it compares the file itself, so another file of the same name counts as a change. Older baselines without this information can resend unchanged components once, on the first changes export. So can baselines from Waffle 0.8.7 and earlier for components with 3D bodies, whose heights and outlines were not those of the bodies.
 
 **Identity.** Waffle keeps IDX identifiers stable across round trips:
 

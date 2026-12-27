@@ -75,19 +75,98 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(s.errors, []); await s.close();
     // The 3D view draws it and checks it for collisions; one whose file is gone is named, and never passes as clear.
     const v = await open();
-    const view = await v.page.evaluate(async () => {
+    const view = await v.page.evaluate(async other => {
       const H = WaffleNavHost, d = H.doc(), hud = () => document.querySelector(".v3d-hud").textContent;
       const until = async test => { for (let end = Date.now() + 20000; !test() && Date.now() < end;) await new Promise(r => setTimeout(r, 50)); };
       H.act("view-3d"); await until(() => globalThis.WaffleMCADStep?.current(d) && document.querySelector(".v3d-hud"));
       const drawn = !!WaffleMCADStep.current(d);
       H.act("view3d-collisions"); await until(() => /tray\.step/.test(hud()));
       const loaded = hud();
+      // Undoing the import of another enclosure brings this one back, in the view and in the panel.
+      const note = () => [...document.querySelectorAll(".panel-mcad .mcad-note")].map(n => n.textContent).join("|");
+      globalThis.WaffleIO = {...WaffleIO, pickFile: async () => new File([other], "other.step")};
+      await WaffleLazy.need("WaffleMCADPanel"); await WaffleMCADPanel.importEnclosure(); await until(() => /other\.step · \d+ triangles/.test(note()));
+      const replaced = note();
+      H.act("undo"); await until(() => /↔ tray\.step/.test(hud()) && /tray\.step · \d+ triangles/.test(note()));
+      const back = [hud(), note()];
+      // A value that is being typed stays, over a redraw that already waits and when the enclosure comes back, whose reading is
+      // held here until then; the panel follows once the field is left.
+      H.act("redo"); await until(() => /other\.step · \d+ triangles/.test(note()));
+      const T = await WaffleLazy.need("WaffleTranslatorClient"), z = () => document.querySelector(".panel-mcad [aria-label=Z]"), idle = () => new Promise(r => setTimeout(r, 200));
+      let read;
+      const gate = new Promise(done => { read = done; });
+      globalThis.WaffleTranslatorClient = {...T, import: async (...a) => { await gate; return T.import(...a); }};
+      H.act("undo"); await until(() => /tray\.step · not loaded/.test(note())); await idle();
+      const field = z(), typing = [], state = () => typing.push([field.isConnected, field.value, note()]);
+      H.edit(() => { d.items.find(i => i.kind === "part").x += .01; }, "Move"); field.focus(); field.value = "3"; field.dispatchEvent(new Event("input", {bubbles: true})); await idle(); state();
+      read(); await until(() => WaffleMCADStep.current(d)); await idle(); state();
+      field.blur(); await until(() => /tray\.step · \d+ triangles/.test(note())); typing.push(note());
+      globalThis.WaffleTranslatorClient = T;
+      // One that is entered and left is taken, and the panel follows at once.
+      const entered = z(); entered.focus(); entered.value = "-0.5"; entered.dispatchEvent(new Event("change", {bubbles: true})); entered.blur();
+      await until(() => !entered.isConnected); typing.push([entered.isConnected, z().value, d.mcad.enclosure.offset[2]]);
       WaffleMCADStep.attach(d, null); d.mcad.enclosure.digest = "0".repeat(16);
       H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));
-      return {drawn, loaded, lost: hud()};
-    });
+      return {drawn, loaded, replaced, back, typing, lost: hud()};
+    }, fs.readFileSync(path.join(repo, "tests/fixtures/mcad/tray.step"), "utf8"));
+    assert.match(view.replaced, /other\.step · \d+ triangles/);
+    assert.equal(view.back[0].replace(/ · [\d.]+ ms$/, ""), view.loaded.replace(/ · [\d.]+ ms$/, "")); assert.match(view.back[1], /tray\.step · \d+ triangles/);
+    for (const [held, value, note] of view.typing.slice(0, 2)) { assert.deepEqual([held, value], [true, "3"]); assert.match(note, /tray\.step · not loaded/); }
+    assert.match(view.typing[2], /tray\.step · \d+ triangles/); assert.deepEqual(view.typing[3], [false, "-0.5", -.5]);
     assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, / · enclosure tray\.step not loaded, not checked · /);
     assert.deepEqual(v.errors, []); await v.close();
+    // Real keys and presses as long as a hand's: leaving a field redraws the box, but never under a held button, and what
+    // Derive is asked for and the focus stay over a redraw.
+    const w = await open(), p = w.page, box = p.locator(".panel-mcad"), control = name => box.locator('[aria-label="' + name + '"]');
+    const type = async (name, text) => { await control(name).click(); await p.keyboard.press("ControlOrMeta+a"); await p.keyboard.type(text); };
+    const press = name => box.getByRole("button", {name, exact: true}).click({delay: 150});
+    const pending = n => p.waitForFunction(n => WaffleMCAD.pending(WaffleNavHost.doc()).length === n, n, {timeout: 10000});
+    const left = () => p.evaluate(() => Math.min(...WaffleMCAD.pending(WaffleNavHost.doc())[0].after.outline.map(q => q[0])));
+    // Does it and waits until the box is drawn anew.
+    const redrawn = async does => {
+      await p.evaluate(() => { globalThis.shownGrid = document.querySelector(".panel-mcad .mcad-grid"); });
+      await does(); await p.waitForFunction(() => !shownGrid.isConnected);
+    };
+    const clear = () => redrawn(() => p.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { WaffleMCAD.store(d).inbox = []; }, "Clear", [{doc: d, items: [], fields: ["mcad"]}]); }));
+    await p.evaluate(async () => { await WaffleLazy.need("WaffleMCADPanel"); WaffleMCADPanel.toggle(true); });
+    await control("Inset").waitFor();
+    await press("Derive"); await pending(1); const before = await left(); await clear();
+    await type("Inset", "0.8"); await type("Z", "-0.5"); await press("Derive"); await pending(1);
+    assert.ok(Math.abs(await left() - before - .3) < 1e-6, "derived with the inset that was typed"); assert.equal(await control("Inset").inputValue(), "0.8");
+    await redrawn(async () => { await type("Z", "-0.25"); await press("Accept All"); await pending(0); });
+    // The height of a face turned down moves with the enclosure, also when Derive is pressed before the redraw.
+    await control("Derive from").selectOption("face");
+    await control("Height").selectOption("4.75|0");
+    await clear();
+    assert.deepEqual([await control("Derive from").inputValue(), await control("Height").inputValue(), await control("Inset").inputValue()], ["face", "4.75|0", "0.8"]);
+    await redrawn(async () => { await type("Z", "0"); await press("Derive"); await pending(1); });
+    assert.equal(await control("Height").inputValue(), "5|0"); await clear();
+    // Undo from the keyboard right after a value is the design's, as in Properties, whether Enter gave it or Tab.
+    const turned = rz => p.waitForFunction(rz => (WaffleNavHost.doc().mcad.enclosure.rz || 0) === rz, rz, {timeout: 10000});
+    await redrawn(async () => { await type("Turn", "15"); await p.keyboard.press("Enter"); await turned(15); });
+    await redrawn(async () => { await p.keyboard.press("ControlOrMeta+z"); await turned(0); });
+    await redrawn(async () => { await type("Turn", "20"); await p.keyboard.press("Tab"); await turned(20); });
+    await redrawn(async () => { await p.keyboard.press("ControlOrMeta+z"); await turned(0); });
+    await redrawn(async () => { await type("Z", "0.5"); await p.keyboard.press("Tab"); });
+    await p.keyboard.type("7"); await p.keyboard.press("Tab"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 7, null, {timeout: 10000});
+    // The box follows the project's unit: its numbers, its texts and the inset of Derive. The board keeps mm.
+    await redrawn(async () => { await type("Turn", "0"); await p.keyboard.press("Enter"); await turned(0); }); await control("Derive from").selectOption("section");
+    const units = () => redrawn(() => p.evaluate(() => { WaffleNavHost.act("toggle-units"); }));
+    await units();
+    assert.deepEqual([await control("Clearance").inputValue(), await control("Inset").inputValue()], ["78.74", "19.685"]);
+    await press("Check Clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".mcad-enclosure").innerText(), /\d mm/);
+    await redrawn(async () => { await type("Z", "10"); await p.keyboard.press("Enter"); await p.waitForFunction(() => Math.abs(WaffleNavHost.doc().mcad.enclosure.offset[2] - .254) < 1e-9, null, {timeout: 10000}); });
+    await type("Inset", "40"); await press("Derive"); await pending(1);
+    assert.ok(Math.abs(await left() - before - .516) < 1e-3, "derived with an inset of 40 mil"); await clear(); await units();
+    // A text that is no number is refused, not taken as no inset.
+    await control("Derive from").selectOption("section"); await type("Inset", "wide"); await press("Derive");
+    await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Inset"); await pending(0);
+    // With Numeric fields on, the reason is there after a redraw too.
+    await p.evaluate(() => WafflePrefs.set("butter.numericFields", true)); await type("Inset", "0.6"); await p.keyboard.press("Tab");
+    await redrawn(() => type("Z", "0.25").then(() => p.keyboard.press("Enter")));
+    await type("Inset", "wide"); await press("Derive");
+    await box.locator(".mcad-derive").getByText("Choose a design field for wide.").waitFor({timeout: 10000}); await pending(0);
+    assert.deepEqual(w.errors, []); await w.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }
 });

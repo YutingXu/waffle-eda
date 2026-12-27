@@ -434,6 +434,37 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   // Of a land no wider than its hole nothing is left, not a ring as thin as the clearing of a cut that touches a side.
   const land = (r, hole) => M.carve([{outer: circle(3, 4, r), holes: []}], [[{kind: "arc", center: [3, 4], radius: hole, start: 0, sweep: 360}]]).map(i => i.holes.length);
   assert.deepEqual([land(.7874, .7874), land(.7, .7874), land(.8, .7874)], [[], [], [1]]);
+  // What a hole leaves of a land's rim may be thinner than the chords' error. Every shape that stays can be drawn, by its arcs or by chords.
+  for (const [r, hole, at] of [[.385, .494, [2.8933, 4.0275]], [.406, .447, [3.0232, 4.0357]], [.546, .618, [2.9298, 3.9791]]]) {
+    const left = M.carve([{outer: circle(3, 4, r), holes: []}], [circle(...at, hole)]);
+    assert(left.length);
+    for (const {outer} of left) for (const tol of [.0005, .0001]) {
+      const p = WaffleGeometryCurves.project(outer, tol, {closed: true}).slice(0, -1);
+      assert(p.length > 2 && WaffleBoardShape.polyArea(p) > 1e-6 && !(WaffleGeometry.selfCrossing(p) > 1e-7), "a rim of " + r + " with a hole of " + hole);
+    }
+  }
+  // Arcs closer together than the chords' error turn the other way (the first) or cross each other, some only as fine chords
+  // and some only as those of a mesh: such a contour keeps its chords.
+  for (const [land, ...holes] of [[circle(3, 4, .7919), [2.9865, 3.9258, .8657]], [box(0, 0, 4, 4), [2, 2, .2149], [1.7826, 1.0171, .7932]],
+    [box(0, 0, 4, 4), [2, 2, .1783], [1.925, 3.0294, .8547]], [circle(3, 4, .72), [2.9284, 4.0682, .8174], [2.9949, 4.001, .7235]]])
+    for (const {outer, holes: openings} of M.carve([{outer: land, holes: []}], holes.map(h => circle(...h)))) for (const loop of [outer, ...openings]) for (const tol of [.0005, .0001]) {
+      const p = C.project(loop, tol, {closed: true}).slice(0, -1);
+      assert((loop !== outer || B.polyArea(p) > 0) && !(WaffleGeometry.selfCrossing(p) > 1e-7), "chords of " + tol + " beside " + holes);
+    }
+  // Two circles that nearly touch have no crossing for the arcs to meet at: every contour that stays is closed all the same.
+  const end = (e, last) => e.kind === "line" ? last ? e.b : e.a : WaffleBoardShape.pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
+  for (const [r, ...holes] of [[.124, [3.1983, 3.8575, .367], [3.0001, 3.9956, .125]], [.208, [2.8885, 4.0286, .32], [3.0177, 3.9864, .187]]]) {
+    const left = M.carve([{outer: circle(3, 4, r), holes: []}], holes.map(h => circle(...h)));
+    assert(left.length);
+    for (const loop of left.flatMap(i => [i.outer, ...i.holes])) loop.forEach((e, i) =>
+      assert(Math.hypot(...end(loop.at(i - 1), true).map((v, k) => v - end(e)[k])) < 2e-6, "the contour is closed"));
+  }
+  // A round cut that touches a side, give or take the chords' error, stays a whole circle that keeps clear of it.
+  for (const slip of [0, .5e-3, -.5e-3, 2e-3, -2e-3]) {
+    const [island, ...others] = M.carve([{outer: box(0, 0, 40, 20), holes: []}], [circle(1.6 + slip, 10, 1.6)]), hole = island.holes[0];
+    assert.equal(others.length, 0); assert.equal(island.outer.length, 4); assert.equal(arcs(hole), 2);
+    assert(hole[0].center[0] - hole[0].radius > 0 && hole[0].radius > 1.59, "a hole " + slip + " from the edge: " + hole[0].radius);
+  }
   // A notch leaves the board's round corners round.
   const corner = (x, y, start) => ({kind: "arc", c: [x, y], r: 3, start, end: start + 90, ccw: true}), side = (a, b) => ({kind: "line", a, b});
   const outline = [side([0,17],[0,3]), corner(3, 3, 90), side([3,0],[37,0]), corner(37, 3, 0), side([40,3],[40,17]), corner(37, 17, 270), side([37,20],[3,20]), corner(3, 17, 180)];

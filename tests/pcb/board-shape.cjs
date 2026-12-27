@@ -443,4 +443,10 @@ assert.throws(()=>S.validate({version:2,contour:[]}),/Invalid board shape/);
     }
   }
 }
+// Two pieces whose ends are a few micrometres apart meet all the same: a ray between or on both ends crosses the side once.
+for(const gap of [4e-3,-4e-3]){
+  const P=[[0,0],[10,0],[10,5-gap/2],[10,5+gap/2],[10,10],[0,10]],line=(a,b)=>({kind:"line",a,b});
+  const ring=[line(P[0],P[1]),line(P[1],P[2]),line(P[3],P[4]),line(P[4],P[5]),line(P[5],P[0])];
+  assert.deepEqual([-1,5,11].map(x=>S.crossings(ring,[x,5])),[false,true,false],"ends "+gap+" apart");
+}
 console.log("board-shape tests passed");

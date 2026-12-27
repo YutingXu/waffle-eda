@@ -107,14 +107,15 @@ globalThis.WaffleLivePourClient = (() => {
     // The worker lets go of its pours' sessions (their next refill prepares and solves in full). Its
     // mirror of the board stays.
     function release() { worker?.postMessage({type:"release"}); }
-    // The STEP files of parts that a rule measures (part-models.js): the worker keeps each for as long as it runs.
+    // The STEP files of parts that a rule measures (part-models.js): the worker keeps the shape of each for as long as
+    // it runs. One that could not be read is asked for again by the next check.
     let known = new Set(), reading = Promise.resolve();
     function learn(read) {
       const next = async () => {
         open();
         const to = worker, rows = await read(known);
         if (worker !== to || !rows.length) return;
-        for (const {key} of rows) known.add(key);
+        for (const {key, bytes} of rows) if (bytes) known.add(key);
         worker.postMessage({type:"models", rows});
       };
       return reading = reading.then(next, next); // one after the other: the next finds what this one sent
@@ -474,30 +475,35 @@ globalThis.WaffleLivePourClient = (() => {
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
     return {refill, check, learn, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
-  // folder: the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js).
+  // folder: the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js). Only a check of
+  // the whole board measures them: the online one goes by the heights that it found.
   async function check(doc, defs, project, still, {copy,keep,folder,...options}, session) {
-    if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
+    const text = session?.worker?.running() ? null : globalThis.WaffleDRCWorkerSource || await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
     // first, or one after a crash) loads it again above. The worker has the engine if the page did when it
     // started: a check does not load it, and one that loads later leaves the worker and its mirror as they are.
+    // Each check holds the text until its own worker is there: another check may let go of it meanwhile.
     const client = session?.worker ?? create(() => {
-      const source = globalThis.WaffleDRCWorkerSource;
+      const source = client.source ?? globalThis.WaffleDRCWorkerSource;
+      client.source = null;
       if (source == null) return null;
       const worker = WaffleWorkerPool.blobWorker('"use strict";\n' + (globalThis.WaffleEngine?.workerSource?.() || "") + "\n" + source);
       if (worker) WaffleLazy.release("WaffleDRCWorkerSource");
       return worker;
     },copy,keep);
     if (session) session.worker = client;
-    if (folder) {
-      const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
-      if (M.measured(project,doc)) await client.learn(known => M.read(project,[doc],folder,{known}));
-    }
-    if (!still()) throw moved();
-    const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
-      [key,globalThis.WafflePref?.get?.(key,false) === true]));
-    try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
-    finally {if (!session) client.close();}
+    if (!client.running()) client.source = text;
+    try {
+      if (folder && ["batch", "report"].includes(options.operation)) {
+        const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
+        if (M.measured(project,doc)) await client.learn(known => M.read(project,[doc],folder,{known}));
+      }
+      if (!still()) throw moved();
+      const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
+        [key,globalThis.WafflePref?.get?.(key,false) === true]));
+      return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});
+    } finally {client.source = null; if (!session) client.close();}
   }
   return Object.freeze({create,check,versionsFor,sameVersions});
 })();

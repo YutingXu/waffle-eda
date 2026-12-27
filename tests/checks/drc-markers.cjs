@@ -947,7 +947,7 @@ test("painting and picking over random publications, edits, drags, filters and c
       for (let step = 0; step < 300; step++) {
         const kind = r(11), item = items[r(60)], p = panes[r(2)];
         const shift = i => { if (i.points) i.points = i.points.map(([x, y]) => [x + 2, y]); else i.x += 2; };
-        if (kind === 0) { if (r(2)) shift(item); else if (r(2)) item.locked = !item.locked; else if (item.points) item.layer = layers[r(3)]; U.record(project, {doc:b, items:[item]}); }
+        if (kind === 0) { if (r(2)) shift(item); else if (r(2)) item.locked = !item.locked; else if (item.points) item.layer = layers[r(3)]; U.record(project, {doc:b, items:[item]}, drag?.before); }
         else if (kind < 3 && !saved) {
           for (let n = r(9); n > 0; n--) held[r(count)] = finding();
           list = held.filter(() => r(12)); if (!r(5)) list.reverse(); if (!r(4)) list.splice(0, r(list.length));
@@ -966,7 +966,7 @@ test("painting and picking over random publications, edits, drags, filters and c
           if (q !== drag.item) drag.preview = {pushed:[q.points ? {...q, points:q.points.map(([x, y]) => [x, y + 5]), layer:layers[r(3)]} : {...q, y:q.y + 5}]};
         }
         else if (drag) { // Escape
-          Object.assign(drag.item, drag.was); drag = null;
+          Object.assign(drag.item, drag.was); U.record(project, {doc:b, items:[drag.item]}); drag = null;
           if (saved) { ({list, waived, publication} = saved); saved = null; restored++; }
         }
         else { drag = {before:{}, item, was:item.points ? {points:item.points} : {x:item.x}, translation:{affected:[item]}}; shift(item); }

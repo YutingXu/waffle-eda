@@ -18,7 +18,7 @@ globalThis.WaffleInsightsFindings = (() => {
     if (!x || !x.check) return null;
     const check = checkOf(x), d = x.doc ?? null, q = F.point(x.at), h = String(x.key || "").slice(String(x.key || "").indexOf(":") + 1) || F.hash((x.objects || []).join(",") + "|" + (x.sig ?? ""));
     return F.make({key: check + ":" + h, check, source: "insights", severity: "hint", hint: x.severity, domain: x.kind === "pcb" ? "layout" : "schematic", doc: d,
-      objects: (x.objects || []).map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], text: x.message, subject: x.net ? {...x.subject, net: x.net} : x.subject}, x);
+      objects: (x.objects || []).map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], text: x.said?.message ?? x.message, subject: x.net ? {...x.subject, net: x.net} : x.subject}, x);
   }
 
   F.provide({id: "insights", label: "insights", order: 40, reads: ["schematic", "pcb"], finding: fromInsight,

@@ -647,7 +647,7 @@ globalThis.WafflePrint = (() => {
     const ox = (ar[0] + ar[2]) / 2 - (box[0] + box[2]) / 2 * s, oy = (ar[1] + ar[3]) / 2 - (box[1] + box[3]) / 2 * s, P = p => [ox + p[0] * s, oy + p[1] * s];
     const rec = PDF.recorder(W, H, {ink: inkFor(o, false)}), c = rec.ctx;
     c.fillStyle = "#000"; c.font = "bold 12px Helvetica"; c.textBaseline = "top"; c.fillText(doc.name + " — Drill drawing", area[0], area[1]);
-    c.font = "7.5px Helvetica"; c.fillText("Viewed from top · Scale " + ratio(s) + " · " + model.drills.length + " holes · dimensions in mm", area[0], area[1] + 14);
+    c.font = "7.5px Helvetica"; c.fillText("Viewed from top · Scale " + ratio(s) + " · " + model.drills.length + (model.drills.length === 1 ? " hole" : " holes") + " · dimensions in mm", area[0], area[1] + 14);
     c.save(); clipTo(c, ar, 1);
     if (outline.length >= 3) {
       c.beginPath();
@@ -1073,11 +1073,11 @@ globalThis.WafflePrint = (() => {
     const host = globalThis.WaffleNavHost;
     SCH()?.setProject?.(host?.project ? host.project() : fallback);
   }
+  const cancelled = () => Object.assign(Error("PDF export cancelled."), {name: "AbortError"});
   async function withPreparedDocument(project, options, providers, run) {
     const o = settle(options), original = project;
-    const host = globalThis.WaffleNavHost;
-    const folder = host?.project?.() === project ? host.folderProject?.() : null;
-    const checkCancel = () => { if (o.signal?.aborted) throw Error("PDF export cancelled."); };
+    const host = globalThis.WaffleNavHost, folder = host?.project?.() === project ? host.folderProject?.() : null;
+    const checkCancel = () => { if (o.signal?.aborted) throw cancelled(); };
     let lease, assets;
     try {
       checkCancel();
@@ -1087,7 +1087,7 @@ globalThis.WafflePrint = (() => {
       if (o.includeProject) {
         if (!providers.acquireSavedExportSnapshot) throw Error("A saved portable project snapshot is required to attach the project ZIP.");
         lease=await providers.acquireSavedExportSnapshot({project,signal:o.signal});
-        if (lease==null) throw Error("PDF export cancelled.");
+        if (lease==null) throw cancelled();
         if (!lease?.project || lease.snapshotId==null) throw Error("No saved project snapshot is available.");
         checkCancel();
         project=lease.project;
@@ -1183,9 +1183,9 @@ globalThis.WafflePrint = (() => {
     for (let from = performance.now(); ;) {
       const {done, value} = work.next();
       if (done) return value;
-      if (performance.now() - from < 12) continue; // ms of drawing between two turns of the page
+      if (performance.now() - from < 12 || !globalThis.setTimeout) continue; // ms of drawing between two turns of the page (MCP has none)
       await new Promise(resolve => setTimeout(resolve, 0));
-      if (signal?.aborted) throw Error("PDF export cancelled.");
+      if (signal?.aborted) throw cancelled();
       from = performance.now();
     }
   }

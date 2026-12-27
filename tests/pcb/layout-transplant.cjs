@@ -124,7 +124,7 @@ function makeFourLayerEvalKit() {
     {id: A.id(), kind: "track", layer: "Top", net: "SW", width: 0.4, arc: arcSpec, points: A.arcProjection(arcSpec, 15)},
     // Blind stitching via (Top -> Inner 1) + through thermal via in a shared via fence group
     {id: A.id(), kind: "via", net: "PGND", x: 20, y: 22, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Inner 1", groupId: "fence:eval-pgnd"},
-    {id: A.id(), kind: "via", net: "PGND", x: 18, y: 22, diameter: 0.6, drill: 0.3, groupId: "fence:eval-pgnd"},
+    {id: A.id(), kind: "via", net: "PGND", x: 18, y: 22, diameter: 0.6, drill: 0.3, backdrill: {top: {toLayer: "Inner 1", stubMax: 0.2}, bottom: {toLayer: "Inner 1"}}, groupId: "fence:eval-pgnd"},
     // Local power pour on Inner 1 (powerPlane) + local pour on Top + teardrop on SW/U1:3
     {id: A.id(), kind: "polygon", layer: "Inner 1", net: "PGND", points: [[12, 17], [30, 17], [30, 24], [12, 24]],
       powerPlane: {sourceLayer: "PLANE1"}},
@@ -327,6 +327,7 @@ const gndVias = targetPcb.items.filter(i => i.kind === "via" && i.net === "GND")
 assert.equal(gndVias.length, 2);
 assert.ok(gndVias[0].groupId && gndVias[0].groupId.startsWith("fence:") && gndVias[0].groupId !== "fence:eval-pgnd", "fence groupId re-keyed with prefix");
 assert.equal(gndVias[0].groupId, gndVias[1].groupId, "via fence stays grouped");
+assert.deepEqual(gndVias.map(v => v.backdrill), [undefined, {from: "top", toLayer: "Bottom", stubMax: 0.2}], "a backdrill follows the layer map");
 const swTrack = targetPcb.items.find(i => i.kind === "track" && i.net === "BUCK_SW" && !i.arc);
 const tdPoly = targetPcb.items.find(i => i.kind === "polygon" && i.teardrop === true);
 assert.ok(tdPoly, "teardrop polygon transplanted");

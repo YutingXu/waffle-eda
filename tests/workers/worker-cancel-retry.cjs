@@ -3,6 +3,7 @@
 // When WaffleDesignWorker or WaffleLiveSchematic cancels an in-flight job with AbortError without a caller abort,
 // both panels must restart the still-current request with a bounded retry cap.
 const assert = require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 const {createMiniDOM} = require("../library/support/mini-dom.cjs");
 
 const dom = createMiniDOM();
@@ -209,7 +210,7 @@ require("../support/async-suite.cjs")(async () => {
   await flush();
   assert.equal(workerCalls.length, 2, "navigator-panel restarts after worker-initiated AbortError");
   assert.deepEqual(WaffleNavigatorPanel.rows().map(r => r.label), ["Sheets", "Sheet 1", "VCC"]);
-  assert.deepEqual(infos, ["Navigator: 2 components, 1 nets"], "opening announcement fires after retry succeeds");
+  assert.deepEqual(infos, ["Navigator: 2 components, 1 net"], "opening announcement fires after retry succeeds");
 
   // ---- 4b. WaffleNavigatorPanel probe (runProbe): retries AbortError, caps retries, and reports real errors ----
   const netRowEl = navigatorRoot.querySelector('.navp-row[data-index="2"]');

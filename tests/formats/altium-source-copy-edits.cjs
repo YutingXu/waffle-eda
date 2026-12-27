@@ -1558,6 +1558,25 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   }
   assert.equal(readPcb("Plain.PcbDoc", pidpPcbBytes).documents[0].sourceRecordVersion, undefined, "a board without such text has no stamp");
 
+  // The kind of a component (Altium's Type), of which a file states the later ones in fields of their own. A project from before it
+  // was read copies as it did, and one that takes a kind away is not told that it is in the copy.
+  {
+    const kinds = {U1: ["|COMPONENTKIND=0|COMPONENTKINDVERSION2=5", "standardNoBom"], J1: ["|COMPONENTKIND=4", "netTieNoBom"], J2: ["|COMPONENTKIND=0", undefined]};
+    const rows = components(pidpPcbBytes).map(r => r + (kinds[r.match(/\|SOURCEDESIGNATOR=([^|]*)/)[1]]?.[0] || ""));
+    const bytes = altered({"components6/data": R.concatBytes(rows.map(r => framed(r + "\0")))}), project = readPcb("Edited.PcbDoc", bytes), board = project.documents[0];
+    const kindOf = (doc, ref) => doc.items.find(i => i.ref === ref).componentKind, copied = () => Buffer.from(WaffleSourceCopy.prepare(board, project.library, bytes, {project}).bytes);
+    assert.deepEqual(Object.keys(kinds).map(ref => kindOf(board, ref)), Object.values(kinds).map(k => k[1]));
+    assert.deepEqual(copied(), Buffer.from(bytes));
+    WafflePCBEdit.applyField(board, project, [board.items.find(i => i.ref === "U1").id], "componentKind", "standard", null, {includeLocked: true});
+    assert.throws(copied, /componentKind|component type/i);
+    for (const i of board.items) delete i.componentKind;
+    assert.deepEqual(copied(), Buffer.from(bytes));
+    for (const [kind, fields] of [["standardNoBom", "|COMPONENTKIND=0|COMPONENTKINDVERSION2=5|"], ["netTie", "|COMPONENTKIND=3|"], ["jumper", "|COMPONENTKIND=0|COMPONENTKINDVERSION3=6|"]]) {
+      const {out} = place(pidpPcbBytes, {name: "F", pads: [pad], shapes: []}, {componentKind: kind});
+      assert.ok(components(out.bytes).at(-1).includes(fields)); assert.equal(kindOf(readPcb("Added.PcbDoc", out.bytes).documents[0], "U901"), kind);
+    }
+  }
+
   // An added part is written the same way. Its name survives this import, an edited copy of that and the next import.
   const added = place(pidpPcbBytes, {name: "电容_Ω", pads: [pad], shapes: [{kind: "text", layer: "Silk", text: "Ω测", x: 0, y: 2, size: 1, width: .1}]}, {value: "贴片"});
   const last = components(added.out.bytes).at(-1);

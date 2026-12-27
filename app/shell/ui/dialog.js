@@ -254,7 +254,7 @@ globalThis.WaffleUI = (() => {
   // it says scope:"app".
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, form = false, modeless = false, scope, doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, modeless = false, scope, place, doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -549,6 +549,8 @@ globalThis.WaffleUI = (() => {
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
     initialFocus.focus({preventScroll:true});
+    // Before the first frame, once the caller has filled it.
+    if (place) G.WaffleLazy.need("WaffleLayer").then(layer => { if (d.open) layer.placed(d, place); });
     return d;
   }
 

@@ -93,7 +93,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
       host?.info?.("Open a drawing first: Project › Add drawing…");
       return null;
     }
-    const project = host.project();
+    const unchanged = WaffleProjectSession.holdValue(() => cmd.doc.drawing?.titleBlock);
     const sheetIndex = Math.max(0, Math.min((doc.drawing?.sheets?.length || 1) - 1, opts.sheetIndex || 0));
     const existing = DT.normalizeTitleBlock(doc.drawing?.titleBlock) || {};
     const draft = {
@@ -111,7 +111,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     let lastInput = null;
 
     const refresh = () => {
-      const res = renderPreview(previewCanvas, project, doc, draft, sheetIndex);
+      const res = renderPreview(previewCanvas, cmd.project, cmd.doc, draft, sheetIndex);
       if (res) {
         const summary = [res.fields.title, res.fields.revision ? "Rev " + res.fields.revision : "", res.fields.sheet, res.tokens.boardthickness || ""].filter(Boolean).join(" · ");
         setStatus(resolvedLine, "Resolved: " + summary);
@@ -134,7 +134,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     })), "Insert live token");
 
     const fieldInputs = {};
-    const base0 = DV.titleFields(D.contextFor(project, doc, {}), sheetIndex);
+    const base0 = DV.titleFields(D.contextFor(cmd.project, doc, {}), sheetIndex);
     const fieldRows = FIELD_SPEC.map(([key, label, defToken]) => {
       const input = K.field({
         value: draft.fields[key] ?? "",
@@ -233,7 +233,8 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         {label: "Cancel", role: "dismiss"},
         {label: "Apply", role: "primary", run: () => {
           const ops = [{op: "set_title_block", titleBlock: DT.normalizeTitleBlock(draft)}];
-          if (!cmd.edit(() => { D.apply(project, doc, ops); }, "Edit title block")) return false;
+          if (!unchanged()) { host.info("The drawing's title block changed. Reopen the title block editor."); return false; }
+          if (!cmd.edit(() => { D.apply(cmd.project, cmd.doc, ops); }, "Edit title block")) return false;
           host.info("Title block updated.");
           host.redraw?.();
         }}
@@ -253,8 +254,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     const K = await kit(), DT = T(), D = DR();
     if (!cmd.isCurrent()) return null;
     if (!K || !DT || !D) return null;
-    const project = host?.project?.();
-    if (!project) return null;
+    if (!cmd.project) return null;
     const doc = host.doc?.()?.kind === "drawing" ? host.doc() : null;
     const targetDoc = docForHost(host);
     let dialog = null, selectedId = "fabrication";
@@ -266,7 +266,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     const renderList = () => {
       listEl.replaceChildren();
       renderedRows = [];
-      const templates = DT.listTemplates(project);
+      const templates = DT.listTemplates(cmd.project);
       if (!templates.some(t => t.id === selectedId)) selectedId = templates[0]?.id || "";
       templates.forEach(tpl => {
         const isSel = tpl.id === selectedId, shown = DT.labelOf(tpl);
@@ -278,12 +278,12 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
               ev.stopPropagation();
               if (tpl.scope === "user") {
                 try {
-                  DT.deleteTemplate(project, tpl.id, {scope: "user"});
+                  DT.deleteTemplate(cmd.project, tpl.id, {scope: "user"});
                   status("Deleted user template “" + tpl.name + "”.");
                   renderList();
                 } catch (e) { status(e.message || String(e)); }
               } else {
-                if (!cmd.edit(() => { DT.deleteTemplate(project, tpl.id, {scope: "project"}); }, "Delete drawing template")) return;
+                if (!cmd.edit(() => { DT.deleteTemplate(cmd.project, tpl.id, {scope: "project"}); }, "Delete drawing template")) return;
                 status("Deleted template “" + tpl.name + "”.");
                 renderList();
               }
@@ -317,12 +317,12 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!cmd.isCurrent()) { dialog.close(); return; }
         try {
           const scope = scopeSel.value === "user" ? "user" : "project";
-          const tpl = DT.captureTemplate(project, doc, {name: nameField.value.trim() || (doc.name + " Template")});
+          const tpl = DT.captureTemplate(cmd.project, cmd.doc, {name: nameField.value.trim() || (doc.name + " Template")});
           let saved = null;
           if (scope === "user") {
-            saved = DT.saveTemplate(project, tpl, {scope: "user"});
+            saved = DT.saveTemplate(cmd.project, tpl, {scope: "user"});
           } else {
-            if (!cmd.edit(() => { saved = DT.saveTemplate(project, tpl, {scope: "project"}); }, "Save drawing template")) return;
+            if (!cmd.edit(() => { saved = DT.saveTemplate(cmd.project, tpl, {scope: "project"}); }, "Save drawing template")) return;
           }
           if (!saved?.id) return;
           selectedId = saved.id;
@@ -347,7 +347,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!pick) { status("File picker is unavailable."); return; }
         try {
           const scope = scopeSel.value;
-          const f = await pick([".json", ".waffle-template.json"], {doc: targetDoc});
+          const f = await pick([".json"], {doc: targetDoc});
           if (!f || !dialog.open || !cmd.isCurrent()) return;
           const limit = DT.MAX_TEMPLATE_BYTES || 512 * 1024;
           if (typeof f === "object" && typeof f.size === "number" && f.size > limit) {
@@ -364,9 +364,9 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
           const tpl = DT.importTemplateJSON(raw);
           let saved = null;
           if (scope === "user") {
-            saved = DT.saveTemplate(project, tpl, {scope: "user"});
+            saved = DT.saveTemplate(cmd.project, tpl, {scope: "user"});
           } else {
-            if (!cmd.edit(() => { saved = DT.saveTemplate(project, tpl, {scope: "project"}); }, "Import drawing template")) return;
+            if (!cmd.edit(() => { saved = DT.saveTemplate(cmd.project, tpl, {scope: "project"}); }, "Import drawing template")) return;
           }
           if (!saved?.id) return;
           selectedId = saved.id;
@@ -378,7 +378,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     const exportJsonBtn = K.button("Export JSON…", {
       variant: "quiet", size: "sm",
       run: async () => {
-        const cur = DT.getTemplate(project, selectedId);
+        const cur = DT.getTemplate(cmd.project, selectedId);
         if (!cur) return;
         const exporter = host?.exportFile || globalThis.WaffleIO?.exportFile;
         if (!exporter) { status("File export is unavailable."); return; }
@@ -398,18 +398,18 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     renderList();
 
     const newDrawing = {label: "New drawing", role: doc ? "alternative" : "primary", run: () => {
-      const cur = DT.getTemplate(project, selectedId);
+      const cur = DT.getTemplate(cmd.project, selectedId);
       if (!cur) return false;
-      const created = D.create(project, {name: cur.name, template: cur, date: new Date()});
+      const {project} = cmd, created = D.create(project, {name: cur.name, template: cur, date: new Date()});
       if (!cmd.edit(() => { project.documents.push(created); }, "New drawing from template")) return false;
       host.selectDocument?.(created.id);
       host.info("Created drawing from template “" + DT.labelOf(cur).name + "”.");
     }};
     const applyToCurrent = {label: "Apply to current", role: "primary", run: () => {
-      const cur = DT.getTemplate(project, selectedId);
+      const cur = DT.getTemplate(cmd.project, selectedId);
       if (!cur) return false;
       const replaceViews = !!replaceViewsCheck.querySelector("input").checked;
-      if (!cmd.edit(() => { D.apply(project, doc, [{op: "apply_template", template: cur, replaceViews}]); }, "Apply drawing template")) return false;
+      if (!cmd.edit(() => { D.apply(cmd.project, cmd.doc, [{op: "apply_template", template: cur, replaceViews}]); }, "Apply drawing template")) return false;
       host.info("Applied template “" + DT.labelOf(cur).name + "”.");
       host.redraw?.();
     }};

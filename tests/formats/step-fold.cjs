@@ -250,6 +250,17 @@ const box=r=>r.bbox.map(v=>+v.toFixed(3));
     assert.equal(JSON.stringify(doc),kept,"the stored outline");
   }
   assert.ok(found>40,found+" crossing outlines");
+  // Two arcs of nearly one circle that pass each other: exact arcs would cross again where the outline is resolved.
+  for(const [r,x,y] of [[1.446,.006,.001],[2.78,.0002,0]]){
+    const {project:p,doc}=project([]),B=WaffleBoardShape,arc=(c,start,end)=>({kind:"arc",c,r,start,end,ccw:false}),L=(a,b)=>({kind:"line",a,b}),end=(s,k)=>B.pointAt(s.c,s.r,s[k]);
+    const a=arc([10,10],180,80),b=arc([10+x,10+y],100,0),feet=[[10+r,20],[10-r,20]];
+    const contour=[a,L(end(a,"end"),end(b,"start")),b,L(end(b,"end"),feet[0]),L(...feet),L(feet[1],end(a,"start"))];
+    doc.items=[];delete doc.stackup;doc.outline=B.flattenContour(contour,.001);doc.boardShape={version:1,contour,cutouts:[],source:"test",sig:B.signature(doc.outline)};
+    const out=S.build(p,doc,{deterministic:true});
+    assert.ok(S.mesh(S.model(p,doc,{}),{}).parts.length);assert.ok(out.notes.some(x=>crossed.test(x)));
+    const read=SI.tessellate(out.text);assert.deepEqual([read.stats.skipped||0,read.notes.filter(x=>/could not/.test(x))],[0,[]]);
+    near(vol(read)/S.model(p,doc,{}).board.bodies.reduce((v,b)=>v+b.prism.z1-b.prism.z0,0)/ground(doc.outline),1,.002,"arcs that pass each other");
+  }
   // A cutout from edge to edge leaves two pieces: each region has its share of them once.
   const {project:p,doc}=project([]),line=P=>P.map((a,i)=>({kind:"line",a,b:P[(i+1)%P.length]}));
   doc.boardShape={version:1,contour:line(doc.outline),cutouts:[line([[70,-2],[80,-2],[80,32],[70,32]])],source:"test",sig:WaffleBoardShape.signature(doc.outline)};

@@ -4,6 +4,7 @@
 // Gerber passes gerber-check), V-score, the approximate panel check, order notes, the flat
 // preview document, panel STEP and output jobs with a panel.
 const assert=require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
 const mem=new Map();globalThis.localStorage??={getItem:k=>mem.has(k)?mem.get(k):null,setItem:(k,v)=>mem.set(k,String(v)),removeItem:k=>mem.delete(k)};
 for(const m of ["model","parts","altium-rules","rules","connectivity","drc","messages","erc","spatial","stackup","impedance","pcb-pours","pcb-appearance","board-shape","rigid-flex","zip",

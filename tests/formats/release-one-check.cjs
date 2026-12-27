@@ -256,7 +256,7 @@ require("../support/async-suite.cjs")(async () => {
       "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",
       "the same answer, kept up to date": "WaffleConnectivityLive",
-      "import, export and tables": "WaffleBase64 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
+      "import, export and tables": "WaffleBase64 WaffleSHA256 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };
     require(appFile("lazy"));
     const lazy = new Set(WaffleLazy.modules()), known = new Set([...WaffleRules.readModules, ...Object.values(NOT_READ).flatMap(s => s.split(" "))]);

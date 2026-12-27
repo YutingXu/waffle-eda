@@ -10,6 +10,7 @@ require("../../app/kernel/runtime/project-session.js");
 require("../support/app-source-paths.cjs").need("WaffleMCADPanel", "WaffleDRC");
 require("./mcad-board.js");
 const S = WaffleSTEP, MC = WaffleMCAD, ST = WaffleMCADStep;
+const said = notes => notes.map(n => Waffle.units.sentence(n)).join(" ");
 const L = (a, b) => ({a, b});
 const rect = (x0, y0, x1, y1, ccw = true) => { const P = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], Q = ccw ? P : P.slice().reverse(); return Q.map((p, i) => L(p, Q[(i + 1) % 4])); };
 
@@ -137,9 +138,11 @@ async function workerClearance() {
 {
   const p = mcadBoard(), d = p.documents[0], box = P => [Math.min(...P.map(q => q[0])), Math.min(...P.map(q => q[1])), Math.max(...P.map(q => q[0])), Math.max(...P.map(q => q[1]))];
   const body = (z0, z1, ...loops) => ({name: "B", prism: {loops: loops.map((l, i) => rect(...l, !i)), z0, z1}}), out = [-3, -43, 63, 3], tray = body(-3, 9, out, [-1, -41, 61, 1]);
-  const derive = (bodies, o) => { const des = ST.derive(p, d, ST.enclosure(enclosureStep(bodies)), o); return {outline: des.board && box(des.board.outline), areas: des.keepouts.map(k => [k.kind, ...box(k.points), k.z0, k.z1]), notes: des.notes.join(" ")}; };
+  const derive = (bodies, o) => { const des = ST.derive(p, d, ST.enclosure(enclosureStep(bodies)), o); return {outline: des.board && box(des.board.outline), areas: des.keepouts.map(k => [k.kind, ...box(k.points), k.z0, k.z1]), notes: said(des.notes)}; };
   const section = (...bodies) => derive(bodies, {mode: "section", inset: 0.5}), around = [-0.5, -0.5, 60.5, 40.5], post = [28, -22, 32, -18];
   assert.deepEqual(section(tray), {outline: around, areas: [], notes: ""});
+  // The nearest wall that holds the board is the outline, though a hair of the board lies in it and none in a wall further out.
+  assert.deepEqual(section(tray, body(-3, 9, [-0.6, -40.6, 60.6, 0.6], [-0.1, -40.1, 60.1, -0.001])).outline, [0.4, 0.501, 59.6, 39.6]);
   // What stands at the middle of the board, solid or hollow, is not the wall round it.
   assert.deepEqual(section(tray, body(-3, 8, post)), {outline: around, areas: [["component", 28, 18, 32, 22, 0, null]], notes: ""});
   assert.deepEqual(section(tray, body(-3, 8, post, [29, -21, 31, -19])), {outline: around, areas: [["component", 28, 18, 32, 22, 0, null]], notes: ""});
@@ -253,11 +256,15 @@ async function workerClearance() {
 {
   const read = (...boxes) => ST.boardFromStep(enclosureStep(boxes.map(([x0, y0, x1, y1, z0, z1]) => ({name: "B", prism: {loops: [rect(x0, y0, x1, y1)], z0, z1}}))));
   assert.throws(() => read([0, 0, 60, 1.6, 0, 40]), /stands on edge \(60 × 1\.6 mm seen from above, 40 mm high\)/);
+  // A damaged file whose board has no walls to cut.
+  const flat = enclosureStep([{name: "B", prism: {loops: [rect(0, 0, 60, 40)], z0: 0, z1: 1.6}}]), whole = WaffleSTEPImport.tessellate(flat);
+  const level = whole.parts.map(p => ({...p, indices: p.indices.filter((_, i) => { const t = i - i % 3, z = [0, 1, 2].map(k => p.positions[3 * p.indices[t + k] + 2]); return z[0] === z[1] && z[1] === z[2]; })}));
+  assert.throws(() => ST.boardFromStep({...whole, parts: level}), /^Error: The board top face has no closed outline\.$/);
   assert.deepEqual(read([0, 0, 60, 40, 0, 1.6]).notes, []);
   assert.deepEqual(read([0, 0, 60, 40, 0, 1.6], [10, 10, 24, 24, 1.7, 3.1]).notes, [], "a component is no board");
-  assert.match(read([0, 0, 60, 40, 0, 1.6], [70, 0, 130, 40, 0, 1.6]).notes[0], /another flat body that can be a board or a part of one \(60 × 40 mm\)/);
-  assert.match(read([0, 0, 60, 40, 0, 1.6], [0, 0, 50, 38, 11.6, 13.2]).notes[0], /another flat body .*\(50 × 38 mm\); only the one of 60 × 40 mm is read/);
-  assert.match(read([0, 0, 20, 20, 0, 1.6], [20, 0, 30, 20, 0.7, 0.9], [30, 0, 50, 20, 0, 1.6]).notes[0], /2 more flat bodies/);
+  assert.match(said(read([0, 0, 60, 40, 0, 1.6], [70, 0, 130, 40, 0, 1.6]).notes), /another flat body that can be a board or a part of one \(60 × 40 mm\)/);
+  assert.match(said(read([0, 0, 60, 40, 0, 1.6], [0, 0, 50, 38, 11.6, 13.2]).notes), /another flat body .*\(50 × 38 mm\); only the one of 60 × 40 mm is read/);
+  assert.match(said(read([0, 0, 20, 20, 0, 1.6], [20, 0, 30, 20, 0.7, 0.9], [30, 0, 50, 20, 0, 1.6]).notes), /2 more flat bodies/);
 }
 
 // ---- Waffle's own STEP read back: nothing to propose ------------------------------------------------
@@ -357,6 +364,18 @@ async function workerClearance() {
   assert.deepEqual(notched([edge, second], []), ["Remove hole Ø0.6 mm at 60, 10", "Remove hole Ø0.6 mm at 60, 20"]);
 }
 // Blind and buried holes and back-drills are open at some depths only: the board's own file proposes nothing for them, one
+// Waffle's own file, with a display over the board as large as it and a connector whose post ends in its hole: neither is read
+// as a board or as an opening of one. From another tool they stay in question.
+{
+  const p = mcadBoard(), ring = (x, y) => [[[-x, -y], [x, -y], [x, y], [-x, y]]], block = (id, rings, minZ, maxZ) => ({type: "extruded", sourceRecord: id, side: "Top", rings, minZ, maxZ});
+  p.library[0].footprint.bodies3d = [block("d", ring(26, 17), 1, 4)];
+  p.library[2].footprint.bodies3d = [block("j", ring(3, 3), 0, 6), block("post", ring(.3, .3).map(r => r.map(([x, y]) => [x - 1, y])), -.8, 0)];
+  Object.assign(p.documents[0].items.find(i => i.id === "pR1"), {x: 40, y: 20});
+  const text = WaffleSTEP.export(p, p.documents[0], {deterministic: true}), other = text.replace("Waffle STEP export", "Other").replace(/ PCB'/g, " board'");
+  const [own, plain] = [text, other].map(t => MC.compare(p, p.documents[0], ST.boardFromStep(t)).map(x => x.label));
+  assert.deepEqual(own, []);
+  assert.match(plain.join("|"), /another flat body/);
+}
 // removed in MCAD goes, and an opening that goes part of the way and is no hole of the board is named, not made a hole.
 {
   const cu = ["Top", "Inner 1", "Inner 2", "Bottom"], pad = (id, x, y, d, more) => ({id, kind: "pad", number: "", x, y, w: d, h: d, drill: d, shape: "round", layer: "Multi", net: "", plated: false, ...more});

@@ -52,7 +52,7 @@ globalThis.WaffleSchAuthor = (() => {
     if (ref && /\s/.test(ref)) fail("A designator cannot contain spaces.");
     const parsed = A.parseGateRef(ref, gates);
     if (parsed.explicit) {
-      if (parsed.outOfRange) fail(def.name + " has " + gates + " gates; " + ref + " names gate " + parsed.letter + ".");
+      if (parsed.outOfRange) fail(def.name + " has " + gates + (gates === 1 ? " gate" : " gates") + "; " + ref + " names gate " + parsed.letter + ".");
       if (unit != null && unit !== parsed.unit) fail(ref + " names gate " + parsed.unit + ", but unit is " + unit + ".");
       ref = parsed.ref; unit = parsed.unit;
     }

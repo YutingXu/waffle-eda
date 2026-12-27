@@ -57,6 +57,8 @@ globalThis.WaffleGeometryMaterial = (() => {
   // main stack's lowest dielectric, top is the top of the main stack, so a resolved depth d (rigid-flex.js) is at top - d.
   // R is the board's resolved regions (WaffleRigidFlex.regionsResolved). Null on a board without flex. A stack: {id, flex, copper (key -> z), body (its dielectrics' z), foil {Top, Bottom}
   // (the key of the copper on each face of the body), z (body and copper), regions}.
+  // at(p) is the stack at a point, the nearest region's off them all, for what lies on the board; hole(p) that of a hole
+  // centred there: in no region the stack the board is made with (R.made), which is where the films plot its lands.
   function places(R, {top, copper, substrate}) {
     if (!substrate || !R?.flexBoard) return null;
     const W = G.WaffleGeometry, up = (z0, z1) => [round(top - z1), round(top - z0)], stacks = new Map(), stackOf = new Map();
@@ -70,16 +72,17 @@ globalThis.WaffleGeometryMaterial = (() => {
       const under = l => l.z0 >= last.z1, over = l => l.z1 <= first.z0;
       return [l => l.z0 >= first.z1 && l.z1 <= last.z0, ...(r.turned ? [over, under] : [under, over])].map(at => film.filter(at)).find(list => list.length) || d;
     };
+    const stack = (id, flex, cover, keys, body) => {
+      const all = [body, ...keys.values()].filter(Boolean), order = [...keys.keys()], first = order[0], last = order.at(-1);
+      const foil = {Top: keys.get(first)?.[1] > body[1] ? first : null, Bottom: keys.get(last)?.[0] < body[0] ? last : null};
+      return {id, flex, cover, copper: keys, body, foil, z: [Math.min(...all.map(z => z[0])), Math.max(...all.map(z => z[1]))], regions: []};
+    };
     for (const r of R.regions) {
       let s = stacks.get(r.stack);
       if (!s) {
         const main = r.stack === "main", d = baseOf(r);
         const keys = main ? copper : new Map(r.layers.filter(l => r.copper.includes(l.key)).map(l => [l.key, up(l.z0, l.z1)]));
-        const body = main ? substrate : d.length ? up(d[0].z0, d.at(-1).z1) : up(r.zTop, r.zBottom), all = [body, ...keys.values()].filter(Boolean);
-        const order = [...keys.keys()], first = order[0], last = order.at(-1);
-        const foil = {Top: keys.get(first)?.[1] > body[1] ? first : null, Bottom: keys.get(last)?.[0] < body[0] ? last : null};
-        stacks.set(r.stack, s = {id: r.stack, flex: r.flex, cover: r.coverColor, copper: keys, body, foil,
-          z: [Math.min(...all.map(z => z[0])), Math.max(...all.map(z => z[1]))], regions: []});
+        stacks.set(r.stack, s = stack(r.stack, r.flex, r.coverColor, keys, main ? substrate : d.length ? up(d[0].z0, d.at(-1).z1) : up(r.zTop, r.zBottom)));
       }
       s.regions.push(r); stackOf.set(r, s);
     }
@@ -88,6 +91,8 @@ globalThis.WaffleGeometryMaterial = (() => {
     const away = (p, r) => r.points.reduce((d, a, i) => Math.min(d, W.pointSegmentDistance(p, a, r.points[(i + 1) % r.points.length])), Infinity);
     const regionAt = p => R.regionAt(p) || R.regions.reduce(([best, d], r) => { const e = away(p, r); return e < d ? [r, e] : [best, d]; }, [R.regions[0], Infinity])[0];
     const at = p => list.length === 1 ? list[0] : stackOf.get(regionAt(p));
+    const made = stacks.get(R.made) || stack("main", false, undefined, copper, substrate);
+    const hole = p => stackOf.get(R.regionAt(p)) || made;
     const stiffeners = R.stiffeners.map(s => ({side: s.side, points: s.points, box: s.box, z: up(s.z0, s.z1)}));
     // The outer face of the stiffeners over a point, or null.
     function stiffened(side, [x, y]) {
@@ -97,8 +102,10 @@ globalThis.WaffleGeometryMaterial = (() => {
     let edges = null, asked = null, height = null, flat = false;
     const same = (a, b) => a === b || a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
     // An area cut where a layer changes height: [{area, z}] with z = heightOf(stack), null where that stack has no such layer.
-    // z is [z0, z1] and may end with what else to tell apart, such as the colour over it.
-    function cut(area, heightOf) {
+    // z is [z0, z1] and may end with what else to tell apart, such as the colour over it. drill: the centre of the hole
+    // whose land the area is; in no region the land is whole, in the stack of hole().
+    function cut(area, heightOf, drill = null) {
+      if (drill && !R.regionAt(drill)) return [{area, z: heightOf(hole(drill)) || null}];
       // A layer's shapes come one after the other with the same heightOf.
       if (heightOf !== asked) {
         height = new Map(list.map(s => [s, heightOf(s) || null])); asked = heightOf;
@@ -118,7 +125,17 @@ globalThis.WaffleGeometryMaterial = (() => {
       }
       return [...out].map(([s, islands]) => ({area: islands, z: height.get(s)}));
     }
-    return {split: R.split, list, at, stiffened, cut};
+    return {split: R.split, list, at, hole, stiffened, cut};
+  }
+  // The centre of the hole of each land of a geometry view, by the land's feature: a function that answers null for any
+  // other feature.
+  function drillOf(view) {
+    const key = ({owner, member}) => JSON.stringify([owner, member]), centres = new Map();
+    for (const {key: k, cutter: c} of view.bores()) {
+      const line = c.kind === "slot" && c.centerline[0];
+      centres.set(key(k), line ? line.a.map((v, i) => (v + line.b[i]) / 2) : c.at);
+    }
+    return feature => feature?.key.role === "land" && centres.get(key(feature.key)) || null;
   }
   function layers(doc, project) {
     const defs = defsOf(project), result = datum(doc, defs).layers;
@@ -374,7 +391,7 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
   // The boolean works on chords. Those of an arc of the given contours become that arc again, from corner to corner.
   function withArcs(area, loops) {
-    const slack = 2e-6, {pointSegmentDistance} = G.WaffleGeometry, chords = [];
+    const slack = 2e-6, {pointSegmentDistance, selfCrossing} = G.WaffleGeometry, chords = [];
     for (const loop of loops) for (const arc of loop) if (arc.kind === "arc")
       curves().project([arc], TOL).forEach((p, i, all) => { if (i) chords.push({arc, side: [all[i - 1], p], box: extend(bounds([all[i - 1], p]), slack)}); });
     if (!chords.length) return area;
@@ -404,7 +421,21 @@ globalThis.WaffleGeometryMaterial = (() => {
         return arc(c, own.radius, angle(c, a), points.slice(1).reduce((sum, v, k) => sum + turn(c, points[k], v), turn(c, a, p) + turn(c, q, b)));
       });
     }
-    return area.map(({outer, holes}) => ({outer: restored(outer), holes: holes.map(restored)}));
+    // The arcs count only where they draw the same contour: closed, turning the same way and not crossing itself, exact or as
+    // the chords a mesh is made of. Arcs closer together than that would not, and the chords stay.
+    const {polyArea, pointAt} = G.WaffleBoardShape, end = (e, last) => e.kind === "line" ? last ? e.b : e.a : pointAt(e.center, e.radius, e.start + (last ? e.sweep : 0));
+    function sound(edges) {
+      const loop = restored(edges);
+      if (loop === edges || loop.length === 2 && sameCircle(...loop)) return loop;
+      if (loop.some((e, i) => gap(end(loop.at(i - 1), true), end(e)) > slack)) return edges;
+      const way = Math.sign(polyArea(polygon(edges)));
+      return [TOL / 10, TOL / 2].every(tol => {
+        const points = curves().project(loop, tol, {closed: true}).slice(0, -1);
+        return polyArea(points) * way > 0 && !(selfCrossing(points) > 1e-7);
+      }) ? loop : edges;
+    }
+    // What the rounding of the boolean leaves between two contours is no shape and no opening.
+    return area.filter(solid).map(({outer, holes}) => ({outer: sound(outer), holes: holes.filter(h => solid({outer: h, holes: []})).map(sound)}));
   }
   function subtract(area, entries) {
     if (!area.length || !entries.length) return area;
@@ -481,5 +512,5 @@ globalThis.WaffleGeometryMaterial = (() => {
   }
 
   return Object.freeze({datum, frame, layers, itemLayers, defsOf, copperLayers, collect, spanOf, visitPad, featureArea, layerArea,
-    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, simple, crossed, places, split, carve, pointsOf, CLEARED, filmPieces: feature => filmArea(feature, true)});
+    datumFromLayers, cutterArea, cutterBounds, cutterIndex, clip, slice, overlapsZ, profile, simple, crossed, places, drillOf, split, carve, pointsOf, CLEARED, filmPieces: feature => filmArea(feature, true)});
 })();

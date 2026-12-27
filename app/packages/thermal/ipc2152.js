@@ -73,10 +73,10 @@ globalThis.WaffleIPC2152 = (() => {
   // Board thermal conductivity, W/m·K (the fit takes BTU/(h·ft·°F)).
   const condMod = k => -1.4210148167 * clamp(k, RANGE.k[0], RANGE.k[1]) * 0.577789 + 1.1958174134;
   function modifiers({oz = 1, current = 1, board = 1.6, plane = 0, k = 0.2} = {}) {
-    const warnings = [];
+    const warnings = [], length = (mm, digits, style) => Waffle.units.length(mm, digits, style);
     if (oz < RANGE.oz[0] - 1e-9 || oz > RANGE.oz[1] + 1e-9) warnings.push("The copper-weight fit covers ½ to 3 oz; " + r4(oz) + " oz was clamped.");
-    if (board < RANGE.board[0] - 1e-9 || board > RANGE.board[1] + 1e-9) warnings.push("The board-thickness fit covers 0.72 to 2.36 mm; " + r4(board) + " mm was clamped.");
-    if (plane > 0 && (plane < RANGE.plane[0] - 1e-9 || plane > RANGE.plane[1] + 1e-9)) warnings.push("The plane-distance fit covers 0.144 to 2.40 mm; " + r4(plane) + " mm was clamped.");
+    if (board < RANGE.board[0] - 1e-9 || board > RANGE.board[1] + 1e-9) warnings.push(["The board-thickness fit covers ", length(RANGE.board[0], 4, "#"), " to ", RANGE.board[1], "; ", board, " was clamped."]);
+    if (plane > 0 && (plane < RANGE.plane[0] - 1e-9 || plane > RANGE.plane[1] + 1e-9)) warnings.push(["The plane-distance fit covers ", length(RANGE.plane[0], 4, "#"), " to ", length(RANGE.plane[1], 2, "0"), "; ", plane, " was clamped."]);
     if (k < RANGE.k[0] - 1e-9 || k > RANGE.k[1] + 1e-9) warnings.push("The conductivity fit covers 0.18 to 0.34 W/m·K; " + r4(k) + " was clamped.");
     const m = {copper: copperMod(oz, current), board: boardMod(board), plane: planeMod(plane), conductivity: condMod(k)};
     m.total = m.copper * m.board * m.plane * m.conductivity;
@@ -348,6 +348,7 @@ globalThis.WaffleIPC2152 = (() => {
       if (!r) solved.set(key, r = conductor(o));
       return r;
     };
+    const regions = WaffleLayers.regionsOf(doc);
     const spanOf = key => { const i = key === "Top" ? 0 : key === "Bottom" ? 127 : +String(key).slice(6); return [i, i]; };
     // Adds make(current) for the current of the net, or the PDN's of this object when that is higher.
     const add = (r, net, kind, id, make) => {
@@ -383,7 +384,7 @@ globalThis.WaffleIPC2152 = (() => {
     for (const it of doc.items || []) {
       if (it.kind !== "via" || !it.net || !Number.isFinite(it.x)) continue;
       const o = {id:it.id, item:it, kind:"via", net:it.net, layer:"Multi",
-        span:globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], at:[it.x,it.y]};
+        span:WaffleLayers.spanHere(globalThis.WaffleRules?.kit.layerSpan(it) ?? [0,127], it, null, doc, regions) ?? [0,127], at:[it.x,it.y]};
       const r = ruleFor(o);
       if (!r || r.checkVias === false) continue;
       const {id, net, x, y} = it, drill = +it.drill || .3, plating = (+r.plating || 25) / 1000;
@@ -402,7 +403,8 @@ globalThis.WaffleIPC2152 = (() => {
         if (!net) continue;
         const w = Math.min(+(p.w ?? p.diameter) || 0, +(p.h ?? p.diameter) || 0);
         if (!(w > 0)) continue;
-        const key = p.layer && p.layer !== "Multi" ? p.layer : parent?.layer === "Bottom" ? "Bottom" : "Top", L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
+        const here = WaffleLayers.holeLayers(p, parent, doc, regions), bottom = parent?.layer === "Bottom";
+        const key = p.layer && p.layer !== "Multi" ? p.layer : (bottom ? here?.at(-1) : here?.[0]) ?? (bottom ? "Bottom" : "Top"), L = layers.get(COPPER_KEY.test(key) ? key : "Top") || layers.get("Top");
         const at = parent ? world([+p.x || 0, +p.y || 0], parent) : [+p.x || 0, +p.y || 0];
         const o = {id:parent?.id || p.id, item:p, part:parent, definition:parent && defs?.get(parent.def),
           net, layer:L.key, span:spanOf(L.key), kind:"pad", component:parent?.ref, pin:p.number==null?undefined:String(p.number), at};
@@ -427,8 +429,7 @@ globalThis.WaffleIPC2152 = (() => {
     const collected = collect(doc, defs, {ruleFor, set});
     return rowsOf(collected, collected.pdn ? pdnCurrents(doc, defs, {journal}) : null);
   }
-  const detailOf = x => fmtA(x.current) + (x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "") + " raises this " + (x.kind === "via" ? "via barrel (" + r4(x.drill) + " mm hole, " + r4(x.plating * 1000) + " µm)" : x.kind === "pad" ? "pad (" + r4(x.width) + " mm wide)" : r4(x.width) + " mm track") +
-    " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")";
+  const detailOf = x => [fmtA(x.current) + (x.together ? " (PDN, all rails together)" : x.basis === "pdn" ? " (PDN)" : "") + " raises this ", x.kind === "via" ? ["via barrel (", x.drill, " hole, " + r4(x.plating * 1000) + " µm)"] : x.kind === "pad" ? ["pad (", x.width, " wide)"] : [x.width, " track"], " by " + fmtT(x.rise) + " > " + x.maxRise + " °C; it carries " + fmtA(x.allowed) + " at " + x.maxRise + " °C (" + METHODS[x.method] + ")"];
 
   // ---------------------------------------------------------------- DRC hook (rules.js currentCapacity)
   let capture = null;   // check() takes what a DRC run collects, and finishes it
@@ -480,7 +481,7 @@ globalThis.WaffleIPC2152 = (() => {
     const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal}}) : null);
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
     notes.push(...ev.notes);
-    const violations = ev.failing.map(x => ({kind: "current-capacity", severity: x.rise > 2 * x.maxRise ? "Error" : "Warning", id: x.id, net: x.net, at: x.at, title: "Current capacity: " + x.label, detail: detailOf(x)}));
+    const violations = ev.failing.map(x => Waffle.units.record({kind: "current-capacity", severity: x.rise > 2 * x.maxRise ? "Error" : "Warning", id: x.id, net: x.net, at: x.at, title: "Current capacity: " + x.label, detail: detailOf(x)}, "detail"));
     const nets = [...new Set(ev.rows.map(r => r.net))];
     return {rows: ev.rows, violations, notes: [...new Set(notes)], method: base.method,
       summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ...(ev.left.length ? {returnsNotSolved: ev.left} : {}), ms: Math.round(ms)}};

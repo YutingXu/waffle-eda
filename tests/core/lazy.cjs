@@ -10,6 +10,7 @@ const read = f => String(fs.readFileSync(path.join(app, f), "utf8"));
 const exists = f => { try { fs.readFileSync(path.join(app, f)); return true; } catch { return false; } };
 
 require("../../app/lazy.js");
+require("../../app/kernel/model/layers.js");
 const L = globalThis.WaffleLazy;
 require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("../../app/shell/commands-keymap/keymap.js");
@@ -134,6 +135,9 @@ for (const a of ["room-move", "rooms-fit", "rooms-lock", "rooms-show", "room-del
 assert.deepEqual(L.forAction("eco", "schematic"), ["WaffleECOView", "WaffleRooms"]);
 assert.equal(L.forAction("save", "pcb"), null, "a save waits for no code in the editor's gate, where Escape or a tool could withdraw it");
 assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb"}]}), ["WaffleRules"]);
+assert.deepEqual(L.validatorsFor({documents: [{kind: "pcb", stackup: {substacks: [{id: "flex"}], regions: [{id: "a"}]}}]}), ["WaffleRules", "WaffleRigidFlex"], "a board of several stacks says which lands a hole has");
+assert.ok(L.boardRenderers({documents: [{kind: "pcb", stackup: {substacks: [{id: "flex"}], regions: [{id: "a"}]}}]}).includes("WaffleRigidFlex"), "before its first frame, which counts the open connections");
+assert.ok(!L.boardRenderers({documents: [{kind: "pcb", stackup: {substacks: [], regions: [{id: "a"}]}}]}).includes("WaffleRigidFlex"), "a board of one stack leaves the regions' reader cold");
 assert.deepEqual(L.validatorsFor({rules: {}, documents: [{kind: "schematic"}]}), ["WaffleRules"]);
 const scopeBook=(scope,extra={})=>({version:3,list:[{id:"rule",type:"ercUnconnectedPins",enabled:true,scope,...extra}]});
 const all={languageVersion:1,source:"object"}, scoped={languageVersion:1,source:'object where component.designator = "J1"'};
@@ -171,7 +175,7 @@ assert.ok(L.files().includes("packages/pcb-editing/board-shape.js") && !eager.in
 const curves = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(curves), "the curve resolver loads only on board or format demand");
 assert.deepEqual(L.files("WaffleBoardShape"), [curves, "packages/pcb-editing/board-shape.js"], "authoring loads its physical curve dependency first");
-assert.deepEqual(L.files("WaffleConnectivity"), [curves, "packages/connectivity/connectivity.js"], "physical connectivity loads its copper geometry first");
+assert.deepEqual(L.files("WaffleConnectivity"), [curves, "kernel/geometry/land-contours.js", "packages/connectivity/connectivity.js"], "physical connectivity loads its copper geometry first");
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", boardShape:{cutouts:[[]]}}]}).includes("WaffleGeometryCurves"));
 assert.ok(!L.boardRenderers({documents:[{kind:"pcb"}]}).includes("WaffleGeometryCurves"), "board references stay cold");
 assert.ok(L.boardRenderers({documents:[{kind:"pcb", items:[]}]}).includes("WaffleGeometryCurves"), "materialized boards load synchronous copper geometry before paint");
@@ -536,7 +540,7 @@ async function main() {
   assert.equal(appended.filter(file => file === "packages/editor-tools/motion-service.js").length, 1);
   // These features are requested after the variants sheet, which remains last in the cascade.
   Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
-    "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages", "kernel/findings/findings.js":"WaffleFindings",
+    "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages", "kernel/findings/findings.js":"WaffleFindings", "shell/ui/owner-layer.js":"WaffleLayer",
     "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI", "packages/pcb-stackup/viastack-ui.js":"WaffleViaStackUI", "packages/pcb-pours/polygon-pour-ui.js":"WafflePolygonPourUI"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages"), L.need("WaffleStackupUI"), L.need("WaffleViaStackUI"), L.need("WafflePolygonPourUI")]);
