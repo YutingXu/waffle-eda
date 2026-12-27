@@ -632,7 +632,7 @@
       const r=lockRevert;lockRevert=null;
       if(r.project===project&&r.mirror){
         const after=r.mirror.copyProject(project);
-        project=UNDO?.reject(r.state) ?? revive(r.state);current=r.state.current;
+        project=revive(r.state,null,"reject");current=r.state.current;
         if(source!=="pours")submitEdit(r.mirror,after,r.label);
         assignSelection(r.state.ids||[],r.state.selected);revision++;refreshDefs();refresh();announceChange(SHOWN);return;
       }
@@ -686,7 +686,16 @@
   // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;const revive=(s,h)=>UNDO?UNDO.rollback(s,h):JSON.parse(s.project);
+  let UNDO=globalThis.WaffleUndoStore;
+  // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
+  // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
+  const revive=(s,hint,way="rollback")=>{
+    if(UNDO&&s.project==null)return UNDO[way](s,hint);
+    const was=JSON.parse(s.project);
+    if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
+    PS.putBack(project,was);(UNDO||=globalThis.WaffleUndoStore)?.touch(project);
+    return project;
+  };
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
     if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
@@ -1396,7 +1405,7 @@
   // puts it back as it was at `before`, with the reason, when it changed a locked object.
   function rejectLocked(before,hint){
     const broken=lockBroken(before,hint);if(!broken.length)return false;
-    project=UNDO?UNDO.reject(before):revive(before);refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
+    project=revive(before,null,"reject");refreshDefs();invalidateViews(doc());refresh();sayLocked(broken);return true;
   }
   // A second window's last edit: what the main window made of it (submitEdit).
   let submitted=null;
@@ -1415,7 +1424,7 @@
       const state=snapshot(),d0=doc();let after,broken,refused;
       try{fn();broken=lockBroken(state,hintOf(touched,d0));after=mirror.copyProject(project);}
       catch(error){if(!WaffleRevisionRecord.refused(error))throw error;refused=error;}
-      finally{project=UNDO?.reject(state)??revive(state);current=state.current;refreshDefs();refresh();}
+      finally{project=revive(state,null,"reject");current=state.current;refreshDefs();refresh();}
       if(refused)return refuse(refused.message);
       if(broken.length)return sayLocked(broken);
       submitted=submitEdit(mirror,after,label,scope);
@@ -1462,7 +1471,7 @@
     globalThis.WaffleGenericDefinitions?.before(project,UNDO);
     try{if(UNDO?.duringEdit)UNDO.duringEdit(apply);else apply();}
     // An edit the revision lock refused (WaffleRevisionRecord.commit) was never authored: it is answered as one refused here.
-    catch(error){const lock=WaffleRevisionRecord.refused(error);project=(error===blocked||lock)&&UNDO?UNDO.reject(before):revive(before);current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return blocked.locked?sayLocked(blocked.locked):false;if(lock)return refuse(error.message);if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
+    catch(error){const lock=WaffleRevisionRecord.refused(error);project=revive(before,null,error===blocked||lock?"reject":"rollback");current=before.current;assignSelection(before.ids||[before.selected].filter(Boolean),before.selected);refreshDefs();refresh();if(error===blocked)return blocked.locked?sayLocked(blocked.locked):false;if(lock)return refuse(error.message);if(!error.quiet)globalThis.WaffleDiagnostics?.failed(error);throw error;}
     // What settling changed, it declares itself (WaffleUndoStore.wrote); a settling that failed cannot say.
     const named=settled?hintOf(touched,d0):undefined,hint=named&&opened.length?[named,opened].flat():named;
     if(followed)A.locks.settled(lockedChanges(before,hint));
