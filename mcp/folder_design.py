@@ -304,6 +304,20 @@ class FolderProject:
                 slot.update(payloads[ref])
         return json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
+    def shapes(self, refs):
+        """(ref, text) of each of these STEP files of the version that was read, one at a time, for a check that keeps only
+        their shapes. The text is None for a file that is not a member of it."""
+        for ref in refs:
+            path = "models/" + ref["sha256"] + ".step.gz"
+            if path not in self.last["read_set"]:
+                yield ref, None
+                continue
+            with self.files.snapshot() as (read, seen):
+                raw = read(path)
+                if seen[path] != self.last["read_set"][path]:
+                    raise FolderError("The saved project changed since it was read. Read it again and retry.", "conflict", [path])
+            yield ref, zlib.decompress(raw, 31).decode("utf-8-sig", "replace").replace("\0", " ")
+
     def historical(self, snapshot, objects=None):
         if not snapshot.exists:
             return None, None

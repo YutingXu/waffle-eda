@@ -1293,9 +1293,13 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
   function ensure(text, opts = {}) {
     const invalid = inputError(text);
     if (invalid) return failure(invalid);
-    if (cache.has(text)) return cache.get(text);
-    try { return remember(text, core.tessellate(text, opts)); }
-    catch (e) { return remember(text, failure(e.message)); }
+    return cache.has(text) ? cache.get(text) : remember(text, shapeOf(text, opts));
+  }
+  // The same without the cache, for a caller that keeps the shape itself and not the text.
+  function shapeOf(text, opts = {}) {
+    const invalid = inputError(text);
+    if (invalid) return failure(invalid);
+    try { return core.tessellate(text, opts); } catch (e) { return failure(e.message); }
   }
   // Completed geometry is shared across views. Each request can cancel its own pending decoding.
   const assetCache = resultCache(0);
@@ -1340,5 +1344,5 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
     return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
-  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});
+  return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, shapeOf, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});
 })(globalThis.WaffleSTEPTriangulation, globalThis.WaffleSTEPCurves);

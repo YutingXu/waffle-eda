@@ -614,12 +614,28 @@ class FolderTests(unittest.TestCase):
         with patch.dict(os.environ, self.env):
             service = Server(manifest, output_root=outputs, allow_write=True)
             try:
-                for measured in (False, True):
-                    if measured:
-                        service.automation.call("propose_rule_change", {"mode": "write", "changes": [
-                            {"action": "add", "type": "componentClearance", "name": "Bodies", "set": {"gap": 0.2, "vertical": 0.2}}]})
-                    service.automation.call("run_drc", {})
-                    self.assertEqual(service.automation.loaded_models, measured)
+                call = service.automation.call
+                reads = []
+                shapes = service.folder.shapes
+                service.folder.shapes = lambda refs: (reads.extend(refs), shapes(refs))[1]
+                call("run_drc", {})
+                self.assertEqual(reads, [], "no rule measures the parts")
+                rule = {"tool": "propose_rule_change", "args": {"changes": [{"action": "add", "type": "componentHeight", "name": "Low", "set": {"max": 0.5}}]}}
+                # The rule stands in the working copy only, and the check of it reads the files of the board and of U1.
+                found = call("pipeline", {"steps": [rule, {"tool": "run_drc", "args": {"rules": ["componentHeight"]}}]})["steps"][1]["result"]
+                self.assertEqual([(row["type"], row["actual"]) for row in found["items"]], [("componentHeight", 11)])
+                self.assertNotIn("unassessed", found)
+                self.assertEqual(len(reads), 2)
+                # A component keep-out of the saved board bounds the parts too, without a rule. No file is read again, and
+                # the design holds no text of it.
+                board = root / "Instrument.wpcb"
+                area = {"kind": "graphic", "id": "area", "closed": True, "fill": True, "keepout": True, "layer": "Top", "mcadKind": "component",
+                        "mcadZ": [5, None], "order": "k", "points": [[0, 0], [9000000, 0], [9000000, 9000000], [0, 9000000]], "width": 0}
+                board.write_bytes(board.read_bytes() + json.dumps(area, separators=(",", ":")).encode() + b"\n")
+                found = call("run_drc", {})
+                self.assertEqual([row["title"] for row in found["items"] if row["type"] == "componentArea"], ["U1 is in a component keep-out that starts 5 mm above the board"])
+                self.assertEqual(len(reads), 2)
+                self.assertFalse(service.automation.loaded_models)
             finally:
                 service.close()
 

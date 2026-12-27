@@ -118,6 +118,29 @@ async function main() {
     assert.deepEqual((await save(s.page))[0], true);
     await s.close();
     s = await open(manifest);
+    // The files of parts are read by a check of the whole board, once, and not by the online one. One that was away is read by
+    // the next check, in the rules' worker and in the MCAD panel.
+    const models = path.join(path.dirname(manifest), "models"), checks = () => s.page.evaluate(async () => {
+      const H = WaffleNavHost, d = H.doc(), P = H.project(), F = H.folderProject(), out = [];
+      let reads = 0;
+      const folder = {readModel: a => { reads++; return F.readModel(a); }};
+      globalThis.heldSession ||= {};
+      for (const operation of ["online", "batch"]) {
+        const {result} = await WaffleLivePourClient.check(d, H.defs(), P, () => true, {operation, folder}, heldSession);
+        out.push([operation, reads, ...(operation === "batch" ? [result.violations.filter(v => v.type === "componentClearance").length, result.unassessed.filter(u => /R1.*not readable/.test(u.text)).length] : [])]);
+      }
+      const M = await WaffleLazy.need("WafflePartModels"), ask = () => M.meshes(P, d, folder, WaffleSTEPImport, WaffleSTEPJobs), r1 = P.library.find(x => x.model3d?.model);
+      await ask().reading;
+      out.push(ask().modelMesh(r1.model3d, null)?.parts.length || 0);
+      return out;
+    });
+    await s.page.evaluate(() => WaffleLazy.need(["WaffleLivePourClient", "WaffleSTEPJobs"]));
+    fs.renameSync(models, models + "-away");
+    const away = await checks();
+    fs.renameSync(models + "-away", models);
+    assert.deepEqual(away, [["online", 0], ["batch", 1, 0, 2], 0], "both checks of bodies say that the model of R1 was not read");
+    assert.deepEqual(await checks(), [["online", 0], ["batch", 1, 1, 0], 1]);
+    assert.deepEqual((await checks())[1], ["batch", 0, 1, 0]);
     const after = await look(s.page);
     assert.equal(after.held, "undefined", "the open project holds a reference, not the file");
     for (const what of ["files", "job", "panel", "rules", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");

@@ -245,13 +245,16 @@ globalThis.WaffleCollision3D = (() => {
   // ---------------------------------------------------------------- bodies
   const {partlyRead, UNREAD, PARTLY, NO_BODY} = globalThis.WafflePartBody;
 
+  // What a check reads of a STEP model without a modelMesh of its caller: the shape of its text, or the one learnt from its file.
+  function shapeOf(asset, text) {
+    try { text ||= asset.stepText || asset.zlib && globalThis.WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
+    return text ? globalThis.WaffleSTEPImport.ensure(text) : globalThis.WafflePartModels?.shape(asset);
+  }
   // The solid of a placed STEP model: its box in the part's frame and its triangles, or null when it has none.
   function modelSolid(p, o) {
-    const {asset, text, placement} = p.model, SI = globalThis.WaffleSTEPImport;
-    const read = typeof o.modelMesh === "function" ? o.modelMesh(asset || text, text) : text ? SI?.ensure?.(text) : asset ? SI?.cachedAsset?.(asset) : null;
-    const box = read?.bbox || (text ? globalThis.WaffleSTEP.extentOf(text) : null);
-    if (!box) return null;
-    const [x0, y0, z0, x1, y1, z1] = globalThis.WaffleGeometry.affine3D.bounds(placement.matrix, box);
+    const {asset, text, placement} = p.model, read = (o.modelMesh || shapeOf)(asset || text, text);
+    if (!read?.bbox) return null;
+    const [x0, y0, z0, x1, y1, z1] = globalThis.WaffleGeometry.affine3D.bounds(placement.matrix, read.bbox);
     const mesh = read?.parts?.some(g => g.indices?.length >= 3) || false;
     return {pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], holes: null, z0, z1, partly: !mesh || partlyRead(read),
       hasStepMesh: mesh, stepResult: mesh ? read : null, stepMatrix: mesh ? mul4(p.matrix, placement.matrix) : null};
@@ -295,7 +298,7 @@ globalThis.WaffleCollision3D = (() => {
     if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
     nextGeneration();
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && hasBends(doc);
-    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: !!o.modelMesh, deferNativeModels: !!o.modelMesh, fold: folded ? t : 0, variant: o.variant});
+    const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant});
     const list = [], gaps = new Map(), items = new Map((doc.items || []).map(i => [i.id, i]));
     const gap = (p, reason) => { if (!gaps.has(p.id)) gaps.set(p.id, {id: p.id, ref: p.ref, side: p.side, ...at(p, items.get(p.id)), reason}); };
     const at = (p, item) => ({item, xy: item ? [item.x, item.y] : [p.matrix?.[12] || 0, -(p.matrix?.[13] || 0)]});
@@ -320,11 +323,11 @@ globalThis.WaffleCollision3D = (() => {
     return {list, gaps: [...gaps.values()], model: m, folded, t: folded ? t : 0, ms: now() - t0};
   }
   // The body as its bounding box in the part's frame, for a rule that compares boxes.
-  const boxed = b => kept(b, "boxed", () => {
+  const boxed = body => kept(body, "boxed", () => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const q of b.pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-    const solid = {pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], holes: null, z0: b.z0, z1: b.z1, hasStepMesh: false, stepResult: null, stepMatrix: null};
-    return {...b, ...solid, box: worldBox(b.M, solid), geometry: "box", convex: true};
+    for (const q of body.pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+    const solid = {pts: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], holes: null, z0: body.z0, z1: body.z1, hasStepMesh: false, stepResult: null, stepMatrix: null};
+    return {...body, ...solid, box: worldBox(body.M, solid), geometry: "box", convex: true};
   });
 
   // ---------------------------------------------------------------- parallel-axis frame

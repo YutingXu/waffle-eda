@@ -451,14 +451,13 @@ def validate(schema, value, where="arguments", *, butter=False):
 
 # The translators that write the shape or the height of a part (part-models.js writers).
 MODEL_WRITERS = ("step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad")
-# The tools whose checks measure the bodies of parts where a rule or an enclosure asks for it.
-MODEL_CHECKS = ("run_drc", "check", "release")
-MEASURES = (b'"componentClearance"', b'"componentHeight"', b'"enclosure"')
 
 
 def export_needs_models(name, args):
     if name in ("export_altium", "export_step", "export_kicad", "export_idx", "mcad_status", "import_mcad_changes"):
         return True
+    if name == "release":  # its job can write the shape of a part
+        return args.get("mode") == "write"
     if name != "export_design":
         return False
     translator = args.get("translator")
@@ -482,7 +481,6 @@ class Automation:
         self.loaded = None  # (digest, worker generation) held by the engine
         self.calculation_documents = set()
         self.loaded_models = False
-        self.measures_models = False
         self.revisions_loaded = None  # self.loaded when the frozen revisions' chunks joined the engine's project
         self.pipeline = None
         self.butter_enabled = getattr(server, "butter_enabled", frozenset())
@@ -1572,7 +1570,6 @@ class Automation:
         self.loaded = None
         self.loaded_size = 0
         self.loaded_models = False
-        self.measures_models = False
         self.calculation_documents = set()
         self.tools = self.build_tools()
 
@@ -1626,7 +1623,6 @@ class Automation:
         if src is not None and (self.loaded is None or self.loaded[0] != server.digest or needs_models):
             self.loaded = None
             self.loaded_size = len(src)
-            self.measures_models = any(mark in src for mark in MEASURES)
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
@@ -1681,6 +1677,10 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        if "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
+            for ref, text in self.server.folder.shapes(head["modelsWanted"]):
+                runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+            head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         return refused(head), raw
 
     # ------------------------------------------------------------ dispatch
@@ -1736,8 +1736,6 @@ class Automation:
         reuse = butter_binding is not None and (butter_binding[1]["kind"] == "edit" or butter_binding[2] in ("read", "plan"))
         scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
-        if self.server.folder and name in MODEL_CHECKS and self.measures_models and not self.loaded_models:
-            runner = self.sync(**{**scope, "models": True})
         self.check_source(args)
         is_pure_query_read = (
             butter_binding is not None
@@ -3444,11 +3442,8 @@ class Automation:
             if not refs[i]:
                 validate(self.schema(step["tool"]), args, "steps[%d].args" % i)
         models = any(export_needs_models(step["tool"], step.get("args", {})) for step in steps)
-        checks = any(step["tool"] in MODEL_CHECKS for step in steps)
         scope = {"models": models, "write": a.get("mode") == "write"} if self.server.folder else {}
         runner = self.sync(**scope)
-        if self.server.folder and checks and self.measures_models and not self.loaded_models:
-            runner = self.sync(**{**scope, "models": True})
         self.check_source(a)
         self.pipeline = []
         results = []
