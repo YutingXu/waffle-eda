@@ -338,7 +338,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   }
   // Generated body outline in the part's local frame, Y up: the largest one that a layer draws, in one shape or in lines
   // and arcs that meet. A terminal drawn over one of the pads is not the body: that is then all that is drawn, taken together.
-  // What the footprint states as its 3D body (style "package") is the body wherever it lies.
+  // When this lies over the one pad too, it is the body only if it is drawn as one (style "package"), and not a mark. An import
+  // gives that style to all it finds on the layer, so the style alone does not tell a body from a terminal.
   function bodyLoop(fp) {
     const b = [Infinity, Infinity, -Infinity, -Infinity], pads = (fp.pads || []).map(p => {
       const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0, c = Math.abs(Math.cos((p.angle || 0) * D2R)), s = Math.abs(Math.sin((p.angle || 0) * D2R)), r = Math.max(w, h) / 2;
@@ -349,12 +350,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const terminal = loop => { const box = loopBounds(loop); return pads.length > 1 && pads.filter(p => over(box, p)).length === 1 && !over(box, middle); };
     const corners = loop => { const f = flattenLoop(loop, 0.02); return Array.from({length: f.length / 2}, (_, i) => [f[2 * i], f[2 * i + 1]]); };
     for (const [from, test] of [["outline", s => BODY(s.layer, s)], ["courtyard", s => COURTYARD(s.layer)]]) {
-      let best = null, bestArea = 0, stated = false;
+      let best = null, bestArea = 0;
       const drawn = [], strokes = new Map();
-      const offer = (loop, s) => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (loop) drawn.push(...corners(loop)); if (a > bestArea + 1e-9) { best = loop; bestArea = a; stated = s?.style === "package"; } };
+      const offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (loop) drawn.push(...corners(loop)); if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
       for (const s of fp.shapes || []) {
         if (!test(s)) continue;
-        if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r), s);
+        if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r));
         else if (s.kind === "path" && s.points?.length >= 2) {
           const pts = s.points.map(up);
           if (!s.closed && !s.fill && dist(pts[0], pts.at(-1)) >= 1e-6) {
@@ -365,12 +366,15 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           }
           if (dist(pts[0], pts.at(-1)) < 1e-6) pts.pop();
           const clean = pts.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
-          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : WaffleGeometry.convexHull(clean)), s);
+          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : WaffleGeometry.convexHull(clean)));
         }
       }
       for (const segments of strokes.values()) for (const {contour} of WaffleBoardShapeSources.chain(segments).loops) offer(shapeLoop(contour));
-      if (best && !stated && terminal(best)) offer(polyLoop(WaffleGeometry.convexHull(drawn)));
-      if (best && bestArea > 1e-4 && (stated || !terminal(best))) return {loop: orient(best, true), from};
+      if (best && terminal(best)) {
+        const all = polyLoop(WaffleGeometry.convexHull(drawn));
+        if (!terminal(all)) offer(all); else if (!fp.shapes.some(s => test(s) && s.style === "package")) best = null;
+      }
+      if (best && bestArea > 1e-4) return {loop: orient(best, true), from};
     }
     // Fall back to the extents of the pads.
     if (!(b[2] - b[0] > 1e-3 && b[3] - b[1] > 1e-3)) return null;

@@ -6,7 +6,7 @@
 // watertightness, plus timings for a synthetic 500-part, 10k-hole board.
 const assert=require("node:assert/strict");
 const {checkStepShell}=require("../support/step-shell.cjs");
-for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","jobs","step-jobs"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["model","parts","pcb-appearance","pcb-pours","stackup","board-shape","rigid-flex","zip","polygon-pour","fab-outputs","step-export","jobs","step-jobs","sexpr","import-eagle"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 const A=Waffle,S=WaffleSTEP;
 const now=()=>globalThis.performance?.now?performance.now():Date.now();
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);
@@ -589,7 +589,6 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   assert.equal(at("opening").length,1);assert.equal(at("copper").length,1);assert.equal(+thin.board.z1.toFixed(4),at("copper")[0][0],"on the film");
 }
 
-// The writer keeps source comments out of copied bodies and preserves complex part order.
 // The outline of a body that the footprint draws in pieces: a chip as its two terminals and two lines, a header as a mark over each
 // pin. A body over no pad or over one in the middle of them stays as it is drawn, and a lone mark over pin 1 says nothing.
 {
@@ -605,7 +604,21 @@ assert.match(S.export(project,pcb,{deterministic:true,components:false}).split("
   assert.deepEqual(seen(at(-.85,.85),[mark],true),[-1.35,-.5,1.35,.5]);
   assert.deepEqual(seen(at(-2.5,0,2.5),[box(-1,-1,1,1),mark]),[-1,-1,1,1]);
   assert.deepEqual(seen(at(-2.5,2.5),[box(-1.5,-1,1.6,1),line([-1.5,2],[1,2])]),[-1.5,-1,1.6,1]);
+  // A body drawn as one, over pad 1 alone, stays where it is.
+  assert.deepEqual(seen(at(-.85,.85),[box(.4,-.43,1.3,.43,{layer:undefined,style:"package"})]),[.4,-.43,1.3,.43]);
+  // As an EAGLE board has them: every shape of its documentation layers comes with the style of a body, and without a layer.
+  const smd=(n,x)=>`<smd name="${n}" x="${x}" y="0" dx="0.9" dy="1" layer="1"/>`,rect=(a,b)=>`<rectangle x1="${a}" y1="-0.43" x2="${b}" y2="0.43" layer="51"/>`,wire=y=>`<wire x1="-0.4" y1="${y}" x2="0.4" y2="${y}" width="0.1" layer="51"/>`;
+  const brd=`<?xml version="1.0"?><eagle version="9.6.2"><drawing><board><plain/><libraries><library name="L"><packages>
+    <package name="R0603">${smd(1,-.85)}${smd(2,.85)}${wire(.43)}${wire(-.43)}${rect(.4,.85)}${rect(-.85,-.4)}</package>
+    <package name="MA03-1">${[1,2,3].map(n=>`<pad name="${n}" x="${2.5*n-5}" y="0" drill="0.8"/><rectangle x1="${2.5*n-5.25}" y1="-0.25" x2="${2.5*n-4.75}" y2="0.25" layer="51"/>`).join("")}</package>
+    </packages></library></libraries><elements><element name="R1" library="L" package="R0603" x="5" y="5"/><element name="SV1" library="L" package="MA03-1" x="15" y="5"/></elements><signals/></board></drawing></eagle>`;
+  const [read]=WaffleImportFormats.readSet([{name:"chip.brd",bytes:new TextEncoder().encode(brd)}]),board=read.documents.find(d=>d.kind==="pcb");
+  board.outline=[[0,-10],[20,-10],[20,0],[0,0]];
+  assert.ok(read.library.every(d=>d.footprint.shapes.every(s=>s.style==="package"&&!s.layer)));
+  const parts=S.model({name:"chip",documents:[board],library:read.library},board,{}).parts;
+  assert.deepEqual(parts.map(q=>[q.ref,...[0,1].map(k=>{const v=q.body.loops[0].map(s=>s.a[k]);return +(Math.max(...v)-Math.min(...v)).toFixed(3);})]),[["R1",1.7,.86],["SV1",5.5,.5]]);
 }
+// The writer keeps source comments out of copied bodies and preserves complex part order.
 {
   const source = "ISO-10303-21;HEADER;ENDSEC;DATA;#1=FI/* comment */RST('O''Brien;()',*,\"0A\");#2=(A()A(1));endsec;END-ISO-10303-21;";
   const {entities} = S.parse(source);
