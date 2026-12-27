@@ -313,6 +313,36 @@ module.exports = async function run(browser) {
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
 
+    // 6. Undo of an outline edit gives the cutouts back, and the next outline edit keeps them (issue 913).
+    const shape = () => page.evaluate(() => {
+      const d = WaffleNavHost.doc(), holes = d => WaffleBoardShape.holes(d).map(h => WaffleBoardShape.boundsOf(h));
+      return {corner: d.outline.reduce((a, p) => p[0] + p[1] > a[0] + a[1] ? p : a), stored: d.boardShape.cutouts.length, read: holes(d), parsed: holes(JSON.parse(JSON.stringify(d)))};
+    });
+    const dragCorner = async (dx, dy) => {
+      const {corner: [x, y]} = await shape();
+      await page.evaluate(() => WaffleNavHost.act("board-edit-vertices"));
+      await page.waitForFunction(() => globalThis.WafflePCBDrawUI?.session?.id === "board-edit-vertices");
+      await page.mouse.move(...await worldToClient(page, [x, y]));
+      await page.mouse.down();
+      await page.mouse.move(...await worldToClient(page, [x + dx, y + dy]), {steps: 4});
+      await page.mouse.up();
+      await page.waitForFunction(p => !WaffleNavHost.doc().outline.some(q => q[0] === p[0] && q[1] === p[1]), [x, y]);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !globalThis.WafflePCBDrawUI?.session);
+    };
+    const start = await shape();
+    assert.equal(start.read.length, 4);
+    await dragCorner(1, 1);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(p => WaffleNavHost.doc().outline.some(q => q[0] === p[0] && q[1] === p[1]), start.corner);
+    const undone = await shape();
+    assert.deepEqual(undone.read, undone.parsed, "after Undo the board reads its cutouts as a file opened now does");
+    assert.deepEqual(undone.read, start.read);
+    await dragCorner(1, 0);
+    const next = await shape();
+    assert.equal(next.stored, 4, "the next outline edit keeps the cutouts");
+    assert.deepEqual(next.read, start.read);
+
     assert.deepEqual(errors, []);
     console.log("PASS browser-board-cutouts: menus, Active Bar, Cutouts tab, Inspector, canvas draw tools, vertex edit validation");
   } finally {
