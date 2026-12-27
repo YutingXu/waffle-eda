@@ -11937,15 +11937,26 @@ globalThis.WafflePolygonPour=(()=>{
   // once and outputCopper fills on a copy.
   const SETTLE={wake:new Set(),progress:new Set()};
   function wakeSettle(){for(const f of [...SETTLE.wake])f();}
+  // Until a refill ends or is given up, or ms at the most.
+  const refillMoves=(ms,signal)=>new Promise(resolve=>{
+    const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
+    const t=setTimeout(done,ms);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
+  });
+  const refillDue=doc=>live.running?.doc===doc||liveEnabled()&&
+    (live.timerDoc===doc&&live.timer?.current?.()!==false||pooled?.whole===doc);
+  // Whether a refill of the board is on its way: its poured copper may be replaced without another edit. A drag puts it off.
+  function owesCopper(doc){
+    const H=live.host;
+    return !!H&&H.project?.()?.documents?.includes(doc)===true&&
+      (refillDue(doc)||liveEnabled()&&H.doc?.()===doc&&!!H.drag?.()?.before&&!refilled(H,doc,revisionOf(H)))&&
+      (doc.items||[]).some(i=>i.kind==="polygon");
+  }
+  async function copperSettled(doc){while(owesCopper(doc))await refillMoves(100);}
   function fillProgress(doc,p){for(const f of [...SETTLE.progress])f(doc,p);}
   async function settle(doc,defs,options={}){
     const H=live.host,signal=options.signal,o={project:options.project,rules:options.rules};
     const abort=()=>Object.assign(Error("Cancelled."),{name:"AbortError"});
     const progress=(d,p)=>{if(d===doc)try{options.onProgress?.(p);}catch{/* display only */}};
-    const nap=()=>new Promise(resolve=>{
-      const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
-      const t=setTimeout(done,100);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
-    });
     let told=false;
     const waits=()=>{if(!told)progress(doc,{done:0,total:polygons(doc).length});told=true;};
     SETTLE.progress.add(progress);
@@ -11975,13 +11986,13 @@ globalThis.WafflePolygonPour=(()=>{
         }
         // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
         const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged)){waits();await nap();continue;}
+        if(here&&(pooled!=null||live.running||staged)){waits();await refillMoves(100,signal);continue;}
         if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
         // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
         if(liveEnabled()&&!(live.failed&&live.failed.doc===doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
-          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nap();continue;}
+          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await refillMoves(100,signal);continue;}
         }
         if(options.dueOnly)return out;
         started=true;
@@ -11995,8 +12006,7 @@ globalThis.WafflePolygonPour=(()=>{
   function pendingSave(doc=live.running?.doc||live.timerDoc||live.host?.doc?.(),only){
     const H=live.host,project=H?.project?.();
     const owned=()=>live.host===H&&H?.project?.()===project&&project?.documents?.includes(doc);
-    const pending=()=>owned()&&(live.running?.doc===doc||liveEnabled()&&
-      (live.timerDoc===doc&&live.timer?.current?.()!==false||pooled?.whole===doc));
+    const pending=()=>owned()&&refillDue(doc);
     if(doc?.kind!=="pcb"||only&&!only.includes(doc.id)||!pending()||
       !(doc.items||[]).some(i=>i.kind==="polygon"))return null;
     if(live.saving?.doc===doc)return live.saving.promise;
@@ -12006,10 +12016,7 @@ globalThis.WafflePolygonPour=(()=>{
       try{
         while(owned()){
           if(pending()){
-            await new Promise(resolve=>{
-              const done=()=>{clearTimeout(timer);SETTLE.wake.delete(done);resolve();};
-              const timer=setTimeout(done,50);SETTLE.wake.add(done);
-            });
+            await refillMoves(50);
             continue;
           }
           if(liveEnabled())break;
@@ -12971,7 +12978,7 @@ globalThis.WafflePolygonPour=(()=>{
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
     displayPours,large,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
-      useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
+      useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,owes:owesCopper,settled:copperSettled,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
       reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
