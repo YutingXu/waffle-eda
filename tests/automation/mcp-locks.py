@@ -121,12 +121,13 @@ class LockedObjects(unittest.TestCase):
     # that do (ReleasedDesign); <violation>, <waiver> and <comment> name records of its sample.
     ELSEWHERE = {
         "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "render",
-                                    "export_pdf", "release", "run_output_job", "export_netlist", "export_idx"},
+                                    "export_pdf", "release", "release_assembly", "run_output_job", "export_netlist", "export_idx"},
         "records of the project or a document": {
             "query": {"action": "save_query", "name": "Tracks", "query": "track"}, "waive": {"violation_key": "<violation>"}, "waivers": {"action": "remove", "ids": ["<waiver>"]},
             "constraints": {"document_id": P, "action": "set", "tab": "nets", "name": "GND", "key": "widthMin", "value": 0.4},
             "propose_rule_change": {"document_id": P, "changes": [{"action": "set_net_class", "name": "Power", "nets": ["VDD"]}]},
             "apply_fab_preset": {"document_id": P, "preset": "jlcpcb-2l"}, "add_comment": {"component": "R1", "text": "Late"}, "resolve_comment": {"comment_id": "<comment>"},
+            "edit_assembly": {"edits": [{"op": "publish", "name": "Late", "contacts": [{"object": "R1", "pad": "1", "name": "A"}]}]},
             "extract_layout_block": {"document_id": P, "components": ["R1", "C1"], "name": "Input", "save_to_project_blocks": True}},
         "the library": {"create_footprint": {"family": "chip", "preset": "0603"}, "create_symbol": {"name": "Late", "pins": [{"number": "1"}]},
                         "create_symbol_from_table": {"table": "1 A\n2 B", "name": "Late"}, "library_import": {"paths": ["Lab_Amp.kicad_sym"]}, "add_library_part": {"def": "std-c"}},

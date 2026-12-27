@@ -30,6 +30,7 @@ HEADLESS_TOOLS |= {"via_stub_report", "list_rule_sets", "apply_proposal"}
 HEADLESS_TOOLS |= {"list_translators", "import_design", "export_design"}
 HEADLESS_TOOLS |= {"calculate"}
 HEADLESS_TOOLS |= {"panelize"}  # panelization
+HEADLESS_TOOLS |= {"assembly_report", "edit_assembly", "release_assembly"}  # product assemblies
 HEADLESS_TOOLS |= {"edit_drawing", "export_drawing"}  # draftsman drawings
 HEADLESS_TOOLS |= {"run_command", "list_commands"}  # headless-parity
 HEADLESS_TOOLS |= {"query"}  # Design Query search and count as a tool
