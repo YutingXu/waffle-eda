@@ -571,7 +571,7 @@ function make4LayerProject() {
   install("cancelAnimationFrame", id => frames.delete(id));
   install("setTimeout", fn => { timers.set(++seq, fn); return seq; });
   install("clearTimeout", id => timers.delete(id));
-  install("WafflePower", {visible: () => true, onChange: () => () => {}});
+  install("WafflePower", {visible: () => true, efficient: () => false, onChange: () => () => {}});
   install("ResizeObserver", class { observe() {} disconnect() {} });
 
   try {
@@ -1060,7 +1060,7 @@ function make4LayerProject() {
   install("cancelAnimationFrame", id => frames.delete(id));
   install("setTimeout", fn => { timers.set(++seq, fn); return seq; });
   install("clearTimeout", id => timers.delete(id));
-  install("WafflePower", {visible: () => true, onChange: () => () => {}});
+  install("WafflePower", {visible: () => true, efficient: () => false, onChange: () => () => {}});
   install("ResizeObserver", class { observe() {} disconnect() {} });
   // The options popover is built by the UI kit; it loads against this document, with the shell's button and close.
   const button = text => Object.assign(elt("button"), {textContent: text ?? ""});

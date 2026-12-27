@@ -242,7 +242,7 @@ const project=WaffleParts.example(),proj=project,board=project.documents.find(d=
 }
 
 // ---- GL lifetime against a recording mock -------------------------------------------
-function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true}={}){
+function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderToTexture=true}={}){
   const live=new Map(),log={created:0,deleted:0,lost:false,draws:0,instanced:0,elementBuffers:new Map()};let id=0;
   const obj=k=>{const o={k,id:++id};live.set(o,k);log.created++;return o;};
   const del=o=>{if(o&&live.delete(o))log.deleted++;};
@@ -256,6 +256,8 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true}={}){
     getShaderParameter:()=>true,getProgramParameter:()=>true,isContextLost:()=>false,getShaderInfoLog:()=>"",getProgramInfoLog:()=>"",
     getUniformLocation:(p,n)=>n,getParameter:k=>k==="SAMPLES"?samples:k==="RENDERER"?"mock":0,
     getExtension:n=>n==="WEBGL_lose_context"?{loseContext:()=>{log.lost=true;}}:exts[n]||null,
+    createTexture:()=>obj("texture"),deleteTexture:del,createFramebuffer:()=>obj("framebuffer"),deleteFramebuffer:del,createRenderbuffer:()=>obj("renderbuffer"),deleteRenderbuffer:del,
+    checkFramebufferStatus:()=>renderToTexture?"FRAMEBUFFER_COMPLETE":0,
     createVertexArray:()=>allocateVertexArray()?Object.assign(obj("vao"),vertexState()):null,deleteVertexArray:del,
     bindVertexArray:vao=>{activeVAO=vao||defaultVAO;log.vertexArrayBinds++;},
     bindBuffer:(target,b)=>{if(target==="ARRAY_BUFFER")arrayBuffer=b;else activeVAO.element=b;log.bufferBinds++;},
@@ -325,6 +327,28 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true}={}){
   bent.batches.forEach((b,i)=>{const s=mk.log.drawStates[from+i];assert.equal(!!b.walls,b.kind==="board");assert.equal(!!s.enabled[7],!!b.walls);if(b.walls)assert.equal(s.attributes[7][0],b.gl.wall);});
   R.dispose();
   assert.equal(R.live(),0);assert.equal(mk.live.size,0,"every GL object is deleted on close");assert.equal(mk.log.created,mk.log.deleted);assert.ok(mk.log.lost,"the context is released");
+}
+{
+  // Shadows are baked on the first frame that shows a side and kept: turning the camera or colouring a part costs
+  // nothing, a part that moves bakes them again. A context that cannot draw to a texture shows the scene without them.
+  for(const renderToTexture of [true,false]){
+    const mk=mockGL(2,{renderToTexture}),R=V.createRenderer({getContext:()=>mk.gl});
+    const scene=V.buildScene(S.mesh(S.model(proj,board,{}))),count=k=>[...mk.live.values()].filter(v=>v===k).length;
+    const colour=c=>{for(const b of scene.batches){for(const x of b.instances)x.rgba=[c,c,c,1];R.instances(b,b.instances);}};
+    const frame=side=>{const before=mk.log.draws;R.draw({w:10,h:10,bg:[0,0,0],m:M.matrices({target:[0,0,0],dist:10,yaw:0,pitch:30*side,fov:30},1,null),light:M.lightOver(side),hemi:[0,0,side],
+      shade:{box:scene.box,floor:.8},clip:null,edge:0,core:[1,1,1,1],opaque:scene.batches,blend:[]});return mk.log.draws-before-scene.batches.length;};
+    R.upload(scene);colour(1);
+    const bare=R.bytes(),baked=renderToTexture?2*scene.batches.length:0;
+    assert.equal(frame(1),baked,"heights and shade are drawn once per body");assert.equal(frame(1),0,"the next frame keeps them");
+    colour(.5);assert.equal(frame(1),0,"a colour keeps them");
+    assert.equal(frame(-1),baked,"the other side has its own");assert.equal(frame(1),0);
+    assert.equal(count("texture"),renderToTexture?2:0);assert.equal(count("framebuffer")+count("renderbuffer"),0,"only the shade stays on the GPU");
+    assert.equal(R.bytes()>bare,renderToTexture,"the budget counts it");
+    const part=scene.batches.find(b=>b.kind==="component").instances[0];
+    part.matrix=Float32Array.from(part.matrix);part.matrix[12]+=1;colour(.5);
+    assert.equal(R.bytes(),bare,"a moved part drops both sides");assert.equal(frame(1),baked,"and bakes them again");
+    R.dispose();assert.equal(mk.live.size,0,"dispose frees the shade and its programs");
+  }
 }
 {
   let allocations=0;
@@ -425,7 +449,7 @@ async function viewerLifetime(){
   install("cancelAnimationFrame",id=>frames.delete(id));
   install("setTimeout",fn=>{timers.set(++seq,fn);return seq;});
   install("clearTimeout",id=>timers.delete(id));
-  install("WafflePower",{visible:()=>shown,onChange(fn){powerListeners.add(fn);return ()=>powerListeners.delete(fn);}});
+  install("WafflePower",{visible:()=>shown,efficient:()=>false,onChange(fn){powerListeners.add(fn);return ()=>powerListeners.delete(fn);}});
   install("ResizeObserver",class {observe(){observers.add(this);} disconnect(){observers.delete(this);}});
   // One model per build: the board and bodies, or the copper and silk overlay (meshed in chunks).
   install("WaffleSTEP",{...S,model(...args){builds++;return S.model(...args);},
@@ -718,7 +742,7 @@ async function viewerLifetime(){
         const all=view.scene().batches.flatMap(b=>b.instances.filter(x=>x.kind==="board"||x.kind==="copper").map(x=>[x.kind,Math.round(x.box[0]),Math.round(x.box[3]),x.rgba.slice(0,3).map(v=>Math.round(v*255))]));
         view.close();run(timers);return all.sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
       };
-      const lift=c=>c.map((v,i)=>Math.round((v*.68/255+[.83,.68,.32][i]*.32)*255)),green=[13,84,38],amber=[179,118,44];
+      const lift=c=>c.map(v=>{const l=(v/255)**2;return Math.round(255*Math.sqrt(l*(1.6-.67*l)+.006));}),green=[13,84,38],amber=[179,118,44];
       const got=shown(board),near=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<=1);
       assert.deepEqual(got.map(x=>x.slice(0,3)),[["board",0,20],["board",20,40],["copper",5,20],["copper",20,35]]);
       for(const [i,c] of [green,amber,lift(green),lift(amber)].entries())assert.ok(near(got[i][3],c),got[i]+" is not "+c);
