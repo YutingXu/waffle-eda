@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text",
   "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape", "undo-store",
   "component-classes", "rooms", "polygon-pour", "connectivity", "connectivity-live"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));

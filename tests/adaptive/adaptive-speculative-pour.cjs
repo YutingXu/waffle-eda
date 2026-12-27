@@ -18,6 +18,7 @@ const {readFileSync} = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
 // The worker runs in this global, which has the modules it would import; its board's rows are guarded.
 require("../support/packed-mirror.cjs").guard();
+require("../support/follow.cjs").page({runs: true});
 
 function load(names) {
   for (const name of names) require(appFile(name + ".js"));

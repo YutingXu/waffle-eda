@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 globalThis.WafflePref = {get: (k, d) => d};
 for (const m of ["i18n", "model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, X = WaffleChecksCross, E = WaffleERC;
+require("../support/follow.cjs").page({runs: true});
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const pins = (n, type) => Array.from({length: n}, (_, i) => ({number: String(i + 1), name: "P" + (i + 1), x: 0, y: -i * 2.54, electrical: type}));
@@ -311,7 +312,7 @@ async function live() {
   let revision = 1;
   const host = {project: () => p, revision: () => revision, defs: () => null, doc: () => p.documents[0], panes: () => [], on() {}};
   Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,
-    WafflePrefs: {registerPage() {}, on() {}}, WafflePower: {visible: () => true, efficient: () => false},
+    WafflePrefs: {registerPage() {}, on() {}}, WafflePower: {visible: () => true, efficient: () => false, onChange: () => () => {}},
     WaffleDesignWorker: {run: async (_, operation, args) => {
       if (operation !== "schematic-live") throw Error("not here");
       if (!args.check) asked.push(revision);
@@ -319,15 +320,15 @@ async function live() {
     }}});
   const conflicts = async () => {
     for (const id of ["erc", "cross"]) {
-      K.scheduler.plan(id, {now: true});
-      for (let k = 0; k < 2000 && K.scheduler.pending(id, p); k++) await new Promise(done => setTimeout(done, 1));
+      WaffleFollow.plan(id, {now: true});
+      for (let k = 0; k < 2000 && WaffleFollow.pending(id, p); k++) await new Promise(done => setTimeout(done, 1));
     }
     assert.ok(K.state("erc") && !K.state("erc").hierarchy);
     return K.violations({source: "cross"}).filter(v => v.check === "cross.pinMatrix").length;
   };
   const edit = (doc, item) => { U.record(p, {doc, items: [item]}); revision++; };
   try {
-    U.reset(); U.touch(p); U.sync(p); K.scheduler.reset(); K.clear(); WaffleNavCommon.hostReady(host);
+    U.reset(); U.touch(p); U.sync(p); WaffleFollow.reset(); K.clear(); WaffleFollowHost.attach(host); WaffleNavCommon.hostReady(host);
     const [sheet, board] = p.documents;
     assert.equal(await conflicts(), 1, "the schematic keeps the pins apart");
     sheet.items[3].text = "OUT1"; edit(sheet, sheet.items[3]);
@@ -337,6 +338,6 @@ async function live() {
     assert.equal(await conflicts(), 0);
     assert.deepEqual(asked, [1, 2], "with no conflict on the board, the compiled project is not asked for");
     passed++; console.log("ok - live, the pin matrix reads the compiled project from the design worker, when a board net needs it");
-  } finally { K.scheduler.reset(); K.clear(); U.reset(); Object.assign(G, old); }
+  } finally { WaffleFollow.reset(); K.clear(); U.reset(); Object.assign(G, old); }
 }
 require("../support/async-suite.cjs")(async () => { await live(); console.log(passed + " cross-domain tests passed"); });

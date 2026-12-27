@@ -125,6 +125,22 @@ require("../support/async-suite.cjs")(async()=>{
     assert.equal(await sent(()=>{recorded++;wanted=false;}),"AbortError","a caller that moved on is not answered");
     delete S.recordedVersion;
   }
+  // A drag moves objects before any edit does. An answer about the design as it was sent stands for a caller that keeps it for
+  // the drop (inDrag), and only for that one; the design is not read again during the drag, for nobody.
+  for (const inDrag of [true, undefined]) {
+    const h=host(), ask=()=>WaffleDesignWorker.run(h,"schematic-live",{},{inDrag});
+    let dragging=false;
+    h.drag=()=>dragging ? {before:{}} : null;
+    await ask();
+    messages.length=0;onRun=()=>{dragging=true;};
+    assert.equal(await stopped(ask()),inDrag ? null : "AbortError","an answer that comes in the drag");
+    assert.equal(await stopped(ask()),"AbortError","no request starts in a drag");
+    dragging=false;h.revision=()=>2;messages.length=0;
+    const seeding=stopped(ask());dragging=true;
+    assert.equal(await seeding,"AbortError","a drag that begins while the design is sent stops it");
+    assert.ok(!messages.some(m=>m.type==="run"));
+    dragging=false;messages.length=0;
+  }
   // Lazy per-document query-warm: warms only the opened sheet/PCB, deduplicates revisits, cancels on switch/edit.
   {
     const listeners = new Map();

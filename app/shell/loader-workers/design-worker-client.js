@@ -139,6 +139,9 @@ globalThis.WaffleDesignWorker = (() => {
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
+    // A drag moves objects that no edit has recorded: nothing is read from the project then. A copy that was sent before it
+    // stands, and so does what is found in it, for a caller that shows it only after the drag (inDrag).
+    const stands = job => job.inDrag ? same(job.where,position(host,epoch),job.copper) : current(job.where,job.copper);
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;
       clearTimeout(job.timer);
@@ -206,7 +209,7 @@ globalThis.WaffleDesignWorker = (() => {
         if (data.type==="sync-error") {close(Error(data.error));return;}
         const job=jobs.get(data.id);
         if (!job || data.generation!==job.generation) return;
-        if (!current(job.where,job.copper) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        if (!stands(job) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
         // The worker stops what it runs when newer copper is sent for another request.
         if (data.name==="AbortError" && askAgain(job)) return;
         if (data.type==="progress") {
@@ -279,19 +282,19 @@ globalThis.WaffleDesignWorker = (() => {
       job.where=copy.where;
       copy.promise.then(generation=>{
         if (!jobs.has(id)) return;
-        if (!current(job.where,job.copper) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
+        if (!stands(job) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
         job.generation=generation;
         job.span?.start();
         worker.postMessage({type:"run",id,generation,operation:job.operation,args:job.args,...(job.coalesce && {coalesce:true})});
         job.sent=true;
       }).catch(error=>{if (jobs.has(id) && !askAgain(job)) finish(job,error);});
     }
-    function run(operation,args,{signal,isCurrent,onProgress,coalesce}={}) {
+    function run(operation,args,{signal,isCurrent,onProgress,coalesce,inDrag}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
       return new Promise((resolve,reject)=>{
         const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation);
-        const job={operation,copper:readsCopper(operation),args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
+        const job={operation,copper:readsCopper(operation),args,coalesce,inDrag,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
         signal?.addEventListener("abort",job.abort,{once:true});
         ask(job);
       });

@@ -55,13 +55,11 @@ const drain = work => { let n = 0, step = work.next(); while (!step.done) { n++;
 }
 // The editor's canvas: the ratsnest of the frame, a panel that waits and the short check. An edit while they wait is answered.
 require("../support/async-suite.cjs")(async () => {
-  const {d, defs, project, move} = board(), jobs = [], ctx = new Proxy({}, {get: (o, key) => o[key] ?? (() => {}), set: (o, key, v) => { o[key] = v; return true; }});
+  const {d, defs, project, move} = board(), listeners = {}, ctx = new Proxy({}, {get: (o, key) => o[key] ?? (() => {}), set: (o, key, v) => { o[key] = v; return true; }});
   const canvas = {getContext: () => ctx, getBoundingClientRect: () => ({width: 690, height: 450})}, now = performance.now;
-  globalThis.WaffleNavHost = {doc: () => d, project: () => project, revision: () => 0, stageEdit(phase, key, fn) {
-    for (const job of jobs) if (job.key === key) job.live = false;
-    const job = {key, live: true, run: () => job.live && fn(() => job.live, {timeRemaining: () => 4})};
-    jobs.push(job); return {current: () => job.live, cancel() { job.live = false; }};
-  }};
+  const pages = require("../support/follow.cjs").page(), host = globalThis.WaffleNavHost = {doc: () => d, project: () => project, revision: () => 0, on(event, fn) { (listeners[event] ||= []).push(fn); return () => {}; }};
+  WaffleFollowHost.attach(host);
+  const edit = () => { WaffleFollow.edit(); move(); WaffleFollow.resume(); for (const fn of listeners.change) fn({}); };   // (as the editor: what was staged goes)
   globalThis.WaffleLazy = {need: async name => globalThis[name], modules: () => ["WaffleConnectivityLive"], pending: () => false};
   let t = 0, whole = 0; performance.now = () => t += 5;   // every slice ends after a stage
   const {inspect} = C; C.inspect = (...args) => { whole++; return inspect(...args); };
@@ -70,11 +68,11 @@ require("../support/async-suite.cjs")(async () => {
     const view = WaffleCanvas.create(canvas), draw = () => view.render(d, defs, {project, showUnrouted: true, grid: false});
     view.onRepaint(() => { paints++; }); draw();
     assert.equal(view.connections(d, defs), null, "not known yet: nobody waits for it in the frame");
-    const ask = options => L.ask(d, () => defs, U, WaffleNavHost.stageEdit, options);
+    const ask = options => L.ask(d, () => defs, U, options);
     let read = null; view.readConnections(d, () => defs, ask).then(r => { read = r; });
     await null; await null;
     const short = L.stages(d, defs, U, undefined, {project});
-    let step = {}; const turn = async () => { jobs.shift()?.run(); if (!step.done) step = short.next(); await null; await null; };
+    let step = {}; const turn = async () => { pages.turn(); if (!step.done) step = short.next(); await null; await null; };
     for (let k = 0; k < 4; k++) await turn();
     assert.ok(!read, "the pass has stages left");
     for (let k = 0; k < 500 && (!read || !step.done); k++) await turn();
@@ -82,13 +80,17 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(step.value === read && view.connections(d, defs) === read, "one result, known from now on");
     assert.ok(paints, "the ratsnest is drawn");
     // An edit while the panel waits.
-    read = null; d.items.length = 8000; move(); view.invalidate(d);
+    read = null; d.items.length = 8000; edit(); view.invalidate(d);
     view.readConnections(d, () => defs, ask).then(r => { read = r; });
-    await null; await null; jobs.shift()?.run(); jobs.shift()?.run();
-    move(); view.invalidate(d);
-    for (let k = 0; k < 500 && !read; k++) { jobs.shift()?.run(); await null; await null; }
+    await null; await null; pages.turn(); pages.turn();
+    edit(); view.invalidate(d);
+    for (let k = 0; k < 500 && !read; k++) { pages.turn(); await null; await null; }
     assert.deepEqual(fields(read), fresh(d), "the answer is of the board as it is");
+    // Another project while it waits: there is no answer, and nobody waits for ever.
+    let left = 0; d.items.length = 7000; edit(); view.invalidate(d); view.readConnections(d, () => defs, ask).then(r => { left = r; });
+    await null; await null; pages.turn(); host.project = () => null; for (const fn of listeners.replace) fn(); await null; await null; await null;
+    assert.equal(left, null);
     assert.equal(whole, 0, "no reader has the whole board read in one call");
-  } finally { performance.now = now; C.inspect = inspect; delete globalThis.WaffleNavHost; delete globalThis.WaffleLazy; U.reset(); }
+  } finally { performance.now = now; C.inspect = inspect; WaffleFollow.reset(); delete globalThis.WaffleNavHost; delete globalThis.WaffleLazy; U.reset(); }
   console.log("PASS one pass of a board's connections for all its readers");
 });

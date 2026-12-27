@@ -8,6 +8,7 @@
 // that may not make it): it changes nothing, its edit is answered false, and the status says why. Neither the status nor
 // the dialog says that it worked or that something failed inside. Then gestures, history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url"), {isDeepStrictEqual} = require("node:util");
+const {watch} = require("../support/follow.cjs");
 const {actions} = require("../../docs/headless-parity.json");
 
 const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-user editor/.test(a.reason || "") && !a.menus.includes("file")
@@ -63,6 +64,7 @@ async function open(browser) {
     localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never"}}));
     globalThis.open = () => null;
   });
+  await page.addInitScript(watch);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async ([defs, HELD]) => {
@@ -520,11 +522,11 @@ async function aftermath(browser) {
       WafflePrefs.set("general.efficiency", "never"); WafflePrefs.set("pcb.livePours", "live");
       await lockTest.openNew("pcb", items, locked);
       host.edit(() => { lockTest.item("l1").text = "First"; }, "First", [lockTest.item("l1")]); await wait(1500);
-      const stage = host.stageEdit, queued = []; host.stageEdit = (phase, key, ...rest) => { queued.push(phase + " " + key); return stage(phase, key, ...rest); };
+      __work.stages.length = __work.runs.length = 0;
       const steps = host.undoSteps().history.length, edits = lockTest.edits(), revision = host.revision();
       const done = host.edit(() => { for (const id of ["p1", "v1"]) lockTest.item(id).x += 25; }, "Move", [lockTest.item("p1"), lockTest.item("v1")]);
-      await wait(1500); host.stageEdit = stage;
-      return {done, queued: [...new Set(queued)].filter(q => /^(pours|rules) |pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
+      await wait(1500); const queued = [...__work.stages, ...__work.runs];
+      return {done, queued: [...new Set(queued)].filter(q => /pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
     }, [ITEMS.pcb, locked]);
     const free = await run([]), refused = await run(["p1"]);
     assert.equal(free.steps, 1, "two objects moved by one edit are one undo step");
@@ -536,10 +538,10 @@ async function aftermath(browser) {
       await lockTest.openNew("pcb", items, locked); await wait(300);
       host.edit(() => { lockTest.item("l1").text = "First"; }, "First", [lockTest.item("l1")]); await wait(1500);
       host.select(["p1", "p2", "p3"], "p2"); host.canvas().focus(); await wait(100);
-      const stage = host.stageEdit, queued = []; host.stageEdit = (phase, key, ...rest) => { queued.push(phase + " " + key); return stage(phase, key, ...rest); };
+      __work.stages.length = __work.runs.length = 0;
       const steps = host.undoSteps().history.length, edits = lockTest.edits();
       if (action === "nudge") host.executeKey("nudge", [0, 1]); else host.act(action);
-      await wait(1500); host.stageEdit = stage;
+      await wait(1500); const queued = [...__work.stages, ...__work.runs];
       return {steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, queued: queued.filter(q => /pour|drc/.test(q)).map(q => q.replace(/:.*/, "")).sort()};
     }, [ITEMS.pcb, action, locked]);
     for (const action of ["nudge", "rotate-cw", "align-left", "delete"]) {

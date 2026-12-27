@@ -1172,7 +1172,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // Nothing the islands read changed since the last pass published (the journal names no object since it, the
     // pours, the library, the project and its rules and the other documents read the same, the board's
     // list of objects is the same array (a document replaced whole brings another), no feature waits): its result stands. (A
-    // second reader of the same board, the ratsnest and the short check, or a pass the edit pipeline runs again,
+    // second reader of the same board, the ratsnest and the short check, or a pass that runs again,
     // takes it as it is instead of assembling every island again.)
     // (and the pours' contacts are what they were: their state can come to current, or leave it, with nothing
     // edited, as the modules they read load)
@@ -1503,23 +1503,36 @@ globalThis.WaffleConnectivityLive = (() => {
     yield NEXT_TASK;
     return WaffleConnectivity.inspectFull(doc,defs,options);
   }
-  // The board's connections for a reader that can wait (a panel, a tool): the pass that runs already, or its own in
-  // slices after the edit's frame; again when the board changes meanwhile, until the answer is of the board as it is.
-  // stage: the editor's (WaffleNavHost.stageEdit).
-  function ask(doc,defs,journal,stage,options){
-    return new Promise((resolve,reject)=>{
-      const key={};let work=null;
-      const go=()=>stage("connectivity",key,()=>{
-        try{
-          work||=stages(doc,defs(),journal,undefined,options);
-          const at=performance.now();
-          let step=work.next();while(!step.done&&step.value!==NEXT_TASK&&performance.now()-at<4)step=work.next();
-          if(step.done){work=null;if(step.value){resolve(step.value);return;}}
-          go();
-        }catch(error){reject(error);}
-      },{short:true});
-      go();
-    });
+  // The board's connections for readers that can wait (a panel, a tool): the pass that runs already, or one beside the
+  // editor's work (WaffleFollow, client "connections"); again when the board changes meanwhile, until the answer is of
+  // the board as it is. All who wait have the one answer, null when another project came. defs(): the library then.
+  const waiting=new Map();
+  function ask(doc,defs,journal,options){
+    let reader=waiting.get(doc);
+    if(!reader){
+      waiting.set(doc,reader={});
+      reader.answer=new Promise((resolve,reject)=>Object.assign(reader,{resolve,reject,work:()=>stages(doc,defs(),journal,undefined,options)}));
+      if(!WaffleFollow.clients().includes("connections"))connectionsClient();
+      WaffleFollow.queue("connections",doc,"base");
+    }
+    return reader.answer;
+  }
+  function connectionsClient(){
+    const say=(doc,how,value)=>{const reader=waiting.get(doc);waiting.delete(doc);reader?.[how](value);};
+    WaffleFollow.client({id:"connections",owner:"connectivity",key:doc=>"connections:"+doc.id,manual:true,
+      // (an edit does not start it again: the pass sees for itself that the board changed)
+      reads:()=>null,due:()=>false,
+      *start(doc){
+        for(;;){
+          const work=waiting.get(doc).work();
+          let step;
+          try{for(step=work.next();!step.done;step=work.next())yield step.value===NEXT_TASK?WaffleFollow.WAIT:undefined;}
+          finally{work.return();}
+          if(step.value)return step.value;
+        }
+      },
+      done:(doc,result)=>say(doc,"resolve",result),failed:(doc,error)=>say(doc,"reject",error),
+      onDocument(replaced){if(replaced)for(const doc of [...waiting.keys()])say(doc,"resolve",null);}});
   }
   // The pass run now for up to `budget` ms: {result,cost} when it finished, else {work,cost}. (options:
   // as stages')
@@ -1559,7 +1572,7 @@ globalThis.WaffleConnectivityLive = (() => {
       try{step(deadline);}
       catch(error){span?.end("failed");throw error;}
     }
-    const continueProjection=()=>stage("airwires",key,(_current,deadline)=>run(projectAirwires,deadline),{short:true});
+    const continueProjection=()=>stage("view",key,(_current,deadline)=>run(projectAirwires,deadline),{short:true});
     function projectAirwires(deadline){
       const at=clock(),budget=Math.min(4,deadline?.timeRemaining()??4);
       let result=work.next();while(!result.done&&result.value!==NEXT_TASK&&clock()-at<budget)result=work.next();
@@ -1582,7 +1595,7 @@ globalThis.WaffleConnectivityLive = (() => {
       work.next();cost+=clock()-at;
       job=continueProjection();
     }
-    job=stage("connectivity",key,()=>run(beginProjection));
+    job=stage("base",key,()=>run(beginProjection));
     return {current:()=>job.current(),cancel};
   }
   // The copper of a short, as the last pass of this board read it: the entities of the short's island

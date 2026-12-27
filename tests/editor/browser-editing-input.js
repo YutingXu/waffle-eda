@@ -284,7 +284,7 @@ async function canvasContextMenu(page) {
     // Unlock) finish first. On mains power Design Insights run 400 ms after an edit and repaint the
     // overlay when they finish, which a draw counter running at that moment would blame on the menu.
     await page.waitForFunction(() => {
-      const S = WaffleChecks.scheduler, d = WaffleNavHost.doc();
+      const S = WaffleFollow, d = WaffleNavHost.doc();
       return S.clients().every(id => !S.pending(id, d)) && !S.running();
     });
     await page.evaluate(async () => {

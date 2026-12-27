@@ -41,7 +41,7 @@ globalThis.WaffleDFMLive = (() => {
   // Its part of Check Design: a board with a fab preset, against that preset's limits. -> false when the user cancelled
   // it, which ends Check Design.
   async function check(ctx, board) {
-    const h = K.scheduler.host();
+    const h = WaffleFollowHost.host();
     if (!board.fabPreset?.id) return true;
     try {
       const parts = await load(h.project()), limits = ctx.isCurrent() && parts.D.limitsFor(h.project(), board);

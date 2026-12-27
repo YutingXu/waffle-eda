@@ -99,8 +99,7 @@ globalThis.WaffleCalculatorPanel = (() => {
   function queue() {
     if (!active()) return;
     job?.cancel();
-    if (host.stageEdit) job = host.stageEdit("rules","calculators",() => { job = null; if (active()) refresh(); });
-    else { const id = requestAnimationFrame(() => { job = null; if (active()) refresh(); }); job = {cancel:() => cancelAnimationFrame(id)}; }
+    job = WaffleFollow.stage("check","calculators",() => { job = null; if (active()) refresh(); });
   }
   function visibility() {
     if (!active()) { if (listeners.length) stopListening(); return; }

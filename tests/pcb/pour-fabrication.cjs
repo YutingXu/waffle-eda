@@ -7,7 +7,8 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
-  "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "edit-pipeline"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+  "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
+require("../support/follow.cjs").page({runs: true});
 const A = Waffle, P = WafflePolygonPour, F = WaffleFabOutputs, U = WaffleUndoStore, R = WafflePCBPours;
 const compare = require("../formats/gerber-compare.cjs");
 const date = new Date(Date.UTC(2026, 10, 20, 12)), wait = ms => new Promise(r => setTimeout(r, ms));
@@ -47,18 +48,16 @@ async function settle() {
 function editor(p) {
   P.live.reset(); P.tiles.enable(false); P.live.setMode("live"); U.reset();
   const history = [], future = [], listeners = [], library = defs(p);
-  const idle = {afterFrame: fn => setTimeout(fn, 1), idle: fn => setTimeout(fn, 0), cancel: clearTimeout};
-  const queue = WaffleEditPipeline.create(idle, () => true);
   let revision = 0;
   function changed(source) {
     revision++;
-    if (source === "pours") queue.suspend(); else queue.supersede();
+    WaffleFollow.edit(source === "pours");
     if (source) U.touch(p); else U.record(p);
-    queue.resume();
+    WaffleFollow.resume();
     for (const f of listeners) f({source});
   }
   const h = {
-    project: () => p, doc: () => pcb(p), defs: () => library, revision: () => revision, stageEdit: queue.stage,
+    project: () => p, doc: () => pcb(p), defs: () => library, revision: () => revision,
     on(t, fn) { if (t === "change") listeners.push(fn); }, onEdit(f, o) { return this.on("change", f, o); }, redraw() {}, invalidate() {},
     edit(fn) { U.checkpoint(history, future, U.mark(p, {current: pcb(p).id}), "Edit"); fn(pcb(p)); changed(); },
     derive(fn, detail) { fn(); changed(detail?.source); },

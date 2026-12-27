@@ -22,7 +22,7 @@ async function blankEditor(browser,url) {
     await page.clock.install();
     await page.goto(url);
     await page.getByRole("button",{name:"Continue to editor",exact:true}).click();
-    await page.waitForFunction(()=>globalThis.WaffleChecks?.scheduler?.host());
+    await page.waitForFunction(()=>globalThis.WaffleChecks&&WaffleFollowHost.host());
     await page.clock.runFor(1200);
     assert.equal(await page.evaluate(()=>WaffleNavHost.project().documents.every(doc=>doc.items.length===0)),true);
     assert.deepEqual([...scripts].filter(s=>ruleQueryScript.test(s) || sharedRuleScripts.has(s)),[],
