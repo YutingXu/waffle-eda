@@ -37,6 +37,7 @@ const codes = c => c.items.map(i => i.code);
   const G = r.model.panel, words = layer("Rigid-flex regions").filter(f => f.text), below = words.filter(f => f.points.every(q => q[1] > G.H));
   assert.ok(below.length > 500 && words.length > below.length); assert.ok(words.every(f => f.points.every(q => q[1] > G.H || G.instances.some(i => q[0] >= i.box[0] && q[0] <= i.box[2] && q[1] >= i.box[1] && q[1] <= i.box[3]))), "every label is on its board and the notes are clear of the panel");
   assert.match(P.orderNotes(p, d, {date}).text, /- .* \(_2\)/, "the order notes carry the panel's notes");
+  assert.match(P.orderNotes(p, d, {date}).text, /Flipped boards: +_2 \(bottom side up\)/);
   // No board has a solder mask: asked for, the mask film shows the openings of the side that faces it.
   assert.ok(!r.files.some(f => /\.G[TB]S$/.test(f.name)));
   assert.deepEqual(["Top", "Bottom"].map(s => r.model.flex.coverOpenings[s].filter(f => f.instance).map(f => f.instance)), [[1], [2]]);

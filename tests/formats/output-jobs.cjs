@@ -83,6 +83,8 @@ assert.throws(() => J.normalise({name: "A", outputs: Array.from({length: 65}, ()
   assert.notEqual(n.outputs[0].id, n.outputs[1].id, "output ids are unique");
   assert.equal(n.outputs[1].enabled, false); assert.equal(n.outputs[1].label, "BOM");
   assert.deepEqual(J.normalise(JSON.parse(JSON.stringify(n))), n, "normalise is idempotent");
+  const placed = bottomConvention => J.normalise({name: "P", outputs: [{kind: "pnp", options: {bottomConvention}}]}).outputs[0].options.bottomConvention;
+  assert.deepEqual(["bottom-view-x", "top-view"].map(placed), ["bottom-view-mirror", "top-view"], "the second name of a convention becomes the first");
   const p = project();
   J.save(p, n); J.save(p, {...n, outputs: []});
   assert.equal(J.list(p).length, 1, "saving a set with the same name replaces it");
