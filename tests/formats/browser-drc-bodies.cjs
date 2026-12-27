@@ -36,9 +36,10 @@ async function linked(browser, url) {
     window.change = (kind, item, fields) => H.edit(() => { Object.assign(H.project().documents.find(d => d.kind === kind).items.find(i => i.id === item), fields); }, "Change");
     window.pairs = () => WaffleDRCView.netWide(id("pcb")).filter(v => v.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
     window.asked = [];
+    window.meanwhile = {}; // by operation: what to do as soon as it is asked of the worker
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (m, ...rest) {
-      if (m?.type === "drc") { window.asked.push(m.operation); if (m.operation === "bodies" && window.meanwhile) { queueMicrotask(window.meanwhile); window.meanwhile = null; } }
+      if (m?.type === "drc") { window.asked.push(m.operation); const then = window.meanwhile[m.operation]; delete window.meanwhile[m.operation]; if (then) queueMicrotask(new Function(then)); }
       return post.call(this, m, ...rest);
     };
     show("pcb");
@@ -69,9 +70,10 @@ async function linked(browser, url) {
   assert.deepEqual(await page.evaluate(() => asked.filter(x => x !== "certificates")), []);
 
   // Another check that takes the worker from the bodies: they are judged after it.
-  for (const [what, how] of [["DRC on a net", "WaffleDRCView.checkNet('N1')"], ["a plan of every check", "WaffleChecks.scheduler.plan()"], ["DRC that a check of a net stops", "WaffleDRCView.run(); setTimeout(() => WaffleDRCView.checkNet('N1'))"]]) {
-    await page.evaluate(how => { window.meanwhile = new Function(how); change("pcb", "b2", {x: 20}); }, how);
-    await page.waitForFunction(() => !window.meanwhile);
+  const net = "WaffleDRCView.checkNet('N1')";
+  for (const [what, meanwhile] of [["DRC on a net", {bodies: net}], ["a plan of every check", {bodies: "WaffleChecks.scheduler.plan()"}], ["DRC that a check of a net stops", {bodies: "WaffleDRCView.run()", batch: net}]]) {
+    await page.evaluate(todo => { window.meanwhile = todo; change("pcb", "b2", {x: 20}); }, meanwhile);
+    await page.waitForFunction(() => !Object.keys(window.meanwhile).length);
     await found("", what);
     await page.evaluate(() => change("pcb", "b2", {x: 13}));
     await found("b1,b2", "back after " + what);
