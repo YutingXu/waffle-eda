@@ -898,6 +898,26 @@ namespace Waffle.Windows.Tests
             }
             catch (UnauthorizedAccessException) { }
             catch (IOException) { }
+            // A Waffle on this computer that ended without closing (a crash, or killed) holds nothing.
+            var left = Path.Combine(work, "Board.waffle.d-left.waffle-lock");
+            string Left(string machine, double pid, string started) => Json.Write(new Dictionary<string, object> { ["atrium-lock"] = 1.0, ["machine"] = machine,
+                ["session"] = "gone", ["pid"] = pid, ["started"] = started, ["written"] = 1.0, ["data"] = new Dictionary<string, object> { ["kind"] = "edit" } });
+            bool Listed(string text)
+            {
+                File.WriteAllText(left, text);
+                var shown = ((List<object>)a.Listing(project)["locks"]).Any(x => (string)((Dictionary<string, object>)x)["key"] == "d-left");
+                Check(shown == File.Exists(left), "a lock is listed, or its file is gone");
+                return shown;
+            }
+            double running = System.Diagnostics.Process.GetCurrentProcess().Id, ended = Enumerable.Range(1, 4000).Select(i => 4000000 + i * 4)
+                .First(id => { try { using (System.Diagnostics.Process.GetProcessById(id)) return false; } catch (ArgumentException) { return true; } });
+            var own = (Dictionary<string, object>)Json.Parse(Encoding.UTF8.GetString(a.Record("{}")));
+            Check(!Listed(Left(a.Machine, ended, "1")), "a lock whose Waffle has ended is dropped");
+            Check((bool)a.Write(project, "d-left", "{}", "create")["written"], "and its document can be locked at once");
+            Check(!Listed(Left(a.Machine, running, "1")), "also when another process has its id now");
+            Check(Listed(Left(a.Machine, running, (string)own["started"])), "another window of a running Waffle keeps its lock");
+            Check(Listed(Left(b.Machine, ended, "1")), "another computer's process can't be judged here");
+            File.Delete(left);
             a.Write(project, "s-a", "{\"kind\":\"presence\"}", "create");
             b.RemoveOwn(project);
             Check(!File.Exists(Path.Combine(work, "Board.waffle.d-board.waffle-lock")) && File.Exists(Path.Combine(work, "Board.waffle.s-a.waffle-lock")),

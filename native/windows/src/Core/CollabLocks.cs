@@ -5,9 +5,11 @@
 // link at the final component. The host fills in a random machine id (made once, in the support
 // folder), its session id, process id and write time; the page supplies a small JSON object.
 // Created exclusively, replaced only by the owning session (or an explicit take-over) and
-// removed only by the owning session.
+// removed only by the owning session, or here once the Waffle that wrote it on this computer has ended.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Text;
 
 namespace Waffle.Windows
@@ -63,6 +65,34 @@ namespace Waffle.Windows
 
         static double Millis(DateTime utc) => Math.Round((utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds);
 
+        /// A process's start time: with its id it names one process, also after the id is used again.
+        /// Null when no such process runs, "" when it can't be told.
+        static string Started(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return p.HasExited ? null : p.StartTime.ToUniversalTime().Ticks.ToString(); }
+            catch (Exception e) when (e is ArgumentException || e is InvalidOperationException) { return null; }
+            catch (Exception e) when (e is Win32Exception || e is NotSupportedException) { return ""; }
+        }
+
+        static readonly int OwnProcess = Process.GetCurrentProcess().Id;
+        static readonly string OwnStart = Started(OwnProcess) ?? "";
+
+        /// Written on this computer by a Waffle that has ended (a crash, or killed): nobody holds it.
+        bool Abandoned(string text, out string session)
+        {
+            session = null;
+            Dictionary<string, object> value;
+            try { value = Json.Parse(text) as Dictionary<string, object>; } catch (JsonException) { return false; }
+            object m, s, p, t;
+            if (value == null || !value.TryGetValue("machine", out m) || m as string != Machine || !value.TryGetValue("session", out s) ||
+                !value.TryGetValue("pid", out p) || !(p is double id) || id < 1 || id > int.MaxValue || id != Math.Floor(id)) return false;
+            session = s as string;
+            if (session == null || session == Session) return false;
+            var started = Started((int)id);
+            if (started == null) return true;
+            return started != "" && value.TryGetValue("started", out t) && t is string was && was != "" && was != started;
+        }
+
         static void CheckProject(string project)
         {
             if (project == null || !Policy.IsProjectExtension(Policy.Extension(project))) throw new HostError("No project file is open.");
@@ -87,8 +117,16 @@ namespace Waffle.Windows
                 if (ValidKey(key) == null) continue;
                 try
                 {
-                    var read = fs.ReadRegular(fs.Join(folder, name), TextCap);
-                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", new UTF8Encoding(false, true).GetString(read.Bytes) }, { "modified", Millis(read.ModifiedUtc) } });
+                    var path = fs.Join(folder, name);
+                    var read = fs.ReadRegular(path, TextCap);
+                    var text = new UTF8Encoding(false, true).GetString(read.Bytes);
+                    string session, now;
+                    if (Abandoned(text, out session))
+                    {
+                        if (Current(path, out now) && now == session) fs.Unlink(path);
+                        continue;
+                    }
+                    locks.Add(new Dictionary<string, object> { { "key", key }, { "text", text }, { "modified", Millis(read.ModifiedUtc) } });
                 }
                 catch (Exception) { }
             }
@@ -129,8 +167,8 @@ namespace Waffle.Windows
             catch (JsonException) { value = null; }
             if (value == null) throw new HostError("Lock data must be a small JSON object.");
             var record = new SortedDictionary<string, object>(StringComparer.Ordinal) {
-                { "atrium-lock", 1 }, { "data", value }, { "machine", Machine }, { "pid", (long)System.Diagnostics.Process.GetCurrentProcess().Id },
-                { "session", Session }, { "written", Millis(DateTime.UtcNow) } };
+                { "atrium-lock", 1 }, { "data", value }, { "machine", Machine }, { "pid", (long)OwnProcess },
+                { "session", Session }, { "started", OwnStart }, { "written", Millis(DateTime.UtcNow) } };
             return Encoding.UTF8.GetBytes(Json.Write(new Dictionary<string, object>(record)));
         }
 

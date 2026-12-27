@@ -681,7 +681,8 @@ class LibraryFolders:
 # always in the project's own folder, never through a final symlink. The host fills in a random
 # machine id (made once, $XDG_DATA_HOME/waffle/machine-id), its session id, pid and write time;
 # the page supplies a small JSON object. Created with O_EXCL, replaced only by the owning
-# session (or an explicit take-over) and removed only by the owning session.
+# session (or an explicit take-over) and removed only by the owning session, or here once the
+# Waffle that wrote it on this computer has ended.
 LOCK_TEXT_CAP = 16 * 1024
 LOCK_DATA_CAP = 8 * 1024
 LOCK_LIST_CAP = 256
@@ -697,6 +698,22 @@ def lock_key(value):
     if not value[0].isalnum() or not all(ch.isalnum() or ch in "-_" for ch in value):
         return None
     return value
+
+
+def process_started(pid):
+    """This boot and the process's start time: with its id they name one process, also after the id is used again
+    and where computers share a home folder. None when no such process runs, "" when it can't be told."""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+    try:
+        state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
+        return None if state[0] in (b"Z", b"X") else boot + ":" + state[19].decode("ascii")
+    except (FileNotFoundError, ProcessLookupError):
+        return None if os.path.exists("/proc/self/stat") else ""
+    except (OSError, IndexError, UnicodeError):
+        return ""
 
 
 class CollabLocks:
@@ -730,6 +747,25 @@ class CollabLocks:
         project = Path(project)
         return project.parent / (project.name + "." + key + lock_suffix(project))
 
+    def _abandoned(self, text):
+        """The session of a record written on this computer by a Waffle that has ended (a crash, or killed):
+        nobody holds it. None for every other record, also one from another boot: a home folder on the network
+        gives two computers one machine id."""
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(value, dict) or value.get("machine") != self.machine:
+            return None
+        session, pid, was = value.get("session"), value.get("pid"), value.get("started")
+        if not isinstance(session, str) or session == self.session or type(pid) is not int or not 0 < pid < 1 << 31:
+            return None
+        here = (process_started(os.getpid()) or "").partition(":")[0]
+        if not here or not isinstance(was, str) or not was.startswith(here + ":"):
+            return None
+        started = process_started(pid)
+        return session if started is None or started and was != started else None
+
     def listing(self, project):
         project = Path(project)
         prefix = project.name + "."
@@ -749,7 +785,13 @@ class CollabLocks:
                 continue
             try:
                 payload, modified = read_regular(project.parent / name, LOCK_TEXT_CAP)
-                locks.append({"key": key, "text": payload.decode("utf-8"), "modified": round(modified * 1000)})
+                text = payload.decode("utf-8")
+                gone = self._abandoned(text)
+                if gone is not None:
+                    if self._current(project.parent / name) == (True, gone):
+                        os.unlink(str(project.parent / name))
+                    continue
+                locks.append({"key": key, "text": text, "modified": round(modified * 1000)})
             except (HostError, UnicodeError, OSError):
                 continue
         result = {"session": self.session, "machine": self.machine, "now": round(time.time() * 1000), "locks": locks}
@@ -784,7 +826,7 @@ class CollabLocks:
         if not isinstance(value, dict):
             raise HostError("Lock data must be a small JSON object.")
         record = {"atrium-lock": 1, "machine": self.machine, "session": self.session, "pid": os.getpid(),
-                  "written": round(time.time() * 1000), "data": value}
+                  "started": process_started(os.getpid()) or "", "written": round(time.time() * 1000), "data": value}
         return json.dumps(record, sort_keys=True, ensure_ascii=True).encode("ascii")
 
     def write(self, project, key, data, mode):

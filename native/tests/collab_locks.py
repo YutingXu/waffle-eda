@@ -162,6 +162,31 @@ def check(hosts_a, hosts_b, root, project):
     old_stage.unlink()
 
 
+def check_ended(app, locks, other, project):
+    """A Waffle on this computer that ended without closing (a crash, or killed) holds nothing."""
+    left = locks.path(project, "d-left")
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    child.wait()
+
+    def listed(machine, pid, started):
+        left.write_text(json.dumps({"atrium-lock": 1, "machine": machine, "session": "gone", "pid": pid, "started": started, "written": 1, "data": {}}))
+        shown = any(lock["key"] == "d-left" for lock in locks.listing(project)["locks"])
+        assert shown == left.exists(), "a lock is listed, or its file is gone"
+        return shown
+    own = app.process_started(os.getpid())
+    if not own:   # no /proc: nothing is judged
+        assert listed(locks.machine, child.pid, "1")
+    else:
+        boot = own.partition(":")[0]
+        assert not listed(locks.machine, child.pid, boot + ":1"), "a lock whose Waffle has ended is dropped"
+        assert locks.write(project, "d-left", "{}", "create") == {"written": True}, "and its document can be locked at once"
+        assert not listed(locks.machine, os.getpid(), boot + ":1"), "also when another process has its id now"
+        assert listed(locks.machine, os.getpid(), own), "another window of a running Waffle keeps its lock"
+        assert listed(locks.machine, child.pid, "another-boot:1"), "nor one on a computer that shares this home folder"
+        assert listed(other.machine, child.pid, boot + ":1"), "another computer's process can't be judged here"
+    left.unlink()
+
+
 def observed_mac_writer(path):
     """Inspect the actual flushed staging file in a scratch copy of the native writer."""
     source = (NATIVE / "macos" / "ProjectWrites.swift").read_text()
@@ -211,6 +236,7 @@ def main():
                     if hasattr(h, "close"):
                         h.close()
                 runs += 1
+        check_ended(app, app.CollabLocks(root / "support-a00"), app.CollabLocks(root / "support-b00"), project)
         assert oct(os.stat(root / "support-a00" / "machine-id").st_mode & 0o777) == "0o600"
     print("collab_locks: ok (%d host pairings: %s)" % (runs, ", ".join("linux" if i == 0 else "macos" for i in range(len(factories)))))
 

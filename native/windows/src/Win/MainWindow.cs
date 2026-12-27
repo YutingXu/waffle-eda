@@ -683,13 +683,18 @@ namespace Waffle.Windows
                 default: return;
             }
             bool hung = reason == "unresponsive";
-            // WebView2 repeats the hang report while the question is open, and the page can end under it.
+            // A hang can be reported again while the question is open, and the page can end under it.
             if (hung && showingProcessFailure || editorGone) return;
             host.RecordProcessFailure(reason);
             if (!hung) EditorGone();
             if (showingProcessFailure) return;
-            showingProcessFailure = true;
             if (!OpeningDetached) Reveal();
+            AskAboutFailure(hung);
+        }
+
+        void AskAboutFailure(bool hung)
+        {
+            showingProcessFailure = true;
             if (!Visible) Show();   // a project's main window, closed while its other windows stay open
             // After WebView2's event returns: a question must not run inside its callback.
             BeginInvoke((Action)(() => { if (!IsDisposed) AnswerProcessFailure(hung); }));
@@ -713,6 +718,20 @@ namespace Waffle.Windows
             if (!question.IsDisposed) question.Close();
         }
 
+        // Wait: ask again later if the page still has not answered. WebView2 reports a hang only once.
+        async void AskAgainLater()
+        {
+            var waiting = core;
+            if (waiting == null) return;
+            try
+            {
+                var answer = waiting.ExecuteScriptAsync("0");
+                if (await Task.WhenAny(answer, Task.Delay(30000)) == answer) return;
+            }
+            catch (Exception) { return; }
+            if (!IsDisposed && core == waiting && !showingProcessFailure) AskAboutFailure(true);
+        }
+
         // The same questions as macOS and Linux (EditorRestart).
         void AnswerProcessFailure(bool hung)
         {
@@ -722,7 +741,7 @@ namespace Waffle.Windows
                 restart = Dialogs.Show(this, EditorRestart.HungMessage, EditorRestart.HungDetail, new[] { "Restart Editor", "Wait" },
                     1, 1, null, out _, CloseWhenAnswered) == 0;
                 if (IsDisposed) return;
-                if (!restart && !editorGone) { showingProcessFailure = false; return; }
+                if (!restart && !editorGone) { showingProcessFailure = false; AskAgainLater(); return; }
                 if (!editorGone) EditorGone();
             }
             if (!restart)

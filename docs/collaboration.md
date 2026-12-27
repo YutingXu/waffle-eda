@@ -16,7 +16,7 @@ Waffle supports shared-folder collaboration and live co-editing. Both work witho
 - **Read-only.** Edits to that document are refused with a short notice. Other documents stay editable: one person can work on the board while another edits a schematic sheet.
 - **Live reload.** When the owner saves, your read-only copy reloads. Documents you changed are kept.
 - **Ask to Edit.** The owner sees "Bob asks to edit Sensor board" with **Hand Over** (saves first if needed, then releases the lock) and **Keep Editing**. When it is handed over, your window takes the lock and reloads.
-- **Take Over.** A lock whose owner's Waffle stopped updating it for 45 seconds (a crash, a sleeping laptop, a lost network share) is shown as stale. Take Over, after a warning, takes it. If the owner was still editing, their next save stops with a conflict instead of overwriting you.
+- **Take Over.** A lock whose owner's Waffle stopped updating it for 45 seconds (a crash, a sleeping laptop, a lost network share) is shown as stale. Take Over, after a warning, takes it. If the owner was still editing, their next save stops with a conflict instead of overwriting you. On Windows and Linux, a lock left by a Waffle that ended on the same computer goes at once.
 - **Presence.** The document tabs and the Projects tree show a small initial for who edits (ringed) or views each document.
 - **Release.** A document you have not looked at for two minutes and have not changed is released automatically. Project › Release document lock releases the current one; closing the project or window releases everything.
 
