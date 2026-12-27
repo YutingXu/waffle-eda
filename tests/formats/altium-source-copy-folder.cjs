@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
 const {reopenAltium}=require("../support/altium-folder.cjs"),{exactRows}=require("../support/exact-values.cjs");
-const end=require("../support/import-worker.cjs")({client:true});
+const realms=[], end=require("../support/import-worker.cjs")({client:true,configureWorker:realm=>realms.push(realm)});
 require(require("../support/app-source-paths.cjs").appFile("pcb-edit.js"));
 const C=WaffleTranslatorClient;
 const name="PiDP11IOExpander.PcbDoc";
@@ -161,8 +161,17 @@ async function pairedRepour() {
     const all=pcb.items.filter(i=>i.kind==="polygon"&&!i.cutout&&!i.shelved).map(i=>i.id), both=structuredClone(saved.model), b=board(both), index=new Map(both.library.map(d=>[d.id,d]));
     WaffleSignals.attach(both);
     WafflePolygonPour.apply(b,index,{project:both,only:all});
+    // Where this session has the signatures of the pours, a copy signs the board once, to write it.
+    const realm=realms.at(-1), engine=realm.WafflePolygonPour;
+    let signed=0;
+    realm.WafflePolygonPour={...engine,polygonSignatures(...args){signed++;return engine.polygonSignatures(...args);}};
+    const known=(await copy(both,saved.retained)).files[0].bytes;
+    assert.equal(signed,1);
+    realm.WafflePolygonPour=engine;
     delete b.pcbDrawing.pourSignatures; delete b.pcbDrawing.pourSignatureVersion;
-    const bytes=(await copy(both,saved.retained)).files[0].bytes, words=WafflePolygonPour.polygonSignatures(b,index,{project:both,signatureVersion:5});
+    const bytes=(await copy(both,saved.retained)).files[0].bytes;
+    assert.deepEqual(known,bytes);
+    const words=WafflePolygonPour.polygonSignatures(b,index,{project:both,signatureVersion:5});
     const row=b.items.find(i=>i.id===polygon.id);
     row.copperBasis={...row.copperBasis,inputs:words[row.id]};
     for (const looked of [false,true]) {

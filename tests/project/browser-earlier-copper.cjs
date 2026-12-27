@@ -21,14 +21,15 @@ function moved({files, manifestPath}) {
   WafflePolygonPour.apply(E.boardOf(p), E.defsOf(p), {project: p, reuse: false});
   return p;
 }
-// The project has rules of its own, as an import would give it, one of them for nets of some length. Two vias of ground hang on the copper alone, one pour is
-// filled less than this build would fill it, and a mechanical CAD system proposes a hole beside the copper.
-function board() {
+// The project has rules of its own, as an import would give it, one of them for the nets that are asked for. Two vias of
+// ground hang on the copper alone, one pour is filled less than this build would fill it, and a mechanical CAD system
+// proposes a hole beside the copper.
+function board(nets) {
   const p = E.crowded(), d = E.boardOf(p), defs = E.defsOf(p), P = WafflePolygonPour, hole = {x: 29, y: 20, d: .4, plated: false};
   const first = d.items.find(i => i.id === "first"), {points} = first;
   const rules = WaffleRules.create(), query = source => ({languageVersion: 1, source});
   WaffleProjectRules.store(p, d, {...rules, list: [...rules.list, {...rules.list.find(rule => rule.type === "clearance"), id: "long", name: "Long", enabled: true, priority: 1,
-    scope: query("net where length > 14 mm"), scope2: query("object"), gap: .8}]});
+    scope: query("net where " + nets), scope2: query("object"), gap: .8}]});
   for (const x of [-25, 25]) d.items.push({id: "via" + x, kind: "via", layer: "Multi", net: "GND", x, y: 10, diameter: .8, drill: .4});
   P.apply(d, defs, {project: p, reuse: false});
   first.points = E.rect(-15, 6, -13, 8);
@@ -41,7 +42,11 @@ function board() {
   WaffleMCAD.store(d).inbox = [{id: "p1", status: "pending", kind: "hole-add", key: "new", label: "Add hole", source: "idx", before: null, after: hole}];
   return p;
 }
-const given = E.written("schematic", board()), later = E.written("schematic", moved(given));
+const given = E.written("schematic", board("length > 14 mm")), later = E.written("schematic", moved(given));
+// Under a rule that asks for a length an export keeps the stored copper, looked at or not: this one shows the difference.
+const named = E.written("schematic", board('name = "S"'));
+// (The projects above need the pour engine to open.)
+const plain = E.written("schematic", E.crowded());
 
 const inPage = () => {
   const board = p => p.documents.find(d => d.kind === "pcb"), index = p => new Map(p.library.map(d => [d.id, d]));
@@ -51,6 +56,34 @@ const inPage = () => {
     async stale(p = WaffleNavHost.project()) { await WaffleLazy.need(["WafflePolygonPour", "WaffleRules", "WaffleLength"]); return WafflePolygonPour.stale(board(p), index(p), {project: p}); },
     state: () => [WaffleNavHost.revision(), WaffleNavHost.authoredRevision(), WaffleNavHost.isDirty(), WaffleNavHost.undoSteps().history.length]
   };
+};
+// The conflict of the open project with a later save of the earlier build.
+async function conflict({page}, later) {
+  await page.evaluate(async theirs => {
+    const h = WaffleNavHost, merge = await WaffleLazy.need("WaffleMergeUI"), side = async () => (await T.closure({saved: true})).project;
+    const base = await side(), ours = await side();
+    theirs.documents.forEach(WaffleCopper.reads);
+    await merge.open(h, {base, ours, theirs, folder: h.folderProject(), active: () => true, verifyStages: async () => {}});
+  }, E.open(later.files, later.manifestPath));
+  const dialog = page.getByRole("dialog", {name: /^Merge result · /});
+  return {dialog, apply: () => dialog.getByRole("button", {name: "Apply to editor", exact: true}).click(),
+    closed: () => dialog.waitFor({state: "detached", timeout: 8000}).catch(async error => { throw Error(await page.evaluate(() => WaffleNavHost.lastInfo()) + " / " + error.message); })};
+}
+// The project the host has, opened in a window. before: done to the page first.
+async function open(host, before) {
+  const w = await host.session();
+  host.pick(host.manifest);
+  await before?.(w.page);
+  await w.page.evaluate(inPage);
+  await w.page.evaluate(() => WaffleNavHost.act("open"));
+  await w.page.waitForFunction(() => WaffleNavHost.folderProject?.()?.project.name === "Earlier copper" && WaffleNavHost.doc()?.kind === "schematic");
+  return w;
+}
+const ENGINE = url => url.pathname.endsWith("/polygon-pour.js");
+// The cases with another project than the given one, or with a page that something is done to first.
+const setup = {
+  "exports": {project: named},
+  "a Git conflict while the pour engine cannot be loaded": {project: plain, before: page => page.route(ENGINE, route => route.abort())}
 };
 const cases = {
   async "exports"(w) {
@@ -113,19 +146,26 @@ const cases = {
     assert.deepEqual(drc, [[0, 0, 1], [0, 0, 1]]);
   },
   async "a Git conflict resolved in the open project"(w) {
-    await w.page.evaluate(async theirs => {
-      const h = WaffleNavHost, merge = await WaffleLazy.need("WaffleMergeUI"), side = async () => (await T.closure({saved: true})).project;
-      const base = await side(), ours = await side();
-      theirs.documents.forEach(WaffleCopper.reads);
-      await merge.open(h, {base, ours, theirs, folder: h.folderProject(), active: () => true, verifyStages: async () => {}});
-    }, E.open(later.files, later.manifestPath));
-    const dialog = w.page.getByRole("dialog", {name: /^Merge result · /});
-    await dialog.getByRole("button", {name: "Apply to editor", exact: true}).click();
-    await dialog.waitFor({state: "detached", timeout: 8000}).catch(async error => { throw Error(await w.page.evaluate(() => WaffleNavHost.lastInfo()) + " / " + error.message); });
+    const {apply, closed} = await conflict(w, later);
+    await apply();
+    await closed();
     assert.deepEqual(await w.page.evaluate(async () => {
       const d = T.board(WaffleNavHost.project());
       return [d.items.find(i => i.id === "track").points[0][1], await T.stale(), d.items.filter(i => i.copperBasis?.inputs.startsWith("5:")).length];
     }), [-14, [], 3], "the copper of the other side came with its evidence");
+  },
+  async "a Git conflict while the pour engine cannot be loaded"(w) {
+    const message = "Couldn't load packages/pcb-pours/polygon-pour.js.";
+    const {dialog, apply, closed} = await conflict(w, E.written("schematic", moved(plain))), info = () => w.page.evaluate(() => WaffleNavHost.lastInfo());
+    await dialog.getByRole("status").filter({hasText: message}).waitFor({timeout: 8000});
+    assert.notEqual(await info(), message);
+    await apply();
+    await w.page.waitForFunction(message => WaffleNavHost.lastInfo() === message, message, {timeout: 8000});
+    assert.ok(await dialog.isVisible());
+    await w.page.unroute(ENGINE);
+    await apply();
+    await closed();
+    assert.equal(await w.page.evaluate(() => T.board(WaffleNavHost.project()).items.find(i => i.id === "track").points[0][1]), -14);
   },
   async "a state in the Undo history"(w) {
     const found = await w.page.evaluate(async () => {
@@ -189,18 +229,12 @@ const cases = {
   const browser = await chromium.launch({headless: true, channel: "chrome"}), server = await serveApp(), host = folderHost(browser, {url: server.url});
   const wanted = process.argv.slice(2);
   try {
-    const open = async manifest => {
-      const w = await host.session();
-      host.pick(host.manifest = manifest);
-      await w.page.evaluate(inPage);
-      await w.page.evaluate(() => WaffleNavHost.act("open"));
-      await w.page.waitForFunction(() => WaffleNavHost.folderProject?.()?.project.name === "Earlier copper" && WaffleNavHost.doc()?.kind === "schematic");
-      return w;
-    };
     let n = 0;
     for (const [name, run] of Object.entries(cases)) {
       if (wanted.length && !wanted.some(word => name.includes(word))) continue;
-      const w = await open(save("way" + n++, given));
+      const {project = given, before} = setup[name] ?? {};
+      host.manifest = save("way" + n++, project);
+      const w = await open(host, before);
       await run(w, host);
       assert.deepEqual(w.errors, []);
       await w.close();

@@ -2247,16 +2247,15 @@ globalThis.WaffleUndoStore = (() => {
   }
   // What holds in every state the history has, and was found out late (which copper a board had current in its file): Undo,
   // Redo and a copy of an earlier state keep it, and it is no change since a saved moment. fn writes what no step wrote;
-  // hint names it.
+  // hint names it. Only at rest (atRest): the shadow holds the project as it is. Before the first edit it is not built.
   function learn(project, fn, hint) {
     if (!root) { reconcile(project, fn, {doc: hint.doc}); return; }
-    sync(project);
     fn();
     const out = [];
     addScope(hint); only = scope; scope = null;
     try { visit(root, out); } finally { only = null; }
     for (const r of out) journal(r, 1);
-    learned++; gen++;
+    learned++;
   }
   // A drag's mark outlasts the records before it: where they went, its step starts at the first one left.
   function keepMark(held) { if (held && held.pos < base) { held.pos = base; held.hash = null; } }

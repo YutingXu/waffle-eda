@@ -663,7 +663,7 @@ globalThis.WaffleHeadless = (() => {
   // a.variant: id or name of an assembly variant; null or "" for the base design; omitted for the
   // project's active variant. Returns the resolved copy the outputs read.
   function variantOf(p, a) {
-    if (p === S.base) lookFirst();
+    lookFirst();
     try { return Waffle.variants.forOutput(p, a.variant); } catch (e) { fail(e.message); }
   }
   const variantName = p => p.variantApplied?.name ?? Waffle.variants.current(p)?.name ?? null;

@@ -150,7 +150,10 @@ globalThis.WaffleMergeUI = (() => {
       }
       return project;
     }
-    const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: () => applyResult().then(() => false)};
+    const apply = {label: "Apply to editor", role: "primary", default: false, title: "Put the merged design in the editor; File › Save writes it", run: async () => {
+      try { await applyResult(); } catch (e) { host.info(e.message); }
+      return false;
+    }};
     const compareResult = async () => {
       try { await G.WaffleGit.compare({project: o.ours, label: labels.ours}, {project: await mergedDesign(), label: "Merge result"}, {active:current}); } catch (e) { host.info(e.message); }
       return false;
@@ -240,7 +243,8 @@ globalThis.WaffleMergeUI = (() => {
       checkTimer = setTimeout(async () => {
         if (!ready()) return;
         status("Checking the merged design…");
-        const project = await mergedDesign();
+        let project;
+        try { project = await mergedDesign(); } catch (e) { if (id === checkTicket && ready()) status(e.message); return; }
         if (id !== checkTicket || !ready()) return;
         if (!baseline) baseline = await checks(o.ours);
         if (id !== checkTicket || !ready()) return;

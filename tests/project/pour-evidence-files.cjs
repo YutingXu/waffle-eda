@@ -389,26 +389,33 @@ const cases = {
     // (A copy holds what the draft has, and one document of the folder: here the board.)
     const p = E.project();
     p.documents = [boardOf(p)];
-    const given = written("pcb", p);
-    for (const how of ["restore", "separate"]) for (const [edit, stale] of [["name", []], ["pad", ["top", "bottom"]]]) {
+    const given = written("pcb", p), encoder = new TextEncoder(), all = ["top", "bottom"];
+    const land = [...given.files.keys()].find(name => M.parse(given.files.get(name)).header.id === "land");
+    // damage: what became of the folder's own file of that definition meanwhile. Nothing vouches for the copper then.
+    const newer = new TextDecoder().decode(given.files.get(land)).replace(/"formatVersion":"[^"]*"/, '"formatVersion":"99.0"');
+    for (const [how, edit, stale, damage] of [["restore", "name", []], ["restore", "pad", all], ["separate", "name", []], ["separate", "pad", all],
+      ["separate", "name", all, "<<<<<<< ours\n"], ["separate", "name", all, ""], ["separate", "name", all, newer]]) {
       const store = shelf();
       let copy = null;
-      const window = async () => {
+      const window = async (files = given.files) => {
         let S;
         const host = {project: () => S.project, info() {}, markUnsaved() {}, revision: () => 1, touchedAll() {}, async replaceProject(p) { copy = p; return true; },
           edit(fn) { fn(); S.whole({restored: true}); return true; }};
         const restoreDraft = await captureRestore(host, () => S.session);
-        return S = await (await folder(given, {more: {draftStore: store, restoreDraft}})).load();
+        return S = await folder({...given, files}, {more: {draftStore: store, restoreDraft}});
       };
-      const S = await window();
+      const S = await (await window()).load();
       S[edit]();
       await S.session.flushDrafts({required: true});
       // Nobody has looked at the board there.
-      const T = await window(), [offer] = await T.session.listDrafts();
+      const T = await window(damage === undefined ? given.files : new Map([...given.files, [land, encoder.encode(damage)]]));
+      if (damage === undefined) await T.load();
+      const [offer] = await T.session.listDrafts();
       await T.session.resolveDraft(offer, how);
       const project = how === "separate" ? copy : T.project;
       WaffleSignals.attach(project);
-      assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), stale, how + ", " + edit);
+      assert.equal(project.library.length, 1);
+      assert.deepEqual(P.stale(boardOf(project), defsOf(project), {project}), stale, [how, edit, damage?.slice(0, 7)].join());
     }
   },
   async "a library edit leaves a board that this version signed unread"() {
@@ -462,13 +469,17 @@ const cases = {
     const given = written("schematic", project), p = open(given.files, given.manifestPath);
     p.variants = [{id: "lite", name: "Lite", parts: {part: {fitted: false}}}];
     const block = {id: "block", format: "atrium-block", version: 1, name: "Block", size: [3, 2], library: [], items: [{id: "note", kind: "label", layer: "Top Overlay", x: 1, y: 1, text: "Note", size: 1, angle: 0}]};
-    const tools = [() => call("render", {variant: "Lite", format: "svg"}),
-      () => JSON.parse(call("transplant_layout_block", {mode: "plan", at: [300, 300], verify: true}, JSON.stringify(block))).verification.drc];
+    // Beside a board whose imported copper is not finished yet, tools read a view of the project (reading).
+    const beside = structuredClone(p);
+    beside.documents.push({...boardOf(Waffle.project("")), id: "imported", name: "Imported", pcbDrawing: {annotations: {}, sourceFill: true}});
+    const render = () => call("render", {variant: "Lite", format: "svg", document_id: boardOf(p).id});
+    const tools = [[p, render], [beside, render],
+      [p, () => JSON.parse(call("transplant_layout_block", {mode: "plan", at: [300, 300], verify: true}, JSON.stringify(block))).verification.drc]];
     try {
-      for (const tool of tools) {
+      for (const [p, tool] of tools) {
         const [first, shown] = [false, true].map(looked => {
           call("load", {digest: "a"}, JSON.stringify(p));
-          if (looked) assert.deepEqual(JSON.parse(call("pour", {action: "list"})).pours.map(row => row.state), ["current", "current"]);
+          if (looked) assert.deepEqual(JSON.parse(call("pour", {action: "list", document_id: boardOf(p).id})).pours.map(row => row.state), ["current", "current"]);
           return tool();
         });
         assert.deepEqual(first, shown, "as after a look at the board");

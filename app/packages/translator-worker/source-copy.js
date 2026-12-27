@@ -527,7 +527,7 @@ globalThis.WaffleSourceCopy = (() => {
   function verifiedNativeRepours(project, id) {
     const doc=project?.documents.find(d=>d.id===id), drawing=doc?.pcbDrawing, engine=globalThis.WafflePolygonPour;
     if (!drawing || drawing.sourceFill || !engine) return new Set();
-    // (What this session has signatures of is found by them: repouredOwners.)
+    // (What this session has signatures of is found by them, and the board not signed for it: repouredOwners.)
     const signed=drawing.pourSignatures || {};
     const retained=new Set((drawing.pours || []).filter(r=>Object.hasOwn(r,"source")).map(r=>r.polygon));
     const unverified=new Set(WaffleCopper.unverified(drawing));

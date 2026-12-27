@@ -1611,11 +1611,12 @@ globalThis.WaffleFolderProject = (() => {
           await include(row);
         }
         // Copper that an earlier build signed is judged on the boards as the folder has them, before the draft changes what
-        // they read: with the definitions that the draft's take the place of.
+        // they read: with the definitions that the draft's take the place of. (Damaged: as good as missing here too.)
         const boards = copyProject.documents.filter(d => WaffleCopper.signedBefore(d).length);
-        for (const row of boards.length ? bundle.rows : []) if (row.kind === "library" && refs.has(row.id)) {
-          const ref = refs.get(row.id), [record] = await reader.read([ref.path],{optional:true});
-          if (record) copyProject.library.push((await worker.run("draftDependency",{record,ref})).owner);
+        for (const {id,kind} of boards.length ? bundle.rows : []) if (kind === "library" && refs.has(id)) {
+          const ref = refs.get(id), record = await optional(ref.path);
+          const row = record && await worker.run("draftDependency",{record,ref}).catch(error => { if (closed) throw error; });
+          if (row) copyProject.library.push(row.owner);
         }
         boards.forEach(WaffleCopper.reads);
         await WaffleCopper.lookFirst(copyProject,boards);
