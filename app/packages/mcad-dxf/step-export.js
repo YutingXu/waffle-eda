@@ -1,11 +1,9 @@
 "use strict";
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
 if (!globalThis.WafflePartBody && typeof require === "function") require("./part-body.js");
-// 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN)
-// for MCAD, and a triangle mesh for the 3D view. No geometry kernel: the
-// board and every generated body is a prism (closed loops of lines and true
-// arcs extruded between two heights), which maps exactly onto a B-rep of
-// planes and cylinders.
+// 3D export of the PCB assembly: STEP (ISO 10303-21, AP214 AUTOMOTIVE_DESIGN) for MCAD, and a triangle mesh for the
+// 3D view. No geometry kernel: the board and every generated body is a prism (closed loops of lines and true arcs
+// extruded between two heights), which maps exactly onto a B-rep of planes and cylinders.
 //
 // Layers:
 //   model(project, doc, opts)  DOM-free geometry: board prisms with true arcs,
@@ -15,10 +13,8 @@ if (!globalThis.WafflePartBody && typeof require === "function") require("./part
 //   step(model, opts)          STEP text written from the model.
 //   export(project, doc, opts) model + step; returns the STEP text.
 //
-// Coordinates: the editor is mm with Y down. Everything here is mm, Y up,
-// Z up: a model point (x, y) becomes (x, -y). The board bottom is z = 0 and
-// the top is z = thickness. A part angle a (clockwise on screen) is a
-// rotation of -a about +Z.
+// Coordinates: the editor is mm with Y down. Everything here is mm, Y up, Z up: a model point (x, y) becomes (x, -y).
+// The board bottom is z = 0 and the top is z = thickness. A part angle a (clockwise on screen) is a rotation of -a about +Z.
 //
 // Embedded component models (optional, documented in README terms here):
 //   def.model3d | def.footprint.model3d | part.model3d =
@@ -536,9 +532,10 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (size <= 96 * 1048576) { parsedAssets.set(key, result); cachedBytes += size; }
     return result;
   }
-  function settle(opts) {
+  // The board has the colour asked for, else that of its layer stack's solder mask.
+  function settle(opts, doc) {
     const o = {...DEFAULTS, ...(opts || {})};
-    o.boardColor = colorOf(o.boardColor) || COLORS.board;
+    o.boardColor = colorOf(o.boardColor) || colorOf(WaffleStackup.maskColor(doc)) || COLORS.board;
     return o;
   }
   function colorOf(c) {
@@ -563,7 +560,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return view ? material.datumFromLayers(view.layers) : material.datum(doc, defs);
   }
   function model(project, requested, opts) {
-    const o = settle(opts), doc = boardFor(project, requested), defs = new Map((project.library || []).map(d => [d.id, d])), MIRRORED = "the part is mirrored, its 3D model is not.";
+    const doc = boardFor(project, requested), o = settle(opts, doc), defs = new Map((project.library || []).map(d => [d.id, d])), MIRRORED = "the part is mirrored, its 3D model is not.";
     const notes = [], noteSet = new Set(), note = m => { if (!noteSet.has(m)) { noteSet.add(m); notes.push(m); } };
     notes.add = note;
     const material = globalThis.WaffleGeometryMaterial;
@@ -801,7 +798,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function* layerStepsFor(project, doc, scene, opts, pause) {
     const inputs = physicalInputs.get(scene);
     if (inputs?.doc !== doc || inputs.project !== project) throw Error("3D artwork needs a current board model.");
-    const o = settle(opts), view = checkedView(doc, o.geometryView);
+    const o = settle(opts, doc), view = checkedView(doc, o.geometryView);
     const refresh = view && view !== inputs.boreView;
     const datum = refresh ? datumOf(doc, null, view) : inputs.datum;
     const places = refresh ? placesOf(doc, inputs.defs, datum) : inputs.places;
@@ -1536,7 +1533,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const o = {components: true, generated: true, copper: false, silk: false, vias: true, boardColor: "#0d5426", ...remembered};
+    const o = {components: true, generated: true, copper: false, silk: false, vias: true, ...remembered, boardColor: null};
     const rows = [], form = document.createElement("div"), title = () => "Export 3D model · " + doc.name;
     const check = (key, label, help) => {
       // The checkbox in the value column; the row's caption names it (as a switch in a prop row is named).
@@ -1546,7 +1543,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return input;
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
-      doc = board(v) || doc; syncFold();
+      doc = board(v) || doc; syncFold(); syncColor();
       form.closest("dialog").update({title: title()});
     }})));
     const fmt = K.select([["step", "STEP AP214 (.step)"], ["glb", "glTF binary (.glb)"]], {value: o.format === "glb" ? "glb" : "step", label: "Format", onChange: v => { o.format = v; }});
@@ -1574,7 +1571,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     check("vias", "Via holes", "Drill vias through the board body (larger files).");
     check("copper", "Copper", "Top and bottom copper at their layer stack thickness (large files).");
     check("silk", "Silkscreen", "Silkscreen as thin solids.");
-    rows.push(K.propRow("Board colour", K.colorWell({value: o.boardColor, label: "Board colour", onInput: v => { o.boardColor = v; }})));
+    const well = K.colorWell({label: "Board colour", onInput: v => { o.boardColor = v; }});
+    function syncColor() { o.boardColor = null; well.value = WaffleStackup.maskColor(doc) || "#0d5426"; }
+    rows.push(K.propRow("Board colour", well, {help: "The solder mask colour of the layer stack, unless you pick another."})); syncColor();
     function sync() { gen.disabled = !comp.checked; }
     sync();
     // Export… makes the model in the worker; the dialog closes once the file is saved.

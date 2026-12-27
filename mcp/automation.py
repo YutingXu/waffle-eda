@@ -1131,7 +1131,7 @@ class Automation:
               "format": {"enum": ["step", "glb"]}, "components": BOOL, "generated_bodies": BOOL, "copper": BOOL, "silkscreen": BOOL,
               "vias": {"type": "boolean", "description": "Drill vias through the board body (default true; false keeps files small)."},
               "min_hole": {"type": "number", "minimum": 0, "maximum": 50, "description": "Omit holes smaller than this diameter in mm."},
-              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Default: the solder mask colour of the board's layer stack, else green."},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, (), "output")
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "

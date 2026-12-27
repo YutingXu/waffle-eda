@@ -582,6 +582,15 @@ async function checkNavigation(page) {
   await options.getByRole("checkbox",{name:"Copper",exact:true}).check();
   await options.getByRole("checkbox",{name:"Silkscreen",exact:true}).check();
   await page.waitForFunction(() => [...Waffle3D.viewers.values()][0].scene().hasLayers);
+  // The mask colour: the layer stack's, or one picked for this view.
+  const mask = options.getByRole("combobox",{name:"Solder mask colour"}), well = options.getByLabel("Custom solder mask colour");
+  const drawn = () => page.evaluate(() => { const v=[...Waffle3D.viewers.values()][0]; v.renderNow(); return "#"+v.scene().batches.flatMap(b=>b.instances).find(x=>x.kind==="board").rgba.slice(0,3).map(c=>Math.round(c*255).toString(16).padStart(2,"0")).join(""); });
+  const own = await drawn();
+  assert.deepEqual([await mask.inputValue(),await mask.evaluate(s=>s.selectedOptions[0].text),await well.inputValue()],["","From the layer stack",own]);
+  await mask.selectOption({label:"Blue"}); assert.deepEqual([await drawn(),await well.inputValue()],["#123d8a","#123d8a"]);
+  await well.evaluate(w=>{ w.value="#445566"; w.dispatchEvent(new Event("input",{bubbles:true})); w.dispatchEvent(new Event("change",{bubbles:true})); });
+  assert.deepEqual([await drawn(),await mask.evaluate(s=>s.selectedOptions[0].text)],["#445566","Custom"]);
+  await mask.selectOption(""); assert.deepEqual([await drawn(),await well.inputValue()],[own,own]);
   await page.keyboard.press("Escape");
   await canvas.focus();
   const draw = await page.evaluate(async () => {
