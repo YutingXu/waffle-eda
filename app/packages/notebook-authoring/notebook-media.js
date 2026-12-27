@@ -13,7 +13,7 @@ globalThis.WaffleNotebookMedia = (()=>{
     if(!pool) {
       const root=new URL("./",document.baseURI).href;
       const source=()=>'"use strict";self.notebookPackageRoot='+JSON.stringify(root)+';importScripts(new URL("packages/notebook-authoring/notebook-media-worker.js",self.notebookPackageRoot).href);';
-      pool=G.WaffleWorkerPool.get("Notebook images",source,{watchdogMs:20000,crash:"fail",local:()=>{throw Error("This host requires a background media codec.");}});
+      pool=G.WaffleWorkerPool.get("Notebook images",source,{watchdogMs:20000,local:()=>{throw Error("This host requires a background media codec.");}});
     }
     return pool;
   }

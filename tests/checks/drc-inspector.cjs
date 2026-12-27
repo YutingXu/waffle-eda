@@ -10,6 +10,7 @@ require("../../app/kernel/model/spatial.js");
 require("../../app/packages/connectivity/connectivity.js");
 require("../../app/packages/drc/rules.js");
 require("../../app/packages/drc/drc.js");
+for (const m of ["i18n", "drc-findings", "checks", "drc-live"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../app/packages/drc/drc-view.js");
 require("../../app/shell/problems-diagnostics/problem-marks.js");
 require("../../app/packages/drc/drc-markers.js");
