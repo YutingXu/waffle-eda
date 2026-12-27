@@ -590,15 +590,17 @@ void main(){
     c.geometryRevision = next;
     return c;
   }
+  // Puts the bodies that stand in for the lost parts in the model, and gives them. standIn: that of WaffleSTEP.
+  function standIns(standIn, model, lost) {
+    const had = new Set(model.parts);
+    model.parts = standIn(model.parts, lost);
+    return model.parts.filter(p => !had.has(p));
+  }
   // The files of KiCad's folders that a board still names and that were not found: the bodies that stand in for them are drawn at once.
-  function standIns(model, lost) {
-    const still = new Map();
-    if (lost?.size) model.parts = model.parts.flatMap(p => {
-      const link = p.model?.asset?.link;
-      if (!lost.has(link)) return [p];
-      still.set(link, lost.get(link)); return p.instead || [];
-    });
-    return still;
+  function stillMissing(standIn, model, lost) {
+    const linkOf = p => p.model?.asset?.link, still = new Map();
+    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) still.set(linkOf(p), lost.get(linkOf(p)));
+    return {missingLinks: still, standing: still.size ? standIns(standIn, model, p => still.has(linkOf(p))).length : 0};
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
@@ -607,7 +609,7 @@ void main(){
     const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i),
       deferBodyModels: true, deferNativeModels: true, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
-    const missingLinks = standIns(model, same && old.missingLinks);
+    const {missingLinks, standing} = stillMissing(S.standIn, model, same && old.missingLinks);
     // What this board uses stays with it, whatever the importer's shared cache drops.
     // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
     const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
@@ -660,7 +662,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
@@ -703,8 +705,8 @@ void main(){
         };
         if (asset.link && !r.parts.length) {
           c.missingLinks.set(asset.link, r.error || "No readable faces.");
-          const left = new Set(parts), stands = parts.flatMap(p => p.instead || []);
-          c.model.parts = c.model.parts.flatMap(p => left.has(p) ? p.instead || [] : [p]);
+          const left = new Set(parts), stands = standIns(c.standIn, c.model, p => left.has(p));
+          c.standing += stands.length;
           draw(stands);
           tellMissing(c);
         } else if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
@@ -738,7 +740,8 @@ void main(){
   // One line for all the files of KiCad's folders that are not there: a board can name hundreds.
   function tellMissing(c) {
     const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
-    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found. " + why + " Bodies drawn from the footprints stand in for them." : why + " A body drawn from the footprint stands in for it.");
+    const fate = !c.standing ? "" : more.length ? " Bodies drawn from the footprints stand in for them." : " A body drawn from the footprint stands in for it.";
+    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found. " : "") + why + fate;
     for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.

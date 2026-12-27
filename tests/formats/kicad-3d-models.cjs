@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules",
   "pcb-pours", "pcb-appearance", "stackup", "viastack", "rigid-flex", "polygon-pour", "pcb-text", "bom", "altium-ids", "source-file", "sexpr", "sch-import", "pcb-import", "import-kicad", "library-import-kicad", "import-easyeda-log", "import-easyeda",
   "import-link", "io", "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translator-exports", "translator-manufacturing", "translators", "zip", "fab-outputs", "variants", "step-import", "step-export", "part-models",
-  "kicad-export", "kicad-library-export", "altium-export", "altium-library-export", "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "view3d-edit", "board-edit", "library-store", "library-panel", "footprint-editor"]) require(appFile(n + ".js"));
+  "kicad-export", "kicad-library-export", "altium-export", "altium-library-export", "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "view3d-edit", "board-edit", "library-store", "library-panel", "footprint-editor", "collision-3d"]) require(appFile(n + ".js"));
 const A = Waffle, S = WaffleSTEP, P = WafflePartBody, M = WafflePartModels, X = WaffleSexpr, F = WaffleFormat2, F2 = WaffleFormat2Model;
 const near = (a, b, tol = 1e-3, what = "") => assert.ok(a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol), what + " " + a + " differs from " + b);
 // A box of w x h x t as a STEP file, its low corner at (0, 0, 0).
@@ -82,10 +82,30 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
   near([high(whole).height], [TOP], 1e-3, "the scaled lid is the top");
   assert.equal(high(project).height ?? null, null);
   assert.match(high(project).reason, /missing or not readable/);
-  assert.deepEqual(M.wanted(project, [doc]).map(r => r.link).sort(), Object.keys(FILES).sort());
+  assert.deepEqual(M.wanted(project, [doc], new Set()).map(r => r.link).sort(), Object.keys(FILES).sort());
   M.learn(Object.entries(FILES).map(([key, text]) => ({key, text})), WaffleSTEPImport);
-  near([high(project).height], [TOP], 1e-3); assert.equal(M.wanted(project, [doc]).length, 0);
+  near([high(project).height], [TOP], 1e-3); assert.equal(M.wanted(project, [doc], new Set(Object.keys(FILES))).length, 0);
+  // Another file can come to be where a link leads, and one that was missing can be there: both are asked for in the next operation.
+  const LID = "${KIPRJMOD}/parts/lid.step", asked = () => M.wanted(project, [doc], new Set()).find(r => r.link === LID);
+  assert.equal(M.learn([{key: LID, stamp: "b", text: box(1, 1, 20)}], WaffleSTEPImport), true);
+  assert.ok(high(project).height > TOP + 10, "the shape of the file that is there now"); assert.equal(asked().stamp, "b");
+  M.learn([{key: LID, stamp: ""}], WaffleSTEPImport); assert.match(high(project).reason, /missing or not readable/);
+  assert.equal(M.learn([{key: LID, stamp: ""}], WaffleSTEPImport), false, "still missing is nothing new"); assert.equal(asked().stamp, "");
   M.forget({documents: [], library: []});
+}
+{ // What the import report says of a path, an opacity and a scale that Waffle does not take as they are.
+  const reason = text => { const [{model, reason}] = WaffleKiCadRecords.readModels([X.parse(text)]).rows; return [model.file, reason]; }, pose = "(offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0))";
+  assert.deepEqual(reason('(model "/home/me/x/lid.step" ' + pose + ")"), ["lid.step", "Only the file name is kept of a path outside KiCad's model folders and the project."]);
+  assert.match(reason('(model "C:\\\\x\\\\lid.step" ' + pose + ")")[1], /^Only the file name is kept/);
+  assert.match(reason('(model "${KIPRJMOD}/lid.step" (opacity 0.4) ' + pose + ")")[1], /opacity of the model is not kept/);
+  assert.match(reason('(model "${KIPRJMOD}/lid.step" (scale (xyz -1 1 1)))')[1], /negative scale/);
+  for (const plain of ['(model "${KIPRJMOD}/lid.step" (opacity 1) ' + pose + ")", '(model "../lid.step" ' + pose + ")", '(model ":MYLIB:lid.step" ' + pose + ")"]) assert.equal(reason(plain)[1], undefined, plain);
+}
+{ // A height set in Waffle up to 0.8.9 copied the footprint's first model, with the list of the others, to the part. It is a pose of that model.
+  const old = structuredClone(project), own = part(old, "U1"); own.model3d = {...held(old), offset: [0, 0, 2]};
+  const moved = filled(old), was = drawn(filled(project), "U1"), now = drawn(moved, "U1");
+  assert.equal(now.length, 3); now.forEach((b, k) => near([b[2], b[5]], [was[k][2] + 2, was[k][5] + 2]));
+  own.model3d = {file: "other.step", stepText: box(2, 2, 2)}; assert.equal(drawn(filled(old), "U1").length, 1, "another file takes the place of them all");
 }
 { // STEP: every model is in the file. A STEP file holds no uneven scale, and the report says so.
   const whole = filled(project), out = WaffleTranslators.export("step", whole, {scope: "document", documentId: pcb(whole).id}), text = out.files[0].text || new TextDecoder().decode(out.files[0].bytes);
@@ -129,5 +149,39 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
   WaffleFootprintEditor.updateBody3d(fp, 0, {identifier: "Body"});
   assert.deepEqual([fp.bodies3d.length, fp.model3d.more], [4, undefined]);
   const now = drawn(whole, "U1"); assert.equal(now.length, 3); now.forEach((b, k) => near(b, was[k], 1e-3, "body " + k));
+  // It lists them all before the first edit too, and removes the one that is meant.
+  const fresh = () => { const p = filled(project), d = defOf(p, "U1"); d.footprint.model3d ||= d.model3d; delete d.model3d; return [p, d.footprint]; }, E = WaffleFootprintEditor;
+  const [cut, less] = fresh(), listed = E.listBodies3d(less);
+  assert.deepEqual(listed.map(b => [b.body.identifier, !!b.stepText, b.body.hidden]), [["body", true, undefined], ["lid", true, undefined], ["lid", true, undefined], ["tall", true, true]]);
+  assert.equal(E.removeBody3d(less, 4), false); assert.equal(E.removeBody3d(less, 0), true);
+  assert.deepEqual([less.bodies3d.length, less.bodyModels.length, less.model3d.file, less.model3d.link, less.model3d.scale], [3, 2, "lid.step", "${KIPRJMOD}/parts/lid.step", [2, 2, 2]]);
+  drawn(cut, "U1").forEach((b, k) => near(b, was[k + 1], 1e-3, "left " + k));
+  for (let n = 3; n; n--) E.removeBody3d(less, 0);
+  assert.deepEqual([less.model3d, less.bodies3d, less.bodyModels], [undefined, undefined, undefined]);
+  // A file that the project's folder keeps stays the file of its body.
+  const stored = {pads: [], shapes: [], model3d: {file: "own.step", model: {sha256: "a".repeat(64), byteLength: 9}, offset: [0, 0, 0], rotation: [0, 0, 0]}};
+  E.updateBody3d(stored, 0, {dz: 1}); assert.deepEqual([stored.bodies3d[0].modelId, stored.bodyModels[0].model], [stored.bodyModels[0].id, stored.model3d.model]);
+  // Hidden and scaled bodies are what hidden and scaled models are: not shown, and told of in an Altium file.
+  const [edited, fp2] = fresh(), altium = p => { const out = WaffleTranslators.export("altium", p, {scope: "project"}), lib = WaffleTranslators.export("altium", p, {scope: "pcblib"}); return [out, lib].map(o => [o.files.filter(f => /\.step$/i.test(f.name)).length, (o.details.diagnostics || o.details.warnings).filter(n => /hidden|scaled/.test(n))]); };
+  const before = altium(edited); E.updateBody3d(fp2, 0, {identifier: "x"}); assert.deepEqual(altium(edited), before); assert.ok(before.every(([, notes]) => notes.length === 2), JSON.stringify(before));
+  const [dark, fp3] = fresh(); fp3.model3d.hidden = true; fp3.model3d.more = [];
+  const shown = () => { const m = S.model(dark, pcb(dark), {copper: false, silk: false}); return [m.parts.filter(p => p.ref === "U1").length, m.missing.filter(p => p.ref === "U1").map(p => p.reason)]; };
+  assert.deepEqual(shown(), [0, ["no 3D body"]]); E.updateBody3d(fp3, 0, {identifier: "x"}); assert.deepEqual(shown(), [0, ["no 3D body"]]);
 }
-console.log("PASS kicad-3d-models: links, several models, scale, visibility and files, in the scene, STEP, heights, KiCad and Altium");
+require("../support/async-suite.cjs")(async () => { // A body drawn from the footprint stands in for a part only when none of its models is there, whoever reads the files.
+  const BODY = "${KICAD10_3DMODEL_DIR}/Own.3dshapes/body.step", LID = "${KIPRJMOD}/parts/lid.step", kinds = m => m.parts.filter(p => p.ref === "U1").map(p => p.source);
+  for (const [has, want, note] of [[[LID], ["model", "model"], /body\.step.*The part's other models are shown/], [[BODY], ["model"], /lid\.step.*The part's other models are shown/], [[], ["generated"], /stands in for it/]]) {
+    const found = Object.fromEntries(has.map(k => [k, FILES[k]])), here = filled(project, found), o = {copper: false, silk: false}, now = S.model(here, pcb(here), o);
+    assert.deepEqual(kinds(now), want); assert.ok(now.notes.some(n => note.test(n)), now.notes.join("\n"));
+    const later = S.model(project, doc, {...o, deferBodyModels: true, deferNativeModels: true}), sent = new Map();
+    for (const {model} of later.parts) if (model?.asset) { const a = model.asset; if (!sent.has(a)) sent.set(a, found[a.link] ? {...a, stepText: found[a.link]} : {...a, fault: a.link + " is gone"}); model.asset = sent.get(a); }
+    await S.resolveBodyGeometry(later, {format: "step"}, WaffleSTEPImport.decodeAsset, null);
+    assert.deepEqual(kinds(later), want); assert.ok(later.notes.some(n => note.test(n)), later.notes.join("\n"));
+    const solid = WaffleCollision3D.bodies(pcb(here), new Map(here.library.map(d => [d.id, d])), {project: here}).list.filter(b => b.ref === "U1");
+    assert.deepEqual(solid.map(b => b.source), want);
+  }
+  // Also beside a model that the project itself holds.
+  const mixed = filled(project, {[LID]: FILES[LID]}), later = S.model(mixed, pcb(mixed), {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true}), lost = p => p.model?.asset?.link === BODY;
+  assert.ok(later.parts.some(p => lost(p) || p.model?.text)); assert.deepEqual(kinds({parts: S.standIn(later.parts, lost)}), ["model", "model"]);
+  console.log("PASS kicad-3d-models: links, several models, scale, visibility and files, in the scene, STEP, heights, KiCad and Altium");
+});

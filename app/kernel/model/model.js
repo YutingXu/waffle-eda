@@ -1263,13 +1263,14 @@ globalThis.Waffle = (() => {
     };
     // The object that holds the model's file: the part's own, or base, its footprint's.
     const modelHolder=(part,base)=>ownModel(part,base)?part.model3d:base||null;
+    // Whether two models name nothing that differs: the file is the same one.
+    const sameModel=(own,base)=>!["file","link","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]));
     // Whether the part's model was placed by hand. A standoff stores the whole pose with only the height changed, which
     // places nothing; it may hold the text of a model the definition only refers to. A placed pose that comes to equal the definition's says so itself (placed: a flip, Snap face).
     function modelPlaced(part,base){
       const own=part?.model3d;
       if(!own)return false;
-      return !base||own.placed===true||["file","stepText","zlib","sha256","model"].some(k=>own[k]&&base[k]&&!sameGeometry(own[k],base[k]))||
-        poseDiffers(own,base)&&!holdsTurn(own,base);
+      return !base||own.placed===true||!sameModel(own,base)||poseDiffers(own,base)&&!holdsTurn(own,base);
     }
     const poseDiffers=(own,base)=>{
       const differs=(key,k,turn)=>!!own[key]&&Math.round(((own[key][k]||0)-(base[key]?.[k]||0))*1e6)%turn!==0;
@@ -1430,7 +1431,7 @@ globalThis.Waffle = (() => {
     function placed(item,fp){
       return item?.mirror===true && fp ? {item:{...globalThis.WafflePackedBoard.plain(item),mirror:false},footprint:footprint(fp,0,false,keep)} : {item,footprint:fp};
     }
-    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
+    return {layer,lettering,labelRows,partText,pad,padArtwork,rotatedSlot,namesSide,shape,footprint,body,bodyFlipped,bodyOn,halfTurn,keepsOldPose,modelHolder,sameModel,modelPlaced,modelOn,standalone,turned,rotation,angleAt,labelsTurned:spunRows,halfTurnedPart,framed,drawing,bodiesDrawn,lying,mechanicalTwin,libraryDrawings,mirrored,inPlaceOf,original,placed,placedShape:s=>shape(s,0,keep)};
   })();
   // A symbol pin's drawn art, derived from the pin (shape.pinArt): its line from the connection
   // point `tip` towards the body, an inversion bubble (pin.inverted) at the body end and a clock

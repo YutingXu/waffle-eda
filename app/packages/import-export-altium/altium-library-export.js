@@ -954,7 +954,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
       });
       const fpBodies = fp.bodies3d?.length ? fp.bodies3d : extra?.bodies3d || [];
       if (fpBodies.length) {
-        for (const [bi, b] of fpBodies.entries()) {
+        for (const [bi, b] of WafflePartBody.altiumModels(fpBodies, report).entries()) {
           let embedded = null;
           if (b.type === "step" && hasValidRing(b.rings)) {
             const rawAsset = byModelId.get(b.modelId);

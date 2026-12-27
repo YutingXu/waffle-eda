@@ -848,6 +848,12 @@ async function viewerLifetime(){
       read=[];await b.edit(()=>{b.d.items[0].x+=1;});
       assert.deepEqual([read,seen()],[[],3],"an edit reads neither again");assert.match(hud(),/b\.step was not found/);
       b.view.close();run(timers);
+      // A part with one model there and one lost shows the one, without a box round it, whichever of them is first and after an edit too.
+      const pose={offset:[0,0,0],rotation:[0,0,0]},two=boardOf([["a","b"],["b","a"]].map(([x,y])=>({footprint:{model3d:{file:"x.step",link:link(x),...pose,more:[{modelId:"m2",...pose}]},bodyModels:[{id:"m2",file:"y.step",link:link(y)}]}})));
+      const bodiesOf=()=>["u0","u1"].map(id=>two.view.scene().parts.filter(x=>x.id===id&&!x.boundsOnly).length),line=()=>two.view.root.children.find(c=>c.className==="v3d-hud").textContent;
+      await settle();assert.deepEqual(bodiesOf(),[1,1]);assert.match(line(),/b\.step was not found/);assert.doesNotMatch(line(),/stands? in for/);
+      await two.edit(()=>{two.d.items[0].x+=1;});assert.deepEqual(bodiesOf(),[1,1]);
+      two.view.close();run(timers);
     }
     {
       // A lost WebGL context: nothing is drawn, also when the part under the pointer changes colour, until the context is back.

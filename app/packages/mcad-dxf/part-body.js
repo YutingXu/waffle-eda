@@ -26,7 +26,7 @@ globalThis.WafflePartBody = (() => {
   }
   // The 3D body a placed part shows: its own body records before its footprint's, and only without any the model it names.
   // A variant's alternate brings all of its own. {def, fp, item (as shown), altDef, altFp, mDef (the definition shown),
-  // records, owners: whose bodyModels hold the records' STEP files, first to last, m3: that model, as placed, defM3, models: m3 and the
+  // records (empty when all are hidden), owners: whose bodyModels hold the records' STEP files, first to last, m3: that model, as placed, defM3, models: m3 and the
   // footprint's others (modelsOf)}; null without a footprint.
   function bodySource(project, doc, i, defs, variant) {
     const W = globalThis.Waffle, footprint = def => W?.resolveFootprint ? W.resolveFootprint(def, i) : def?.footprint;
@@ -35,8 +35,7 @@ globalThis.WafflePartBody = (() => {
     const {altDef, item} = modelPart(project, doc, i, defs, variant), altFp = altDef ? footprint(altDef) : null, own = !altDef && !!i.bodies3d?.length;
     const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? altDef.model3d || altFp?.model3d || null : def.model3d || fp.model3d;
     const mDef = altDef || def, m3 = records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs);
-    const shown = records?.some(b => b?.hidden === true) ? records.filter(b => b?.hidden !== true) : records;
-    return {def, fp, item, altDef, altFp, mDef, records: shown?.length ? shown : null, own,
+    return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records.filter(b => b?.hidden !== true) : null, own,
       owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
@@ -74,16 +73,17 @@ globalThis.WafflePartBody = (() => {
   }
   /** Every model of a part as placed, the first one (m3) and the footprint's others (KiCad lets a footprint have several): each as m3 is,
    *  with holder, the catalogue row that has its file. from: the footprint's model3d as stored; fp has the files. A model of the part's
-   *  own (item) takes the place of all that its footprint has. */
+   *  own (item) takes the place of all that its footprint has, but a copy of the footprint's first one (up to 0.8.9 a height stored it) is a pose. */
   function modelsOf(item, m3, from, fp) {
-    if (!m3 || !from?.more?.length || globalThis.Waffle.pcbMirror.modelHolder(item, from) !== from) return m3 ? [m3] : [];
+    const M = globalThis.Waffle.pcbMirror;
+    if (!m3 || !from?.more?.length || M.modelHolder(item, from) !== from && !M.sameModel(item.model3d, from)) return m3 ? [m3] : [];
     const place = along(from, m3), files = [catalogues()(fp)];
     return [m3, ...from.more.map(({modelId, ...pose}) => {
       const found = bodyAsset(files, modelId), holder = found?.asset || found?.named || {id: modelId}, {id, ...file} = holder;
       return {...file, ...place(pose), ...(m3.flip && {flip: m3.flip}), holder};
     })];
   }
-  /** The models that an Altium file shows, which has no hidden and no scaled ones; say(note) tells what is different. */
+  /** The models (or body records) that an Altium file shows, which has no hidden and no scaled ones; say(note) tells what is different. */
   function altiumModels(models, say) {
     return models.filter(m => {
       if (m.hidden) say("A hidden 3D model was left out: an Altium file cannot hide one.");

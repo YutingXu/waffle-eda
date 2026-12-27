@@ -314,12 +314,9 @@ globalThis.WaffleCollision3D = (() => {
       list.push(o.mode === "boxes" ? boxed(b) : b);
     };
     for (const p of m.missing) gap(p, p.reason);
-    for (const p of m.parts) {
-      if (p.source !== "model") { add(p, prismSolid(p)); continue; }
-      const solid = modelSolid(p, o);
-      if (!solid || solid.partly) gap(p, solid ? PARTLY : UNREAD);
-      if (solid) add(p, solid); else for (const q of [].concat(p.instead || [])) add(q, prismSolid(q));
-    }
+    const solids = new Map(m.parts.filter(p => p.source === "model").map(p => [p, modelSolid(p, o)]));
+    for (const [p, solid] of solids) if (!solid || solid.partly) gap(p, solid ? PARTLY : UNREAD);
+    for (const p of S.standIn(m.parts, p => solids.get(p) === null)) add(p, solids.get(p) || prismSolid(p));
     return {list, gaps: [...gaps.values()], model: m, folded, t: folded ? t : 0, ms: now() - t0};
   }
   // The body as its bounding box in the part's frame, for a rule that compares boxes.

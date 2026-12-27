@@ -1482,7 +1482,7 @@ globalThis.WaffleAltiumExport = (() => {
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
         if (partBodies?.length) {
-          for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
+          for (const b of WafflePartBody.altiumModels(partBodies, report)) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
         } else {
           const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, models = WafflePartBody.modelsOf(i, Atr.pcbMirror.modelOn(i, def, base, defs), base, fp);
           for (const m of WafflePartBody.altiumModels(models, report)) {
@@ -1823,8 +1823,10 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
         for (const source of sources) {
-          const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
+          const byId = new Map((source.bodyModels || []).map(a => [a.id, a])), bodies = [source.bodies3d, ...(source === d ? d.items.map(i => i.bodies3d) : [])].flatMap(b => b || []);
+          const hidden = new Set(bodies.filter(b => b.hidden).map(b => b.modelId)), visible = new Set(bodies.filter(b => !b.hidden).map(b => b.modelId));
           for (const a of byId.values()) {
+            if (hidden.has(a.id) && !visible.has(a.id)) continue;
             const actual = a.assetId ? byId.get(a.assetId) : a;
             const key = actual?.zlib || actual?.stepText;
             if (!key) continue;

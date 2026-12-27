@@ -501,6 +501,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!old || STATES.indexOf(state) > STATES.indexOf(old.state)) m.components.set(id, {id, ref, state, reason, told});
   }
   const unread = e => "the 3D model could not be read (" + e.message.replace(/\.$/, "") + ").", fate = stands => stands ? " A body drawn from the footprint stands in for it." : " The part is left out.";
+  const BESIDE = " The part's other models are shown.";
+  /** The parts with what stands in for those that are lost. The models of one part share it, and it stands beside none of them. */
+  function standIn(parts, lost) {
+    const done = new Set(parts.filter(p => !lost(p)).map(p => p.instead));
+    return parts.flatMap(p => { if (!lost(p)) return [p]; if (!p.instead || done.has(p.instead)) return []; done.add(p.instead); return p.instead; });
+  }
   // One note for each reason not told yet, with the parts it is about.
   function tellParts(m) {
     const shown = new Set(m.parts.map(p => p.id)), by = new Map();
@@ -717,6 +723,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         const {def, fp, item: dispItem, altDef, altFp, mDef, records, own, defM3, m3, models} = shown;
         const theta = -(i.angle || 0) * D2R, ref = [Math.cos(theta), Math.sin(theta), 0];
         const base = {id: i.id, ref: String(i.ref || mDef.prefix || "U?") + (i.refSuffix || ""), name: String(altFp?.name || mDef.name || fp.name || def.name || ""), value: String(dispItem.value ?? mDef.value ?? def.value ?? ""), def: mDef.id, side, anchor: [i.x, i.y]};
+        // KiCad's "hidden": the model is not shown, and a part that has no other is shown without a body.
+        const visible = records || models.filter(m => m.hidden !== true);
+        if ((records || models.length) && !visible.length) { lacks(base, NO_BODY); record(base, "missing", "the 3D model is marked hidden.", true); continue; }
         if (records) {
           importedBodies(records, i, base, altDef ? altFp : (own ? doc : fp), altDef ? altDef.id : (own ? doc.id : def.id), fp, own ? fp : null, own ? def.id : null);
           continue;
@@ -731,11 +740,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           return {...base, source: "generated", height: h, color: colorOf(o.componentColor) || partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
             body: {loops: [b.loop], z0: side === "Top" ? 0 : -h, z1: side === "Top" ? h : 0}, outlineFrom: b.from, empty: isEmpty(i, shown)};
         };
-        // KiCad's "hidden": the model is not shown, and a part that has no other is shown without a body.
-        const visible = models.filter(m => m.hidden !== true);
-        if (models.length && !visible.length) { lacks(base, NO_BODY); record(base, "missing", "the 3D model is marked hidden.", true); continue; }
         const axis = side === "Top" ? [0, 0, 1] : [0, 0, -1], rd = side === "Top" || m3?.flip !== "y" ? ref : [-ref[0], -ref[1], 0];
         const pl = m3 && placement([i.x, -i.y, seatingZ(side, i, fp)], axis, rd), first = parts.length;
+        let instead;   // one for all the models of the part (standIn)
         // Why a model cannot be shown, or "" once it is in the scene. Several models of a part are bodies of one component.
         const addModel = (m, k) => {
           const slot = m.holder || m, own = visible.length > 1 && {ownerPlacement: pl, bodyRecord: "model " + (k + 1), bodyName: String(m.file || "model").split("/").at(-1).replace(/\.(step|stp)$/i, "")};
@@ -755,14 +762,14 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
           if (text && data === undefined) { try { data = readModel(text); } catch (error) { data = {error}; } models3d.set(text, data); }
           if (data?.error) return unread(data.error);
           record(base, i.mirror === true ? "approximated" : "real", i.mirror === true ? MIRRORED : "");
-          const stands = (o.instead || asset && o.deferBodyModels) && {instead: o.generated === false || parts.length > first ? null : generatedBody()};
+          const stands = (o.instead || o.deferBodyModels && (asset || own)) && {instead: instead === undefined ? instead = o.generated === false ? null : generatedBody() : instead};
           parts.push({...base, ...own, source: "model", color: partColor(dispItem, mDef), placement: pl, matrix: pl.matrix,
-            model: {text, data, placement: eulerPlacement(m.offset, m.rotation, m.scale), ...(asset && {asset})}, body: null, ...(stands && own && stands.instead ? {instead: {...stands.instead, ...own}} : stands)});
+            model: {text, data, placement: eulerPlacement(m.offset, m.rotation, m.scale), ...(asset && {asset})}, body: null, ...stands});
           return "";
         };
         const reasons = o.models === false ? [] : visible.map(addModel).filter(Boolean), why = reasons[0] || "";
         if (parts.length > first) {
-          if (why) { lacks(base, UNREAD); record(base, "approximated", why + " The part's other models are shown."); }
+          if (why) { lacks(base, UNREAD); record(base, "approximated", why + BESIDE); }
           continue;
         }
         const body = o.generated === false ? null : generatedBody();
@@ -1022,7 +1029,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       notes.add(z.b.name + " stays flat in this file, although the 3D view folds it. Move the bend line a little and export again.");
     board.bodies = bodies;
     board.folded = {t, bends: active.length, step: stepDeg, solids: bodies.length};
-    for (const p of parts.flatMap(p => [p].concat(p.instead || []))) {
+    for (const p of new Set(parts.flatMap(p => [p].concat(p.instead || [])))) {
       const fold = F.matrixAt(P, p.anchor, t, states);
       p.placement = matrixPlacement(mulMat(fold, p.matrix)); p.matrix = p.placement.matrix;
       if (p.ownerPlacement) p.ownerPlacement = matrixPlacement(mulMat(fold, p.ownerPlacement.matrix));
@@ -1477,7 +1484,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   // In the background (step-jobs.js): reads the bodies that model() left for later, then writes the file.
   const contentOf = a => a?.zlib || a?.stepText || a?.model?.sha256 || a?.link;
   async function resolveBodyGeometry(m, opts, decode, core) {
-    const parsed = new Map(), meshes = new Map();
+    const parsed = new Map(), meshes = new Map(), lost = new Map();
     let bytes = 0;
     for (const p of m.parts) {
       const a = p.model?.asset || p.model?.text && {stepText: p.model.text};
@@ -1492,11 +1499,15 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         } catch (e) { parsed.set(key, {error: e}); }
       }
       const {error, ...read} = parsed.get(key);
-      if (!error || !p.model.asset) { Object.assign(p.model, read); continue; }
-      // The generated body model() made for this case takes the place of a part's own model; a body record has none.
-      recordPart(m, p, p.instead ? "simplified" : "missing", unread(error) + ("instead" in p ? fate(p.instead) : " It is left out."));
+      if (!error || !p.model.asset) Object.assign(p.model, read); else lost.set(p, unread(error));
     }
-    m.parts = m.parts.flatMap(p => !p.model?.asset || p.model.data ? [p] : p.instead ? [p.instead] : []);
+    // The generated body model() made for this case takes the place of a part's own models; a body record has none.
+    const shown = new Set(m.parts.filter(p => p.model && !lost.has(p)).map(p => p.id));
+    for (const [p, why] of lost) {
+      const beside = "instead" in p && shown.has(p.id);
+      recordPart(m, p, beside ? "approximated" : p.instead ? "simplified" : "missing", why + (beside ? BESIDE : "instead" in p ? fate(p.instead) : " It is left out."));
+    }
+    m.parts = standIn(m.parts, p => lost.has(p));
     tellParts(m);
     return buildModel(m, {...opts, modelMesh: a => meshes.get(contentOf(a) || a)});
   }
@@ -1583,6 +1594,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
     loopArea, circleLoop, flattenLoop, packageHeight, eulerPlacement});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);
