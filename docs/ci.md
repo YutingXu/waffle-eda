@@ -79,33 +79,52 @@ Record the OS, package hashes, versions before and after, any refusal or recover
 
 ### Protect the update key
 
-Use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.
+Neither the update key nor where it is kept is final. For now, use a passphrase-encrypted Ed25519 file on a dedicated signing account. Keep the signer off CI. Before provisioning and before each release, check repository and organisation runner registrations and local services, including launch agents. No runner should use the signing account, share its files or run on the signing machine. Keep PR code, builds, workflows, Actions secrets and shared backups away from the key. [GitHub warns that untrusted jobs can persist on self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners). `keygen` and `sign` refuse nonempty `CI` or `GITHUB_ACTIONS` to catch accidental use. A job with account access can bypass that check.
 
-Use a trusted OpenSSL 3 or later with Ed25519. The script checks `PATH`, then Homebrew, or uses `WAFFLE_OPENSSL` when set. For the conversion below, set `WAFFLE_OPENSSL` to the absolute path of that executable. The macOS system LibreSSL cannot sign these manifests. Use a unique, randomly generated passphrase, entered only at the hidden prompt. `--key` and `WAFFLE_UPDATE_KEY` take a **file path**. Keep the key outside checkouts and synced folders, in a private directory (0700) with owner-only file access (0600). Check ACLs too.
+Use a trusted OpenSSL 3 or later with Ed25519. The script checks `PATH`, then Homebrew, or uses `WAFFLE_OPENSSL` when set. For the conversion below, set `WAFFLE_OPENSSL` to the absolute path of that executable. The macOS system LibreSSL cannot sign these manifests. Use a unique, randomly generated passphrase, entered only at the hidden prompt. `--key` and `WAFFLE_UPDATE_KEY` take a **file path**. Keep the key outside checkouts and synced folders, in a private directory (0700) with owner-only file access (0600). The script doesn't check ACLs: on macOS, `ls -lde` on the directory and `ls -le` on the file should show no entries.
 
-**Encrypt an existing key without changing the pin.** If exposure is suspected, follow the incident steps below. Otherwise, on the isolated signer, set `old` to the existing file path. Use a fresh directory and [OpenSSL PKCS#8 conversion](https://docs.openssl.org/3.0/man1/openssl-pkcs8/#examples). Stop if the directory exists or any step fails.
+**Make a key.** Run `mkdir -m 700 "$HOME/.waffle-signing"`, then `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/update.pem"`, and record the public key it prints.
+
+**Encrypt an existing key without changing the pin.** If exposure is suspected, follow the incident steps below. Otherwise, on the isolated signer, set `old` to the existing file path. This uses [OpenSSL PKCS#8 conversion](https://docs.openssl.org/3.0/man1/openssl-pkcs8/#examples), which asks for the new passphrase twice, then once more to read the result back. It worked only if the last line starts with `Converted.` After a failure the original is untouched and the new directory is gone. A directory that already exists stops the block: find out what it holds first.
 
 ```sh
 (
   set -euC
   umask 077
   dir="$HOME/.waffle-signing"
+  test -r "$old"
+  "$WAFFLE_OPENSSL" version
   mkdir "$dir"
+  trap 'rm -f "$dir/update.pem" "$dir/old.pub" "$dir/current.pub"; rmdir "$dir"' EXIT
+  trap 'exit 1' INT
   "$WAFFLE_OPENSSL" pkcs8 -topk8 -v2 aes-256-cbc -iter 1000000 -in "$old" > "$dir/update.pem"
   "$WAFFLE_OPENSSL" pkey -in "$old" -pubout -outform DER > "$dir/old.pub"
   "$WAFFLE_OPENSSL" pkey -in "$dir/update.pem" -pubout -outform DER > "$dir/current.pub"
   cmp "$dir/old.pub" "$dir/current.pub"
+  trap - EXIT
+  echo "Converted. Public key: $(tail -c 32 "$dir/current.pub" | od -An -v -tx1 | tr -d ' \n')"
 )
 ```
 
-Confirm that the public keys match. Test signing a private copy of the last approved manifest and verify against the installed pin. Keep an encrypted offline backup with recovery access held separately. Have the designated backup custodian restore and repeat the test before retiring any original. Account for all old plaintext copies, including snapshots and backups. Legacy unencrypted PKCS#8 files trigger a warning during migration. Re-encryption cannot undo prior disclosure.
+Compare the printed public key with the installed pin. Test signing a private copy of the last approved manifest, outside the release folder because `sign` replaces the `.sig` beside it, and check it with `verify --public` and the installed pin. Keep an encrypted offline backup with recovery access held separately. Have the designated backup custodian restore and repeat the test before retiring any original. Opening the file is not enough: a damaged one can accept the passphrase and sign as another key. Account for all old plaintext copies, including snapshots and backups. Legacy unencrypted PKCS#8 files trigger a warning during migration. Re-encryption cannot undo prior disclosure.
 
 ### Rotate the update key
 
-1. While the current key is trusted and available, record its public pin from a verified installed build. Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
-2. Build a higher-version handover release with the **new pin** and the existing macOS identity. Inspect each package's embedded pin. Sign its manifest with the **old key**. Verify with `python3 scripts/release-manifest.py verify --public "$old_pin" "$manifest"`. The new checkout's default verification should reject this signature.
+A build reads the feed only when its `update-check.js` has both a `PUBLIC_KEY` and a `RELEASE_REPOSITORY`. Until such a build is published, change the pin in an ordinary release and skip these steps.
+
+1. While the current key is trusted and available, set `old_pin` to the public pin of a verified installed build (the `PUBLIC_KEY` line of its `update-check.js`). Agree on the handover release, how long it remains latest and the recovery channel. Create the next key with `python3 scripts/release-manifest.py keygen "$HOME/.waffle-signing/next.pem"`. Back it up and test recovery. Commit only its printed public key on the exact `PUBLIC_KEY` line in `app/shell/workbench/update-check.js`. Run `python3 scripts/compat-guard.py --check`.
+2. Build a higher-version handover release with the **new pin** and the existing macOS identity. On the build Mac, check that each package embeds the new pin, because `compat-guard.py` also accepts the old one:
+
+   ```sh
+   page=app/shell/workbench/update-check.js
+   unzip -p Waffle-*-macOS.zip "Waffle.app/Contents/Resources/$page" | grep "const PUBLIC_KEY"
+   unzip -p Waffle-*-windows.zip "$page" | grep "const PUBLIC_KEY"
+   tar -xOf waffle-eda_*_all.deb data.tar.gz | tar -xzOf - "./usr/share/waffle/$page" | grep "const PUBLIC_KEY"
+   ```
+
+   Sign its manifest with the **old key**, still `update.pem`. Verify with `python3 scripts/release-manifest.py verify --public "$old_pin" "$manifest"`. Without `--public`, `verify` in the new checkout must say `signature INVALID`. If it says `signature OK`, the new key signed the handover and every installed copy would refuse it.
 3. Rehearse both hops before publication. An old installation must accept the handover, then the handover must accept a higher version signed with the new key and reject old-key signatures. Test on every supported host. The handover itself can report an invalid signature while the old-signed manifest is latest.
-4. Publish the handover, announce the deadline, then switch signing to the new file and verify with the new pin. The feed reads only `releases/latest`. Anyone who misses the handover or rolls back past it needs a manually installed, independently verified build. Preserve the handover downloads and instructions. Retire old key copies and access after the agreed recovery window. Record public pins, versions, custodians and restore-test dates separately from secrets.
+4. Publish the handover with the key change, the deadline and reinstall instructions in its release notes, then switch signing to the new file and verify with the new pin. Rename `update.pem` to `retired.pem`, then `next.pem` to `update.pem`, the name the release steps use. The feed reads only `releases/latest`. Anyone who misses the handover or rolls back past it needs a manually installed, independently verified build. Preserve the handover downloads and instructions. Retire old key copies and access after the agreed recovery window. Record public pins, versions, custodians and restore-test dates separately from secrets.
 
 **Loss or suspected compromise.** Pause publication, isolate the signer and assess access to the key, backups, releases and signing identities. For loss alone restore a trusted backup and verify its pin. Without a trusted old key there is no safe in-app handover. Notify users independently to stop using the old feed, distribute a clean build with a new pin and authenticate it through an independent trusted channel. A compromised key cannot establish trust in its successor.
 

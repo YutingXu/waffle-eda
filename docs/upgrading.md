@@ -87,6 +87,19 @@ compatibility notes above.
 - **What’s new.** The first time a new version starts, it shows Help › What’s new with a line
   saying which version you updated from.
 
+## When the signature is not valid
+
+Each Waffle version trusts one signing key. **The release manifest's signature is not valid** means the
+latest release isn't signed with the key your version trusts. Waffle ignores that release and installs
+nothing. Your projects are not affected. The usual reasons:
+
+- **The key changed after your version.** Your version can't update itself past the change. The notes of
+  the release that changed the key say so and explain how to reinstall Waffle and check the download.
+- **You already have the release that changed the key.** It can show this message until the next release
+  is out. Nothing is wrong with your copy.
+
+If neither applies, don't install anything from that release, and tell the Waffle maintainers.
+
 ## Rolling back
 
 To go back to an earlier Waffle:
