@@ -120,6 +120,8 @@ async function undoAcross(browser, revised) {
     await page.waitForFunction(()=>WaffleNavHost.folderProject()?.hasPresented("root"),null,{timeout:15000});
     const show=async id=>{await page.evaluate(id=>WaffleNavHost.selectDocument(id),id);await page.waitForFunction(id=>WaffleNavHost.doc().id===id,id);};
     for(const id of ["board","root"]) await show(id);
+    // "reread" says that what is shown was read anew without an edit; "folder-owner" that a file was read.
+    await page.evaluate(()=>{globalThis.told=[];for(const type of ["reread","folder-owner"])WaffleNavHost.on(type,()=>told.push(type));});
     const what=p=>({name:p.name,documents:p.documents.map(d=>d.id),blocks:(p.layoutBlocks||[]).map(b=>b.name),vrmL:p.documents.find(d=>d.id==="board").pdn.ac.vrmL,items:p.documents.find(d=>d.id==="root").items.map(i=>i.id+"="+i.value+" at "+i.x.toFixed(3))});
     const state=async act=>{
       if(act) await page.evaluate(act=>WaffleNavHost.act(act),act);
@@ -158,7 +160,14 @@ async function undoAcross(browser, revised) {
     for(const [name,change] of Object.entries(outside)) {
       const item=part("s"+n++,"std-c"), placed=(p,root)=>root.items.push(item);
       await place(item);
-      if(change) await dragging(()=>disk([...done,placed,change]));
+      if(change) await dragging(async()=>{
+        await page.evaluate(()=>{told.length=0;});
+        await disk([...done,placed,change]);
+        if(name!=="an object changed") return;
+        const told=await page.evaluate(()=>globalThis.told);
+        assert.deepEqual([told[0],told.at(-1)],["reread","reread"],"the drag taken up again and the file read are both told: "+told);
+        assert.ok(told.includes("folder-owner"));
+      });
       else {await show("load");await show("root");await page.waitForFunction(()=>WaffleNavHost.project().documents.some(d=>d.id==="load"));}
       const both=what(bench([...done,placed,...(change?[change]:[])])), without=revised&&change ? both : what(bench([...done,...(change?[change]:[])]));
       if(change) {
