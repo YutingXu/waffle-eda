@@ -528,6 +528,8 @@ globalThis.WaffleDRCPours = (() => {
   // of a via.
   const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
     (landless || f.wall) && WaffleLayers.holeOn(row, f.parent, r.layer, null) ? K.landlessGap(rule, C, row) : K.clearanceGap(rule, "poly", f.ck);
+  // A hole with a land on the region's layer, as a rule by layer has it: where its pad is, not where the drill goes.
+  const byLand = (K, f) => ({...f, span: K.layerSpan(f.item, f.parent)});
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -700,7 +702,7 @@ globalThis.WaffleDRCPours = (() => {
       const landless = hole && !LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]);
       if (hole && !landless && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
-      const rule = on.clearance && rec.net !== net ? C.clearanceRule(pour, f) : null, touches = on.short && !hole;
+      const rule = on.clearance && rec.net !== net ? C.clearanceRule(pour, hole && !landless ? byLand(K, f) : f) : null, touches = on.short && !hole;
       if (!rule && !touches) return false;
       // A drilled object passing through an internal plane has no land there: the plane keeps its own
       // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
