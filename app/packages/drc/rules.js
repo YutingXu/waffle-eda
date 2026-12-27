@@ -1597,12 +1597,13 @@ globalThis.WaffleRules = (() => {
   const MORE_RULE_TYPES=ORDER.filter(t=>RULE_MODULES[t]==="WaffleMoreRules");
   // The features beyond copper these objects produce (the ones RULE_READS names), from one extraction of
   // them alone that builds no overlay: overlay ink, legend ink (a part's text and footprint, text, or an
-  // object on an overlay layer) and pad mask openings. Vias give no opening: no check measures one.
+  // object on an overlay layer) and pad mask openings. Any pad can have one, also a pad whose hole left it no copper,
+  // which the extraction does not list. Vias give no opening: no check measures one.
   function featuresOf(doc,defs,items){
     const geo=extract(WaffleCopper.part(doc,items),defs,{silk:false}),out=new Set();
     if(geo.overlay)out.add("silk");
     if(items.some(i=>i.kind==="part"||i.kind==="label"||i.kind==="text"||SILK.has(i.layer)))out.add("legend");
-    if(geo.pads.length)out.add("openings");
+    if(items.some(i=>i.kind==="part"||i.kind==="pad"))out.add("openings");
     return out;
   }
   // The types an edit can change: those reading one of its object kinds (any, with kinds null) or one of
