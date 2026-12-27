@@ -623,6 +623,7 @@ declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/pa
 declare var WaffleDRCFindings: WaffleGen<"WaffleDRCFindings">; // app/packages/drc/drc-findings.js
 declare var WaffleERCFindings: WaffleGen<"WaffleERCFindings">; // app/packages/erc/erc-findings.js
 declare var WaffleERCLive: WaffleGen<"WaffleERCLive">; // app/packages/erc/erc-live.js
+declare var WaffleDRCLive: WaffleGen<"WaffleDRCLive">; // app/packages/drc/drc-live.js
 declare var WaffleDFMFindings: WaffleGen<"WaffleDFMFindings">; // app/packages/dfm-dfa/dfm-findings.js
 declare var WaffleDFMLive: WaffleGen<"WaffleDFMLive">; // app/packages/dfm-dfa/dfm-live.js
 declare var WaffleInsightsFindings: WaffleGen<"WaffleInsightsFindings">; // app/packages/insights/insights-findings.js

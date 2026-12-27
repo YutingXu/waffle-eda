@@ -29,13 +29,13 @@ globalThis.WaffleNavCommon = {
 
 // Mock check store + DRC view status + Start Page + host events.
 const checkListeners = new Set();
-let drcStatus = null;
+let drcStatus = null; // (what the DRC engine tells: its page side asks the view)
 let startPageOpen = false;
 globalThis.WaffleChecks = {
   on(fn) { checkListeners.add(fn); return () => checkListeners.delete(fn); },
+  status: () => drcStatus, formatter: () => null, formatters: () => "",
   problemReport() { return {revision: 1, stamp: 1, active: [], waived: [], stale: []}; }
 };
-globalThis.WaffleDRCView = {status: () => drcStatus};
 globalThis.WaffleStartPage = {isOpen: () => startPageOpen};
 
 const hostListeners = new Map();
@@ -83,7 +83,7 @@ drcStatus = "DRC unavailable";
 emitChecks();
 assert.equal(emptyText(), "Could not run Design Rule Check. The board worker could not start.");
 
-// 1c. Start Page open (which makes WaffleDRCView.status() return null) must NOT clear failed DRC status.
+// 1c. Start Page open (with which the check tells no status) must NOT clear failed DRC status.
 startPageOpen = true;
 drcStatus = null;
 emitChecks();

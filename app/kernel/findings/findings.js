@@ -15,7 +15,7 @@
 // it asks the same physical question as another engine's check:
 //   into   the check it merges into (its own id stays valid in filters and MCP)
 //   spot   on the check merged into: (finding) → which spot of the objects it is about, when they can have several (it
-//          also says which hints a reported finding hides)
+//          also says which hints a reported finding hides; hides: "object": all those on its objects, at any spot)
 //
 // provide({id, finding, checks, ...}): one engine, taken whole or refused. It registers as its file loads, before the
 // first findings are published: a check that merges changes how those already counted are. The file calls it last, so
@@ -119,9 +119,8 @@ globalThis.WaffleFindings = (() => {
     else if (n === 1) ids = objs[0].id;
     else if (n === 2) { const a = objs[0].id, b = objs[1].id; ids = a <= b ? a + "," + b : b + "," + a; }
     else { const arr = new Array(n); for (let i = 0; i < n; i++) arr[i] = objs[i].id; ids = arr.sort().join(","); }
-    const spot = CHECKS.get(check)?.spot, sub = v.subject;
-    return check + "\u0001" + (v.doc ?? "") + "\u0001" + ids + "\u0001" + (spot ? spot(v) : sub?.legendPrimitive ? "L:" + sub.legendPrimitive :
-      sub?.clearanceKey ? "C:" + sub.clearanceKey : v.domain === "schematic" ? placeOf(v) : "");
+    const spot = CHECKS.get(check)?.spot;
+    return check + "\u0001" + (v.doc ?? "") + "\u0001" + ids + "\u0001" + (spot ? spot(v) : v.domain === "schematic" ? placeOf(v) : "");
   }
   // Where a finding is, to 10 µm: for checks that can report one object at several places.
   function placeOf(v) { const p = v.at[0]?.point; return p ? Math.round(p[0] * 100) + "," + Math.round(p[1] * 100) : ""; }

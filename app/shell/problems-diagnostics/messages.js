@@ -146,9 +146,10 @@ globalThis.WaffleMessages = (() => {
   let problemCache = {key:null, rows:[]};
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
-    if (v.source !== "drc" || !v.raw || !globalThis.WaffleDRC?.message) return v.text;
+    const format = v.raw && K()?.formatter(v.source);
+    if (!format) return v.text;
     try {
-      const message = WaffleDRC.message(v.raw, unit), original = v.member?.text;
+      const message = format(v.raw, unit), original = v.member?.text;
       // Keep the limit attribution added by the merge while formatting the rule's measurements in the user's units.
       return original && v.text.startsWith(original) ? message + v.text.slice(original.length) : message;
     } catch {return v.text;}
@@ -209,12 +210,12 @@ globalThis.WaffleMessages = (() => {
     const C = K();
     if (!C) return [];
     const p = project(), unit = unitOf(), report = C.problemReport(p);
-    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length, !!globalThis.WaffleDRC?.message].join("|");
+    const key = [report.revision, report.stamp, state.domain, state.fab, state.waived, unit, p?.documents?.length, C.formatters()].join("|");
     if (problemCache.key === key && problemCache.project === p) return problemCache.rows;
     const prior = problemCache.project === p ? problemCache : null;
     if (!prior) {state.expandedPairs.clear(); state.selectedPair = null;}
     const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
-    const formats = !!globalThis.WaffleDRC?.message;
+    const formats = C.formatters();
     if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
       rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
@@ -351,7 +352,7 @@ globalThis.WaffleMessages = (() => {
     state.failedCheck = {
       host:h, project:h.project?.() || null, doc:h.doc?.() || null,
       rev:h.authoredRevision?.() ?? h.revision?.() ?? null,
-      wasUnavailable:state.detail === "DRC" && globalThis.WaffleDRCView?.status?.() === "DRC unavailable"
+      wasUnavailable:state.detail === "DRC" && K()?.status() === "DRC unavailable"
     };
     listenHost();
   }
@@ -362,7 +363,7 @@ globalThis.WaffleMessages = (() => {
     const stale = !h || h !== fc.host || (h.project?.() || null) !== fc.project || (h.doc?.() || null) !== fc.doc ||
       (h.authoredRevision?.() ?? h.revision?.() ?? null) !== fc.rev;
     const recovered = fromCheckEvent && fc.wasUnavailable && state.detail === "DRC" &&
-      globalThis.WaffleDRCView?.status?.() === null && !globalThis.WaffleStartPage?.isOpen?.();
+      K().status() === null && !globalThis.WaffleStartPage?.isOpen?.();
     if (!stale && !recovered) return false;
     state.failedCheck = null;
     state.status = state.detail === "DRC" ? STALE_DRC_STATUS : null;
@@ -844,10 +845,10 @@ globalThis.WaffleMessages = (() => {
   function displayedStatus() {
     syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && globalThis.WaffleDRCView?.status?.() === "Checking…") return "Checking…";
+      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status() === "Checking…") return "Checking…";
       return state.status;
     }
-    return state.domain !== "schematic" && !state.fab ? globalThis.WaffleDRCView?.status?.() || null : null;
+    return state.domain !== "schematic" && !state.fab ? K()?.status() || null : null;
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;

@@ -261,7 +261,7 @@ globalThis.WaffleDRCView = (() => {
     if (!K) return;
     const a = adapterFor(d);
     K.publish(d.id, "drc", shown.get(d.id) || EMPTY, a, {pending, unavailable});
-    K.publish(d.id, "drc-waived", waivedShown.get(d.id) || EMPTY, a);
+    K.publish(d.id, "drc-waived", waivedShown.get(d.id) || EMPTY, a, {waived: true});
     publishNetWide(d, pending, a);
   }
 

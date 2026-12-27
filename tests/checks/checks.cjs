@@ -17,7 +17,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 globalThis.WafflePref = {get: (k, d) => d};
 for (const m of ["i18n", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store", "eco",
-  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "erc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "pcb-text-rich", "pcb-text", "vectorize", "dfm", "insights", "insights-pcb", "insights-sch", "drc-fixes", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "erc-live", "drc-live", "drc-view"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 const K = WaffleChecks, A = Waffle, U = WaffleUndoStore, E = WaffleERC, R = WaffleRules;
 let passed = 0;
@@ -213,10 +213,59 @@ test("waived board violations are neither problems nor counted, and are listed o
   K.clear();
   const dv = {type: "clearance", ruleName: "Clearance", id: "t1", otherId: "t2", actual: .1, required: .2, limit: "min", at: [1, 1], title: "t1 ↔ t2"}, a = v => WaffleDRCFindings.fromDRC(v, "b");
   K.publish("b", "drc", [], a);
-  K.publish("b", "drc-waived", [{...dv, waived: {id: "w1", note: "ok"}}], a);
+  K.publish("b", "drc-waived", [{...dv, waived: {id: "w1", note: "ok"}}], a, {waived: true});
   assert.equal(K.violations({}).length, 0); assert.equal(K.summary({}).error, 0);
   assert.equal(K.violations({waived: true}).length, 1); assert.equal(K.violations({source: "drc-waived"}).length, 1);
+  assert.equal(K.violations({waived: "only"}).length, 1); assert.equal(K.problemReport({documents: []}).waived.length, 1);
   K.clear();
+});
+
+test("one text at several of its strokes keeps a problem for each, and any of them hides a hint about the text", () => {
+  K.clear();
+  const silk = slot => ({type: "silkToMask", ruleName: "Silk", id: "r1", actual: .05, required: .1, limit: "min", at: [1, 1], title: "R1", subject: {legendPrimitive: slot}});
+  const hint = WaffleInsightsFindings.fromInsight({check: "silk", kind: "pcb", severity: "tip", doc: "b", objects: ["r1"], at: [1, 1], message: "Silkscreen on a pad", key: "silk:r1"});
+  K.publish("b", "drc", [silk("reference/pad:0"), silk("reference/pad:1")], v => WaffleDRCFindings.fromDRC(v, "b"));
+  assert.equal(K.violations({merge: true}).length, 2);
+  assert.ok(K.shadowed(hint), "the hint names the text, not a stroke of it");
+  K.clear();
+  assert.ok(!K.shadowed(hint));
+});
+
+test("a waiver with no finding is stale once a run settles its check on the board, and not before", () => {
+  require("../../app/kernel/findings/waivers.js");
+  const waiver = check => ({id: check, key: WaffleFindings.keyOf(check, "R", ["kept"]), check, holds: "always", objects: ["kept"], geometry: {}});
+  const p = {documents: [{id: "b", kind: "pcb", name: "B", items: [{id: "kept", kind: "via"}], drcWaivers: ["layout.clearance", "layout.length", "layout.fab.minHole", "layout.retired"].map(waiver)}]};
+  const stale = () => { K.publish("b", "tick", [], x => x, {n: stale.n = (stale.n || 0) + 1}); return K.problemReport(p).stale.map(r => r.id).sort(); };
+  K.clear();
+  assert.deepEqual(stale(), []);
+  K.publish("b", "drc", [], x => x, {pending: true});
+  assert.deepEqual(stale(), [], "a check on its way settles nothing");
+  K.publish("b", "drc", [], x => x, {pending: false}); K.publish("b", "drc-net", [], x => x, {batch: false});
+  assert.deepEqual(stale(), ["layout.clearance", "layout.retired"], "online checking settles all but the net-wide checks");
+  K.publish("b", "drc-net", [], x => x, {batch: true});
+  assert.deepEqual(stale(), ["layout.clearance", "layout.length", "layout.retired"]);
+  K.publish("b", "dfm", [], x => x);
+  assert.deepEqual(stale(), ["layout.clearance", "layout.fab.minHole", "layout.length", "layout.retired"]);
+  K.clear();
+});
+
+test("the design rules tell the status, list what F8 steps through and write their findings in the user's unit", () => {
+  const view = WaffleDRCView, drc = globalThis.WaffleDRC;
+  const at = [1, 1], list = [{type: "width", at}, {type: "unrouted", at}, {type: "width"}, {type: "width", otherAt: at}];
+  try {
+    globalThis.WaffleDRCView = undefined;
+    assert.equal(K.status(), null, "nothing to tell before the check has loaded");
+    globalThis.WaffleDRCView = {status: () => "DRC unavailable", violations: () => list};
+    assert.equal(K.status(), "DRC unavailable");
+    const host = {docById: id => ({id, kind: id === "s" ? "schematic" : "pcb"})};
+    assert.deepEqual(K.navigable("b", host), [list[0], list[3]]);
+    assert.deepEqual(K.navigable("s", host), []);
+    globalThis.WaffleDRC = undefined;
+    assert.deepEqual([K.formatter("drc"), K.formatters()], [null, ""]);
+    globalThis.WaffleDRC = {message: (v, unit) => v.type + " " + unit};
+    assert.equal(K.formatter("drc")(list[0], "mil"), "width mil");
+    assert.equal(K.formatters(), "drc"); assert.equal(K.formatter("dfm"), null);
+  } finally { globalThis.WaffleDRCView = view; globalThis.WaffleDRC = drc; }
 });
 
 test("the status and Problems share an incremental report across documents, sources and waivers", () => {
@@ -745,7 +794,7 @@ test("shadows of hints are kept between publications and equal a fresh reading",
       const step = pick(["rule", "rule", "fab", "waived", "hints", "hints", "hints", "same rule", "clear rule", "clear fab", "other board"]);
       if (step === "rule") K.publish("b", "drc", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
       else if (step === "fab") K.publish("b", "dfm", many(fab), i => WaffleDFMFindings.fromDFM(i, "b", "preset"));
-      else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"));
+      else if (step === "waived") K.publish("b", "drc-waived", many(rule), v => WaffleDRCFindings.fromDRC(v, "b"), {waived: true});
       else if (step === "hints") K.publish("b", "insights", many(hint), WaffleInsightsFindings.fromInsight);
       // The same findings in a new list, as a check that ran again and found nothing new.
       else if (step === "same rule") { const was = K.violations({source: "drc", doc: "b"}).map(v => v.raw); K.publish("b", "drc", was.slice(), v => WaffleDRCFindings.fromDRC(v, "b")); }
@@ -783,7 +832,8 @@ require("../support/async-suite.cjs")(async () => {
       const host = {project:() => project, currentId:() => board.id, doc:() => project.documents[1]};
       globalThis.WaffleDRCInspector = {open:() => seen.push("inspect")};
       globalThis.WaffleDRCMarkers = {zoom:() => seen.push("zoom")};
-      globalThis.WaffleDRCView = {};
+      globalThis.WaffleDRCView = {focus() {}};
+      globalThis.WaffleLazy = {need: async () => {}, modules: () => []};
       const issue = {source:"drc", doc:board.id, raw:{at:[0,0]}};
       K.focus(host, issue);
       project = A.clone(p);
@@ -793,6 +843,7 @@ require("../support/async-suite.cjs")(async () => {
       await Promise.resolve();
       assert.deepEqual(seen, ["zoom", "inspect"]);
     } finally {
+      delete globalThis.WaffleLazy;
       globalThis.WaffleDRCInspector = inspector;
       globalThis.WaffleDRCMarkers = markers;
     }

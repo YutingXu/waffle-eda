@@ -116,6 +116,7 @@ SOURCES = [
     ("app/packages/fab-outputs/fab-presets.js", "fab", "literals"),
     ("app/packages/fab-outputs/fab-presets-start.js", "fab", "literals"),
     ("app/packages/dfm-dfa/dfm.js", "dfm", "literals"),
+    ("app/packages/dfm-dfa/dfm-live.js", "dfm", "literals"),
     ("app/packages/thermal/thermal-view.js", "thermal", "literals"),
     ("app/packages/thermal/thermal.js", "thermal", "literals"),
     ("app/packages/si/si.js", "si", "literals"),
