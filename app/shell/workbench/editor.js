@@ -1981,8 +1981,8 @@
     queueMicrotask(()=>{
       shortcutTitlesPending=false;
       syncSplitTitles(true);syncToolTitles(true);syncUnits();syncUnsavedTitle();pcbEdit?.sync?.();
-      // A lazy module's command changes no key that Properties names, so what is shown can stand.
-      const keys=WaffleKeymap.revision;inspect(keys===shownKeys);shownKeys=keys;
+      // A lazy module's command changes no key that Properties names, so what is shown stands.
+      if(shownKeys!==WaffleKeymap.revision){shownKeys=WaffleKeymap.revision;inspect();}
     });
   });
   const isCopperLayer=k=>WaffleLayers.index(k)>=0;

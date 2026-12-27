@@ -943,10 +943,11 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-cad-well) > :where(img) {display:block;max-inline-size:100%;max-block-size:100%;object-fit:contain}
 :is(.ui-cad-well) > :where(canvas,svg) {display:block;inline-size:100%;block-size:auto}
 /* A drawing in a well takes the well's ink, as its empty state does: --canvas-ink on the canvas face, --sheet-ink on
-   paper, as --ink and as currentColor, so a symbol or footprint reads in every theme. The well is positioned, so its
-   overlay label (K.overlayLabel, appended to the well) sits in its end corner on its own surface, in the theme's ink. */
-:is(.ui-cad-well) > :where(canvas,svg) {--ink:var(--canvas-ink);color:var(--canvas-ink)}
-:is(.ui-cad-well)[data-face=paper] > :where(canvas,svg) {--ink:var(--sheet-ink);color:var(--sheet-ink)}
+   paper, as --ink, --muted and currentColor, so a symbol, a footprint and their labels read in every theme. The well
+   is positioned, so its overlay label (K.overlayLabel, appended to the well) sits in its end corner on its own
+   surface, in the theme's ink. */
+:is(.ui-cad-well) > :where(canvas,svg) {--ink:var(--canvas-ink);--muted:var(--canvas-ink);color:var(--canvas-ink)}
+:is(.ui-cad-well)[data-face=paper] > :where(canvas,svg) {--ink:var(--sheet-ink);--muted:var(--sheet-ink);color:var(--sheet-ink)}
 
 /* Compact hairline-divided metric strip under a live preview or analysis map (no boxes inside boxes). */
 :is(.ui-stat-grid) {

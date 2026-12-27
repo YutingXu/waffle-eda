@@ -22,7 +22,7 @@
 .lib-ws-insp {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:auto}
 .lib-ws-insp > .lib-inspector-body {padding:var(--s-8)}
 /* A tab beside both side bars in a small window: the inspector goes under the table. */
-@container (max-width:559px) {
+@container (max-width:699px) {
   .lib-ws-inner {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,45%)}
   .lib-ws-inner > .ui-splitter {display:none}
   .lib-ws-insp {border-block-start:1px solid var(--line)}

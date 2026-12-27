@@ -1026,7 +1026,7 @@ globalThis.WaffleCatalogue = (() => {
       const name = el("span", null, "ui-row-text library-name");
       name.append(el("span", variant?.label || def.name, "ui-row-title"), el("span", variant ? variant.description : subtitle(def, target), "ui-row-detail"));
       if (variant) name.append(el("span", variant.context, "visually-hidden"));
-      name.title = variant ? [variant.label, variant.description].filter(Boolean).join(" · ") : def.name;
+      name.title = (variant ? [variant.label, variant.description] : [def.name, subtitle(def, target)]).filter(Boolean).join(" · ");
       const r = rec(def), f = r.f, tags = el("span", null, "ui-row-meta cat-tags");
       const lifeBadge = el("span", lifeLabel(r.state), "ui-badge cat-tag"), tone = lifeTone(r.state);
       if (tone) lifeBadge.dataset.tone = tone;

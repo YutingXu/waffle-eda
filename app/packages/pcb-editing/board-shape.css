@@ -13,8 +13,6 @@
 .bsh-hole {fill:var(--canvas-bg);stroke:var(--muted);stroke-width:1.2}
 .bsh-gap {fill:none;stroke:var(--danger);stroke-width:2}
 .bsh-gap-line {stroke:var(--danger);stroke-width:1.5;stroke-dasharray:4 3}
-.bsh-dim-line {stroke:var(--muted);stroke-width:1;opacity:.8}
-.bsh-dim-txt {fill:var(--muted);font-family:var(--mono);font-size:10px}
 .bsh-origin {stroke:var(--accent);stroke-width:1.2;fill:none}
 .bsh-caption {color:var(--muted);font-size:var(--fs-11);text-align:center;margin:0;font-variant-numeric:tabular-nums}
 .bsh-notice-box:empty {display:none}

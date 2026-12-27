@@ -103,6 +103,7 @@ body.gerber-viewer-mode #status-more {
   display: grid;
   place-items: center;
   padding: var(--s-24);
+  background: var(--surface);
   pointer-events: none;
 }
 

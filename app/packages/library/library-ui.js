@@ -1139,7 +1139,6 @@ globalThis.WaffleLibraryDockUI = (() => {
     const sourceBar = el("div", "lib-source-bar");
     const sourceSel = k.select([], {label: "Library source"});
     sourceSel.classList.add("lib-source");
-    sourceSel.title = "Show this project's components or a library source";
     const addBtn = k.iconButton("plus", "Add library");
     const openTabBtn = k.iconButton("book", "Open full Library tab", {
       run: () => openWorkspace(P.selected ? currentDefinition(P.selected) : null, P.lib)

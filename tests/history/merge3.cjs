@@ -144,6 +144,11 @@ function run() {
     const n = M.merge(base, o2, t2);
     assert.equal(n.conflicts.length, 1); assert.deepEqual(n.conflicts[0].path, ["name"]);
     assert.equal(M.resolve(n, {c1: "theirs"}).name, "B");
+    // A choice reads names, not stored IDs: a document's own field, and the part that a variant lists.
+    const link = part(base, r1).link || part(base, r1).id, id = "0190a5e0-0000-7000-8000-000000000001";
+    const named = (board, comment) => { const p = clone(base); pcb(p).name = board; p.variants = [{id, name: "Lite", parts: {[link]: {comment}}}]; return p; };
+    assert.deepEqual(M.merge(named("Main", ""), named("Ours", "1k"), named("Theirs", "2k")).conflicts.map(c => [c.label, c.fields]).sort(),
+      [["documents › Ours › name", null], ["variant Lite", [`parts.${r1}.comment`]]]);
   }
   // 5. The driver entry point and the file layout (the editor's serializer, byte for byte).
   {

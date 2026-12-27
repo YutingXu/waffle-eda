@@ -29,8 +29,9 @@
 .rules-editor .rules-help { color: var(--muted); margin: 2px 0 8px; line-height: round(1.45em, 1px); }
 .rules-note { display: block; color: var(--muted); font-size: var(--fs-11); grid-column: 2; }
 .rules-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-.rules-form { display: grid; grid-template-columns: minmax(150px, max-content) minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 6px 0 8px; }
+.rules-form { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 6px 0 8px; }
 .rules-field { display: contents; }
+.rules-field > .rules-field-label { min-inline-size: 150px; }
 .rules-field-label { color: var(--muted); }
 .rules-field > input:not([type=checkbox]), .rules-field > select { width: min(360px, 100%); }
 .rules-field > input[type=checkbox] { justify-self: start; }

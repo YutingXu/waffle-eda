@@ -29,7 +29,7 @@
     c.width=220*ratio; c.height=150*ratio;
     const g=c.getContext("2d"), PCB=d.kind==="pcb" && WafflePCBAppearance, m=WaffleMinimap.mapping(d);
     const tokens=getComputedStyle(document.documentElement), color=(n,fallback) => tokens.getPropertyValue(n).trim() || fallback;
-    const ink=layer => PCB ? PCB.color(layer || "Top") : color("--muted","#9a9a9a");
+    const ink=layer => PCB ? PCB.color(layer || "Top") : getComputedStyle(document.querySelector(".cam-minimap-base")).color;
     g.setTransform(ratio,0,0,ratio,0,0);
     g.fillStyle=PCB ? PCB.system.workspace : color("--canvas-bg","#202020"); g.fillRect(0,0,220,150);
     function path(points) {
@@ -207,9 +207,9 @@
         assert(baseJobs()===0,"A certified finite schematic edit skips base work");
         compare("Finite schematic metadata leaves the base alone","reuse");
         theme(); compare("A motion or density change leaves the sheet bitmap alone","reuse");
-        document.documentElement.style.setProperty("--muted","#7a8a9a"); theme();
+        document.documentElement.style.color="#7a8a9a"; theme();
         compare("A new sheet ink refreshes the base","full");
-        document.documentElement.style.removeProperty("--muted"); theme(); drain(idle);
+        document.documentElement.style.color=""; theme(); drain(idle);
         line.points[0][0]+=4; WaffleUndoStore.touch(project); change("change");
         // Run the explicit visible paint before the pending journal can offer a complete cursor.
         compare("Unrecorded edit falls back safely","full",()=>WaffleMinimap.repaint());

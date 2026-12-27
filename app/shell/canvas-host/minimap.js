@@ -13,7 +13,8 @@ globalThis.WaffleMinimap = (() => {
 
   const token = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
   // The theme colours a sheet's bitmap reads. A board's come from WafflePCBAppearance, which has its own event.
-  const sheetTokens = () => token("--canvas-bg") + "|" + token("--muted");
+  const sheetInk = () => getComputedStyle(base).color;
+  const sheetTokens = () => token("--canvas-bg") + "|" + sheetInk();
 
   const union = (a,b) => !a ? b : !b ? a : [Math.min(a[0],b[0]), Math.min(a[1],b[1]), Math.max(a[2],b[2]), Math.max(a[3],b[3])];
   const sameBounds = (a,b) => a===b || !!a && !!b && a.every((v,n) => v===b[n]);
@@ -62,7 +63,7 @@ globalThis.WaffleMinimap = (() => {
     }
   }
   function paintItems(ctx, items, m, pcb, hidden) {
-    const muted = pcb ? null : token("--muted") || "#9a9a9a";
+    const muted = pcb ? null : sheetInk();
     const ink = pcb ? l => pcb.color(l || "Top") : () => muted;
     const alpha = pcb ? l => pcb.layerAlpha?.(l) ?? 1 : () => 1;
     ctx.lineCap = "round";

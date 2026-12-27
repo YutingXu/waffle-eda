@@ -37,13 +37,13 @@
 .rp-svg {width:100%;height:100%;display:flex}
 .rel-thumb:has(.rp-gerber,.rp-plot) {background:var(--canvas-bg)}
 .rp-svg svg {width:100%;height:100%}
-.rp-gerber .rp-outline {stroke:var(--muted);stroke-width:.25}
+.rp-gerber .rp-outline {stroke:var(--canvas-ink);stroke-width:.25}
 .rp-gerber .rp-c {fill:var(--canvas-bg)}
 .rp-gerber .rp-cs {stroke:var(--canvas-bg)}
 .rp-plot .rp-top {fill:var(--accent)}
 .rp-plot .rp-bot {fill:none;stroke:var(--warning);stroke-width:.3}
 .rp-paper {background:var(--paper)}
-.rp-note {color:var(--muted);font-size:var(--fs-11);padding:var(--s-8);text-align:center;line-height:var(--lh)}
+.rp-note {color:var(--canvas-ink);font-size:var(--fs-11);padding:var(--s-8);text-align:center;line-height:var(--lh)}
 .rp-table {width:100%;height:100%;border-collapse:collapse;background:var(--panel);color:var(--ink);font-size:var(--fs-10);table-layout:fixed;align-self:flex-start}
 .rp-table th {background:var(--panel-head);color:var(--muted);font-weight:var(--fw-medium);text-align:left}
 .rp-table th,.rp-table td {padding:2px var(--s-6);border-block-end:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
