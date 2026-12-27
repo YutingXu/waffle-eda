@@ -463,7 +463,10 @@ globalThis.WaffleLivePourClient = (() => {
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options},progress);
     return {refill, check, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
-  async function check(doc, defs, project, still, {copy,keep,...options}, session) {
+  // drag (optional): {on(), over()}, whether objects are dragged now, and a promise of the end of it. A drag moves them in the
+  // document itself and no journal says so: a board copied then would hold them where they were never left. So it is
+  // copied with nothing in the hand, and from the start when a drag began meanwhile.
+  async function check(doc, defs, project, still, {copy,keep,drag,...options}, session) {
     if (!session?.worker?.running() && !globalThis.WaffleDRCWorkerSource) await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
     // The worker's source text (10 MiB) is let go once a worker has it: a check whose worker is not running (the
@@ -479,8 +482,16 @@ globalThis.WaffleLivePourClient = (() => {
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));
-    try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
-    finally {if (!session) client.close();}
+    try {
+      for (;;) {
+        let began = false;
+        const copying = () => still() && !(began = !!drag?.on());
+        try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,copying,{...options,preferences});}
+        catch (error) {if (!began || !error.cancelled) throw error;}   // silent: asked again
+        await drag.over();
+        if (!still()) throw moved();
+      }
+    } finally {if (!session) client.close();}
   }
   return Object.freeze({create,check,versionsFor,sameVersions});
 })();

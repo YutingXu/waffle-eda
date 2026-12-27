@@ -96,5 +96,23 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(found(r), await fresh());
     b.client.close();
   }
+  { // A drag moves objects in the document itself, which the journal does not tell. The board is copied with nothing in the hand.
+    const w = open(), session = {worker: w.client}, k = doc.items.findIndex(i => i.id === "t3"), item = doc.items[k];
+    let lifted = false, dropped = [], begins = null;
+    const lift = () => { lifted = true; doc.items[k] = {...item, points: item.points.map(([x, y]) => [x + .5, y])}; };
+    const putBack = () => { lifted = false; doc.items[k] = item; for (const done of dropped.splice(0)) done(); };
+    const drag = {on: () => { if (begins && !--begins.left) { begins = null; lift(); } return lifted; }, over: () => new Promise(done => dropped.push(done))};
+    const ask = () => {
+      const version = U.documentVersions(doc, project, true), outer = [version.floor, version.outer, version.project, version.library].join("/");
+      return WaffleLivePourClient.check(doc, defs, project, () => true, {operation: "online", version, outer, checkPours: true, seedOnline: true, budget: 30, drag}, session);
+    };
+    const back = async answer => { for (let n = 0; !dropped.length && n < 2000; n++) await new Promise(done => setImmediate(done)); putBack(); return found(await answer); }, want = await fresh();
+    lift();
+    assert.deepEqual(await back(ask()), want, "asked for in a drag that is taken back");
+    begins = {left: 2}; w.client.close();
+    assert.deepEqual(await back(ask()), want, "a drag that begins while the board is copied");
+    assert.deepEqual(found(await ask()), want, "and the copy is the board as it is");
+    w.client.close();
+  }
   console.log("drc-worker-cancel: a cancelled check ends at its next step, and the next one finds what a new worker finds");
 });

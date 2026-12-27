@@ -311,6 +311,12 @@ globalThis.WaffleDRCView = (() => {
   function stopJob(d, state = checks.get(d)) {
     if (state?.job) {state.job = null; sessions.get(d)?.worker?.cancel();}
   }
+  // The editor's drag, for the copy of the board that the worker is sent.
+  const drag = {on:() => !!host?.drag?.()?.before, async over() {
+    while (drag.on()) await new Promise(done => {
+      const offs = ["move-end", "replace"].map(event => host.on(event, () => {for (const off of offs) off?.(); done();}));
+    });
+  }};
   // Both commands use this board's journal-backed mirror. A newer command cancels the
   // older request; a late reply cannot publish to a replacement board.
   function workerCheck(d, operation, options = {}, eligible = () => true) {
@@ -331,7 +337,7 @@ globalThis.WaffleDRCView = (() => {
       const journal = journalVersion(d), version = viewVersion(d, journal), session = sessionFor(d);
       const encPayload = operation === "batch" || operation === "report" ? globalThis.WaffleMCADStep?.sendable(d) : null;
       const ask = have => WaffleLivePourClient.check(d,host.defs(),project,still,
-        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
+        {operation,version:journal,outer:boardOuter(version,key),budget,keep:session.keep,drag,have,shorts:false,unrouted:false,...(encPayload ? {enclosure:encPayload} : null),...options},session);
       const have = operation === "online" ? identities.get(d)?.mark : undefined, checked = await ask(have);
       return whole(d, checked, have) ?? ask();
     };
