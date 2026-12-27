@@ -11,6 +11,8 @@
 //    Automatic Efficiency mode (app/kernel/runtime/power.js) otherwise sets <html data-efficient> and turns
 //    motion, coasting and decorative transitions off. A suite that covers battery or Efficiency mode
 //    sets general.efficiency, or redefines navigator.getBattery in its own init script (it runs later).
+//  - a page opened from disk may read its own files (--allow-file-access-from-files), so that its workers start. In the
+//    desktop hosts they do; without it Chromium refuses their importScripts, and the page says that its services stopped.
 // Playwright already pins the colour scheme (light), reduced motion (no-preference), forced colours
 // (none), the viewport (1280 x 720) and the device scale factor (1), whatever the host's settings.
 //  - packed rows guarded (packed-mirror.cjs): a bundled worker that holds a board packed refuses a
@@ -41,6 +43,9 @@ function contextOptions(options) {
   return result;
 }
 
+const FILES = "--allow-file-access-from-files";
+const launchOptions = (options = {}) => ({...options, args: [...new Set([...(options.args || []), FILES])]});
+
 function pinContext(context) {
   if (!context || context[PINNED]) return context;
   context[PINNED] = Promise.all([context.addInitScript(mainsPower), context.addInitScript(guardWorkers, prelude)]);
@@ -67,9 +72,9 @@ function pinType(type) {
   if (!type || type[PINNED]) return type;
   type[PINNED] = true;
   const launch = type.launch.bind(type), persistent = type.launchPersistentContext?.bind(type);
-  type.launch = async (...args) => pin(await launch(...args));
+  type.launch = async (options, ...rest) => pin(await launch(launchOptions(options), ...rest));
   if (persistent) type.launchPersistentContext = async (dir, options, ...rest) =>
-    pinnedContext(await persistent(dir, contextOptions(options), ...rest));
+    pinnedContext(await persistent(dir, launchOptions(contextOptions(options)), ...rest));
   return type;
 }
 

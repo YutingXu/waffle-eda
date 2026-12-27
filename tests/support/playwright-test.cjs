@@ -48,7 +48,7 @@ async function pins() {
   const {pw, trace} = load();
   assert.deepEqual(plain({...pw.DEFAULTS}), {locale: "en-US", timezoneId: "UTC"});
   assert.equal(typeof pw.devices, "object", "the rest of playwright-core is passed through");
-  const browser = await pw.chromium.launch({headless: true});
+  const files = ["--allow-file-access-from-files"], browser = await pw.chromium.launch({headless: true});
   assert.equal(pw.pin(browser), browser, "pinning twice keeps the browser");
 
   const bare = await browser.newContext();
@@ -63,9 +63,9 @@ async function pins() {
   assert.equal(page.context.scripts.length, 2);
 
   const persistent = await pw.chromium.launchPersistentContext("/profile", {headless: true});
-  assert.deepEqual(plain(persistent.options), {headless: true, locale: "en-US", timezoneId: "UTC"}, "persistent contexts are pinned");
+  assert.deepEqual(plain(persistent.options), {headless: true, args: files, locale: "en-US", timezoneId: "UTC"}, "persistent contexts are pinned");
   assert.equal(persistent.scripts.length, 2);
-  assert.deepEqual(plain(trace.filter(row => row[0] === "launch")), [["launch", {headless: true}]], "launch options are unchanged");
+  assert.deepEqual(plain(trace.filter(row => row[0] === "launch")), [["launch", {headless: true, args: files}]], "a page may read its own files, and the other launch options are unchanged");
 
   // The first init script reports a charging battery, so Automatic Efficiency mode stays off.
   class Navigator {}
