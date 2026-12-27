@@ -12,8 +12,8 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
-  "translator-adapters", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "export-easyeda", "export-easyeda-standard",
-  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "layout-transplant",
+  "translator-adapters", "translator-exports", "translators", "zip", "fab-outputs", "ipc2581", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
+  "export-easyeda-pro", "altium-export", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "body-models", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, a + " differs from " + b);
@@ -449,5 +449,38 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   // A copy that is cut loose keeps the picture.
   const one = open(saved), part = by(one.doc, "flipped"), loose = {...A.pcbMirror.standalone(one.project.library.find(d => d.id === part.def), new Map(one.project.library.map(d => [d.id, d]))), id: "loose"};
   assert.equal(loose.mirrorOf, undefined); one.project.library.push(loose); part.def = "loose"; same(drawn(one), WANT, "cut loose");
+}
+// The board writers and 3D: KiCad names each model where Waffle draws it (KiCad turns the models of a footprint on the
+// bottom about X), and the report says what no file holds.
+{
+  const plate = {...A.sheet("pcb", "Plate"), outline: [[0, 0], [2, 0], [2, 1], [0, 1]]}, stepText = WaffleSTEP.export({name: "Plate", documents: [plate], library: []}, plate, {components: false});
+  const pads = [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], doc = {...A.sheet("pcb", "Models"), outline: [[0, 0], [60, 0], [60, 60], [0, 60]]}, project = {...A.project("Models"), documents: [doc]};
+  const body = {type: "step", side: "Top", ownerSide: "Top", sourceRecord: "s", modelId: "m", at: [1, -.5], angle: 25, dz: .4, minZ: 0, maxZ: 2, rotation: [10, 0, 15], rings: []};
+  project.library = [{id: "named", name: "Named", prefix: "U", footprint: {name: "Named", pads, shapes: [], model3d: {file: "NAMED.step", stepText, offset: [.5, 1, .2], rotation: [0, 0, 30]}}},
+    {id: "body", name: "Body", prefix: "U", footprint: {name: "Body", pads, shapes: [], bodyModels: [{id: "m", name: "m", file: "BODY.step", stepText}], bodies3d: [body]}},
+    {id: "drawn", name: "Drawn", prefix: "U", footprint: {name: "Drawn", pads, shapes: [], bodies3d: [{...body, type: "extruded", rings: [[[-1, -1], [1, -1], [1, 1]]]}]}}];
+  const put = (def, x, angle, more) => { const part = {id: "p" + doc.items.length, kind: "part", def, ref: "U" + doc.items.length, value: "", x, y: 20, angle, layer: "Top", pinNets: {}, ...more}; doc.items.push(part); return part.id; };
+  for (const def of ["named", "body"]) for (const [k, how] of ["", "flip", "mirror", "flip mirror"].entries()) {
+    const id = put(def, 6 + 12 * k, [0, 30, 75, 140][k], /mirror/.test(how) ? {mirror: true} : {});
+    if (/flip/.test(how)) WaffleBoardEdit.flip(doc, project, [id]);
+  }
+  put("named", 50, 20, {layer: "Bottom", model3d: {offset: [1, 2, .3], rotation: [5, 0, 30], flip: "y", placed: true}});
+  const kicad = WaffleTranslators.export("kicad", project, {scope: "document", documentId: doc.id}), tree = WaffleSexpr.parse(kicad.files[0].text), S3 = WaffleSTEP;
+  const mul = (m, p) => [0, 1, 2].map(k => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]), spots = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const shown = S3.model(project, doc, {}), X = WaffleSexpr, numbers = (node, key) => X.one(X.one(node, key), "xyz").slice(1).map(Number);
+  const prints = X.all(tree, "footprint"); assert.equal(prints.length, doc.items.length);
+  for (const [k, print] of prints.entries()) {
+    const part = shown.parts.find(p => p.id === doc.items[k].id), bottom = X.val(print, "layer") === "B.Cu", [x, y, turned = 0] = X.one(print, "at").slice(1).map(Number), [m, more] = X.all(print, "model");
+    assert.equal(more, undefined); assert.equal(m[1], k > 3 && k < 8 ? "BODY.step" : "NAMED.step");
+    const inner = S3.eulerPlacement(numbers(m, "offset"), numbers(m, "rotate").map(v => -v)).matrix, c = Math.cos(turned * Math.PI / 180), s = Math.sin(turned * Math.PI / 180);
+    for (const spot of spots) {
+      const [u, v, w] = mul(inner, spot), [a, b, z] = bottom ? [u, -v, -w] : [u, v, w], at = mul(part.matrix, mul(part.model.placement.matrix, spot));
+      [x + c * a - s * b, -y + s * a + c * b, (bottom ? shown.board.z0 : shown.board.z1) + z].forEach((value, i) => near(at[i], value, .06));   // KiCad seats a part on the copper
+    }
+  }
+  put("drawn", 6, 0); doc.bodies3d = [{...body, type: "extruded", rings: [[[-1, -1], [1, -1], [1, 1]]]}];
+  const said = id => Object.fromEntries(WaffleTranslators.export(id, project, {scope: "document", documentId: doc.id}).report.kinds.filter(k => /^3D/.test(k.kind)).map(k => [k.kind, [k.kept, k.approximated, k.dropped]]));
+  assert.deepEqual(said("kicad"), {"3D model": [0, 9, 0], "3D body": [0, 0, 2]});
+  for (const id of ["eagle", "easyeda"]) { const {"3D model": models, "3D body": bodies} = said(id); assert.ok(models[2] > 0 && bodies[2] > 2, id); assert.equal(models[0] + bodies[0], 0); }
 }
 console.log("mirrored-part-exports: ok");
