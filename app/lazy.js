@@ -478,6 +478,14 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAssembly", {scripts: ["packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings"]});
   register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
   register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup", "WafflePartModels"]});
+  // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
+  register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleJobs"]});
+  register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
+  register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
+  register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleUIKit"]});
+  register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleUIKit"]}, ["publish-interface"]);
+  register("WaffleAssemblyUI", {scripts: ["packages/assemblies/assembly-view.js", "packages/assemblies/assembly-ui.js"], css: ["packages/assemblies/assembly.css"], deps: ["WaffleAssemblySource", "WaffleAssemblyFace", "WaffleDocViews", "WaffleUIKit"]},
+    ["assembly", "assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"]);
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");
   on(["WaffleBlocks"], "blocks");

@@ -669,8 +669,15 @@ declare var WaffleAltiumLibraryExport: WaffleGen<"WaffleAltiumLibraryExport">; /
 declare var WaffleAltiumRecords: WaffleGen<"WaffleAltiumRecords">; // app/shared/parsers/altium-records.js
 declare var WaffleAskUI: WaffleGen<"WaffleAskUI">; // app/packages/ai-assistant/ai-ui.js
 declare var WaffleAssembly: WaffleGen<"WaffleAssembly">; // app/packages/assemblies/assembly.js
+declare var WaffleAssembly3D: WaffleGen<"WaffleAssembly3D">; // app/packages/assemblies/assembly-3d.js
+declare var WaffleAssemblyDialogs: WaffleGen<"WaffleAssemblyDialogs">; // app/packages/assemblies/assembly-dialogs.js
+declare var WaffleAssemblyFace: WaffleGen<"WaffleAssemblyFace">; // app/packages/assemblies/assembly-face.js
 declare var WaffleAssemblyFit: WaffleGen<"WaffleAssemblyFit">; // app/packages/assemblies/assembly-fit.js
+declare var WaffleAssemblyJobs: WaffleGen<"WaffleAssemblyJobs">; // app/packages/assemblies/assembly-jobs.js
 declare var WaffleAssemblyRelease: WaffleGen<"WaffleAssemblyRelease">; // app/packages/assemblies/assembly-release.js
+declare var WaffleAssemblySource: WaffleGen<"WaffleAssemblySource">; // app/packages/assemblies/assembly-source.js
+declare var WaffleAssemblyUI: WaffleGen<"WaffleAssemblyUI">; // app/packages/assemblies/assembly-ui.js
+declare var WaffleAssemblyView: WaffleGen<"WaffleAssemblyView">; // app/packages/assemblies/assembly-view.js
 declare var WaffleAutoWire: WaffleGen<"WaffleAutoWire">; // app/packages/schematic-authoring/auto-wire.js
 declare var WaffleBars: WaffleGen<"WaffleBars">; // app/shell/workbench/bars.js
 declare var WaffleBoardEdit: WaffleGen<"WaffleBoardEdit">; // app/kernel/model/board-edit.js

@@ -384,6 +384,13 @@ MODULES = ModuleTable({
     # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
     "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
+    "project-selection": _app("kernel/model/project-selection", "revision-store"),
+    "revisions": _app("packages/history-diff-merge/revisions", "project-selection", "variants"),  # board revisions: loaded with every command (read-only gate)
+    # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).
+    "assembly": _app("packages/assemblies/assembly", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry"),
+    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "collision-3d", "geometry-material", "part-models"),
+    "assembly-release": _app("packages/assemblies/assembly-release", "assembly", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"),
+    "assembly-jobs": _app("packages/assemblies/assembly-jobs", "jobs", "assembly", "format-2-closure", "format-2-models"),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),

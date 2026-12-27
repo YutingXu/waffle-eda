@@ -178,9 +178,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
     if (row.type === "mate") fail("try.id: " + quote(id) + " is a connection. Name a board source or an installed board.");
     apply(copy, {op: variant !== undefined ? "set" : "update_revision", id: row.type === "instance" && revision !== undefined ? row.source : row.id,
       ...(revision !== undefined && {revision, ...(row.type === "instance" && {instances: [row.id]})}), ...(variant !== undefined && {variant})}, "try");
-    const after = S.report(copy, children), has = list => new Set(list.map(f => f.key)), was = has(before.findings), now = has(after.findings);
-    return {complete: before.complete && after.complete, changes: S.changes(before, after),
-      findings: {new: after.findings.filter(f => !was.has(f.key)), gone: before.findings.filter(f => !now.has(f.key))}};
+    const {complete, changes, added, gone} = S.compare(before, S.report(copy, children));
+    return {complete, changes, findings: {new: added, gone}};
   }
   function report(a, ctx) {
     if (a.attempt && (a.section === "clearance" || a.gap !== undefined)) fail("try: It compares the contacts and connections, not the clearance. Leave out " + (a.gap !== undefined ? "gap" : "section clearance") + ", or change the product and ask for section clearance.");

@@ -1,0 +1,2 @@
+/* Layout of the Assembly tab only. No colour, no face of a control. */
+.asm {flex:1 1 auto;display:flex;flex-direction:column;inline-size:100%;block-size:100%;min-block-size:0;min-inline-size:0;background:var(--surface)}

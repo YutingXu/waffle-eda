@@ -18,6 +18,9 @@ OMIT = {"engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-
         "shell/prefs-theme-i18n/theme.js"}   # the page's preferences come with the work (release-session.js settings, drc-worker.js)
 FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
+# What the worker of the Assembly tab loads: with the first call, and with the first that needs it (assembly-jobs.js needs).
+ASSEMBLY = {"assembly-jobs": ("findings", "assembly-jobs"), "assembly-fit": ("assembly-fit", "mcad-step", "panel"),
+            "assembly-release": ("assembly-release", "calculations", "assembly-fit", "mcad-step", "odb")}
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
 CAM_OPEN = (
     ".gbr", ".gtl", ".gbl", ".gts", ".gbs", ".gto", ".gbo", ".gtp", ".gbp", ".gko",
@@ -95,12 +98,15 @@ def build():
             if row[direction]:
                 roots.update(row["modules"][direction])
     dependencies = {}
-    for root in sorted(roots):
-        files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
+    for root, names in sorted({**{root: (root,) for root in roots}, **ASSEMBLY}.items()):
+        files = (path.relative_to(APP).as_posix() for _, path in resolve(names) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
-    # The release's worker speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["release"] = ["shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("release-jobs") if name != "packages/fab-outputs/print.js")]
+    # The workers of a release and of the Assembly tab speak the page's language.
+    dependencies["assembly-jobs"].insert(0, "shell/prefs-theme-i18n/i18n-core.js")
+    dependencies["release"] = ["shell/prefs-theme-i18n/i18n-core.js", *dependencies.pop("release-jobs")]
+    # PDF pages are drawn by the page (print.js needs its fonts and images), or not at all in the release of a product.
+    for root in ("release", "assembly-release"):
+        dependencies[root].remove("packages/fab-outputs/print.js")
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",

@@ -389,6 +389,11 @@ globalThis.WaffleAssembly = (() => {
     }
     return out;
   }
+  // Two reports of one product: the rows that changed, and the findings that came and went.
+  function compare(before, after) {
+    const keys = r => new Set(r.findings.map(f => f.key)), was = keys(before), now = keys(after);
+    return {complete: before.complete && after.complete, changes: changes(before, after), added: after.findings.filter(f => !was.has(f.key)), gone: before.findings.filter(f => !now.has(f.key))};
+  }
   // The whole path of one contact: its joined net (null when it has none), every row on the path, open ones too, and
   // the harness parts on it: [{mate, part}].
   function trace({rows, nets}, instance, contact) {
@@ -545,6 +550,6 @@ globalThis.WaffleAssembly = (() => {
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label};
   }
-  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, select, report, changes, trace, edit});
+  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, select, report, changes, compare, trace, edit});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly;

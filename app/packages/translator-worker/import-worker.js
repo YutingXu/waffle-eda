@@ -55,12 +55,13 @@
     take(value?.bytes);
     for (const file of [...value?.files || [], ...value?.archives || []]) take(file.bytes ?? file.data);
     for (const file of value?.provenance?.files || []) take(file.bytes);
-    for (const part of value?.provenance?.mechanical?.mesh?.parts || []) {
+    for (const part of [...value?.provenance?.mechanical?.mesh?.parts || [], ...value?.parts || []]) {
       take(part.positions); take(part.indices); take(part.normals);
     }
     return [...buffers];
   }
-  const answer = (id, value) => self.postMessage({type: "result", id, value}, transfers(value));
+  // An answer of the Assembly tab's worker is {value} or {refused}.
+  const answer = (id, value) => self.postMessage({type: "result", id, value}, transfers(value?.value ?? value));
   function inputBytes(buffer) {
     const view = ArrayBuffer.isView(buffer) ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) :
       buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : null;
@@ -86,6 +87,13 @@
   function releaseWork(work, job, progress) {
     if (work === "release.freeze") modules(["revision-store"]);
     return journalled(release.project(), () => release.compute(work, job, progress), release.sameRecord(job.revision));
+  }
+  // The worker of the Assembly tab holds the boards of a product (assembly-jobs.js). They are several designs, and only
+  // read, so none of them is the journal's.
+  function takeAssembly(part) { modules(["assembly-jobs"]); settings = part.settings; apply(); WaffleAssemblyJobs.take(part); }
+  function assemblyWork(work, job, progress) {
+    modules(WaffleAssemblyJobs.needs(work));
+    return WaffleAssemblyJobs.compute(work, job, progress);
   }
   function translate(data, progress) {
     negation = data.negation; letterText();
@@ -128,9 +136,9 @@
   }
   self.onmessage = ({data: {type, id, part, work, job}}) => {
     try {
-      if (type === "init") { take(part); self.postMessage({type: "more", id}); return; }
+      if (type === "init") { if (part.assembly) takeAssembly(part); else take(part); self.postMessage({type: "more", id}); return; }
       const progress = value => self.postMessage({type: "progress", id, value});
-      answer(id, work === "translate" ? translate(job, progress) : releaseWork(work, job, progress));
+      answer(id, work === "translate" ? translate(job, progress) : work.startsWith("assembly.") ? assemblyWork(work, job, progress) : releaseWork(work, job, progress));
     } catch (error) {
       const code = error?.code;
       self.postMessage({type: "error", id, ...(typeof code === "string" && {code}),

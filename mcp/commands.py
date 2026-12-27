@@ -54,9 +54,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
-    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "assembly": _mod("packages/assemblies/assembly", "project-selection", "variants", "multichannel", "erc", "mask-openings", "geometry", optional=False),
-    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -484,6 +481,8 @@ COVERAGE = {
     "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
+    "assembly": (T, "assembly_report"), "assembly-add-board": (T, "edit_assembly"), "assembly-connect": (T, "edit_assembly"), "assembly-copy-pairing": (T, "edit_assembly"),
+    "assembly-review-update": (T, "assembly_report"), "assembly-locate": (T, "edit_assembly"), "assembly-release": (T, "release_assembly"), "publish-interface": (C, "publish_interface"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),

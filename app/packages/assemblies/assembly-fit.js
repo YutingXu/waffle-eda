@@ -5,6 +5,7 @@
 //   poses(product, children)                          -> {matrices: Map(instance -> 16 numbers, column-major), findings}
 //   seat(product, children, mate, {instance, height}) -> the pose that puts one board of a direct connection on the other
 //   clearance(product, children, {gap, modelMesh})    -> {complete, gap, findings, mates, simplified}
+//   meshes(product, children, {source, variant})      -> {parts}, one board and its bodies as typed arrays, for the 3D view (assembly-3d.js)
 //
 // The frame is that of a STEP file: mm, X right and Y up seen from the top, z = 0 at the underside of the board. A contact
 // lies in the middle of its land, on the outer face of the copper. A pose puts the board's own contact (datum, or its
@@ -281,6 +282,8 @@ globalThis.WaffleAssemblyFit = (() => {
       findings: findings.sort((a, b) => rank[a.severity] - rank[b.severity] || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
-  return Object.freeze({GAP, poses, seat, clearance});
+  function meshes() { fail("The 3D view of a product is not built yet."); }
+
+  return Object.freeze({GAP, poses, seat, clearance, meshes});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;
