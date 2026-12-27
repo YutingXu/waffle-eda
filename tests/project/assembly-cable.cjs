@@ -39,6 +39,15 @@ const two = (defs, ends, fields, plugs = [], options = [{}, {}], nets = [[], []]
   assert.deepEqual(pairs(two([header(10)], [RIBBON, RIBBON], {kind: "ribbon"}, [{}, {behind: true}]).report()), TEN.rows, "plugged on the pins from behind");
   const seven = two([header(10), header(10, {name: "KEYED", without: ["7"]})], [RIBBON, RIBBON], {kind: "ribbon"}).report();
   assert.deepEqual(pairs(seven), [1, 2, 3, 4, 5, 6, null, 8, 9, 10], "a pin that was taken out");
+  // Whichever pins were taken out, the cable that fits is read from the pads, and the others keep their wires.
+  for (const [ways, without] of [[10, ["1"]], [10, ["7"]], [10, ["9"]], [10, ["10"]], [14, ["3", "8"]], [20, ["1", "7"]], [26, ["26"]], [64, ["64"]]]) for (const angle of [0, 180]) {
+    const q = product({A: board("A", header(ways, {name: "KEYED", without}), [], {angle}), B: board("B", header(ways))}), {kind, pitch, ...fit} = S.connector(q.p, q.children, q.on("A"));
+    assert.deepEqual([kind, fit.ways, pitch], ["ribbon", ways, 1.27], ways + " without " + without);
+    q.cable("W1", {kind: "ribbon"}, [["A", RIBBON], ["B", RIBBON]]);
+    assert.deepEqual(pairs(q.report(), 1, 0), count(ways).map(k => without.includes(String(k)) ? null : k), ways + " without " + without);
+  }
+  // Rows that are numbered one after the other do not tell where a missing pin 1 was.
+  assert.deepEqual(kinds(two([header(10), header(10, {names: k => k % 2 ? (k + 1) / 2 : 5 + k / 2, name: "ROWS1", without: ["1"]})], [RIBBON, RIBBON], {kind: "ribbon"}).report()), ["cable-unknown/first"]);
 }
 // ---- the FFC table: contacts above or below, pin 1 on the same hand or not, contacts on one or both faces of the cable
 {
@@ -102,6 +111,35 @@ const two = (defs, ends, fields, plugs = [], options = [{}, {}], nets = [[], []]
     assert.deepEqual((({kind, ways, pitch}) => [kind, ways, pitch])(S.connector(q.p, q.children, q.on("A"))), ["ffc", 15, .5], "read from the pads");
   }
   unknown(two([slot(16)], [{face: "front"}, {face: "back"}], {kind: "ffc", ways: 15, pitch: .5}), "cable-plug/ways", "cable-plug/ways");
+  // Pads called A1, A2, … are read like 1, 2, …. When two names could be the row, it is asked.
+  const named = (...names) => { const def = slot(15, {tabs: [], name: names.join()}), pads = def.footprint.pads; def.footprint.pads = names.flatMap((n, k) => pads.map(p => ({...p, number: n + p.number, y: p.y + 3 * k}))); def.symbol.pins = def.footprint.pads.map(p => ({...def.symbol.pins[0], number: p.number, name: p.number})); return def; };
+  for (const names of [["A"], ["A", "B"]]) {
+    const q = two([named(...names)], [{face: "front"}, {face: "back"}], {kind: "ffc", ways: 15, pitch: .5});
+    for (const name of ["A", "B"]) q.describe(name, {entry: "right", contacts: "board"});
+    if (names.length > 1) unknown(q, "cable-unknown/first", "cable-unknown/first"); else assert.deepEqual(q.report().wires.map(w => w.ends.map(e => e.terminal).join()), count(15).map(k => "A" + k + ",A" + k));
+  }
+  // What somebody said of the first pad of a header does not go without a word when it does not count any more.
+  const said_ = two([header(10)], [RIBBON, LAST], {kind: "ribbon"}, [], [{mpn: "M-1"}, {mpn: "M-1"}], [N, N]);
+  said_.describe("B", {kind: "ribbon", entry: "up", first: "10"});
+  assert.equal(said_.report().cables[0].judged.state, "right");
+  const row = Object.keys(said_.p).find(k => k.startsWith("interface.")), other = copy(said_.p[row]);
+  other.connectors[0].states[2] = "1";
+  said_.p["interface." + uuid()] = other;
+  unknown(said_, "cable-unknown/differ");
+  said_.describe("B", {kind: "ribbon", first: "10"});
+  boardOf(said_.boards.B).items[0].parameters.MPN = "M-2";
+  unknown(said_, "cable-unknown/changed");
+  said_.describe("B", {kind: "ribbon", entry: "up", first: "1"});
+  assert.deepEqual(kinds(said_.report()), ["cable-wiring/names"], "described again, the cable is seen to be the wrong one");
+  // The side alone changes no wire of a ribbon.
+  const side = two([header(10)], [RIBBON, RIBBON], {kind: "ribbon"}, [], [{mpn: "M-1"}, {mpn: "M-1"}], [N, N]);
+  side.describe("B", {kind: "ribbon", entry: "up"});
+  boardOf(side.boards.B).items[0].parameters.MPN = "M-2";
+  assert.equal(side.report().cables[0].judged.state, "right");
+  // The part of the interface was replaced on its board.
+  const replaced = two([header(10)], [RIBBON, RIBBON], {kind: "ribbon"}, [], undefined, [N, N]);
+  boardOf(replaced.boards.B).items[0].id = uuid();
+  assert.match(unknown(replaced, "cable-plug/parts")[0].text, /B J1 is no longer there: the part that its interface names is not on the board/);
   // Several parts in one interface, two cables on one connector, sockets too near, an end plugged nowhere.
   const wide = C.component("ONE", ["1"]), parts = C.project("P", [C.placed(wide, "X1", 5, 5, {}), C.placed(wide, "X2", 9, 5, {})], [wide]), items = boardOf(parts).items;
   C.publish(parts, "J1", items.map((i, k) => ({name: "P" + k, required: false, ownerId: i.id, terminal: "1"})));
@@ -118,6 +156,10 @@ const two = (defs, ends, fields, plugs = [], options = [{}, {}], nets = [[], []]
   const three = product({A: board("A", header(10), N), B: board("B", header(10), N)}), run = three.cable("W1", {kind: "ribbon", ends: [{...RIBBON, along: 40}, {...RIBBON, along: 100}, {...RIBBON, along: 104}]}, [["A"], ["B"]]);
   assert.deepEqual(kinds(three.report()), ["cable-plug/close", "cable-plug/free"]);
   assert.equal(three.row(run).plugs.length, 2);
+  // The assumed key is told by the pad that contact 1 really is on.
+  const key = q => q.report().findings.find(f => f.reason === "key").text;
+  assert.match(key(two([header(10)], [RIBBON, RIBBON], {kind: "ribbon"}, [{}, {behind: true}])), /contact 1 is at pad 1 of A J1 and at pad 2 of B J1, as on/);
+  assert.match(key(two([header(10), header(10, {name: "KEYED", without: ["1"]})], [RIBBON, RIBBON], {kind: "ribbon"})), /at pad 1 of A J1 and at a place without a pin of B J1/);
 }
 
 // ---- is it the wiring that is wanted
@@ -137,7 +179,15 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.equal(verdict(wrong), "right by names");
   assert.equal(verdict(pair(["TX", "RX", "GND", "VCC", "RTS", "CTS"], ["RX", "TX", "GND", "VCC", "CTS", "RTS"])), "unjudged by null");
   assert.equal(verdict(pair(["A", "B", "C", "D", "E", "F"], ["G", "H", "I", "J", "K", "L"])), "unjudged by null");
-  assert.equal(only(pair(["A", "B", "C", "D", "E", "F"], ["G", "H", "I", "J", "K", "L"]).report(), "cable-unjudged").severity, "Warning");
+  const strange = only(pair(["A", "B", "C", "D", "E", "F"], ["G", "H", "I", "J", "K", "L"]).report(), "cable-unjudged");
+  assert.deepEqual([strange.severity, /more equal names/.test(strange.text)], ["Warning", false], "no other cable joins more");
+  assert.match(only(pair(["TX", "RX", "GND", "GND", "RTS", "CTS"], ["RX", "TX", "GND", "GND", "CTS", "RTS"]).report(), "cable-unjudged").text, /Another cable would join more equal names/);
+
+  // The boards call their supplies by other names. That they would not clash the other way round shows the fault, and its repair.
+  const ours = ["+5V", "TX", "RX", "A", "B", "C", "D", "E", "F", "GND"], theirs = ["VBUS", "U_RX", "U_TX", "P", "Q", "R", "S", "T", "U", "DGND"], back_ = only(pair(ours, theirs, {ends: flipped}).report(), "cable-wiring");
+  assert.deepEqual([back_.reason, back_.map, back_.repair.value], ["names", "ends", "first"]);
+  assert.match(back_.text, /2 wires join supplies that must not meet\. The other way it would be none\. With contact 1 of that socket at the other edge/);
+  assert.equal(verdict(pair(ours, theirs)), "unjudged by null");
 
   // A few equal roles settle only their own wires.
   const ends = {1: "return", 10: "return"}, S1 = ["GND", "+5V", "SDA", "SCL", "TX", "RX", "IRQ", "RESET", "+3V3", "GND"];
@@ -157,7 +207,9 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.deepEqual([role.values, role.map, role.repair], [[3], null, undefined]);
   assert.match(role.text, /No change of the cable makes every wire right/);
 
-  // A supply on a ground, or on another voltage, is an error whatever the cable, and says that no cable repairs it.
+  // A supply on a ground, or on another voltage, is an error whatever the cable, and says when no cable repairs it.
+  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "GND"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "cable-wiring/supply").text, /and no cable repairs that/);
+  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "I"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "cable-wiring/supply").text, /Compare the pins of the two boards, and which way round the cable is\.$/);
   for (const [k, net] of [[0, "+12V"], [0, "-12V"]]) assert.match(only(pair(NET, NET.map((n, i) => i === k ? net : n)).report(), "cable-wiring/supply").text, /wire 1 joins .*The boards disagree on this contact, and no cable repairs that/);
   const swapped = pair(NET, ["GND", "+5V", ...NET.slice(2)]), clash = only(swapped.report(), "cable-wiring/supply");
   assert.deepEqual([clash.severity, clash.values, verdict(swapped)], ["Error", [1, 2], "wrong by names"]);
@@ -176,6 +228,17 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.deepEqual(blamed(on(["first", "first", "last"], {...all, A: bare})), ["C"]);
   // Its two wires would meet the same nets at pins 5 and 6 of a reversed connector with exchanged rows, so its own plug is not judged.
   assert.match(only(on(["first", "first", "first"], {...all, A: bare}).report(), "cable-unjudged").text, /the wires at A J1 are/);
+  // Two cards that each use a few wires of a bus share no ground. The host settles it. A reversed one is still seen.
+  const BUS = count(10).map(k => k % 2 ? "GND" : "D" + k / 2), some = (...keep) => BUS.map((n, i) => keep.includes(i + 1) ? n : ""), bus = {A: board("A", header(10), BUS), B: board("B", header(10), some(1, 2)), C: board("C", header(10), some(9, 10))};
+  const straight = on(["first", "first", "first"], bus).report();
+  assert.deepEqual([kinds(straight), straight.cables[0].judged], [[], {state: "right", by: "names"}]);
+  assert.deepEqual(blamed(on(["first", "first", "last"], bus)), ["C"]);
+  // Two of four are reversed and call their supplies by other names: both are told, and their repairs repair it.
+  const PI = "+3V3 +5V SDA +5V SCL GND GPIO4 TXD GND RXD GPIO17 GPIO18 GPIO27 GND GPIO22 GPIO23 +3V3 GPIO24 MOSI GND MISO GPIO25 SCLK CE0 GND CE1 ID_SD ID_SC GPIO5 GND GPIO6 GPIO12 GPIO13 GND GPIO19 GPIO16 GPIO26 GPIO20 GND GPIO21".split(" ");
+  const card = PI.map(n => ({"+3V3": "VDD_3V3", "+5V": "VBUS", GND: "DGND"})[n] ?? "U_" + n), hats = Object.fromEntries(["A", "B", "C", "D"].map((n, k) => [n, board(n, header(40), k ? card : PI)])), four = on(["first", "first", "last", "last"], hats), wrongs = four.report().findings.filter(f => f.kind === "cable-wiring"), made = four.row(four.run).cable;
+  assert.deepEqual(blamed(four), ["C", "D"]);
+  four.edit({op: "set_cable", id: made, values: {ends: four.row(made).ends.map(e => { const f = wrongs.find(f => f.repair.end === e.id); return f ? {...e, [f.repair.field]: f.repair.value} : e; })}});
+  assert.deepEqual(blamed(four), []);
   // The middle connector is not fitted: the outer two stay joined.
   const middle = board("B", header(10), NET, {required: true});
   V.create(middle, {name: "Bare"});
@@ -212,6 +275,18 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.equal(only(q.report(), "cable-wiring").reason, "wanted");
   for (const p of [q.boards.B]) { const f = faceOf(p, "J1"); p["interface." + f.id].contacts = f.contacts.map(c => ({...c, id: uuid(), name: "N" + c.name, role: ""})); }
   assert.deepEqual(kinds(q.report()), ["cable-wiring/names", "cable-changed/gone"]);
+  // One accepted contact is published under another name, or no longer. Nothing else changed, so its wire is judged by itself and that is said.
+  for (const change of [cs => cs.map(c => c.terminal === "3" ? {...c, id: uuid(), name: "SDA"} : c), cs => cs.filter(c => c.terminal !== "3")]) {
+    const one = pair(NET, NET);
+    accept(one);
+    const f = faceOf(one.boards.B, "J1");
+    one.boards.B["interface." + f.id].contacts = change(f.contacts);
+    assert.deepEqual([kinds(one.report()), verdict(one), only(one.report(), "cable-changed/gone").values], [["cable-changed/gone"], "right by want", [3]]);
+    assert.match(only(one.report(), "cable-changed").text, /accepted contacts of B J1 are gone\. Wire 3 is judged by roles and net names/);
+    // Two others that are exchanged are still an error.
+    one.boards.B["interface." + f.id].contacts = one.boards.B["interface." + f.id].contacts.map(c => ({...c, terminal: ({5: "6", 6: "5"})[c.terminal] ?? c.terminal}));
+    assert.deepEqual(only(one.report(), "cable-wiring/wanted").values, [5, 6]);
+  }
   // Pads that nobody published are joined, accepted and compared too.
   const few = two([header(10)], [RIBBON, RIBBON], {kind: "ribbon"}, [], [{publish: ["1", "2"]}, {publish: ["1", "2"]}], [NET, NET]);
   assert.ok(few.report().nets.some(g => g.members.length === 2 && g.members[0].net === "SDA" && !g.members[0].contacts.length));
@@ -244,6 +319,19 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.deepEqual(c.edit({op: "remove", id: second_}).keys, ["assembly." + second_]);
   assert.deepEqual(c.edit({op: "remove", id: c.run}).keys.length, 2);
   assert.equal(c.report().wires.length, 0);
+  // What was accepted does not hold for connectors with other nets, though their contacts have the same names.
+  for (const like of [true, false]) {
+    const t = product({A: board("A", header(10), NET), B: board("B", header(10), NET), C: board("C", header(10), NET), D: board("D", header(10), [...NET].reverse())});
+    t.run = t.cable("W1", {kind: "ribbon"}, [["A", RIBBON], ["B", RIBBON]]);
+    accept(t);
+    const {notes, keys} = t.edit({op: "connect_cable", ...(like ? {like: t.run, name: "W2"} : {id: t.run}), plugs: [{on: t.on(like ? "C" : "A")}, {on: t.on("D")}]}), run = keys.at(-1).slice(9);
+    assert.match(notes[0], /The accepted wiring of W1 does not fit these connectors, so it was dropped/);
+    assert.deepEqual([t.row(run).want, t.report().cables.find(x => x.run === run).judged], [undefined, {state: "wrong", by: "names"}]);
+  }
+  // The ends of a new cable may be listed from the far one. Each plug goes with the end in its place of the list.
+  const far = product({A: board("A", header(10), [...NET].reverse()), B: board("B", header(10), NET), C: board("C", header(10), NET)});
+  far.cable("W1", {kind: "ribbon"}, [["A", {...LAST, along: 100}], ["B", {...RIBBON, along: 50}], ["C", {...RIBBON, along: 0}]]);
+  assert.deepEqual([far.report().cables[0].plugs.map(p => p.instance), far.report().cables[0].judged.state], [["C", "B", "A"].map(far.id), "right"]);
   // To another cable: the ends are matched by their order, and that is said. Plugs on connectors without the names lose the accepted wiring.
   const m = abc();
   accept(m);
@@ -324,6 +412,12 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   q.edit({op: "set_cable", id: cable, values: {ribbon: {comment: "Grey", mpn: "R-10", manufacturer: "Maker", thickness: .9, radius: 9.5, colour: "grey"}, bought: {comment: "Ready", mpn: "C-10"}, tolerance: [2, 5], note: "Tie it.", info: {later: [1]},
     ends: q.row(cable).ends.map((e, k) => ({...e, along: k * 60.5, clamp: true, part: {comment: "Socket", mpn: "S-10", manufacturer: "Maker"}}))}});
   accept(q);
+  // A bend tighter than the cable is thick has no shape.
+  for (const [radius, thickness, ok] of [[.45, .9, false], [.3, undefined, false], [.46, .9, true], [1, undefined, true]]) {
+    const set = () => q.edit({op: "set_cable", id: cable, values: {ribbon: {comment: "Grey", mpn: "R-10", manufacturer: "Maker", ...(thickness && {thickness}), radius}}}), was = copy(q.p[id]);
+    if (ok) set(); else assert.throws(set, /least bend radius of .* so it must be more than half the thickness, 0\.45 mm/);
+    q.p[id] = was;
+  }
   const again = C.reopen(q.p);
   for (const key of [id, run]) assert.deepEqual(copy(again[key]), copy(q.p[key]), "the same after save and open");
   assert.deepEqual(S.report(again, q.children), q.report());
