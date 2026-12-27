@@ -224,7 +224,7 @@ const cases = {
     const end = require("../support/import-worker.cjs")({client: true}), client = WaffleTranslatorClient;
     const gerber = async p => {
       const {files} = await client.export("gerber", p, {documentId: boardOf(p).id});
-      return files.find(file => file.name.endsWith(".GTL")).text;
+      return files.find(file => file.name.endsWith(".GTL")).text.replace(/^%TF\.CreationDate.*$/m, "");
     };
     try {
       // The copper is less than this build would fill, so a refill shows in the film.
