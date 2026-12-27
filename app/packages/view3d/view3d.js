@@ -1254,7 +1254,7 @@ void main(){
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
       const picked = recall(ctx, docOf(), "masks3d"), named = !picked || MASKS.some(m => m[1] === picked);
-      const mask = K.select([["", "From the layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(named ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour", onChange: value => { pick.value = setMask(value || null); }});
+      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(named ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour", onChange: value => { pick.value = setMask(value || null); }});
       const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: setMask, onChange: renderPop});
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
