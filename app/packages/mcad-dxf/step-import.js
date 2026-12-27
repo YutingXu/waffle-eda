@@ -37,7 +37,7 @@
 if (typeof require === "function") { globalThis.WaffleSTEPTriangulation || require("./step-triangulation.js"); globalThis.WaffleSTEPCurves || require("./step-curves.js"); }
 globalThis.WaffleSTEPImport = ((triangulation, curves) => {
   // The core is self-contained (no outer references) so it can be sent to a worker as text.
-  function STEPCore({triangulate, TriangulationError, flip}, {knotVector, along, basis, steps, conic, swept}) {
+  function STEPCore({triangulate, TriangulationError, flip}, {knotVector, along, basis, steps, conic, rows, swept}) {
     // A 32 MB file of real records (40 to 60 bytes each) holds up to about 800000 entities; each costs about 0.6 kB here.
     const LIMITS = {bytes: 32 * 1048576, entities: 1000000, depth: 32, refDepth: 24, faces: 60000, loopPoints: 20000, curvePoints: 256, triangles: 1500000, visits: 10000000, extent: 1e6};
     const TAU = Math.PI * 2;
@@ -484,8 +484,8 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         const w = args(c, "RATIONAL_B_SPLINE_CURVE")?.[0];
         const U = deg >= 1 && deg <= 25 && ctrl.length <= 4096 && Array.isArray(mults) && Array.isArray(knots0) ? knotVector(knots0, mults, ctrl.length + deg + 1) : null, C = U && controls(ctrl, w);
         if (!C) return null;
-        // Two steps at least to each span; a coil has many spans.
-        const spans = ctrl.length - deg, n = Math.min(8 * L.curvePoints, Math.max(8, 2 * spans, Math.min(spans * Math.max(6, 2 * deg), steps(U, deg, C, ctrl.length, 4, 1, 0, tol / 4)))), B = new Float64Array(deg + 1);
+        // Two steps at least to each stretch between knots; a coil has many.
+        const spans = ctrl.length - deg, n = Math.min(8 * L.curvePoints, Math.max(8, 2 * (new Set(U).size - 1), Math.min(spans * Math.max(6, 2 * deg), steps(U, deg, C, ctrl.length, 4, 1, 0, tol / 4)))), B = new Float64Array(deg + 1);
         visit((n * (deg + 1)) >> 4);
         return {n, at: t => {
           const o = 4 * (basis(deg, U, along(U, deg, t), B) - deg);
@@ -681,6 +681,13 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
           });
         } else rings = winders.length === 2 ? unroll(un, winders, turn[0]) : null;
         if (!rings) return null;
+        const grid = rings.length === 1 && off === tol && rows(rings[0], at, off);
+        if (grid) {
+          visit(grid.reduce((sum, row) => sum + row.length, 0) >> 2);
+          const T = [], made = grid.map(row => row.map(q => [q[0], vert(q)]));
+          for (let i = 1; i < made.length; i++) zip(made[i - 1], made[i], T);
+          return halve(T, XY, vert, at, off, false);
+        }
         // The sweep keeps its triangles narrow the way it runs: the way round, or up a surface that is longer and bends that way.
         const [x0, y0, x1, y1] = rings[0].reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [Infinity, Infinity, -Infinity, -Infinity]);
         const x = (x0 + x1) / 2, up = y1 - y0 > x1 - x0 && Math.hypot(...sub(scaled(add(at(x, y0), at(x, y1), 1), 0.5), at(x, (y0 + y1) / 2))) > tol;

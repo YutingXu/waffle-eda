@@ -142,8 +142,37 @@ globalThis.WaffleSTEPCurves = (() => {
         return {out, nu, nv};
       }})};
   }
+  // The rows of a grid, the lowest first, over a ring of [x, y, point] that is a rectangle in the coordinates of its
+  // surface, or null for any other ring: each row with as many points as the surface bends that way, where cutting long
+  // triangles in half makes far more of them. The ring keeps its points. at: the surface point at x, y; off: how far
+  // from it a chord may be.
+  function rows(ring, at, off) {
+    const [x0, y0, x1, y1] = ring.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [Infinity, Infinity, -Infinity, -Infinity]);
+    const e = Math.min(off / 8, (x1 - x0) / 1e3, (y1 - y0) / 1e3), near = (a, b) => Math.abs(a - b) <= e, size = ring.length;
+    const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => ring.findIndex(q => near(q[0], x) && near(q[1], y)));
+    if (corners.includes(-1)) return null;
+    // The sides from corner to corner, up or to the right: each on its line, and never back.
+    const sides = corners.map((from, i) => {
+      const k = i % 2, line = [y0, x1, y1, x0][i], side = Array.from({length: (corners[(i + 1) % 4] - from + size) % size + 1}, (_, j) => ring[(from + j) % size]);
+      if (i > 1) side.reverse();
+      return side.every((q, j) => near(q[1 - k], line) && (!j || q[k] > side[j - 1][k])) ? side : null;
+    });
+    if (sides.includes(null) || sides.reduce((sum, side) => sum + side.length - 1, 0) !== size) return null;
+    const [low, right, high, left] = sides, mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], split = (a, b, n) => Array.from({length: n - 1}, (_, i) => mix(a, b, (i + 1) / n));
+    if (left.length !== right.length || !left.every((q, i) => near(q[1], right[i][1]))) return null;
+    // The equal steps from a to b that keep the chords near, from how far the middles of four are off. A triangle has the
+    // bends of both ways, so each has two thirds of the room.
+    const count = (a, b) => {
+      let most = 0;
+      for (let i = 0; i < 8; i += 2) { const [p, m, q] = [0, 1, 2].map(k => at(...mix(a, b, (i + k) / 8))); most = Math.max(most, Math.hypot(...m.map((v, k) => v - (p[k] + q[k]) / 2))); }
+      return Math.max(1, Math.min(256, Math.ceil(4 * Math.sqrt(1.5 * most / off) - 1e-9)));
+    };
+    // Between two sides without points of their own the rows are as many as the middle needs.
+    const x = (x0 + x1) / 2, ends = left.length > 2 ? left.slice(1, -1).map((q, i) => [q, right[i + 1]]) : split([x, y0], [x, y1], count([x, y0], [x, y1])).map(([, y]) => [[x0, y], [x1, y]]);
+    return [low, ...ends.map(([a, b]) => [a, ...split(a, b, count(a, b)), b]), high];
+  }
   // The same as an expression, for the script of a worker.
-  const source = "{" + Object.entries({knotVector, along, basis, steps, conic, swept}).map(([name, f]) => name + ": " + f).join(", ") + "}";
-  return Object.freeze({knotVector, along, basis, steps, conic, swept, source});
+  const source = "{" + Object.entries({knotVector, along, basis, steps, conic, rows, swept}).map(([name, f]) => name + ": " + f).join(", ") + "}";
+  return Object.freeze({knotVector, along, basis, steps, conic, rows, swept, source});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleSTEPCurves;

@@ -449,6 +449,15 @@ for(const bound of ["none","vertex","seam"]){
     let want=0;for(let i=0,n=20000;i<n;i++){const h=5*(i+.5)/n,q=Math.sqrt(25-h*h);want+=2*P*((2+q)**2-(h>z?(2-q)**2:0))*5/n;}
     whole(solid(g,[g.face(g.add(`DEGENERATE_TOROIDAL_SURFACE('',${g.axes()},2.,5.,.T.)`),[g.loop([out,"-"+out])])]),want,"a spindle torus");
   }
+  // A bead round a rod, its rims splines of 16 arcs as many tools write a circle: as many triangles as its shape needs.
+  {
+    const f=new StepModel(),n=16,k=4/3*Math.tan(P/n/2),at=(r,z,i,t=0)=>{const a=2*P*i/n;return [r*(Math.cos(a)-t*Math.sin(a)),r*(Math.sin(a)+t*Math.cos(a)),z];};
+    const rim=(r,z)=>f.add(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${[at(r,z,0),...Array.from({length:n},(_,i)=>[at(r,z,i,k),at(r,z,i+1,-k),at(r,z,i+1)]).flat()].map(p=>f.point(p))}),.UNSPECIFIED.,.T.,.F.,(${Array.from({length:n+1},(_,i)=>i%n?3:4)}),(${Array.from({length:n+1},(_,i)=>i+".")}),.UNSPECIFIED.)`);
+    const [v,w]=[-.4,.4].map(z=>f.vertex([3.3,0,z])),low=f.edge(v,v,rim(3.3,-.4)),high=f.edge(w,w,rim(3.3,.4)),c=f.circle(.5,[3,0,0],[0,-1,0]),seam=f.edge(v,w,c);
+    f.shape([f.solid([f.face(turned(f,c),[f.loop([low,seam,"-"+high,"-"+seam])]),f.face(down(f,-.4),[f.loop(["-"+low])]),f.face(f.plane([0,0,.4]),[f.loop([high])])])]);
+    let want=0;for(let i=0;i<2000;i++)want+=P*(3+Math.sqrt(.25-(-.4+.8*(i+.5)/2000)**2))**2*.8/2000;
+    const r=SI.tessellate(f.text());near(vol(r),want,want*.01,"a bead");assert.equal(r.stats.skipped,0);assert.ok(r.stats.triangles<600,"a bead takes "+r.stats.triangles+" triangles");
+  }
   // A cone cut by a plane beside its axis, and a wall bent like a parabola, whichever way the edge says it runs.
   {
     const f=new StepModel(),x=Math.sqrt(32),a=f.vertex([x,2,0]),b=f.vertex([-x,2,0]),arc=f.edge(a,b,f.circle(6)),cut=f.edge(a,b,f.add(`HYPERBOLA('',${f.axes([0,2,8],[0,1,0],[0,0,-1])},${8/3},2.)`)),base=f.edge(b,a,f.line([-x,2,0],[x,2,0]));
