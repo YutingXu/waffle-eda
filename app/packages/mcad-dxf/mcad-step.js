@@ -338,7 +338,9 @@ globalThis.WaffleMCADStep = (() => {
     if (closed) for (let t = 0; t < T.length; t += 9) if (Math.min(T[t + 2], T[t + 5], T[t + 8]) >= bottom - 1e-3 && Math.max(T[t + 2], T[t + 5], T[t + 8]) <= top + 1e-3) for (let k = 0; k < 9; k++) tris.push(T[t + k]);
     if (closed) for (const z of all.map(l => l.z).sort((a, b) => a - b)) if (z > depths.at(-1) + DEPTH && z < top - DEPTH) depths.push(z);
     const cuts = depths.map((z, i) => ({z, end: depths[i + 1] ?? top})).sort((a, b) => b.end - b.z - (a.end - a.z)).map(({z, end}) => section(closed ? {tris} : enc, (z + end) / 2).sort((a, b) => Math.abs(area(b)) - Math.abs(area(a))));
-    const [loops] = cuts, size = Math.abs(area(loops[0] || [])), index = list => G.WaffleSpatial.create(list, l => l.box, 1);
+    const [loops] = cuts;
+    if (!loops.length) return {bottom, loops, voids: [], partial: [], edges: []};
+    const size = Math.abs(area(loops[0])), index = list => G.WaffleSpatial.create(list, l => l.box, 1);
     // A section without the board's outline says nothing of its holes.
     const ranges = cuts.filter(c => c.length && Math.abs(Math.abs(area(c[0])) - size) <= 0.05 * size).map(c => {
       const open = c.filter(l => area(l) * area(c[0]) < 0).map(loop => ({loop, box: boxOf(loop)}));

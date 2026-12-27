@@ -253,6 +253,10 @@ async function workerClearance() {
 {
   const read = (...boxes) => ST.boardFromStep(enclosureStep(boxes.map(([x0, y0, x1, y1, z0, z1]) => ({name: "B", prism: {loops: [rect(x0, y0, x1, y1)], z0, z1}}))));
   assert.throws(() => read([0, 0, 60, 1.6, 0, 40]), /stands on edge \(60 × 1\.6 mm seen from above, 40 mm high\)/);
+  // A damaged file whose board has no walls to cut.
+  const flat = enclosureStep([{name: "B", prism: {loops: [rect(0, 0, 60, 40)], z0: 0, z1: 1.6}}]), whole = WaffleSTEPImport.tessellate(flat);
+  const level = whole.parts.map(p => ({...p, indices: p.indices.filter((_, i) => { const t = i - i % 3, z = [0, 1, 2].map(k => p.positions[3 * p.indices[t + k] + 2]); return z[0] === z[1] && z[1] === z[2]; })}));
+  assert.throws(() => ST.boardFromStep({...whole, parts: level}), /^Error: The board top face has no closed outline\.$/);
   assert.deepEqual(read([0, 0, 60, 40, 0, 1.6]).notes, []);
   assert.deepEqual(read([0, 0, 60, 40, 0, 1.6], [10, 10, 24, 24, 1.7, 3.1]).notes, [], "a component is no board");
   assert.match(read([0, 0, 60, 40, 0, 1.6], [70, 0, 130, 40, 0, 1.6]).notes[0], /another flat body that can be a board or a part of one \(60 × 40 mm\)/);
