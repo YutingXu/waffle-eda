@@ -216,8 +216,10 @@ globalThis.WaffleAssemblyRelease = (() => {
   // ------------------------------------------------------------------ the release
   // Whether a file of the job shows the 3D models of parts.
   const showsModels = (job, options) => J.translatorNeeds(job.set, options).some(id => G.WafflePartModels.writers.has(id));
+  // The unread 3D models of what is ordered: the board, or the boards of its panel, in the populations this product uses.
+  const unreadModels = ({design, set, variants}) => G.WafflePartModels.files({...design, variants: (design.variants || []).filter(v => variants.some(u => u.id === v.id))}, J.selection(design, set).sourceBoards);
   const models = (product, children, options) => jobsOf(product, children, options.build, options).jobs.filter(job => showsModels(job, options))
-    .flatMap(({source, design}) => G.WafflePartModels.files(design).map(({slot: {model: {sha256, byteLength}}}) => ({source, sha256, byteLength})));
+    .flatMap(job => unreadModels(job).map(({slot: {model: {sha256, byteLength}}}) => ({source: job.source, sha256, byteLength})));
   // The release a child made of this revision itself: the newest one whose files are the ones made here.
   function ownRelease({owner, pcb, revision}, packages) {
     const found = R.list(owner).filter(r => r.revision === revision.letter && (r.board ?? pcb) === pcb && packages.every(p => {
@@ -226,12 +228,12 @@ globalThis.WaffleAssemblyRelease = (() => {
     }));
     return found.at(-1)?.id ?? null;
   }
-  // Puts the files that were read into the designs, before any of them is checked. unread of a job: what its design still lacks, or null.
+  // Puts the files that were read into the designs, before any of them is checked. unread of a job: what its boards still lack, or null.
   function fillModels(jobs, options) {
-    const PM = G.WafflePartModels, using = jobs.filter(job => showsModels(job, options));
-    for (const {design} of using) PM.fill(design);
+    const using = jobs.filter(job => showsModels(job, options));
+    for (const {design} of using) G.WafflePartModels.fill(design);
     for (const job of using) {
-      const lost = [...new Set(PM.files(job.design).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
+      const lost = [...new Set(unreadModels(job).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
       job.unread = !lost.length ? null : count(lost.length, "3D model") + " could not be read: " + lost.slice(0, 5).join(", ") + (lost.length > 5 ? " and " + (lost.length - 5) + " more" : "") +
         ". The files show a body drawn from the footprint instead, or none.";
     }

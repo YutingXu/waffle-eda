@@ -128,6 +128,23 @@ const shape = (p, children = demo.children, build = 5) => {
   PM.keep([{key: ref.sha256 + "/" + ref.byteLength, bytes: new TextEncoder().encode("not STEP.")}]);
   assert.deepEqual(lost("Mechanical"), []);
   PM.clear();
+  // Only the models of what is ordered count: not those of another board, or of an alternate in a population that is not built.
+  const plain = D.component("Plain", ["1"]), two = D.project("Two", [D.placed(plain, "H2", 5, 5, {})], [plain, post]), second = {...copy(boardOf(two)), id: uuid(), name: "Second", items: [D.placed(post, "H1", 5, 5, {})]};
+  two.documents.push(second);
+  const tallOne = V.create(two, {name: "Tall"}).id;
+  V.setParts(two, tallOne, [V.keyOf(boardOf(two).items[0])], {alternate: {def: post.id}});
+  const both = globalThis.WafflePanel.create(two, {name: "Both", board: boardOf(two).id, rows: 1, cols: 2, cells: {"0,1": {board: second.id}}});
+  two.documents.push(both);
+  J.save(two, {name: "Mechanical", outputs: [{kind: "step"}]});
+  J.save(two, {name: "Array", panel: both.id, outputs: [{kind: "step"}]});
+  const revision = D.release(two, "A");
+  for (const [pcb, variant, set, asked] of [[boardOf(two).id, null, "Mechanical", 0], [second.id, null, "Mechanical", 1], [boardOf(two).id, tallOne, "Mechanical", 1], [boardOf(two).id, null, "Array", 1]]) {
+    const q = A.project("Holder of two");
+    install(q, two, "Two", revision, variant, pcb);
+    const kids = load(q, [two]), jobs = {[X.plan(q, kids, 1).jobs[0].key]: set}, options = {build: 1, date: DATE, jobs};
+    const rows = X.gate(q, kids, options).filter(r => r.id.endsWith("/models"));
+    assert.deepEqual([X.models(q, kids, options).length, rows.length, X.release(q, kids, {...options, overrides: reasons(q, kids, {jobs})}).complete], [asked, asked, !asked], set);
+  }
 }
 
 // ---- the thickness of a flexible board is that of each of its stacks
