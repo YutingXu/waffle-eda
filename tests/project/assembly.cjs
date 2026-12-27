@@ -296,10 +296,10 @@ const direct = D.build({harness: false});
   const r = S.report(p, new Map(demo.children).set(D.keyOf(p, spare), {missing: "not-found"}));
   assert.deepEqual([r.complete, only(r, "source-unused").severity, only(r, "source-unused").text, kinds(r).includes("child-unavailable"), r.sources.find(s => s.source === spare).status],
     [true, "Hint", "Spare Rev Z is not installed anywhere in this product.", false, "unused"]);
-  assert.deepEqual(S.select(p, demo.children).missing, []);
+  assert.deepEqual(S.select(p, D.load(p, demo.owners)).missing, []);
   // Its board may be the row that cannot be read.
   p["assembly." + uuid()] = {format: S.ROW, type: "instance", name: 7};
-  assert.deepEqual(kinds(S.report(p, demo.children)).filter(k => k !== "child-newer"), ["row-unreadable"]);
+  assert.deepEqual(kinds(S.report(p, D.load(p, demo.owners))).filter(k => k !== "child-newer"), ["row-unreadable"]);
 }
 
 // ---- a pad is one contact, whichever interface names it
@@ -308,15 +308,15 @@ const direct = D.build({harness: false});
   R.newFrom(d.card, d.revisions.card.id, {});
   D.publish(d.card, "All", edge.contacts.map(({id, ...c}) => c));
   const all = D.faceOf(d.card, "All"), revision = D.release(d.card, "B"), next = edited(d, {op: "update_revision", source: sourceOf(d, "Card"), revision});
-  assert.deepEqual(kinds(S.report(next, d.children)), [], "the pads of the second interface are connected through the first");
+  assert.deepEqual(kinds(S.report(next, D.load(next, d.owners))), [], "the pads of the second interface are connected through the first");
   // A second spring on one land, by its other name.
   const twice = copy(next), mate = row(next, mates[1]);
   S.edit(twice, {op: "set", id: mates[1], values: {to: [instances.cards[0], all.id], pins: mate.pins.map((w, k) => ({...w, to: all.contacts[k].id}))}});
-  assert.deepEqual(S.report(twice, d.children).findings.filter(f => f.kind === "contact-twice").map(f => f.text), ["P1", "P2", "P3"].map(n => "Left Edge " + n + " touches 2 contacts at once."));
+  assert.deepEqual(S.report(twice, D.load(twice, d.owners)).findings.filter(f => f.kind === "contact-twice").map(f => f.text), ["P1", "P2", "P3"].map(n => "Left Edge " + n + " touches 2 contacts at once."));
   // A pad with no wire is said once, although two interfaces require it.
   const loose = copy(next);
   S.edit(loose, {op: "remove", id: mates[0]});
-  assert.equal(S.report(loose, d.children).findings.filter(f => f.text.startsWith("Left ")).length, 3);
+  assert.equal(S.report(loose, D.load(loose, d.owners)).findings.filter(f => f.text.startsWith("Left ")).length, 3);
 }
 
 // ---- one lead made twice
@@ -345,7 +345,7 @@ const direct = D.build({harness: false});
   const pinned = () => { const p = A.project("Pinned"); add(p, "a/Card.waffle", demo.revisions.card); return p; }, source = p => [...S.read(p).sources.keys()][0];
   for (const [child, path] of [[{owner: card}, "a/Card.waffle"], [{missing: "not-found"}, "b/Card.waffle"], [{owner: {...card, revisions: []}}, "b/Card.waffle"]]) {
     const p = pinned();
-    add(p, "b/Card.waffle", demo.revisions.card, new Map([[source(p), child]]));
+    add(p, "b/Card.waffle", demo.revisions.card, new Map([[D.keyOf(p, source(p)), child]]));
     assert.deepEqual(paths(p), [path]);
   }
 }
@@ -365,7 +365,7 @@ const direct = D.build({harness: false});
     H("assembly_edit", {edits}, ctx);
     assert.equal(decoded, 1);
   } finally { globalThis.WaffleRevisionStore = Store; globalThis.WaffleMCPFolder = folder; }
-  const find = (edits, id) => ask(edits).find(s => s.key === id), source = [...S.read(p).sources.values()].find(s => s.name === "Card").id;
+  const find = (edits, id) => ask(edits).find(s => s.key === id), source = D.keyOf(p, sourceOf(d, "Card"));
   const renamed = find([{op: "set", id: "Card", name: "Port"}, {op: "set", id: "port", path: "../New/Card.waffle"}, {op: "update_revision", id: "Port", revision: "B"}], source);
   assert.deepEqual([renamed.path, renamed.revisions], ["../New/Card.waffle", [d.revisions.card.id, "B"]], "by the name an earlier edit gave");
   assert.deepEqual(find([{...board, name: "One"}, {op: "update_revision", id: "Card", revision: "B"}], key).revisions, ["A", "B"], "the source an earlier edit added");
@@ -489,6 +489,6 @@ const direct = D.build({harness: false});
   const {conflicts} = M.merge(d.product, x, y);
   assert.deepEqual(conflicts.map(c => c.path.slice(1).join(".")).sort(), ["revision.id", "revision.letter", "revision.root"]);
   row(x, source).revision.root = row(y, source).revision.root;
-  assert.equal(only(S.report(x, d.children), "child-unavailable").reason, "revision-changed");
+  assert.equal(only(S.report(x, D.load(x, d.owners)), "child-unavailable").reason, "revision-changed");
 }
 console.log("assembly: ok");

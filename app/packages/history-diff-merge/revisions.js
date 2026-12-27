@@ -102,7 +102,8 @@ globalThis.WaffleRevisions = (() => {
     const checks = pre.checks.filter(c => c.id !== "git"), overrides = a.overrides || [];
     if (!pre.targets.length) fail("Release blocked: " + checks.find(c => c.id === "variants").summary);
     const blocked = R.blocking(checks, overrides);
-    if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason.");
+    if (blocked.length) fail("Release blocked by failed checks: " + blocked.map(c => c.label + " (" + c.summary + ")").join("; ") + ". Fix them or pass overrides with a reason." +
+      (blocked.some(c => c.id === "assembly") ? " The tool release_assembly with freeze releases a product with the boards of other projects." : ""));
     return {checks, job: set.name, overrides};
   };
   // host.page paginates results. host.designFiles supplies this command’s working folder snapshot.
@@ -145,8 +146,8 @@ globalThis.WaffleRevisions = (() => {
           freeze(p, {...opts, letter, files: host.designFiles?.(p), outputs: outputsFolder(p, letter) + "/"});
         // release takes a package label and always reads the working design.
         const outputs = parked ? {note: "The release tool packages the working design. No output command is available for a parked draft."} :
-          checks.some(c => c.id === "assembly") ? {tool: "release_assembly", args: {build: 1, revision: entry.letter, notes: entry.notes, dry_run: true},
-            note: "This product is made of boards of other projects, which were not checked here. Give the number of products as build. dry_run lists the checks and board orders; without it the files are made."} :
+          checks.some(c => c.id === "assembly") ? {tool: "release_assembly", args: {build: 1, notes: entry.notes, dry_run: true},
+            note: "The boards of other projects in this product were not checked here. Give the number of products as build. dry_run lists the checks and board orders; without it the files are made."} :
           {tool: "release", args: {job, ...(a.variants != null && {variants: a.variants}), overrides, notes: entry.notes, revision: entry.letter, output_dir: String(entry.letter).replace(/[^\w.-]+/g, "_"), mode: "write"},
             note: "output_dir is relative to <project>-outputs/, so the files land in <project>-outputs/" + entry.letter + "/."};
         return {revision: entry.letter, status: entry.status, date: entry.date, stored: entry.stored,

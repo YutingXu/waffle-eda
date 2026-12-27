@@ -91,7 +91,7 @@ const kinds = r => r.findings.map(f => f.kind).filter(k => k !== "child-unreleas
 
 // ---- a part left out on the schematic only, matched by its designator, is neither a contact nor counted
 {
-  require(require("../support/app-source-paths.cjs").appFile("assembly-release.js"));
+  for (const name of ["assembly-cable-sheet", "assembly-build", "assembly-release"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
   const def = D.component("Spring", ["1"]), p = single(def), part = boardOf(p).items[0], gate = {...copy(part), id: uuid(), dnp: true};
   p.documents.find(d => d.kind === "schematic").items.push(gate);
   const counted = p => { const q = A.project("Count"); S.edit(q, {op: "add_board", name: "One", project: D.about(p), pcb: boardOf(p).id, revision: "working", variant: null}); return globalThis.WaffleAssemblyRelease.quantities(q, load(q, [p]), 1).parts.length; };

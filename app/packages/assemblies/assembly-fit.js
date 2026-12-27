@@ -7,7 +7,7 @@
 //   clearance(product, children, {variant, gap, modelMesh}) -> {complete, gap, findings, mates, simplified, cables}
 //   cables(product, children, {variant, propose, modelMesh}) -> {cables, findings}, the way and the length of the flat cables alone
 //   cableBodies(product, children, {variant, modelMesh}) -> [{run, cable, name, parts}], the cables as they stand in the product
-//   meshes(product, children, {source, variant})      -> {parts}, one board and its bodies as typed arrays, for the 3D view (assembly-3d.js)
+//   meshes(product, children, {child, pcb, variant}) -> {parts}, one board and its bodies as typed arrays, for the 3D view (assembly-3d.js)
 // variant: of the product, null for the base design (assembly-tree.js).
 //
 // The frame is that of a STEP file: mm, X right and Y up seen from the top, z = 0 at the underside of the board. A contact

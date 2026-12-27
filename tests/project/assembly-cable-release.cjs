@@ -4,7 +4,7 @@
 require("../support/utc.cjs");   // package names carry the local date of a fixed instant
 const assert = require("node:assert/strict");
 const C = require("../support/cable-demo.cjs"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-cable-route", "assembly-fit", "assembly-cable-sheet", "assembly-release"]) require(appFile(name + ".js"));
+for (const name of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "part-models", "assembly-cable-route", "assembly-fit", "assembly-cable-sheet", "assembly-build", "assembly-release"]) require(appFile(name + ".js"));
 const S = globalThis.WaffleAssembly, X = globalThis.WaffleAssemblyRelease, Sheet = globalThis.WaffleCableSheet, L = globalThis.WaffleRelease, B = globalThis.WaffleBOM, {header, slot, board, product} = C, DATE = "2026-12-26T12:00:00Z";
 const text = data => typeof data === "string" ? data : new TextDecoder().decode(data);
 const NET = ["+5V", "GND", "SDA", "SCL", "TX", "RX", "IRQ", "GND", "SPARE", "+3V3"], TEN = header(10), SOCKET = {comment: "Socket 2x5", mpn: "S-10", manufacturer: "Maker"};
@@ -17,7 +17,7 @@ function build(supply = "parts", more = {}) {
   q.edit({op: "connect_cable", like: q.run, name: "W2", plugs: [{on: q.on("C")}, {on: q.on("D")}]});
   return q;
 }
-const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q, which, build = 5) => X.tables(q.p, q.children, {build, date: DATE})[which].rows;
+const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q, which, build = 5) => (t => which === "connections" ? t.connections[0].table : t.quantities)(X.tables(q.p, q.children, {build, date: DATE})).rows;
 
 // ---- quantities, by where the cable comes from
 {
@@ -39,7 +39,7 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
 {
   const two = (more, ends, other = {}) => { const q = product(Object.fromEntries(["A", "B", "C", "D"].map(n => [n, board(n, TEN, NET)])));
     [["W1", "One", ["A", "B"], [at(0), at(100)]], ["W2", "Two", ["C", "D"], ends]].forEach(([run, name, on, e], k) => q.cable(run, {kind: "ribbon", name, ...more, ...(k && other)}, on.map((n, i) => [n, e[i]]))); return q; };
-  const ordered = q => cells(q, "quantities", 1).filter(r => r[0] === "Part" && /W/.test(r.at(-1)) && !/Socket/.test(r[1])).map(r => [r[1], r[6], r.at(-1)].join("|")), data = q => X.gate(q.p, q.children, {build: 1}).find(r => r.id === "cable-data"), RC = {supply: "ready", bought: {comment: "Ribbon", mpn: "RC-10"}};
+  const ordered = q => cells(q, "quantities", 1).filter(r => r[0] === "Part" && /W/.test(r.at(-1)) && !/Socket/.test(r[1])).map(r => [r[1], r[6], r.at(-1)].join("|")), data = q => X.gate(q.p, q.children, {build: 1}).find(r => (r.kind ?? r.id) === "cable-data"), RC = {supply: "ready", bought: {comment: "Ribbon", mpn: "RC-10"}};
   const last = {stripe: "last"}, front = {face: "front"};
   assert.deepEqual(ordered(two({supply: "ready"}, [at(0), at(100, last)])), ["One, Flat ribbon, 10 ways, 100 mm between the outer sockets|1|W1", "Two, Flat ribbon, 10 ways, 100 mm between the outer sockets|1|W2"]);
   assert.deepEqual(ordered(two({supply: "ready", bought: {comment: "Ribbon"}}, [at(0), at(100)])), ["One, Ribbon|1|W1", "Two, Ribbon|1|W2"]);
@@ -52,7 +52,7 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
 }
 // ---- the connections: one line for each conductor and each two plugs that follow each other
 {
-  const q = build(), rows = cells(q, "connections"), heads = X.tables(q.p, q.children, {build: 1, date: DATE}).connections.columns.map(c => c.label);
+  const q = build(), rows = cells(q, "connections"), heads = X.tables(q.p, q.children, {build: 1, date: DATE}).connections[0].table.columns.map(c => c.label);
   assert.deepEqual([heads.slice(0, 3), rows.length], [["Connection", "Wire", "From board"], 20]);
   assert.deepEqual(rows[2], ["W1", 3, "A", "J1", "3", "", "J1.3", "SDA", "", "B", "J1", "3", "", "J1.3", "SDA", "Connected", ""]);
   const three = product({A: board("A", TEN, NET), B: board("B", TEN, NET), C: board("C", TEN, NET)});
@@ -69,11 +69,11 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
   assert.deepEqual([states(3), states(9), states(7)], [["A B Open unfitted", "A C Connected ", "C D Connected "], ["A B Open unfitted", "A C Open no-net", "A D Connected "], ["A B Open unfitted", "A C Connected ", "C  Open no-pad"]]);
   // A product without a flat cable has the table it always had.
   const old = C.build();
-  assert.equal(X.tables(old.product, old.children, {build: 1, date: DATE}).connections.columns.some(c => c.key === "wire"), false);
+  assert.equal(X.tables(old.product, old.children, {build: 1, date: DATE}).connections[0].table.columns.some(c => c.key === "wire"), false);
 }
 // ---- the gate
 {
-  const row = (q, id, fit) => X.gate(q.p, q.children, {build: 1, fit}).find(r => r.id === id), change = (q, f) => { q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map(f)}}); return q; };
+  const row = (q, id, fit) => X.gate(q.p, q.children, {build: 1, fit}).find(r => (r.kind ?? r.id) === id), change = (q, f) => { q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map(f)}}); return q; };
   assert.equal(row(build(), "cable-data"), undefined);
   assert.equal(row(build(), "connections").summary, "20 wires checked.");
   assert.equal(row(build(), "cable-plug").status, "warn");
@@ -93,17 +93,22 @@ const lines = (q, build = 5) => X.quantities(q.p, q.children, build), cells = (q
   const page = file("Cables/RC10.html"), about = JSON.parse(file("assembly.json"));
   for (const words of ["Product Rev B", "10 (2 for each of 5 products)", "W1, W2", "Grey ribbon, Maker, R-10", "140 mm between the middles", "140 +5 / -2 mm", "Assumed: contact 1 at pad 1 of A J1, B J1, C J1, D J1"]) assert.ok(page.includes(words), words);
   assert.match(file("Connections.csv"), /\r\nW1,3,A,J1,3,,J1\.3,SDA,,B,J1,3,/);
-  assert.deepEqual([made.record.build.cables[0].name, about.build.cables[0].quantity, about.files.some(f => f.path === "Cables/RC10.html")], ["RC10", 10, true]);
+  const cables = ({things, variants}) => things[variants[0].thing].items.map(([, name, words, quantity]) => [name, words, quantity]), RC = "RC10, Flat ribbon, 10 ways, 140 mm between the outer sockets, to drawing";
+  assert.deepEqual([cables(made.record.build), about.build, about.files.some(f => f.path === "Cables/RC10.html")], [[["W1", RC, 1], ["W2", RC, 1]], JSON.parse(JSON.stringify(made.record.build)), true]);
   const kept = C.reopen(q.p);
   L.add(kept, made.record);
-  assert.deepEqual(L.list(C.reopen(kept))[0].build.cables, JSON.parse(JSON.stringify(made.record.build.cables)), "after save and open");
+  assert.deepEqual(L.list(C.reopen(kept))[0].build, JSON.parse(JSON.stringify(made.record.build)), "after save and open");
   // Another length shows in a comparison, and so does another wiring.
   q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map((e, i) => ({...e, along: i * 150}))}});
   const next = X.release(q.p, q.children, options);
   assert.deepEqual(L.compare(made.record, next.record).bom.changed.map(c => [c.ref, c.after.comment]), [["RC10 part 1", "Flat ribbon, 10 ways, 150 mm between the outer sockets, to drawing"]]);
-  assert.equal(next.record.build.report, made.record.build.report);
+  assert.deepEqual(next.record.build.report, made.record.build.report);
+  const lines = record => globalThis.WaffleAssemblyBuild.compare(made.record, record).lines.map(l => [l.change, l.what, l.title, l.places]);
+  assert.deepEqual(lines(next.record).filter(l => l[0] === "changed"), [["changed", "item", "W1", ["W1"]], ["changed", "item", "W2", ["W2"]]]);
   q.edit({op: "set_cable", id: q.made, values: {ends: q.row(q.made).ends.map(e => ({...e, stripe: "last"}))}});
-  assert.notEqual(X.release(q.p, q.children, options).record.build.report, made.record.build.report);
+  const turned = X.release(q.p, q.children, options).record;
+  assert.notDeepEqual(turned.build.report, made.record.build.report);
+  assert.deepEqual(lines(turned).filter(l => l[0] === "wiring"), [["wiring", "product", "Product", ["Product"]]], "no part changed, and still it is seen");
 }
 
 // ------------------------------------------------------------------ the page

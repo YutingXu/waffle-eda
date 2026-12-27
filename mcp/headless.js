@@ -2353,8 +2353,8 @@ globalThis.WaffleHeadless = (() => {
   };
   // MCP authoring v2, netlists and multi-routing (mcp/authoring.js, app/packages/eco-netlist/netlist.js, app/packages/pcb-routing/multi-route.js).
   for (const op of ["mcad_status", "mcad_import", "mcad_export"]) OPS[op] = (a, body) => need("WaffleMCADHeadless", "packages/mcad-dxf/mcad.js").headless(op, a, {project, mutable, touched, settled, board, defsOf}, body); // ECAD-MCAD (mcp/mcad.js)
-  for (const op of ["assembly_sources", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure", "assembly_report", "assembly_edit", "assembly_plan", "assembly_release", "assembly_record"]) OPS[op] = (a, body) =>
-    need("WaffleAssemblyHeadless", "packages/assemblies/assembly.js").headless(op, a, {project, mutable, touched, page, state: S}, body); // product assemblies (mcp/assembly.js)
+  for (const op of ["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure", "assembly_report", "assembly_edit", "assembly_plan", "assembly_release", "assembly_record"]) OPS[op] = (a, body) =>
+    need("WaffleAssemblyHeadless", "packages/assemblies/assembly.js").headless(op, a, {project, mutable, touched, page, scratch, adoptWork, designFiles, state: S}, body); // product assemblies (mcp/assembly.js)
   for (const op of ["find_parts", "add_library_part", "place_part_v2", "connect", "import_netlist", "multi_route", "route_bus"]) OPS[op] = (a, body) => need("WaffleAuthorV2", "authoring.js")
     .headless(op.replace(/_v2$/, ""), a, {project, mutable, touched, page, board, defsOf, author: AUTHOR_OPS, endpoint, applyPlan, effort}, body);
   // The dimensions attached to what an edit moved go along, as after a change in the editor (navHost.derive). A board

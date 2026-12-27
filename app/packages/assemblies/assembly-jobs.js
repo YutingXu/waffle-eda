@@ -22,16 +22,19 @@ globalThis.WaffleAssemblyJobs = (() => {
   let load = null, children = new Map();
   const S = () => G.WaffleAssembly, brief = v => v && {id: v.id, name: v.name};
   // Loaded by the worker for the works that need them (needs), and never on the page.
-  const fit = () => G.WaffleAssemblyFit ?? fail("The assembly's worker has no placement module."), release = () => G.WaffleAssemblyRelease ?? fail("The assembly's worker has no release module.");
+  const fit = () => G.WaffleAssemblyFit ?? fail("The assembly's worker has no placement module."), builds = () => G.WaffleAssemblyBuild ?? fail("The assembly's worker has no release module."), release = () => G.WaffleAssemblyRelease ?? fail("The assembly's worker has no release module.");
   const childOf = key => { const child = children.get(key); return child?.owner ? child : fail(child?.text || "This board has not been read."); };
-  const design = ({key, revision}) => S().designAt(children, childOf(key), revision);
-  // A child as one read of its folder gave it -> {owner, provenance?, notes?}. One that is decoded already stays as it is.
+  const tree = () => G.WaffleAssemblyTree, design = ({key, revision}) => S().designAt(children, childOf(key), revision);
+  // A child as one read of its folder gave it -> {owner, saved?, compared?, provenance?, notes?} (assembly-tree.js). One that is decoded already stays as it is.
   const decode = read => read.owner ? read : fail(LATER);
 
   const WORKS = {
     // ---- the children
     "assembly.begin": input => { children = new Map(); load = input.load; return {}; },
-    // {keys: source row IDs, …} -> {id, name}
+    // {product, compare} -> {needs: [{key, project: {id, name, path}, revision, above, also?}]}: what must still be read of the tree. Read, and ask again until it is empty.
+    // compare: also what assembly.ladder compares, the saved design and the newest released revision of each child, which then has compared: true
+    "assembly.needs": ({product, compare}) => ({needs: tree().needs(product, children, {work: compare})}),
+    // {keys: of the children (assembly-tree.js keyOf), …} -> {id, name}
     "assembly.child": ({keys, ...read}) => { const child = decode(read); hold(keys, child); return brief(child.owner); },
     "assembly.missing": ({keys, reason, text}) => { hold(keys, {missing: reason, text}); return {}; },
     // {key, revision?} -> what a dialog offers of a child: its revisions, and the boards and variants of one that was read
@@ -43,43 +46,52 @@ globalThis.WaffleAssemblyJobs = (() => {
     // {key, revision, pcb, variant} -> the contacts a board can publish (WaffleAssembly.contacts), also for the connector face
     "assembly.contacts": input => S().contacts(design(input), input.pcb, input.variant),
     // ---- the rows
-    // {product} -> {report, missing, boards: [{instance, source, revision, variant, interfaces}]}
-    "assembly.report": ({product}) => {
-      const {selected, missing} = S().select(product, children), {instances} = S().read(product);
-      return {report: S().report(product, children), missing, boards: selected.map(s => ({instance: s.path[0], source: instances.get(s.path[0]).source,
+    // variant, everywhere: of the product, null for the base design
+    // {product, variant} -> {report, missing, boards: [{instance: path, child: key, revision, variant, interfaces}]}
+    "assembly.report": ({product, variant}) => {
+      const {selected, missing, flat: {model}} = S().select(product, children, {variant});
+      return {report: S().report(product, children, {variant}), missing, boards: selected.map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key,
         revision: s.revision && {id: s.revision.id, root: s.revision.root, letter: s.revision.letter}, variant: brief(s.variant), interfaces: s.interfaces}))};
     },
+    // {product, all} -> what each variant has of its own (WaffleAssemblyTree.table)
+    "assembly.variants": ({product, all}) => tree().table(product, children, {all}),
+    // {product, variant, path, object?} -> {steps}: why something is not there, what can be changed here first
+    "assembly.why": ({product, variant, path, object}) => ({steps: tree().why(product, children, {variant, path, object})}),
+    // {product} -> what must be released first, and what the release takes up
+    "assembly.ladder": ({product}) => tree().ladder(product, children),
     // {product, edits: [the edits of WaffleAssembly.edit]} -> {label, rows: {row key: row | null}}, which the page applies as one step
     "assembly.edit": ({product, edits}) => {
       const next = {...product}, made = edits.map(e => S().edit(next, e, children));
       return {label: made.length === 1 ? made[0].label : "change assembly", rows: Object.fromEntries(made.flatMap(m => m.keys).map(k => [k, next[k] ?? null]))};
     },
-    // {product, edits} -> {complete, changes, added, gone}: what these edits would change. Review Update shows it.
-    "assembly.try": ({product, edits}) => {
-      const next = {...product}, before = S().report(product, children);
-      for (const e of edits) S().edit(next, e, children);
-      return S().compare(before, S().report(next, children));
-    },
+    // {product, edits} -> {complete, changes, added, gone, variants}: what these edits would change, in the base design and in each variant in
+    // which that is something else. Review Update shows it.
+    "assembly.try": ({product, edits}) => S().attempt(product, children, next => { for (const e of edits) S().edit(next, e, children); }),
     // ---- the STEP files a child only refers to
-    // {product, use: "shape" | "release", options} -> [{source, sha256, byteLength, shape, text}] and enclosures, as assembly_models of mcp/assembly.js
+    // {product, use: "shape" | "release", options} -> [{child, sha256, byteLength, shape, text}] and enclosures, as assembly_models of mcp/assembly.js
     "assembly.wanted": () => fail(LATER),
     // {files: [{sha256, byteLength, bytes, shape, text}]}: what of them could be read (WafflePartModels.learn, keep)
     "assembly.files": () => fail(LATER),
     // ---- where the boards stand
-    "assembly.poses": ({product}) => fit().poses(product, children),
-    "assembly.seat": ({product, mate, instance, height}) => fit().seat(product, children, mate, {instance, height}),
-    "assembly.clearance": ({product, gap}) => fit().clearance(product, children, {gap}),
-    "assembly.meshes": ({product, source, variant}) => fit().meshes(product, children, {source, variant}),
-    // ---- what is built
+    "assembly.poses": ({product, variant}) => fit().poses(product, children, {variant}),
+    "assembly.seat": ({product, variant, mate, instance, height}) => fit().seat(product, children, mate, {instance, height, variant}),
+    "assembly.clearance": ({product, variant, gap}) => fit().clearance(product, children, {gap, variant}),
+    // {product, child, pcb, variant: of that board}
+    "assembly.meshes": ({product, child, pcb, variant}) => fit().meshes(product, children, {child, pcb, variant}),
+    // ---- what is built. build: a number, or [{variant, quantity}] (assembly-release.js)
     "assembly.quantities": ({product, build}) => release().quantities(product, children, build),
     "assembly.plan": ({product, build, options}) => release().plan(product, children, build, options),
     "assembly.tables": ({product, build, date}) => release().tables(product, children, {build, date}),
     "assembly.gate": ({product, options}) => release().gate(product, children, options),
-    "assembly.release": ({product, options}, tell) => release().release(product, children, options, tell)
+    "assembly.release": ({product, options}, tell) => release().release(product, children, options, tell),
+    // {before, after}: two records -> what differs, down the tree
+    "assembly.compare": ({before, after}) => builds().compare(before, after),
+    // {product: at the revision of the record, record} -> whether the same is made of the children again
+    "assembly.again": ({product, record}) => builds().again(product, children, record)
   };
   function hold(keys, child) { children = new Map(children); for (const key of keys) children.set(key, child); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
-  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release"];
+  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
   const needs = work => FIT.includes(work) ? ["assembly-fit"] : BUILD.includes(work) ? ["assembly-release"] : [];
   function take({language, messages}) {
     if (language !== "en") { G.WaffleI18n.add(language, messages || {}); G.WaffleI18n.setLocale(language); }
@@ -103,8 +115,10 @@ globalThis.WaffleAssemblyJobs = (() => {
     J.kind({id, owner: "assembly", name: names[id] || "assembly report", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});
   }
   const ROW = /^(?:assembly|interface)\./;
-  /** What the works read of the open product: its rows, and that it draws parts of its own, which quantities says. */
-  const given = project => ({id: project.id, name: project.name, library: [], ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
+  /** What the works read of the open product: its rows, its variants by name, its releases by name and date, its revisions by letter, and that it draws parts of its own,
+   *  which quantities says. */
+  const given = project => ({id: project.id, name: project.name, library: [], ...(project.variants?.length && {variants: project.variants.map(({id, name, parts}) => ({id, name, ...(parts && Object.keys(parts).length && {parts: {drawn: {}}})}))}),
+    ...(project.releases?.length && {releases: project.releases.map(r => ({name: r?.name, date: r?.date}))}), ...(project.revision && {revision: project.revision}), ...(project.revisions?.length && {revisions: project.revisions.map(({id, letter, root, status}) => ({id, letter, root, status}))}), ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
     documents: project.documents.map(({id, name, kind, items}) => ({id, name, kind, items: (items || []).filter(i => i.kind === "part").map(({id, kind}) => ({id, kind}))}))});
   return Object.freeze({given, take, needs, compute});
 })();

@@ -4,8 +4,9 @@
 // quantities and the release read that one. It is never saved, and nothing here writes.
 //
 //   flat(product, children, {variant})  -> Flat. A Flat's own product gives the same Flat again
-//   needs(product, children, {work})    -> [{key, project: {id, path, name}, revision, above: key | null}]: what of the tree must still be read, for the
+//   needs(product, children, {work})    -> [{key, project: {id, path, name}, revision, above: key | null, also?: [path]}]: what of the tree must still be read, for the
 //                                          base design and every variant. Read, and ask again until it is empty. work: also the saved designs that ladder compares
+//   table(product, children, {all})     -> what each variant has of its own, for reading
 //   outline(flat)                       -> [Place], the tree in the order of the rows, with what is not installed
 //   why(product, children, {variant, path, object?}) -> [{product, variant, says, open: project ID, here}]: why something is not there, what can be changed here first
 //   ladder(product, children)           -> {steps, used, newer, ready}: what must be released first, the deepest first
@@ -50,7 +51,7 @@ globalThis.WaffleAssemblyTree = (() => {
   function designAt(children, {owner}, revision) {
     if (revision === "working") return owner;
     const entry = Store.find(owner, revision.id);
-    return add(designsOf(children), entry, () => Store.designOf(owner, entry));
+    return add(designsOf(children), entry, () => G.WaffleRevisionStore.designOf(owner, entry));
   }
   // Why a loaded child is not the chosen one: {reason, detail}, or null. An obsolete revision is frozen, so a release can use it.
   function refused(source, child = {missing: "not-read"}, release) {
@@ -105,6 +106,11 @@ globalThis.WaffleAssemblyTree = (() => {
     made.set(copy, f);
     return f;
   }
+  // One thing to read, and the other paths that lead to it: a revision is the same in every folder that has it.
+  function want(map, row) {
+    const known = map.get(row.key), {path} = row.project;
+    if (!known) map.set(row.key, row); else if (path !== known.project.path && !known.also?.includes(path)) known.also = [...(known.also ?? []), path];
+  }
   // One product at one place. Level.outside is what the product that contains it meets of it.
   class Level {
     constructor(walk, own) {
@@ -141,8 +147,10 @@ globalThis.WaffleAssemblyTree = (() => {
     source(row, ring) {
       const {out, w, folder, frozen} = this, id = this.tagged(row.id), known = out.sources.get(id);
       if (known) return known;
-      const key = keyOf(row, folder), source = {...row, id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working";
-      if (!child && !unpinned && !ring) w.wanted.set(key, {key, project: {id: row.project.id, name: row.name, path: joined(folder, row.project.path ?? "")}, revision: row.revision, above: this.tag || null});
+      const key = keyOf(row, folder), pin = row.revision !== "working" && w.children.get(key)?.owner?.revisions?.find(r => r.id === row.revision.id);
+      // The letter is the one that the project itself gives the revision.
+      const source = {...row, ...(pin && {revision: {...row.revision, letter: pin.letter}}), id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working";
+      if (!child && !unpinned && !ring) want(w.wanted, {key, project: {id: row.project.id, name: row.name, path: joined(folder, row.project.path ?? "")}, revision: row.revision, above: this.tag || null});
       out.sources.set(id, source);
       w.kids.set(id, child);
       out.keeps.set(id, [...this.rows.interfaces.values()].filter(f => f.project === row.project.id && f.pcb === row.pcb));
@@ -166,7 +174,7 @@ globalThis.WaffleAssemblyTree = (() => {
       const reject = (reason, text) => { out.dark.add(path); out.missing.push({source: source.id, instance: path, reason, text: text ?? refusal(own.name, {reason}, name)}); };
       if (this.at.length + 1 > LIMIT.depth) return reject("depth");
       if (w.boards >= LIMIT.boards || out.places.size >= LIMIT.places || w.roots.size > LIMIT.revisions) { w.full = true; return reject("limit"); }
-      const spot = {path, name, title: own.name, project: own.project.id, pcb: own.pcb, key: source.key, source: source.id, revision: own.revision, variant: r.variant, by: this.by, choice, row: row.variant, product: own.pcb === null};
+      const spot = {path, name, title: own.name, project: own.project.id, pcb: own.pcb, key: source.key, source: source.id, revision: source.revision, variant: r.variant, by: this.by, choice, row: row.variant, product: own.pcb === null};
       out.places.set(path, spot);
       if (own.pcb !== null) { w.boards++; return; }
       if (source.refused) { out.dark.add(path); return; }
@@ -254,7 +262,7 @@ globalThis.WaffleAssemblyTree = (() => {
     for (const variant of variantsOf(product)) {
       const f = flat(product, children, {variant});
       // A board may stand on one that is left out.
-      for (const {wanted} of f.model.left.length ? [f, flat(product, children, {variant, all: true})] : [f]) for (const [key, row] of wanted) out.set(key, row);
+      for (const {wanted} of f.model.left.length ? [f, flat(product, children, {variant, all: true})] : [f]) for (const row of wanted.values()) for (const path of [row.project.path, ...(row.also ?? [])]) want(out, {...row, also: undefined, project: {...row.project, path}});
     }
     const seen = new Set(), ask = (design, folder, above, within) => {
       for (const s of usedBy(design)) {
@@ -284,6 +292,19 @@ globalThis.WaffleAssemblyTree = (() => {
     for (const l of left) if (l.type === "instance") out.push({path: l.path, up: l.path.slice(0, Math.max(0, l.path.lastIndexOf("/"))) || null, name: l.name.split(" › ").at(-1), depth: l.path.split("/").length - 1, installed: false, by: l.by, base: l.base});
     return out.sort((a, b) => order(a.path, b.path));
   }
+  // What each variant has of its own: {variants: [{id, name}], rows: [{id, name, type, base, cells: {variant: text}}]}. base and cells: what is said of it, a cell
+  // only where something is stored. all: also the rows that no variant changes.
+  function table(product, children, {all = false} = {}) {
+    const rows = Rows.read(product), variants = A.variants.list(product).map(({id, name}) => ({id, name}));
+    const bom = p => [p?.comment, p?.manufacturer, p?.mpn].filter(Boolean).join(" ") || "nothing named";
+    const sourceText = id => { const s = rows.sources.get(id); return !s ? "a revision that is gone" : s.revision === "working" ? "Working design" : "Rev " + s.revision.letter; };
+    const variantText = (r, id) => { if (id === null) return "Base design"; const s = rows.sources.get(r.source), child = s && children.get(keyOf(s)); try { return A.variants.find(designAt(children, child, s.revision), {id}).name; } catch { return "a variant that cannot be read"; } }; // silent: probe. The report says why.
+    const say = (r, c) => [c.installed === false ? "Not installed" : c.installed === true && "Installed", c.source !== undefined && sourceText(c.source), c.variant !== undefined && variantText({...r, ...c}, c.variant), c.cable !== undefined && (rows.cables.get(c.cable)?.name ?? "a cable that is gone"),
+      c.harness !== undefined && c.harness.name, c.part !== undefined && bom(c.part), c.quantity !== undefined && "× " + c.quantity, c.want !== undefined && "Own accepted wiring"].filter(Boolean).join(", ");
+    const base = r => r.installed === false ? "Not installed" : {instance: () => say(r, {source: r.source, ...(r.variant !== null && {variant: r.variant})}), run: () => say(r, {cable: r.cable}), mate: () => r.harness?.name ?? "Direct", part: () => say(r, {part: r.part, ...(r.quantity > 1 && {quantity: r.quantity})})}[r.type]();
+    const list = [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).map(r => ({id: r.id, name: r.name, type: r.type, base: base(r), cells: Object.fromEntries(variants.filter(v => Object.hasOwn(r.choices ?? {}, v.id)).map(v => [v.id, say(r, r.choices[v.id])]))}));
+    return {variants, rows: list.filter(r => all || Object.keys(r.cells).length), total: list.length};
+  }
   // Each step is a choice that somebody can change: {product, variant, says, open: the project that decides, here: the product itself does}.
   function why(product, children, {variant, path, object}) {
     const f = flat(product, children, {variant}), {places, left} = f.model, steps = [];
@@ -310,11 +331,8 @@ globalThis.WaffleAssemblyTree = (() => {
   }
 
   // ------------------------------------------------------------------ what must be released first
-  const stamp = (all, r) => [r.released || r.date || "", all.indexOf(r)], later = all => (a, b) => order(stamp(all, a)[0], stamp(all, b)[0]) || all.indexOf(a) - all.indexOf(b);
-  /** The released revisions of a project, the newest last. */
-  const releasedOf = ({revisions: all = []}) => all.filter(r => r.status === "released").sort(later(all));
   /** The released revision that is newer than this one, or undefined. */
-  const newerThan = ({revisions: all = []}, entry) => { const last = releasedOf({revisions: all}).at(-1); return last && later(all)(last, entry) > 0 ? last : undefined; };
+  const newerThan = ({revisions: all = []}, entry) => { const mine = {...entry, status: "released"}, last = Store.releasedOf({revisions: all.map(r => r === entry ? mine : r)}).at(-1); return last === mine ? undefined : last; };
   const brief = r => r && {id: r.id, root: r.root, letter: r.letter};
   // Step: {key, project, name, path, state, letter: the revision used or compared with | null, after?: [name], reason?, text?, newer?, ahead?: true, take?: revision}
   //   state, in the way of a release: "never" released, "changed" since letter, "merged" (changed though it is released), "waits" for others,
@@ -339,14 +357,14 @@ globalThis.WaffleAssemblyTree = (() => {
     }
     const waiting = steps => steps.filter(s => IN_WAY.has(s.state) && s.state !== "unread").map(s => s.name);
     function open(source, child, folder, below) {
-      const {owner} = child, after = source.pcb === null ? waiting(used(owner, folder, below)) : [], last = releasedOf(owner).at(-1);
+      const {owner} = child, after = source.pcb === null ? waiting(used(owner, folder, below)) : [], last = Store.releasedOf(owner).at(-1);
       if (after.length) return {state: "waits", after, letter: last?.letter ?? null};
       if (!last) return {state: "never"};
       if (Store.matchesDesign(owner, designAt(children, child, last))) return {state: "same", letter: last.letter, take: brief(last)};
       return {state: owner.revision?.id === last.id || owner.revision?.status === "released" ? "merged" : "changed", letter: last.letter};
     }
     function pinned(source, child, folder, below) {
-      const entry = child.owner.revisions.find(r => r.id === source.revision.id), newer = newerThan(child.owner, entry), last = releasedOf(child.owner).at(-1), more = {letter: entry.letter, ...(newer && {newer: brief(newer)})};
+      const entry = child.owner.revisions.find(r => r.id === source.revision.id), newer = newerThan(child.owner, entry), last = Store.releasedOf(child.owner).at(-1), more = {letter: entry.letter, ...(newer && {newer: brief(newer)})};
       if (child.saved && last && !Store.matchesDesign(child.saved, designAt(children, child, last))) more.ahead = true;
       if (!["released", "obsolete"].includes(entry.status)) return {...more, state: "unreleased"};
       const design = source.pcb === null ? designAt(children, child, source.revision) : null, loose = design ? usedBy(design).filter(s => s.revision === "working") : [];
@@ -358,6 +376,6 @@ globalThis.WaffleAssemblyTree = (() => {
     const takes = [...rows.values()].flatMap(s => { const step = s.revision === "working" && found.get(keyOf(s) + " " + (s.pcb === null)); return step?.take ? [{source: s.id, name: s.name, revision: step.take}] : []; });
     return {steps, used: list.filter(s => !IN_WAY.has(s.state)), newer: list.filter(s => s.newer), ahead: list.filter(s => s.ahead), takes, ready: !steps.length && top.length > 0};
   }
-  return Object.freeze({LIMIT, REASON, keyOf, joined, folderOf, designsOf, designAt, refused, refusal, reasonOf, newerThan, releasedOf, flat, needs, outline, why, ladder});
+  return Object.freeze({LIMIT, REASON, keyOf, joined, folderOf, designsOf, designAt, refused, refusal, reasonOf, newerThan, flat, needs, outline, table, why, ladder});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyTree;

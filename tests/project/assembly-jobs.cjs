@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
-require(appFile("assembly-release.js"));
+for (const name of ["assembly-cable-sheet", "assembly-build", "assembly-release"]) require(appFile(name + ".js"));
 require(appFile("assembly-jobs.js"));
 const reader = require("../support/assembly-reader.cjs");
 const S = globalThis.WaffleAssembly, J = globalThis.WaffleAssemblyJobs, B = globalThis.WaffleAssemblyRelease;
@@ -43,6 +43,6 @@ const plain = v => JSON.parse(JSON.stringify(v));
   // Every work has the module lists it asks for.
   require(appFile("translator-worker-modules.js"));
   const lists = globalThis.WaffleTranslatorWorkerModules, listed = [...lists["assembly-jobs"], ...["assembly.clearance", "assembly.release"].flatMap(w => J.needs(w)).flatMap(name => lists[name])];
-  for (const file of ["assembly-jobs", "assembly", "assembly-fit", "assembly-release"]) assert.ok(listed.includes("packages/assemblies/" + file + ".js"), file + ".js is in no list of the worker");
+  for (const file of ["assembly-jobs", "assembly-rows", "assembly-tree", "assembly", "assembly-fit", "assembly-build", "assembly-release"]) assert.ok(listed.includes("packages/assemblies/" + file + ".js"), file + ".js is in no list of the worker");
   console.log("PASS assembly-jobs: " + report.rows.length + " rows, quantities and edits as the open project gives them");
 })().catch(error => { console.error(error); process.exit(1); });

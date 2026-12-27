@@ -178,8 +178,9 @@ globalThis.WaffleMCPFolder = (() => {
   }
 
   // What the revisions a product asks for, by letter or ID, are read from. One the project does not have is left out.
-  function revisionNeeds({revisions}) {
-    const {manifest} = opened, entries = revisions.map(ref => globalThis.WaffleRevisionStore.find(manifest.project, ref)).filter(Boolean);
+  // newest: also the newest released revision.
+  function revisionNeeds({revisions, newest}) {
+    const {manifest} = opened, Store = globalThis.WaffleRevisionStore, entries = [...new Set([...revisions.map(ref => Store.find(manifest.project, ref)), newest && Store.releasedOf(manifest.project).at(-1)])].filter(Boolean);
     const packs = new Map(entries.flatMap(r => manifest.revisionPacksOf[r.id] || []).map(ref => [ref.sha256, {sha256: ref.sha256, path: M.assetPath(ref)}]));
     return {packs: [...packs.values()], assets: M.revisionAssetPaths(entries).sort()};
   }
