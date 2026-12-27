@@ -630,6 +630,17 @@ test("a rule by room is asked of a land and of the wall past it each for itself"
     const rules = scopedTo("pad in room 'R'", gap); rules.list.filter(r => r.type === "clearance")[1].gap = base; const b = holed(item, [pour("B")], {rules});
     b.d.rooms = [{id: "room", name: "R", points: rect(x1, 9, x2, 11), layer: "Top"}]; fill(b); assert.deepEqual(verify(b), [], `${name} in the room, ${gap} over ${base}`);
   }
+  // With no catch-all Clearance rule, a rule for a room holds whichever of the land and the wall lies in it.
+  {
+    const off = {...pad, shape: "custom", poly: [[1, -.5], [2, -.5], [2, .5], [1, .5]]};
+    for (const [name, x1, x2, found] of [["hole in room", 8, 10.5, [["Hole clearance", .2, .45]]], ["land in room", 10.8, 14, []]]) {
+      const rules = scopedTo("object in room 'R'", .45); rules.list = rules.list.filter(r => r.type !== "clearance" || r.id === "own");
+      const b = board(off, [pour("B")], {rules}); b.d.rooms = [{id: "room", name: "R", points: rect(x1, 8, x2, 12), layer: "Top"}];
+      assert.deepEqual(verify(fill(b)), [], name + ", fresh fill");
+      b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(7, 9, 9.4, 11)], LAYER, "B", {source: "altium"})]};
+      assert.deepEqual(verify(b).map(v => [v.what, +v.actual.toFixed(3), v.required]), found, name + ", copper of a file");
+    }
+  }
   // A via of a component is asked with its size, as a free one is: the room's edge is across it.
   for (const hole of [via, land(via, 0)]) for (const [x1, x2] of [[8, 12], [9.5, 12], [8, 10.5]]) for (const [gap, base] of [[.5, .1], [.1, .5]]) {
     const said = [false, true].map(part => { const at = {part, rules: scopedTo("via in room 'R'", gap)}; at.rules.list.filter(r => r.type === "clearance")[1].gap = base;

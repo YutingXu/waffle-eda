@@ -380,6 +380,12 @@ test("a pour and the rule check ask one rule of a via whose region lacks some of
       assert.deepEqual(seen(b), [], `back-drilled at the seam, a pour of ${net || "no net"}, ${gap} over ${base}, in a part ${part}`);
     }
   }
+  // Over the seam under a Multi-Layer rule: a plain via, a back-drilled stacked via of a part, and an unplated pad.
+  const back = {stackMode: "full", padStack: {Top: {diameter: 1.3}}, backdrill: {from: "bottom", toLayer: "Inner 2", diameter: .8}};
+  for (const [name, item, gap, base, lib] of [["plain via", via("h", 30.2, 15, {diameter: 1.2, drill: .6}, "H"), .5, .2], ["back-drilled part via", comp("h", "VIA", 30.2, 15, {}, "H"), .5, .2, LIB(back)], ["unplated pad", pad("h", 30.2, 15, {plated: false}, "H"), .12, .3]]) {
+    const b = scoped(board([item, pour("p", "Bottom", "X", undefined, {clearance: undefined})], lib ? {library: lib} : {}), "object where multilayer", gap, base); assert.ok(fill(b) > 0);
+    assert.deepEqual(seen(b), [], `multilayer over the seam, ${name}`);
+  }
 });
 // (The signatures are those the version before gave the pour, which took the rule for another layer there.)
 test("a rule by layer reads the wall of a pad drawn on a layer its region lacks as on that layer", () => {
