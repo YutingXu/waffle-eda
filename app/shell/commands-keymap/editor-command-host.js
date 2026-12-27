@@ -131,6 +131,15 @@
       if (on) (G.WaffleDockPending ||= []).push(spec);
     }
   }
+  // The user's press approves what a command needs no arguments to do: write its file, or act in the editor.
+  // Reads and edits give their result to a caller, so here they would plan and show nothing. The drop receiver runs
+  // the drop commands itself, on what was dropped.
+  const actsAlone = (feature, spec) => feature !== "drop" && !B.argumentSchema(spec).required?.length &&
+    (spec.kind === "output" || spec.kind === "state" && spec.editorMode === "write");
+  // A command whose result needs a surface runs there: the steps of a stopped recording open in the macro editor.
+  const surfaceRuns = {
+    "butter.macros.record-stop": () => L.need("WaffleIntelUI").then(ui => ui.view("macros")).then(ui => ui.stopRecording())
+  };
   function sync(feature) {
     intelSurfaces(feature);
     if (feature === "slides" || feature === "savedViews") syncViewsPanel();
@@ -144,18 +153,18 @@
     const descriptor = metadata(feature), handles = [];
     for (const spec of descriptor.commands) {
       if (!B.eligible(spec, "editor")) continue;
-      const id = key(feature) + "." + spec.id;
+      const id = key(feature) + "." + spec.id, acts = actsAlone(feature, spec);
       handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:spec.title, category:descriptor.title,
-        palette:!B.argumentSchema(spec).required?.length, run() {
+        palette:acts, run(args = {}) {
         if (!enabled(feature)) return;
-        const host = G.WaffleNavHost;
-        if (B.argumentSchema(spec).required?.length) {host?.info("This command requires arguments."); return;}
-        const options = spec.kind === "state" && spec.editorMode === "write" ? {mode:"write", grant:writeGrant}
-          : {mode:spec.kind === "read" ? "read" : "plan"};
-        B.run(id, {}, options).then(
-          r => host?.info(B.failure(r.result)?.message ??
-            spec.title + (r.changes != null ? " · " + r.changes + " changes" : " · Ready")),
-          error => host?.info(error.message));
+        const host = G.WaffleNavHost, say = message => {if (message) host?.info(message);};
+        if (!acts) return say(B.argumentSchema(spec).required?.length ? "This command requires arguments."
+          : spec.title + " runs from its panel, a macro or an MCP client, not from a key.");
+        void G.WaffleProjectSession.attempt(host, async () => {
+          if (surfaceRuns[id]) return surfaceRuns[id]();
+          const {result, exported} = await B.run(id, args, {mode:"write", grant:writeGrant});
+          say(B.failure(result)?.message ?? result.message ?? (exported && "Exported " + exported));
+        });
       }}));
     }
     surfaces(descriptor, handles);
@@ -168,20 +177,20 @@
     "butter.savedViews.panel": m => m.toggle("views"),
     "butter.savedViews.capture-current": (m, current) => m.open("views").then(() => current() && m.captureView()),
     "butter.slides.panel": m => m.toggle("slides"),
-    "butter.slides.present": (m, current) => m.open("slides").then(() => current() && m.presentSlides()),
+    "butter.slides.present": (m, current, from) => m.open("slides").then(() => current() && m.presentSlides(from)),
     "butter.datasheets.reader": m => m.toggle(),
     "butter.datasheets.open-pdf": m => m.choose()
   };
   function surfaces({feature, title, editorActions}, handles) {
     if (!editorActions?.length) return;
-    L.register("WaffleViewsPanel", {scripts:["packages/slides-views/views-panel.js"], deps:["WaffleDocsFamily", "WaffleUIKit"]}, ["views-panel"]);
+    L.register("WaffleViewsPanel", {scripts:["packages/slides-views/views-panel.js"], deps:["WaffleDocsFamily", "WaffleUIKit", "WaffleSlides"]}, ["views-panel"]);
     for (const action of editorActions) {
       const id = key(feature) + "." + action.id, handle = editorActionHandlers[id];
       if (!handle) unsupported("No editor handler for " + id + ".");
-      const run = () => {
+      const run = chosen => {
         if (!enabled(feature)) return;
         const current = G.WaffleProjectSession.capture(G.WaffleNavHost, {document:true});
-        L.need(action.module).then(m => current() && handle(m, current)).catch(error => G.WaffleNavHost?.info(error.message));
+        L.need(action.module).then(m => current() && handle(m, current, chosen)).catch(error => G.WaffleNavHost?.info(error.message));
       };
       G.WaffleNavCommon?.ready?.(host => host.registerAction?.(id, run));
       handles.push(G.WaffleKeymap.registerCommand({id, action:id, title:action.title, category:title, run}));
@@ -202,7 +211,7 @@
   async function dispatch(descriptor, spec, args, options) {
     const host = G.WaffleNavHost, source = options.source ?? "editor", feature = descriptor.feature;
     if (!host || !["editor","macro","extension"].includes(source)) unsupported("Butter editor commands are unavailable.");
-    const project = host.project(), revision = host.revision(), documentId = host.currentId(), selection = host.selection();
+    const PS = G.WaffleProjectSession, project = host.project(), revision = host.revision(), authored = PS.authoredRevision(host), documentId = host.currentId(), selection = host.selection();
     const workspace = host.fileSession?.() ?? project;
     const allowWrite = options.grant === writeGrant && source === "editor";
     const mode = B.check(spec, args, source, options.mode, allowWrite);
@@ -212,12 +221,18 @@
     const current = () => {
       if (!sameWorkspace()) return false;
       if (spec.workspaceRead === true) return true;
-      if (project !== host.project() || revision !== host.revision() || documentId !== host.currentId()) return false;
+      if (project !== host.project()) return false;
+      // Made for the document and selection it was called with. (A pour that lands is no edit.)
+      if (spec.kind === "output") return PS.authoredRevision(host) === authored;
+      if (revision !== host.revision()) return false;
+      if (documentId !== host.currentId()) return false;
       const now = host.selection();
       return now.length === selection.length && now.every((id, index) => id === selection[index]);
     };
+    const check = spec.kind === "output" ? G.WaffleProjectSession.exportCheck(current) :
+      message => { if (!current()) throw Object.assign(Error(message), {code:"stale_source"}); };
     const proposalAPI = spec.kind === "edit" ? await L.need("WaffleProposal") : null;
-    if (!current()) throw Object.assign(Error("The project or selection changed while opening this command."), {code:"stale_source"});
+    check("The project or selection changed while opening this command.");
     const signal = {get aborted() {return !current();}};
     async function planCommand(id, args, input = {}) {
       const {descriptor:target, spec:command} = B.resolve(id, "macro");
@@ -232,26 +247,29 @@
       signal, plan:planCommand,
       documentId, selection}, async (receipt, {ops, file, commit}) => {
       const stateWrite = spec.kind === "state" && mode === "write", transitioned = stateWrite && spec.editorTransition === true;
-      if (!transitioned && !(stateWrite ? sameWorkspace() : current()))
-        throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
+      if (!transitioned && !(stateWrite && sameWorkspace())) check("The project changed during this Butter command.");
       if (ops?.length) {
         const proposal = proposalAPI.guarded(project, receipt.command, ops);
         await proposalAPI.ready(proposal);
-        if (!current()) throw Object.assign(Error("The project changed during this Butter command."), {code:"stale_source"});
+        check("The project changed during this Butter command.");
         const prepared = proposalAPI.prepare(project, proposal, G.Waffle.validate);
         if (mode === "write") {
           if (allowWrite && options.beforeCommit) {
             options.beforeCommit();
-            if (!current()) throw Object.assign(Error("The project changed before applying this Butter command."), {code:"stale_source"});
+            check("The project changed before applying this Butter command.");
           }
-          const accepted = prepared.apply((change, touched, scope) => host.edit(change, spec.title, touched, scope));
-          if (!accepted) throw Object.assign(Error("This Butter edit cannot change the current project."), {code:"read_only"});
+          let edit;
+          const accepted = prepared.apply((change, touched, scope) => edit = host.edit(change, spec.title, touched, scope));
+          // (A detached window has the edit once the main window took it: what comes next may be about what it made.)
+          const made = !accepted ? false : edit?.shown ? await edit.shown : true;
+          if (!made || made.changed) throw Object.assign(Error("This Butter edit cannot change the current project."), {code:"read_only"});
         } else if (mode === "proposal") receipt.proposal = proposal;
       }
       if (ops) receipt.changes = ops.length;
       if (file) {
         const payload = B.filePayload(file);
         receipt.saved = await host.exportFile(file.name, payload);
+        if (receipt.saved !== false) receipt.exported = file.name;
       }
       if (feature === "ai" && spec.id === "ask" && receipt.result.proposal) {
         const binding = G.WaffleAIProvidersDesktop.requestBinding(current);

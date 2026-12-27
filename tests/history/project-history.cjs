@@ -37,7 +37,7 @@ assert.ok(S.fromProjects(null, old).regions.every(x => !x.before && x.after));
 assert.ok(S.fromProjects(old, null).regions.every(x => x.before && !x.after));
 const report = (header, before, after) => JSON.parse(WaffleProjectHistoryReport(text(header), before, after));
 const manifest = {before: "a", after: "b", nativeFolder: true};
-assert.deepEqual(report(manifest, text(old), text(fresh)), r);
+assert.deepEqual(report(manifest, text(old), text(fresh)), JSON.parse(A.units.plain(r)));
 assert.match(report(manifest, text(old), text(old)).text, /Saved files changed/);
 assert.deepEqual(report({...manifest, same: true}, "", ""), S.unchanged());
 assert.throws(() => report(manifest, "{", text(old)));

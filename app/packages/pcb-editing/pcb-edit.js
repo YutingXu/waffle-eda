@@ -64,11 +64,15 @@ globalThis.WafflePCBEdit = (() => {
   const FILTER_KEY = "atrium.selectionFilter.v2";
   const filters = {pcb: Object.fromEntries(KINDS.map(([k]) => [k, true])), schematic: Object.fromEntries(SCH_KINDS.map(([k]) => [k, true]))};
   const filter = filters.pcb;
-  try {
-    const saved = JSON.parse(globalThis.localStorage?.getItem(FILTER_KEY) || "null") || {pcb: JSON.parse(globalThis.localStorage?.getItem("atrium.selectionFilter.v1") || "null")};
-    for (const kind of ["pcb", "schematic"]) for (const k in filters[kind]) if (typeof saved?.[kind]?.[k] === "boolean") filters[kind][k] = saved[kind][k];
-  } catch {}
-  function setFilter(k, v, docKind = "pcb") { const f = filters[docKind]; if (!f || !Object.hasOwn(f, k)) return; f[k] = !!v; try { globalThis.localStorage?.setItem(FILTER_KEY, JSON.stringify(filters)); } catch {} }
+  // The selection filter and the snap settings are one copy for every window of the profile: the editor passes the store
+  // in (ctx.shared: WaffleShared, theme.js) when it installs the tools. Without one they last as long as the page.
+  let filterStore, snapStore;
+  const keep = (store, change) => { if (store) store.change(change); else change(); };
+  function readFilters(text) {
+    const saved = JSON.parse(text || "null") || {pcb: JSON.parse(globalThis.localStorage?.getItem("atrium.selectionFilter.v1") || "null")};
+    for (const kind of ["pcb", "schematic"]) for (const k in filters[kind]) filters[kind][k] = saved[kind]?.[k] !== false;
+  }
+  function setFilter(k, v, docKind = "pcb") { const f = filters[docKind]; if (f && Object.hasOwn(f, k)) keep(filterStore, () => { f[k] = !!v; }); }
   const allows = (i, f = filter, docKind = "pcb") => f[kindOf(i, docKind)] !== false && (docKind !== "pcb" || globalThis.WaffleComponentClasses?.allows?.(i) !== false);
 
   // ------------------------------------------------------------------ multi-object Properties
@@ -373,7 +377,11 @@ globalThis.WafflePCBEdit = (() => {
       case "w": case "h":
         if (i.kind === "pad") return padSize(i, {[key]: value});
         if (!(value > 0)) return "Enter a size above 0.";
-        if (i.kind === "sheetsymbol" || i.kind === "harnessconnector") { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); return; }
+        if (sheet && globalThis.WaffleSchObjects.hasEntries(i)) {
+          try { for (const o of globalThis.WaffleSchObjects.resizeBox(doc, defs, i, key, value)) c.touched?.add(o); }
+          catch (e) { if (!e.quiet) throw e; return e.message; }
+          return;
+        }
         break;
       case "minLand": raiseLands(i, value); delete i.template; return;
       case "shape": case "roundrectRadiusRatio": if (i.kind === "pad") return padOutline(i, key, value); break;
@@ -574,13 +582,17 @@ globalThis.WafflePCBEdit = (() => {
   // ------------------------------------------------------------------ object snap
   const SNAP_KEY = "atrium.snap.v1";
   const SNAP_PREFERENCES = {grid:"pcb.snapGrid", objects:"pcb.snapObjects", radius:"pcb.snapRadius"};
-  const snapPrefs = {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true, outline: true};
-  try { const s = JSON.parse(globalThis.localStorage?.getItem(SNAP_KEY) || "null"); if (s) for (const k of Object.keys(snapPrefs)) if (typeof s[k] === typeof snapPrefs[k]) snapPrefs[k] = s[k]; } catch {}
-  // Read saved overrides even when the Preferences page has not loaded yet.
-  const preferences = globalThis.WafflePrefs?.changed?.();
-  for (const [key, setting] of Object.entries(SNAP_PREFERENCES)) {
-    const value = preferences ? preferences[setting] : globalThis.WafflePref?.get(setting);
-    if (typeof value === typeof snapPrefs[key]) snapPrefs[key] = snapValue(key, value);
+  const SNAP_DEFAULTS = {grid: true, objects: true, radius: 8, pads: true, vias: true, tracks: true, outline: true};
+  const snapPrefs = {...SNAP_DEFAULTS};
+  function readSnap(text) {
+    const saved = JSON.parse(text || "null") || {};
+    // Read saved overrides even when the Preferences page has not loaded yet.
+    const preferences = globalThis.WafflePrefs?.changed?.();
+    for (const [key, usual] of Object.entries(SNAP_DEFAULTS)) {
+      const setting = SNAP_PREFERENCES[key], value = setting && (preferences ? preferences[setting] : globalThis.WafflePref?.get(setting));
+      const own = [value, saved[key]].find(v => typeof v === typeof usual);
+      snapPrefs[key] = own === undefined ? usual : snapValue(key, own);
+    }
   }
   let snapChanged;
   function snapValue(key, value) {
@@ -590,9 +602,8 @@ globalThis.WafflePCBEdit = (() => {
     if (!Object.hasOwn(snapPrefs, key)) return;
     const next = snapValue(key, value);
     if (snapPrefs[key] === next) return;
-    snapPrefs[key] = next;
-    try { globalThis.localStorage?.setItem(SNAP_KEY, JSON.stringify(snapPrefs)); } catch {}
-    snapChanged?.(key);
+    keep(snapStore, () => { snapPrefs[key] = next; });
+    snapChanged?.();
   }
   function changeSnap(key, value) {
     const next = snapValue(key, value), setting = SNAP_PREFERENCES[key];
@@ -970,10 +981,6 @@ globalThis.WafflePCBEdit = (() => {
       const key = JSON.stringify([docKind, f, CC ? [CC.filterValue?.(), CC.names?.(ctx.doc(), ctx.project())] : null, globalThis.WaffleI18n?.locale?.() ?? null]);
       // (Put back as it was, its tooltips stand: tooltip.js does not read it again.)
       if (filterBuilt?.key === key && filterBuilt.doc.deref() === ctx.doc()) { globalThis.WaffleTooltip?.standing?.([filterBuilt.section]); panel.append(filterBuilt.section); return; }
-      const changed = () => {
-        ctx.pruneSelection?.();
-        ctx.inspect();
-      };
       const section = el("section", null, "inspect-section pcb-edit-filter-section");
       section.dataset.collapseKey = "Selection Filter";
       const header = el("div", null, "inspect-section-heading");
@@ -985,7 +992,7 @@ globalThis.WafflePCBEdit = (() => {
         // Click toggles one kind; Alt/Option-click selects only that kind (Altium's "solo").
         const b = button(label, e => {
           if (e?.altKey) for (const [o] of kinds) setFilter(o, o === k, docKind); else setFilter(k, !f[k], docKind);
-          changed();
+          ctx.selectionFiltered();
         }, "ui-chip");
         b.dataset.selectionKind = k;
         b.setAttribute("aria-pressed", String(f[k])); b.title = (f[k] ? "Exclude " : "Include ") + label.toLowerCase() + " (Alt-click: only " + label.toLowerCase() + ")";
@@ -995,12 +1002,12 @@ globalThis.WafflePCBEdit = (() => {
       const all = WaffleUI.nativeButton("Select all", () => {
         if (count === kinds.length) return;
         for (const [k] of kinds) if (!f[k]) setFilter(k, true, docKind);
-        changed();
+        ctx.selectionFiltered();
       }, "selection-filter-all", null, {variant: "quiet", size: "sm"});
       all.dataset.selectionKind = "all";
       header.append(head, all);
       section.append(header, bar);
-      if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, changed);
+      if (docKind === "pcb") globalThis.WaffleComponentClasses?.filterControl?.(ctx, section, ctx.selectionFiltered);
       panel.append(section);
       filterBuilt = {key, doc: new WeakRef(ctx.doc()), section};
     }
@@ -1078,15 +1085,16 @@ globalThis.WafflePCBEdit = (() => {
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
         case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
         case "teardrops":
-          if (globalThis.WaffleTeardrops) WaffleTeardrops.open({...WaffleProjectSession.command(ctx), selection: [...ctx.selection()]});
+          if (globalThis.WaffleTeardrops) WaffleTeardrops.open(Object.assign(WaffleProjectSession.command(ctx), {selection: [...ctx.selection()]}));
           else ctx.info("This feature is unavailable in this build.");
           return true;
       }
       return false;
     }
-    snapChanged = key => {
-      if (key === "objects") {syncSnapButton(); ctx.syncChecks?.();}
-    };
+    snapChanged = () => { syncSnapButton(); ctx.syncChecks?.(); properties?.snapChanged(); };
+    filterStore = ctx.shared?.(FILTER_KEY, {read: readFilters, text: () => JSON.stringify(filters), changed: () => ctx.selectionFiltered()});
+    snapStore = ctx.shared?.(SNAP_KEY, {read: readSnap, text: () => JSON.stringify(snapPrefs), changed: snapChanged});
+    filterStore?.sync(); snapStore?.sync();
     syncSnapButton();
     installedGuardLocked = guardLocked;
     return {act, transform: transformSelection, snap, pointerMove, pointerDown, guardLocked, unlocked, setField: turnField, pose, commitHeld, turns, reset, inspectItem, inspectMulti, filterBar, settle: settleNow, recorded: () => recorded(ctx.doc(), ctx.project(), ctx.defs()), beforeOutput, mates,

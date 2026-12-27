@@ -33,7 +33,7 @@ async function run(){
   const slid=[[1,0],[3,0],[6,3],[10,3],[13,0],[15,0]];
   // Drag, then Esc: the board is as before.
   send("pointerdown",[8,2]);send("pointermove",[8,3]);
-  assert.match(status(),/^Slide · .* · 1 mm/);
+  assert.match(status(),/^Slide · .* · 1\.000 mm/);
   assert.deepEqual(h.doc().items.find(i=>i.id==="t").points,bump,"the model is not moved while sliding (the preview shows the slide)");
   key("Escape");send("pointerup",[8,3]);
   assert.deepEqual(await pts(),bump);

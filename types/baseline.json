@@ -489,8 +489,8 @@
       "TS2367": 1
     },
     "app/packages/eco-netlist/eco.js": {
-      "TS2339": 3,
-      "why": "Rows extended after creation (row.pin) and the optional WaffleRooms.fromECO/addRoom fallbacks after ecoRoom. Reviewed: no bug."
+      "TS2339": 1,
+      "why": "Rows extended after creation (row.pin). Reviewed: no bug."
     },
     "app/packages/eco-netlist/netlist.js": {
       "TS2345": 2,

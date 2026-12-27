@@ -11,7 +11,7 @@ globalThis.WaffleInspectorHost = (() => {
     const inspectorButton = (text, act, cls) => { const n = btn(text, act, cls); return G.WaffleUI?.button(n, "secondary") ?? n; };
     const expanded = new Set();
     let visible = true, dirty = false, stamp = null;
-    let backgroundInspect = false, held = null, heldPanel = null, typed = null, given = null, read = false, subject = [];
+    let watched = null, handsBack = null;
     const forms = new Map(), FORMS = 32;
     let formShown = null, formBuilding = null, overviewAside = null, selectionBuilt = null, linkIndex = null;
 
@@ -119,40 +119,17 @@ globalThis.WaffleInspectorHost = (() => {
       return inp;
     }
 
-    function typingInInspector(panel) {
-      const a = document.activeElement;
-      return !!a && panel.contains(a) && a.matches("textarea,[contenteditable=true],input:not([type=checkbox],[type=radio],[type=range],[type=button],[type=color])");
-    }
-    function draftInInspector(panel) {
-      const N = G.WaffleNumericFields;
-      return typingInInspector(panel) || !!N?.draft && [...panel.querySelectorAll("input")].some(i => N.draft(i));
-    }
-    // Values typed and not yet given to the object: in the field being typed in, or in one just left that is still read.
-    const typing = panel => { const a = document.activeElement; return panel.contains(a) && (typed === a || !!G.WaffleNumericFields?.entering(a)); };
-    const unread = panel => [...panel.querySelectorAll("input")].some(i => G.WaffleNumericFields?.entering(i) && !i.dataset.numericError);
-    const release = panel => setTimeout(() => Promise.resolve(G.WaffleLazy?.finishNumericEdits?.(h.navHost())).catch(() => true)
-      .then(ok => { if (held && (held === typing || ok !== false) && !held(panel)) { read = true; inspect(); } }), 0);
-    function listen(panel) {
-      if (heldPanel === panel) return;
-      heldPanel = panel;
+    function watch(panel) {
+      if (watched === panel) return;
+      watched = panel;
       // Without it a rebuild leaves the keyboard on the page, as before the kit is loaded.
-      panel.addEventListener("focusin", () => WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
-      panel.addEventListener("focusin", () => { given = null; });
-      panel.addEventListener("input", e => { typed = e.target; if (e.isTrusted) delete e.target.dataset.editorHistory; }, true);
-      panel.addEventListener("change", e => { typed = null; given = e.target; }, true);
-      panel.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === "Escape") typed = null; }, true);
-      panel.addEventListener("focusout", e => {
-        typed = null;
-        if (held && (held === typing || !panel.contains(e.relatedTarget))) release(panel);
-      });
+      panel.addEventListener("focusin", () => G.WaffleLazy.need("WaffleUIKit").catch(() => { /* silent: optional-cache */ }), {once: true});
+      handsBack = G.WaffleEditorKeys.handsBack(panel);
     }
+    const keepsKeyboard = (from, alike) => handsBack(from, alike) || from.matches("[data-selection-kind],[data-keepout-restriction],[data-planned]");
 
     function revealInspector(launch = false) {
-      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspectInBackground(false, launch); }
-    }
-    function inspectInBackground(reuseOverview = false, launch = false) {
-      const was = backgroundInspect; backgroundInspect = true;
-      try { inspect(reuseOverview, launch); } finally { backgroundInspect = was; }
+      if (dirty && $("inspector")?.getClientRects().length) { visible = true; inspect(false, launch); }
     }
 
     const own = n => !n.classList?.contains("intel-links") && !n.classList?.contains("blame-line");
@@ -333,6 +310,11 @@ globalThis.WaffleInspectorHost = (() => {
       });
     }
 
+    // The selection filter changed, maybe in another window: what it takes out stays selected while a value is typed for it.
+    let filtered = false;
+    function selectionFiltered() { filtered = true; inspect(); }
+    const prune = () => { if (filtered) { filtered = false; h.pruneSelection(); h.syncTools(); h.draw(); } };
+
     // The meander that the selected copper (items) belongs to. False when there is none.
     function inspectMeander(panel, d, items) {
       if (!d.lengthTuning?.meanders?.length || !G.WaffleLength?.meandersOfSelection(d, h.selectedIds(), items).length) return false;
@@ -343,18 +325,22 @@ globalThis.WaffleInspectorHost = (() => {
     function inspect(reuseOverview = false, launch = false) {
       h.onInspectStart?.();
       dirty = !visible || !h.viewportVisible() && !launch;
-      if (dirty) return;
+      if (dirty) return prune();
       const panel = $("inspector");
       if (!panel) return;
-      listen(panel);
+      watch(panel);
+      // (Its sections get their headings before a field is typed in again: a field that moves gives its value.)
+      const K = G.WaffleUIKit, draw = () => { const owed = dirty; dirty = false; prune(); drawInspector(panel, !owed && reuseOverview); G.WaffleShell?.decorateInspector?.(); };
+      const subject = () => { const project = h.project(), d = h.doc(), ids = h.selectedIds(); return [[project.id, d.id, h.tool(), ...ids].join(), project, d, ids.size ? h.active() : d.outline]; };
+      if (K) dirty = !K.redraw(panel, draw, subject, {late: true, keep: keepsKeyboard});
+      // (A field with the keyboard waits for the kit, which holds this for it.)
+      else if (panel.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox],[type=radio]),textarea")) {
+        dirty = true; G.WaffleLazy.need("WaffleUIKit").then(() => { if (dirty) inspect(); }, draw);
+      } else draw();
+    }
+
+    function drawInspector(panel, reuseOverview) {
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
-      const was = subject, now = [project, d, h.tool(), ...h.selectedItems()], same = was.length === now.length;
-      held = backgroundInspect ? draftInInspector : same && now.every((x, i) => x === was[i]) ? typing : null;
-      const late = held === typing && !read && !typing(panel) && unread(panel);
-      read = false;
-      if (late) release(panel);
-      if (late || held?.(panel)) { dirty = true; return; }
-      held = null; subject = now;
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
       stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
@@ -370,14 +356,9 @@ globalThis.WaffleInspectorHost = (() => {
       if (formShown && !overview && selectedIds.size === 1 && formShown.built.items[0] === h.selectedItems()[0]) forget(formShown);
       setAside(panel, shown);
       if (overview) overviewAside = null;
-      const form = formBuilding = overview ? null : {binders: [], folds: [], ok: true};
-      const build = () => { try { inspectBody(panel); } finally { formBuilding = null; } };
-      // A field that Tab moved on to keeps the keyboard, not the one whose value made this edit: after Enter or a click the
-      // keys are the drawing's again. Another object's fields do not take over what is typed for this one.
-      const from = document.activeElement, moved = panel.contains(from) && from !== given && same && now.every((x, i) => x === was[i] || i > 2 && x.id === was[i].id);
-      if (G.WaffleUIKit && (moved || from?.matches("#inspector :is([data-selection-kind],[data-keepout-restriction],[data-planned])"))) G.WaffleUIKit.keepFocus(panel, build); else build();
-      // Until something is typed in it, Undo there is the design's.
-      if (moved && panel.contains(document.activeElement)) document.activeElement.dataset.editorHistory = "field";
+      const form = formBuilding = overview ? null : {binders: [], folds: [], moves: [], ok: true};
+      try { inspectBody(panel); } finally { formBuilding = null; }
+      for (const move of form?.moves || []) move();
       selectionBuilt = overview ? null : selectionStamp(d);
       if (form?.ok && form.binders.length && selectionBuilt && selectionBuilt.items.length === 1) {
         form.built = selectionBuilt; form.kind = selectionBuilt.items[0].kind;
@@ -556,7 +537,7 @@ globalThis.WaffleInspectorHost = (() => {
           disclosure(panel, "Vertices", vs => {
             item.points.forEach((pt, j) => {
               const g = el("div", null, "vertex-row"); vs.append(g);
-              for (const [axis, k] of ["X", "Y"].map((a, k) => [a, k])) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, k ? [pt[0], v] : [v, pt[1]]]) : editItem(() => pt[k] = v), {length: true});
+              for (const [k, axis] of ["X", "Y"].entries()) field(g, axis + (j + 1), pt[k], v => item.kind === "wire" ? set("vertex", [j, item.points[j].with(k, v)]) : editItem(() => item.points[j][k] = v), {length: true});
             });
           });
         }
@@ -607,21 +588,17 @@ globalThis.WaffleInspectorHost = (() => {
       last?.();
     }
 
-    function withBackground(flag, fn) {
-      const was = backgroundInspect;
-      backgroundInspect = !!flag;
-      try { return fn(); } finally { backgroundInspect = was; }
-    }
     return {
       inspect,
-      inspectInBackground,
-      withBackground,
+      selectionFiltered,
       revealInspector,
       dropForms,
       field,
-      setVisible(v) { visible = !!v; if (visible && dirty) inspectInBackground(); },
+      setVisible(v) { visible = !!v; if (visible && dirty) inspect(); },
       isDirty: () => dirty,
-      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); }}
+      ui: {section, row, field, disclosure, button: inspectorButton, rebinds: binder => { formBuilding?.binders.push(binder); },
+        // Rows that belong after what is not built yet move when everything is; those that arrive late, once they are in.
+        arrange: move => { if (formBuilding) formBuilding.moves.push(move); else queueMicrotask(move); }}
     };
   }
 

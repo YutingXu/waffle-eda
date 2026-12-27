@@ -167,7 +167,7 @@ require("../support/async-suite.cjs")(async () => {
   const begin = performance.now();
   const answer = await AI.capture(request, context, transport);
   const callMs = performance.now() - begin;
-  assert.equal(answer.text,"Read 1 approved rows.");
+  assert.equal(answer.text,"Read 1 approved row.");
   assert.equal(answer.citations[0].url,`waffle://${projectId}/${componentId}`);
   assert.equal(answer.citations.length,1);
   assert.equal(toolCalls,1);

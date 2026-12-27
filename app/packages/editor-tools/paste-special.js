@@ -31,7 +31,7 @@ globalThis.WafflePasteSpecial = (() => {
     const first = copies[0], firstNew = new Map();
     for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
     const used = new Set();
-    for (const d of project.documents) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
+    for (const d of A.everyDocument(project)) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
     const items = [];
     copies.forEach((sub, k) => {
       const packageRef = A.packageRefs(k ? new Map([...sub.defs, ...first.defs]) : sub.defs);
@@ -134,7 +134,7 @@ globalThis.WafflePasteSpecial = (() => {
   async function dialog(array) {
     const h = H(), clip = clipboard();
     if (!clip) return;
-    const current = WaffleProjectSession.capture(h, {document:true});
+    const current = WaffleProjectSession.capture(h, {document:true, object:false});
     const K = await WaffleLazy.need("WaffleUIKit");
     if (!current()) return;
     const unit = h.units?.() || "mm", U = Waffle.units, grid = h.doc().grid || 1, pcb = h.doc().kind === "pcb";
@@ -243,8 +243,8 @@ globalThis.WafflePasteSpecial = (() => {
     if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart Paste works on a schematic sheet."); return;}
     const clip = h.clipboard?.(), entries = extractEntries(clip);
     if (!entries.length) {h.info("Copy ports, net labels, off-sheet connectors, or a sheet symbol first."); return;}
-    const current = WaffleProjectSession.capture(h, {document:true, revision:true});
-    const selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
+    const current = WaffleProjectSession.capture(h, {document:true, object:false});
+    let selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
     openModal("Smart Paste", "Paste", ({d, form, select, note}) => {
       const defTarget = {netlabel: "port", sheetsymbol: "port"}[clip?.items?.[0]?.kind] || "netlabel";
       const sel = select("Paste as", defTarget, [
@@ -265,14 +265,16 @@ globalThis.WafflePasteSpecial = (() => {
         initialFocus: sel,
         onSubmit() {
           if (!current()) { d.close(); return; }
+          selSym &&= h.doc().items.find(i => i.id === selSym.id);
           try {
             const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
-            d.close();
             if (sel.value === "sheetentries") {
               let r;
-              h.edit(() => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+              Waffle.editOrThrow(h, () => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
+              d.close();
               h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
             } else {
+              d.close();
               h.placePlan(plan);
               h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
             }

@@ -73,7 +73,7 @@ globalThis.WaffleFileHistory = (() => {
         if (!alive || id !== ticket) return;
         checked = result.checked; more.hidden = !result.more;
         status.textContent = commits.length + (foreign ? " source " : " design ") +
-          (commits.length === 1 ? "change" : "changes") + " in " + checked + " first-parent commits checked · " + result.path;
+          (commits.length === 1 ? "change" : "changes") + " in " + WaffleI18n.plural(checked, "first-parent commit") + " checked · " + result.path;
       } catch (e) {
         if (!alive || id !== ticket) return;
         status.textContent = "";

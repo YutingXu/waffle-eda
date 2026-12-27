@@ -1202,7 +1202,7 @@ globalThis.WaffleStackup = (() => {
         window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step,
         solver:"field-solver", solverQuality:fResult.quality, stale:false, fieldSig:fSig, closedForm:cf.ok ? cf : null, deltaPct};
       if (fab) out.limits = L;
-      if (!out.within) out.warning = "Width " + r4(fWidth) + " mm gives " + fResult.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
+      if (!out.within) Waffle.units.record(Object.assign(out, {warning:["Width ", fWidth, " gives " + fResult.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %."]}), "warning");
       if (diff) {
         const a = tol > 0 ? sGap(target * (1 - tol)) : {s:fGap}, b = tol > 0 ? sGap(target * (1 + tol)) : {s:fGap};
         out.minGap = r4(Math.min(a.s, b.s)); out.maxGap = r4(Math.max(a.s, b.s));
@@ -1221,12 +1221,12 @@ globalThis.WaffleStackup = (() => {
         // widen the gap (Zdiff rises with the gap) up to maxGapPerH * h.
         const sMax = Math.max(geom.s * 1.001, SOLVER_POLICY.maxGapPerH * hRef), q = I.synthesize({...geom, w:lim.min}, {target, vary:"s", min:geom.s, max:sMax});
         if (q.ok) {geom.s = q.s; step = "pin-width";}
-        else return {error:"The target needs a width below the fab minimum " + r4(lim.min) + " mm even at gap " + r4(sMax) + " mm.", unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base, ...meta};
+        else return Waffle.units.record({error:["The target needs a width below the fab minimum ", lim.min, " even at gap ", sMax, "."], unreachable:true, reason:"width", width:r4(lim.min), geometry:g, solved, ...base, ...meta}, "error");
       } else if (!r.ok) {
         if (!fab) return {error:r.error, width:r4(width), geometry:g, solved, stack:sub.id, ...meta};
         const need = I.synthesize(geom, {target, min:0.001, max:100}).w, low = r.w === lim.min;
-        return {error:low ? "The target needs " + r4(need) + " mm, below the fab minimum width " + r4(lim.min) + " mm." : "The target needs " + r4(need) + " mm, above the " + lim.max + " mm width limit.",
-          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base, ...meta};
+        return Waffle.units.record({error:low ? ["The target needs ", need, ", below the fab minimum width ", lim.min, "."] : ["The target needs ", need, ", above the ", lim.max, " width limit."],
+          unreachable:true, reason:low ? "width" : "maxWidth", need:r4(need), width:r4(width), geometry:g, solved, ...base, ...meta}, "error");
       }
     }
     const result = I.solve({...geom, w:width});
@@ -1242,7 +1242,7 @@ globalThis.WaffleStackup = (() => {
       minWidth:r4(Math.min(lo.w, hi.w)), maxWidth:r4(Math.max(lo.w, hi.w)), within:Math.abs(fixedZ - target) <= target * tol * (1 + 1e-9) + 1e-9, result, geometry:g, geom:{...geom, w:width},
       window:winPct, warnMinWidth:r4(Math.min(wlo.w, whi.w)), warnMaxWidth:r4(Math.max(wlo.w, whi.w)), policy:base.policy, step, ...meta};
     if (fab) out.limits = L;
-    if (!out.within) out.warning = "Width " + r4(width) + " mm gives " + result.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %.";
+    if (!out.within) Waffle.units.record(Object.assign(out, {warning:["Width ", width, " gives " + result.z.toFixed(1) + " \u03a9, outside " + target + " \u03a9 \u00b1" + profile.tolerance + " %."]}), "warning");
     if (diff) {
       const a = tol > 0 ? sGap(target * (1 - tol)) : {s:geom.s}, b = tol > 0 ? sGap(target * (1 + tol)) : {s:geom.s};
       out.minGap = r4(Math.min(a.s, b.s)); out.maxGap = r4(Math.max(a.s, b.s));

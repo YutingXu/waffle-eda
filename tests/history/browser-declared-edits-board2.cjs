@@ -29,7 +29,7 @@ async function recorded(page, run) {
   await page.waitForFunction(was => WaffleNavHost.undoSteps().history.length > was, was);
 }
 // A tool that takes clicks is loaded before its action runs, so the clicks do not race the loader.
-const need = (page, names) => page.evaluate(names => WaffleLazy.need(names), names);
+const need = (page, names) => page.evaluate(names => WaffleLazy.need([...names, "WaffleCanvasInput"]), names);
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
 const sections = {

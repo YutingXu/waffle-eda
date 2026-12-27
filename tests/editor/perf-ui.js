@@ -165,19 +165,23 @@ globalThis.waffleUiProbe = async function(options = {}) {
   }
   // ---- Messages panel with 5,000 DRC rows: show, scroll, filter, sort, keyboard
   if (want("messages")) {
-  const M = globalThis.WaffleMessages, ctx = H().messageContext();
-  const rows = [];
-  for (let n = 0; n < 5000; n++) {const it = d.items[(n * 5) % d.items.length];
-    rows.push({class: n % 7 ? "Error" : "Warning", source: "DRC", document: d.name, objectId: it.id, point: it.x != null ? [it.x, it.y] : it.points[0],
-      text: (n % 3 ? "Clearance Constraint: (0.127mm < 0.2mm) Between Track on Top and Via N" : "Short-Circuit Constraint: Between Pad R" ) + (n % 64)});}
+  // The DRC group lists the findings in the check store: these 5,000, published as live DRC does, and live DRC is off.
+  const M = globalThis.WaffleMessages, ctx = H().messageContext(), K = await L.need("WaffleChecks");
+  (await L.need("WaffleDRCView")).setEnabled(false);
+  K.clear();
+  const findings = Array.from({length: 5000}, (_, n) => {const it = d.items[(n * 5) % d.items.length], clearance = n % 3;
+    return {type: clearance ? "clearance" : "short", ruleName: clearance ? "Clearance Constraint" : "Short-Circuit Constraint", id: it.id, at: it.x != null ? [it.x, it.y] : it.points[0],
+      actual: .127, required: .2, warning: n % 7 === 0, title: (clearance ? "Between Track on Top and Via N" : "Between Pad R") + (n % 64)};});
+  K.publish(d.id, "drc", findings, v => WaffleDRCFindings.fromDRC(v, d.id));
+  const listed = () => {checks.messagesListed = M.view() === "problems" ? M.problems().length : 0; if (checks.messagesListed !== 5000) throw Error("Messages lists " + checks.messagesListed + " findings, not the 5,000 of this check.");};
   for (let r = 0; r < 4 * REPS; r++) {
-    await sample("messages-show-5k", () => M.show(ctx, {title: "Design Rule Check", group: "DRC", messages: rows}));
+    await sample("messages-show-5k", () => M.show(ctx, {title: "Design Rule Check", group: "DRC"}));
     await settle(30);
     if (r < 3) {await sample("messages-close", () => M.close()); await settle(20);}
   }
+  listed();
   const grid = document.querySelector(".msg-panel .msg-grid");
   checks.messagesRowsInDom = grid ? grid.querySelectorAll("tbody tr").length : null;
-  checks.messagesView = M.view(); checks.messagesListed = M.view() === "problems" ? M.problems().length : M.messages().length;
   if (grid) {
     for (let r = 0; r < 40 * REPS; r++) await sample("messages-scroll", () => {grid.scrollTop = (r % 20) * 1600 + (r > 19 ? 37 : 0); grid.dispatchEvent(new Event("scroll"));});
     grid.scrollTop = 0; grid.focus();
@@ -191,6 +195,7 @@ globalThis.waffleUiProbe = async function(options = {}) {
     const heads = [...document.querySelectorAll(".msg-panel thead button")];
     for (let r = 0; r < 4 * REPS; r++) for (const b of heads.slice(0, 4)) await sample("messages-sort", () => b.click());
   }
+  listed();
   M.close(); await settle(30);
 
   }

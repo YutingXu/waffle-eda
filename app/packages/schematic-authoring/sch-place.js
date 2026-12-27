@@ -30,7 +30,12 @@ globalThis.WaffleSchPlace = (() => {
     try {globalThis.localStorage?.setItem(KEY, JSON.stringify(next));} catch {}
     return prefs();
   }
-  const toggleAutoIncrement = () => { const v = !prefs().autoIncrement; if (!globalThis.WafflePref) return setPrefs({autoIncrement:v}).autoIncrement; WafflePref.set("general.autoIncrement", v); return prefs().autoIncrement; };
+  // Auto-increment is a preference; the key above holds the step (and both where there are no preferences).
+  function setAutoIncrement(v) {
+    if (globalThis.WafflePref) WafflePref.set("general.autoIncrement", v); else setPrefs({autoIncrement:v});
+    return prefs().autoIncrement;
+  }
+  const toggleAutoIncrement = () => setAutoIncrement(!prefs().autoIncrement);
 
   // ------------------------------------------------------------------ names
   // The trailing number steps: R1 -> R2, D0 -> D1, NET_A1 -> NET_A2, D09 -> D10. Names
@@ -41,7 +46,7 @@ globalThis.WaffleSchPlace = (() => {
     const n = Math.max(0, +m[2] + step), digits = String(n);
     return m[1] + (m[2].length > 1 && m[2][0] === "0" ? digits.padStart(m[2].length, "0") : digits);
   }
-  const refsIn = project => new Set((project?.documents || []).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref.toUpperCase())));
+  const refsIn = project => new Set(Waffle.everyDocument(project).flatMap(d => d.items.filter(i => i.kind === "part" && i.ref).map(i => i.ref.toUpperCase())));
   // The first free name from `name`, stepping its trailing number (or appending 1).
   function nextFree(name, used, step = 1) {
     let n = String(name || "U1");
@@ -62,7 +67,7 @@ globalThis.WaffleSchPlace = (() => {
   }
   function scanProject(project, targetKey) {
     const used = new Set(), same = [];
-    for (const d of project?.documents || []) {
+    for (const d of Waffle.everyDocument(project)) {
       const sch = d.kind === "schematic";
       for (const i of d.items) {
         if (i.kind !== "part" || !i.ref || String(i.ref).includes("?")) continue;
@@ -273,7 +278,7 @@ globalThis.WaffleSchPlace = (() => {
   const differs = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => a[k] !== b[k] && JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   // What puts an object at `pose` ({x, y, angle, mirror}; what is left out stays): its turns about its own origin, the
   // mirror first, and where the origin goes. {vertex: [index, at]} moves one vertex of a wire, which may join what it
-  // lands on, as a dragged one does. `others`: what is on the sheet with it.
+  // lands on, as a dragged one does, but not both ends of a part. `others`: what is on the sheet with it.
   function posing(i, pose, others = []) {
     const origin = WaffleEditSelection.originOf(i);
     if (pose.vertex) {
@@ -323,6 +328,7 @@ globalThis.WaffleSchPlace = (() => {
     const group = poses ? null : {by, to:pointMap(by, pivot || centreOf(doc, items, by))};
     const shift = i => {const origin = WaffleEditSelection.originOf(i); return poses.get(i).at.map((v, k) => r6(v - origin[k]));};
     const together = !poses || items.length === 1 || all.every(p => !p.turns.some(Boolean)) && new Set(items.map(i => shift(i) + "")).size === 1;
+    const typed = !!all?.some(p => p.joins); // (a wire's vertex)
     const lone = poses && split == null && items.length === 1 && !!WE?.loose?.(doc, defs, items[0]);
     let session, beforePolys, count = -1, insert = false;
     // A net tag where a wire ends on the pin stays, unless that would change a net.
@@ -345,7 +351,7 @@ globalThis.WaffleSchPlace = (() => {
         const steps = new Map(items.map(i => [i, shift(i)]));
         session.apply(i => steps.get(leader(i)));
       } else turn(() => group);
-      result.refused = session.conflict({joins:!!split || !!all?.some(p => p.joins)});
+      result.refused = session.conflict({joins:!!split || typed, shorts:!typed});
       insert = lone && session.landed && !session.conflict({joins:true}) && WE.inserts(doc, defs, session.affected, beforePolys);
       if (insert) result.refused = "";
       if (!result.refused) break;
@@ -558,7 +564,7 @@ globalThis.WaffleSchPlace = (() => {
     const named = {label:"netlabel", power:"power", port:"port", offsheet:"offsheet"}[kind], nameField = named && form.querySelector("input[type=text]");
     if (nameField) globalThis.WaffleLazy?.need?.("WaffleNaming").then(N => N.attach(nameField, {kind:named, project:ctx.project}), () => {});
     section.querySelector(".ui-section-title").textContent = title;
-    check("Auto-increment", prefs().autoIncrement, v => {setPrefs({autoIncrement:v});});
+    check("Auto-increment", prefs().autoIncrement, setAutoIncrement);
     const go = K.button("Resume", {variant: "primary", size: "sm"}); go.type = "submit";
     row("", go);
     // The keys while placing, in inline keycaps: Enter resumes as the button does.

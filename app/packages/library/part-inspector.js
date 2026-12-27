@@ -232,8 +232,8 @@ globalThis.WafflePartInspector = (() => {
     }
     if (!pcb && def) {
       const S = globalThis.WaffleLibraryStore;
-      function captureEditor() {
-        const current = host?.project && globalThis.WaffleProjectSession.capture(host, {document: true, revision: true});
+      function captureEditor(revision = true) {
+        const current = host?.project && globalThis.WaffleProjectSession.capture(host, {document: true, revision});
         return () => !current || current() && host.project() === proj;
       }
       const sp = S?.readSpiceModel ? S.readSpiceModel(def) : def.spiceModel;
@@ -246,13 +246,10 @@ globalThis.WafflePartInspector = (() => {
       if (canEdit) {
         const spAct = el("div", null, "ui-prop-row");
         const spBtn = WaffleUI.nativeButton(sp ? "Map / replace SPICE…" : "Import SPICE model…", null, null, null, {size: "sm", run: async () => {
-          const current = captureEditor();
+          const cmd = globalThis.WaffleProjectSession.command(host, {edit: ctx.edit});
           if (!globalThis.WaffleSpiceImportUI && globalThis.WaffleLazy) await WaffleLazy.need("WaffleSpiceImportUI");
-          if (!current() || !spBtn.isConnected) return;
-          globalThis.WaffleSpiceImportUI?.open({project: proj, def, part, info: ctx.info, edit: (...args) => {
-            if (!current()) throw Error("The component changed. Reopen the SPICE importer.");
-            return ctx.edit(...args);
-          }});
+          if (!cmd.isCurrent() || !spBtn.isConnected) return;
+          globalThis.WaffleSpiceImportUI?.open({get project() { return cmd.project; }, def, part, info: ctx.info, edit: cmd.edit});
         }});
         spAct.append(el("span", sp ? "" : "SPICE model"), spBtn);
         section.append(spAct);
@@ -279,7 +276,7 @@ globalThis.WafflePartInspector = (() => {
           if (!globalThis.WafflePartChoices && globalThis.WaffleLazy) await WaffleLazy.need("WaffleBOM");
           const PC = globalThis.WafflePartChoices;
           if (!PC || !current()) return;
-          const choices = PC.resolve(part, def);
+          const choices = PC.resolve(part, def), drawn = JSON.stringify(choices), same = captureEditor(false);
           const sum = pcSlot.querySelector("summary");
           if (sum) sum.textContent = "Part choices (" + choices.length + ")";
           const hasPartOverride = !!(part.partChoices?.length);
@@ -287,11 +284,13 @@ globalThis.WafflePartInspector = (() => {
             choices, relatedAlternates: def.related || [], compact: true,
             onSave: (next, what) => {
               try {
-                if (!current()) throw Error("The component changed. Reopen Part choices.");
+                // (Another edit is none of these fields' business unless it changed the choices they add to.)
+                if (!same() || JSON.stringify(PC.resolve(part, def)) !== drawn) throw Error("The component changed. Reopen Part choices.");
                 const target = hasPartOverride ? part : primary;
-                ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]);
+                if (ctx.edit(() => PC.set(target, next, {syncPrimary: true}), "Update part choices: " + what, hasPartOverride ? [part] : [{library: true}]) === false) return false;
                 ctx.info?.("Updated part choices (" + what + ")");
-              } catch (err) { ctx.info?.(err?.message || String(err)); }
+                return true;
+              } catch (err) { ctx.info?.(err?.message || String(err)); return false; }
             }
           });
         });

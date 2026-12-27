@@ -19,7 +19,7 @@ const Films = require("../altium-fidelity/films.cjs");
 const AltiumOracle = require("./altium-oracle.cjs");
 const KicadOracle = require("./kicad-oracle.cjs");
 const EagleOracle = require("./eagle-oracle.cjs");
-const {TOL, face, faceRow, segRow, arcRow} = require("./pipeline-rows.cjs");
+const {TOL, face, faceRow, landOf, segRow, arcRow} = require("./pipeline-rows.cjs");
 const Render = require("./render.cjs");
 const NativeSave = require("../support/native-save.cjs");
 
@@ -117,8 +117,7 @@ function waffleCopper(model, {eagle = false} = {}) {
       if (p.plated === false && p.drill > 0 && p.drill >= Math.min(s.w, s.h) - 1e-6) continue;  // the hole removes the land
       const g = face(shape, s.w, s.h, angle, radius);
       const poly = shape === "custom" && (s.poly || p.poly);
-      const area = poly ? Math.abs(poly.reduce((n, a, i) => { const b = poly[(i + 1) % poly.length]; return n + a[0] * b[1] - b[0] * a[1]; }, 0) / 2) : undefined;
-      if (g) rows.pads.push(faceRow(f, g, at[0], at[1], p.drill, ref, area));
+      if (g) rows.pads.push(faceRow(f, g, at[0], at[1], p.drill, ref, poly ? landOf(poly, angle, mirror) : undefined));
     }
   }
   const keep = item => !(item.keepout || item.layer === "Keepout" || item.sourcePour != null || item.fill || item.closed);

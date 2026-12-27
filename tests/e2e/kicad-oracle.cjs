@@ -2,10 +2,12 @@
 // Independent minimal reader for KiCad 6+ boards (.kicad_pcb): the test oracle.
 //
 // It shares no code with app/packages/import-export-kicad/import-kicad.js or app/shared/parsers/sexpr.js. It reads only the copper the
-// end-to-end suite compares (pads with shape and corner ratio, segments, arcs, vias, zones),
+// end-to-end suite compares (pads with their shape as KiCad draws it, segments, arcs, vias, zones),
 // footprint placement, pad nets and the Edge.Cuts outline. KiCad's frame is millimetres with
 // Y down; angles in the file are counter-clockwise as seen on screen. The rows it returns use
 // the suite's neutral frame (Y down, angles clockwise-positive, which is the negative of KiCad's).
+
+const {landOf} = require("./pipeline-rows.cjs");
 
 function parse(text) {
   let i = 0;
@@ -51,6 +53,56 @@ function place([x, y], at) {
   return [at[0] + x * c + y * s, at[1] - x * s + y * c];
 }
 
+// The land of a pad that a size and a corner radius do not tell: chamfered corners, a trapezoid, or a custom pad's anchor
+// and primitives. {w, h (the extents about the pad's origin), area, at (its centroid)} in the pad's own frame, or null.
+function drawnLand(p, w, h) {
+  const x = w / 2, y = h / 2, least = Math.min(w, h), bySize = poly => ({w:2 * Math.max(...poly.map(q => Math.abs(q[0]))), h:2 * Math.max(...poly.map(q => Math.abs(q[1]))), ...landOf(poly)});
+  const cut = nums(p, "chamfer_ratio")[0] || 0, corners = (child(p, "chamfer") || []).slice(1);
+  if (cut > 0 && corners.length) {
+    const round = (nums(p, "roundrect_rratio")[0] || 0) * least;
+    return bySize([["top_left", -1, -1, 180], ["top_right", 1, -1, 270], ["bottom_right", 1, 1, 0], ["bottom_left", -1, 1, 90]].flatMap(([name, sx, sy, from]) => {
+      const straight = corners.includes(name), r = straight ? cut * least : round, n = straight || !r ? 1 : 16;
+      return Array.from({length:n + 1}, (_, k) => { const a = rad(from + 90 * k / n); return [sx * (x - r) + r * Math.cos(a), sy * (y - r) + r * Math.sin(a)]; });
+    }));
+  }
+  if (p[3] === "trapezoid") {
+    const [dx = 0, dy = 0] = nums(p, "rect_delta").map(d => d / 2);
+    return dx || dy ? bySize([[-x - dy, y + dx], [x + dy, y - dx], [x - dy, -y + dx], [-x + dy, -y - dx]]) : null;
+  }
+  const drawn = p[3] === "custom" ? (child(p, "primitives") || []).filter(Array.isArray) : [];
+  if (!drawn.length) return null;
+  // Every shape as a path or a circle with half a line's width around it, and the land by sampling what any of them covers.
+  const box = [[-x, -y], [x, -y], [x, y], [-x, y]], shapes = [anchorOf(p) === "circle" ? {c:[0, 0], r:least / 2, half:0, fill:true} : {pts:box, closed:true, half:0, fill:true}];
+  for (const g of drawn) {
+    const half = (nums(g, "width")[0] ?? nums(child(g, "stroke") || [], "width")[0] ?? 0) / 2, said = (child(g, "fill") || [])[1], a = nums(g, "start"), b = nums(g, "end");
+    const fill = said ? !["no", "none"].includes(said) : g[0] === "gr_poly" || !half;
+    if (g[0] === "gr_circle") { const c = nums(g, "center"); shapes.push({c, r:Math.hypot(b[0] - c[0], b[1] - c[1]), half, fill}); }
+    else if (g[0] === "gr_poly") shapes.push({pts:children(child(g, "pts"), "xy").map(q => [+q[1], +q[2]]), closed:true, half, fill});
+    else if (g[0] === "gr_rect") shapes.push({pts:[a, [b[0], a[1]], b, [a[0], b[1]]], closed:true, half, fill});
+    else if (g[0] === "gr_line") shapes.push({pts:[a, b], half});
+    else if (g[0] === "gr_arc") shapes.push({pts:arcPoints(a, nums(g, "mid"), b), half});
+    else throw Error("custom pad primitive " + g[0]);
+  }
+  const reach = k => Math.max(...shapes.map(s => s.half + (s.c ? Math.abs(s.c[k]) + s.r : Math.max(...s.pts.map(q => Math.abs(q[k])))))), X = reach(0), Y = reach(1), N = 300;
+  let n = 0, sx = 0, sy = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const q = [X * ((2 * i + 1) / N - 1), Y * ((2 * j + 1) / N - 1)];
+    if (shapes.some(s => covers(s, q))) { n++; sx += q[0]; sy += q[1]; }
+  }
+  return {w:2 * X, h:2 * Y, area:4 * X * Y * n / (N * N), at:[sx / n, sy / n]};
+}
+const anchorOf = p => (child(child(p, "options") || [], "anchor") || [])[1];
+function covers(s, [x, y]) {
+  if (s.c) { const d = Math.hypot(x - s.c[0], y - s.c[1]) - s.r; return d <= s.half && (s.fill || d >= -s.half); }
+  let inside = false;
+  for (let i = s.closed ? 0 : 1; i < s.pts.length; i++) {
+    const a = s.pts[i], b = s.pts.at(i - 1), dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    if (Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y) <= s.half) return true;
+    if ((a[1] > y) !== (b[1] > y) && x < a[0] + dx * (y - a[1]) / dy) inside = !inside;
+  }
+  return !!s.fill && inside;
+}
+
 function readBoard(text) {
   const root = parse(text);
   if (root[0] !== "kicad_pcb") throw Error("not a KiCad board");
@@ -69,8 +121,9 @@ function readBoard(text) {
     for (const p of children(fp, "pad")) {
       const pa = nums(p, "at"), size = nums(p, "size"), drill = child(p, "drill");
       const layers = layersOf(p);
-      pads.push({ref, number:String(p[1]), type:p[2], shape:p[3], at:place([pa[0], pa[1]], at), rotation:pa[2] || 0,
-        w:size[0], h:size[1], drill:drill ? Number(drill.find((v, k) => k > 0 && /^[\d.]+$/.test(v)) || 0) : 0,
+      const land = drawnLand(p, size[0], size[1]), shape = land ? "custom" : p[3] === "custom" ? anchorOf(p) : p[3];
+      pads.push({ref, number:String(p[1]), type:p[2], shape, land, at:place([pa[0], pa[1]], at), rotation:pa[2] || 0,
+        w:land?.w ?? size[0], h:land?.h ?? size[1], drill:drill ? Number(drill.find((v, k) => k > 0 && /^[\d.]+$/.test(v)) || 0) : 0,
         rratio:nums(p, "roundrect_rratio")[0] ?? null, layers, net:netOf(p)});
     }
   }
@@ -106,6 +159,11 @@ function circle(a, m, b) {
   return {c:[cx, cy], r:Math.hypot(a[0] - cx, a[1] - cy), sweepDeg:sweep * 180 / Math.PI};
 }
 
+function arcPoints(a, m, b) {
+  const c = circle(a, m, b), t0 = Math.atan2(a[1] - c.c[1], a[0] - c.c[0]);
+  return Array.from({length:33}, (_, k) => { const t = t0 + rad(c.sweepDeg) * k / 32; return k === 0 ? a : k === 32 ? b : [c.c[0] + c.r * Math.cos(t), c.c[1] + c.r * Math.sin(t)]; });
+}
+
 // Rows in the pipeline's neutral form (see pipeline.cjs: segRow, arcRow, faceRow).
 function copper(board) {
   const P = require("./pipeline-rows.cjs");
@@ -128,7 +186,7 @@ function copper(board) {
     const radius = shape === "roundrect" ? (p.rratio ?? 0.25) * Math.min(p.w, p.h) : 0;
     for (const f of new Set(faces)) {
       const g = P.face(shape, p.w, p.h, -p.rotation, radius);
-      if (g) rows.pads.push(P.faceRow(f, g, p.at[0], p.at[1], p.drill, p.ref + "." + p.number));
+      if (g) rows.pads.push(P.faceRow(f, g, p.at[0], p.at[1], p.drill, p.ref + "." + p.number, p.land && {area:p.land.area, at:P.turned(p.land.at, -p.rotation)}));
     }
   }
   for (const v of board.vias) rows.vias.push({cat:v.from + "-" + v.to, v:[v.at[0], v.at[1], v.size, v.drill], tol:[P.TOL.mm, P.TOL.mm, P.TOL.mm, P.TOL.mm], net:v.net});
@@ -157,9 +215,7 @@ function outline(board) {
       const c = nums(g, "center"), e = nums(g, "end"), r = Math.hypot(e[0] - c[0], e[1] - c[1]);
       pieces.push(Array.from({length:65}, (_, k) => [c[0] + r * Math.cos(2 * Math.PI * k / 64), c[1] + r * Math.sin(2 * Math.PI * k / 64)]));
     } else if (g[0] === "gr_arc" && child(g, "mid")) {
-      const a = nums(g, "start"), m = nums(g, "mid"), b = nums(g, "end"), c = circle(a, m, b), t0 = Math.atan2(a[1] - c.c[1], a[0] - c.c[0]);
-      const pts = Array.from({length:33}, (_, k) => { const t = t0 + rad(c.sweepDeg) * k / 32; return [c.c[0] + c.r * Math.cos(t), c.c[1] + c.r * Math.sin(t)]; });
-      pts[0] = a; pts[32] = b; pieces.push(pts);
+      pieces.push(arcPoints(nums(g, "start"), nums(g, "mid"), nums(g, "end")));
     }
   }
   return chainOutline(pieces);

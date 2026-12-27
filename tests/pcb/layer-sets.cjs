@@ -2,6 +2,7 @@
 // Layer sets (layer-sets.js): built-in sets from the stack-up (Signal / Plane), custom sets
 // stored on the board and accepted by the project validator, and the editor host flow.
 const assert = require("node:assert/strict");
+require("../../app/shell/prefs-theme-i18n/i18n.js");
 for (const m of ["model", "parts", "stackup", "layer-sets", "pcb-appearance", "pcb-layer-bar"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const L = WaffleLayerSets, S = WaffleStackup;
 const p = WaffleParts.example(), board = p.documents[1], defs = new Map(p.library.map(d => [d.id, d]));

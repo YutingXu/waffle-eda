@@ -84,8 +84,8 @@ globalThis.WaffleEditSelection = (() => {
   const ROUTES=200,LONGEST=6,SHORT=5;
   // The one way objects move or turn on a document, at rest and under the pointer. Only moving geometry is
   // captured, once, and reused through every pointer frame; attached wires follow and keep clear of the moved pins.
-  // detach:true leaves attached wires behind; frameOnly:true leaves a frame's contents; apart:true lets
-  // apply(item=>[dx,dy]) move each object by its own step. routes: how many routes conflict() may still try.
+  // detach:true leaves attached wires behind; frameOnly:true leaves a frame's contents; apart:true is for what does not
+  // move as one: apply(item=>[dx,dy]) moves each object by its own step, or a box changes its size. routes: how many routes conflict() may still try.
   // labels: the user moves net labels only.
   function translation(doc,defs,objects,{frameOnly=false,detach=false,query=null,apart=false,routes=/** @type {{left?:number}} */({}),labels=objects.every(i=>i.kind==="netlabel")}={}){
     routes.left??=ROUTES;
@@ -154,6 +154,13 @@ globalThis.WaffleEditSelection = (() => {
       :attachments.apply(target,{pins:pins.map(target),step:Math.max(doc.grid||1.27,1.27)*2});
     // (Wires between the moved pins go along whole, a locked one too.)
     const move=()=>{A.locks.automatic("attached",whole);objects.forEach((item,k)=>A.moveItem(item,...step(item),pose[k]));};
+    // Returns what it changed, null when a wire was added.
+    const carry=()=>{
+      move();
+      if(!attachments)return objects;
+      const changed=follow();
+      return changed && [...objects,...changed];
+    };
     const groups=(items=doc.items)=>A.pinGroups(items,defs,loose);
     const followers=()=>attachments.affected.filter(i=>i.points),total=length=>followers().reduce((sum,w)=>sum+length(w),0);
     return {
@@ -161,27 +168,30 @@ globalThis.WaffleEditSelection = (() => {
       apply(dx,dy){
         step=typeof dx==="function"?item=>dx(frameOf.get(item)||item):()=>[dx,dy];
         still=typeof dx!=="function"&&!dx&&!dy;
-        move();
-        if(!attachments)return objects;
-        const changed=follow();
-        return changed && [...objects,...changed];
+        return carry();
       },
       // Turns or mirrors what moves about the place it started from: place(item) for each object, to(point, item) for
-      // the ends of the wires that follow it.
-      turn(place,to){
+      // the ends of the wires that follow it. again:true takes the place of the turns before it. An entry that place()
+      // adds or removes joins or leaves its net freely.
+      turn(place,to,again=false){
+        if(again){put(start);pose=start;turned=null;}
         const before=turned;
         put(pose);
         const was=copy();
         for(const item of objects)place(item);
         pose=copy();
-        pose.forEach((now,k)=>{for(const key in {...was[k],...now})if(now[key]!==was[k][key])fields.add(key);});
+        pose.forEach((now,k)=>{
+          for(const key in {...was[k],...now})if(now[key]!==was[k][key])fields.add(key);
+          const [had,has]=[was[k],now].map(i=>new Set(i.entries?.map(e=>i.id+"/"+e.id)));
+          for(const key of [...had,...has])if(!had.has(key)||!has.has(key))loose.add(key);
+        });
         turned=before?(at,item)=>to(before(at,item),item):to;
-        move();
-        if(attachments)follow();
+        return carry();
       },
       // Why the result may not stay: it would change which pins share a net, or the net's name. Follower wires are
-      // routed afresh before giving up (`rerouted`). joins:true allows what the moved objects themselves were dropped on.
-      conflict({joins=false}={}){
+      // routed afresh before giving up (`rerouted`). joins:true allows what the moved objects themselves were dropped on;
+      // shorts:false then still refuses all pins of a part on one net.
+      conflict({joins=false,shorts=true}={}){
         rerouted=landed=false;
         if(!attachments)return "";
         if(!nets){
@@ -191,7 +201,8 @@ globalThis.WaffleEditSelection = (() => {
         }
         // What the moved objects touch however the wires run.
         const touching=()=>{const moved=new Set(attachments.affected);return joined(nets,groups(doc.items.filter(i=>!moved.has(i))));};
-        const want=joins?touching():nets,now=groups();
+        const want=joins?touching():nets,now=groups(),short=shorts?"":shorted(doc,defs,nets,want);
+        if(short){landed=true;return short;}
         if(A.sameGroups(want,now))return "";
         const held=joins?want:touching();
         if(!A.sameGroups(want,held)){landed=true;return netChange(doc,want,held);}
@@ -265,12 +276,22 @@ globalThis.WaffleEditSelection = (() => {
     if(rules)globalThis.WaffleCalculations?.syncRules(project);
     return {pruned,touched:[{doc,items:[...gone,...pruned]}]};
   }
+  // Names two pins of a part that has all its pins on one net now and had not before; "" when there is none.
+  function shorted(doc,defs,before,now){
+    for(const part of doc.items)if(part.kind==="part"){
+      const keys=A.pins(part,defs.get(part.def),"schematic").map(pin=>part.id+"/"+pin.number);
+      // The part's own pins, grouped alone.
+      const [had,has]=[before,now].map(nets=>new Map(keys.map(key=>[key,keys.find(first=>nets.get(first)===nets.get(key))])));
+      if(keys.every(key=>has.get(key)===keys[0])&&!A.sameGroups(had,has))return netChange(doc,had,has);
+    }
+    return "";
+  }
   function netChange(doc,want,now){
     const items=new Map(doc.items.map(i=>[i.id,i]));
     const name=key=>{
       if(key[0]==="=")return key.slice(1);
       const tag=items.get(key),cut=key.lastIndexOf("/"),item=items.get(key.slice(0,cut)),n=key.slice(cut+1);
-      return tag?tag.text||"a net label":item.kind==="part"?item.ref+"."+n:(item.name||item.harnessType||"a harness connector")+"."+item.entries[n].name;
+      return tag?tag.text||"a net label":item.kind==="part"?item.ref+"."+n:(item.name||item.harnessType||"a harness connector")+"."+item.entries.find(e=>String(e.id)===n).name;
     };
     const split=(a,b)=>{
       for(const [pin,first] of a)if(pin!==first&&(b.get(pin)??pin)!==(b.get(first)??first))return [first,pin].map(name).join(" and ");

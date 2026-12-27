@@ -15,7 +15,7 @@ module.exports = async function datasheetsUI(browser) {
   // Dock relayouts (tab switches, reopening a panel) re-apply the dock's saved sizes and drop this test's
   // wide right dock, so put it back and wait for the reader to settle in wide mode.
   const wideDock = () => page.waitForFunction(() => {
-    document.documentElement.style.setProperty("--properties", "480px");
+    document.getElementById("workbench").style.setProperty("--dock-right", "480px");
     return document.querySelector(".panel-datasheet").getBoundingClientRect().width > 400 &&
       !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail");
   }, null, {polling: 100});
@@ -87,7 +87,7 @@ module.exports = async function datasheetsUI(browser) {
 
     // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More…, rail starts closed.
     for (const width of [null, "256px"]) {
-      if (width) await page.evaluate(w => document.documentElement.style.setProperty("--properties", w), width);
+      if (width) await page.evaluate(w => document.getElementById("workbench").style.setProperty("--dock-right", w), width);
       const fit = await panel.evaluate(() => {
         const p = document.querySelector(".panel-datasheet").getBoundingClientRect();
         const bar = document.querySelector(".panel-datasheet .ui-toolbar");
@@ -96,7 +96,7 @@ module.exports = async function datasheetsUI(browser) {
       });
       assert.deepEqual(fit, {overflow: false, clippedRight: false}, "toolbar fits narrow dock width " + (width || "default"));
     }
-    await page.evaluate(() => document.documentElement.style.removeProperty("--properties"));
+    await page.evaluate(() => document.getElementById("workbench").style.removeProperty("--dock-right"));
 
     // Narrow dock (<= 340px): rail starts closed, #i-left opens .docs-rail.ui-drawer and closes on pick/Escape.
     const railToggle = panel.getByRole("button", {name:"Toggle pages and outline"});
@@ -113,7 +113,7 @@ module.exports = async function datasheetsUI(browser) {
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-reader").getAttribute("data-rail") === "closed");
 
     // Widen right dock > 340px: rail opens inline; step with pager/keyboard and outline tree.
-    await page.evaluate(() => { document.documentElement.style.setProperty("--properties", "480px"); });
+    await page.evaluate(() => { document.getElementById("workbench").style.setProperty("--dock-right", "480px"); });
     await page.waitForFunction(() => !document.querySelector(".panel-datasheet .docs-reader").hasAttribute("data-rail"));
 
     await page.emulateMedia({reducedMotion:"no-preference"});
@@ -185,7 +185,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.ok(afterPan.l !== beforePan.l || afterPan.t !== beforePan.t, "drag-to-pan scrolls overflowed pages");
 
     // Panel-wide Mod+- / Mod+= / Mod+0 and Ctrl+Wheel zoom.
-    await panel.getByRole("button", {name:"Find in datasheet"}).focus();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).focus();
     const mod = process.platform === "darwin" ? "Meta" : "Control";
     await page.keyboard.press(`${mod}+0`);
     assert.equal(await panel.getByRole("combobox", {name:"Zoom"}).inputValue(), "fit");
@@ -200,7 +200,7 @@ module.exports = async function datasheetsUI(browser) {
     await page.keyboard.press(`${mod}+0`);
 
     // 8. Multi-match Find, highlights, and collapsible match list (with arrow-key navigation + Escape).
-    await panel.getByRole("button", {name:"Find in datasheet"}).click();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
     await panel.getByRole("searchbox").fill("VREF");
     await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 2");
     assert.equal(await panel.locator(".docs-match-rect").count(), 2);
@@ -219,7 +219,7 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator('.docs-find-list [role="option"][tabindex="0"]').focus();
     await page.keyboard.press("Escape");
     await panel.locator(".docs-find").waitFor({state: "hidden"});
-    await panel.getByRole("button", {name:"Find in datasheet"}).click();
+    await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
     await panel.getByRole("searchbox").fill("");
     await panel.getByRole("searchbox").press("Escape");
     await panel.locator(".docs-pages").press("Home");
@@ -395,7 +395,7 @@ module.exports = async function datasheetsUI(browser) {
       };
       // An open Find query re-runs on each newly opened document.
       const findCount = () => page.evaluate(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent);
-      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
       await panel.getByRole("searchbox").fill("Datasheet page");
       await page.waitForFunction(() => document.querySelector(".panel-datasheet .docs-find .ui-search-count")?.textContent === "1 / 23");
       await dropAt(await panel.boundingBox(), pdfA, () => page.waitForFunction(() => document.querySelector(".panel-datasheet")?.dataset.drop === "over"));
@@ -419,7 +419,7 @@ module.exports = async function datasheetsUI(browser) {
       await page.waitForFunction(() => WaffleDatasheetReader.current()?.pages === 3 &&
         document.querySelector("#datasheet-heading")?.textContent === "DroppedBoard");
       await page.evaluate(id => WaffleNavHost.selectDocument(id), prevDocId);
-      await panel.getByRole("button", {name:"Find in datasheet"}).click();
+      await panel.getByRole("button", {name:"Find in datasheet", exact:true}).click();
       await panel.locator(".docs-find").waitFor({state: "hidden"});
     } finally { fs.rmSync(tmpDir, {recursive: true, force: true}); }
 

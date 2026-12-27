@@ -77,7 +77,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const k = globalThis.WaffleUIKit, scan = lib.scan;
     if (scan && k) {
       const label = scan.phase === "list" ? "Reading library folder…" : scan.phase === "prepare" ? "Preparing component search…" :
-        "Indexing " + lib.name + "… " + scan.done.toLocaleString("en") + " of " + scan.total.toLocaleString("en") + " files";
+        "Indexing " + lib.name + "… " + scan.done.toLocaleString("en") + " of " + scan.total.toLocaleString("en") + (scan.total === 1 ? " file" : " files");
       const stop = k.button("Stop indexing", {size: "sm", run: () => S().cancelScan(lib.folder)});
       host.append(k.notice({tone: "info", live: true, text: label, actions: [stop]}));
       if (scan.total && scan.phase === "read") {
@@ -157,12 +157,11 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
 
   function saveToFolder(ctx, def, done) {
-    const K = WaffleUIKit, owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const K = WaffleUIKit, held = WaffleLibraryPanelUI.holdProject(ctx, project => project.library.find(d => d.id === def.id));
     const writable = S().folders().filter(f => f.writable || f.kind === "directory");
     const select = K.select([...writable.map(f => [f.id, f.name]), ["@new", "Choose a folder…"]], {label: "Library folder"});
     let d;
-    const currentProject = () => d.open && (!ctx.currentProject || ctx.currentProject() === owner) &&
-      revision === ctx.revision?.() && owner.library.find(x => x.id === def.id) === def;
+    const current = () => d.open && held();
     d = quiet(WaffleShell.dialog({title: "Save to folder", labelWidth: 120, body: [K.propRow("Library folder", select)],
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Save", role: "primary", run: async (_, signal) => {
         try {
@@ -180,12 +179,12 @@ globalThis.WaffleLibrarySourcesUI = (() => {
             provider = S().providers.directoryHandle(handle);
           }
           if (!d.open) return false;
-          const current = S().library(rec.id);
-          const lib = !provider && current && !current.scan && !current.offline ? current :
+          const known = S().library(rec.id);
+          const lib = !provider && known && !known.scan && !known.offline ? known :
             (await S().scan(rec, {provider, signal})).library;
           if (!d.open) return false;
-          if (!currentProject()) throw Error("The project changed. Reopen Save to folder from the current component.");
-          const saved = await S().save(lib, def, owner, currentProject);
+          if (!current()) throw Error("The project changed. Reopen Save to folder from the current component.");
+          const saved = await S().save(lib, def, ctx.currentProject ? ctx.currentProject() : ctx.project, current);
           status(ctx, def.name + " saved in " + rec.name + " · revision " + saved.rev); done?.();
         } catch (e) { if (e?.name !== "AbortError") d.update({status: failed(K, e.message)}); return false; }
       }}]}));
@@ -262,15 +261,17 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     }
     return out;
   }
+  // Imported components are matched to those the project has.
+  const components = project => project.library.map(d => d.id);
   async function importFiles(ctx, o = {}) {
-    const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, current = WaffleLibraryPanelUI.holdProject(ctx, components);
     const picked = o.files || await pickFiles(".kicad_sym,.kicad_mod,.SchLib,.schlib,.PcbLib,.pcblib,.IntLib,.intlib,.lbr");
     if (!picked?.length) return null;
     const files = [], client = globalThis.WaffleTranslatorClient || await WaffleLazy.need("WaffleTranslatorClient");
     for (const f of picked) files.push({...await client.open(f), path: f.webkitRelativePath || f.path || f.name});
     let result;
     try { result = await pairFiles(files, owner); } catch (e) { status(ctx, e.message); return null; }
-    if (ctx.currentProject && ctx.currentProject() !== owner || revision !== ctx.revision?.()) { status(ctx, "The project changed. Reopen Import library files."); return null; }
+    if (!current()) { status(ctx, "The project changed. Reopen Import library files."); return null; }
     return review(ctx, result, o);
   }
   // The pairing report as a table; nothing joins the project until Add. The footprints no symbol found are a warning
@@ -278,7 +279,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   // line and the intro already say.
   function review(ctx, {library, componentFamilies = [], report, translations = []}, o = {}) {
     const K = WaffleUIKit, el = ui().el;
-    const owner = ctx.currentProject ? ctx.currentProject() : ctx.project, revision = ctx.revision?.();
+    const current = WaffleLibraryPanelUI.holdProject(ctx), unchanged = WaffleLibraryPanelUI.holdProject(ctx, components);
     const unmatched = report.unmatched || [];
     const missing = unmatched.length ? [K.notice({tone: "warning", title: n(unmatched.length, "footprint") + (unmatched.length === 1 ? " is" : " are") + " not in the selected files.",
       text: unmatched.slice(0, 8).map(u => u.symbol + " → " + u.footprint).join("; ") + (unmatched.length > 8 ? "…" : "") + "."})] : [];
@@ -302,7 +303,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
     const add = {label: "Add " + n(library.length, "component"), role: "primary", disabled: !library.length, run: async () => {
       const defs = chosen(), project = ctx.currentProject ? ctx.currentProject() : ctx.project;
       try {
-        if (owner !== project || revision !== ctx.revision?.()) throw Error("The project changed. Reopen Import library files.");
+        if (!unchanged()) throw Error("The project changed. Reopen Import library files.");
         Waffle.editOrThrow(ctx, () => {
           const kept = new Set();
           for (const def of defs) { project.library.push(def); globalThis.WaffleLibraryStore?.hoist(project, def); kept.add(def.id); }
@@ -317,7 +318,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
         d.close(); o.done?.("project");
         const h = globalThis.WaffleNavHost, session = h?.fileSession?.(), selected = new Set(defs.map(def => def.id));
         for (const result of translations) if (result.model.library.some(def => selected.has(def.id))) {
-          if (session !== h?.fileSession?.() || (ctx.currentProject && ctx.currentProject() !== owner)) break;
+          if (session !== h?.fileSession?.() || !current()) break;
           const original = result.provenance;
           const provenance = {...original,fields:original.fields.filter(row => row.type === "library" && selected.has(row.id)),
             files:original.files.map(f => ({...f,library:f.library.filter(id => selected.has(id))}))};

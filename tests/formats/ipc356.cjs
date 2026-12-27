@@ -805,7 +805,8 @@ function assertStrict80(text) {
         if (change === "same IDs") { active = A.clone(project); selected = active.documents.find(d => d.id === doc.id); }
         finish({files:[{name:"first.d356", text:"netlist"}], details:{stats:{records:1, nets:1}}});
         await pending;
-        assert.equal(exportedName, change === "none" ? "first.d356" : null, change);
+        assert.equal(exportedName, ["none", "document"].includes(change) ? "first.d356" : null, change);
+        if (change === "revision") assert.equal(infoMsg, "The design changed. Export again.");
       }
     } finally {
       globalThis.WaffleTranslatorClient = savedClient;

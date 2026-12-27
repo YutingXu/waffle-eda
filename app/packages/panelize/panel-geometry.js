@@ -180,7 +180,7 @@ globalThis.WafflePanelGeometry = (() => {
       if (!(gap > 0) && !(rgap > 0)) continue;
       const skip = reason => skipped.push({index: inst.index, side, reason});
       if (!set && !n) continue;
-      if (!set && tw * n > len * .9) { skip("edge too short for its tabs (" + n + " × " + tw + " mm)"); continue; }
+      if (!set && tw * n > len * .9) { skip(["edge too short for its tabs (" + n + " × ", tw, ")"]); continue; }
       const fracs = set ? set.map(f => len > tw ? Math.min(1 - tw / 2 / len, Math.max(tw / 2 / len, f)) : .5) : Array.from({length: n}, (_, t) => (t + 1) / (n + 1));
       const edge = side === "left" ? x0 : side === "right" ? x1 : side === "top" ? y0 : y1, sign = side === "left" || side === "top" ? -1 : 1;
       // The tab centred at c: its two ends and how far each reaches in, or why it cannot be there. null: nothing to hold to.

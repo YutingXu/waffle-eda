@@ -147,7 +147,7 @@ globalThis.WaffleMCAD = (() => {
     if (hi <= thickness + 0.01) return {z0: 0, z1: null};
     return lo >= -EPS ? {z0: 0, z1: over(hi - thickness), side: "Top"} : {z0: 0, z1: z0 <= -999 ? null : over(Math.max(-lo, hi - thickness))};
   }
-  const heightsText = ({z0, z1}) => z1 == null ? z0 ? " from " + fmt(z0) + " mm up" : "" : z0 ? " from " + fmt(z0) + " to " + fmt(z1) + " mm" : " up to " + fmt(z1) + " mm";
+  const heightsText = ({z0, z1}) => z1 == null ? z0 ? [" from ", length(z0), " up"] : "" : z0 ? [" from ", bare(z0), " to ", length(z1)] : [" up to ", length(z1)];
   const AREA_NAME = {KEEPOUT_AREA_TESTPOINT: "Keep-out (test points)", KEEPOUT_AREA_THERMAL: "Keep-out (thermal)", KEEPIN_AREA_ROUTE: "Keep-in (route)", KEEPIN_AREA_VIA: "Keep-in (via)",
     KEEPIN_AREA_TESTPOINT: "Keep-in (test points)", KEEPIN_AREA_THERMAL: "Keep-in (thermal)", KEEPIN_AREA_OTHER: "Keep-in (other)"};
   // What an accepted MCAD area keeps out of the copper. A component keep-out or keep-in bounds bodies, not copper;
@@ -181,9 +181,11 @@ globalThis.WaffleMCAD = (() => {
     const slot = normSlot(h.slot);
     return {x: r4(h.x), y: r4(h.y), d: r4(h.d), plated: !!h.plated, ...(slot && {slot})};
   }
+  // A proposal says its lengths as parts (Waffle.units), as its board keeps them in mm for whoever reads it.
+  const length = v => A().units.length(v, 3), bare = v => A().units.length(v, 3, "#"), where = (x, y) => [bare(x), ", ", bare(y)];
   function holeDesc(h) {
     const slot = normSlot(h.slot);
-    return slot ? "slot " + fmt(h.d) + "x" + fmt(slotMetrics(h.d, slot).length) + " mm" : "Ø" + fmt(h.d) + " mm";
+    return slot ? ["slot ", bare(h.d), "x", length(slotMetrics(h.d, slot).length)] : ["Ø", length(h.d)];
   }
   function holeOf(pad, parent, datum) {
     const M = G.WaffleGeometryMaterial;
@@ -507,8 +509,8 @@ globalThis.WaffleMCAD = (() => {
     if (key === "board") return "the board outline";
     const [id, pad] = String(key ?? "").split("/"), i = (doc.items || []).find(i => i.id === id);
     if (i?.kind === "part") return (pad ? "a footprint hole of " : "") + (i.ref || i.id);
-    if (i && (i.kind === "pad" || i.kind === "via")) return "the hole at " + fmt(i.x) + ", " + fmt(i.y);
-    if (i && keepoutOf(i)) return "the " + (keepoutKind(i) === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(i.points).map(fmt).join(", ");
+    if (i && (i.kind === "pad" || i.kind === "via")) return ["the hole at ", where(i.x, i.y)];
+    if (i && keepoutOf(i)) return ["the " + (keepoutKind(i) === "keepin" ? "keep-in" : "keep-out") + " at ", where(...centroid(i.points))];
     return ident.number;
   }
   // What MCAD refused of the objects sent to it. state: how its baseline entry must change so that the object goes out again
@@ -520,8 +522,8 @@ globalThis.WaffleMCAD = (() => {
       const key = keyFor(doc, ident), sent = key != null && Object.hasOwn(base?.objects || {}, key), last = base?.versions?.[key] ?? (sent ? 1 : null), first = base?.added?.[key] ?? 1;
       const older = last != null && ident.version < last, waits = sent ? base.objects[key] === "pending" : base?.added?.[key] === last;
       const state = last == null || older || waits ? null : !sent ? "removed" : last === first && !m.ids?.[key] ? "new" : "changed", name = nameOf(doc, key, ident), reason = String(comment || "").replace(/[.\s]+$/, "");
-      out.push({ident, key, name, comment: String(comment || ""), state, label: "MCAD refused " + (state === "new" ? "to add " : state === "removed" ? "to remove " : state ? "the change of " : "") + name + (reason && ": " + reason) + "." +
-        (state ? " It goes out again with the next IDX changes." : older ? " A newer version was sent since." : "")});
+      out.push(A().units.record({ident, key, name, comment: String(comment || ""), state, label: ["MCAD refused " + (state === "new" ? "to add " : state === "removed" ? "to remove " : state ? "the change of " : ""), name, (reason && ": " + reason) + "." +
+        (state ? " It goes out again with the next IDX changes." : older ? " A newer version was sent since." : "")]}, "name", "label"));
     }
     return out;
   }
@@ -589,11 +591,11 @@ globalThis.WaffleMCAD = (() => {
       seen.add(key);
       const line = f.line && Math.max(...[[f.line[0], cur.a], [f.line[1], cur.b]].map(([p, q]) => Math.hypot(p[0] - q[0], p[1] - q[1])));
       const changed = f.kind === "bend" ? [f.angle != null && Math.abs(f.angle - cur.angle) > ANG && "angle " + fmt(cur.angle) + "° → " + fmt(f.angle) + "°",
-        f.radius != null && Math.abs(f.radius - cur.radius) > same && "radius " + fmt(cur.radius) + " → " + fmt(f.radius) + " mm", line > tol && "moved"]
+        f.radius != null && Math.abs(f.radius - cur.radius) > same && ["radius ", bare(cur.radius), " → ", length(f.radius)], line > tol && "moved"]
         : [!samePoly(f.area, cur.area, tol) && "shape", f.flex != null && f.flex !== cur.flex && (f.flex ? "now flexible" : "now rigid"),
           Math.hypot(f.z[0] - cur.z[0], f.z[1] - cur.z[1]) > Math.max(same, 1e-3) && "height"];
-      const list = changed.filter(Boolean).join(", ");
-      if (list) add("info", key, f.ident, "MCAD changed " + what + ": " + list + " (not applied; edit it in Waffle if intended).", null, null);
+      const list = changed.filter(Boolean).flatMap((x, i) => i ? [", ", x] : [x]);
+      if (list.length) add("info", key, f.ident, ["MCAD changed " + what + ": ", list, " (not applied; edit it in Waffle if intended)."], null, null);
     }
   }
   // A designator the board repeats (REF**, or none) names the nearest of its parts not yet matched; an empty one only a part in place.
@@ -676,7 +678,7 @@ globalThis.WaffleMCAD = (() => {
     }
     // A STEP slab is the substrate alone, thinner than the board by its solder mask.
     if (design.source !== "step" && design.board?.thickness > 0 && Math.abs(design.board.thickness - snap.board.thickness) > tol)
-      add("info", null, null, "MCAD has a board thickness of " + fmt(design.board.thickness) + " mm; this board is " + fmt(snap.board.thickness) + " mm (not applied; edit the stackup if intended).", null, null);
+      add("info", null, null, ["MCAD has a board thickness of ", length(design.board.thickness), "; this board is ", length(snap.board.thickness), " (not applied; edit the stackup if intended)."], null, null);
   }
   // Which hole of the board each hole and hole-shaped cutout of the design is: the one its identifier names, else one at
   // its place. Whatever the order of the file's holes, the best fits are paired first.
@@ -785,7 +787,7 @@ globalThis.WaffleMCAD = (() => {
   const fileThickness = (doc, design, snap) => design.board?.thickness || design.source === "idx" && peek(doc)?.baseline?.thickness || snap.board.thickness;
   // Components: moved, rotated, flipped. Unknown ones and removals are reported, never applied. Returns component key -> its proposal.
   function compareParts(doc, design, snap, {seen, add}) {
-    const byRef = nearestByRef(snap.parts, seen), heights = new Set(), unread = new Set(), seats = new Set(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
+    const byRef = nearestByRef(snap.parts, seen), heights = new Map(), unread = new Set(), seats = new Map(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
     // MCAD has a component's outline as it was sent last, from the side the component was on then. A file of Waffle says so itself.
     const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
     const drawnOn = p => !below || !Object.hasOwn(base.objects, p.key) ? p.side : below.has(p.key) ? "Bottom" : "Top";
@@ -797,7 +799,7 @@ globalThis.WaffleMCAD = (() => {
       const cur = key && snap.index.get(key);
       if (!cur || cur.ref == null) { add("info", null, c.ident, "MCAD has a component " + (c.ref || c.ident?.number || "") + " that is not on the board (not applied).", null, null); continue; }
       seen.add(key);
-      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) if (cur.body.unread) unread.add(cur.ref); else heights.add(cur.ref + " " + fmt(cur.height) + " → " + fmt(c.height) + " mm");
+      if (c.height > 0 && Math.abs(c.height - cur.height) > 0.01) if (cur.body.unread) unread.add(cur.ref); else tell(heights, [cur.ref + " ", bare(cur.height), " → ", length(c.height)]);
       const side = c.side || "Top", flipped = side !== cur.side;
       // An IDX matrix turns the outline MCAD has over top to bottom, a flip here left to right: half a turn apart.
       const angle = norm(c.angle + (design.source === "idx" && side !== (c.drawn || drawnOn(cur)) ? 180 : 0));
@@ -805,24 +807,26 @@ globalThis.WaffleMCAD = (() => {
       // How far the part stands off its seat: IDF says so (lift), IDX gives the seat's height, on its own board
       // or on this one. On a flex board a moved part can have another.
       const lift = c.lift ?? (c.seat == null || cur.z != null && (moved || flipped) ? 0 : side === "Bottom" ? (cur.z ?? 0) - c.seat : cur.z != null ? c.seat - cur.z : Math.abs(c.seat - snap.board.thickness) < 0.01 ? 0 : c.seat - thickness);
-      if (Math.abs(lift) > 0.01) seats.add(cur.ref + " " + fmt(lift) + " mm");
+      if (Math.abs(lift) > 0.01) tell(seats, [cur.ref + " ", length(lift)]);
       if (!moved && !turned && !flipped) continue;
       const what = [moved && "moved", turned && "rotated", flipped && "flipped to " + side].filter(Boolean).join(", "), several = c.places > 1;
-      add("place", key, c.ident, (several ? cur.ref + " is in more than one place in MCAD, this one at " + fmt(c.x) + ", " + fmt(c.y) : cur.ref + " " + what) + (cur.locked ? " (locked in Waffle)" : ""),
+      add("place", key, c.ident, [several ? [cur.ref + " is in more than one place in MCAD, this one at ", where(c.x, c.y)] : cur.ref + " " + what, cur.locked ? " (locked in Waffle)" : ""],
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle, side},
         {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"}), ...(c.instance && {instance: c.instance}), ...(several && {choice: true})}, moves);
     }
-    if (heights.size) add("info", null, null, "MCAD has another component height: " + few([...heights]) + " (not applied; edit it in Waffle if intended).", null, null);
-    if (unread.size) add("info", null, null, "The heights of these components were not compared, because their 3D models are not loaded: " + few([...unread]) + ".", null, null);
-    if (seats.size) add("info", null, null, "MCAD has another mounting height over the board: " + few([...seats]) + " (not applied).", null, null);
+    if (heights.size) add("info", null, null, ["MCAD has another component height: ", few([...heights.values()]), " (not applied; edit it in Waffle if intended)."], null, null);
+    if (unread.size) add("info", null, null, ["The heights of these components were not compared, because their 3D models are not loaded: ", few([...unread]), "."], null, null);
+    if (seats.size) add("info", null, null, ["MCAD has another mounting height over the board: ", few([...seats.values()]), " (not applied)."], null, null);
     // Parts left out by a full file that has others. One the file lists as unplaced is named in its notes.
     if (design.full && design.parts?.length) {
       const unplaced = new Set(design.unplaced), missing = snap.parts.filter(p => !seen.has(p.key) && !unplaced.has(p.ref)).map(p => p.ref || p.key);
-      if (missing.length) add("info", null, null, "MCAD's file does not have " + few(missing) + " (not applied; delete in Waffle if intended).", null, null);
+      if (missing.length) add("info", null, null, ["MCAD's file does not have ", few(missing), " (not applied; delete in Waffle if intended)."], null, null);
     }
     return moves;
   }
-  const few = list => list.slice(0, 5).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "");
+  const few = list => [list.slice(0, 5).flatMap((x, i) => i ? [", ", x] : [x]), list.length > 5 ? " and " + (list.length - 5) + " more" : ""];
+  // Keeps a text made as parts once, by what it says.
+  const tell = (texts, said) => texts.set(A().units.sentence(said), said);
   // Keep-outs and keep-ins.
   function compareKeepouts(doc, design, snap, {seen, add, tol}) {
     const idx = design.source === "idx", ids = peek(doc)?.ids || {}, thickness = fileThickness(doc, design, snap), round = P => P.map(p => [r4(p[0]), r4(p[1])]);
@@ -843,12 +847,12 @@ globalThis.WaffleMCAD = (() => {
         if (cur.kind === "other" && after.kind === "component") after.kind = "other";
         if (kind === "keepin") after.z0 = cur.z0; else if (after.z0 === cur.z0) after.z1 = cur.z1;
       }
-      const what = (AREA_NAME[after.type] || (after.kind === "keepin" ? "Keep-in" : "Keep-out (" + after.kind + ")")) + heightsText(after) + (parts.length > 1 ? ", " + parts.length + " areas" : "");
-      if (!cur) { add("keepout-add", null, k.ident, "New " + what.replace(/^K/, "k"), null, after); continue; }
+      const name = AREA_NAME[after.type] || (after.kind === "keepin" ? "Keep-in" : "Keep-out (" + after.kind + ")"), inText = name.replace(/^K/, "k"), extent = [heightsText(after), parts.length > 1 ? ", " + parts.length + " areas" : ""];
+      if (!cur) { add("keepout-add", null, k.ident, ["New " + inText, extent], null, after); continue; }
       seen.add(key);
-      if (after.layer && after.layer !== WaffleLayers.keyed(cur.layer)) add("info", key, k.ident, "MCAD has " + what.replace(/^K/, "k") + " on " + after.layer + ", not " + cur.layer + " (layer not applied; edit it in Waffle if intended).", null, null);
+      if (after.layer && after.layer !== WaffleLayers.keyed(cur.layer)) add("info", key, k.ident, ["MCAD has " + inText, extent, " on " + after.layer + ", not " + cur.layer + " (layer not applied; edit it in Waffle if intended)."], null, null);
       if (sameAreas(cur, after) && cur.kind === after.kind && cur.type === after.type) continue;
-      add("keepout-change", key, k.ident, what + " changed", areaState(cur), after);
+      add("keepout-change", key, k.ident, [name, extent, " changed"], areaState(cur), after);
     }
   }
   // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes}
@@ -862,15 +866,15 @@ globalThis.WaffleMCAD = (() => {
     // can state (a section through single-precision STEP triangles, rounded to 0.1 um, then fitted, is good to about 1 um).
     const snap = snapshot(project, doc, opts), out = [], tol = opts.tolerance ?? matchTolerance(design.source), same = Math.max(EPS, opts.precision ?? 0);
     const seen = opts.seen || new Set(); // the keys of the board objects the design speaks of
-    const add = (kind, key, ident, label, before, after, extra, byKey) => { out.push({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra}); if (!extra?.choice) byKey?.set(key, out.at(-1)); };
+    const add = (kind, key, ident, label, before, after, extra, byKey) => { out.push(A().units.record({kind, key, ident: ident || null, label, before: before ?? null, after: after ?? null, ...extra}, "label")); if (!extra?.choice) byKey?.set(key, out.at(-1)); };
     // What the file has but could not be read is not gone.
     for (const {ident} of design.unread || []) { const key = keyOf(doc, ident, snap); if (key) seen.add(key); }
     if (design.source === "step" && design.full) design = atOrigin(doc, design, snap, tol);
     const matched = matchHoles(project, doc, design, snap, {seen, tol, same, ignorePlating: opts.ignorePlating}), {near, holeGrid} = matched;
     design = matched.design;
     const unlike = partOfTheWay(doc, design, snap, {seen, tol, ...matched});
-    if (unlike.length) add("info", null, null, "MCAD has " + (unlike.length === 1 ? "an opening that goes" : unlike.length + " openings that go") + " only part of the way through the board, " +
-      (unlike.length === 1 ? "" : "the first ") + "at " + unlike[0].map(fmt).join(", ") + " (not applied).", null, null);
+    if (unlike.length) add("info", null, null, ["MCAD has " + (unlike.length === 1 ? "an opening that goes" : unlike.length + " openings that go") + " only part of the way through the board, " +
+      (unlike.length === 1 ? "" : "the first ") + "at ", where(...unlike[0]), " (not applied)."], null, null);
     // Waffle's STEP file has a hole that touches the board's edge or another hole a little smaller, clear of it.
     const clearedHole = (h, cur) => design.source === "step" && !h.slot && cur.d > h.d && cur.d - h.d <= same + G.WaffleGeometryMaterial.CLEARED &&
       [snap.board.outline, ...snap.board.cutouts, ...holeGrid().query([cur.x - cur.d, cur.y - cur.d, cur.x + cur.d, cur.y + cur.d]).filter(o => o !== cur).map(holeRing)]
@@ -888,14 +892,14 @@ globalThis.WaffleMCAD = (() => {
           Math.abs(c.d - h.d) <= tol && !!c.plated === !!h.plated && sameSlot(c.slot, h.slot, tol));
         if (c) { seen.add(c.key); (c.move.holes ||= []).push([c.key, h.ident?.version]); continue; }
       }
-      if (!cur) { add("hole-add", null, h.ident, "New " + (h.plated ? "plated" : "non-plated") + " " + (h.slot ? holeDesc(h) : "hole Ø" + fmt(h.d) + " mm") + " at " + fmt(h.x) + ", " + fmt(h.y), null, holePayload(h)); continue; }
+      if (!cur) { add("hole-add", null, h.ident, ["New " + (h.plated ? "plated" : "non-plated") + " ", h.slot ? holeDesc(h) : ["hole Ø", length(h.d)], " at ", where(h.x, h.y)], null, holePayload(h)); continue; }
       seen.add(key);
       if (opts.ignorePlating || h._fromCutout) h = {...h, plated: cur.plated};
       if (Math.hypot(h.x - cur.x, h.y - cur.y) <= same && (Math.abs(h.d - cur.d) <= same || clearedHole(h, cur)) && !!h.plated === !!cur.plated && sameSlot(h.slot, cur.slot, Math.max(tol, EPS))) continue;
       if (cur.owner) { add("info", key, h.ident, "MCAD changed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null); continue; }
       const slotChanged = !sameSlot(h.slot, cur.slot, Math.max(tol, EPS));
-      const label = (h.slot || cur.slot ? "Slot " + holeDesc(cur) + " → " + holeDesc(h) : "Hole Ø" + fmt(cur.d) + " → Ø" + fmt(h.d) + " mm")
-        + (Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : "");
+      const label = [h.slot || cur.slot ? ["Slot ", holeDesc(cur), " → ", holeDesc(h)] : ["Hole Ø", bare(cur.d), " → Ø", length(h.d)],
+        Math.hypot(h.x - cur.x, h.y - cur.y) > same ? ", moved" : slotChanged ? ", changed" : ""];
       add("hole-change", key, h.ident, label, holePayload(cur), holePayload(h));
     }
     // Vias the file has are never proposed: they only tell which it has.
@@ -927,14 +931,14 @@ globalThis.WaffleMCAD = (() => {
       const cur = snap.index.get(key);
       if (!cur) continue;
       if (cur.owner) add("info", key, identOf(doc, key), "MCAD removed a footprint hole of " + (snap.index.get(cur.owner)?.ref || "a component") + " (edit the footprint; not applied).", null, null);
-      else if (cur.d != null) add("hole-remove", key, identOf(doc, key), "Remove " + (cur.slot ? holeDesc(cur) : (cur.via ? "via Ø" : "hole Ø") + fmt(cur.d) + " mm") + " at " + fmt(cur.x) + ", " + fmt(cur.y), holePayload(cur), null);
-      else if (cur.points) add("keepout-remove", key, identOf(doc, key), "Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at " + centroid(cur.points).map(fmt).join(", "), areaState(cur), null);
+      else if (cur.d != null) add("hole-remove", key, identOf(doc, key), ["Remove ", cur.slot ? holeDesc(cur) : [cur.via ? "via Ø" : "hole Ø", length(cur.d)], " at ", where(cur.x, cur.y)], holePayload(cur), null);
+      else if (cur.points) add("keepout-remove", key, identOf(doc, key), ["Remove " + (cur.kind === "keepin" ? "keep-in" : "keep-out") + " at ", where(...centroid(cur.points))], areaState(cur), null);
       else if (cur.ref != null || cur.a || cur.area) add("info", key, identOf(doc, key), "MCAD removed " + (cur.ref ?? key.split(":")[0] + " " + cur.name) + " (not applied; delete it in Waffle if intended).", null, null);
     }
-    for (const r of refusals(doc, design)) add("info", null, r.ident, r.label, null, null);
-    for (const n of design.notes || []) add("info", null, null, String(n), null, null);
+    for (const r of refusals(doc, design)) add("info", null, r.ident, r.said?.label ?? r.label, null, null);
+    for (const n of design.notes || []) add("info", null, null, Array.isArray(n) ? n : String(n), null, null);
     const holds = v => typeof v === "number" ? A().isCoordinate(v) : v === null || typeof v !== "object" || Object.values(v).every(holds);
-    for (const p of out) if (p.kind !== "info" && !holds(p.after)) Object.assign(p, {kind: "info", before: null, after: null, label: "MCAD states a position or size that no board can hold: " + p.label + " (not applied)."});
+    for (const p of out) if (p.kind !== "info" && !holds(p.after)) A().units.record(Object.assign(p, {kind: "info", before: null, after: null, label: ["MCAD states a position or size that no board can hold: ", p.said?.label ?? p.label, " (not applied)."]}), "label");
     // A board can be plain "board" in IDX: then only its objects tell whose file this is.
     const ours = objectsOf(design).filter(i => i !== design.board?.ident && i.scope === SCOPE && i.number), base = peek(doc)?.baseline, sent = base?.objects || {};
     // MCAD worked on what it was sent: an object that is otherwise here by now was changed on both sides.
@@ -970,11 +974,11 @@ globalThis.WaffleMCAD = (() => {
     const proven = by => held(by) > here, fits = by => proven(by) || !here && !design.ours && samePoly(moved(now, by), was, tol);
     const own = Array.isArray(doc.origin) && doc.origin.every(fin) && doc.origin.some(v => v) && fits(doc.origin), by = own ? doc.origin : [b[0] - a[0], b[1] - a[1]];
     if (!own && !(samePoly(moved(now, by), was, tol) && fits(by))) return design;
-    const shift = fmt(by[0]) + ", " + fmt(by[1]) + " mm", from = own ? "the board's origin" : "an origin of its own";
+    const shift = [bare(by[0]), ", ", length(by[1])], from = own ? "the board's origin" : "an origin of its own";
     const all = list => list?.map(c => moved(c, by));
     return {...design, board: {...file, outline: moved(file.outline, by), cutouts: all(file.cutouts), pockets: all(file.pockets), edges: all(file.edges)}, holes: design.holes?.map(h => ({...h, x: r4(h.x + by[0]), y: r4(h.y + by[1])})),
-      notes: [...(design.notes || []), proven(by) ? "The file is measured from " + from + ": it was moved by " + shift + " to compare."
-        : "The outline in the file has the board's shape at another place, and no hole tells why. The file is taken to be measured from " + from + " and was moved by " + shift + " to compare; if MCAD moved the board, move it in Waffle."]};
+      notes: [...(design.notes || []), proven(by) ? ["The file is measured from " + from + ": it was moved by ", shift, " to compare."]
+        : ["The outline in the file has the board's shape at another place, and no hole tells why. The file is taken to be measured from " + from + " and was moved by ", shift, " to compare; if MCAD moved the board, move it in Waffle."]]};
   }
   // Which of the board's holes missing in a STEP file it only leaves out, as an export without vias, without holes or with
   // a smallest drill does: those of a size it has none of, or next to none, when it lacks every smaller size too. Vias are
@@ -992,7 +996,7 @@ globalThis.WaffleMCAD = (() => {
     };
     const vias = snap.holes.filter(h => h.via), kept = [...leftOut(vias, vias), ...leftOut(missing.filter(h => !h.via), snap.holes)];
     for (const [one, many, list] of [["via", "vias", kept.filter(h => h.via)], ["hole", "holes", kept.filter(h => !h.via)]]) if (list.length)
-      add("info", null, null, "The file leaves out " + list.length + " " + (list.length === 1 ? one : many) + " (" + [...new Set(list.map(h => "Ø" + fmt(h.d)))].slice(0, 5).join(", ") + " mm), as an export without them does (not applied; delete in Waffle if intended).", null, null);
+      add("info", null, null, ["The file leaves out " + list.length + " " + (list.length === 1 ? one : many) + " (", [...new Set(list.map(h => r4(h.d)))].slice(0, 5).flatMap((d, i, all) => [i ? ", Ø" : "Ø", i === all.length - 1 ? length(d) : bare(d)]), "), as an export without them does (not applied; delete in Waffle if intended)."], null, null);
     return new Set(kept);
   }
   // What a STEP file shows otherwise than the board has it, so that it is no change made in MCAD: a hole outside the

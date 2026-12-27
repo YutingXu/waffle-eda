@@ -609,14 +609,15 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     const M = globalThis.WaffleGeometryMaterial;
     const bores = view ? [...view.bores()] : [];
     const cutterIndex = view && bores.length && M?.cutterIndex ? M.cutterIndex(bores) : null;
+    const places = elevations.places, drillOf = places && view ? M.drillOf(view) : () => null;
 
     for (let ei = 0; ei < innerEntries.length; ei++) {
       const entry = innerEntries[ei];
       const buf = new MeshBuf();
       const layerStats = {tracks: 0, arcs: 0, pads: 0, vias: 0, pours: 0, triangles: 0};
-      const zRange = [entry.z0, entry.z1], places = elevations.places;
+      const zRange = [entry.z0, entry.z1];
       // The layer's solids of a film area, less the drills, at the height of the stack they lie in.
-      const solids = area => (places ? places.cut(area, s => s.copper.get(entry.key)).filter(p => p.z) : [{area, z: zRange}])
+      const heightOf = s => s.copper.get(entry.key), solids = (area, feature = null) => (places ? places.cut(area, heightOf, drillOf(feature)).filter(p => p.z) : [{area, z: zRange}])
         .flatMap(({area, z}) => (cutterIndex ? M.clip(area, cutterIndex, z) : area).map(island => ({island, z})));
       const color = opts.useLayerColors ? entry.layerColor : entry.color;
 
@@ -663,7 +664,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
                   }
                 }
               } else {
-                for (const {island, z} of solids(view.area(f.key, "film"))) {
+                for (const {island, z} of solids(view.area(f.key, "film"), f)) {
                   layerStats.triangles += emitAreaPrisms(buf, [island], ...z, tol, true);
                   if (pause?.()) {
                     yield {layer: entry.key, layerIndex: ei, layerCount: innerEntries.length, frac: (fi + 1) / Math.max(1, features.length), done: layerStats.triangles};
@@ -684,7 +685,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const LAND = globalThis.WaffleResolvedLand;
         const keys = elevations.ordered.map(e => e.key);
         const layerPours = WaffleCopper.regions(doc).filter(p => p.layer === entry.key);
+        // A hole joins the layers its board region has (WaffleLayers.holeLayers).
+        const regions = WaffleLayers.regionsOf(doc), meets = (hole, part) => WaffleLayers.holeLayers(hole, part, doc, regions)?.includes(entry.key) !== false;
         const inViaSpan = via => {
+          if (!meets(via, null)) return false;
           if (VS?.inSpan) return VS.inSpan(via, entry.key) && !VS.backdrilled?.(via, entry.key);
           const a = copperIndex(via.fromLayer || "Top"), b = copperIndex(via.toLayer || "Bottom");
           const lo = Math.min(a, b), hi = Math.max(a, b), idx = copperIndex(entry.key);
@@ -759,7 +763,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
               }
             }
           } else if (item.kind === "pad" && opts.includePads !== false) {
-            const onLayer = item.layer === entry.key || (item.layer === "Multi" && item.drill > 0);
+            const onLayer = (item.layer === entry.key || (item.layer === "Multi" && item.drill > 0)) && meets(item, null);
             if (onLayer) {
               const eff = LAND?.effective ? LAND.effective(item, entry.key, keys) : item;
               const outer = padUpRing(item.x, -item.y, eff, eff.angle || 0);
@@ -778,7 +782,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             const fp = readFootprint(defs, item, doc);
             for (const pad of fp?.pads || []) {
               const layer = padEffectiveLayer(pad, item);
-              if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item))) continue;
+              if (layer !== entry.key && !(layer === "Multi" && pad.drill > 0 && padIsPlated(pad, item)) || !meets(pad, item)) continue;
               const at = padCenter2D(pad, item);
               const eff = LAND?.effective ? LAND.effective(pad, entry.key, keys) : pad;
               const ang = padTurnDeg(eff, item);
@@ -882,7 +886,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       return stop >= lo && stop <= hi && (bd.side === "bottom" ? idx > stop : idx < stop);
     });
   }
-  function resolveViaSpan(via, elevations) {
+  function resolveViaSpan(via, elevations, doc) {
     const VS = globalThis.WaffleViaStack;
     const keys = elevations.ordered.map(e => e.key);
     let from = "Top", to = "Bottom";
@@ -899,7 +903,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       ? "via"
       : (VS?.isMicrovia?.(via, keys) ? "microvia" : (from === keys[0] || to === keys[keys.length - 1] ? "blind-via" : "buried-via"));
     const lo = copperIndex(from), hi = copperIndex(to);
-    const connectedLayers = keys.filter(k => {
+    const connectedLayers = (WaffleLayers.holeLayers(via, null, doc) ?? keys).filter(k => {
       const idx = copperIndex(k);
       return idx >= lo && idx <= hi && !isViaBackdrilled(via, k, lo, hi);
     });
@@ -993,10 +997,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const to = pad.toLayer && elevations.copper.has(pad.toLayer) ? pad.toLayer : botEntry.key;
       const A = elevations.copper.get(from) || topEntry, B = elevations.copper.get(to) || botEntry;
       const isThrough = from === topEntry.key && to === botEntry.key;
-      const [zBot, zTop] = placedSpan(places?.at(at), from, to, isThrough, Math.min(A.z0, B.z0), Math.max(A.z1, B.z1));
+      const [zBot, zTop] = placedSpan(places?.hole(at), from, to, isThrough, Math.min(A.z0, B.z0), Math.max(A.z1, B.z1));
       if (!(zTop > zBot + 1e-6)) return;
       const {rInner, rOuter, rHole} = radiiFor(d);
-      const connectedLayers = keys.filter(k => {
+      const connectedLayers = (WaffleLayers.holeLayers(pad, parent, doc) ?? keys).filter(k => {
         const idx = copperIndex(k);
         return idx >= Math.min(copperIndex(from), copperIndex(to)) && idx <= Math.max(copperIndex(from), copperIndex(to));
       });
@@ -1023,9 +1027,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       if (item.kind === "via") {
         const d = item.drill;
         if (!(d > 0)) continue;
-        const span = resolveViaSpan(item, elevations);
+        const span = resolveViaSpan(item, elevations, doc);
         const bds = resolveBackdrills(item, span, elevations);
-        const place = places?.at([item.x, item.y]);
+        const place = places?.hole([item.x, item.y]);
         const {zBot: z0, zTop: z1} = trimBarrelBackdrillZ(span, bds, place);
         const {rInner, rOuter, rHole} = radiiFor(d);
         if (z1 > z0 + 1e-6) {
@@ -1506,9 +1510,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     const places = elevations.places;
     // A copper layer's elevation at a board point; none where the stack there has no such layer.
-    function entryAt(entry, at) {
+    function entryAt(entry, at, drill = false) {
       if (!places || !entry) return entry;
-      const z = places.at(at).copper.get(entry.key);
+      const z = (drill ? places.hole(at) : places.at(at)).copper.get(entry.key);
       return z && {...entry, z0: z[0], z1: z[1], zMid: (z[0] + z[1]) / 2};
     }
     const layerSnapVisible = layer => !isInnerKey(layer) || (includeInner && !hiddenInner.has(layer));
@@ -1536,7 +1540,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const botL = topL === from ? to : from;
         const A = elevations.copper.get(topL) || topEntry, B = elevations.copper.get(botL) || botEntry;
         const isThrough = topL === topEntry.key && botL === botEntry.key;
-        const [zBot, zTop] = placedSpan(places?.at(at), topL, botL, isThrough, Math.min(A.z0, B.z0), Math.max(A.z1, B.z1));
+        const [zBot, zTop] = placedSpan(places?.hole(at), topL, botL, isThrough, Math.min(A.z0, B.z0), Math.max(A.z1, B.z1));
         if (!(zTop > zBot + 1e-6)) return;
         if (layerSnapVisible(topL)) {
           points.push({point: mapPt([x, y, zTop]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + topL + ")", layer: topL, ref: parent?.ref || null, id: parent?.id || pad.id || null});
@@ -1552,7 +1556,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
             if (entry.side !== "Inner" || hiddenInner.has(entry.key)) continue;
             const idx = copperIndex(entry.key);
             if (idx < Math.min(copperIndex(from), copperIndex(to)) || idx > Math.max(copperIndex(from), copperIndex(to))) continue;
-            const zMid = entryAt(entry, at)?.zMid;
+            const zMid = entryAt(entry, at, true)?.zMid;
             if (zMid == null || zMid < zBot - 1e-5 || zMid > zTop + 1e-5) continue;
             points.push({point: mapPt([x, y, zMid]), kind, priority: SNAP_PRIORITY[kind], label: label + " (" + entry.key + ")", layer: entry.key, ref: parent?.ref || null, id: parent?.id || pad.id || null});
             if (plated) stats.pads++; else stats.holes++;
@@ -1572,9 +1576,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     for (const item of doc?.items || []) {
       if (item.kind === "via") {
-        const span = resolveViaSpan(item, elevations);
+        const span = resolveViaSpan(item, elevations, doc);
         const bds = resolveBackdrills(item, span, elevations);
-        const at = [item.x, item.y], {zBot, zTop, topBd, botBd} = trimBarrelBackdrillZ(span, bds, places?.at(at));
+        const at = [item.x, item.y], {zBot, zTop, topBd, botBd} = trimBarrelBackdrillZ(span, bds, places?.hole(at));
         if (!(zTop > zBot + 1e-6)) continue;
         const topLayer = topBd ? topBd.stopLayer : span.from;
         const botLayer = botBd ? botBd.stopLayer : span.to;
@@ -1592,7 +1596,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         if (includeInner) {
           for (const key of span.connectedLayers) {
             if (!isInnerKey(key) || hiddenInner.has(key)) continue;
-            const e = entryAt(elevations.copper.get(key), at);
+            const e = entryAt(elevations.copper.get(key), at, true);
             if (!e || e.zMid < zBot - 1e-5 || e.zMid > zTop + 1e-5) continue;
             points.push({point: mapPt([item.x, -item.y, e.zMid]), kind: "via", priority: SNAP_PRIORITY.via, label: tag + " (" + key + ")", layer: key, id: item.id || null});
             stats.vias++;
@@ -1604,7 +1608,7 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         const fp = readFootprint(defs, item, doc);
         for (const pad of fp?.pads || []) addPadTargets(pad, item);
       } else if (item.kind === "hole" && item.drill > 0) {
-        const [hzBot, hzTop] = places?.at([item.x, item.y]).body ?? [zBoardBot, zBoardTop];
+        const [hzBot, hzTop] = places?.hole([item.x, item.y]).body ?? [zBoardBot, zBoardTop];
         points.push({point: mapPt([item.x, -item.y, hzTop]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Top)", layer: "Top", id: item.id || null});
         points.push({point: mapPt([item.x, -item.y, hzBot]), kind: "hole", priority: SNAP_PRIORITY.hole, label: "Mounting hole (Bottom)", layer: "Bottom", id: item.id || null});
         stats.holes += 2;

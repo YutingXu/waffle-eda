@@ -24,7 +24,7 @@ globalThis.WaffleDocumentInspector = (() => {
   function settings(s,{d,project,pcb,field,edit,unitLabel,btn,el,outlineDialog}){
       const fields=(...names)=>[{doc:d,items:[],fields:names}];
       const units=Waffle.units, {min}=units.gridLimits(d.kind);
-      const minimum=pcb?units.format(min,"mm"):"1mil (0.0254mm)";
+      const minimum=pcb?units.format(min,project.units):"1mil (0.0254mm)";
       field(s,"Name",d.name,v=>edit(()=>d.name=v,fields("name")));
       field(s,unitLabel(pcb?"Grid":"Snap grid"),d.grid,v=>edit(()=>d.grid=v,fields("grid")),{length:true,min,minMessage:"The snap grid must be at least "+minimum+"."});
       if(!pcb){

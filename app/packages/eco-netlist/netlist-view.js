@@ -149,7 +149,7 @@ globalThis.WaffleNetlistView = (() => {
           if (chosen) pick.value=chosen;
           source.textContent=data.source==="schematic" ? "Compiled schematics" : layouts.find(d => d.id===chosen)?.name || "PCB";
           status.textContent="Read-only · "+Object.entries(data.counts).map(([k,n])=>n+" "+(n===1?k.slice(0,-1):k)).join(" · ");
-          if (data.issues.length) status.textContent+=" · "+data.issues.length+" extraction notes";
+          if (data.issues.length) status.textContent+=" · "+WaffleI18n.plural(data.issues.length, "extraction note");
         } catch(e) { data=null; groups=[]; observer?.disconnect(); code.replaceChildren(); details.hidden=true; status.textContent=e.message; }
       }
       function schedule() { if (!frame && dirty && !box.hidden) frame=requestAnimationFrame(render); }
@@ -157,7 +157,7 @@ globalThis.WaffleNetlistView = (() => {
       check.onclick=() => {
         if (!data) return;
         const result=T().validate(data.text,{matrix:G.WaffleERC.settings(h.project()).matrix});
-        const summary=el("summary",result.errors+" errors · "+result.warnings+" warnings"+(data.issues.length?" · "+data.issues.length+" extraction notes":""));
+        const summary=el("summary",WaffleI18n.plural(result.errors, "error")+" · "+WaffleI18n.plural(result.warnings, "warning")+(data.issues.length?" · "+WaffleI18n.plural(data.issues.length, "extraction note"):""));
         const list=el("ul");
         for (const d of result.diagnostics) list.append(el("li","Line "+d.line+", column "+d.column+" · "+d.message));
         for (const issue of data.issues) list.append(el("li",issue));
@@ -186,15 +186,16 @@ globalThis.WaffleNetlistView = (() => {
         if (e.key==="Enter" && targets.has(e.target)) {e.preventDefault();if(data)probe(h,data,targets.get(e.target));}
         e.stopPropagation();
       };
+      let focusMoved = h.watchFocus(); // until it is first shown
       function focusSource() {
-        if (!box.hidden && box.isConnected && document.activeElement?.getAttribute("aria-controls") !== box.id) viewport.focus({preventScroll:true});
+        if (!focusMoved?.() && !box.hidden && box.isConnected && document.activeElement?.getAttribute("aria-controls") !== box.id) viewport.focus({preventScroll:true});
       }
       const shown=new MutationObserver(()=>{schedule();focusSource();});
       shown.observe(box,{attributes:true,attributeFilter:["hidden"]});
       // A replace of another project closes the view (doc-views.js); the same project shown again redraws on its change.
       const unsub=h.on("change",change);
       clean=()=>{cancelAnimationFrame(frame);shown.disconnect();observer?.disconnect();unsub();};
-      requestAnimationFrame(focusSource);
+      requestAnimationFrame(()=>{focusSource();focusMoved=null;});
     }});
   }
   G.WaffleNavCommon?.ready?.(h=>h.registerAction("netlist-view",()=>open(h)));

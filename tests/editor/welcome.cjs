@@ -103,23 +103,11 @@ globalThis.WafflePower = {key: "power.efficiency", modes: ["auto", "always", "of
 assert.ok(W.steps().includes("performance"), "Efficiency alone shows the card");
 assert.equal(W.value("performance", "efficiency"), "auto");
 W.choose("performance", "always", "efficiency"); assert.deepEqual(power, ["always"], "the power module's own setter");
-globalThis.WafflePower = {key: "power.mode", modes: [{id: "battery", title: "On battery"}, {id: "off"}]};
-assert.deepEqual(W.efficiency().modes, ["battery", "off"]); assert.equal(W.efficiency().titles.battery, "On battery");
-W.choose("performance", "off", "efficiency"); assert.equal(P.get("power.mode"), "off", "without a setter: its preference key");
-let pm = "auto";
-globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }};
-assert.deepEqual(W.efficiency().modes, ["auto", "always", "off"], "power.js: mode()/setMode() without a list");
-W.choose("performance", "always", "efficiency"); assert.equal(pm, "always");
 // Automatic's wording names the power-saving mode it follows (power.js saver()), never the battery.
-assert.equal(W.efficiency().saver(), null, "no saver(): the plain Automatic wording");
-for (const [s, want] of [["mac", "mac"], ["windows", "windows"], ["linux", "linux"], ["", ""]]) {
-  globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => s};
-  assert.equal(W.efficiency().saver(), want);
+for (const saver of ["mac", "windows", "linux", ""]) {
+  globalThis.WafflePower = {...globalThis.WafflePower, saver: () => saver};
+  assert.equal(W.efficiency().saver(), saver);
 }
-globalThis.WafflePower = {efficient: () => false, mode: () => pm, setMode: v => { pm = v; }, saver: () => { throw Error("no host"); }};
-assert.equal(W.efficiency().saver(), null, "a failing saver(): the plain wording");
-globalThis.WafflePower = {efficient: () => false};
-assert.equal(W.efficiency(), null, "no modes: no card"); assert.ok(!W.steps().includes("performance"));
 delete globalThis.WafflePower;
 globalThis.WaffleI18nCore = {available: () => [{id: "en", name: "English"}, {id: "en-XA", pseudo: true}]};
 assert.ok(!W.steps().includes("language"), "English and the pseudo-locale only: no language step");

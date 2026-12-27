@@ -246,7 +246,7 @@ globalThis.WaffleIDF = (() => {
           design.holes.push({ident: null, x: num(r[1], "x") * scale, y: -num(r[2], "y") * scale, d: num(r[0], "diameter") * scale, plated: !v2 && /^PTH$/i.test(r[3])});
         }
         // A hole behind an unreadable record is not a hole MCAD removed.
-        if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + " incomplete .DRILLED_HOLES line(s) were skipped, so holes missing from the file are not proposed for removal."); }
+        if (short) { design.scope = {...design.scope, holes: false}; design.notes.push(short + (short === 1 ? " incomplete .DRILLED_HOLES line was" : " incomplete .DRILLED_HOLES lines were") + " skipped, so holes missing from the file are not proposed for removal."); }
       } else if (/^(PLACE_KEEPOUT|ROUTE_KEEPOUT|VIA_KEEPOUT|PLACE_OUTLINE|PLACE_REGION)$/.test(s.tag)) {
         const region = s.tag === "PLACE_REGION", kind = s.tag === "ROUTE_KEEPOUT" ? "route" : s.tag === "VIA_KEEPOUT" ? "via" : region || s.tag === "PLACE_OUTLINE" ? "keepin" : "component";
         const first = s.rows[0] || [], hasLayer = s.tag !== "VIA_KEEPOUT" && first.length && first.length < 4 && !/^-?\d/.test(first[0]);
@@ -279,7 +279,7 @@ globalThis.WaffleIDF = (() => {
           design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), side), side,
             lift: v2 ? 0 : num(b[2], "mounting height") * scale, height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
-        if (stray) design.notes.push(stray + " incomplete .PLACEMENT line(s) were skipped.");
+        if (stray) design.notes.push(stray + (stray === 1 ? " incomplete .PLACEMENT line was" : " incomplete .PLACEMENT lines were") + " skipped.");
       } else if (s.tag !== "HEADER") { unread.set(s.tag, (unread.get(s.tag) || 0) + 1); trace?.omitted("IDF section", s.tag, "This section has no mechanical change proposal."); }
     }
     if (design.unplaced) design.notes.push("Not placed in the file, so left where they are: " + design.unplaced.slice(0, 5).join(", ") + (design.unplaced.length > 5 ? " and " + (design.unplaced.length - 5) + " more" : "") + ".");

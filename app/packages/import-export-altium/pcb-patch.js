@@ -1035,7 +1035,7 @@ globalThis.WafflePCBPatch = (() => {
     });
     for(const f of fill){
       const poly=(context.afterDoc||context.beforeDoc)?.items?.find(i=>i.id===f.polygon||i.sourceRecord==="polygons6/data#"+f.index);
-      changes.push({record:"polygons6/data#"+f.index,object:poly?describeItem(poly):"Copper polygon",field:"fill",before:"stored",after:f.regions.length+" island(s)"});
+      changes.push({record:"polygons6/data#"+f.index,object:poly?describeItem(poly):"Copper polygon",field:"fill",before:"stored",after:f.regions.length+(f.regions.length===1?" island":" islands")});
     }
     return {replacements,records,changes,renamed};
   }

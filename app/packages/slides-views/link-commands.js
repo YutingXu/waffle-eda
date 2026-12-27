@@ -33,12 +33,14 @@
     return resolveTarget(context, {projectId:project.id, objectId});
   }
   function copyLink(args, context) {
-    const resolved = selectedTarget(args, context);
-    if (resolved.status !== "found") return resolved;
+    const resolved = selectedTarget(args, context), adapter = context.mode === "write" ? desktop(context) : null;
+    if (resolved.status !== "found") {
+      if (adapter) fail(resolved.status.replaceAll("-", "_"), adapter.message(resolved.status));
+      return resolved;
+    }
     const {target} = resolved, url = L.format(target);
     const result = {status:"found", url, label:target.label, target};
     if (context.mode !== "write") return result;
-    const adapter = desktop(context);
     if (!adapter) return {...result, copied:false};
     return adapter.copyTarget(target).then(copied => ({...result, copied}));
   }

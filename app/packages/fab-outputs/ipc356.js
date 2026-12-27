@@ -258,7 +258,9 @@ globalThis.WaffleIPC356 = (() => {
     }
 
     // ---- solder mask openings (same policy as Gerber mask layers + non-flash openings)
-    function makeMaskIndex(layerKey) {
+    // Where the board has no solder mask, the openings of its coverlay (fab-outputs.js exposedAt).
+    function makeMaskIndex(side) {
+      const layerKey = side + " mask";
       const bySource = new Set();
       const byViaPosSpan = new Set();
       const byRefPin = new Set();
@@ -283,13 +285,14 @@ globalThis.WaffleIPC356 = (() => {
           if (shape) manualShapes.push(shape);
         }
       }
-      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes};
+      return {bySource, byViaPosSpan, byRefPin, byPos, manualShapes, exposed: FO.exposedAt(model, side)};
     }
 
-    const topMask = makeMaskIndex("Top mask");
-    const botMask = makeMaskIndex("Bottom mask");
+    const topMask = makeMaskIndex("Top");
+    const botMask = makeMaskIndex("Bottom");
 
     function isMaskOpen(maskIdx, obj, atPoints, ref, pin, isVia, span) {
+      if (atPoints.some(p => p && maskIdx.exposed(p))) return true;
       const sk = sourceKey(obj);
       if (sk != null) {
         if (maskIdx.bySource.has(sk)) return true;
@@ -983,42 +986,40 @@ globalThis.WaffleIPC356 = (() => {
   }
 
   // ---------------------------------------------------------------- editor direct action
-  async function exportAction(host) {
-    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
-    try {
-      const p = host.project(), d = host.doc?.();
-      const doc = Waffle.currentBoard(p, d);
-      if (!doc) { host.info("Open a board layout first."); return; }
-      const FO = F();
-      let file, stats, exportWarnings = [];
-      if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
-        const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
-        if (!current()) return;
-        const r = await client.export("ipc356", p, {
-          documentId: doc.id,
-          date: new Date().toISOString(),
-          fileStem: FO.defaultStem(p, doc),
-          provenance: globalThis.WaffleImportReports?.provenance()
-        });
-        if (!current() || !p.documents.includes(doc)) return;
-        file = r.files[0];
-        stats = r.details.stats;
-        exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
-      } else {
-        const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
-        const c = check(r.content);
-        if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
-        file = {name: r.name, text: r.content};
-        stats = r.stats;
-        exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
-      }
-      if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false || !current()) return;
-      const warnNote = exportWarnings.length
-        ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
-        : "";
-      host.info("Exported " + file.name + " (" + stats.records + " test points, " + stats.nets + " nets)." + warnNote);
-    } catch (e) { if (current()) host.info(e.message); }
-  }
+  const exportAction = host => WaffleProjectSession.attempt(host, async here => {
+    const PS = WaffleProjectSession, guard = PS.exportCheck(PS.capture(host, {revision:true}));
+    const p = host.project(), d = host.doc?.();
+    const doc = Waffle.currentBoard(p, d);
+    if (!doc) { host.info("Open a board layout first."); return; }
+    const FO = F();
+    let file, stats, exportWarnings = [];
+    if (globalThis.WaffleTranslatorClient || globalThis.WaffleLazy) {
+      const client = globalThis.WaffleTranslatorClient || await globalThis.WaffleLazy.need("WaffleTranslatorClient");
+      guard();
+      const r = await client.export("ipc356", p, {
+        documentId: doc.id,
+        date: new Date().toISOString(),
+        fileStem: FO.defaultStem(p, doc),
+        provenance: globalThis.WaffleImportReports?.provenance()
+      });
+      guard();
+      file = r.files[0];
+      stats = r.details.stats;
+      exportWarnings = [...new Set([...(r.details.warnings || []), ...(r.details.check?.warnings || [])])];
+    } else {
+      const r = build(p, doc, {fileStem: FO.defaultStem(p, doc)});
+      const c = check(r.content);
+      if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
+      file = {name: r.name, text: r.content};
+      stats = r.stats;
+      exportWarnings = [...new Set([...(r.warnings || []), ...c.warnings])];
+    }
+    if (await host.exportFile(file.name, file.text, {manufacturing: true}) === false || !here()) return;
+    const warnNote = exportWarnings.length
+      ? " " + exportWarnings.length + " warning" + (exportWarnings.length === 1 ? "" : "s") + ": " + exportWarnings[0]
+      : "";
+    host.info("Exported " + file.name + " (" + stats.records + (stats.records === 1 ? " test point" : " test points") + ", " + stats.nets + (stats.nets === 1 ? " net" : " nets") + ")." + warnNote);
+  });
   function attach(h) {
     h.registerAction("export-ipc356", () => exportAction(h));
   }

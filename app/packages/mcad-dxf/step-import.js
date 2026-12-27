@@ -1242,11 +1242,11 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
         for (const v of g.I) for (let k = 0; k < 3; k++) { const x = P[3 * v + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
         parts.push({color: g.color, positions: P, normals: new Float32Array(g.N), indices: new Uint32Array(g.I), ...(g.board && {board: true})});
       }
-      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + " faces use surfaces other than planes and cylinders and are drawn approximately.");
+      if (stats.approximated) notes.push(stats.approximated + " of " + stats.faces + (stats.faces === 1 ? " face " : " faces ") + (stats.approximated === 1 ? "uses a surface other than a plane or cylinder and is drawn approximately." : "use surfaces other than planes and cylinders and are drawn approximately."));
       const total = map => [...map.values()].reduce((sum, n) => sum + n, 0), each = map => [...map].map(([type, n]) => n + " " + type).join(", ");
       stats.flat = total(flats); stats.chords = total(straight);
       if (flats.size) notes.push(each(flats) + " could not be followed; the faces on them are drawn flat, from their boundary.");
-      if (stats.skipped) notes.push(stats.skipped + " faces could not be read or drawn and were skipped.");
+      if (stats.skipped) notes.push(stats.skipped + (stats.skipped === 1 ? " face could not be read or drawn and was skipped." : " faces could not be read or drawn and were skipped."));
       if (straight.size) notes.push(each(straight) + " could not be read; the edges on them are drawn straight.");
       if (unread.size) notes.push(each(unread) + " representation item" + (total(unread) > 1 ? "s were" : " was") + " not drawn: only B-rep solids and shells are.");
       if (untransformed) notes.push(untransformed + " placement" + (untransformed > 1 ? "s use" : " uses") + " a transformation other than an axis placement and " + (untransformed > 1 ? "were" : "was") + " drawn without it.");
@@ -1341,7 +1341,7 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
     const s = r.stats, b = r.bbox;
     const size = b ? " · " + [0, 1, 2].map(k => (b[k + 3] - b[k]).toFixed(2)).join(" × ") + " mm" : "";
     if (!r.parts.length) return "No supported faces; shown as its bounding box" + size;
-    return s.faces + " faces (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
+    return s.faces + (s.faces === 1 ? " face" : " faces") + " (" + s.planar + " planar, " + s.cylindrical + " cylindrical" + (s.faceted ? ", " + s.faceted + " faceted" : "") + (s.approximated ? ", " + s.approximated + " approximated" : "") + ") · " +
       Math.round(s.triangles / 1000 * 10) / 10 + "k triangles" + size;
   }
   return Object.freeze({LIMITS: Object.freeze({...core.LIMITS}), tessellate: core.tessellate, read: core.read, cached, remember, failure, inputError, ensure, shapeOf, cachedAsset, rememberAsset, assetsLoaded, decodeAsset, summary, core: newCore, coreSource});

@@ -98,12 +98,12 @@ require("../support/async-suite.cjs")(async () => {
       globalThis.WaffleTranslatorClient = {...T, import: async (...a) => { await gate; return T.import(...a); }};
       H.act("undo"); await until(() => /tray\.step · not loaded/.test(note())); await idle();
       const field = z(), typing = [], state = () => typing.push([field.isConnected, field.value, note()]);
-      H.edit(() => { d.items.find(i => i.kind === "part").x += .01; }, "Move"); field.focus(); field.value = "3"; await idle(); state();
+      H.edit(() => { d.items.find(i => i.kind === "part").x += .01; }, "Move"); field.focus(); field.value = "3"; field.dispatchEvent(new Event("input", {bubbles: true})); await idle(); state();
       read(); await until(() => WaffleMCADStep.current(d)); await idle(); state();
       field.blur(); await until(() => /tray\.step · \d+ triangles/.test(note())); typing.push(note());
       globalThis.WaffleTranslatorClient = T;
-      // One that is entered is taken, and the panel follows at once.
-      const entered = z(); entered.focus(); entered.value = "-0.5"; entered.dispatchEvent(new Event("change", {bubbles: true}));
+      // One that is entered and left is taken, and the panel follows at once.
+      const entered = z(); entered.focus(); entered.value = "-0.5"; entered.dispatchEvent(new Event("change", {bubbles: true})); entered.blur();
       await until(() => !entered.isConnected); typing.push([entered.isConnected, z().value, d.mcad.enclosure.offset[2]]);
       WaffleMCADStep.attach(d, null); d.mcad.enclosure.digest = "0".repeat(16);
       H.act("view3d-collisions"); H.act("view3d-collisions"); await until(() => /not loaded/.test(hud()));

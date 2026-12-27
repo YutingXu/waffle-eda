@@ -1662,11 +1662,11 @@ globalThis.WaffleView3DEdit = (() => {
         const modeLabel = snapMode === "auto" ? "Auto" : snapMode === "mate" ? "Mate" : "Flush";
         if (snapState.step === 1) {
           const h = snapState.hoverFace;
-          return "Snap face (1/2 · " + modeLabel + "): " + (h ? (h.owner?.ref || "face") + " (" + h.area.toFixed(1) + " mm²)" : "click a component STEP face") + " · Tab: mode · Esc: cancel";
+          return "Snap face (1/2 · " + modeLabel + "): " + (h ? (h.owner?.ref || "face") + " (" + Waffle.units.sentence(Waffle.units.area(h.area, 1), displayUnit()) + ")" : "click a component STEP face") + " · Tab: mode · Esc: cancel";
         }
         const src = snapState.srcFace?.owner?.ref || "part";
         const h = snapState.hoverFace;
-        return "Snap face (2/2 · " + modeLabel + "): " + src + " → " + (h ? (h.owner?.ref || h.owner?.kind || "target") + " (" + h.area.toFixed(1) + " mm²)" : "click target board/STEP face") + " · Tab: mode · Esc: back";
+        return "Snap face (2/2 · " + modeLabel + "): " + src + " → " + (h ? (h.owner?.ref || h.owner?.kind || "target") + " (" + Waffle.units.sentence(Waffle.units.area(h.area, 1), displayUnit()) + ")" : "click target board/STEP face") + " · Tab: mode · Esc: back";
       }
       if (mode === "move") {
         const n = selectedIds().length;

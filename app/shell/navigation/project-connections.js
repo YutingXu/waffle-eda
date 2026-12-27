@@ -14,10 +14,10 @@ globalThis.WaffleProjectConnections = (() => {
   function node(tag, text) { return WaffleNavCommon.el(tag, text); }
   async function open(host) {
     // The setting belongs to the project and draft the dialog was asked for.
-    const cmd = WaffleProjectSession.command(host, {document:false}), project = cmd.project;
+    const cmd = WaffleProjectSession.command(host, {document:false});
     try { await host.folderProject?.()?.ensureImportReports?.(); } catch (error) { host.info(error.message); }
     if (!cmd.isCurrent()) return;
-    const setting = H().scopeSetting(project);
+    const {project} = cmd, setting = H().scopeSetting(project);
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (!cmd.isCurrent()) return;
     // One option row per mode: its name, and the sentence that says how it connects.
@@ -28,7 +28,7 @@ globalThis.WaffleProjectConnections = (() => {
       title:"Cross-sheet connections",
       body:[source, K.section("Net identifier scope", {quiet:true}, scope), node("p", "Power ports connect globally in every mode except Strict-hierarchical.")],
       actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply", role:"primary", run() {
-        const chosen = scope.querySelector("input:checked")?.value;
+        const {project} = cmd, chosen = scope.querySelector("input:checked")?.value;
         if (chosen && chosen !== H().scopeSetting(project) &&
           cmd.edit(() => P().setNetScope(project, chosen), "Change net identifier scope", [{fields:["rules"]}]) === false) return false;
       }}]

@@ -19,7 +19,7 @@ globalThis.WaffleMergeUI = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   const show = v => v === undefined ? "—" : typeof v === "number" ? String(Number(v.toPrecision(8))) : typeof v === "string" ? (v.length > 48 ? v.slice(0, 45) + "…" : v) :
-    (t => t.length > 48 ? (Array.isArray(v) ? v.length + " entries" : "{…}") : t)(JSON.stringify(v));
+    (t => t.length > 48 ? (Array.isArray(v) ? WaffleI18n.plural(v.length, "entry", "entries") : "{…}") : t)(JSON.stringify(v));
   const STATUS = {"modified-both": "Changed on both sides", "deleted-ours": "Deleted in ours, changed in theirs", "deleted-theirs": "Changed in ours, deleted in theirs", "added-both": "Added differently on both sides"};
 
   // ------------------------------------------------------------------ the drawing (overlay of three versions)
@@ -100,9 +100,9 @@ globalThis.WaffleMergeUI = (() => {
   // ------------------------------------------------------------------ the view
   const NOUNS = {library: "Library part"};
   const noun = c => NOUNS[c.noun] || (c.noun ? c.noun[0].toUpperCase() + c.noun.slice(1) : "");
-  // A field's caption and its values with their unit (lengths in mm, angles in degrees).
+  // A field's caption and its values with their unit (lengths in the project's, angles in degrees).
   const LENGTHS = new Set(["x", "y", "width", "height", "drill", "diameter", "clearance", "size", "length", "radius"]), ANGLES = new Set(["angle", "rotation"]);
-  const valueOf = (k, v) => typeof v === "number" ? show(v) + (LENGTHS.has(k) ? " mm" : ANGLES.has(k) ? "°" : "") : show(v);
+  const valueOf = (k, v, unit) => typeof v !== "number" ? show(v) : LENGTHS.has(k) ? G.Waffle.units.format(v, unit) : show(v) + (ANGLES.has(k) ? "°" : "");
   async function open(host, o, current = o.active || G.WaffleProjectSession.capture(host, {revision:true})) {
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     // Field captions as Compare shows them.
@@ -178,7 +178,7 @@ globalThis.WaffleMergeUI = (() => {
     function paintDetail() {
       const c = result.conflicts[selected];
       if (!c) {
-        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + result.stats.changes + " changes came from both sides without conflict."));
+        detail.replaceChildren(el("h3", "Everything merged", "ui-section-title"), el("p", "Apply the result to the editor, check it, then save. " + WaffleI18n.plural(result.stats.changes, "change came from one side without conflict.", "changes came from both sides without conflict.")));
         return;
       }
       const title = el("h3", [noun(c), c.name].filter(Boolean).join(" "), "ui-section-title");
@@ -206,7 +206,7 @@ globalThis.WaffleMergeUI = (() => {
         if (!differ && !conflicting.has(k)) continue;
         const r = el("tr", null, conflicting.has(k) ? "is-conflict" : null);
         r.append(el("td", fieldLabel(k)));
-        vals.forEach((v, n) => r.append(el("td", raw[["base", "ours", "theirs"][n]] === undefined ? (n ? "deleted" : "—") : valueOf(k, v),
+        vals.forEach((v, n) => r.append(el("td", raw[["base", "ours", "theirs"][n]] === undefined ? (n ? "deleted" : "—") : valueOf(k, v, host.units?.()),
           "is-number" + (n && JSON.stringify(v) !== JSON.stringify(vals[0]) ? " is-changed" : ""))));
         tb.append(r);
       }

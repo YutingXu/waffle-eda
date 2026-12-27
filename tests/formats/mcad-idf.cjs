@@ -86,7 +86,7 @@ const DATE = "2026-11-19T12:00:00Z";
   }
   assert.equal(omitted.length, 3);
   assert.equal(omitted[0][0], "Component placement");
-  assert.deepEqual(F.read(head + "STRAY\n\"P\" \"Q\" \"R2\"\n3 4 0 0 TOP PLACED\n.END_PLACEMENT\n").notes, ["1 incomplete .PLACEMENT line(s) were skipped."]);
+  assert.deepEqual(F.read(head + "STRAY\n\"P\" \"Q\" \"R2\"\n3 4 0 0 TOP PLACED\n.END_PLACEMENT\n").notes, ["1 incomplete .PLACEMENT line was skipped."]);
   // A malformed number in a placement record still rejects the file: dropping the part would propose its removal.
   assert.throws(() => F.read(head + "\"P\" \"Q\" \"R1\"\nabc 2 0 0 TOP PLACED\n.END_PLACEMENT\n"), /x is not a number/);
 }

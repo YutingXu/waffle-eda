@@ -720,7 +720,7 @@ globalThis.WaffleCollision3D = (() => {
   // What no body on a face may enter: [{side, area, what, unsure, rings, z0, z1}], rings Y up, heights above the face. A keep-in
   // forbids what lies outside all of the face's keep-ins, and what rises above it where no higher one goes on.
   function forbidden(doc) {
-    const D = globalThis.WafflePCBDraw, turn = P => signedArea2(P) < 0 ? P.slice().reverse() : P, out = [], TALL = 1000, mm = v => fmt(v);
+    const D = globalThis.WafflePCBDraw, turn = P => signedArea2(P) < 0 ? P.slice().reverse() : P, out = [], TALL = 1000;
     const areas = doc.items.filter(bounding).map(item => {
       const z = item.mcadZ || [], [low, high] = [Number.isFinite(z[0]) ? Math.max(0, z[0]) : 0, Number.isFinite(z[1]) ? z[1] : TALL];
       return {item, layers: D.keepoutLayers(item), ring: turn(item.points.map(p => [p[0], -p[1]])), low, high};
@@ -733,8 +733,8 @@ globalThis.WaffleCollision3D = (() => {
         // 0 to a height bars every part (mcad.js). Waffle 0.8.7 and earlier also kept the height that an IDF file allows as
         // that, so what rises above it is wrong either way, and what stays below it cannot be told.
         const limit = a.low === 0 && a.high < TALL;
-        add(a, "is in a component keep-out" + (limit ? " and rises above its " + mm(a.high) : a.low ? " that starts " + mm(a.low) + " above the board" : ""), [a.ring], limit ? a.high : a.low, limit ? TALL : a.high);
-        if (limit) add(a, "", [a.ring], 0, a.high, "a component keep-out up to " + mm(a.high) + " that may allow lower parts");
+        add(a, ["is in a component keep-out", ...(limit ? [" and rises above its ", a.high] : a.low ? [" that starts ", a.low, " above the board"] : [])], [a.ring], limit ? a.high : a.low, limit ? TALL : a.high);
+        if (limit) add(a, "", [a.ring], 0, a.high, ["a component keep-out up to ", a.high, " that may allow lower parts"]);
       }
       if (!ins.length) continue;
       const all = ins.flatMap(a => a.ring).concat((doc.items || []).filter(i => i.kind === "part").map(i => [i.x, -i.y])), [xs, ys] = [0, 1].map(k => all.map(p => p[k]));
@@ -742,7 +742,7 @@ globalThis.WaffleCollision3D = (() => {
       for (const rings of outside([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]], ins.map(a => a.ring))) add(ins[0], "is not wholly inside the component keep-in", rings, 0);
       for (const a of ins) if (a.high < TALL) {
         const higher = ins.filter(b => b.high > a.high).map(b => b.ring);
-        for (const rings of higher.length ? outside([a.ring], higher) : [[a.ring]]) add(a, "rises above the " + mm(a.high) + " of the component keep-in", rings, a.high);
+        for (const rings of higher.length ? outside([a.ring], higher) : [[a.ring]]) add(a, ["rises above the ", a.high, " of the component keep-in"], rings, a.high);
       }
     }
     return out;
@@ -753,7 +753,7 @@ globalThis.WaffleCollision3D = (() => {
     if (!hasAreas(doc)) return null;
     const row = {id: "component-area", type: "componentArea", name: "ComponentKeepout", label: "Component Keep-out"}, spaces = forbidden(doc), trees = new Map(), told = new Set(), unsure = new Map();
     const B = bodies(doc, defs, {project}), heights = globalThis.WafflePartBody.heights(project, doc, defs), estimated = new Map();
-    const doubt = (b, reason) => { if (!unsure.has(reason)) unsure.set(reason, new Map()); unsure.get(reason).set(b.id, b); };
+    const doubt = (b, reason) => { const key = Waffle.units.sentence(reason); if (!unsure.has(key)) unsure.set(key, {reason, parts: new Map()}); unsure.get(key).parts.set(b.id, b); };
     // An estimated height proves nothing: only a keep-out of any height speaks for such a body, and the others are left open.
     const guess = b => { if (!estimated.has(b.id)) estimated.set(b.id, b.source === "generated" && heights(b.item).height == null); return estimated.get(b.id); };
     const enters = (b, space, z0, z1) => {
@@ -773,14 +773,13 @@ globalThis.WaffleCollision3D = (() => {
       if (!enters(b, s, s.z0, s.z1)) continue;
       if (s.unsure) { doubt(b, s.unsure); continue; }
       told.add(b.id + "|" + s.area.id);
-      flag(row, {id: b.id, otherId: s.area.id, title: b.ref + " " + s.what, what: row.label, detail: "The 3D body of " + b.ref + " " + s.what, at: b.xy, refs: [b.ref]});
+      flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
     }
-    for (const [reason, parts] of unsure) skip("Component keep-outs are not checked in full", [...parts.values()], reason);
+    for (const {reason, parts} of unsure.values()) skip("Component keep-outs are not checked in full", [...parts.values()], reason);
     return {id: row.id, name: row.name, type: row.type, priority: 1, count: tallies.get(row.id)?.count || 0, description: "Component bodies keep to the component keep-outs and keep-ins"};
   }
 
   // ---------------------------------------------------------------- DRC (rules.js)
-  const fmt = v => (Math.round(v * 1000) / 1000) + " mm";
   const WHAT = {
     collision: "Bodies collide", horizontal: "Horizontal clearance", vertical: "Vertical clearance", "3d": "3D clearance",
     board: "Body collides with the folded board", self: "The folded board passes through itself",
@@ -790,9 +789,9 @@ globalThis.WaffleCollision3D = (() => {
   function violation(f, folded) {
     const rhs = f.enclosure || (f.b ? f.b.ref : "board"), state = folded ? " (folded)" : "", self = f.kind === "self" ? "self:" + f.a.ref + "|" + f.b.ref : "";
     const collision = ["collision", "board", "self", "enclosure-collision"].includes(f.kind);
-    const measured = !collision ? ": " + fmt(f.actual) + ", minimum " + fmt(f.required) : f.penetration > EPS ? ": penetration at least " + fmt(f.penetration) : "";
-    const detail = (f.board && BOARD[f.kind] || WHAT[f.kind]) + (f.kind === "board" || self ? "" : state) + measured +
-      (f.geometry === "step" ? " (STEP)" : f.approximate ? " (convex hulls)" : "") + (f.kind === "horizontal" && f.vertical > EPS ? "; vertical gap " + fmt(f.vertical) : "");
+    const measured = !collision ? [": ", f.actual, ", minimum ", f.required] : f.penetration > EPS ? [": penetration at least ", f.penetration] : "";
+    const detail = [(f.board && BOARD[f.kind] || WHAT[f.kind]) + (f.kind === "board" || self ? "" : state), measured,
+      f.geometry === "step" ? " (STEP)" : f.approximate ? " (convex hulls)" : "", f.kind === "horizontal" && f.vertical > EPS ? ["; vertical gap ", f.vertical] : ""];
     const subject = f.enclosure || f.board || !f.b || folded ? {
       ...(f.enclosure && {enclosure: f.enclosure}), ...(f.board ? {board: true} : !f.b ? {target: "board"} : null), ...(folded && {folded: true}),
       clearanceKey: [f.board && "board", f.enclosure ? "enc:" + f.enclosure : self || (!f.b ? "board" : ""), folded ? "folded" : "flat"].filter(Boolean).join("|")
@@ -827,7 +826,7 @@ globalThis.WaffleCollision3D = (() => {
       skip("Component clearance is not checked in full", [...missed.values()].filter(u => u.reason === reason), reason);
     if (!models && !enc) notes.push("Component clearance: no component bodies to check.");
     return enc && {id: row.id, name: row.name, type: row.type, priority: 1, count: tallies.get(row.id)?.count || 0,
-      description: "3D enclosure clearance (" + enc.name + ", min " + fmt(enclosureGapOf(enclosureGap, doc, enc)) + (all.length > 1 ? ", flat and folded" : "") + ")"};
+      description: Waffle.units.sentence(["3D enclosure clearance (" + enc.name + ", min ", enclosureGapOf(enclosureGap, doc, enc), (all.length > 1 ? ", flat and folded" : "") + ")"])};
   }
 
   return Object.freeze({

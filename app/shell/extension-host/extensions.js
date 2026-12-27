@@ -30,6 +30,7 @@ globalThis.WaffleExtensions = (() => {
     return notebookDeclared(c) && Object.keys(c).every(k => k === "widgets" || paletteKeys.includes(k) ||
       k === "commands" && Array.isArray(c.commands) && c.commands.every(cmd => widgetCommand(c,cmd?.command)));
   }
+  const kit = () => globalThis.WaffleLazy.need("WaffleUIKit");
   async function notebookModule(name,file) {
     if (globalThis[name]) return globalThis[name];
     if (!doc && typeof require === "function") {require("./" + file + ".js"); return globalThis[name];}
@@ -346,7 +347,7 @@ globalThis.WaffleExtensions = (() => {
     if (cached) return cached;
     if (builtinLoads.has(e.id)) return builtinLoads.get(e.id);
     const load = Promise.resolve().then(() => readBuiltinFiles(e.id)).then(files => {
-      const manifest = JSON.parse(files["manifest.json"]);
+      const manifest = globalThis.Waffle.readJSON(files["manifest.json"], "extension manifest");
       if (canonical(manifest) !== canonical(e.manifest)) throw Error("The package for " + e.manifest.name + " does not match its manifest.");
       validateManifest(manifest, files, {builtin: true});
       builtinFiles.set(e.id, files);
@@ -1478,11 +1479,14 @@ globalThis.WaffleExtensions = (() => {
     catch (err) { log(e, "error", id + ": " + err.message); host?.info?.(err.message); throw err; }
     finally { if (e.focusMoved === focusMoved) e.focusMoved = null; }
   }
-  const run = (id, ...args) => execute(id, ...args).catch(() => {});
+  // What a person starts: a panel's button, or a command without a key map row. (A detached window hands
+  // a bundled one about the whole project over. An installed extension may give its own command such a name.)
+  const bundled = id => exts.get(registry.commands.get(id)?.owner)?.origin === "builtin";
+  const run = (id, ...args) => bundled(id) && host?.handOver?.(id, args.length ? args : undefined, () => run(id, ...args)) || execute(id, ...args).catch(() => {});
   // A press on a command's menu row, Active Bar button or status item goes the way of its key (editor.js executeKey).
   function press(id, args = []) {
     const {keyed} = registry.commands.get(id) || {};
-    if (keyed) nav().executeKey(keyed, args); else run(id, ...args);
+    if (keyed) nav().executeKey(keyed, args.length ? args : undefined); else run(id, ...args);
   }
 
   // Ordinary extension packages never request the notebook worker bridge.
@@ -1650,14 +1654,12 @@ globalThis.WaffleExtensions = (() => {
             if (act) { tr.tabIndex = 0; tr.classList.add("is-action"); tr.onclick = act; tr.onkeydown = ev => { if (ev.key === "Enter") act(); }; }
             t.tBodies[0].append(tr);
           }
-          wrap.append(t); if (wrap.dataset.truncated) wrap.append(mk("p", "… " + wrap.dataset.truncated + " more rows not shown", "ext-text is-muted")); frag.append(wrap); break;
+          wrap.append(t); if (wrap.dataset.truncated) wrap.append(mk("p", "… " + wrap.dataset.truncated + (+wrap.dataset.truncated === 1 ? " more row" : " more rows") + " not shown", "ext-text is-muted")); frag.append(wrap); break;
         }
         case "form": {
           const form = mk("form", null, "ext-form"), inputs = [];
-          if (v.retainDraft === true) {
-            form.dataset.retainDraft = "";
-            draftForms.set(form, JSON.stringify(v));
-          }
+          // (The choices of a list and the main button's label may change under a draft.)
+          if (v.retainDraft === true) draftForms.set(form, JSON.stringify({...v, submit: {...v.submit, label: ""}}, (key, x) => key === "options" ? undefined : x));
           for (const f of (Array.isArray(v.fields) ? v.fields : []).slice(0, VIEW_LIMITS.fields)) {
             const l = mk("label", null, "ext-field"), name = String(f.key);
             let input;
@@ -1683,7 +1685,7 @@ globalThis.WaffleExtensions = (() => {
           }
           const submit = btn(String(v.submit?.label ?? "Apply"), null, v.submit?.primary === false ? "ext-button" : "ext-button is-primary");
           submit.type = "submit"; form.append(submit);
-          const send = async action => { const ui=globalThis.WaffleNumericFields; if(ui && !await ui.flush(form))return; const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) run(action.command, values); };
+          const send = async action => { const ui=globalThis.WaffleNumericFields; if(ui && !await ui.flush(form))return; draftForms.delete(form); const values = {}; for (const [k, i, t] of inputs) values[k] = t === "boolean" ? i.checked : t === "number" ? Number(i.value) : i.value; if (action?.command) run(action.command, values); };
           form.onsubmit = ev => { ev.preventDefault(); send(v.submit); };
           if (v.secondarySubmit?.command) {
             const other = btn(String(v.secondarySubmit.label ?? "Save"), () => send(v.secondarySubmit), "ext-button");
@@ -1817,30 +1819,39 @@ globalThis.WaffleExtensions = (() => {
   }
   let plotIds = 0;
   const FOCUSABLE = "textarea,input:not([type=hidden]),select,button,[tabindex]:not([tabindex='-1'])";
-  // Repaint a panel. A view {type: "stack", follow: true} stays pinned to the bottom while the
-  // user has not scrolled up (chat transcripts); other views keep their scroll offset.
-  function paintPanel(e, panel, opening) {
-    const b = panel.body, follow = panel.view?.follow === true && !Array.isArray(panel.view);
+  // A panel is drawn through the library's one hold (K.redraw): what is half typed in it stays. The view that came
+  // meanwhile is drawn around a form that keeps its draft, else once the text is given, cancelled or left.
+  async function paintPanel(e, panel, opening) {
+    const K = await kit();
+    if (!panel.open || !panel.view) return true;
+    const next = renderPanel(e, panel.view), kept = [...next.querySelectorAll("form")].map(form => draftForms.get(form));
+    K.redraw(panel.body, () => drawPanel(panel, next, opening), () => [e.id + "/" + panel.id],
+      {stays: ({form}) => draftForms.has(form) && kept.includes(draftForms.get(form))});
+    if (panel.wantFocus) focusPanel(panel);
+    return true;
+  }
+  // A view {type: "stack", follow: true} stays pinned to the bottom while the user has not scrolled up (chat
+  // transcripts); other views keep their scroll offset.
+  function drawPanel(panel, next, opening) {
+    if (!panel.view) return; // the extension stopped
+    const b = panel.body, follow = panel.view.follow === true && !Array.isArray(panel.view);
     const pinned = opening || b.scrollHeight - b.scrollTop - b.clientHeight < 24, top = b.scrollTop;
-    // A repaint replaces the controls: keep keyboard focus on the same control (by position).
-    const had = doc.activeElement && b.contains(doc.activeElement) ? doc.activeElement : null;
-    const at = had ? [...b.querySelectorAll(FOCUSABLE)].indexOf(had) : -1;
-    const next = renderPanel(e, panel.view);
-    const retained = next.querySelectorAll("form[data-retain-draft]");
-    if (retained.length) {
-      const drafts = [...b.querySelectorAll("form[data-retain-draft]")];
-      for (const form of retained) {
-        const i = drafts.findIndex(candidate => draftForms.get(candidate) === draftForms.get(form));
-        if (i >= 0) form.replaceWith(drafts.splice(i, 1)[0]);
-      }
+    const drafts = [...b.querySelectorAll("form")].filter(form => draftForms.has(form));
+    for (const form of next.querySelectorAll("form")) {
+      const i = drafts.findIndex(draft => draftForms.get(draft) === draftForms.get(form));
+      if (i < 0) continue;
+      const [draft] = drafts.splice(i, 1), lists = form.querySelectorAll("select");
+      draft.querySelectorAll("select").forEach((list, n) => {
+        const {value} = list, declared = lists[n].value;
+        list.replaceChildren(...lists[n].children); list.value = value;
+        if (list.selectedIndex < 0) list.value = declared;
+      });
+      draft.querySelector("[type=submit]").textContent = form.querySelector("[type=submit]").textContent;
+      form.replaceWith(draft);
     }
     b.replaceChildren(next);
-    b.scrollTop = follow && pinned ? b.scrollHeight : top;
-    if (had && !b.contains(doc.activeElement)) {
-      const again = [...b.querySelectorAll(FOCUSABLE)][at];
-      if (again && again.tagName === had.tagName) again.focus({preventScroll: true});
-    }
-    if (panel.wantFocus) focusPanel(panel);
+    // (To the bottom once K.redraw, which puts the scroll back, is done.)
+    if (follow && pinned) queueMicrotask(() => { b.scrollTop = b.scrollHeight; }); else b.scrollTop = top;
   }
   // Opening a panel moves focus into it: a chat box when there is one, else the first
   // control, else the heading until the view arrives. Focus the user has moved elsewhere
@@ -1943,7 +1954,7 @@ globalThis.WaffleExtensions = (() => {
       ...(typeof m.objectId === "string" && m.objectId ? {objectId: m.objectId} : {}),
       ...(Array.isArray(m.point) && m.point.length === 2 && m.point.every(Number.isFinite) ? {point: [m.point[0], m.point[1]]} : {})
     }));
-    if (list.length > MAX_REPORT) rows.push({class: "Info", source, document: docName, text: "… " + (list.length - MAX_REPORT) + " more messages were not shown."});
+    if (list.length > MAX_REPORT) rows.push({class: "Info", source, document: docName, text: "… " + (list.length - MAX_REPORT) + (list.length - MAX_REPORT === 1 ? " more message was" : " more messages were") + " not shown."});
     const ctx = {currentProject: () => host?.project(), info: t => host?.info?.(t), select: id => host?.locate?.(id), exportFile: host?.exportFile};
     const show = M => { M.update(group, rows); M.open(ctx); };
     if (globalThis.WaffleMessages) show(WaffleMessages);
@@ -1985,8 +1996,9 @@ globalThis.WaffleExtensions = (() => {
       const panel = e.panels.get(id);
       if (!panel) throw Error("Unknown panel " + id + ".");
       panel.view = view;
-      if (panel.open && doc) { panelRoot(e, panel); paintPanel(e, panel); }
-      return true;
+      if (!panel.open || !doc) return true;
+      panelRoot(e, panel);
+      return paintPanel(e, panel);
     },
     show(e, id, open) {
       const panel = e.panels.get(id);
@@ -1995,18 +2007,22 @@ globalThis.WaffleExtensions = (() => {
       panel.open = !!open;
       if (closing) panelEvent(e, "panelHidden", id);
       if (!doc) return true;
+      let painted = true;
       const root = panelRoot(e, panel);
       const tool = panel.location === "dialog";
       if (open) {
         const opening = tool ? !panel.tool : root.hidden;
         if (opening) { panel.wantFocus = !e.focusMoved?.(); panel.focusFrom = doc.activeElement; }
-        if (panel.view) paintPanel(e, panel, true);
+        if (panel.view) painted = paintPanel(e, panel, true);
         else if (!panel.body.childNodes.length) panel.body.append(el("p", "Loading…", "ext-text is-muted"));
-        if (tool) { if (!panel.tool) openPanelTool(e, panel); } else { root.hidden = false; doc.body.classList.remove("hide-right"); }
+        if (tool) { if (!panel.tool) openPanelTool(e, panel); } else {
+          if (root.hidden) root.hidden = false; else host?.revealPanel?.(root.dataset.dockPanel);
+          doc.body.classList.remove("hide-right");
+        }
         if (panel.wantFocus) focusPanel(panel);
       } else if (tool) closePanelTool(panel); else root.hidden = true;
       panel.menuNode?.setAttribute("aria-pressed", String(!!open));
-      return true;
+      return painted;
     },
     menu(e, item, contributed = false) {
       const c = registry.commands.get(item.command);
@@ -2234,7 +2250,7 @@ globalThis.WaffleExtensions = (() => {
   // writes to the design directly, reaches the network or runs a program. Install is never the Enter default, and
   // Escape, Cancel or pausing every extension grants nothing.
   async function consent(r) {
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
+    const K = await kit(), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
     const intro = el("p");
     intro.append((m.publisher ? m.publisher + " · " : ""), el("code", m.id, "ui-code"), " " + m.version + " asks for:");
     const boxes = r.permissions.map(perm => {
@@ -2383,7 +2399,7 @@ globalThis.WaffleExtensions = (() => {
     for (const f of arr) {
       const name = norm(f.webkitRelativePath || f.name);
       if (/\.zip$/i.test(name)) Object.assign(files, await readZip(new Uint8Array(await f.arrayBuffer())));
-      else if (/\.waffle-extension$/i.test(name)) { const b = JSON.parse(await f.text()); Object.assign(files, b.files || {}, {"waffle-extension.json": JSON.stringify(b.manifest)}); }
+      else if (/\.waffle-extension$/i.test(name)) { const b = globalThis.Waffle.readJSON(await f.text(), "extension package"); Object.assign(files, b.files || {}, {"waffle-extension.json": JSON.stringify(b.manifest)}); }
       else if (/\.(js|json|md|txt)$/i.test(name)) files[name] = await f.text();
       else if (/\.wasm$/i.test(name)) files[name] = asData(new Uint8Array(await f.arrayBuffer()));
       else if (isJSONC(name) && !(f.size > MAX_THEME_BYTES)) candidates.set(name, f);
@@ -2405,7 +2421,7 @@ globalThis.WaffleExtensions = (() => {
   }
   const install = (files, options) => serial(files, () => installNow(files, options));
   async function installNow(files, {origin = "user", enable} = {}) {
-    const raw=JSON.parse(files["waffle-extension.json"]);
+    const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);
     const manifest=validateManifest(raw,files);
     const prior = exts.get(manifest.id);
@@ -2493,7 +2509,7 @@ globalThis.WaffleExtensions = (() => {
   async function installDevNow(files) {
     if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension Development.");
     if (typeof files?.["waffle-extension.json"] !== "string") throw Error("The folder has no waffle-extension.json.");
-    const raw=JSON.parse(files["waffle-extension.json"]);
+    const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);
     const manifest=validateManifest(raw,files);
     const prior = exts.get(manifest.id);
@@ -2743,7 +2759,7 @@ globalThis.WaffleExtensions = (() => {
   function openManager() {
     if (!doc) return;
     if (managerView) { managerView.render(); return; }
-    managerOpening ||= globalThis.WaffleLazy.need("WaffleUIKit").then(K => { if (!managerView) buildManager(K); }).finally(() => { managerOpening = null; });
+    managerOpening ||= kit().then(K => { if (!managerView) buildManager(K); }).finally(() => { managerOpening = null; });
     return managerOpening;
   }
   function buildManager(K) {

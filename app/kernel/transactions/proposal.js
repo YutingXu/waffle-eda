@@ -222,6 +222,7 @@ globalThis.WaffleProposal = (() => {
     return view;
   }
   const unannotated = ref => typeof ref !== "string" || !ref.trim() || ref.includes("?");
+  const designator = i => i?.kind !== "part" || unannotated(i.ref) ? null : i.ref.trim().toUpperCase();
   const gateCount = def => globalThis.Waffle?.unitCount?.(def) || (Number.isInteger(def?.symbol?.parts) && def.symbol.parts > 1 ? def.symbol.parts : 1);
   const gateOf = i => globalThis.Waffle?.unitOf?.(i) ?? (i.unit == null && i.part == null ? 1 : (i.unit ?? i.part)); // as Waffle.gate reads it
   const inRange = (u, n) => Number.isInteger(u) && u >= 1 && u <= n;
@@ -231,10 +232,11 @@ globalThis.WaffleProposal = (() => {
   // never compared. Gates of one multi-gate symbol share a designator when they are different
   // gates in its range and resolve to the same footprint (equal links when both are set).
   // Only parts the proposal adds, or whose designator, gate or kind it changes, are checked
-  // against the others, so a proposal is never refused for a duplicate it does not touch.
+  // against the others, and only for a duplicate that was not there before it.
   // f: {edits: Map(owner, [set op]), items: Map(document, [added item]), docs: [added document],
   //     lib: [added library entry], gone: Set("target\0id" removed)}
-  function checkDesignators(p, f) {
+  // elsewhere: only a designator another document has is refused.
+  function checkDesignators(p, f, elsewhere = false) {
     const edits = f.edits || new Map(), gone = f.gone || new Set();
     const relevant = op => op.target === "item" ? PART_KEYS.has(op.path[0])
       : op.target === "document" ? DOC_KEYS.has(op.path[0])
@@ -253,11 +255,11 @@ globalThis.WaffleProposal = (() => {
       const ops = isNew ? null : edits.get(i), iv = finalView(i, ops, PART_KEYS);
       if (iv?.kind !== "part") return;
       const defChanged = libTouched.has(iv.def);
-      const entry = {i: iv, d, sch, touched: isNew || moved || defChanged || !!ops?.some(op => PART_KEYS.has(op.path[0])),
+      const entry = {i: iv, was: isNew || moved ? null : i, d, sch, touched: isNew || moved || defChanged || !!ops?.some(op => PART_KEYS.has(op.path[0])),
         gate: isNew || moved || defChanged || !!ops?.some(op => GATE_KEYS.has(op.path[0])), key: null};
       if (entry.touched) parts.push(entry);
-      if (unannotated(iv.ref)) return;
-      entry.key = group + "\0" + iv.ref.trim().toUpperCase();
+      if (designator(iv) === null) return;
+      entry.key = group + "\0" + designator(iv);
       const same = byKey.get(entry.key);
       if (same) same.push(entry); else byKey.set(entry.key, [entry]);
     };
@@ -269,17 +271,19 @@ globalThis.WaffleProposal = (() => {
     };
     for (const d of p.documents) if (!gone.has("document\0" + d.id)) visit(d, false);
     for (const d of f.docs || []) visit(d, true);
-    const share = (a, b) => {
-      if (!a.sch || !b.sch || a.i.def !== b.i.def) return false;
-      const n = gateCount(defOf(a.i.def)), ua = gateOf(a.i), ub = gateOf(b.i);
-      return n > 1 && inRange(ua, n) && inRange(ub, n) && ua !== ub && (!a.i.link || !b.i.link || a.i.link === b.i.link);
+    const gates = (a, b, def) => {
+      if (a.def !== b.def) return false;
+      const n = gateCount(def(a.def)), ua = gateOf(a), ub = gateOf(b);
+      return n > 1 && inRange(ua, n) && inRange(ub, n) && ua !== ub && (!a.link || !b.link || a.link === b.link);
     };
+    const share = (a, b) => a.sch && b.sch && gates(a.i, b.i, defOf);
+    const before = (a, b) => designator(a.was) !== null && designator(a.was) === designator(b.was) && !(a.sch && b.sch && gates(a.was, b.was, id => live.get(id)));
     for (const a of parts) {
-      if (a.sch && a.gate) {
+      if (a.sch && a.gate && !elsewhere) {
         const n = gateCount(defOf(a.i.def)), u = gateOf(a.i);
         if (!inRange(u, n)) fail((unannotated(a.i.ref) ? "A part" : a.i.ref.trim()) + " is gate " + u + ", but its symbol has " + n + " gate" + (n === 1 ? "" : "s") + ".");
       }
-      const clash = a.key && byKey.get(a.key).find(b => b !== a && !share(a, b));
+      const clash = a.key && byKey.get(a.key).find(b => b !== a && !(elsewhere && b.d === a.d) && !share(a, b) && !before(a, b));
       if (clash) fail("Designator " + a.i.ref.trim() + " is already used on " + clash.d.name + ".");
     }
   }
@@ -342,6 +346,8 @@ globalThis.WaffleProposal = (() => {
   // guards. Apply checks live field guards for the chosen edits. `designators` false skips only
   // the designator rules and those of an automated revision (checkRevisions), for callers that replay the user's own
   // editor edits (a detached tab, a reviewed Git merge), which the editor allowed and which never came from automation.
+  // "elsewhere" keeps of them that a part takes no designator of another document, which a detached tab does not hold.
+  /** @param {boolean | "elsewhere"} [designators] */
   function check(proposal, p, limit, lookup, offset = 0, chosen = null, designators = true) {
     if (proposal?.format !== "atrium-ai" || proposal.version !== 2 || !Array.isArray(proposal.ops) || !proposal.ops.length || proposal.ops.length > MAX_OPS)
       fail("Choose a valid Waffle AI proposal.");
@@ -417,7 +423,7 @@ globalThis.WaffleProposal = (() => {
             // The project validator judges other deleted fields (a missing angle is 0). A designator is never deleted.
             if (own(o, "after") || o.path[0] === "ref") checkPartField(o.path[0], o.after);
           }
-          if (o.target === "item" && designators && LAYER_FIELDS.has(o.path[0])) checkLayers(items.get(o.id).d, {kind: owner.kind, ref: owner.ref, [o.path[0]]: o.after});
+          if (o.target === "item" && designators === true && LAYER_FIELDS.has(o.path[0])) checkLayers(items.get(o.id).d, {kind: owner.kind, ref: owner.ref, [o.path[0]]: o.after});
           if (o.target !== "project") listIn(final.edits, owner).push(o);
         }
         if (show) rows.push({index: n, op: o, label: label + " · " + o.path.join("."), detail: short(o.before) + " → " + short(o.after)});
@@ -432,7 +438,7 @@ globalThis.WaffleProposal = (() => {
         if (o.op === "add") {
           if (items.has(v.id) || added.has(v.id)) fail("Item " + v.id + " already exists.");
           added.add(v.id);
-          if (designators && (!chosen || chosen.has(n))) checkLayers(d, v);
+          if (designators === true && (!chosen || chosen.has(n))) checkLayers(d, v);
           if (v.kind === "part" && (!chosen || chosen.has(n))) {
             checkAddedPart(v);
             listIn(final.items, d).push(v);
@@ -476,14 +482,14 @@ globalThis.WaffleProposal = (() => {
       if (!chosen || chosen.has(n)) final.gone.add(o.target + "\0" + o.id);
       if (show) rows.push({index: n, op: o, label: "Remove " + what + " " + (v.name || v.id), detail: ""});
     });
-    if (designators) checkDesignators(p, final);
-    checkRevisions(p, proposal, chosen, designators);
+    if (designators) checkDesignators(p, final, designators === "elsewhere");
+    checkRevisions(p, proposal, chosen, designators === true);
     return rows;
   }
   // Every operation is checked. Only the requested preview rows are formatted.
   function inspect(proposal, p, limit = MAX_OPS, offset = 0, options = {}) {
     proposal = inLayerKeys(proposal, p);
-    return check(proposal, p, limit, index(p, proposal), offset, null, options.designators !== false);
+    return check(proposal, p, limit, index(p, proposal), offset, null, options.designators ?? true);
   }
 
   function memberOwner(op) {
@@ -612,7 +618,7 @@ globalThis.WaffleProposal = (() => {
   function apply(p, proposal, options = {}) {
     proposal = inLayerKeys(proposal, p);
     const lookup = index(p, proposal), chosen = options.select ? new Set(options.select) : null;
-    check(proposal, p, 0, lookup, 0, chosen, options.designators !== false);
+    check(proposal, p, 0, lookup, 0, chosen, options.designators ?? true);
     return writeOps(p, proposal, chosen, lookup, options);
   }
   function writeOps(p, proposal, chosen, {docs, items, lib}, options = {}) {
@@ -868,7 +874,7 @@ globalThis.WaffleProposal = (() => {
     // A read-only design refuses the write, but a proposal its own checks refuse says why first (a released revision is
     // never deleted, its record is frozen): the checks run before the lock does, on this path only.
     if (!v1 && globalThis.WaffleRevisionRecord.blocked(p))
-      check(proposal, p, 0, index(p, proposal), 0, chosen, options.designators !== false);
+      check(proposal, p, 0, index(p, proposal), 0, chosen, options.designators ?? true);
     let count = 0;
     const byDoc = new Map(), fields = new Map([[p, new Set()]]);
     let library = null, unknown = false;

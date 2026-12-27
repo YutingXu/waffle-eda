@@ -221,7 +221,7 @@ globalThis.WaffleAltiumTools = (() => {
   // carries its spacing field, in the document unit, and typing in it chooses that row.
   let alignPrefs = {h:"none", v:"none", hGap:null, vGap:null, grid:false};
   async function alignDialog() {
-    const current = WaffleProjectSession.capture(host, {document:true, revision:true});
+    const current = WaffleProjectSession.capture(host, {document:true, object:false});
     const L = globalThis.WaffleLazy; if (!globalThis.WaffleGuides && L) await L.need("WaffleGuides");
     if (!current()) return;
     const d = host.doc(), ids = host.selection();

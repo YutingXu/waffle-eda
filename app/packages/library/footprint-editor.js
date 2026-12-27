@@ -2131,7 +2131,7 @@ globalThis.WaffleFootprintEditor = (() => {
         }
         selection = {pads: new Set(pads.map((_, i) => p0 + i)), shapes: new Set()};
       });
-      hint.textContent = pads.length + " pads created.";
+      hint.textContent = WaffleI18n.plural(pads.length, "pad") + " created.";
       setTool("select");
     }
 
@@ -2303,7 +2303,7 @@ globalThis.WaffleFootprintEditor = (() => {
               ui.button("Remove", () => apply(p => { const next = [...(p.pasteApertures || [])]; next.splice(idx, 1); setPadMaskControl(p, {pasteApertures: next}); }), "lib-mini", "quiet")
             );
           });
-          if (aps.length > 16) list.append(el("p", "+" + (aps.length - 16) + " more windows", "fe-note"));
+          if (aps.length > 16) list.append(el("p", "+" + WaffleI18n.plural(aps.length - 16, "more window"), "fe-note"));
         }
       }
     }
@@ -2603,7 +2603,7 @@ globalThis.WaffleFootprintEditor = (() => {
       const k = globalThis.WaffleUIKit;
       const {summary, tone} = checkSummary(issues);
       const pads = fp().pads.filter(p => !p.thermalVia).length, bodiesCount = listBodies3d(fp()).length;
-      const stats = pads + " pads · " + fp().shapes.length + " shapes" + (bodiesCount ? " · " + bodiesCount + " 3D " + (bodiesCount === 1 ? "body" : "bodies") : fp().height ? " · " + fp().height + " mm tall" : "");
+      const stats = WaffleI18n.plural(pads, "pad") + " · " + WaffleI18n.plural(fp().shapes.length, "shape") + (bodiesCount ? " · " + bodiesCount + " 3D " + (bodiesCount === 1 ? "body" : "bodies") : fp().height ? " · " + fp().height + " mm tall" : "");
       renderChecksSection(checks, {
         items: issues, summary, tone, stats, listLabel: "Footprint checks", ui, el,
         actions: k ? [k.button(showIssues ? "Hide markers" : "Show markers", {variant: "quiet", size: "sm", run: () => { showIssues = !showIssues; renderChecks(); stage.render(); }})] : [],

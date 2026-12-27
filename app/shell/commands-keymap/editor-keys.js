@@ -6,7 +6,7 @@ globalThis.WaffleEditorKeys = (() => {
   const KM=globalThis.WaffleKeymap,{REACH}=KM;
   const isForm=el=>!!(el?.isContentEditable||el?.closest?.("input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only],[role=textbox]"));
   const ownsHistory=el=>el?.hasAttribute?.("data-editor-history")===true&&!isForm(el);
-  // A control of Properties with nothing typed in it (inspector-host.js): Undo and Redo there are the design's.
+  // A control with nothing typed in it that handsBack() marked: Undo and Redo there are the design's.
   const untyped=el=>el?.dataset?.editorHistory==="field"&&isForm(el);
   // The docked panel a control is in. Properties shows the selection itself, so its keys are the drawing's.
   const panelOf=el=>el?.closest?.('[data-dock-panel]:not([data-dock-panel="properties"])')||null;
@@ -141,6 +141,17 @@ globalThis.WaffleEditorKeys = (() => {
     addEventListener("blur",lost);document.addEventListener("visibilitychange",hidden);
     return ()=>{removeEventListener("blur",lost);document.removeEventListener("visibilitychange",hidden);};
   }
+  // A panel whose values are the design's, such as Properties: who has the keyboard after a value redrew it (K.redraw's
+  // `keep`). A field that Tab moved on to keeps it, and Undo there is the design's until something is typed. The one whose
+  // value made this edit does not: after Enter or a click the keys are the drawing's again. Another object's fields do not
+  // take over what is typed for this one.
+  function handsBack(panel){
+    let given=null,moved=false;
+    panel.addEventListener("focusin",e=>{given=null;if(moved)e.target.dataset.editorHistory="field";moved=false;});
+    panel.addEventListener("input",e=>{if(e.isTrusted)delete e.target.dataset.editorHistory;},true);
+    panel.addEventListener("change",e=>{given=e.target.form?null:e.target;},true); // (A form gives at its button.)
+    return (from,alike)=>moved=alike&&from!==given;
+  }
   let pendingDialog=0;
   function showDialog(open){
     const request=++pendingDialog,host=globalThis.WaffleNavHost,doc=host?.doc?.();
@@ -151,5 +162,5 @@ globalThis.WaffleEditorKeys = (() => {
     },e=>host?.info?.(e.message));
   }
   const gridPicker=(current,customFirst,apply,opt={})=>showDialog(ui=>ui.gridPicker(current,customFirst,apply,opt));
-  return {create,onLost,gridPicker,ownsHistory,panelOf};
+  return {create,onLost,gridPicker,ownsHistory,panelOf,handsBack};
 })();

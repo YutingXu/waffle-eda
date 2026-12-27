@@ -369,7 +369,7 @@ globalThis.WaffleBoardEdit = (() => {
       const first = chosen.find(i => i.id === primary && unionOf(i)) || chosen.find(i => unionOf(i));
       if (!first) return {set: [], message: "Select a union member and the objects to add."};
       const u = unionOf(first), add = closure(doc, chosen.filter(i => unionOf(i) !== u)).filter(i => unionOf(i) !== u);
-      return {unionId: u, groupId: u, set: add.map(i => [i.id, u]), message: add.length + " objects added to the union."};
+      return {unionId: u, groupId: u, set: add.map(i => [i.id, u]), message: add.length + (add.length === 1 ? " object" : " objects") + " added to the union."};
     }
     throw Error("Unknown union operation " + op);
   }

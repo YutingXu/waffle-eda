@@ -219,7 +219,7 @@ globalThis.WaffleMCADStep = (() => {
     const [x0, y0, x1, y1] = boxOf(a.outline), hole = boxOf(a.holes[0]), x = (hole[0] + hole[2]) / 2;
     return [[x0 - 1, x], [x, x1 + 1]].flatMap(([l, r]) => areasOf([rings(a), [[[l, y0 - 1], [r, y0 - 1], [r, y1 + 1], [l, y1 + 1]]]], w => w[0] > 0 && w[1] > 0)).flatMap(pieces);
   }
-  const sizes = list => list.slice(0, 5).map(l => { const b = boxOf(l); return Math.round((b[2] - b[0]) * 100) / 100 + " × " + Math.round((b[3] - b[1]) * 100) / 100; }).join(", ") + (list.length > 5 ? " and " + (list.length - 5) + " more" : "") + " mm";
+  const sizes = list => { const U = G.Waffle.units; return [list.slice(0, 5).map((l, i) => { const b = boxOf(l); return [i ? ", " : "", U.length(b[2] - b[0], 2, "#"), " × ", U.length(b[3] - b[1], 2)]; }), list.length > 5 ? " and " + (list.length - 5) + " more" : ""]; };
   // Where a component stands on top of the board, in the frame of the STEP export.
   function seatOf(project, doc) {
     const {copper, substrate} = G.WaffleGeometryMaterial.datum(doc, new Map((project.library || []).map(d => [d.id, d])));
@@ -236,7 +236,7 @@ globalThis.WaffleMCADStep = (() => {
     const loops = face ? faceLoops(enc, z, {up: o.up}) : section(enc, z);
     const design = {source: "enclosure", kind: "baseline", full: false, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [], board: null,
       header: {system: "STEP", creator: enc.name, transaction: (face ? "Face" : "Section") + " at z = " + z}};
-    if (!loops.length) { design.notes.push("Nothing of the enclosure lies at z = " + z + " mm."); return design; }
+    if (!loops.length) { design.notes.push(["Nothing of the enclosure lies at z = ", z, "."]); return design; }
     // Solids that touch or overlap are one area, so a wall made of several parts is a wall.
     const solid = areasOf([loops], w => w[0] > 0), keep = (points, z0, z1, kind = "component") => design.keepouts.push({ident: null, kind, points: down(points), z0, z1});
     // The boundary is the smallest one that has the whole board in it, else the one that has most of it: of a cut an
@@ -246,7 +246,7 @@ globalThis.WaffleMCADStep = (() => {
     const best = bounds.find(b => b.held > 0.9999) || bounds.reduce((a, b) => b.held > (a?.held ?? 0.5) ? b : a, null), wall = best?.l;
     if (wall && (face ? o.outline : o.outline !== false)) {
       design.board = {ident: null, outline: down(offsetPoly(turned(wall, 1), -(+o.inset || 0))), cutouts: null};
-      if (best.held <= 0.9999) design.notes.push("The outline derived at z = " + z + " mm does not hold the whole board: " + percent(1 - best.held) + " of it lies outside.");
+      if (best.held <= 0.9999) design.notes.push(["The outline derived at z = ", z, " does not hold the whole board: " + percent(1 - best.held) + " of it lies outside."]);
     }
     if (face) { limits(design, enc, {z, up: o.up !== false, h: Math.round((z - seat) * 1e4) / 1e4, loops, solid, P, keep}); return design; }
     if (wall) {
@@ -254,11 +254,11 @@ globalThis.WaffleMCADStep = (() => {
       for (const a of standing) keep(a.outline, 0, null);
       return design;
     }
-    design.notes.push("No closed wall runs round the board at z = " + z + " mm, so no outline is derived.");
+    design.notes.push(["No closed wall runs round the board at z = ", z, ", so no outline is derived."]);
     for (const a of solid) {
       const part = share(a, P);
-      if (part > 0.9999) design.notes.push("The enclosure is solid over the whole board at z = " + z + " mm.");
-      else if (part > 0 && held(a.outline) > 0.9999) design.notes.push("The enclosure covers " + percent(part) + " of the board at z = " + z + " mm, round openings that hold too little of it to be its outline: no keep-out is derived there.");
+      if (part > 0.9999) design.notes.push(["The enclosure is solid over the whole board at z = ", z, "."]);
+      else if (part > 0 && held(a.outline) > 0.9999) design.notes.push(["The enclosure covers " + percent(part) + " of the board at z = ", z, ", round openings that hold too little of it to be its outline: no keep-out is derived there."]);
       else if (part > 0) keep(a.outline, 0, null);
     }
     return design;
@@ -267,20 +267,20 @@ globalThis.WaffleMCADStep = (() => {
   // The height limits under (or, of an upward face, the space taken below) the faces at z, h above the parts' seat. Below
   // an upward face space is taken only where the enclosure is solid down to the board: a lid or a bridge has room under it.
   function limits(design, enc, {z, up, h, loops, solid, P, keep}) {
-    if (h < 0 || up && !h) { design.notes.push("The face at z = " + z + " mm lies below the top of the board: no height limit is derived from it."); return; }
+    if (h < 0 || up && !h) { design.notes.push(["The face at z = ", z, " lies below the top of the board: no height limit is derived from it."]); return; }
     // Where the enclosure goes on past the face the limit holds too, but is not the whole of it. Where it does not, a hole in the face is open.
     const all = [loops, section(enc, up ? z : z - 2e-3), solid.map(a => turned(a.outline, 1)), up ? section(enc, z - h + Math.min(h / 2, 0.2)) : []], past = areasOf(all, w => w[1] > 0 && w[2] > 0).filter(a => share(a, P) > 0);
     const limited = w => w[0] > 0 || w[1] > 0 && w[2] > 0, free = up ? areasOf(all, w => limited(w) && !(w[3] > 0)).filter(a => share(a, P) > 1e-4) : [];
     for (const a of areasOf(all, w => limited(w) && (!up || w[3] > 0))) {
       const part = share(a, P);
       if (!(part > 0)) continue;
-      if (a.holes.length > 50) { design.notes.push("The face at z = " + z + " mm has " + a.holes.length + " openings; the limit is derived as if they were closed."); a.holes = []; }
+      if (a.holes.length > 50) { design.notes.push(["The face at z = ", z, " has " + a.holes.length + " openings; the limit is derived as if they were closed."]); a.holes = []; }
       if (!up && !a.holes.length && part > 0.9999) keep(a.outline, 0, h, "keepin");
       else for (const l of pieces(a)) if (share({outline: l, holes: []}, P) > 0) keep(l, up ? 0 : h, up ? h : null);
     }
-    if (past.length) design.notes.push("Inside the face at z = " + z + " mm the enclosure reaches " + (up ? "higher" : "lower") + " (" + sizes(past.map(a => a.outline)) + "): derive the faces there too.");
-    if (free.length) design.notes.push("Under the face at z = " + z + " mm there is room above the board (" + sizes(free.map(a => a.outline)) + "), so nothing is kept out there: derive the face on its underside for the height limit.");
-    else if (!design.keepouts.length) design.notes.push("The face at z = " + z + " mm does not lie over the board.");
+    if (past.length) design.notes.push(["Inside the face at z = ", z, " the enclosure reaches " + (up ? "higher" : "lower") + " (", sizes(past.map(a => a.outline)), "): derive the faces there too."]);
+    if (free.length) design.notes.push(["Under the face at z = ", z, " there is room above the board (", sizes(free.map(a => a.outline)), "), so nothing is kept out there: derive the face on its underside for the height limit."]);
+    else if (!design.keepouts.length) design.notes.push(["The face at z = ", z, " does not lie over the board."]);
   }
 
   // ---------------------------------------------------------------- board outline from a STEP
@@ -311,7 +311,7 @@ globalThis.WaffleMCADStep = (() => {
     for (let n = 0, more; o.z == null && n < STACK && (more = add(lv.find(l => l.z > top.z + 1e-3 && Math.abs((twin(l)?.z ?? Infinity) - top.z) < 1e-3))); n++) top = more.top;
     if (top !== board.top || bottom !== board.bottom) board = cut(top, bottom);
     const {loops} = board, outer = loops[0], thickness = Math.round((top.z - bottom) * 1e4) / 1e4;
-    if (outer && thickness > Math.min(box[2] - box[0], box[3] - box[1])) throw Error("The board in the STEP stands on edge (" + sizes([outer]) + " seen from above, " + thickness + " mm high). Turn it flat, with Z up, and save it again.");
+    if (outer && thickness > Math.min(box[2] - box[0], box[3] - box[1])) throw G.Waffle.units.refusal(["The board in the STEP stands on edge (", sizes([outer]), " seen from above, ", thickness, " high). Turn it flat, with Z up, and save it again."]);
     const design = {source: "step", kind: "baseline", full: true, ours: !!res.ours, scope: {holes: true, keepouts: false}, compare: {pinHoles: true, vias: true, tolerance: 0.03, precision: 0.001, ignorePlating: true}, parts: [], holes: [], keepouts: [], removed: [], responses: [], notes: [],
       header: {system: "STEP", creator: "", transaction: "Board top at z = " + top.z}, board: null};
     if (!outer) throw Error("The board top face has no closed outline.");
@@ -325,7 +325,7 @@ globalThis.WaffleMCADStep = (() => {
     design.board = {ident: null, outline: wound(outer), cutouts, thickness, ...(pockets.length && {pockets}), ...(board.edges.length && {edges: board.edges.map(wound)})};
     if (o.z == null) {
       const others = otherBoards(outer, [...loops.slice(1).filter(l => area(l) * area(outer) > 0), ...lv.filter(l => !stack.has(l) && l.area >= 0.1 * Math.abs(area(outer)) && twin(l) && l.z - twin(l).z <= 5).slice(0, 8).flatMap(l => cut(l).loops)]);
-      if (others.length) design.notes.push("The file has " + (others.length === 1 ? "another flat body that can be a board or a part of one" : others.length + " more flat bodies that can be boards or parts of one") + " (" + sizes(others) + "); only the one of " + sizes([outer]) + " is read.");
+      if (others.length) design.notes.push(["The file has " + (others.length === 1 ? "another flat body that can be a board or a part of one" : others.length + " more flat bodies that can be boards or parts of one") + " (", sizes(others), "); only the one of ", sizes([outer]), " is read."]);
     }
     return design;
   }

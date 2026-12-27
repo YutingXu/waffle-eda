@@ -252,7 +252,11 @@ globalThis.WaffleBOMUI = (() => {
     const currentCollection = source => d.open && ctx.isCurrent?.() !== false && source === collected &&
       live() === owner && designRevision() === revision;
     async function currentReport() {
-      if (!currentCollection(collected)) throw Error(staleLines);
+      if (!currentCollection(collected)) {
+        // The lines of an older design are collected again, and shown before they are used.
+        recollect();
+        throw Error(currentCollection(collected) ? "The bill of materials changed. Review the lines again." : staleLines);
+      }
       if (state.tab === "optimise" && optView) return optView.report({titleBlock:state.titleBlock});
       const source = collected, options = settings(), request = designMatches();
       const matches = await request?.promise;
@@ -262,9 +266,7 @@ globalThis.WaffleBOMUI = (() => {
     async function exportNow() {
       say("");
       try {
-        const source = collected, r = await currentReport();
-        if (!currentCollection(source)) return;
-        const base = baseName();
+        const r = await currentReport(), base = baseName();
         let saved;
         if (state.format === "xlsx") {
           const bytes = xlsx(r), name = fileName(base, "xlsx");
@@ -284,7 +286,7 @@ globalThis.WaffleBOMUI = (() => {
         const source = collected;
         const R = globalThis.WafflePrintReport || await globalThis.WaffleLazy?.need("WafflePrintReport");
         if (!R) throw Error("Printing is unavailable in this build.");
-        if (!currentCollection(source)) return;
+        if (!currentCollection(source)) throw Error("The bill of materials changed. Try again.");
         const base = baseName();
         R.open(ctx, {mode, title: "Bill of materials", report: async () => printable(await currentReport(), base)});
       } catch (e) { say(e.message || String(e)); }
@@ -1210,7 +1212,8 @@ globalThis.WaffleBOMUI = (() => {
           Waffle.editOrThrow(ctx, run, "Update part choices: " + what, touched);
           say("Saved part choices (" + what + ").");
           recollect();
-        } catch (err) { say(err.message || String(err)); }
+          return true;
+        } catch (err) { say(err.message || String(err)); return false; }
       };
       // The head counts the ranked choices; with none, the editor's own sentence says so.
       const pcHost = el("div", null, "bom-pc-host");

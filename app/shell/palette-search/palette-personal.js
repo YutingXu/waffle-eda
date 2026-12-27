@@ -381,7 +381,8 @@ globalThis.WafflePalettePersonal = (() => {
     target.addEventListener("change",read);
     target.addEventListener("focus",sync);
     aliasesInput.placeholder = t("personal.aliasHint");
-    sync(); read();
+    // A search builds this page for each key to match its rows: every command is listed only once the page is shown.
+    queueMicrotask(() => {if (target.isConnected) {sync(); read();}});
     field(commands,t("personal.command"),target,{act:shortcut});
     field(commands,t("personal.aliases"),aliasesInput,{act:action(t("personal.saveAliases"),fail(() => {
       aliasesInput.value = shown = saveAliases(target.value,aliasesInput.value).join(", "); announce(t("personal.saved"));
