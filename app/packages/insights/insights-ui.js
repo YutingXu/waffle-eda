@@ -185,7 +185,7 @@ globalThis.WaffleInsightsUI = (() => {
           force:opts.force, skipHeavy:opts.skipHeavy, allSignals:opts.allSignals};
         try {
           background = yield G.WaffleDesignWorker.run(host, "schematic-insights", {docId:d.id, ...workerLanguage(), options},
-            {signal:controller.signal, isCurrent});
+            {signal:controller.signal, isCurrent, inDrag:true});
         } catch (error) {
           if (error?.name !== "AbortError") throw error;
           return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
@@ -196,7 +196,7 @@ globalThis.WaffleInsightsUI = (() => {
       const controller = new AbortController(), language = workerLanguage();
       try {
         opts.creepageEvidence = yield G.WaffleDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
-          {signal:controller.signal, isCurrent});
+          {signal:controller.signal, isCurrent, inDrag:true});
       } catch (error) {
         if (error?.name === "AbortError") return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
         // The local check is also the fallback when a worker cannot start.

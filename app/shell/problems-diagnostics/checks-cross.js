@@ -220,7 +220,7 @@ globalThis.WaffleChecksCross = (() => {
         const versions = versionsOf(p), disk = diskVersion();
         // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
         const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
-        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk && !h.drag?.()?.before;
+        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk;
         const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
         try {
           for (const b of F?.boards ? F.boards(p) : []) {
@@ -229,14 +229,15 @@ globalThis.WaffleChecksCross = (() => {
             if (!result && worker()) {
               try {
                 const W = G.WaffleDesignWorker || (yield G.WaffleLazy?.need?.("WaffleDesignWorker"));
-                if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current});
+                if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current, inDrag:true});
               } catch (e) { if (e?.name === "AbortError") return WaffleFollow.again(); }
             }
             if (!current()) return WaffleFollow.again();
             if (!result) try {
               const E = G.WaffleECO || (yield G.WaffleLazy?.need?.("WaffleECO"));
               if (!current()) return WaffleFollow.again();
-              const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
+              const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !h.drag?.()?.before && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
+              if (E?.planAsync && !plan) return WaffleFollow.again(); // (a drag or an edit stopped it)
               if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
             } catch (e) { result = {error:e.message}; }
             if (result?.error) notes.push(b.name + ": " + result.error);
