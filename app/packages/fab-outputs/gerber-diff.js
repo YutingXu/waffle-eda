@@ -1033,7 +1033,7 @@ globalThis.WaffleGerberDiff = (() => {
       syncStandaloneChrome();
       if (opts.mode) setMode(opts.mode);
       // A newer load or swap on either side supersedes this pairing, and so does an edit of the board while side A is made
-      // of it. A side A that could not be read does not: B is shown, with nothing beside it.
+      // of it. A side that could not be read is shown empty, never as what an earlier comparison left there.
       const later = work.after.signal;
       const before = opts.beforeEntries?.length ? opts.beforeEntries : opts.beforeFiles;
       const after = opts.afterEntries?.length ? opts.afterEntries : opts.afterFiles;
@@ -1042,10 +1042,14 @@ globalThis.WaffleGerberDiff = (() => {
         const current = U().captureTarget(), loading = fromBoard ? loadPcbAs("before", opts) : loadFilesFor("before", before, opts.beforeLabel), {signal} = work.before;
         const read = await loading;
         if (signal.aborted || fromBoard && !current()) return;
-        if (fromBoard && !read.length) { state.beforeEntries = []; state.beforeLabel = "Baseline (A)"; rebuildPairs(); }
+        if (!read.length) { state.beforeEntries = []; state.beforeLabel = "Baseline (A)"; rebuildPairs(); }
       }
-      if (state.disposed || later.aborted) return;
-      if (after?.length) await loadFilesFor("after", after, opts.afterLabel);
+      if (state.disposed || later.aborted || !after?.length) return;
+      const loading = loadFilesFor("after", after, opts.afterLabel), {signal} = work.after;
+      if ((await loading).length || signal.aborted) return;
+      state.afterEntries = [];
+      state.afterLabel = "Target (B)";
+      rebuildPairs();
     }
 
     function dispose() {

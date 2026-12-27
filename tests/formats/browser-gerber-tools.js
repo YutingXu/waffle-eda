@@ -531,6 +531,11 @@ module.exports = async function gerberTools(browser) {
         // Release, "Diff vs PCB…": its own files show, beside nothing that an earlier comparison left.
         await WaffleGerberDiff.open({afterFiles: [last], afterLabel: "Job", vsPcb: true, project, doc});
         const {beforeEntries, beforeLabel, afterEntries, afterLabel, pairs} = diff.state(); seen.release = [await until(() => said.length), beforeEntries.length, beforeLabel, afterEntries.map(e => e.name), afterLabel, pairs.length];
+        // The same for the next output of that name when its own files are the ones that cannot be read.
+        lost = [last.name];
+        await WaffleGerberDiff.open({afterFiles: [last], afterLabel: "Job", vsPcb: true, project, doc});
+        seen.next = [await until(() => said.length), diff.state().beforeEntries.length === names.length, diff.state().afterEntries.length, diff.state().afterLabel];
+        lost = names;
         // Every load of the board, of a file list and by Clear, stopped by the next one or by another project.
         const asked = [], list = [new File([last.data], "Picked.GTL")], viewer = await WaffleGerberViewer.open({project, doc, files: [WaffleGerberParser.parseFile("Shown.GTL", last.data)]}), live = async () => { await new Promise(give => setTimeout(give, 60)); return [...new Set(asked.filter(a => !a.signal?.aborted).map(a => a.of))]; };
         let of = "";
@@ -553,6 +558,7 @@ module.exports = async function gerberTools(browser) {
     });
     const unread = "Couldn’t parse " + board.names[0] + ": The Gerber reader stopped.", all = "Couldn’t parse " + board.names.slice(0, 3).join(", ") + " +" + (board.names.length - 3) + ": The Gerber reader stopped.";
     assert.deepEqual(board.seen, {overlay: [[unread], 1], diff: [[unread], 1], command: [[all], 0, all], release: [[all], 0, "Baseline (A)", ["Job.GTL"], "Job", 1],
+      next: [["Couldn’t parse Job.GTL: The Gerber reader stopped."], true, 0, "Target (B)"],
       live: [["viewer 1"], ["viewer 2"], ["dropped"], [], ["dropped again"], ["viewer 3"], ["viewer 3", "overlay"], ["viewer 3", "overlay", "diff"], ["viewer 3", "overlay", "diff 2"]], again: true, edited: [true, false], replaced: [], stopped: []});
 
     // 7. Lifecycle check: replacing project resets active PCB Overlay cleanly
