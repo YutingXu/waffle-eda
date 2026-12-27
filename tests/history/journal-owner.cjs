@@ -26,11 +26,14 @@ function unknown(source) {
   let reads = 0;
   // The global named at i, when nothing is read of it there: the names assigned from it stand for it in this file.
   const end = i => { while (v(i) === "globalThis" || v(i) === "G" || v(i) === "(" || v(i) === ")" || v(i) === "=>" || v(i) === ".") i++; return tokens[i]?.t === "id" ? i : -1; };
+  const give = (name, of) => { if (!given.has(name)) given.set(name, new Set()); given.get(name).add(of); };
+  // (A name taken out of an object, const {U} = x or ({p, U}) => …, is something else.)
+  const taken = i => v(i + 1) === "}" && (v(i - 1) === "{" || v(i - 1) === ",") && (v(i + 2) === "=" || v(i + 2) === ")" && v(i + 3) === "=>");
   tokens.forEach((t, i) => {
+    if (t.t === "id" && taken(i)) give(t.v, "other");
     if (t.t !== "id" || !["=", "||=", "??="].includes(v(i + 1)) || v(i - 1) === ".") return;
     const at = end(i + 2), name = at > 0 && !access(tokens[at + 1]) ? v(at) : null;
-    if (!given.has(t.v)) given.set(t.v, new Set());
-    given.get(t.v).add(Object.hasOwn(APIS, name) ? name : "other");
+    give(t.v, Object.hasOwn(APIS, name) ? name : "other");
   });
   const check = (i, api, of) => {
     if (!access(tokens[i])) return;
@@ -45,13 +48,18 @@ function unknown(source) {
     const direct = Object.hasOwn(APIS, t.v), names = given.get(t.v), of = direct ? t.v : names?.size === 1 && !names.has("other") && !access(tokens[i - 1]) ? [...names][0] : null;
     if (!of) return;
     check(v(i + 1) === "(" && v(i + 2) === ")" ? i + 3 : i + 1, APIS[of], of);
+    // (UNDO ||= globalThis.WaffleUndoStore)?.mark(p): read through the brackets, when they are no call's.
+    let open = i - 1;
+    while (["globalThis", "G", ".", "=", "||=", "??="].includes(v(open)) || tokens[open]?.t === "id" && /=$/.test(v(open + 1))) open--;
+    if (v(open) === "(" && v(i + 1) === ")" && !(tokens[open - 1]?.t === "id" && !/^(?:return|await|typeof)$/.test(v(open - 1)))) check(i + 2, APIS[of], of);
   });
   return {bad, reads};
 }
 // (The check sees a wrong name in each way it is written, and a right one is no finding.)
 assert.deepEqual(unknown(`G.WaffleUndoStore?.record?.(p); const U = globalThis.WaffleUndoStore; U.mark(p); U?.changed(d);
-  const J = () => G.WaffleJournal; J().stats().bytes; J().changed(d); WaffleJournal.stats().missed;`).bad.map(b => b.name),
-  ["WaffleUndoStore.record", "WaffleUndoStore.changed", "WaffleJournal.stats().bytes"]);
+  const J = () => G.WaffleJournal; J().stats().bytes; J().changed(d); WaffleJournal.stats().missed;
+  let S; (S ||= globalThis.WaffleUndoStore)?.touch(p); f(S)?.sync; const Y = WaffleJournal; ({p, Y}) => Y.uLight;`).bad.map(b => b.name),
+  ["WaffleUndoStore.record", "WaffleUndoStore.changed", "WaffleJournal.stats().bytes", "WaffleUndoStore.touch"]);
 
 let reads = 0;
 const wrong = [], walk = dir => fs.readdirSync(path.join(root, dir), {withFileTypes: true}).flatMap(e => e.isDirectory() ? e.name === "node_modules" ? [] : walk(dir + "/" + e.name) : /\.c?js$/.test(e.name) ? [dir + "/" + e.name] : []);

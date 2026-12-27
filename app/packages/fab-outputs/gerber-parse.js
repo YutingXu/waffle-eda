@@ -1851,12 +1851,6 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const current = G.WaffleProjectSession.capture(host, {document:board, revision:board});
       return () => G.WaffleNavHost === host && current();
     }
-    // The open project and its board as they are now, for ones taken before a move was put back, which can renew them.
-    function openBoard(host, { project, doc }) {
-      const open = host?.project?.();
-      if (!open || (project && project.id !== open.id)) return { project, doc };
-      return { project: open, doc: (doc && open.documents.find(d => d.id === doc.id)) || doc };
-    }
     function hasOpenPcb(projectOpt, docOpt) {
       if (docOpt?.kind === "pcb") return true;
       const host = G.WaffleNavHost;
@@ -1998,7 +1992,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     }
     return Object.freeze({
       camAccept, entryBox, unionBoxes, tokenColor, layerColor, isDesignDropFile, hasWaffleManifest,
-      notifyUser, captureTarget, openBoard, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems,
+      notifyUser, captureTarget, hasOpenPcb, syncStandaloneChrome, watchTheme, handleWheel, parseCamItems,
       reportLoadOutcome, readFileList, scheduleStandaloneReturn, wireStandaloneHost
     });
   })();

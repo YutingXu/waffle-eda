@@ -190,6 +190,35 @@ globalThis.WaffleProjectSession = (() => {
     return () => JSON.stringify(read()) === held;
   }
 
+  // The lists of a project whose members stay the same objects when it is put back.
+  const MEMBERS = {documents: {items: {}}, library: {}};
+  // Puts a live project back to what it was, a project parsed from its text. Whoever holds the project, a document, an
+  // item or a definition still holds the open one, as after the undo store's way back. Any other field that differs gets
+  // the earlier value, never its contents written into the present one: an edit's plan or a second item can hold that,
+  // and caches know it by its identity.
+  function putBack(live, was, lists = MEMBERS) {
+    const text = JSON.stringify, keys = Object.keys(was);
+    for (const k of Object.keys(live)) if (!(k in was) && live[k] !== undefined) delete live[k];
+    for (const k of keys) {
+      const now = live[k], then = was[k];
+      if (lists[k] && Array.isArray(now) && Array.isArray(then)) {
+        const held = new Map(now.map(e => [e?.id, e])), taken = new Set();
+        const next = then.map((w, i) => {
+          const e = now[i]?.id === w?.id ? now[i] : held.get(w?.id);   // (where it stands first: an id can be used twice)
+          if (!w || !e || e.id !== w.id || taken.has(e)) return w;
+          taken.add(e);
+          if (k !== "documents" && text(e) === text(w)) return e;   // (a document is compared field by field)
+          return Object.isFrozen(e) ? w : putBack(e, w, lists[k]);
+        });
+        now.length = next.length;
+        for (let i = 0; i < next.length; i++) if (now[i] !== next[i]) now[i] = next[i];
+      } else if (text(now) !== text(then)) live[k] = then;
+    }
+    // The keys in the order they had: the text of a project is compared.
+    if (Object.keys(live).filter(k => k in was).some((k, i) => k !== keys[i])) for (const k of keys) { const v = live[k]; delete live[k]; live[k] = v; }
+    return live;
+  }
+
   // The design as a run began with it: current() until anything else edits it. own(edit): an edit that the run itself
   // makes moves the mark along, unless another came before it, or during it (what hears an edit can make one).
   function mark(host) {
@@ -354,5 +383,5 @@ globalThis.WaffleProjectSession = (() => {
     };
   }
 
-  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, exportCheck, attempt, holdValue, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
+  return Object.freeze({create, find, hold, holdDraft, capture, mark, command, whenLeft, authoredRevision, holdRevision, exportCheck, attempt, holdValue, putBack, designMark, sameDesign, createScope, createCacheStore, untitledName, untitled});
 })();

@@ -4,7 +4,7 @@
 // Altium ISBOARDCUTOUT regions import as cutouts; drill and pick-and-place follow doc.origin.
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "altium-rule-conversion", "polygon-pour", "router", "autorouter",
+for (const m of ["model", "parts", "board-shape", "board-shape-editing", "spatial", "undo-store", "folder-project", "pcb-appearance", "pcb-pours", "connectivity", "altium-rules", "rules", "altium-rule-conversion", "polygon-pour", "router", "autorouter",
   "fanout", "pcb-import", "zip", "fab-outputs"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const A = Waffle, S = WaffleBoardShape, C = WaffleConnectivity, R = WaffleRules, P = WafflePolygonPour;
@@ -28,6 +28,49 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
   const pieces = S.clipOutsideCutouts(doc, [5, 15], [35, 15]);
   assert.deepEqual(pieces.map(p => p.map(q => q.map(v => +v.toFixed(6)))), [[[5, 15], [15, 15]], [[25, 15], [35, 15]]]);
   assert.deepEqual(S.clipOutsideCutouts(doc, [1, 1], [2, 2]), [[[1, 1], [2, 2]]]);
+}
+
+// ---- Undo, Redo and a folder's file: the shape answers for the outline the board has now ---------
+// Undo writes the earlier points into the outline's own list. Every edit, then every pair, against a parsed copy.
+{
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
+  const reshape = (doc, contour, cutouts) => S.apply(doc, {contour, cutouts}, "test"), poly = points => S.fromPolygon(points).contour;
+  const edits = {
+    corner: d => reshape(d, poly([[0, 0], [40, 0], [44, 33], [0, 30]]), d.boardShape.cutouts),
+    "more corners": d => reshape(d, poly([[0, 0], [40, 0], [44, 20], [44, 33], [0, 30]]), d.boardShape.cutouts),
+    rounded: d => reshape(d, [S.line([0, 0], [40, 0]), S.line([40, 0], [40, 25]), S.arc([35, 25], 5, 0, -90, false), S.line([35, 30], [0, 30]), S.line([0, 30], [0, 0])], d.boardShape.cutouts),
+    "cutout moved": d => reshape(d, d.boardShape.contour, [ring(17, 10, 27, 20)]),
+    "cutout added": d => reshape(d, d.boardShape.contour, [...d.boardShape.cutouts, ring(30, 10, 34, 14)]),
+    "cutouts deleted": d => reshape(d, d.boardShape.contour, []),
+    "outline alone, as a script sets it": d => { d.outline = [[0, 0], [50, 0], [50, 35], [0, 35]]; }
+  };
+  const answers = d => JSON.stringify([!!S.fresh(d), S.holes(d), S.current(d)]), names = Object.keys(edits);
+  for (const signed of [true, false]) for (const runs of [...names.map(n => [n]), ...names.flatMap(a => names.map(b => [a, b]))]) {
+    const project = A.project("Undo", []), doc = project.documents.find(d => d.kind === "pcb"), history = [], future = [];
+    Object.assign(doc, {outline: outline.map(p => p.slice())});
+    reshape(doc, poly(outline), [ring(15, 10, 25, 20)]);
+    if (!signed) delete doc.boardShape.sig;
+    U.reset();
+    const mark = () => U.mark(project, {current: "x"}), go = n => { U.jump(history, future, mark(), n); J.touch(project, undefined, true); J.sync(); };
+    mark(); U.prime();
+    for (const name of runs) {
+      const before = mark();
+      edits[name](doc); U.checkpoint(history, future, before, name); J.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
+      answers(doc);
+    }
+    for (const n of [...runs.map(() => -1), ...runs.map(() => 1), -1]) {
+      go(n);
+      assert.equal(answers(doc), answers(JSON.parse(JSON.stringify(doc))), `${runs.join(", then ")}: ${n < 0 ? "Undo" : "Redo"}`);
+    }
+  }
+  U.reset();
+  // A folder's board file read again (another program changed it, or Don't Save) is put into the open board.
+  for (const name of names) {
+    const doc = board(); answers(doc);
+    const file = JSON.parse(JSON.stringify(doc)); edits[name](file);
+    WaffleFolderProject.update(doc, JSON.parse(JSON.stringify(file)));
+    assert.equal(answers(doc), answers(file), `${name}: read from the folder again`);
+  }
 }
 
 // ---- connectivity: a track across a cutout is cut ----------------------------------------

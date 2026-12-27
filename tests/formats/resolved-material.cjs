@@ -81,6 +81,19 @@ checkCoverage(meshed.parts);
 checkCoverage(Waffle3D.meshFor(project, doc, 0, true).layers);
 
 {
+  // A fab's stack repeats its material names. The live view keeps every dielectric, on the board and on a panel of it.
+  const {project, doc} = design(), alike = "Prepreg 2116";
+  for (const row of doc.stackup.layers) if (row.type === "Dielectric") row.name = alike;
+  assert.equal(Waffle3D.meshFor(project, doc, 0, true).model.board.thickness, 1.6, "the 3D board is as thick as its stack");
+  const panel = A.sheet("panel", "Array");
+  panel.panel = {rows: 1, cols: 2, board: doc.id};
+  project.documents.push(panel);
+  const layers = root => WaffleResolvedGeometry.read({kind: "snapshot", project, root,
+    revision: {kind: "snapshot", projectId: project.id, rootId: root.id, generation: "alike"}}).layers;
+  for (const root of [doc, panel]) assert.equal(layers(root).filter(row => row.name === alike).length, 3, root.kind + " lists each dielectric once");
+}
+
+{
   const {project, doc, slot} = design();
   const pad = {...slot, x:0, y:0};
   const def = {id:A.id(), name:"Slotted opening", footprint:{pads:[pad], shapes:[]}};
