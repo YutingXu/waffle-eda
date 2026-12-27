@@ -513,7 +513,7 @@ require("../support/async-suite.cjs")(async () => {
   session.flushDrafts = async () => { authored++; };
   session.workspaceDocuments = async () => [{id:schematic}];
   const epochOf = (await WaffleProjectWindowClient.serve({operation:"snapshot",from:secondary,value:{document:schematic}})).epoch;
-  globalThis.WaffleLazy = {need:async () => ({inspect(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
+  globalThis.WaffleLazy = {need:async () => ({inspect(){}, ready(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
   globalThis.Waffle = {...Waffle, locks:{declared:(kind, change) => change}};
   const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
     data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});

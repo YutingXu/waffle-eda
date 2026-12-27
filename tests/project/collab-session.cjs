@@ -72,6 +72,7 @@ globalThis.WaffleCollabTransport = {
     return {peer: ME, room: "r", state: "open", rtc: true, send(kind, body) { sent.push({kind, body}); return Promise.resolve(); }, paths: () => new Map(), close() {}};
   }
 };
+globalThis.WaffleLazy = {forContent: async () => {}, forProject: async () => {}};
 require("../../app/packages/collab-ui/collab-presence.js");
 const Live = globalThis.WaffleCollabLive;
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -553,7 +554,7 @@ require("../support/async-suite.cjs")(async () => {
   const validators = {WaffleWidgetCatalogue: "widget-catalogue", WaffleTableData: "table-data", WaffleNotebook: "notebook"};
   globalThis.WaffleLazy = {async need(names) {
     for (const name of names) if (validators[name]) require(require("../support/app-source-paths.cjs").appFile(validators[name] + ".js"));
-  }};
+  }, forContent: async () => {}, forProject: async () => {}};
   require("../../app/kernel/format2/source-file.js");
   require("../../app/kernel/records/widget-fallback.js");
   project = clone(base);

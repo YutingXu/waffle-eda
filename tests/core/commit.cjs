@@ -21,7 +21,7 @@ const on = (board, track) => board.items.filter(i => i.id === track || i.teardro
 
 test("a follower runs in its stage's place, once, with its code; what it says is in the result", () => {
   const {p} = sample(), order = [], made = ["late", "early"].map(id => ({id, title: id, stage: id === "early" ? "value" : "library", needs: ["Waffle"],
-    before: (work, W) => order.push("before " + id + " " + (W === A)), settle: (work, W) => { order.push("settle " + id + " " + (W === A)); return {did: id, note: id + "."}; }}));
+    before: (work, W) => order.push("before " + id + " " + (W === A)), settle: (work, W) => { order.push("settle " + id + " " + (W === A)); return {did: id, notes: [id + "."]}; }}));
   made.forEach(C.follower);
   try {
     const r = run(p, () => { order.push("change"); p.name = "Changed"; });
@@ -44,11 +44,16 @@ test("a change that is refused or throws gives every object back what it held", 
 
 test("content whose code is not loaded refuses the edit, with the reason and the code to load; content that is not there needs none", () => {
   const {p, board, track} = sample(), before = json(p);
-  assert.ok(C.needs(p).includes("WaffleTeardrops"));
+  assert.deepEqual(C.needs(p), [], "all is here");
   delete globalThis.WaffleTeardrops;
   try {
+    const drop = board.items.find(T.isTeardrop), {teardropStyle, ...stale} = drop, other = A.project("Other");
+    assert.deepEqual(C.needs(p), ["WaffleTeardrops"]);
+    assert.deepEqual(C.needs(other, {documents: [{kind: "pcb", items: [drop]}]}), ["WaffleTeardrops"], "what an edit is about to bring");
+    assert.deepEqual(C.needs(other, {documents: [{kind: "pcb", items: [stale]}]}), [], "one that is only taken away when it is stale needs no code to make it");
+    assert.deepEqual(C.needs(p, {documents: [{kind: "pcb", items: []}]}), [], "the rest of the design is not what the edit brings");
     const {refused} = run(p, () => { throw Error("not made"); });
-    assert.equal(refused.code, "code"); assert.match(refused.reason, /^Teardrops cannot follow this edit until their code has loaded\./); assert.deepEqual(refused.needs, ["WaffleTeardrops"]);
+    assert.equal(refused.code, "code"); assert.match(refused.reason, /^Teardrop shapes cannot follow this edit until their code has loaded\./); assert.deepEqual(refused.needs, ["WaffleTeardrops"]);
     assert.equal(json(p), before);
     const bare = A.project("Bare");
     assert.equal(C.unready(bare), null); assert.ok(!run(bare, () => { bare.name = "Named"; }).refused);

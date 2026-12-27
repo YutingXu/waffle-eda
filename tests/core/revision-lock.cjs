@@ -287,7 +287,7 @@ test("without the revision store a revision edit is refused loudly and any other
   const MISSING = /changes the board revisions, which needs the revisions model/, lazy = globalThis.WaffleLazy, asked = [];
   const releases = draft(), releasing = release(releases), open = draft(), widening = widen(open), locked = released(), lockedEdit = widen(locked);
   delete globalThis.WaffleRevisionStore;
-  globalThis.WaffleLazy = {need: name => { asked.push(name); return "loading"; }};
+  globalThis.WaffleLazy = {need: name => { asked.push(name); return "loading"; }, forContent: () => null};
   try {
     const options = {validate: A.validate, edit: fn => fn()}, before = JSON.stringify(releases);
     for (const [name, refuse] of Object.entries({
@@ -297,18 +297,18 @@ test("without the revision store a revision edit is refused loudly and any other
       assert.throws(refuse, MISSING, name);
     assert.equal(JSON.stringify(releases), before);
     assert.throws(() => P.applyChecked(locked, lockedEdit, options), READ_ONLY);
-    assert.equal(P.ready(widening), undefined);
+    assert.equal(P.ready(widening, open), undefined);
     assert.equal(P.applyChecked(open, widening, options), 1);
     assert.equal(P.applyReviewed(open, widen(open), options), 1);
     assert.equal(P.prepare(open, widen(open), A.validate).apply(fn => { fn(); return 1; }), 1);
     assert.deepEqual(asked, []);
-    assert.equal(P.ready(releasing), "loading");
+    assert.ok(P.ready(releasing, releases) instanceof Promise);
     assert.deepEqual(asked, ["WaffleRevisionStore"]);
   } finally {
     globalThis.WaffleRevisionStore = S;
     if (lazy) globalThis.WaffleLazy = lazy; else delete globalThis.WaffleLazy;
   }
-  assert.equal(P.ready(releasing), undefined);
+  assert.equal(P.ready(releasing, releases), undefined);
   assert.ok(P.applyReviewed(releases, releasing, {validate: A.validate, edit: fn => fn()}) > 0);
 });
 

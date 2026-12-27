@@ -720,6 +720,7 @@
     released:state=>state&&revisionBlocked()?"released":"",
     closed:work=>mirrorWorkspace()?"":whyClosed(work.documents)||work.scoped&&keeper.held(work.items),
     held:ids=>globalThis.WaffleCollabLive?.guardObjects?.(ids),
+    failed:name=>WaffleLazy.failed(name),
     report:error=>globalThis.WaffleDiagnostics?.failed(error),
   };
   // Says why a change was not made. Code that is still to load is asked for, so that the next try finds it.
@@ -739,8 +740,13 @@
     const made=WaffleCommit.finish(work,o);
     // (What it drew as it went is taken back: views that follow the design read it again.)
     if(made.refused){revision++;saidRefused(made.refused);announceChange(SHOWN);return null;}
-    pcbEdit?.settled(made.followed.get("board"));chNote(made.notes.join(" "));
+    followed(made);
     return made;
+  }
+  // Says what followed an edit, where it is not plain to see, and what could not (once for each document).
+  function followed(made){
+    pcbEdit?.settled(made.followed.get("board"));chNote(made);
+    if(made.left.length)queueMicrotask(()=>info(made.left.join(" and ")+" did not follow this edit: their code could not be loaded. They follow the first edit after it has."));
   }
   // revisions: a released revision is read-only. Direct edits (drags, placement) that checkpoint are
   // reverted at their change(); a project replaced meanwhile (Open) keeps its undo step.
@@ -946,7 +952,7 @@
     if(target.view===view&&target.doc===doc())fitLayout();
   }
   // Which channels an edit unlinked: shown after the edit's own message, which follows it synchronously.
-  function chNote(m){if(m)queueMicrotask(()=>info(m));}
+  function chNote(made){const m=(made.followed.get("channels")||[]).map(r=>r.items.message).filter(Boolean).join(" ");if(m)queueMicrotask(()=>info(m));}
   // An operation is live while its steps are not in the document. Its owner supplies
   //   live()           whether anything is under way;
   //   back()           takes one step back, and ends the operation with the last;
@@ -1455,9 +1461,9 @@
         change({touched});
       }});
     if(made.refused)return saidRefused(made.refused);
-    pcbEdit?.settled(made.followed.get("board"));chNote(made.notes.join(" "));
+    followed(made);
     if(made.released.length)sealHistory();
-    return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending}:true;
+    return scope?{checkpoint:{project,step:history.at(-1),revision},amended:amending,notes:made.notes}:true;
   }
   function schWireFinish(d,items,allowSplit=false,beforePolys=[]){
     const W=globalThis.WaffleWireEdit;if(pcb()||!W?.finish)return [];
@@ -1622,13 +1628,17 @@
     if(heldDefs?.of!==defs||!heldDefs.defs.has(pending.id))heldDefs={of:defs,defs:new Map([...defs,[pending.id,pending]])};
     return heldDefs.defs;
   }
-  const prepareSchPlacement=()=>globalThis.WaffleSchPlace?null:globalThis.WaffleLazy?.need("WaffleSchPlace");
+  // def: the part about to be placed, which waits for what follows it.
+  function prepareSchPlacement(def){
+    const L=globalThis.WaffleLazy,code=[globalThis.WaffleSchPlace?null:L?.need("WaffleSchPlace"),def&&L?.forPart(project,"schematic",def)].filter(Boolean);
+    return code.length?Promise.all(code):null;
+  }
   function beginPlace(def,other=null){
     if(isObsoleteDef(def)){info(obsoleteDefMessage(def));return false;}
     if(!mayStart())return false;
     resetTools();
     if(!pcb()){
-      const ready=prepareSchPlacement();
+      const ready=prepareSchPlacement(def);
       if(!ready)globalThis.WaffleSchPlace?.beginPart(def);
       else {
         // On a cold dock placement the first canvas click can arrive before the script.
@@ -1926,7 +1936,7 @@
   function beginPaste(clip,message){
     if(!clip)return;
     try{
-      const pending=WaffleEditSelection.demand(clip);
+      const pending=WaffleEditSelection.demand(clip,project);
       if(pending){waitForAction("paste",pending,()=>beginPaste(clip,message));return;}
       const plan=WaffleEditSelection.prepare(project,doc(),clip,defs);
       placePlan(plan);
@@ -2068,10 +2078,12 @@
     if(tool==="paste"&&paste){
       const placed=paste,held=pcb()&&pcbEdit?.state.held;
       // (On a sheet, pasted wires get their junctions and a pasted part splits the wire it lands on.)
+      const fresh=structuredClone(placed.items),hold=plan=>{paste=plan;if(held)pcbEdit.reset(held);pointer=p;useTool("paste");syncTools();draw();};
       let ids,wired=[],turned=[];
-      if(!edit(()=>{ids=placed.commit(p);const d=doc();turned=held?pcbEdit.commitHeld(ids,p):[];if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>[...globalThis.WafflePastePlan?.touched(doc(),ids,placed,wired)||[],...turned]))return;
+      // (Refused: what was in the hand stays there, as it was.)
+      if(!edit(()=>{ids=placed.commit(p);const d=doc();turned=held?pcbEdit.commitHeld(ids,p):[];if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>[...globalThis.WafflePastePlan?.touched(doc(),ids,placed,wired)||[],...turned])){placed.items.length=0;for(const i of fresh)placed.items.push(i);hold(placed);return;}
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
-      if(again){paste=again;if(held)pcbEdit.reset(held);pointer=p;useTool("paste");syncTools();draw();info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
+      if(again){hold(again);info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
       info(count+" placed");return;
     }
     if(tool==="split-wire"||tool==="junction"){
@@ -2081,7 +2093,7 @@
     if(pcb()&&(routing()||tool==="via")&&!layer){info("Show a copper layer to route or place a via.");return;}
     if(tool==="place"&&pending){if(schPlacementClicks){schPlacementClicks.push({at:p,angle:ghostAngle,amend:!!opts?.amend});return;}if(focusedPart&&doc().items.some(i=>i.kind==="part"&&i.ref===focusedPart.ref)){info(focusedPart.ref+" already exists on this board.");return;}const work=beginGesture();if(!work)return;const brought=brings()?[pending]:null;if(brought){project.library.push(pending);refreshDefs(true);}const part=A.instantiate(project,pending,p,ghostAngle,focusedPart),repeat=repeatsPlacing();if(repeat)repeat.decorate(part,pending,project,doc());else if(!pcb()&&!focusedPart&&(A.unitCount(pending)||1)>1)part.unit=1;
       if(pcb()&&focusedPart){const sd=project.documents.find(d=>d.items.includes(focusedPart));if(sd){const n=globalThis.WaffleHierarchy?WaffleHierarchy.sheetNets(project,sd,defs):A.connectivity(sd,defs);for(const pad of A.pins(part,pending,"pcb"))part.pinNets[pad.number]=n.byPin.get(focusedPart.id+"/"+pad.number)||"";}}
-      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:brought||pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};if(!dropped(work,{touched:placed,record:(_,{state})=>checkpoint(state,undefined,undefined,!!opts?.amend)}))return;if(repeat){change({touched:placed});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+".[ {tool-properties} edits it.] Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:placed});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
+      doc().items.push(part);const wired=schWireFinish(doc(),[part],true),placed={doc:doc(),items:[part,...wired],library:brought||pcb()&&pcbEdit?.commitHeld([part.id])[0]?.library||false};const made=dropped(work,{touched:placed,record:(_,{state})=>checkpoint(state,undefined,undefined,!!opts?.amend)});if(!made)return;if(repeat){change({touched:made.touched});const placedLabel=A.gateLabel?A.gateLabel(part,pending).ref:part.ref,nextGhost=repeat.ghostPart(pending,project,doc()),nextLabel=A.gateLabel?A.gateLabel({...nextGhost,def:pending.id},pending).ref:nextGhost.ref;info(placedLabel+" placed. Click to place "+nextLabel+".[ {tool-properties} edits it.] Escape or right-click ends.");return;}resetTools();single(part.id);change({touched:made.touched});info((!pcb()&&A.gateLabel?A.gateLabel(part,pending).ref:part.ref)+" placed");}
     else if(routeArm)routeArm.anchor??={point:pointer||p,revision,layer};
     else if(useRouter())routerClick(p);
     else if(tool==="route"){const n=netAt(p);if(chain.length){if(pcb()&&n.net&&routeNet&&routeNet!==n.net){info("This terminal belongs to "+n.net+".");return;}if(!routeNet&&pcb())routeNet=n.net;
@@ -2295,11 +2307,6 @@
     function adopt({after,newDoc,openLib,libraryTarget:target},imported){
       settle();
       const session=folder();
-      if(session&&(openLib||o.into)){
-        FUI().mergeImported(session,after,navHost);
-        if(openLib)libraryTarget=target;else selectDocument(newDoc);
-        return;
-      }
       if(!openLib&&!o.into){
         const replacingStarter=workspaceProjects.length===1&&starter;
         if(replacingStarter){
@@ -2317,10 +2324,12 @@
         flushChrome();
         return;
       }
-      checkpoint();
-      project=after;
-      if(!openLib&&newDoc!==current)selectDocument(newDoc,true);else change();
-      if(openLib){libraryTarget=target;const d=A.preferredDocument(project,target,current);if(d&&d.id!==current)selectDocument(d.id);}
+      // Into the open project: one edit of it. Refused (false), nothing was added.
+      if(!(session?FUI().mergeImported(session,after,navHost):navHost.edit(()=>Object.assign(project,after),"Add imported design",navHost.touchedAll)))return false;
+      if(!openLib){selectDocument(newDoc);return;}
+      libraryTarget=target;
+      const d=session?null:A.preferredDocument(project,target,current);
+      if(d&&d.id!==current)selectDocument(d.id);
     }
   }
   // Layer names that no layer has, told once when a project opens.
@@ -3909,13 +3918,10 @@
     if(p.documents.some(d=>d.kind==="pcb"))modules.push("WaffleConnectivity");
     if(!starterView)modules.push("WaffleProjectTree");
     if(p.documents.some(d=>d.items.some(i=>i.kind==="part")))modules.push("WaffleSchFields");
-    // board-edit.js settle rebuilds stale teardrops with WaffleTeardrops (and its router): load it with the board.
-    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.teardropStyle)))modules.push("WaffleTeardrops");
-    // It takes attached dimensions along with WafflePCBDraw.
-    if(p.documents.some(d=>d.kind==="pcb"&&d.items.some(i=>i.dimension)))modules.push("WafflePCBDraw");
     const install=()=>{installPCBEdit();installTabDrop();attachExtensions();};
-    if(globalThis.WaffleLazy?.has(modules)){install();return Promise.resolve();}
-    return WaffleLazy.need(modules).then(install);
+    const follows=WaffleLazy.forContent(p);
+    if(!follows&&WaffleLazy.has(modules)){install();return Promise.resolve();}
+    return Promise.all([WaffleLazy.need(modules),follows]).then(install);
   }
   const navHost={
     in3D:covered3D,only2D,mayStart,cursorTo,unlocked,

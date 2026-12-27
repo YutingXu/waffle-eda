@@ -408,6 +408,7 @@ globalThis.WaffleProjectWindowClient = (() => {
   async function applyGuarded(session, data, replay) {
     const editor = host(), P = await G.WaffleLazy.need("WaffleProposal");
     await session.requireClosure({purpose:"project"});
+    await P.ready({version:2, ops:data.ops}, editor.project());
     return editor.afterWorkspaceGesture(() => {
       checkWriter(session);
       if (!replay && editor.authoredRevision() !== data.revision) throw designChanged();

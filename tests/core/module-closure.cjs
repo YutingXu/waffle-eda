@@ -95,6 +95,9 @@ const ELSEWHERE = {
   "packages/collab-ui/collab-pair.js": "collab-presence.js registers the live-session renderers in a loop",
 };
 
+// Reads in a function that only a host without a page calls, which loads the code itself.
+const HEADLESS = {"kernel/runtime/atrium-api.js|WaffleHeadlessKeeper": "headless(): the MCP server's script process and the tests load the keeper"};
+
 const {eager, EAGER, modulesOf, defined, readsIn, scripts, exportsOf, memberCalls} = closure(), off = offPage();
 let parsed = 0;
 // "file|Global" -> the lines of its dereferences outside the closure; "file|Global.member" -> the lines
@@ -112,6 +115,7 @@ for (const f of scripts) {
     // A guarded read takes another path; one of a global no app script defines can only ever take it.
     if (r.use !== "deref" && defined.has(r.name) || r.loaded || available(r.name)) continue;
     const key = f + "|" + r.name;
+    if (HEADLESS[key]) continue;
     found.set(key, [...found.get(key) || [], r.line]);
   }
   for (const c of memberCalls(f)) { const key = f + "|" + c.name + "." + c.member; found.set(key, [...found.get(key) || [], c.line]); }

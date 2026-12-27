@@ -625,7 +625,9 @@ globalThis.WaffleCollabPresence = (() => {
       session.heartbeat = () => heartbeat(session);
       setSessionNotice(null);
       try {
-        // A peer can introduce a full table even while this project has no widgets.
+        // A peer can introduce a full table even while this project has no widgets, and any content that edits here must bring along.
+        await G.WaffleLazy.forContent();
+        if (S !== session) return;
         const widgets = ["WaffleWidgetCatalogue", "WaffleTableData", "WaffleNotebook"];
         await G.WaffleLazy?.need?.(["WaffleCollabCRDT", "WaffleCollabTransport", "WaffleCollabCursors", "WaffleCollabObjectMotion", "WaffleUndoStore", ...widgets, ...(url === "pair" ? ["WaffleCollabPair"] : [])]);
         if (S !== session) return;
@@ -1231,7 +1233,7 @@ globalThis.WaffleCollabPresence = (() => {
           leave(); say("This session has reached its limit of " + C.LIMITS.authors + " editors. Ask the host to start a new session.", "warning"); return;
         }
         const project = r.project();
-        if (G.WaffleLazy?.validatorsFor) await G.WaffleLazy.need(G.WaffleLazy.validatorsFor(project));
+        await G.WaffleLazy.forProject(project);
         if (S !== session || session.r || session.connection !== "open") return;
         G.Waffle.validate(JSON.parse(JSON.stringify(project)));
         // Initial join consent predates the network wait. The current window may now contain a draft or a drag.
@@ -1568,7 +1570,7 @@ globalThis.WaffleCollabPresence = (() => {
         throw Error("That version changed or belongs to another project. Reopen Timeline.");
       ensure();
       const after = JSON.parse(saved.text);
-      if (G.WaffleLazy?.validatorsFor) await G.WaffleLazy.need(G.WaffleLazy.validatorsFor(after));
+      await G.WaffleLazy.forProject(after);
       G.Waffle.validate(after); ensure();
       if (!namesDraft(session, after.revision)) throw Error("That version belongs to another board revision. Leave the live session to restore it.");
       const before = G.Waffle.clone(project);

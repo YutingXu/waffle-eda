@@ -7,7 +7,7 @@ const stored = new Map();
 globalThis.localStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, String(value)); }, removeItem: key => { stored.delete(key); }};
 globalThis.WaffleDiagnostics = {performance: null};
 globalThis.WaffleNavHost = {afterWorkspaceGesture: copy => copy()};
-globalThis.WaffleLazy = {need: async names => Array.isArray(names) ? names.map(name => globalThis[name]) : globalThis[names], validatorsFor: () => []};
+globalThis.WaffleLazy = {need: async names => Array.isArray(names) ? names.map(name => globalThis[name]) : globalThis[names], validatorsFor: () => [], forProject: async () => []};
 for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file", "altium-ids", "altium-rules", "pcb-pours", "pcb-import", "sch-import", "sexpr", "io", "stackup", "board-shape", "board-shape-sources", "rigid-flex",
   "polygon-pour", "import-link", "connectivity", "rules", "pcb-appearance", "erc", "eco", "netlist", "translator-table", "translator-registry", "translator-provenance", "sch-appearance", "worker-pool", "library-panel", "library-panel-ui",
   "jobs", "job-host", "import-worker-client", "translator-jobs", "design-reader"]) require(appFile(name + ".js"));

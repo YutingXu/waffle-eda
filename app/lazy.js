@@ -770,7 +770,7 @@ globalThis.WaffleLazy = (() => {
     return kind === "pcb" || kind === "schematic" || kind === "drawing" || kind === "panel" || kind === "3d" ? kind : "editor";
   }
 
-  const scripts = new Map(), sheets = new Map(), loads = new Map();
+  const scripts = new Map(), sheets = new Map(), loads = new Map(), lost = new Set(); // lost: modules whose last load failed
   const doc = () => globalThis.document;
   const canonical = name => ALIAS[name] || name;
   const list = names => (Array.isArray(names) ? names : [names]).filter(Boolean);
@@ -845,14 +845,16 @@ globalThis.WaffleLazy = (() => {
     flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
       loads.delete(n);
       if (missing(m).length) {
+        lost.add(n);
         flight.span?.end("failed");
         throw Error(n + " did not load.");
       }
+      lost.delete(n);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");
       return globalThis[n];
-    }, e => { loads.delete(n); flight.span?.end("failed"); throw e; });
+    }, e => { loads.delete(n); lost.add(n); flight.span?.end("failed"); throw e; });
     loads.set(n, flight);
     return flight.promise;
   }
@@ -1019,10 +1021,19 @@ globalThis.WaffleLazy = (() => {
     if (documents.some(d => d.items?.some(i => i.richText))) out.push("WaffleNotebook");
     if (documents.some(d => d.items?.some(i => i.kind === "imageMarkup"))) out.push("WaffleSchNoteMarkup", "WaffleNotebookImages");
     else if (documents.some(d => d.items?.some(i => i.kind === "image" && i.asset))) out.push("WaffleNotebookImages");
-    // What follows an edit comes with the design: WaffleCommit refuses an edit it cannot bring along.
-    if (documents.length && Array.isArray(project.library)) out.push(...WaffleCommit.needs(project).filter(name => !globalThis[name]));
     return out.concat(boardRenderers(project));
   }
+  // The code of what follows an edit (WaffleCommit) loads with the content: a project before it is shown (forProject),
+  // what an edit is about to bring in before the edit ({documents, library}: a promise, or null when all is here), and all
+  // of it before other people edit along (forContent()). A file that does not load holds nobody up: `failed` tells the
+  // commit, which makes the edit without it and says so.
+  const failed = name => globalThis[name] == null && lost.has(name);
+  function forContent(project, brought) {
+    const names = WaffleCommit.needs(project, brought).filter(name => MODULES[name]);
+    return names.length ? Promise.allSettled(names.map(name => need(name))) : null;
+  }
+  const forProject = project => Promise.all([need(validatorsFor(project)), Array.isArray(project.documents) && Array.isArray(project.library) ? forContent(project) : null]);
+  const forPart = (project, kind, def) => forContent(project, {documents: [{kind, items: [{def: def.id}]}], library: [def]});
   function register(name, spec, actions = []) {
     MODULES[name] = {scripts: [...spec.scripts], css: spec.css ? [...spec.css] : undefined, deps: spec.deps ? [...spec.deps] : undefined};
     if (spec.scripts.length === 1) DEFINES[spec.scripts[0]] ??= name;
@@ -1629,6 +1640,6 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, forProject, forContent, forPart, failed, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();

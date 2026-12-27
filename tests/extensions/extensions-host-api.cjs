@@ -126,7 +126,7 @@ const done=(async()=>{
     const lazy = globalThis.WaffleLazy, router = globalThis.WaffleAutorouter;
     try {
       globalThis.WaffleAutorouter = undefined;
-      globalThis.WaffleLazy = {need: delayed};
+      globalThis.WaffleLazy = {need: delayed, forContent: () => null};
       pending = api.route();
       rev++;
       globalThis.WaffleAutorouter = {routeBoard() { assert.fail("routed a new revision"); }};

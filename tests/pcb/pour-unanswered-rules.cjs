@@ -435,7 +435,7 @@ async function extensions() {
   // The compiler of the rules' scopes is loaded first.
   for (const [command, layer] of [["pour", "Top"], ["planes", "Bottom"]]) {
     const query = globalThis.WaffleDesignQuery, h = open(supplied(board())), asked = [];
-    globalThis.WaffleDesignQuery = undefined; globalThis.WaffleLazy = {needsRuleQuery: () => true, need: async name => { asked.push(name); globalThis.WaffleDesignQuery = query; }};
+    globalThis.WaffleDesignQuery = undefined; globalThis.WaffleLazy = {needsRuleQuery: () => true, forContent: () => null, need: async name => { asked.push(name); globalThis.WaffleDesignQuery = query; }};
     try { await h.api[command]({doc: "board"}); } finally { globalThis.WaffleDesignQuery = query; delete globalThis.WaffleLazy; }
     assert.deepEqual(asked, ["WaffleDesignQuery"], command); assert.ok(WaffleCopper.regions(at(h).doc).some(r => r.layer === layer), command);
   }
