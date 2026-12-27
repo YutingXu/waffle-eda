@@ -90,7 +90,7 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
 { // STEP: every model is in the file. A STEP file holds no uneven scale, and the report says so.
   const whole = filled(project), out = WaffleTranslators.export("step", whole, {scope: "document", documentId: pcb(whole).id}), text = out.files[0].text || new TextDecoder().decode(out.files[0].bytes);
   const r = WaffleSTEPImport.ensure(text);
-  assert.equal(r.parts.length ? (text.match(/MANIFOLD_SOLID_BREP/g) || []).length : 0, 4, "a file is held once for each size: the board, the body, the lid and the lid twice as large");
+  assert.equal(r.parts.length ? (text.match(/MANIFOLD_SOLID_BREP/g) || []).length : 0, 4, "a file is held once for each size: the board, the body, the lid twice as large and a box for the stretched one");
   near([r.bbox[5] - r.bbox[2]], [1.6 + 2 * TOP], .1, "and stands above and below the board");
   assert.ok(out.details.notes.some(n => /scaled by a different amount in each direction/.test(n)), out.details.notes.join("\n"));
   const glb = S.mesh(S.model(whole, pcb(whole), {copper: false, silk: false}));

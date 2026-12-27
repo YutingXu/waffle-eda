@@ -1259,9 +1259,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function step(m, opts = {}) {
     const o = {...m.options, ...opts}, t0 = now();
     // A STEP file has one unit for the three directions, so a model can be larger or smaller in it, but not stretched.
-    const evenly = p => { const by = p.model.placement.scale; return !by || by.some(s => Math.abs(s / by[0] - 1) > 1e-6) ? 1 : by[0]; };
-    for (const p of m.parts) if (p.model?.placement.scale && evenly(p) === 1)
-      recordPart(m, p, "approximated", "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. It is drawn at its own size.");
+    const stretched = p => p.model.placement.scale?.some((s, k, by) => Math.abs(s / by[0] - 1) > 1e-6);
+    for (const p of m.parts) if (p.model && stretched(p))
+      recordPart(m, p, "approximated", "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. A box of its size stands in for it.");
     tellParts(m);
     const out = [];
     let n = 0;
@@ -1347,9 +1347,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     const merged = new Map(), owners = new Map();
     function mergedModel(p) {
-      const {data} = p.model, by = evenly(p), sizes = merged.get(data) || new Map();
+      const {data, text, placement: {scale = [1]}} = p.model, sizes = merged.get(data) || new Map(), box = stretched(p) && globalThis.WaffleSTEPImport.ensure(text).bbox, by = box ? scale.join() : scale[0];
       merged.set(data, sizes);
-      if (!sizes.has(by)) sizes.set(by, copy(data, by));
+      if (!sizes.has(by)) {
+        const [x0, y0, z0, x1, y1, z1] = (box || []).map((v, k) => v * scale[k % 3]);
+        sizes.set(by, box ? [solidProduct(p.name || p.ref, "", [{loops: [polyLoop([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])], z0, z1}], p.color)] : copy(data, by));
+      }
       return sizes.get(by);
     }
     for (const p of m.parts) {
