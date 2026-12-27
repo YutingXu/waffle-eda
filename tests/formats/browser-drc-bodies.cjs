@@ -155,6 +155,93 @@ async function linked(browser, url) {
   console.log("ok - Component Clearance follows the schematic, and outlasts the other checks");
 }
 
+// Batch DRC refit invalidation when Online DRC is off, Component Clearance is batch-only, or only an enclosure is present.
+async function batchRefitModes(browser, url) {
+  const encStep = cube(6, [7, -13, 0]);
+  async function openMode(opts = {}) {
+    const page = await browser.newPage({viewport: {width: 1280, height: 900}}), errors = [];
+    page.setDefaultTimeout(20000);
+    page.on("pageerror", e => errors.push(e.message));
+    await page.goto(url);
+    await page.waitForFunction(() => !!globalThis.WaffleNavHost);
+    await page.evaluate(async ({opts, encStep}) => {
+      await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleUndoStore"]);
+      if (opts.onlineOff) WaffleDRCView.setEnabled(false);
+      const H = WaffleNavHost, p = Waffle.project("Linked", []), board = Waffle.sheet("pcb", "Board"), sheet = Waffle.sheet("schematic", "Sheet");
+      p.library = [{id: "u", name: "u", prefix: "U", height: 2, symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+        footprint: {name: "u", pads: [{number: "1", x: 0, y: 0, w: .8, h: .8}], shapes: [{kind: "path", layer: "Mechanical 13", closed: true, points: [[-2, -1], [2, -1], [2, 1], [-2, 1]]}]}}];
+      const part = (doc, n, x, y) => ({id: doc + n, kind: "part", def: "u", ref: "U" + n, value: "", x, y, angle: 0, link: "L" + n});
+      board.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
+      board.items = [...[10, 13, 40].map((x, k) => ({...part("b", k + 1, x, 10), layer: "Top"})), {id: "t", kind: "track", layer: "Top", net: "N1", width: .2, points: [[20, 20], [30, 20]]}];
+      if (opts.batchOnlyCC) board.ruleCheckSelection = {online: ["componentClearance"]};
+      if (opts.enclosure) board.mcad = {version: 1, enclosure: {name: "case.step", digest: "enc-test", bytes: encStep.length, offset: [0, 0, 0], rz: 0, gap: .5, text: encStep}};
+      sheet.items = [0, 30, 60].map((x, k) => part("s", k + 1, x, 0));
+      p.documents = [board, sheet];
+      const rules = WaffleRules.create();
+      rules.list = opts.noRules ? [] : [{id: "cc", type: "componentClearance", name: "Bodies", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: .3, vertical: .3}];
+      WaffleProjectRules.store(p, board, WaffleRules.migrate(rules));
+      await H.replaceProject(p, {force: true, dirty: false});
+      const id = kind => H.project().documents.find(d => d.kind === kind).id;
+      window.idOf = id;
+      window.show = kind => H.selectDocument(id(kind));
+      window.change = (kind, item, fields) => H.edit(() => { Object.assign(H.project().documents.find(d => d.kind === kind).items.find(i => i.id === item), fields); }, "Change");
+      const fmt = list => list.filter(v => v?.type === "componentClearance").map(v => [v.id, v.otherId].map(x => x ?? "null").sort().join()).sort().join(" ");
+      window.pairs = () => fmt(WaffleDRCView.netWide(id("pcb")));
+      window.problemPairs = () => fmt(WaffleChecks.violations({doc: id("pcb"), source: "drc-net"}).map(v => v.raw));
+      show("pcb");
+    }, {opts, encStep: opts.enclosure ? encStep : null});
+    const waitStale = what => page.waitForFunction(() => WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch === false && !!document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision."))
+      .catch(async () => assert.fail(what + ": " + JSON.stringify(await page.evaluate(() => [pairs(), problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net"), document.querySelector(".msg-foot")?.textContent]))));
+    const snap = () => page.evaluate(() => [pairs(), problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch, WaffleDRCView.status(), WaffleDRCView.unchecked()]);
+    return {page, errors, waitStale, snap};
+  }
+
+  // 1. Online DRC settles (loading WaffleDRCBodiesLive), then Online DRC is switched off: refit invalidation must drop stale findings from Problems.
+  {
+    const {page, errors, waitStale, snap} = await openMode();
+    await page.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.unchecked()?.busy && pairs() === "b1,b2");
+    await page.evaluate(async () => { WaffleDRCView.setEnabled(false); await WaffleDRCView.run(); WaffleNavHost.act("split-right"); show("schematic"); });
+    assert.deepEqual(await snap(), ["b1,b2", "b1,b2", true, null, null]);
+    await page.evaluate(() => change("schematic", "s1", {dnp: true}));
+    await waitStale("Online DRC off after load");
+    assert.deepEqual(await snap(), ["", "", false, null, null]);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+
+  // 2-4. Online DRC off from start, Component Clearance batch-only, and enclosure without a Component Clearance rule: all start without WaffleDRCBodiesLive.
+  for (const [label, opts, expectDnp, expectFit] of [
+    ["Online DRC off from start", {onlineOff: true}, "", "b1,b2"],
+    ["Component Clearance batch-only", {batchOnlyCC: true}, "", "b1,b2"],
+    ["Enclosure without Component Clearance rule", {enclosure: true, noRules: true}, "b2,null null,null", "b1,null b2,null null,null"]
+  ]) {
+    const {page, errors, waitStale, snap} = await openMode(opts);
+    if (!opts.onlineOff) await page.waitForFunction(() => WaffleDRCView.status() === null);
+    assert.equal(await page.evaluate(() => !!globalThis.WaffleDRCBodiesLive), false, label + " starts without WaffleDRCBodiesLive");
+    await page.evaluate(async () => {
+      show("schematic"); await new Promise(done => setTimeout(done, 100));
+      change("schematic", "s1", {dnp: true}); await new Promise(done => setTimeout(done, 150));
+      show("pcb"); await WaffleDRCView.run();
+    });
+    assert.deepEqual(await snap(), [expectDnp, expectDnp, true, null, null], label + " after Run DRC with U1 DNP");
+    await page.evaluate(async () => {
+      show("schematic"); await new Promise(done => setTimeout(done, 100));
+      WaffleNavHost.act("undo"); await new Promise(done => setTimeout(done, 150));
+      show("pcb");
+    });
+    await waitStale(label + " Undo");
+    assert.deepEqual(await snap(), ["", "", false, null, null], label + " drops batch findings on Undo");
+    await page.evaluate(async () => { await WaffleDRCView.run(); WaffleNavHost.act("split-right"); show("schematic"); });
+    assert.deepEqual(await snap(), [expectFit, expectFit, true, null, null], label + " after Run DRC with U1 fitted");
+    await page.evaluate(() => change("schematic", "s1", {dnp: true}));
+    await waitStale(label + " split-pane DNP");
+    assert.deepEqual(await snap(), ["", "", false, null, null], label + " drops batch findings on split-pane DNP");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("ok - Batch DRC refit invalidation holds with Online DRC off, batch-only Component Clearance, and enclosure-only");
+}
+
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-drc-bodies-"));
   const server = createStaticServer({root: path.join(ROOT, "app"), decode: true, requireFile: true});
@@ -307,6 +394,7 @@ async function main() {
     console.log("ok - Run DRC reads a model that could not be read before");
 
     await linked(browser, "http://127.0.0.1:" + server.address().port + "/index.html");
+    await batchRefitModes(browser, "http://127.0.0.1:" + server.address().port + "/index.html");
   } finally {
     await browser.close(); server.close(); fs.rmSync(dir, {recursive: true, force: true});
   }

@@ -214,7 +214,7 @@ globalThis.WaffleDRCView = (() => {
   // while none changed.
   function onlineNetWide(d) {
     const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) && state.unrouted || EMPTY;
-    const bodies = state?.wantsBodies?.clears ? state.bodies?.list || EMPTY : null, c = state?.netWideOnline;
+    const bodies = enabled && state?.wantsBodies?.clears ? state.bodies?.list || EMPTY : null, c = state?.netWideOnline;
     if (!un.length && !bodies) return nw;
     if (c && c.nw === nw && c.un === un && c.bodies === bodies) return c.list;
     return (state.netWideOnline = {nw, un, bodies, list: (nw || EMPTY).concat(un, bodies || EMPTY)}).list;
@@ -469,9 +469,9 @@ globalThis.WaffleDRCView = (() => {
       else if (state.wantsStore) S()?.plan?.("drc-certs");
     }};
   function bodiesDue(d) {
-    if (!enabled || !checks.get(d)?.wantsBodies) return;
+    if (!(enabled && checks.get(d)?.wantsBodies) && !(last?.doc === d && last.unfit != null && !globalThis.WaffleDRCBodiesLive)) return;
     if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (last?.doc === d && !batchCurrent(d)) invalidateResults(); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
-    globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => bodiesDue(d), error => host.info?.(error.message));
+    globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => {if (last?.doc === d && !batchCurrent(d)) invalidateResults(); bodiesDue(d);}, error => host.info?.(error.message));
   }
   function unavailable(d, error) {
     const state = stateFor(d);
@@ -597,8 +597,8 @@ globalThis.WaffleDRCView = (() => {
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
         state.onlineAt = seeded ? versionAtStart : null;
-        state.wantsStore = wantsStore; state.wantsBodies = checked.wantsBodies;
-        state.bodies = hosted() && checked.wantsBodies ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
+        state.wantsStore = wantsStore; state.wantsBodies = enabled ? checked.wantsBodies : null;
+        state.bodies = enabled && hosted() && checked.wantsBodies?.clears ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && (x.type === "unrouted" || x.type === "componentClearance"))), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
