@@ -542,7 +542,12 @@ globalThis.WaffleDRCPours = (() => {
   }
   // The drill of an object as a rule's scopes are asked about it by the pour: through all its layers, whichever of them the
   // land or the wall that was met is on.
-  const barrelOf = (K, f) => { const s = K.clearanceSubject(f), {span, core, radius, box} = f.planeHole; return {...s, ck: "hole", layer: s.item?.layer || null, pieces: undefined, span, core, radius, box}; };
+  const barrelOf = (K, f) => { const s = K.clearanceSubject(f), {core, radius, box} = f.planeHole; return {...s, ck: "hole", layer: s.item?.layer || null, span: WaffleLayers.holeSpan(s.item, f.parent), pieces: undefined, core, radius, box}; };
+  // A land without the part of the wall past it (exposed in rules.js, the last piece), which has a gap of its own.
+  function landOnly(f) {
+    const pieces = f.pieces.slice(0, -1), box = f.box.map((_, k) => Math[k < 2 ? "min" : "max"](...pieces.map(q => q.box[k])));
+    return {...f, pieces, box};
+  }
   // The object as the pour asks about it: a land of a drilled pad on all its pad's layers, whichever of a stack it is, and
   // the hole that a back-drill left of a plated one (the copper of its net is gone there) as one of no net.
   function askedAs(K, f) {
@@ -724,20 +729,20 @@ globalThis.WaffleDRCPours = (() => {
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
       // A drilled object passing through an internal plane has no land there: the plane keeps its clearance from the
       // barrel, as the pour engine cuts it. The Clearance rule's cells for pads and vias govern positive pours, not planes.
-      const plane = f.planeHole ? planeOf(r) : null, foreign = on.clearance && rec.net !== net;
+      const plane = f.planeHole ? planeOf(r) : null, wall = f.exposed && !plane, land = wall ? landOnly(f) : f, foreign = on.clearance && rec.net !== net;
       const drilled = foreign && f.planeHole && scoped ? C.clearanceRule(pour, barrelOf(K, f)) : null;
-      const rule = !foreign ? null : drilled && (plane || f.wall) ? drilled : C.clearanceRule(pour, scoped ? askedAs(K, f) : f), touches = on.short && !hole;
+      const rule = !foreign ? null : drilled && (plane || f.wall) ? drilled : C.clearanceRule(pour, scoped ? askedAs(K, land) : f), touches = on.short && !hole;
       if (!rule && !touches) return false;
       const need = !rule ? 0 : plane ? planeNeed(K, rule, plane) : pourGap(K, rule, f);
       const violation = (g, need, what, by = rule) => tooNear(K, C, r, by, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
       // (Of a land and the wall past it the nearer is the one reported, the land where they are as near.)
-      const wall = f.exposed && !plane ? f.pieces.at(-1) : null, by = drilled || rule;
+      const by = drilled || rule;
       const measure = (what, need) => gapTo(what, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
-      const g = measure(plane ? f.planeHole : wall ? {...f, pieces: f.pieces.slice(0, -1)} : f, need);
+      const g = measure(plane ? f.planeHole : land, need);
       const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
       const holeNeed = !rule || plane || hole || v && !wall ? 0 : barrelNeed(K, by, f);
-      const h = wall || holeNeed > need + K.EPS ? measure(wall || f.planeHole, holeNeed) : null, w = h && rule && violation(h, holeNeed, "Hole clearance", by);
+      const h = wall || holeNeed > need + K.EPS ? measure(f.planeHole, holeNeed) : null, w = h && rule && violation(h, holeNeed, "Hole clearance", by);
       const worst = v && !(w && h.d < g.d - K.EPS) ? v : w, met = g.d <= CONTACT ? g : wall && h.d <= CONTACT ? h : null;
       if (worst) found({v: worst});
       if (touches && met) found({touch: met.at, label: f.label});

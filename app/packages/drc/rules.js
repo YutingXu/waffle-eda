@@ -2249,7 +2249,7 @@ globalThis.WaffleRules = (() => {
       }
       const center=PCB.padCenter(i,parent);base.at=center;
       if(!holesOnly&&options.planeHoles&&drill>0){
-        base.planeHole=feature({span:WaffleLayers.holeSpan(via??i,parent)??sp},PCB.padDrillCore(i,parent,center),drill/2);
+        base.planeHole=feature({},PCB.padDrillCore(i,parent,center),drill/2);
       }
       const fabTP=parent?.padFabTestpoints?.[i.number]??i.fabTestpoint;
       if(!holesOnly&&lists&&fabTP)geo.testpoints.push({...base,item:fabTP===i.fabTestpoint?i:{...plainRow(i),fabTestpoint:fabTP}});
@@ -2333,14 +2333,13 @@ globalThis.WaffleRules = (() => {
       bareAt.forEach((k,n)=>{if(!landed.some(([from,to])=>from<=k&&k<=to))bareWall({...base,layer:bare[n],span:[k,k]});});
     }
     // A component's via is a pad of the component. To the scopes of Clearance rules it is a via, as to a pour, and each of
-    // its features holds itself as one (asVia: clearanceSubject), on the layer the via itself names, as a free one's do.
-    function componentVia(i,parent,...rest){
+    // its features holds itself as one (asVia: clearanceSubject), on the layer `via` itself names, as a free one's do.
+    function componentVia(i,parent,slot,padCount,kind,via){
       const lists=[geo.copper,geo.holes,geo.pads],from=lists.map(list=>list.length);
-      copper(i,parent,...rest);
-      const item={...plainRow(i),kind:"via",diameter:i.diameter??i.w};
+      copper(i,parent,slot,padCount,kind,via);
       lists.forEach((list,k)=>{for(const f of list.slice(from[k])){
-        const {id,obj,label,span,ck,at,core,radius,box,pieces}=f;
-        f.asVia={...copperSubject(item,parent,"via",at,true,span),id,obj,label,ck,core,radius,box,...(pieces&&{pieces})};
+        const {id,obj,label,span,ck,at,core,radius,box}=f;
+        f.asVia={...copperSubject(via,parent,"via",at,true,span),id,obj,label,ck,core,radius,box};
       }});
     }
     function silk(item,layer,owner,parent,label){
@@ -2430,7 +2429,7 @@ globalThis.WaffleRules = (() => {
       }
       else if(kind==="part") {
         const fp=A.placedFootprint(defs,item,doc);
-        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)(p.kind==="via"?componentVia:copper)({...p,kind:"pad"},item,n,pads.length,"pad",p);});
+        (fp?.pads||[]).forEach((p,n,pads)=>{if(!holesOnly||p.drill>0)(p.kind==="via"&&!physical?componentVia:copper)({...p,kind:"pad"},item,n,pads.length,"pad",p);});
         if(holesOnly)continue;
         // Each shape with the net its copper has, so other nets keep their clearance from a net tie's bridge and from a
         // pad's own tab.

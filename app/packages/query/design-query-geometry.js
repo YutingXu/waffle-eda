@@ -247,7 +247,6 @@ globalThis.WaffleDesignQueryGeometry = (() => {
       const name = f => {
         for (const key of ["item", "parent", "part"]) if (f[key] === row) f[key] = item;
         f.pieces?.forEach(name);
-        if (f.asVia) name(f.asVia);
       };
       if (row !== item) for (const list of [geo.copper, geo.tracks, geo.vias, geo.holes, geo.pads, geo.testpoints, geo.silk]) list.forEach(name);
       return record.copper = geo;
