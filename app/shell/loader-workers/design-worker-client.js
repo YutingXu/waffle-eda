@@ -135,28 +135,19 @@ globalThis.WaffleDesignWorker = (() => {
   }
 
   function client(host) {
-    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, retire=0, kept=null;
+    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
+    // The worker and its copy of the design are let go after idleMs without a request, and replaced when they are lost;
+    // the next request sends the design again. A warm that waits for its delay keeps them.
+    const service=G.WaffleJobHost.lasting({
+      service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker"},
+      start, silenceMs:()=>timeoutMs, idleMs, keep:()=>!!warmTimer, revision:()=>host.revision?.()
+    });
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;
-      clearTimeout(job.timer);
-      job.signal?.removeEventListener("abort",job.abort);
-      job.span?.end(error?.name==="AbortError" ? "cancelled" : error ? "failed" : "completed");
-      idle();
-      if (error) job.reject(error); else job.resolve(result);
-    }
-    // The worker and its copy of the design are let go after idleMs without a request; the next request sends the
-    // design again. A warm that waits for its delay keeps them. If it is still the same design, it is sent under the
-    // generation it had: a page of a search that is still shown (its cursor) goes on from where it was.
-    function idle() {
-      if (worker && !jobs.size) retire=setTimeout(()=>{
-        if (warmTimer) {idle();return;}
-        const last=mirror ? {where:mirror.where,generation:mirror.generation} : kept;
-        close();
-        kept=last;
-      },idleMs);
+      if (error) job.drop(error); else job.answer(result);
     }
     function cancel(job,error=abort()) {
       try {if (job.sent) worker?.postMessage({type:"cancel",id:job.id});}
@@ -170,7 +161,7 @@ globalThis.WaffleDesignWorker = (() => {
       if (same(at,job.where) || !same({...at,disk:job.where.disk,recorded:job.where.recorded},job.where,job.copper) ||
         !current(at) || job.isCurrent?.()===false) return false;
       if (job.sent) worker?.postMessage({type:"cancel",id:job.id});
-      jobs.delete(job.id);
+      heard();
       ask(job);
       return true;
     }
@@ -180,30 +171,48 @@ globalThis.WaffleDesignWorker = (() => {
       if (warmController) { warmController.abort(); warmController=null; }
       warmKey="";
     };
-    function close(error=abort()) {
+    // The project is another one: nothing of this one is asked, answered or held on to.
+    function close() {
       cancelWarm();
-      clearTimeout(retire);
-      worker?.terminate();
-      worker=null;mirror=null;filling=null;kept=null;
       warmedKeys.clear();
-      for (const job of jobs.values()) finish(job,error);
+      for (const job of jobs.values()) finish(job,abort());
+      service.close(abort());
+      kept=null;
     }
-    function open() {
-      if (worker) return worker;
+    // One worker, for lasting: run(job) sends the design's changes and then the request. A new worker has nothing, so its
+    // first request sends the whole design. If it is still the same design, it goes under the generation it had: a page of
+    // a search that is still shown (its cursor) goes on from where it was.
+    function start(begun) {
+      return embedded && !G.WaffleDesignWorkerSource ? G.WaffleLazy.need("WaffleDesignWorkerSource").then(()=>open(begun)) : open(begun);
+    }
+    function open(begun) {
       const opened = embedded ? G.WaffleDesignWorkerSource != null && G.WaffleWorkerPool.blobWorker(G.WaffleDesignWorkerSource) :
         G.WaffleWorkerPool.script("shell/loader-workers/design-worker.js");
       if (!opened) throw Error("The design worker could not start.");
-      // Its source text is let go once the worker has it: seed loads it again only to start a worker (after close).
+      // Its source text is let go once the worker has it: start loads it again only for another worker.
       if (embedded) G.WaffleLazy.release("WaffleDesignWorkerSource");
-      worker=opened;
-      const failed = event => {
-        event.preventDefault?.();
-        if (worker===opened) close(Error(event.message || "The design worker stopped."));
-      };
+      worker=opened;heard=begun;
+      let gone=null;
+      function close(error) {
+        if (gone) return;
+        gone=error || abort();
+        opened.terminate();
+        if (mirror) kept={where:mirror.where,generation:mirror.generation};
+        worker=null;mirror=null;filling=null;
+        warmedKeys.clear();
+        // (Under a new number: what is still on its way for the old one says nothing.)
+        for (const job of [...jobs.values()]) if (job.refuse) {
+          const refuse=job.refuse;
+          jobs.delete(job.id);jobs.set(job.id=++sequence,job);job.refuse=null;
+          refuse(gone);
+        }
+      }
+      const lost = message => close(Object.assign(Error(message || "The design worker stopped."),{code:"worker-lost"}));
+      const failed = event => {event.preventDefault?.();lost(event.message);};
       opened.onerror=failed;opened.onmessageerror=failed;
       opened.onmessage=({data})=>{
-        if (worker!==opened) return;
-        if (data.type==="sync-error") {close(Error(data.error));return;}
+        if (gone) return;
+        if (data.type==="sync-error") {lost(data.error);return;}
         const job=jobs.get(data.id);
         if (!job || data.generation!==job.generation) return;
         if (!current(job.where,job.copper) || job.isCurrent?.()===false) {if (!askAgain(job)) cancel(job);return;}
@@ -213,11 +222,12 @@ globalThis.WaffleDesignWorker = (() => {
           try { job.onProgress?.(data.result); }
           catch (error) { cancel(job,error); }
         } else if (data.type==="result") {
-          if (!data.error) job.span?.ready();
-          finish(job,data.error ? Object.assign(Error(data.error),{name:data.name || "Error"}) : null,data.result);
+          if (data.error) {jobs.delete(job.id);job.refuse(Object.assign(Error(data.error),{name:data.name || "Error"}));return;}
+          job.span?.ready();
+          finish(job,null,data.result);
         }
       };
-      return opened;
+      return {close,run:job=>gone ? Promise.reject(gone) : new Promise((resolve,reject)=>{job.answer=resolve;job.refuse=reject;ask(job);})};
     }
     // The copy of the design a request reads: one that is being sent, the one the worker holds, or a new one.
     function seed(where,copper) {
@@ -233,9 +243,8 @@ globalThis.WaffleDesignWorker = (() => {
       next.promise=(async()=>{
         let opened;
         try {
-          if (embedded && !worker && !G.WaffleDesignWorkerSource) await G.WaffleLazy.need("WaffleDesignWorkerSource");
           if (!wanted()) throw abort();
-          opened=open();
+          opened=worker;
           let row;
           do {
             if (worker!==opened || !wanted()) throw abort();
@@ -269,12 +278,10 @@ globalThis.WaffleDesignWorker = (() => {
     host.on?.("document",()=>{cancelWarm();});
     host.on?.("panes",()=>{cancelWarm();});
     function ask(job) {
+      jobs.delete(job.id);
       const id=job.id=++sequence;
       job.where=position(host,epoch);job.sent=false;job.generation=undefined;
-      clearTimeout(retire);
       jobs.set(id,job);
-      clearTimeout(job.timer);
-      job.timer=setTimeout(()=>close(Error("The design worker stopped responding.")),timeoutMs);
       const copy=seed(job.where,job.copper);
       job.where=copy.where;
       copy.promise.then(generation=>{
@@ -289,12 +296,15 @@ globalThis.WaffleDesignWorker = (() => {
     function run(operation,args,{signal,isCurrent,onProgress,coalesce}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
-      return new Promise((resolve,reject)=>{
-        const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation);
-        const job={operation,copper:readsCopper(operation),args,coalesce,resolve,reject,signal,isCurrent,onProgress,span,abort:()=>cancel(job)};
-        signal?.addEventListener("abort",job.abort,{once:true});
-        ask(job);
-      });
+      const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation), stop=()=>cancel(job);
+      const job={id:++sequence,where,operation,copper:readsCopper(operation),args,coalesce,isCurrent,onProgress,span,drop:null,answer:null,refuse:null};
+      jobs.set(job.id,job);
+      signal?.addEventListener("abort",stop,{once:true});
+      const answer=service.run(job);
+      job.drop=answer.drop;
+      const end=how=>{jobs.delete(job.id);signal?.removeEventListener("abort",stop);span?.end(how);};
+      answer.then(()=>end("completed"),error=>end(error?.name==="AbortError" ? "cancelled" : "failed")); // silent: probe (the caller has the error, from answer)
+      return answer;
     }
     // Lazily warm only the opened sheet or PCB's lightweight part/net partitions on idle.
     function warm(docId, {delayMs = 600} = {}) {

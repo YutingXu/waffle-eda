@@ -26,6 +26,7 @@ globalThis.WaffleWorkerPool={script() {
 const stamp={floor:0,assembly:7,pours:2,outer:1,items:1};
 globalThis.WaffleUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({...stamp}))};
 require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/loader-workers/job-host.js");
 require("../../app/shell/loader-workers/design-worker-client.js");
 
 function host() {

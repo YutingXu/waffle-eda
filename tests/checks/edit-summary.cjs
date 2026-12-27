@@ -591,7 +591,7 @@ else await test("the design worker's mirror gives the same summary as the editor
     }};
     return worker;
   }};
-  require(appFile("design-worker-client.js"));
+  require(appFile("job-host.js")); require(appFile("design-worker-client.js"));
   const T = setup(401), {doc, project, env} = T;
   let revision = 1;
   const host = {revision: () => revision, project: () => project};
