@@ -656,7 +656,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
@@ -682,6 +682,7 @@ void main(){
   async function loadBodyMeshes(c, importer, {signal, selected, current, update} = {}) {
     if (c.loadingBodies || !c.pendingBodies.size || signal?.aborted) return;
     c.loadingBodies = true;
+    const away = new Set();
     try {
       const first = selected?.size ? [...c.pendingBodies].sort((a, b) =>
         Number(b[1].some(p => selected.has(p.id))) - Number(a[1].some(p => selected.has(p.id)))) : c.pendingBodies;
@@ -696,6 +697,7 @@ void main(){
           c.model.notes.push(warning);
           c.bodyWarnings.push(warning);
           if (bytes) c.leftOut.set(key, {bytes, warning});
+          else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
           const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
           for (const p of more.parts) c.meshed.parts.push(p);
@@ -708,12 +710,23 @@ void main(){
       const assets = [...first].map(([asset]) => asset);
       await importer.readAssets(assets, {
         signal,
-        readModel: ({ownerId, model}) => {
+        readModel: asset => {
+          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal});
+          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // The files that could not be read from the project folder are asked for again: one that was away may be back.
+  function readAgain(c) {
+    if (!c?.awayBodies.size || c.loadingBodies) return false;
+    for (const [asset, {parts, warning}] of c.awayBodies) {
+      c.pendingBodies.set(asset, parts);
+      for (const list of [c.bodyWarnings, c.model.notes]) list.splice(list.indexOf(warning), 1);
+    }
+    c.awayBodies.clear();
+    return true;
   }
   const VIEW_LAYERS = ["Top", "Bottom", "Top mask", "Bottom mask", "Silk", "Bottom silk"];
   const BARRELS_KEY = "__barrels__";
@@ -1121,7 +1134,7 @@ void main(){
       coll.on = on; collBtn.setAttribute("aria-pressed", String(on)); collBtn.classList.toggle("is-on", on);
       if (!on) { coll.ids = new Set(); coll.findings = []; coll.text = ""; colorsDirty = true; hudText(); invalidate(); return Promise.resolve(null); }
       const L = globalThis.WaffleLazy, ready = globalThis.WaffleCollision3D ? Promise.resolve() : L ? L.need("WaffleCollision3D") : Promise.reject(Error("unavailable"));
-      return ready.then(() => { runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
+      return ready.then(() => { if (readAgain(cache.get(docOf()))) refresh(); runCollisions(); return coll.findings; }, e => { coll.text = "Collisions need the 3D collision module: " + e.message; hudText(); return null; });
     }
     const collisionsSoon = () => { if (!coll.on || !visible()) return; clearTimeout(coll.timer); coll.timer = setTimeout(runCollisions, fold.anim ? 120 : 0); };
     // The folded STEP export, read back with the STEP reader and shown instead of the live model.
@@ -2072,6 +2085,7 @@ void main(){
       refresh(); invalidate();
       collisionsSoon();
     }
+    const powerChanged = () => { if (visible()) readAgain(cache.get(docOf())); visibilityChanged(); };
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       // Observation starts after the synchronous opening draw. Redraw only
       // if the viewport changed or drawing was suspended while it was hidden.
@@ -2082,8 +2096,8 @@ void main(){
       visibilityChanged();
     }) : null;
     ro?.observe(stage);
-    const offPower = globalThis.WafflePower?.onChange?.(visibilityChanged);
-    if (!offPower) document.addEventListener?.("visibilitychange", visibilityChanged);
+    const offPower = globalThis.WafflePower?.onChange?.(powerChanged);
+    if (!offPower) document.addEventListener?.("visibilitychange", powerChanged);
     const offTheme = globalThis.WafflePCBAppearance?.onChange?.(() => invalidate());
     const onTheme = () => { colorsDirty = true; invalidate(); };
     globalThis.addEventListener?.("atrium-theme", onTheme);
@@ -2161,7 +2175,7 @@ void main(){
       previewPending = null; previewController?.abort();
       ro?.disconnect(); offPower?.(); offTheme?.(); offShortcuts?.();
       globalThis.removeEventListener?.("blur", cancelInput);
-      if (!offPower) document.removeEventListener?.("visibilitychange", visibilityChanged);
+      if (!offPower) document.removeEventListener?.("visibilitychange", powerChanged);
       globalThis.removeEventListener?.("atrium-theme", onTheme);
       globalThis.removeEventListener?.("atrium-kicad-models-change", modelsChanged);
       canvas.removeEventListener("webglcontextlost", onLost); canvas.removeEventListener("webglcontextrestored", onRestored);

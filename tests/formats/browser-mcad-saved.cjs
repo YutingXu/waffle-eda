@@ -147,7 +147,18 @@ async function main() {
     await s.page.evaluate(() => WaffleLazy.need(["WaffleLivePourClient", "WaffleSTEPJobs"]));
     fs.renameSync(models, models + "-away");
     const away = await checks();
+    // An open 3D view says so too, and asks for the file again when the collisions are switched on again.
+    const collisions = (how, test) => s.page.evaluate(async ([how, test]) => {
+      const H = WaffleNavHost, line = () => document.querySelector(".v3d-hud")?.textContent || "";
+      if (how === "open") { H.act("view-3d"); for (let i = 0; i < 400 && !line(); i++) await new Promise(r => setTimeout(r, 50)); H.act("view3d-collisions"); }
+      if (how === "switch") { H.act("view3d-collisions"); H.act("view3d-collisions"); }
+      for (let i = 0; i < 200 && !new RegExp(test).test(line()); i++) await new Promise(r => setTimeout(r, 50));
+      return line();
+    }, [how, test]);
+    assert.match(await collisions("open", "omitted[^]*not fully checked|not fully checked[^]*omitted"), /not fully checked/);
     fs.renameSync(models + "-away", models);
+    assert.doesNotMatch(await collisions("switch", "(?:collision|clearance)(?![^]*not fully checked)"), /not fully checked|omitted/);
+    await s.page.evaluate(() => WaffleNavHost.act("view-3d"));
     assert.deepEqual(away, [["online", 0], ["batch", 1, 0, 2], 0], "both checks of bodies say that the model of R1 was not read");
     assert.deepEqual(await checks(), [["online", 0], ["batch", 1, 1, 0], 1]);
     assert.deepEqual((await checks())[1], ["batch", 0, 1, 0]);
