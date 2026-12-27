@@ -1323,7 +1323,7 @@ globalThis.WaffleFabOutputs = (() => {
     const EPS = 1e-6;
     const shapes = [], bySource = new Map();
     const flattenLoop = c => globalThis.WaffleBoardShape?.flattenContour ? WaffleBoardShape.flattenContour(c, .002) : null;
-    const buildShape = (f, ord) => {
+    const buildShape = f => {
       const clear = f.polarity === "clear";
       if (f.t === "flash") {
         const g = plotPad(f, o);
@@ -1351,24 +1351,30 @@ globalThis.WaffleFabOutputs = (() => {
           if (!list) bySource.set(sk, list = []);
           list.push(probe);
         }
-        return {ord, clear, box: [f.at[0] - r, f.at[1] - r, f.at[0] + r, f.at[1] + r], contains};
+        return {clear, box: [f.at[0] - r, f.at[1] - r, f.at[0] + r, f.at[1] + r], contains};
       }
       if (f.t === "region") {
         const pts = Array.isArray(f.points) && f.points.length >= 3 ? f.points : (f.contour ? flattenLoop(f.contour) : null);
         if (!pts || pts.length < 3 || !G?.inRingAt) return null;
-        const [x0, y0, x1, y1] = A.bounds(pts);
+        const b = A.bounds(pts);
+        if (!b) return null;
         const holes = Array.isArray(f.holes) ? f.holes :
           (Array.isArray(f.holeContours) ? f.holeContours.map(flattenLoop).filter(h => h && h.length >= 3) : null);
-        return {ord, clear, box: [x0 - EPS, y0 - EPS, x1 + EPS, y1 + EPS], contains: (x, y) => {
+        return {clear, box: [b[0] - EPS, b[1] - EPS, b[2] + EPS, b[3] + EPS], contains: (x, y) => {
           if (!G.inRingAt(x, y, pts)) return false;
           if (holes) for (const h of holes) if (Array.isArray(h) && h.length >= 3 && G.inRingAt(x, y, h)) return false;
           return true;
         }};
       }
       if (f.t === "pour" && Array.isArray(f.rings) && f.rings.length && G?.inFlatRing) {
-        const [x0, y0, x1, y1] = ringBox(f.rings);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const ring of f.rings) {
+          const b = ringBox(ring);
+          if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1];
+          if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3];
+        }
         if (!Number.isFinite(x0)) return null;
-        return {ord, clear, box: [x0 - EPS, y0 - EPS, x1 + EPS, y1 + EPS], contains: (x, y) => {
+        return {clear, box: [x0 - EPS, y0 - EPS, x1 + EPS, y1 + EPS], contains: (x, y) => {
           let inside = false;
           for (const ring of f.rings) if (ring.length >= 6 && G.inFlatRing(x, y, ring)) inside = !inside;
           return inside;
@@ -1376,7 +1382,7 @@ globalThis.WaffleFabOutputs = (() => {
       }
       if (f.t === "circle" && f.c && Number.isFinite(f.r)) {
         const half = (f.width || 0) / 2 + EPS, outer = f.r + half;
-        return {ord, clear, box: [f.c[0] - outer, f.c[1] - outer, f.c[0] + outer, f.c[1] + outer],
+        return {clear, box: [f.c[0] - outer, f.c[1] - outer, f.c[0] + outer, f.c[1] + outer],
           contains: (x, y) => Math.abs(Math.hypot(x - f.c[0], y - f.c[1]) - f.r) <= half};
       }
       if (f.t === "stroke") {
@@ -1387,7 +1393,7 @@ globalThis.WaffleFabOutputs = (() => {
           const full = Math.abs(sweep) >= 360 - 1e-6;
           const p0 = !full && A.arcPoint ? A.arcPoint(a, a.start ?? 0) : null;
           const p1 = !full && A.arcPoint ? A.arcPoint(a, (a.start ?? 0) + sweep) : null;
-          return {ord, clear, box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer], contains: (x, y) => {
+          return {clear, box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer], contains: (x, y) => {
             if (Math.abs(Math.hypot(x - a.c[0], y - a.c[1]) - a.r) <= half) {
               if (full) return true;
               const ang = Math.atan2(-(y - a.c[1]), x - a.c[0]) * 180 / Math.PI;
@@ -1400,8 +1406,9 @@ globalThis.WaffleFabOutputs = (() => {
           }};
         }
         if (Array.isArray(f.points) && f.points.length >= 1) {
-          const [x0, y0, x1, y1] = A.bounds(f.points);
-          return {ord, clear, box: [x0 - half, y0 - half, x1 + half, y1 + half], contains: (x, y) => {
+          const b = A.bounds(f.points);
+          if (!b) return null;
+          return {clear, box: [b[0] - half, b[1] - half, b[2] + half, b[3] + half], contains: (x, y) => {
             if (f.points.length === 1) return (x - f.points[0][0]) ** 2 + (y - f.points[0][1]) ** 2 <= halfSq;
             if (!G?.pointSegmentDistanceSquared) return false;
             for (let i = 1; i < f.points.length; i++) {
@@ -1414,9 +1421,8 @@ globalThis.WaffleFabOutputs = (() => {
       }
       return null;
     };
-    let ord = 0;
-    for (const f of raw) if (f.t === "pour") { const s = buildShape(f, ord); if (s) { shapes.push(s); ord++; } }
-    for (const f of raw) if (f.t !== "pour") { const s = buildShape(f, ord); if (s) { shapes.push(s); ord++; } }
+    for (const f of raw) if (f.t === "pour") { const s = buildShape(f); if (s) shapes.push(s); }
+    for (const f of raw) if (f.t !== "pour") { const s = buildShape(f); if (s) shapes.push(s); }
     const spatial = shapes.length && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(shapes, s => s.box) : null;
     function openAt(x, y) {
       if (!shapes.length) return false;

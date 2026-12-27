@@ -861,6 +861,12 @@ function assertStrict80(text) {
         {t: "region", polarity: "clear", points: [[11.5, 8.5], [14.5, 8.5], [14.5, 11.5], [11.5, 11.5]]}
       ]);
       assert.equal(offCustom.isOpen([[10, 10]], {sourceId: 99}), false, "clear knockout over off-center custom polygon is not bypassed by bySource");
+      // Pour mask feature with a hole computes union bounds across all rings and honours even-odd holes.
+      const pourMask = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [
+        {t: "pour", rings: [[0, 0, 10, 0, 10, 10, 0, 10], [3, 3, 7, 3, 7, 7, 3, 7]]}
+      ]);
+      assert.equal(pourMask.openAt(1, 1), true, "point inside pour mask feature is open");
+      assert.equal(pourMask.openAt(5, 5), false, "point inside pour mask hole is covered");
     }
 
     console.log("ipc356 tests: ok");
