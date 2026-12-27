@@ -333,10 +333,9 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderTo
   // nothing, a part that moves bakes them again once it rests. A context that cannot draw to a texture, or cannot make
   // the programs, shows the scene without them.
   for(const [renderToTexture,compiles] of [[true,true],[false,true],[true,false]]){
-    const mk=mockGL(2,{renderToTexture}),warned=[],warn=console.warn;
+    const mk=mockGL(2,{renderToTexture}),told=[];
     if(!compiles)mk.gl.getShaderParameter=s=>s.id<4;
-    console.warn=m=>warned.push(m);
-    const shaded=renderToTexture&&compiles,R=V.createRenderer({getContext:()=>mk.gl});
+    const shaded=renderToTexture&&compiles,R=V.createRenderer({getContext:()=>mk.gl},m=>told.push(m));
     const scene=V.buildScene(S.mesh(S.model(proj,board,{}))),count=k=>[...mk.live.values()].filter(v=>v===k).length;
     const colour=c=>{for(const b of scene.batches){for(const x of b.instances)x.rgba=[c,c,c,1];R.instances(b,b.instances);}};
     const frame=(side,dragging=false)=>{const before=mk.log.draws;R.draw({w:10,h:10,bg:[0,0,0],m:M.matrices({target:[0,0,0],dist:10,yaw:0,pitch:30*side,fov:30},1,null),light:M.lightOver(side),hemi:[0,0,side],
@@ -352,7 +351,7 @@ function mockGL(version,{exts={},samples=4,allocateVertexArray=()=>true,renderTo
     part.matrix=Float32Array.from(part.matrix);part.matrix[12]+=1;colour(.5);
     assert.equal(frame(1,true),0,"a part on the move keeps its shadow");assert.equal(frame(1),baked,"at rest it is baked again");
     assert.equal(count("texture"),shaded?1:0,"a move drops both sides");
-    console.warn=warn;assert.equal(warned.length,compiles?0:1,"programs that cannot be made are told once");
+    assert.equal(told.length,compiles?0:1,"programs that cannot be made are told once");
     R.dispose();assert.equal(mk.live.size,0,"dispose frees the shade and its programs");
   }
 }

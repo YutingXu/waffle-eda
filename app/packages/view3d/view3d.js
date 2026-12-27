@@ -330,7 +330,8 @@ void main(){
   hidden=1.0-hidden/16.0;hidden*=hidden;gl_FragColor=vec4(hidden,lit,hidden,lit);
 }`;
   // Returns null when neither WebGL2 nor WebGL1 with the needed extensions is available.
-  function createRenderer(canvas) {
+  // info: tells the user what the view goes without.
+  function createRenderer(canvas, info = null) {
     const attrs = {antialias: true, depth: true, stencil: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "default"};
     let gl = canvas.getContext("webgl2", attrs), version = 2, inst = null;
     if (!gl) { gl = canvas.getContext("webgl", attrs) || canvas.getContext("experimental-webgl", attrs); version = 1; }
@@ -469,7 +470,7 @@ void main(){
       try {
         relief = program(RELIEF_FS, "uVP", "uHeight");
         shade = program(SHADE_FS, "uVP", "uHeight", "uLight", "uRelief", "uArea", "uTexels");
-      } catch (error) { shadeless = true; console.warn("3D view without shadows: " + error.message); }
+      } catch (error) { shadeless = true; info?.("The 3D view is drawn without shadows. " + error.message); }
       return !shadeless;
     }
     // Bakes the shade of one side (1 above, -1 below) for draw: once for a scene, on the first frame that shows the
@@ -1017,7 +1018,7 @@ void main(){
     root.append(canvas, svg, hud);
     stage.append(root);
     let R = null;
-    try { R = createRenderer(canvas); } catch (e) { R = null; globalThis.console?.warn?.(e); }
+    try { R = createRenderer(canvas, message => ctx.info?.(message)); } catch (e) { R = null; globalThis.console?.warn?.(e); }
     const v = {ctx, stage, root, canvas, R, closed: false};
     if (!R) { openingSpan?.end("failed"); fallback(v); return v; }
 
@@ -2160,7 +2161,7 @@ void main(){
       rendererPending = !visible();
       if (rendererPending) return;
       try {
-        const r = createRenderer(canvas);
+        const r = createRenderer(canvas, message => ctx.info?.(message));
         if (r) { R = r; v.R = r; contextLost = false; rebuild({force: true}); invalidate(); }
       } catch { /* stay blank */ }
     };
