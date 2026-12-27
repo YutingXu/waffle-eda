@@ -76,7 +76,7 @@ globalThis.WaffleDRCWorker = (() => {
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
   // engine and the pour checker each read the edits since their own last pass from it.
   async function check(project, doc, defs, request, changes, stopped = () => false, wasted = () => true) {
-    const {operation, checkMode, preferences, version} = request;
+    const {operation, checkMode, preferences, version} = request;   // tell(value): how far it is, for the editor
     globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
@@ -105,6 +105,10 @@ globalThis.WaffleDRCWorker = (() => {
     const compiled = () => WaffleRules.compiled(doc,{defs,project,...(storedRules ? {rules} : null),store:changes?.reader});
     if (operation === "report") {
       const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(enc ? {enclosure:enc} : null)}),stopped);
+      return result ? {result} : null;
+    }
+    if (operation === "dfm") {
+      const result = await inSlices(WaffleDFM.steps(doc,defs,request.limits,{project,inputs:request.inputs,tell:request.tell}),stopped);
       return result ? {result} : null;
     }
     if (operation === "nets") {

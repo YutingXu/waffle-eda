@@ -1,6 +1,6 @@
 "use strict";
 // A design rule check that is cancelled while it runs ends in its worker at the next step, so the check of the edit
-// that overtook it does not wait for it: a Manual DRC, a report, and the online engine's whole-board pass. Its edits
+// that overtook it does not wait for it: a Manual DRC, a report, the DFM check and the online engine's whole-board pass. Its edits
 // stay for the next check, which finds what a new worker finds. The one check that is finished is the first of the
 // online engine when the next starts from it: ended there, one edit after another would begin it again for ever.
 // The real worker and client, in one thread. By the worker's clock every step fills its slice, and its turns are long
@@ -46,13 +46,14 @@ function open() {
   })();
   const {WaffleRules: R, WaffleDRCOnline: O} = G;
   G.WaffleRules = Object.freeze({...R, ...(R.checkBoardSteps && {checkBoardSteps: counted("board", R.checkBoardSteps)})});
+  if (G.WaffleDFM) G.WaffleDFM = Object.freeze({...G.WaffleDFM, steps: counted("board", G.WaffleDFM.steps)});
   G.WaffleDRCOnline = Object.freeze({...O, pourSteps: counted("pours", O.pourSteps),
     create: options => { const engine = O.create(options); return {...engine, ...(engine.updateSteps && {updateSteps: counted("online", engine.updateSteps)})}; }});
   port.postMessage = data => { data = structuredClone(data); data.type === "cancel" ? G.onmessage({data}) : setImmediate(() => G.onmessage({data})); };
   const client = WaffleLivePourClient.create(() => port), it = {client, steps};
   it.check = operation => {
     const version = U.documentVersions(doc, project, true), outer = [version.floor, version.outer, version.project, version.library].join("/");
-    return client.check(doc, defs, project, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30});
+    return client.check(doc, defs, project, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, limits: {}, inputs: {mask: {policies: [], notes: []}, panels: []}});
   };
   // Starts a check and cancels it as soon as the worker says that it began, with `edit` made and `next` asked for behind it. -> [the answer to next, the steps meanwhile]
   it.overtaken = async (operation, edit, next) => {
@@ -73,7 +74,7 @@ require("../support/async-suite.cjs")(async () => {
   const fresh = async () => { const w = open(); try { return found(await w.check("online")); } finally { w.client.close(); } };
   const w = open();
   await w.check("online");
-  for (const [operation, moved] of [["batch", "t5"], ["report", "t9"]]) {
+  for (const [operation, moved] of [["batch", "t5"], ["report", "t9"], ["dfm", "t13"]]) {
     nudge("t20");   // an edit that no online check read yet
     const [r, steps] = await w.overtaken(operation, () => nudge(moved), "online");
     assert.equal(steps.board, 1, operation + ": it ends at the step after the cancel");

@@ -325,6 +325,21 @@ globalThis.WaffleDRCView = (() => {
     };
     return job.promise = run().finally(() => {if (state.job === job) state.job = null;});
   }
+  // Another check of a whole board (the DFM check), in the board's own worker, whose copy of the board is current. It has
+  // the place of a Manual DRC: an edit, the next one or cancel() ends it (error.cancelled), and the online check, which
+  // stands back meanwhile, comes after it. -> {done, cancel()}
+  function boardCheck(d, operation, options) {
+    bindProject();
+    manual?.cancel?.();
+    if (!boardVersion(d)) globalThis.WaffleUndoStore?.sync?.();   // (as a Manual DRC: the stamp then keeps its form)
+    const owner = host, project = owner.project(), key = stamp(d);
+    const request = manual = {doc:d, stays:() => host === owner && owner.project() === project && key === stamp(d), cancel:() => stopJob(d)};
+    const done = workerCheck(d, operation, options, () => manual === request).finally(() => {
+      if (manual === request) manual = null;
+      if (enabled) schedule();
+    });
+    return {done, cancel:request.cancel};
+  }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
     if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
@@ -1627,7 +1642,7 @@ globalThis.WaffleDRCView = (() => {
   }
   C?.ready(attach);
   const liveMap = (map, docId) => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? map.get(docId) || EMPTY : EMPTY;
-  return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview: restoreDrag,
+  return {toMessages, online, signature, reachOf, pick, run, check, boardCheck, checkNet, previewDrag, cancelDragPreview: restoreDrag,
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,
     refresh, setEnabled, enabled: () => enabled, budget: () => budget,
     setBudget(ms) { budget = Math.max(5, Number(ms) || 30); cancelChecks(); closeSessions(d => manual?.doc === d); save(); if (host) { checks = new WeakMap(); schedule(); } },

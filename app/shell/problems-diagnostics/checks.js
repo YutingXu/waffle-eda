@@ -699,8 +699,7 @@ globalThis.WaffleChecks = (() => {
           if (!current()) return;
         }
         for (const e of partsOf("document")) {
-          await e.check({...ctx, isCurrent: current}, b);
-          if (!current()) return;
+          if (await e.check({...ctx, isCurrent: current}, b) === false || !current()) return;
         }
       }
       if (start && target !== start) {

@@ -9,6 +9,10 @@ if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-
 // (fab-presets.js). Results go to the Messages panel with zoom-to and a suggested fix. The check in the editor: dfm-live.js.
 //
 //   WaffleDFM.run(doc, defs, limits, {project, checks}) -> {issues, counts, byCheck, ms, notes}
+//   WaffleDFM.steps(doc, defs, limits, {project, checks, inputs, tell})   the same as an iterator, to be paused or left where
+//       it yields. The editor's check runs so in the board's design rule worker (drc-worker.js)
+//   WaffleDFM.inputs(project, doc, options)  what it reads of the project's other documents and output job sets, as plain
+//       data: given where those are not at hand
 //   WaffleDFM.messages(result, doc, unit)    Messages panel rows
 //   WaffleDFM.releaseGate(project, set, check)   a pre-flight check row, or null when no preset applies
 //   WaffleDFM.CHECKS                         [{id, title, fix}]
@@ -196,7 +200,7 @@ globalThis.WaffleDFM = (() => {
     };
     const loop=edges=>edges.flatMap(edge=>project(edge).slice(0,-1));
     const source=shape.layer===layer&&!shape.regionShape?shape:
-      {...shape,layer,regionShape:globalThis.WaffleBoardShape?shape.regionShape:null};
+      {...globalThis.WafflePackedBoard.plain(shape),layer,regionShape:globalThis.WaffleBoardShape?shape.regionShape:null};
     C.artworkInk(source,PCB.shapeStrokeWidth(source), (ink, variant) => {
       if (ink.kind === "stroke") {
         const stroke={...base,width:shape.width||0}, radius=ink.width/2;
@@ -280,10 +284,26 @@ globalThis.WaffleDFM = (() => {
     const span = globalThis.WaffleDiagnostics?.performance?.begin("dfm", "check");
     return span ? span.run(inspectBoard, doc, defs, limits, o) : inspectBoard(doc, defs, limits, o);
   }
-  function inspectBoard(doc, defs, limits, o = {}) {
+  function inspectBoard(...args) { const it = steps(...args); let step; do step = it.next(); while (!step.done); return step.value; }
+  const inputs = (project, doc) => ({mask: maskInputs(project, doc), panels: panelEdges(project, doc)});
+  function maskInputs(project, doc) {
+    const notes = [], policies = maskPolicies(project, doc, text => notes.push(text));
+    return {policies, notes};
+  }
+  // tell({done, total, label}) hears of each part before it begins.
+  function* steps(doc, defs, limits, o = {}) {
     const t0 = Date.now(), L = limits || {}, want = new Set(o.checks || CHECKS.map(c => c.id));
     const issues = [], notes = [], seen = new Map();
     const skippedTraces=[];
+    let done = 0;
+    const parts = [["Reading the board", CHECKS.some(c => c.id !== "slot" && want.has(c.id))], ["Copper", ["acid", "sliver", "ring"].some(c => want.has(c))],
+      ["Holes", ["drillCopper", "drillEdge", "holeToHole"].some(c => want.has(c))], ["Solder mask and silkscreen", MASK_CHECKS.some(c => want.has(c))],
+      ["Cutouts, thermal reliefs and panels", ["slot", "thermal", "panel"].some(c => want.has(c))]].filter(([, on]) => on).map(([label]) => label);
+    // Between two checks: the driver may stop here. label: the part that begins.
+    function* next(label) {
+      if (parts.includes(label)) o.tell?.({done: done++, total: parts.length, label});
+      yield;
+    }
     const add = (check, level, text, id, at, extra = {}) => {
       const where = check === "ring" ? extra.subject.padIndex ?? "" : at ? r4(at[0]) + "," + r4(at[1]) : "";
       const key = check + "|" + id + "|" + where + "|" + (extra.otherId || "") + "|" + (extra.within || "") + "|" + (extra.maskSide || "");
@@ -305,10 +325,13 @@ globalThis.WaffleDFM = (() => {
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
     const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
     if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
+    yield* next("Reading the board");
     if (needItems) {
+      let count = 0;
       const footprints = new Map(), copper = WaffleLandContours.copperLookup(doc, defs), single = ["minHole", "text", "sliver"].some(c => want.has(c));
       for (const item of doc.items || []) {
         if (!item?.id) continue;
+        if (!(++count % 512)) yield;
         const f = itemFeatures(item, item.kind === "part" ? footprintFor(item, defs, doc, footprints) : null, doc, copper);
         for (const k of Object.keys(F)) for (const x of f[k]) F[k].push(x);
         if (f.skippedTrace && ["acid","sliver","maskTrace","drillCopper","panel"].some(c=>want.has(c))) skippedTraces.push(f.skippedTrace);
@@ -322,25 +345,32 @@ globalThis.WaffleDFM = (() => {
       try { cutouts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3); } catch { cutouts = []; }
     }
     const edges = needEdges && outline ? [outline, ...cutouts].flatMap(ring => ring.map((p, i) => feat({edge: true}, [p, ring[(i + 1) % ring.length]], 0))) : [];
-    if (want.has("acid")) acidTraps(F, L, add);
-    if (want.has("sliver")) slivers(doc, L, add, notes);
+    yield* next("Copper");
+    if (want.has("acid")) { acidTraps(F, L, add); yield; }
+    if (want.has("sliver")) { slivers(doc, L, add, notes); yield; }
     if (want.has("ring")) ringChecks(F, L, add);
     const copperGrid = grid(F.copper, 2);
+    yield* next("Holes");
     if (want.has("drillCopper") || want.has("drillEdge") || want.has("holeToHole")) drills(F, L, add, copperGrid, edges, want);
-    const policies = MASK_CHECKS.some(c => want.has(c)) && F.openings.length ? o.maskPolicies || maskPolicies(o.project, doc, text => notes.push(text)) : [];
-    if (policies.length) {
+    yield* next("Solder mask and silkscreen");
+    const plotted = !MASK_CHECKS.some(c => want.has(c)) || !F.openings.length ? null : o.maskPolicies ? {policies: o.maskPolicies, notes: []} : o.inputs?.mask ?? maskInputs(o.project, doc);
+    if (plotted) notes.push(...plotted.notes);
+    if (plotted?.policies.length) {
       const {candidates, rules} = maskCandidates(doc, F.openings, o.project);
-      for (const policy of policies) {
+      for (const policy of plotted.policies) {
+        yield;
         const openings = maskFeatures(candidates, policy, rules?.defaultExpansion);
         const openGrid = grid(openings, 2);
         const report = policy.outputs ? (check, level, text, id, at, extra) => add(check, level, text, id, at, {...extra, outputs: policy.outputs}) : add;
         if (want.has("maskWeb") || want.has("maskSliver") || want.has("maskTrace")) mask(openings, L, report, openGrid, copperGrid, edges, want);
+        yield;
         if (want.has("silkPad")) silkOverPads(F.silk, L, report, openGrid, policy.silk);
       }
     }
+    yield* next("Cutouts, thermal reliefs and panels");
     if (want.has("slot")) slots(cutouts, L, add);
-    if (thermal) thermals(doc, defs, L, add, notes, o);
-    if (want.has("panel")) panels(doc, F, L, add, o, notes);
+    if (thermal) { thermals(doc, defs, L, add, notes, o); yield; }
+    if (want.has("panel")) panels(doc, F, L, add, o.inputs?.panels ?? panelEdges(o.project, doc, o.releasePanels), notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
     for (const i of issues) A().units.record(i, "text");
@@ -567,24 +597,31 @@ globalThis.WaffleDFM = (() => {
       if (t.connected < min) add("thermal", "warning", t.label + (t.net ? " (" + t.net + ")" : "") + " on " + t.layer + ": " + t.connected + " of " + t.entries + (t.entries === 1 ? " relief spoke" : " relief spokes") + (t.entries === 1 || t.connected === 1 ? " reaches" : " reach") + " the pour.", t.id, t.at, A().about({id: t.id, parent: t.parent, item: t.pad}));
     }
   }
-  // Copper near the panel's V-score lines or mouse-bite tabs (panels that place this board).
-  function panels(doc, F, L, add, {project, releasePanels}, notes) {
+  // The panels that place this board (or releasePanels), and what separates it from its neighbours there: sides, each
+  // edge by the gap it faces (top, right, bottom, left), the panel engine's answer when single gaps differ (cuts), else
+  // the panel's separation. unread: single gaps differ and the engine is not loaded.
+  function panelEdges(project, doc, releasePanels) {
     const P = globalThis.WafflePanel;
     const panelsOf = releasePanels ?? (project?.documents || []).filter(d => d.kind === "panel" && (P
       ? P.sourceBoards(project, d, {allowIncomplete: true}).some(board => board.id === doc.id)
       : d.panel?.board === doc.id || Object.values(d.panel?.cells || {}).some(c => c?.board === doc.id)));
+    return panelsOf.map(pd => {
+      const one = [pd.panel.separation === "vscore" ? "vscore" : "mousebite"];
+      const kinds = pd.panel.cuts && Object.keys(pd.panel.cuts).length && P?.boardEdges ? P.boardEdges(project, pd, doc.id) : null;
+      return {name: pd.name || pd.id, sides: ["top", "right", "bottom", "left"].map(side => kinds ? kinds[side] : one), hole: pd.panel.tabs?.hole || .5, unread: !!pd.panel.cuts && !kinds};
+    });
+  }
+  // Copper near the panel's V-score lines or mouse-bite tabs.
+  function panels(doc, F, L, add, panelsOf, notes) {
     if (!panelsOf.length) return;
     const ol = Array.isArray(doc.outline) && doc.outline.length >= 3 ? doc.outline : null;
     if (!ol) return;
     const xs = ol.map(p => p[0]), ys = ol.map(p => p[1]), b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const lines = [[[b[0], b[1]], [b[2], b[1]]], [[b[2], b[1]], [b[2], b[3]]], [[b[2], b[3]], [b[0], b[3]]], [[b[0], b[3]], [b[0], b[1]]]].map(c => feat({edge: true}, c, 0));
-    for (const pd of panelsOf) {
-      // Each edge by the gap it faces: the panel engine's answer when single gaps differ (cuts), else the panel's separation.
-      const name = pd.name || pd.id, one = [pd.panel.separation === "vscore" ? "vscore" : "mousebite"];
-      const kinds = pd.panel.cuts && Object.keys(pd.panel.cuts).length && P?.boardEdges ? P.boardEdges(project, pd, doc.id) : null;
-      if (pd.panel.cuts && !kinds) notes.push("Panel " + name + " separates some gaps differently; its edges were judged by its separation because the panel engine is not loaded.");
-      const needOf = kind => kind === "vscore" ? L.vScoreClearance : (L.mouseBiteClearance || 0) + ((pd.panel.tabs?.hole || .5) / 2);
-      const edges = lines.flatMap((e, k) => (kinds ? kinds[["top", "right", "bottom", "left"][k]] : one).map(kind => ({e, v: kind === "vscore", need: needOf(kind)}))).filter(x => x.need > 0);
+    for (const {name, sides, hole, unread} of panelsOf) {
+      if (unread) notes.push("Panel " + name + " separates some gaps differently; its edges were judged by its separation because the panel engine is not loaded.");
+      const needOf = kind => kind === "vscore" ? L.vScoreClearance : (L.mouseBiteClearance || 0) + (hole / 2);
+      const edges = lines.flatMap((e, k) => sides[k].map(kind => ({e, v: kind === "vscore", need: needOf(kind)}))).filter(x => x.need > 0);
       if (!edges.length) continue;
       const hit = new Set();
       for (const c of F.copper) {
@@ -663,5 +700,5 @@ globalThis.WaffleDFM = (() => {
     return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
-  return Object.freeze({CHECKS, run, messages, releaseGate, limitsFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
+  return Object.freeze({CHECKS, run, steps, inputs, messages, releaseGate, limitsFor, headless, geometry: Object.freeze({gap, feat, segSeg})});
 })();
