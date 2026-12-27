@@ -18,9 +18,9 @@ function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
   const log = [], faults = [], ios = [];
   let blocked = 0, retried = 0;
   const service = {id: "test", owner: "test", recovery, restarts, name: "test check", says: "Tests stopped.", retried: () => retried++};
-  const worker = H.lasting({service, start(heard) {
+  const worker = H.lasting({service, start(heard, lost) {
     if (blocked) { blocked--; throw Error("Workers are blocked."); }
-    const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, waiting,
+    const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, lost, waiting,
       die() { io.alive = false; for (const reject of [...waiting]) reject(lostError()); waiting.clear(); },
       run(x) {
         if (!io.alive) return Promise.reject(lostError());
@@ -95,6 +95,21 @@ require("../support/async-suite.cjs")(async () => {
     ios[1].heard();
     assert.deepEqual([limits, await c], [["c", "begun c"], "worker-lost"]);
     worker.close();
+  }
+  { // Told at once that it is gone, also at rest: the next request finds another. What a failed one was asked starts none.
+    const {worker, faults, ios} = make({silenceMs: () => 30});
+    await worker.run("a"); ios[0].lost(lostError());
+    assert.deepEqual([worker.state, ios[0].closed], ["restarting", 1]);
+    assert.equal(await said(worker.run("b")), "b!");
+    ios[1].lost(lostError()); faults.push("hangs", "hangs");
+    const [c, d] = [said(worker.run("c")), said(worker.run("d"))];
+    assert.deepEqual([await c, await d], ["worker-lost", "service-failed"]); await tick();
+    assert.deepEqual([worker.state, ios.length], ["failed", 3]); worker.close();
+    const other = make({recovery: "discard", restarts: 0});
+    other.faults.push("hangs"); const e = said(other.worker.run("e"));
+    other.ios[0].lost(lostError());
+    assert.equal(await e, "service-failed"); await tick();
+    assert.equal(other.ios.length, 1); other.worker.close();
   }
   { // No start: the request fails with why, and the next one tries again.
     const t = make({restarts: 1});

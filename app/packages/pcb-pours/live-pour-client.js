@@ -110,7 +110,9 @@ globalThis.WaffleLivePourClient = (() => {
       const still = request[4];
       if (!still()) return Promise.reject(moved());
       cancel();
-      return waiting = lasting.run(...request);
+      const asked = waiting = lasting.run(...request), over = () => {if (waiting === asked) waiting = null;}; // (it holds the board and the answer)
+      asked.then(over, over);
+      return asked;
     }
     // The worker lets go of its pours' sessions (their next refill prepares and solves in full). Its
     // mirror of the board stays.
@@ -479,6 +481,51 @@ globalThis.WaffleLivePourClient = (() => {
     const again = () => { if (lasting.state === "failed") lasting.close(); };
     return {refill, check, accept, cancel, release, close, again, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
+  /** The worker that shows an edit's copper ahead of its refill (polygon-pour.js PourTiles). What it holds cannot be told
+   *  again: when it is lost, what it was asked ends, and the pours' sessions are built again for the next edit.
+   *    source()  its source text;  lost()  what it held is gone;  retried()  as above
+   *  -> {run(message, transfer, progress), clear() lets go of what it holds, close(), running, waiting, failed} */
+  function tiles({source, lost, retried}) {
+    const waits = new Map();
+    let worker = null, sequence = 0;
+    const lasting = globalThis.WaffleJobHost.lasting({
+      service:{id:"tiles", owner:"pcb-pours", recovery:"discard", restarts:1, name:"pour preview worker", says:"Previews of polygon pours stopped working.", retried},
+      silenceMs:() => TIMEOUT_MS,
+      start(heard, gone) {
+        const opened = WaffleWorkerPool.blobWorker(source());
+        if (!opened) throw Error("The pour preview worker could not start.");
+        worker = opened;
+        opened.onmessage = ({data}) => {
+          const request = waits.get(data.id);
+          if (!request) return; // (the answer to a clear)
+          data.arrived = performance.now();
+          if (data.partial) {heard(); request.progress?.(data); return;}
+          waits.delete(data.id);
+          if (data.error) request.reject(Error(data.error)); else request.resolve(data);
+        };
+        opened.onerror = opened.onmessageerror = event => {
+          event.preventDefault?.();
+          gone(Object.assign(Error(event.message || "The pour preview worker could not start."), {code:"worker-lost"}));
+        };
+        return {
+          run:(message, transfer, progress) => new Promise((resolve, reject) => {
+            const id = message.id = ++sequence;
+            opened.postMessage(message, transfer);
+            waits.set(id, {resolve, reject, progress});
+          }),
+          close(error = moved()) {
+            if (worker !== opened) return;
+            worker = null; opened.onmessage = opened.onerror = opened.onmessageerror = null; opened.terminate();
+            const ended = [...waits.values()]; waits.clear();
+            for (const {reject} of ended) reject(error);
+            lost();
+          }
+        };
+      }
+    });
+    return {run:lasting.run, clear() {worker?.postMessage({op:"clear"});}, close() {lasting.close(moved());},
+      get running() {return !!worker;}, get waiting() {return waits.size;}, get failed() {return lasting.state === "failed";}};
+  }
   // The worker's source text (10 MiB) is let go once a worker has it, and loaded again for the next one. The worker has the
   // engine if the page did when it started: a check does not load it, and one that loads later leaves the worker and its
   // mirror as they are.
@@ -498,6 +545,6 @@ globalThis.WaffleLivePourClient = (() => {
     try {return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});}
     finally {if (!session) client.close();}
   }
-  return Object.freeze({create,check,versionsFor,sameVersions,REFILL});
+  return Object.freeze({create,check,tiles,versionsFor,sameVersions,REFILL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleLivePourClient;

@@ -264,9 +264,10 @@ globalThis.WaffleJobHost = (() => {
    *  whether it is started again. What waited is asked again then, each request alone, so that one which loses its worker
    *  again is known: it fails, and the others go on.
    *    service      for WaffleFaults.service; name and says are also in the messages
-   *    start(heard) -> io, or a promise of it: {run(...args) -> promise, close(error)}. Once its worker is gone every run
+   *    start(heard, lost) -> io, or a promise of it: {run(...args) -> promise, close(error)}. Once its worker is gone every run
    *                 rejects with code "worker-lost". One whose worker lives, but no longer holds what it needs, rejects
-   *                 with "worker-outdated". heard() says that the worker has begun: the time it may be silent starts again
+   *                 with "worker-outdated". heard() says that the worker has begun: the time it may be silent starts again.
+   *                 lost(error), if it is used, says at once that the worker is gone, also when nothing was asked of it
    *    restore(io, n)   the one place where a new worker is told what it starts from; n counts the workers before it. May
    *                 be a promise. Returns nothing, or a function(...args) -> the error of a request that no longer holds
    *    told(...args)    this request only tells the worker what its owner knows: lost, it is done
@@ -283,7 +284,7 @@ globalThis.WaffleJobHost = (() => {
     function done(request, value) { if (left(request)) request.resolve(value); }
     function fail(request, error) { if (left(request)) request.reject(error); }
     const failed = () => coded(service.says + " " + why.message, "service-failed", why);
-    const launch = heard => { started++; return start(heard); };
+    const launch = heard => { started++; return start(heard, error => { if (io) gone(io, "crash", error); }); };
     // The worker is gone: once for each. What it was asked ends or waits again as each answer comes (ask): one that was
     // answered before it was lost is not asked again. What it was not asked yet waits for the next, or has failed.
     function gone(was, kind, error) {
@@ -316,7 +317,7 @@ globalThis.WaffleJobHost = (() => {
       }, ms);
     }
     function send() {
-      if (renewing) return;
+      if (renewing || F.state(key) === "failed") return;
       if (!requests.size) { rest(); return; }
       clearTimeout(idle); idle = 0;
       if (!stands) { renew(); return; }

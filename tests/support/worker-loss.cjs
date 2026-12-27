@@ -1,19 +1,20 @@
 "use strict";
 // Workers that can be lost, for the *-worker-loss.cjs suites: the app's own workers on real threads (worker-threads.cjs),
 // where the next message a suite names ends the worker, as one that ran out of memory does, or is never answered.
-//   install({limits: {ms: ms}, prepare}) -> {lose(asks, how, answers), left(), block(n), started, alive(), restore()}
+//   install({limits: {ms: ms}, prepare, only}) -> {lose(asks, how, answers), left(), block(n), started, alive(), restore()}
 //     lose     how: "asked" (it dies with the request unread), "answered" (it did the work, and dies before the answer
 //              arrives) or "silent" (nothing comes back any more). asks(message) names the request, answers(data, message)
 //              its answer. Faults are met in the order given, one each
 //     left     the faults not met yet
 //     block    the next n workers do not start
+//     only     tells the workers meant from their source text: block, started and alive leave the others out
 //     limits   the app's waiting times to run shorter
 const threads = require("./worker-threads.cjs");
 
-function install({limits = {}, prepare} = {}) {
+function install({limits = {}, prepare, only = () => true} = {}) {
   const faults = [], {setTimeout} = globalThis;
   let blocked = 0;
-  const threaded = threads.install({prepare, refuse: () => blocked > 0 && !!blocked--}), Plain = globalThis.Worker;
+  const threaded = threads.install({prepare, refuse: text => only(text) && blocked > 0 && !!blocked--}), Plain = globalThis.Worker;
   globalThis.setTimeout = (fn, ms, ...rest) => setTimeout(fn, limits[ms] ?? ms, ...rest);
   globalThis.Worker = class extends Plain {
     postMessage(message, transfer) {
@@ -33,7 +34,8 @@ function install({limits = {}, prepare} = {}) {
       setTimeout(() => { if (this.alive) { this.alive = false; this.onerror?.({message: "Out of memory", preventDefault() {}}); } }, 0);
     }
   };
-  return {started: threaded.started, alive: threaded.alive, left: () => faults.length, block: n => { blocked = n; },
+  const started = () => threaded.started.filter(worker => only(worker.source));
+  return {get started() { return started(); }, alive: () => started().filter(worker => worker.alive).length, left: () => faults.length, block: n => { blocked = n; },
     lose(asks, how = "asked", answers = () => true) { faults.push({asks, how, answers}); },
     restore() { globalThis.setTimeout = setTimeout; threaded.restore(); }};
 }
