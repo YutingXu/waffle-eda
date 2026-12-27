@@ -990,6 +990,7 @@ declare var WaffleFrameConversion: WaffleGen<"WaffleFrameConversion">; // app/fr
 declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-parts.js
 declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js
 declare var WaffleGeometry: WaffleGen<"WaffleGeometry">; // app/geometry.js
+declare var WaffleGerberComponents: WaffleGen<"WaffleGerberComponents">; // app/packages/fab-outputs/gerber-components.js
 declare var WaffleGerberDiff: WaffleGen<"WaffleGerberDiff">; // app/packages/fab-outputs/gerber-diff.js
 declare var WaffleGerberJobs: WaffleGen<"WaffleGerberJobs">; // app/packages/fab-outputs/gerber-jobs.js
 declare var WaffleGerberOverlay: WaffleGen<"WaffleGerberOverlay">; // app/packages/fab-outputs/gerber-overlay.js
@@ -1070,6 +1071,7 @@ declare var WaffleLibraryImportKiCad: WaffleGen<"WaffleLibraryImportKiCad">; // 
 declare var WaffleLibrarySources: WaffleGen<"WaffleLibrarySources">; // app/library-sources.js
 declare var WaffleLibrarySourcesUI: WaffleGen<"WaffleLibrarySourcesUI">; // app/library-sources-ui.js
 declare var WaffleLibraryStore: WaffleGen<"WaffleLibraryStore">; // app/library-store.js
+declare var WaffleLoadExportModules: WaffleGen<"WaffleLoadExportModules">; // app/packages/translator-worker/import-worker.js
 declare var WaffleLoadTranslator: WaffleGen<"WaffleLoadTranslator">; // app/import-worker.js
 declare var WaffleLogo: WaffleGen<"WaffleLogo">; // app/logo-creator.js
 declare var WaffleMacros: WaffleGen<"WaffleMacros">; // app/butter-macros.js

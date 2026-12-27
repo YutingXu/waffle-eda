@@ -44,6 +44,8 @@
     modules(row.modules[direction]);
     scripts(["packages/translator-worker/translator-provenance.js", adapterScript]);
   };
+  // What an exporter needs for one of its options alone (translator-manufacturing.js).
+  globalThis.WaffleLoadExportModules = modules;
 
   // Transfer the known binary payloads instead of walking the entire design looking for
   // buffers. Raw selected files can be returned as provenance without making another copy.

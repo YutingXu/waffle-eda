@@ -158,6 +158,12 @@ const project=WaffleParts.example(),pcb=project.documents.find(d=>d.kind==="pcb"
   // Board colour option and no components
   const t2=S.export(project,pcb,{deterministic:true,components:false,boardColor:"#ff0000"});
   const c2=checkStepShell(S.parse(t2));assert.equal(c2.solids,1);assert.ok(byType(c2.E,"COLOUR_RGB").some(c=>c.args[1]===1&&c.args[2]===0));
+  // The solder mask colour of the layer stack is the board's, in STEP and glTF; one asked for goes before it.
+  const black=structuredClone(project),bpcb=black.documents.find(d=>d.id===pcb.id);
+  bpcb.stackup=WaffleStackup.preset(2);for(const l of bpcb.stackup.layers)if(l.type==="Solder Mask")l.color="#ff0033";
+  const glbBoard=o=>{const g=S.build(black,bpcb.id,{format:"glb",components:false,...o}).data,j=JSON.parse(new TextDecoder().decode(g.slice(20,20+new DataView(g.buffer,g.byteOffset).getUint32(12,true))));return j.materials.find(m=>m.name==="board").pbrMetallicRoughness.baseColorFactor.map(v=>Math.round(v*255));};
+  assert.deepEqual(glbBoard(),[255,0,51,255]);assert.deepEqual(glbBoard({boardColor:"#0000ff"}),[0,0,255,255]);
+  assert.ok(byType(checkStepShell(S.parse(S.export(black,bpcb,{deterministic:true,components:false}))).E,"COLOUR_RGB").some(c=>c.args[1]===1&&c.args[2]===0&&Math.abs(c.args[3]-.2)<1e-6));
   // Copper and silkscreen
   const t3=now(),m3=S.model(project,pcb,{copper:true,silk:true}),s3=S.step(m3,{deterministic:true}),ms3=now()-t3;
   assert.ok(m3.layers.some(l=>l.kind==="copper")&&m3.layers.some(l=>l.kind==="silk"));

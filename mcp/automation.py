@@ -177,8 +177,8 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "length", "api", "scripting")
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
-FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "components", "ipc356", "readme"]
+FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "gerber_x3": "x3", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
                "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
                "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
@@ -828,6 +828,8 @@ class Automation:
                                                         "or array of rule objects ({\"ref\": \"U803\", \"centroid\": \"origin\"}). A rule's centroid (pad-bbox, pad-mean, pad-area, origin) replaces pnp_centroid for the parts it matches; a centroid-only rule leaves rotation alone."},
               "pnp_provenance": BOOL,
               "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
+              "gerber_x3": {"type": "boolean", "description": "Also write Gerber X3 component files, one per side with components, and a Gerber job file: "
+                            "centroid, rotation, outline, pins, value, manufacturer and part number of every fitted component. Off by default. The same as components in include."},
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT, "report_page": REPORT_PAGE}, (), "output")
@@ -902,7 +904,7 @@ class Automation:
                   hole={"type": "number", "minimum": 0, "maximum": 3, "description": "Mouse-bite hole diameter in mm (0: solid tabs)."},
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
-                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, mirror, skip}. mirror: true flips that board over (bottom side up) in every output."},
                   cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
                         "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
                                        "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
@@ -1131,7 +1133,7 @@ class Automation:
               "format": {"enum": ["step", "glb"]}, "components": BOOL, "generated_bodies": BOOL, "copper": BOOL, "silkscreen": BOOL,
               "vias": {"type": "boolean", "description": "Drill vias through the board body (default true; false keeps files small)."},
               "min_hole": {"type": "number", "minimum": 0, "maximum": 50, "description": "Omit holes smaller than this diameter in mm."},
-              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Default: the solder mask colour of the board's layer stack, else green."},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, (), "output")
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
@@ -2528,7 +2530,8 @@ class Automation:
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
-        notebook_modules = ()
+        # Component files need the part outlines of the STEP export, which no other fabrication file does.
+        notebook_modules = ("gerber-components",) if options.get("x3") or "components" in options.get("include", ()) else ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
         is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or

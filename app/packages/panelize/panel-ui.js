@@ -11,7 +11,7 @@
 //              board to pick its cell. Alt turns snapping off. Esc cancels a drag. Values show
 //              only while dragging (no hover pop-ups); every drop is one undo step.
 //   Inspector  the Properties panel for a panel document: summary, the picked cell (board,
-//              rotation, skip) or tab, and the dialog.
+//              rotation, flipped, skip) or tab, and the dialog.
 // The panel document stores parameters only (panel.js); everything drawn here is derived from
 // WafflePanel.layout, so board edits flow into the panel and its handles.
 globalThis.WafflePanelUI = (() => {
@@ -360,7 +360,8 @@ globalThis.WafflePanelUI = (() => {
         "aria-label": (i.empty ? "Empty cell" : "Board " + i.index + ", " + i.board.name) + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" + (i.rotation % 180 ? " clockwise" : "") : "") + (i.mirror ? ", flipped" : "")}, doc);
       const [x0, y0, x1, y1] = i.box;
       g.append(svg("path", {d: path([i.poly || [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]])}, doc));
-      if (!i.empty) { const t = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index); g.append(t); }
+      if (!i.empty) { const t = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index); g.append(t);
+        if (i.mirror) { const f = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs * 1.05), "font-size": r4(fs * .75), "text-anchor": "middle"}, doc); f.textContent = "flipped"; g.append(f); } }
       if (onPick) { g.addEventListener("click", () => onPick(i)); g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }); }
       s.append(g);
     }
@@ -695,7 +696,7 @@ globalThis.WafflePanelUI = (() => {
     const r = 6; H.zoomTo([at[0] - r, at[1] - r, at[0] + r, at[1] + r]);
   }
 
-  // The picked cell: board, rotation and skip (mixed-board panels without a text syntax).
+  // The picked cell: board, rotation, flipped and skip (mixed-board panels without a text syntax).
   function cellEditor(doc, after, domDoc = document) {
     if (!state.sel) return [];
     const P = PN().normalize(doc.panel), [r, c] = state.sel.split(",").map(Number);
@@ -710,9 +711,13 @@ globalThis.WafflePanelUI = (() => {
     b.onchange = () => change(o => { if (b.value) o.board = b.value; else delete o.board; });
     const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "", "Rotation of this cell", domDoc);
     rot.onchange = () => change(o => { if (rot.value === "") delete o.rotation; else o.rotation = +rot.value; });
-    const skip = checkbox(cell.skip, "Leave this cell empty", domDoc); skip.onchange = () => change(o => { if (skip.checked) o.skip = true; else delete o.skip; });
-    const skipL = el("label", null, "ui-checkbox-row panel-inline", domDoc); skipL.append(skip, el("span", "Leave this cell empty", null, domDoc));
-    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), skipL);
+    const flag = (key, label) => {
+      const input = checkbox(cell[key], label, domDoc), row = el("label", null, "ui-checkbox-row panel-inline", domDoc);
+      input.onchange = () => change(o => { if (input.checked) o[key] = true; else delete o[key]; });
+      row.append(input, el("span", label, null, domDoc));
+      return row;
+    };
+    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped (bottom side up)"), flag("skip", "Leave this cell empty"));
     return [box];
   }
 

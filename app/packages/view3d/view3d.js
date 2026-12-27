@@ -2,21 +2,17 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // 3D layout view (key 3; key 2 returns to 2D). Loaded on first use by editor.js.
 //
-// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with
-// ANGLE_instanced_arrays + OES_element_index_uint). Geometry comes from
-// WaffleSTEP.model/mesh (board prisms with true arcs, generated or boxed
-// component bodies, optional copper and silk); identical bodies share arrays
-// and are drawn instanced.
+// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with ANGLE_instanced_arrays +
+// OES_element_index_uint). Geometry comes from WaffleSTEP.model/mesh (board prisms with true arcs, generated or
+// boxed component bodies, optional copper and silk); identical bodies share arrays and are drawn instanced.
 //
-// Rendering is on demand only: input, camera animation, option changes and
-// editor refreshes request a single animation frame. Nothing runs while idle.
-// Meshes follow the committed board, library and assembly data. They are
-// built and uploaded on demand while visible and deleted on close.
+// Rendering is on demand only: input, camera animation, option changes and editor refreshes request a single
+// animation frame. Nothing runs while idle. Meshes follow the committed board, library and assembly data. They
+// are built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
 // Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
-// The first camera looks straight down over the 2D framing; the last one is kept per document
-// (storeCamera: in memory, and in a folder project's local workspace state).
+// The first camera looks straight down over the 2D framing; the last one is kept per document (keep3d).
 //
 // API (editor.js):
 //   open(ctx)            ctx: {doc, defs, project, stage, info, revision(), and optionally
@@ -602,10 +598,10 @@ void main(){
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, edge: true, measureSnap: true};
   function loadOptions() {
-    // Hidden inner layers were once kept here, for every board; see hiddenInner.
-    try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
+    // Hidden inner layers and the mask colour were once kept here, for every board; see hiddenInner and maskOf.
+    try { const {hiddenInnerLayers: _, mask: __, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }
   function saveOptions(o) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(o)); } catch { /* private window */ } }
@@ -1024,7 +1020,7 @@ void main(){
   }
 
   // ---------------------------------------------------------------- viewer
-  const viewers = new Map();
+  const viewers = new Map(), recolorAll = d => { for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.(); };
   // A closed view's board keeps its build a minute, for a 3D view opened on it again (retain), else loses it
   // now. The timer holds the board weakly, so a board closed with its project goes at once, with its build.
   // (Made here, not inside a view: a view's own closures would hold its board through the view's scope.)
@@ -1038,20 +1034,19 @@ void main(){
     };
     if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
   }
-  // The last 3D camera of each board: for this session by document, and for a folder project in the
-  // folder's local workspace state (session.setView, cameras3d by document id) beside the 2D cameras,
-  // so it survives a reopen. UI state only: the design files are never written.
-  const cameras3d = new WeakMap();
-  function storedCamera(ctx, d) {
-    if (!d) return null;
-    return cameras3d.get(d) || ctx.folder?.()?.localState?.cameras3d?.[d.id] || null;
-  }
-  function storeCamera(ctx, d, cam) {
+  // What the 3D view keeps of each board, its last camera (cameras3d) and a mask colour picked in it (masks3d): for this
+  // session by document, and for a folder project in the folder's local workspace state (session.setView, by document id)
+  // beside the 2D cameras, so it survives a reopen. UI state only: the design files are never written.
+  const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap()};
+  const recall = (ctx, d, kind) => d && (kept3d[kind].get(d) ?? ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
+  function keep3d(ctx, d, kind, value) {
     if (!d) return;
-    cameras3d.set(d, cam);
+    kept3d[kind].set(d, value);
     const session = ctx.folder?.();
-    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
+    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({[kind]: {...session.localState?.[kind], [d.id]: value}})).catch(() => {});
   }
+  // The mask colour a board is drawn in: the one picked in its view, else its layer stack's, else green.
+  const maskOf = (ctx, d) => recall(ctx, d, "masks3d") || globalThis.WaffleStackup?.maskColor(d) || MASKS[0][1];
   // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
   const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
@@ -1357,7 +1352,12 @@ void main(){
     function toggleInnerLayer(key) {
       const d = docOf(), hidden = hiddenInner(d);
       hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
-      for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.();
+      recolorAll(d);
+    }
+    function setMask(color) {
+      const d = docOf();
+      keep3d(ctx, d, "masks3d", color); recolorAll(d);
+      return maskOf(ctx, d);
     }
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
@@ -1382,9 +1382,9 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const mask = K.select([...MASKS, ...(MASKS.some(m => m[1] === opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
-      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour", onInput: value => setOpt("mask", value)});
-      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
+      const picked = recall(ctx, docOf(), "masks3d"), named = !picked || MASKS.some(m => m[1] === picked);
+      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(named ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour", onChange: value => { pick.value = setMask(value || null); }});
+      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: setMask, onChange: renderPop});
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
@@ -1651,7 +1651,7 @@ void main(){
         invalidate(); collisionsSoon();
       } catch (error) { span?.end("failed"); endOpening("failed"); throw error; }
     }
-    // ---- camera memory: the board's last 3D camera (storeCamera, or ctx.camera3d when given),
+    // ---- camera memory: the board's last 3D camera (keep3d, or ctx.camera3d when given),
     // else straight down over what the 2D view showed, so pressing 3 only adds depth.
     let savedCam = null, camTimer = 0;
     function validCamera(x) {
@@ -1661,7 +1661,7 @@ void main(){
     }
     function initialCamera(c) {
       let saved = null;
-      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : storedCamera(ctx, docOf())); } catch { saved = null; }
+      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : recall(ctx, docOf(), "cameras3d")); } catch { saved = null; }
       if (saved) return saved;
       return cameraFrom2D(ctx.view2d?.(), c.model.board.thickness, size()) || cameraFor(scene.box, aspect(), TOP);
     }
@@ -1670,7 +1670,7 @@ void main(){
       if (!cam || cam === savedCam || anim) return;
       savedCam = cam;
       const keep = {target: cam.target.slice(), dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov};
-      try { if (ctx.camera3d) ctx.camera3d(keep); else storeCamera(ctx, built.doc, keep); } catch { /* view state is best effort */ }
+      try { if (ctx.camera3d) ctx.camera3d(keep); else keep3d(ctx, built.doc, "cameras3d", keep); } catch { /* view state is best effort */ }
     }
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
@@ -1682,7 +1682,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -2348,7 +2348,7 @@ void main(){
     Object.assign(v, {command, refresh, close, stats, renderNow, invalidate, screenshot, doc: () => built.doc, visible, wantLayers, progress, pending: pendingText,
       // Test and automation hooks.
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
-      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt,
+      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
       edit: () => editCtrl, ensureEdit,

@@ -677,13 +677,20 @@ globalThis.WafflePCBAppearance = (() => {
       else it.keepoutRestrictions=next;
     }
   }
+  // How a part is mounted, as most of its copper pads are: "smd" or "through", or "" for unplated holes alone.
+  function mountOf(footprint,item){
+    const on=p=>p.layer||(p.drill>0?"Multi":"Top");
+    const copper=(footprint.pads||[]).filter(p=>p.kind!=="via"&&(p.drill>0?padPlated(p,item,on(p)):/^(Top|Bottom)$/.test(on(p))));
+    const through=copper.filter(p=>p.drill>0).length,surface=copper.length-through;
+    return surface&&surface>=through?"smd":through?"through":"";
+  }
   const PAD_DIM_FIELDS=Object.freeze(["drill","layer","slotLength","slotAngle","holeOnly","plated"]);
   function defaultSlotLength(pad){
     const d=pad.drill>0?pad.drill:.8,span=Math.max(pad.w||0,pad.h||0);
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,labelVisible,setLabelVisible,designatorState,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,paintRegions,shown,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,labelVisible,setLabelVisible,designatorState,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,paintRegions,shown,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,mountOf,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

@@ -437,7 +437,8 @@ for(const version of [1,2]){
 }
 // Options and reduced motion work without a DOM.
 assert.equal(V.isOpen(),false);assert.equal(V.command("fit"),false);assert.equal(V.stats(),null);
-assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c===V.DEFAULTS.mask),"green solder mask by default");
+assert.ok(V.MASKS.some(([n,c])=>n==="Green"&&c==="#0d5426"),"a green solder mask can be picked");
+assert.ok(!("mask" in V.DEFAULTS),"the mask colour is the board's, not one for every board");
 assert.equal(typeof V.reducedMotion(),"boolean");
 
 // A real viewer using a minimal surface and recording GL context. A hidden edit
@@ -763,6 +764,30 @@ async function viewerLifetime(){
       for(const [i,c] of [green,amber,lift(green),lift(amber)].entries())assert.ok(near(got[i][3],c),got[i]+" is not "+c);
       S2.assignStack(board,flex.id,"main");
       for(const x of shown(board))assert.ok(near(x[3],x[0]==="board"?green:lift(green)),"a board without coverlay keeps the mask colour: "+x);
+    }
+    // Each board is drawn in the solder mask colour of its own layer stack; one picked in the view stands for that board
+    // alone, and a colour an older version kept for every board is not used.
+    {
+      gl=mockGL(2).gl;
+      const S2=WaffleStackup,real=globalThis.localStorage;
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:()=>JSON.stringify({mask:"#123d8a"}),setItem(){},removeItem(){}}});
+      const make=(name,color)=>{const d=Waffle.sheet("pcb",name);d.outline=[[0,0],[40,0],[40,10],[0,10]];d.stackup=S2.preset(4);for(const l of d.stackup.layers)if(l.type==="Solder Mask"&&color)l.color=color;return d;};
+      const black=make("Black","#101010"),red=make("Red","#c01010"),plain=make("Plain"),session={localState:{},setView(x){this.localState={...this.localState,...x};}};
+      const openOn=(doc,more={})=>{const v=V.open({doc,document:()=>doc,stage:elt(),project:{...project,documents:[black,red,plain]},revision:()=>revision,...more});run(timers);run(frames);return v;};
+      const seen=v=>{v.renderNow();return v.scene().batches.flatMap(b=>b.instances).find(x=>x.kind==="board").rgba.slice(0,3).map(x=>Math.round(x*255));};
+      let a=openOn(black,{folder:()=>session});const b=openOn(red),c=openOn(plain);
+      assert.deepEqual([a,b,c].map(seen),[[16,16,16],[192,16,16],[13,84,38]]);
+      for(const l of black.stackup.layers)if(l.type==="Solder Mask")l.color="#e8eaed";
+      revision++;a.refresh();run(timers);run(frames);
+      assert.deepEqual(seen(a),[232,234,237],"a new colour in the layer stack shows");
+      a.setMask("#123d8a");
+      assert.deepEqual([a,b,c].map(seen),[[18,61,138],[192,16,16],[13,84,38]],"the colour picked in one view is for its board");
+      assert.deepEqual(session.localState.masks3d,{[black.id]:"#123d8a"},"kept in the folder's workspace state, not in the design");
+      assert.ok(!JSON.stringify(black).includes("#123d8a"));
+      a.close();run(timers);a=openOn(black,{folder:()=>session});assert.deepEqual(seen(a),[18,61,138],"and it is there when the view opens again");
+      a.setMask(null);assert.deepEqual(seen(a),[232,234,237],"until the layer stack's colour is chosen again");
+      for(const v of [a,b,c])v.close();run(timers);
+      Object.defineProperty(globalThis,"localStorage",{configurable:true,writable:true,value:real});
     }
     const previousHost=globalThis.WaffleNavHost;
     let completeGeometry;
