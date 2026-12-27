@@ -1188,7 +1188,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     // A part's entities depend on its definition too: each definition's copper print gets a small number
     // (kept with the definition while the library's version stands: a pass that starts again reads it once).
-    const B=c.builder=builder(doc,defs,!!cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
+    const B=c.builder=builder(doc,defs,cutouts),defPrints=new Map(),order=[],added=[],removed=[],pairs=[],seen=local?null:new Set();
     // The regions of a board of several stacks: another reading of them can give a hole other lands (WaffleLayers.holeLayers).
     const regions=WaffleLayers.regionsOf(doc),holed=i=>i?.kind==="via"||i?.kind==="pad"||i?.kind==="part";
     const idOf=c.idOf||=new WeakMap(),numbers=c.numbers||=new WeakMap(),libv=docv?.library;

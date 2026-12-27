@@ -8,7 +8,7 @@ namespace Waffle.Windows
 {
     static class Native
     {
-        public const uint GENERIC_READ = 0x80000000;
+        public const uint GENERIC_READ = 0x80000000, DELETE = 0x00010000;
         public const uint FILE_READ_ATTRIBUTES = 0x80;
         public const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, FILE_SHARE_DELETE = 4;
         public const uint OPEN_EXISTING = 3;
@@ -56,6 +56,10 @@ namespace Waffle.Windows
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out FILE_ID_INFO info, uint size);
+
+        public const int FileDispositionInfo = 4, FileDispositionInfoEx = 21;
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref int info, uint size);
 
         [DllImport("kernel32.dll")]
         public static extern uint GetFileType(SafeFileHandle handle);
