@@ -389,7 +389,7 @@ globalThis.WafflePCBEdit = (() => {
       case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
       case "note": case "closed": setOrDelete(i, key, !!value); return;
       case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
-      case "componentKind": setOrDelete(i, key, value !== "standard" && value); return;
+      case "componentKind": setOrDelete(i, key, (value !== "standard" || i.sourceRecord && i[key]) && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
       case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;

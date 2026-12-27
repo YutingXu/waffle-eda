@@ -1147,16 +1147,16 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   assert.deepEqual({...read.library[0].parameters}, {Tolerance: "1%"});
   assert.ok(read.notes.some(n => /Omitted paramitem/.test(n)), "a parameter without its component is noted");
 }
-// The writer keeps a part's parameters and layer, and two nets that differ only in what the format cannot hold stay two.
+// The writer keeps a part's parameters, kind and layer, and two nets that differ only in what the format cannot hold stay two.
 {
   const project = A.project("Names"), board = project.documents.find(d => d.kind === "pcb");
   project.library.push({id: "r", name: "R", prefix: "R", value: "", parameters: {Tolerance: "1%", Empty: ""}, footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}});
-  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}},
+  board.items.push({id: "r1", kind: "part", def: "r", ref: "R1", value: "1k", x: 10, y: 10, angle: 0, layer: "Mechanical 5", pinNets: {"1": "A|B"}, componentKind: "standardNoBom"},
     ...["A|B", "A\u00a6B", " A\u00a6B"].map((net, k) => ({id: "t" + k, kind: "track", layer: "Top", net, width: .2, points: [[1, 1 + k], [5, 1 + k]]})));
   R.store(board, project, {...R.create(), netClasses: {Pair: ["A|B", "A\u00a6B"]}});
   const file = X.exportBoard(project, board), back = WaffleIO.read(file.name, file.bytes), doc = back.documents[0], part = doc.items.find(i => i.kind === "part");
   assert.deepEqual({...back.library[0].parameters}, {Tolerance: "1%", Empty: ""});
-  assert.equal(part.layer, "Mechanical 5");
+  assert.equal(part.layer, "Mechanical 5"); assert.equal(part.componentKind, "standardNoBom");
   const nets = doc.items.filter(i => i.kind === "track").map(i => i.net);
   assert.deepEqual(nets, ["A\u00a6B_3", "A\u00a6B", "A\u00a6B_2"]);
   assert.equal(part.pinNets["1"], nets[0]);

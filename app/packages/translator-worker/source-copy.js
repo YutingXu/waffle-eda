@@ -201,6 +201,11 @@ globalThis.WaffleSourceCopy = (() => {
           const text = new TextDecoder().decode(raw);
           if (loaded.stepText !== text) throw Error("The bodyModels field changed. Its STEP bytes differ from the selected original.");
           asset.stepText = text;
+        } else if (raw && loaded?.zlib) {
+          // Text that is not UTF-8 stays packed, but not as Altium packs it.
+          const bytes = globalThis.WaffleImportFormats.stepBytes(loaded);
+          if (bytes.length !== raw.length || bytes.some((v,i)=>v !== raw[i])) throw Error("The bodyModels field changed. Its STEP bytes differ from the selected original.");
+          asset.zlib = loaded.zlib;
         }
       }
       return saved;
@@ -320,6 +325,8 @@ globalThis.WaffleSourceCopy = (() => {
       if(out.layer==="Top"&&!Object.hasOwn(saved,"layer"))out=without(out,new Set(["layer"]));
       if(!out.mirror&&saved?.mirror===false)out={...out,mirror:false};
       else if(out.mirror===false&&!Object.hasOwn(saved,"mirror"))out=without(out,new Set(["mirror"]));
+      // Earlier imports did not read the kind. One that was taken away since is stated as "standard" (pcb-edit.js).
+      if(out.componentKind&&!Object.hasOwn(saved,"componentKind"))out=without(out,new Set(["componentKind"]));
       return out;
     }
     // Earlier imports left a pour's own tracks without the pour's net.

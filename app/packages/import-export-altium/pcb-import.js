@@ -2075,6 +2075,7 @@ globalThis.WafflePCB = (() => {
       if(sourceRecord)part.item.sourceRecord=sourceRecord;
       if(yes(p.LOCKED))part.item.locked=true;
       if(!isLib){
+        const kind=R.componentKind(p);if(kind)part.item.componentKind=kind;
         // Fields of the component record Waffle has no place for, counted in the notes.
         if(LIBRARY_LINK.some(k=>p[k]))report("Components with Altium library links (source libraries, library reference, descriptions), which Waffle does not keep");
         if(unionIndex(p))part.item.unionId=unionOf(unionIndex(p));

@@ -229,6 +229,12 @@ async function run() {
   assert.deepEqual(records(savedDoc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]),
     records(doc).map(b=>[b.sourceRecord,b.shapeRecord,b.modelId]));
   assert.deepEqual(WaffleSourceCopy.prepare(savedDoc,stored.project.library,original,{provenance:stored.retained}).bytes,original);
+  // With the models loaded, one of them not UTF-8 text: that one is held packed, otherwise than Altium packs it.
+  const loaded=change=>({...savedDoc,bodyModels:savedDoc.bodyModels.map((m,i)=>{const bytes=fmt.stepBytes(doc.bodyModels[i]);return i?{...m,stepText:fmt.stepText(doc.bodyModels[i])}:{...m,zlib:fmt.stepZlib(change?.(bytes)||bytes)};})});
+  const copied=change=>WaffleSourceCopy.prepare(loaded(change),stored.project.library,original,{provenance:stored.retained}).bytes;
+  assert.notEqual(loaded().bodyModels[0].zlib,doc.bodyModels[0].zlib);
+  assert.deepEqual(copied(),original);
+  assert.throws(()=>copied(b=>b.with(b.length-1,b.at(-1)^1)),/STEP bytes differ from the selected original/);
   U.reset();
   const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
   const before = mark(), cache = V.meshFor(project, doc, 0, false), track = doc.items.find(i => i.kind === "track");
