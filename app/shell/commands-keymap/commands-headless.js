@@ -158,11 +158,10 @@ globalThis.WaffleCommandsHeadless = (() => {
   function guided(fn) {
     return (p, a) => {
       const G = need("WaffleGuides", "packages/pcb-editing/smart-guides.js"), doc = docOf(p, a), defs = defsOf(p);
-      const plan = fn(G, doc, defs, a), finish = finishing(p, doc);
+      const plan = fn(G, doc, defs, a);
       if (plan.locked?.length && !a.include_locked) fail("Locked objects would move: " + plan.locked.slice(0, 10).join(", ") + ". Pass include_locked or unlock them.");
       const done = G.applyPlan(doc, defs, plan);
       if (done.left.length && !done.moves.length) unmoved(done.why);
-      if (done.moves.length) finish();
       const {posts = [], shared} = plan;
       return moved(doc, done, plan.locked, [...new Set([...done.left, ...posts])], [...(done.left.length ? [done.why] : []), ...(posts.length ? ["locked objects stayed where they are"] : []),
         ...(shared ? ["objects between two locked ones share the room there evenly, not at the given gap"] : [])]);
@@ -177,23 +176,11 @@ globalThis.WaffleCommandsHeadless = (() => {
     try { return B.transform(doc, p, ids, op); } catch (e) { fail(e.message); }
   }
   const keptOf = plan => ({...(plan.kept.length && {kept: plan.kept.map(k => ({id: k.id, reason: WaffleBoardEdit.keptReason(k.why)}))}), ...(plan.dropped && {meander_records_dropped: plan.dropped})});
-  // What follows an edit on a board: teardrops, attached dimensions and mirrored definitions.
-  function settleBoard(p, doc) {
-    if (doc?.kind === "pcb" && globalThis.WaffleBoardEdit) try { WaffleBoardEdit.settle(doc, p, defsOf(p)); } catch { /* teardrops stay for DRC to report */ }
-  }
-  // Called before an edit; the function it returns ends the edit as the editor ends it: on a board what hangs off the
-  // objects follows them (settleBoard), on a sheet the linked channels follow their master, a locked copy too.
-  function finishing(p, doc) {
-    const CH = doc.channelGroups?.length ? need("WaffleSchChannels", "packages/schematic-authoring/channels.js") : null;
-    CH?.prepareSettle(doc);
-    return () => { settleBoard(p, doc); A().locks.automatic("synced", CH?.settle(p, doc, defsOf(p)) || []); };
-  }
   // rotate (by degrees) and mirror (by "x" or "y") on a schematic sheet.
   function transformSheet(p, a, by) {
-    const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic"), ids = new Set(targets(doc, a)), finish = finishing(p, doc);
+    const S = need("WaffleSchPlace", "packages/schematic-authoring/sch-place.js"), doc = docOf(p, a, "schematic"), ids = new Set(targets(doc, a));
     const {items, kept, refused, wired} = S.transformItems(doc, defsOf(p), ids, by, a.pivot, undefined, {split: !!a.split_wire, locked: !!a.include_locked});
     if (refused) unmoved(refused);
-    finish();
     const done = new Set(items.map(i => i.id)), turned = typeof by === "number", skipped = [...ids].filter(id => !done.has(id));
     return {document_id: doc.id, ...(turned ? {rotated: [...done], angle: by} : {mirrored: done.size, axis: by}), ...(turned || skipped.length ? {skipped} : {}),
       ...(kept.size ? {kept: [...kept]} : {}), ...(wired.some(x => x.kind === "wire") ? {split_wire: true} : {})};
@@ -672,9 +659,6 @@ globalThis.WaffleCommandsHeadless = (() => {
       // The parts of a sheet take their places together: their nets are judged on where all of them end up.
       for (const [sd, values] of poses)
         split = !!set(sd, values.keys(), "pose", undefined, {values, split: !!a.split_wire && values.size === 1}) || split;
-      for (const docId of touchedDocs) {
-        settleBoard(p, p.documents.find(x => x.id === docId));
-      }
       A().validate(p, {normalize: false});
       const warnings = [...poses].map(([sd, values]) => offGridWarning(sd, sd.items.filter(i => values.has(i.id)), defs)).filter(Boolean);
       return {document_id: scopedDoc ? scopedDoc.id : touchedDocs.size === 1 ? updated[0].document_id : null, updated, count: updated.length, ...(split ? {split_wire: true} : {}),
@@ -917,7 +901,6 @@ globalThis.WaffleCommandsHeadless = (() => {
         const AR = need("WaffleArrange", "packages/pcb-placement/arrange.js"), room = pick(a.room_id || fail("Give room_id.")), ids = Ro.contents(doc, room).map(i => i.id);
         if (!ids.length) fail("Room " + room.name + " has no components.");
         const r = AR.arrange(doc, defsOf(p), {ids, polygon: room.points, gap: a.gap, project: p});
-        settleBoard(p, doc);
         return {document_id: doc.id, room: room.id, moved: r.moved, failed: r.failed, locked: r.locked, moves: r.moves.slice(0, 200).map(m => ({id: m.id, ref: m.ref, to: m.to.map(v => round(v))}))};
       }
       const room = unlocked(pick(a.room_id || fail("Give room_id.")));
@@ -933,7 +916,6 @@ globalThis.WaffleCommandsHeadless = (() => {
       const plan = S.planSwap(doc, defsOf(p), targets(doc, a, {min: 2}), {anchor: a.anchor || "centroid", text: !!a.swap_text});
       if (!plan.ok) fail(plan.message);
       S.apply(p, plan);
-      settleBoard(p, doc);
       return {document_id: doc.id, message: plan.message, ops: plan.ops.length};
     }},
     swap_footprint: {run(p, a) {
@@ -945,7 +927,6 @@ globalThis.WaffleCommandsHeadless = (() => {
       const plan = S.planVariant(doc, defs, part.id, target, {project: p, ids: same});
       if (!plan.ok) fail(plan.message);
       S.apply(p, plan);
-      for (const d of p.documents) settleBoard(p, d);
       return {document_id: doc.id, message: plan.message, def_id: target, parts: same.length};
     }},
 
@@ -1010,19 +991,31 @@ globalThis.WaffleCommandsHeadless = (() => {
     const command = COMMANDS[name];
     return command.readWhen?.(args) || read.includes(name) ? "read" : "edit";
   }
+  // A command that edits is one change of the design (WaffleCommit). host.commit(change): how a host with a working copy
+  // of its own makes it; change takes the design to edit. Else the project given is changed where it stands.
+  // (A released design is judged by what the command did: a revision command may change it.)
+  const committed = project => change => {
+    const keeper = {...WaffleCommit.inPlace(project, WaffleProposal.changedDocuments),
+      released: ({was}) => WaffleProposal.editsRelease(was, project) ? WaffleRevisionRecord.message(was) : ""};
+    const {refused} = WaffleCommit.run(keeper, () => change(project));
+    if (refused) fail(refused.code === "locked" ? A().locks.headlessMessage(refused.items) : refused.reason);
+  };
   function run(project, name, args, host) {
     const operation = kind(name, args);
     if (!operation) fail("Unknown command " + name + ".");
-    if (!project || !Array.isArray(project.documents)) fail("Load the project first.");
     if (args?.expect_count != null && args.where == null) fail(UNUSED_COUNT);
-    const outer = active, L = A().locks, held = operation === "edit" && !outer ? L.held(project) : [];
+    const outer = active, L = A().locks;
+    let result;
+    const change = p => {
+      if (!Array.isArray(p?.documents)) fail("Load the project first.");
+      active.project = p;
+      result = COMMANDS[name].run(p, args || {}, host);
+    };
     active = {project, resolved: []};
     if (!outer) L.begin();
     if (args?.include_locked) L.automatic("asked");
     try {
-      let result = COMMANDS[name].run(project, args || {}, host);
-      const locked = L.refused(L.changes(held, project));
-      if (locked.length) fail(L.headlessMessage(locked)); // the project given is changed; the caller discards its copy
+      if (operation === "read" || outer) change(project); else (host?.commit || committed(project))(change);
       // The locked objects that went along with what moved did not stay, so they are not among the skipped.
       const followed = L.followed().map(i => i.id).filter(id => !(args?.include_locked && args.ids?.includes(id)));
       if (followed.length && !Array.isArray(result))

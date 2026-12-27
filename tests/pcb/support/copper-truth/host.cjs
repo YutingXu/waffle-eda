@@ -9,7 +9,7 @@ for (const name of ["model", "edit-summary", "undo-store"]) require(appFile(name
 require("../../../e2e/modules.cjs").load(root);
 // What the edit commands, scripts and the checks beside DRC load on top (mcp/board_runner.py names the same files).
 for (const name of ["component-match", "eco", "pcb-edit", "sch-author", "paste-plan", "edit-selection", "channels", "router", "teardrops",
-  "pour-manager", "auto-wire", "sch-harness", "sch-place", "atrium-api", "scripting", "dfm", "waivers", "diff", "drc-fixes",
+  "pour-manager", "auto-wire", "sch-harness", "sch-place", "proposal", "commit", "atrium-api", "scripting", "dfm", "waivers", "diff", "drc-fixes",
   "thermal", "legacy-command-contract", "commands-headless"]) require(appFile(name + ".js"));
 require(path.join(root, "mcp/svg-canvas.js"));
 const Native = require("../../../support/native-cad.cjs");

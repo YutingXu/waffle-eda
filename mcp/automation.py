@@ -176,7 +176,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting", "teardrops", "channels", "dynamic-symbol")  # the last three follow an edit
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -1948,7 +1948,7 @@ class Automation:
         path = publish_proposal(self.server.path.parent, prefix, data)
         return {"changes": head["ops"], "proposal_file": str(path), "proposal_version": head["version"], "bytes": len(data),
                 "sha256": _hash(data), "source_sha256": self.loaded[0], "edits": head["summary"],
-                "review": "In Waffle, open Project → AI integration → Review proposal.", **({"warnings": head["warnings"]} if head.get("warnings") else {})}
+                "review": "In Waffle, open Project → AI integration → Review proposal."}
 
     def write_project(self, tool, summary):
         if not self.allow_write:
@@ -1997,7 +1997,7 @@ class Automation:
                             folder.remove_if_same(pending.name, staged)
                     raise
                 self.loaded = None
-                warnings = list(head.get("warnings") or [])
+                warnings = []
                 backup = pending.with_name("backup-" + pending.name.removeprefix(".pending-"))
                 try:
                     folder.install_new(pending.name, backup.name)
@@ -3149,7 +3149,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "teardrops", "stackup", "board-shape-core"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -3174,13 +3174,13 @@ class Automation:
         return self.edited(tool, a, result)
 
     def tool_propose_placement(self, a):
-        return self.planned("propose_placement", "autoplace", ("autoplace", "teardrops"), a)
+        return self.planned("propose_placement", "autoplace", ("autoplace",), a)
 
     def tool_propose_routing(self, a):
         return self.planned("propose_routing", "route_plan", ("route-planner",), a)
 
     def tool_place_support_components(self, a):
-        return self.planned("place_support_components", "support_place", ("support-placement", "teardrops"), a)
+        return self.planned("place_support_components", "support_place", ("support-placement",), a)
 
     def tool_propose_planes(self, a):
         return self.planned("propose_planes", "plane_plan", ("plane-planner",), a)

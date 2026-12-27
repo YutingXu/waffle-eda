@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "sch-objects", "hierarchy", "sch-import", "pcb-pours", "pcb-import", "altium-rules", "source-file", "io",
-  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "commands-headless", "sch-similar"], {cfb: true});
+  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "proposal", "commit", "commands-headless", "sch-similar"], {cfb: true});
 const A = Waffle, S = WaffleSchSimilar;
 const crit = (o = {}) => ({sheet: "same", ...o});
 

@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-require("../../mcp/headless.js");
+require("../../app/kernel/transactions/commit.js"); require("../../mcp/headless.js");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of ["model","source-file","format-2-codec","format-2-units","format-2-values","format-2-model",
   "design-query-record","design-query-parser","design-query-geometry","design-query-context","design-query-index","design-query",

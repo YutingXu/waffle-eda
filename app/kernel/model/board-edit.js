@@ -250,7 +250,6 @@ globalThis.WaffleBoardEdit = (() => {
     const defs = new Map(project.library.map(d => [d.id, d])), plan = transformPlan(doc, defs, ids, op);
     if (plan.problem) throw Error(refusal(plan));
     const items = applyTransform(doc, project, plan, defs);
-    if (items.length) settle(doc, project, defs);
     return {items, plan};
   }
   const flip = (doc, project, ids, op) => transform(doc, project, ids, {...op, mirror: true}).items;

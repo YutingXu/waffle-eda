@@ -95,6 +95,15 @@ MODULES = ModuleTable({
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
     "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
+    # The one path for a change to a design, with what follows a change; the followers' code loads with a design that has
+    # the content (headless.js FOLLOW_MODULES).
+    "commit": _app("kernel/transactions/commit", "model", "revision-record", "proposal"),
+    "generic-definitions": _app("packages/library/generic-definitions", "commit", "layers"),  # hashing and digests generic-parts.js reads
+    "sheet-followers": _app("packages/schematic-authoring/sheet-followers", "commit"),
+    "board-followers": _app("packages/pcb-editing/board-followers", "commit"),
+    "commit-followers": (None, ("generic-definitions", "sheet-followers", "board-followers"), False),
+    "teardrops": _app("packages/pcb-editing/teardrops", "model", "rules", "router"),
+    "dynamic-symbol": _app("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
     "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
@@ -157,7 +166,7 @@ MODULES = ModuleTable({
     "variants": _app("packages/editor-tools/variants", "model"),
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
-    "core": (None, ("model", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
+    "core": (None, ("model", "commit-followers", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
     "parts": _app("packages/library/parts", "model"),
     "zip": _app("shared/encoding-crypto/zip"),
     "zipjs-deflate": _app("shared/encoding-crypto/vendor/zipjs-deflate"),
@@ -414,7 +423,7 @@ MODULES = ModuleTable({
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),
     "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "region-limits", "fanout", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
-    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
+    "api": _app("kernel/runtime/atrium-api", "model", "commit-followers", "rules", "proposal", "sch-appearance", "pcb-edit", "sch-place", optional=True),  # sch-appearance: setDocument sheet
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
@@ -1096,6 +1105,11 @@ class BoardRunner:
             raise ValueError("Invalid project JSON.")
         text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
+        if isinstance(head, dict) and (wanted := head.get("followModules")):
+            # Nothing was done yet: what follows the edit has to load first.
+            if set(wanted) <= set(modules):
+                raise ValueError("What follows this edit could not be loaded: " + ", ".join(wanted) + ".")
+            return self.headless(op, args, body, modules=(*modules, *wanted), timeout=timeout, memory=memory)
         if isinstance(head, dict) and (requested := head.pop("settlementModules", None)):
             deadline = time.monotonic() + (timeout or 60)
             while True:

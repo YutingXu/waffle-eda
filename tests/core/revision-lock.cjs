@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "atrium-api"]) require(appFile(name + ".js"));
+for (const name of ["model", "parts", "source-file", "format-2-codec", "format-2-upgrades", "format-2-units", "format-2-values", "format-2-model", "revision-store", "proposal", "commit", "atrium-api"]) require(appFile(name + ".js"));
 const A = Waffle, R = WaffleRevisionRecord, S = WaffleRevisionStore, P = WaffleProposal, {WaffleAPI} = globalThis;
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };

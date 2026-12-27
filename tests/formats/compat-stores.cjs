@@ -132,7 +132,7 @@ function load(files, extra = {}) {
 
 // ---- extension manifests: apiVersion 1 still loads; an unknown apiVersion is refused by name ------------------
 {
-  for (const f of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "keymap", "proposal", "atrium-api", "extension-host-worker", "extensions"])
+  for (const f of ["model", "parts", "spatial", "altium-rules", "rules", "connectivity", "zip", "keymap", "proposal", "commit", "atrium-api", "extension-host-worker", "extensions"])
     require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const X = WaffleExtensions, m = JSON.parse(fixture("extension-manifest-api1.json"));
   assert.equal(WaffleAPI.VERSION, 1, "this build provides extension API 1 (update docs/upgrading.md when it changes)");

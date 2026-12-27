@@ -9,7 +9,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 globalThis.performance ||= {now: () => Date.now()};
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "net-intent", "signals", "geometry", "connectivity",
   "pcb-draw", "component-classes", "query", "rules", "more-rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pcb-text", "bom", "zip",
-  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
+  "fab-outputs", "diagnostics", "drc-pours", "router", "teardrops", "pcb-edit", "component-swap", "legacy-command-contract", "proposal", "commit", "commands-headless", "board-marks", "logo-creator", "length-tuning"]) require(appFile(n + ".js"));
 const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, D = WafflePCBDraw, S = WaffleBoardShape;
 const clone = v => JSON.parse(JSON.stringify(v)), GRID = .5;
 let passed = 0;
@@ -275,7 +275,7 @@ test("a flipped exposed-copper mark is in the bottom Gerbers and clears a pour",
   refill(); assert.deepEqual(verify(), [], "the refilled pour clears it");
 });
 // ---------------------------------------------------------------- plain moves (issue 621)
-for (const n of ["edit-selection", "rooms", "smart-guides", "drag-reroute", "proposal", "atrium-api"]) require(appFile(n + ".js"));
+for (const n of ["edit-selection", "rooms", "smart-guides", "drag-reroute", "atrium-api"]) require(appFile(n + ".js"));
 const STEP = [3.5, -1.25];
 const near = (a, b, what) => assert.deepEqual(JSON.parse(JSON.stringify(a, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), JSON.parse(JSON.stringify(b, (_, v) => typeof v === "number" ? +v.toFixed(5) + 0 : v)), what);
 test("a move gives every kind the fields the shared transform gives it", () => {

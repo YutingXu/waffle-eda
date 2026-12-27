@@ -6,7 +6,7 @@
 // Length Manager measured pad to pad with vias from copper centre to copper centre.
 const assert = require("node:assert/strict");
 for (const m of ["model", "parts", "stackup", "impedance", "altium-rules", "net-intent", "signals", "rules", "timing-vision", "length-tuning", "dfa", "constraints"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-require("../../mcp/headless.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js"); require("../../mcp/headless.js");
 const R = WaffleRules, L = WaffleLength, K = WaffleConstraints, S = WaffleStackup;
 const close = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-4, (m || "") + " " + a + " differs from " + b);
 

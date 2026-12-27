@@ -1907,37 +1907,26 @@ globalThis.WaffleAPI = (() => {
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
     const steps = [];
     let readOnly = false; // an edit was refused because the open revision is read-only
-    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object or
-    // a locked revision.
-    // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
-    function restore(before) {
-      for (const key of Object.keys(p)) delete p[key];
-      Object.assign(p, JSON.parse(before));
-    }
-    function step(fn, done) {
-      if (globalThis.WaffleRevisionRecord.blocked(p)) {
-        readOnly = true;
-        host.info(globalThis.WaffleRevisionRecord.message(p));
-        return false;
-      }
-      const before = JSON.stringify(p), held = A.locks.held(p);
+    // One commit as in the editor (WaffleCommit): whole, or not at all on an error or (false, with the reason) for a
+    // locked object or a locked revision.
+    const keeper = globalThis.WaffleCommit.inPlace(p, globalThis.WaffleProposal.changedDocuments);
+    function step(fn, touched, scope, done) {
       A.locks.begin();
-      try { fn(); } catch (e) {
-        restore(before);
-        if (!globalThis.WaffleRevisionRecord.refused(e)) throw e;
-        host.info(e.message);
+      const {refused} = globalThis.WaffleCommit.run(keeper, fn, {touched, doc: documentById(p, current), documents: scope?.documents?.length ? scope.documents : [current],
+        scoped: !!scope, items: scope?.items});
+      if (refused) {
+        if (refused.code === "revision") readOnly = true;
+        host.info(refused.reason);
         return false;
       }
-      const locked = A.locks.refused(A.locks.changes(held, p));
-      if (locked.length) { restore(before); host.info(A.locks.message(locked)); return false; }
       rev++; done();
     }
     const host = {
       project: () => p, documentId: () => current, revision: () => rev, selection: () => selection,
       select: ids => { selection = [...ids]; },
       activate: id => { current = id; },
-      edit: (fn, label = "Edit") => step(fn, () => steps.push(label)),
-      amend: (fn, label = "Edit") => step(fn, () => { steps[steps.length - 1] += " + " + label; }),
+      edit: (fn, label = "Edit", touched, scope) => step(fn, touched, scope, () => steps.push(label)),
+      amend: (fn, label = "Edit", touched, scope) => step(fn, touched, scope, () => { steps[steps.length - 1] += " + " + label; }),
       info: options.info || (() => {}),
       units: () => p.units
     };

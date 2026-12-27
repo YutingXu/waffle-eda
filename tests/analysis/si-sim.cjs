@@ -184,7 +184,7 @@ function ideal(rs, rl, o = {}) {
 // ------------------------------------------------------------------ the engine on synthetic and routed boards
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of ["model", "parts", "spatial", "altium-rules", "stackup", "viastack", "query", "polygon-pour", "rules", "connectivity", "keymap", "proposal", "variants", "bom",
-  "impedance", "field-solver", "via-stubs", "atrium-api", "extension-host-worker", "extensions"]) require(appFile(f + ".js"));
+  "impedance", "field-solver", "via-stubs", "commit", "atrium-api", "extension-host-worker", "extensions"]) require(appFile(f + ".js"));
 require("../../app/extensions/manifests.js");
 const BOARD = require("../fixtures/si/board.cjs");
 

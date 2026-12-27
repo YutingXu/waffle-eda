@@ -332,7 +332,6 @@ globalThis.WaffleSchAuthor = (() => {
     if (a.rotation != null && !num(a.rotation)) fail("rotation is in degrees.");
     const defs = defsOf(p);
     globalThis.WafflePCBEdit.applyField(doc, p, [part.id], "pose", {x: round(x), y: round(y), ...(a.rotation != null ? {angle: round(((a.rotation % 360) + 360) % 360)} : {})}, defs);
-    globalThis.WaffleBoardEdit.settle(doc, p, defs);
     return {id: part.id, document_id: doc.id, ref: part.ref, at: [part.x, part.y], rotation: part.angle || 0};
   }
   function deleteItems(p, a) {
@@ -361,10 +360,7 @@ globalThis.WaffleSchAuthor = (() => {
       if (!targets.length) continue;
       const own = CH?.linkedOwners(d, targets)[0];
       if (own) fail(own.channel.label + " is a linked channel and follows its master. Delete the object in the master channel. Only the editor can unlink " + own.channel.label + ".");
-      CH?.prepareSettle(d);
       const {pruned} = globalThis.WaffleEditSelection.remove(p, d, defs, targets);
-      globalThis.WaffleBoardEdit.settle(d, p, defs);
-      CH?.settle(p, d, defs);
       removed.push(...targets.map(i => row(d, i)), ...pruned.map(i => row(d, i)));
     }
     return {removed, ...(hit ? Q.resolved([hit]) : {})};

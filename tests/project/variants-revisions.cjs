@@ -9,7 +9,7 @@ for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messa
   "board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "kicad-schematic", "ipc2581", "panel",
   "waivers", "drc-waivers", "output-jobs", "release", "sch-objects", "hierarchy", "sch-appearance", "diff",
   "legacy-command-contract", "commands-headless", "source-file", "sexpr", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
-  "format-2-values", "format-2-model", "revisions", "proposal", "atrium-api", "scripting"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "format-2-values", "format-2-model", "revisions", "proposal", "commit", "atrium-api", "scripting"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, V = WaffleVariants, RV = WaffleRevisions;
 const example = () => WaffleParts.example();
 const part = (doc, ref) => doc.items.find(i => i.kind === "part" && i.ref === ref);

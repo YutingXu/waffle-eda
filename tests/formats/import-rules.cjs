@@ -490,7 +490,7 @@ for(const side of [1,2]){
 }
 
 for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-require("../../mcp/headless.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js"); require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
   const ans=WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
   const split=ans.indexOf("\n");return {head:JSON.parse(ans.slice(0,split)),project:JSON.parse(ans.slice(split+1))};

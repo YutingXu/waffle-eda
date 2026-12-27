@@ -227,7 +227,7 @@ for (const design of [nativeCAD("sample-sensor"),nativeCAD("signal-board"),nativ
 // rule set, a class name, a board rule set) leaves every other view as it was, to the byte; an edit of a shared rule
 // changes that rule there and nothing else.
 {
-  for (const f of ["board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups", "legacy-command-contract", "commands-headless", "panel", "drawing"])
+  for (const f of ["board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups", "legacy-command-contract", "proposal", "commit", "commands-headless", "panel", "drawing"])
     require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const FP = WaffleFabPresets, FF = WaffleFabProfiles, H = WaffleCommandsHeadless, Q = WaffleDesignQueryRecord, {declared} = require("../support/declared-edit.cjs");
   const J = JSON.stringify, body = list => list.map(({id, ...r}) => r);

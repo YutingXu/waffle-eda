@@ -9,7 +9,7 @@ const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-harness", "hierarchy", "pcb-appearance", "stackup", "viastack",
   "wire-edit", "auto-wire", "edit-selection", "sch-place", "sheet-sync", "paste-special", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",
   "query-fields", "calculators", "calculation-helpers", "calculation-records", "calculation-graph", "calculation-design", "calculations", "numeric-fields",
-  "legacy-command-contract", "commands-headless", "erc", "proposal", "atrium-api", "ai"]);
+  "legacy-command-contract", "commands-headless", "erc", "proposal", "commit", "atrium-api", "ai"]);
 let AI;
 globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
 load(["ai-service"]);
