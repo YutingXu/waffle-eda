@@ -506,8 +506,14 @@ globalThis.WaffleSI = (() => {
     }
     return out;
   }
-  // The span of a via (indexes into the copper keys).
-  const viaSpan = (i, order, last) => {
+  // The span of a via (indexes into the copper keys), as narrow as the layers it meets in its board region
+  // (WaffleLayers.holeLayers; regions: those of the board, or null).
+  const spanIn = (i, part, order, regions, span) => {
+    const here = globalThis.WaffleLayers.holeLayers(i, part, null, regions);
+    return here ? here.length ? [order.get(here[0]), order.get(here.at(-1))] : [0, -1] : span;
+  };
+  const viaSpan = (i, order, last, regions) => spanIn(i, null, order, regions, authoredSpan(i, order, last));
+  const authoredSpan = (i, order, last) => {
     if (!i.fromLayer && !i.toLayer) return [0, last];
     const a = order.get(i.fromLayer), b = order.get(i.toLayer);
     return a == null || b == null ? [0, last] : [Math.min(a, b), Math.max(a, b)];
@@ -578,16 +584,16 @@ globalThis.WaffleSI = (() => {
       }
     };
   }
-  function holesOf(i, doc, defs, last, order) {
-    if (i.kind === "via" && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: viaSpan(i, order, last), via: true}];
-    if (i.kind === "pad" && i.drill > 0 && i.plated !== false && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2, span: [0, last]}];
+  function holesOf(i, doc, defs, last, order, regions) {
+    if (i.kind === "via" && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: (+i.diameter || .6) / 2, span: viaSpan(i, order, last, regions), via: true}];
+    if (i.kind === "pad" && i.drill > 0 && i.plated !== false && Number.isFinite(i.x)) return [{id: i.id, net: i.net || "", at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2, span: spanIn(i, null, order, regions, [0, last])}];
     if (i.kind !== "part") return null;
     // The lands of the footprint the part is placed with (one of several, by its footprintName).
     const fp = (globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def))?.footprint, A = globalThis.Waffle;
     let out = null;
     if (fp && A?.world) for (const p of fp.pads || []) if (p.drill > 0 && p.plated !== false) {
       const net = own(i.pinNets, p.number) ? i.pinNets[p.number] : "";
-      if (net) (out ??= []).push({id: i.id, net, at: A.world([p.x, p.y], i), r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2, span: [0, last], pad: p.number});
+      if (net) (out ??= []).push({id: i.id, net, at: A.world([p.x, p.y], i), r: Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2, span: spanIn(p, i, order, regions, [0, last]), pad: p.number});
     }
     return out;
   }
@@ -622,7 +628,7 @@ globalThis.WaffleSI = (() => {
         for (let k = from; k < segs.length; k++) { segs[k].n = k; push(byNet, segs[k].net, segs[k]); }
         continue;
       }
-      const hs = holesOf(i, doc, defs, last, order);
+      const hs = holesOf(i, doc, defs, last, order, F.regions);
       if (hs) for (const h of hs) {
         if (h.via) { vias.push(h); push(viasByNet, h.net, h); }
         holes.push(h); push(holesByNet, h.net, h);
@@ -1952,14 +1958,14 @@ globalThis.WaffleSI = (() => {
         grid(list);
         hcells = new Map(); hOf = new Map();
         for (const i of list) {
-          const hs = holesOf(i, doc, defs, last, order);
+          const hs = holesOf(i, doc, defs, last, order, facts.regions);
           // (a part or a pad without plated holes is kept as such too, as a net's context asks for it)
           if (hs || i.kind === "part" || i.kind === "pad") hOf.set(i.id, {item: i, hs});
           if (hs) for (const h of hs) holeCells(h, key => push(hcells, key, h));
         }
       };
       // An object's plated holes (holesOf), as kept.
-      Bd.holes = i => { const e = hOf.get(i.id); return e && e.item === i ? e.hs : holesOf(i, doc, defs, last, order); };
+      Bd.holes = i => { const e = hOf.get(i.id); return e && e.item === i ? e.hs : holesOf(i, doc, defs, last, order, facts.regions); };
       // An edited object: what it was taken out by its id, what it is (item, its holes hs) put in.
       Bd.edit = (id, item, hs) => {
         const t = trackOf(id);
@@ -2182,7 +2188,7 @@ globalThis.WaffleSI = (() => {
         else if (k != null) { for (const [bit, f] of [[SEG, "segs"], [XT, "xks"]]) if (bits & bit) { let ks = (N[f] ??= new Map()).get(id); if (!ks) N[f].set(id, ks = new Set()); ks.add(k); } }
         else (N.stale ??= new Map()).set(id, (N.stale.get(id) || 0) | bits);
       };
-      const partial = v => { const sp = viaSpan(v, order, last); return !(sp[0] === 0 && sp[1] === last); };
+      const partial = v => { const sp = viaSpan(v, order, last, facts.regions); return !(sp[0] === 0 && sp[1] === last); };
       const viaTouched = (v, bits = VIA) => touch(v.net || "", v.id, bits);
       const isVia = i => i.kind === "via" && Number.isFinite(i.x);
       const viaHole = v => ({at: [v.x, v.y], r: (+v.diameter || .6) / 2});
@@ -2194,7 +2200,7 @@ globalThis.WaffleSI = (() => {
       function describe(x) {
         const i = x.item, d = {id: x.id ?? i.id, kind: i.kind, net: i.net || "", segs: null, holes: null, cap: null, drawn: null, obs: null, obsBox: null};
         if (i.kind === "track" && analysed(i, order)) d.segs = segmentsOf(i, order, 0, []).map(s => ({...s, item: null, a: s.a.slice(), b: s.b.slice()}));
-        d.holes = holesOf(i, doc, defs, last, order);
+        d.holes = holesOf(i, doc, defs, last, order, facts.regions);
         d.cap = capOf(i);
         if (drawnOf(i)) d.drawn = {layer: i.layer, box: pointsBox(i.points)};
         if (sugs.size && RP?.itemObstacles) {
@@ -2525,7 +2531,7 @@ globalThis.WaffleSI = (() => {
       // A partial via is read with every partial via of its net it can join in a chain (hdiChains:
       // spans that meet, and within the staggered reach), found from it step by step. A net whose
       // partial vias pass hdiChains' limit, or come back under it, has every via read again.
-      const spanOf = v => viaSpan(v, order, last), partials = own.v.filter(v => { const sp = spanOf(v); return !(sp[0] === 0 && sp[1] === last); });
+      const spanOf = v => viaSpan(v, order, last, facts.regions), partials = own.v.filter(v => { const sp = spanOf(v); return !(sp[0] === 0 && sp[1] === last); });
       if (N.partials !== undefined && (N.partials > 400) !== (partials.length > 400)) for (const v of own.v) mine.via.add(v);
       if (partials.length <= 400) {
         const todo = partials.filter(v => mine.via.has(v)), joined = new Set(todo);

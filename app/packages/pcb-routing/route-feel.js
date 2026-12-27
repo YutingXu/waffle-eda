@@ -368,13 +368,15 @@ globalThis.WaffleRouteFeel = (() => {
   const layerIdx = l => WaffleLayers.index(l);
   const viaSpan = v => WaffleLayers.copperSpan(v);
   const padLayer = (pad, part) => WaffleLayers.padLayer(part, pad);
-  // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label}.
+  // Pads near p (within r + 6 mm): {at, w, h, angle, id, net, layer, label, here?}.
   function pads(p, r) {
     const h = host(), A = globalThis.Waffle; if (!h || !A) return [];
-    const d = h.doc(), defs = h.defs(), view = h.view(), out = [];
+    const d = h.doc(), defs = h.defs(), view = h.view(), out = [], regions = WaffleLayers.regionsOf(d);
+    // The layers a hole has lands on where its board region lacks others, for the filter.
+    const on = (pad, part) => { const here = WaffleLayers.holeLayers(pad, part, d, regions); return here && {here}; };
     const near = view.query ? view.query(d, defs, [p[0] - r - 6, p[1] - r - 6, p[0] + r + 6, p[1] + r + 6]) : d.items;
     for (const i of near) {
-      if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .6, h: i.h || i.diameter || .6, angle: i.angle || 0, id: i.id, net: i.net ?? "", layer: padLayer(i, null), label: "Pad"});
+      if (i.kind === "pad") out.push({at: [i.x, i.y], w: i.w || i.diameter || .6, h: i.h || i.diameter || .6, angle: i.angle || 0, id: i.id, net: i.net ?? "", layer: padLayer(i, null), label: "Pad", ...on(i, null)});
       else if (i.kind === "part") {
         const def = globalThis.WafflePCBAppearance.readDefinition(defs, i.def, d, i); if (!def?.footprint) continue;
         for (const pin of A.pins(i, def, "pcb")) {
@@ -382,7 +384,7 @@ globalThis.WaffleRouteFeel = (() => {
           const w = +pin.w || +pin.size || +pin.diameter || .6, hh = +pin.h || +pin.size || +pin.diameter || .6;
           const angle = WafflePCBAppearance.padTurn(pin, i);
           out.push({at: pin.at, w, h: hh, angle, id: i.id, net: i.pinNets?.[pin.number] ?? pin.net ?? "", layer: padLayer(pin, i),
-            label: "Pad " + (i.ref || "") + (pin.number != null ? "." + pin.number : "")});
+            label: "Pad " + (i.ref || "") + (pin.number != null ? "." + pin.number : ""), ...on(pin, i)});
         }
       }
     }
@@ -398,6 +400,7 @@ globalThis.WaffleRouteFeel = (() => {
     return c => {
       if (!nets.has(c.net ?? "")) return false;
       if (!layer) return true;
+      if (c.here && !c.here.includes(layer)) return false;
       if (c.span) return li < 0 || (c.span[0] <= li && li <= c.span[1]);
       return !c.layer || c.layer === "Multi" || c.layer === layer;
     };
@@ -426,17 +429,18 @@ globalThis.WaffleRouteFeel = (() => {
   function objects(p, r, sp, padList) {
     const h = host(), d = h.doc(), defs = h.defs(), view = h.view(), out = [], hidden = h.hiddenLayers?.();
     const visible = i => (!h.selectable || h.selectable(i)) && (!hidden || i.kind === "part" || !i.layer || i.layer === "Multi" || !hidden.has(i.layer));
-    const add = (q, kind, id, net, layer, label, span = null) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, span, dist: e}); };
+    const regions = WaffleLayers.regionsOf(d);
+    const add = (q, kind, id, net, layer, label, span = null, here = null) => { const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e <= r) out.push({point: [q[0], q[1]], kind, id, net: net ?? "", layer, label, span, here, dist: e}); };
     const items = view.query ? view.query(d, defs, [p[0] - r, p[1] - r, p[0] + r, p[1] + r]) : d.items;
     for (const i of items) {
       if (!visible(i)) continue;
-      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via", viaSpan(i)); }
+      if (i.kind === "via") { if (sp.vias !== false) add([i.x, i.y], "via", i.id, i.net, "Multi", "Via", viaSpan(i), WaffleLayers.holeLayers(i, null, d, regions)); }
       else if (i.kind === "track") {
         if (sp.tracks === false || !i.points?.length) continue;
         i.points.forEach((q, k) => add(q, k === 0 || k === i.points.length - 1 ? "track-end" : "track", i.id, i.net, i.layer, k === 0 || k === i.points.length - 1 ? "Track end" : "Track vertex"));
       }
     }
-    if (sp.pads !== false) for (const pad of padList || pads(p, r)) if (!hidden?.has?.(pad.layer)) add(pad.at, "pad", pad.id, pad.net, pad.layer, pad.label + " · centre");
+    if (sp.pads !== false) for (const pad of padList || pads(p, r)) if (!hidden?.has?.(pad.layer)) add(pad.at, "pad", pad.id, pad.net, pad.layer, pad.label + " · centre", null, pad.here);
     return out;
   }
   // Nearest point on a visible same-net, same-layer track segment (for clean T-junctions).
@@ -537,7 +541,7 @@ globalThis.WaffleRouteFeel = (() => {
     const q = c.pointer || p, A = globalThis.Waffle; let best = null;
     for (const i of c.view.query?.(c.doc, c.defs, [q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3]) || []) {
       if (i.kind === "pad") {
-        if (i.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(i, null, c.opts))) continue;
+        if (i.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(i, null, c.opts, c.doc))) continue;
         const w = +i.w || +i.size || +i.diameter || .8, h = +i.h || +i.size || +i.diameter || .8;
         const a = -(i.angle || 0) * Math.PI / 180, dx = q[0] - i.x, dy = q[1] - i.y;
         const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);
@@ -546,7 +550,7 @@ globalThis.WaffleRouteFeel = (() => {
       }
       if (i.kind !== "part") continue;
       for (const pin of A.pins(i, c.defs.get(i.def), "pcb")) {
-        if (pin.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(pin, i, c.opts))) continue;
+        if (pin.hidden || (globalThis.WaffleCanvas?.canContact && !globalThis.WaffleCanvas.canContact(pin, i, c.opts, c.doc))) continue;
         const w = +pin.w || +pin.size || +pin.diameter || .8, h = +pin.h || +pin.size || +pin.diameter || .8;
         const a = -WafflePCBAppearance.padTurn(pin, i) * Math.PI / 180, dx = q[0] - pin.at[0], dy = q[1] - pin.at[1];
         const u = dx * Math.cos(a) - dy * Math.sin(a), v = dx * Math.sin(a) + dy * Math.cos(a), d = Math.hypot(dx, dy);

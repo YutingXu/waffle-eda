@@ -14,7 +14,7 @@
 const D = "./support/copper-truth/", B = require(D + "boards.cjs"), R = require(D + "relations.cjs"), V = require(D + "variants.cjs"), O = require(D + "others.cjs"), C = require(D + "corpus.cjs");
 const {faults} = require(D + "known-faults.json");
 const args = process.argv.slice(2), arg = name => { const a = args.find(x => x === "--" + name || x.startsWith("--" + name + "=")); return a && (a.split("=")[1] ?? true); };
-const ONE = +arg("seed") || 0, FROM = +arg("from") || 0, LONG = arg("long"), LAST = ONE || FROM + (LONG ? +LONG || 600 : 48), WAYS = 4;
+const ONE = +arg("seed") || 0, FROM = +arg("from") || 0, LONG = arg("long"), LAST = ONE || FROM + (LONG ? +LONG || 600 : 54), WAYS = 4;
 
 const id = f => `${f.relation} ${f.consumer} ${f.says}`;
 for (const k of faults) k.is = new RegExp("^(?:" + k.says + ")$");

@@ -266,8 +266,23 @@ async function noCopper() {
   assert.ok(read.has("pours"), "a reader of the worker's copper is seen");
 }
 
+// A board of several stacks: the worker has the reader of its regions, and answers for a hole by the stack it lies in.
+async function regions() {
+  const p = structuredClone(project("scopes")), board = p.documents[0], x = board.items.filter(i => i.kind === "via").map(i => i.x).sort((a, b) => a - b), far = 1e4, seam = x[x.length >> 1] + .01;
+  const at = (id, a, b) => ({id: "r-" + id, name: id, stack: id, points: [[a, -far], [b, -far], [b, far], [a, far]]});
+  const W = pair({}); await W.each(async w => { await w.open(p); await w.ask("query-search", {query: "net where length > 1 mm", documentId: board.id, limit: 1, fields: []}); });
+  const S = W.packed.G.WaffleStackup, stack = S.preset(4); delete stack.derived;
+  stack.substacks = [{id: "flex", name: "flex", flex: true, layers: S.flexLayers(["Inner 1", "Inner 2"], stack.layers.filter(S.isCopper))}];
+  board.stackup = {...stack, regions: [at("main", -far, seam), at("flex", seam, far)]};
+  await W.each(w => w.open(p)); await W.check(p, board, true, "a board of several stacks");
+  assert.ok(![...W.seen.failed].some(e => /not loaded|regions/.test(e)), [...W.seen.failed].join("; "));
+  const {G} = W.packed, doc = G.WaffleUndoStore.root().documents[0], lands = doc.items.filter(i => i.kind === "via").map(i => G.WaffleLayers.holeLayers(i, null, doc));
+  assert.ok(lands.includes(null) && lands.some(l => l?.join() === "Inner 1,Inner 2"), "vias on both sides of the seam");
+}
+
 require("../support/async-suite.cjs")(async () => {
   await noCopper();
+  await regions();
   await everyKind();
   await caches();
   await work();

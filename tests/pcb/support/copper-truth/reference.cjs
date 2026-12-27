@@ -90,26 +90,30 @@ function insideOf(s) {
 
 // ---------------------------------------------------------------- things
 // Everything of the board that is copper or a hole, from its items and its parts' footprints; poured copper is `areas`.
-function things(items, library, inner) {
+// split: the board's rigid part, with every layer, and its flex part, with the inner ones (boards.cjs). A drill makes a hole
+// in the part its centre is in, and on the line between them in the one with more layers: no land or wall is outside its layers.
+function things(items, library, inner, split = null) {
   const out = [], copper = copperOf(inner), defs = new Map(library.map(d => [d.id, d]));
   const span = (from, to) => copper.slice(copper.indexOf(keyOf(from)), copper.indexOf(keyOf(to)) + 1);
+  const box = split && [Math.min(...split.flex.map(q => q[0])), Math.min(...split.flex.map(q => q[1])), Math.max(...split.flex.map(q => q[0])), Math.max(...split.flex.map(q => q[1]))];
+  const drilled = (x, y) => split && x > box[0] && x < box[2] && y > box[1] && y < box[3] ? copper.slice(1, -1) : copper;
   // A land no wider than the hole is drilled away: a film may draw it (`drawn`), and the wall of a plated hole is the
   // copper there (`barrel`), as on a layer with no land at all, and beside a land that leaves a part of the hole out.
   const covers = (land, hole) => land.length && rim(hole).every(q => land.some(s => pointGap(...q, s) <= 1e-9));
   function pad(p, id, what, net, layer, x, y, angle) {
-    const key = keyOf(layer), layers = {}, drawn = {}, bare = p.plated === false && p.drill >= Math.min(p.w, p.h);
-    for (const l of key === "Multi" ? copper : copper.filter(c => c === key)) {
+    const key = keyOf(layer), layers = {}, drawn = {}, bare = p.plated === false && p.drill >= Math.min(p.w, p.h), there = p.drill > 0 ? drilled(x, y) : copper;
+    for (const l of key === "Multi" ? there : there.filter(c => c === key)) {
       const land = {...p, ...p.padStack?.[l]}, size = Math.min(land.w, land.h);
       if (size > 0) (size > p.drill || !p.drill ? layers : drawn)[l] = [padShape(land, x, y, angle)];
     }
-    const hole = p.drill > 0 ? {shape: holeShape(p, x, y, angle), plated: p.plated !== false, layers: copper} : null;
-    const barrel = hole?.plated ? Object.fromEntries(copper.filter(l => !covers(layers[l] || [], hole.shape)).map(l => [l, [hole.shape]])) : {};
+    const hole = p.drill > 0 ? {shape: holeShape(p, x, y, angle), plated: p.plated !== false, layers: there} : null;
+    const barrel = hole?.plated ? Object.fromEntries(there.filter(l => !covers(layers[l] || [], hole.shape)).map(l => [l, [hole.shape]])) : {};
     out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, drawn, barrel, hole, at: [x, y]});
   }
   function via(v, id, what, net, x, y) {
-    const on = span(v.fromLayer || "Top", v.toLayer || "Bottom"), layers = {}, drawn = {}, shape = {k: "circle", x, y, r: v.drill / 2};
+    const all = span(v.fromLayer || "Top", v.toLayer || "Bottom"), on = all.filter(l => drilled(x, y).includes(l)), layers = {}, drawn = {}, shape = {k: "circle", x, y, r: v.drill / 2};
     for (const l of on) { const size = v.padStack?.[l]?.diameter ?? v.diameter; if (size > 0) (size > v.drill ? layers : drawn)[l] = [{k: "circle", x, y, r: size / 2}]; }
-    out.push({id, what: (on.length < copper.length ? "blind " : "") + what, net: net || "", layers, drawn, barrel: Object.fromEntries(on.filter(l => !layers[l]).map(l => [l, [shape]])), hole: {shape, plated: true, layers: on}, at: [x, y]});
+    out.push({id, what: (all.length < copper.length ? "blind " : "") + what, net: net || "", layers, drawn, barrel: Object.fromEntries(on.filter(l => !layers[l]).map(l => [l, [shape]])), hole: {shape, plated: true, layers: on}, at: [x, y]});
   }
   for (const i of items) {
     if (i.kind === "track") out.push({id: i.id, what: "track", net: i.net || "", layers: {[keyOf(i.layer)]: strokes(i.points, i.width)}, at: i.points[0]});

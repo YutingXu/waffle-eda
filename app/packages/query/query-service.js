@@ -540,16 +540,16 @@ globalThis.WaffleQueryService = (() => {
         // Mask and paste rules are no DRC check: they win the pad and via openings the export settles by them on a face.
         const openings = (stored.type === "solderMask" || stored.type === "pasteMask") && G.WaffleMaskOpenings;
         if (openings) {
-          const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find;
-          const decides = (item,parent,faces) => !!find && faces.some(face =>
+          const PCB = G.WafflePCBAppearance, paste = stored.type === "pasteMask", find = openings.rulesFor(doc,project,paste ? "paste" : "solder").find, regions = WaffleLayers.regionsOf(doc);
+          // (Paste is printed where the pad is, and a mask rule also covers or opens a land in a coverlay.)
+          const decides = (item,parent) => !!find && openings.facesIn(paste ? null : openings.regionOf(regions,item,parent),item,parent,true).some(([face]) =>
             (item.kind === "via" ? openings.via(item,null,face) : openings.pad(item,parent,face)) && find(item,parent,face)?.id === ruleId);
           for (const item of doc.items) {
-            if (item.kind === "via" && !paste && decides(item,null,openings.FACES)) remember(winners,item);
+            if (item.kind === "via" && !paste && decides(item,null)) remember(winners,item);
             const parent = item.kind === "part" ? item : null;
             const pads = parent ? PCB.readDefinition(defs,item.def,doc,item)?.footprint?.pads || [] : item.kind === "pad" ? [item] : [];
             pads.forEach((pad,padIndex) => {
-              const layer = WaffleLayers.padLayer(parent,pad);
-              if (!(paste && pad.drill > 0) && decides(pad,parent,openings.padFaces(layer,pad.drill,WaffleLayers.index(layer) >= 0)))
+              if (!(paste && pad.drill > 0) && decides(pad,parent))
                 remember(winners,parent ? {id:parent.id,kind:"pad",parent,padIndex} : item);
             });
           }

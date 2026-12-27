@@ -90,7 +90,7 @@ DELEGATES = {
             "app/packages/pcb-autorouter/autorouter.js": (("eachCopper", "pad"), "padPlanes"),
             "app/shell/canvas-host/canvas-board-batches.js": (("batchPad",), "hasPadRows"),
             "app/shell/canvas-host/canvas-gpu.js": (("stacked",), "hasPadRows")},
-    "G09": {"app/packages/dfm-dfa/dfm.js": (("maskCandidates",), "maskSeeds"), FAB: (("analyse",), "maskSeeds")},
+    "G09": {"app/packages/dfm-dfa/dfm.js": (("maskCandidates",), "seedsIn"), FAB: (("analyse",), "seedsIn")},
 }
 ROWS = {
     "G01": {MODEL: "", "app/packages/pcb-routing/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/packages/drc/rules.js": ""},
@@ -1372,8 +1372,9 @@ def controls():
         ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.kind === "via" && p.stackMode && p.stackMode !== "simple"; }', False),
         ("G05", "app/shell/canvas-host/canvas-gpu.js", 'function stacked(p) { return PCB.hasPadRows(p) || p.stackMode && p.stackMode !== "simple" && (p.padStack || p.kind === "via"); }', True),
         ("G05", "app/packages/pcb-autorouter/autorouter.js", "function eachCopper() { function pad(p) { padPlanes(p); } } function other(q) { return q.padStack &&\n q.stackMode; }", True),
-        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", False),
-        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); M.padLand(p); }", True),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.seedsIn(r, p); }", False),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.seedsIn(r, p); M.padLand(p); }", True),
+        ("G09", "app/packages/dfm-dfa/dfm.js", "function maskCandidates() { M.maskSeeds(p); }", True),
         ("G01", CONNECTIVITY, "function fillPieces(p) { return A.triangulateRing(p,a,true); }", False),
         ("G01", CONNECTIVITY, "function fillPieces(p) { A.triangulateRing(p,a,true); idx.splice(i,1); }", True),
         ("G01", "app/packages/pcb-routing/router.js", "function triangulate(p) { return Waffle.triangulateRing(p); }", True),

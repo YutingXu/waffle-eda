@@ -23,7 +23,7 @@ const connectivity = p => G.WaffleConnectivity.inspect(H.boardOf(p), H.defsOf(p)
 function survey(p, b) {
   const d = H.boardOf(p), out = outputs(p), stale = staleOf(b), wanted = [...expected(b).values()], live = new Map(wanted.filter(i => i.kind === "polygon").map(i => [i.id, i]));
   const areas = q => Ref.storedAreas(H.boardOf(q), r => G.WafflePCBPours.contours(r)), stored = areas(p), film = Ref.films(out.files, b.outline, b.inner, PIXEL);
-  const items = [...Ref.things(wanted, b.library, b.inner), ...wanted.filter(i => i.kind === "label" && film.copper.includes(i.layer)).map(i => text(i, film))];
+  const items = [...Ref.things(wanted, b.library, b.inner, b.split), ...wanted.filter(i => i.kind === "label" && film.copper.includes(i.layer)).map(i => text(i, film))];
   const regions = b.regions.map((r, i) => ({id: null, n: "region" + i, what: "region without a pour" + (r.net ? "" : " of no net"), net: r.net, layers: {[Ref.keyOf(r.layer)]: [{k: "poly", rings: r.rings}]}, at: Ref.insideOf({rings: r.rings})}));
   const named = r => { const o = live.get(r.id); return !o ? "deleted pour" : o.shelved ? "shelved pour" : (stale.has(r.id) ? "stale pour" : "pour") + (r.net ? "" : " of no net"); };
   const owned = list => list.filter(r => r.id != null).map(r => ({...r, what: named(r), owner: live.get(r.id)})), pours = owned(stored);
@@ -146,6 +146,7 @@ function filling(v) {
       off(on, t.what === "copper text" ? own + 2 * ROOM : joins(t) && styleAt(t) === "direct" ? EDGE : own + ROOM);
     }
     off(before.map(solid), Math.max(own, ...before.map(o => o.clearance ?? 0)) + ROOM); off(openings.map(solid), own + ROOM); off(rim, RULE.edge + ROOM);
+    if (v.b.split && !/^Inner/.test(i.layer)) off([{k: "poly", rings: [v.b.split.flex]}], RULE.edge + ROOM);
     film.paint(never, openings.map(solid), -EDGE);
     const lost = film.blank(), wrong = film.blank(); let all = 0, got = 0;
     for (let k = 0; k < has.length; k++) { if (room[k]) { all++; if (has[k]) got++; else lost[k] = 1; } if (has[k] && never[k]) wrong[k] = 1; }
