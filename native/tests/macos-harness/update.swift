@@ -3,6 +3,7 @@ import Cocoa
 // The worker and the reopened editor have no stdout. Their verdict outlives the harness profile.
 private let fixture = work.deletingLastPathComponent()
 func updateResult(_ text: String) -> Never {
+    print(text)
     try! Data((text + "\n").utf8).write(to: fixture.appendingPathComponent("result"), options: .atomic)
     exit(text.hasPrefix("PASS") ? 0 : 1)
 }
@@ -55,6 +56,7 @@ extension Harness {
             guard let button = title == "Cancel" ? cancel : restart, cancel?.keyEquivalent == "\r", restart?.keyEquivalent == "" else {
                 log(false, "restart confirmation", await js("return document.querySelector('.update-status').textContent")); exit(1)
             }
+            if title == "Quit" { RunLoop.main.perform { NSApp.terminate(nil) }; return }
             button.performClick(nil)
         }
         func status(_ text: String, timeout: Double = 8) async {
@@ -64,6 +66,16 @@ extension Harness {
                 """, ["text": text]) }
             log(shown, text, await js("return document.querySelector('.update-status').textContent"))
             if !shown { exit(1) }
+        }
+        if scenario == "quit" {
+            // Quit while the question is up ends the install, then Waffle.
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                let beside = (try? fm.contentsOfDirectory(atPath: installed.deletingLastPathComponent().path)) ?? []
+                updateResult(beside.contains { $0.hasPrefix(StagedUpdate.prefix) } ? "FAIL  quit left the staged update" : "PASS  quit")
+            }
+            await respond("Quit")
+            await pause(10)
+            updateResult("FAIL  quit was refused while the restart question was up")
         }
         if scenario == "install" {
             await respond("Cancel")

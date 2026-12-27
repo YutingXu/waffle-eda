@@ -2221,6 +2221,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         pending.question = alert
         pending.questionSheet = alert.window
+        // AppKit refuses Quit and a logout while a sheet is up, before applicationShouldTerminate can cancel the update.
+        alert.window.preventsApplicationTerminationWhenModal = false
         alert.beginSheetModal(for: window) { response in
             escape.map(NSEvent.removeMonitor)
             pending.question = nil
