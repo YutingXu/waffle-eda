@@ -7970,30 +7970,32 @@ globalThis.WafflePolygonPour=(()=>{
   // while a drag moves the board's objects in place is not of a board that anyone has made: it counts for that place alone.
   function* priorSignatureSteps(doc,defs,options,now,chunk){
     if(options.signatureVersion||options.traced)return;
-    const {signed}=WaffleLayers,named=WaffleLayers.named(doc,defs,copperProject(doc,options)),stored=storedSignatures(doc.pcbDrawing),passing=!!editorDrag()?.before;
+    const {signed}=WaffleLayers,named=WaffleLayers.named(doc,defs,copperProject(doc,options)),stored=storedSignatures(doc.pcbDrawing),passing=!!options.passing||!!editorDrag()?.before;
     // (Version 5 never read a basis of version 4: that copper is stale.)
     const all=polygons(doc).flatMap(({id,copperBasis:b})=>[[id,b?.inputs?.startsWith("4:")?null:b?.inputs,b&&evidenceOf(b)],[id,stored[id],stored[id]]])
       .filter(([,signature])=>typeof signature==="string"&&(named||EARLIER.test(signature)));
     const open=all.filter(([id,signature,key])=>now[id]!=null&&signed.open(key,now[id],doc,EARLIER.test(signature),passing));
     if(open.length){
-      const held=yield* heldSteps(doc,defs,options,open,chunk);
+      const held=yield* heldSteps(doc,defs,options,open,chunk,row=>signed.open(row[2],now[row[0]],doc,false,passing));
       for(const row of open)signed.settle(row[2],now[row[0]],held.has(row),passing);
     }
     if(named&&all.length)signed.release(doc,all.map(([,,key])=>key));
   }
   // Those of these signatures ([pour, signature], of whichever version) that the build which wrote them would find true.
-  function* heldSteps(doc,defs,options,open,chunk){
+  // deep(row): whether an un-narrowed fallback pass (over written names, or tracing every scope) is due for row.
+  function* heldSteps(doc,defs,options,open,chunk,deep=()=>true){
     const held=new Set(),named=WaffleLayers.named(doc,defs,copperProject(doc,options)),whole={...options,area:undefined,keepBasis:undefined,keepItemHashes:undefined,earlier:undefined};
-    const waits=version=>open.some(row=>!held.has(row)&&row[1].startsWith(version+":"));
+    const waits=(version,extra)=>open.some(row=>!held.has(row)&&row[1].startsWith(version+":")&&(!extra||extra(row)));
     const take=was=>{for(const row of open)if(was?.[row[0]]===row[1])held.add(row);};
-    if(named&&waits(SIGNATURE_VERSION))take(yield* writtenSteps(doc,defs,whole,chunk));
+    if(named&&waits(SIGNATURE_VERSION,deep))take(yield* writtenSteps(doc,defs,whole,chunk));
     for(const signatureVersion of [5,4])if(waits(signatureVersion)){
       const as={...whole,signatureVersion},keep=signatureVersion===5?options.earlier?.():null;
       take(yield* polygonSignatureSteps(doc,defs,keep?{...as,area:keep.area,keepItemHashes:keep.keepItemHashes}:as,chunk));
       keep?.done();
-      if(named&&waits(signatureVersion))take(yield* writtenSteps(doc,defs,as,chunk));
+      if(named&&waits(signatureVersion,deep))take(yield* writtenSteps(doc,defs,as,chunk));
       // (An earlier build of version 5 traced every scope, also where a signature now holds each row's own answers.)
-      if(signatureVersion===5&&waits(5)&&rowScopes(pourRules(doc,options)))take(yield* polygonSignatureSteps(doc,defs,{...as,traced:true},chunk));
+      if(signatureVersion===5&&waits(5,row=>!row[1].endsWith(BY_ROW)&&deep(row))&&rowScopes(pourRules(doc,options)))
+        take(yield* polygonSignatureSteps(doc,defs,{...as,traced:true},chunk));
     }
     return held;
   }
@@ -11097,13 +11099,13 @@ globalThis.WafflePolygonPour=(()=>{
       return answer;
     };
   }
-  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet,probe}){
+  function* liveWorkerSteps(doc,defs,{project,known,failed,area,mirrorSignatures,boardText,parallel,ruleSet,probe,passing}){
     const drawing=doc.pcbDrawing;
     // Source hatches and the old format's verified artwork can require changes to items.
     // The usual source-adoption path handles those edits with its provenance checks.
     if(drawing?.sourceFill||drawing?.pourSignatureVersion===3||
       (doc.items||[]).some(i=>i.sourcePour!=null))return {unsupported:true};
-    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
+    const options=heldRules(doc,{project,area,mirrorSignatures,slices:true,reuse:false,ruleSet,passing}),keep=new Set(known),evaluated=WaffleCopper.evaluated(doc);
     const eligible=id=>evaluated.has(id)||!keep.has(id);
     const basis=yield* pauses(polygonBasisSteps(doc,defs,options,SLICE_CHUNK));
     let sigs=yield* pauses(regionSignatureSteps(basis,drawing?.pours||[],SLICE_CHUNK));

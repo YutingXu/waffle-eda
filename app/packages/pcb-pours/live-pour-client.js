@@ -148,6 +148,7 @@ globalThis.WaffleLivePourClient = (() => {
             removed: request.removed,
             known,
             failed,
+            signed: WaffleLayers.signed.pairs(),
             variant: payload?.variant ?? globalThis.WaffleEngine?.variant,
             length: payload?.length != null ? !!payload.length : !!globalThis.WaffleLength,
             negation: WaffleSchAppearance.singleNegation()

@@ -447,7 +447,7 @@
       const scratchArea = {sessions:new Map(), basis:new Map()};
       const g = P._internal.liveWorkerSteps(doc, defs, {
         project: scratchProject, known: known || [], failed: failed || {}, area: scratchArea, ruleSet,
-        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false
+        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false, passing: true
       });
       const windowed = {};
       const value = await driveSteps(id, doc, P, g, null, new Map(), windowed);

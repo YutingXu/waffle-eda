@@ -1086,6 +1086,28 @@ async function drcCopperDelta() {
     doc.pcbDrawing.pours = [old,kept]; U.record(p);
     assert.equal(await check(),false);
   } finally {client.close();}
+  // A DRC check that is the first realm to look at copper signed by an earlier build returns what it settled to the page.
+  const E = require("../support/earlier-copper.cjs"), root = E.project(), board5 = E.boardOf(root), map5 = E.defsOf(root);
+  board5.items.find(row => row.id === "track").points = [[-16, -11], [16, -11]];
+  P.apply(board5, map5, {project: root, reuse: false}); E.sign(root);
+  const top5 = board5.items.find(row => row.id === "top"), key5 = top5.copperBasis.inputs + "|" + top5.copperBasis.contours;
+  U.reset(); U.mark(root);
+  const drcWorker = new Worker(`
+    const {parentPort,workerData} = require("node:worker_threads");
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
+    new Function("require","module",workerData)();
+    parentPort.on("message",data => globalThis.onmessage({data}));
+  `, {eval:true,workerData:WaffleDRCWorkerSource});
+  const drcPort = {postMessage(data) {drcWorker.postMessage(data);},terminate:() => drcWorker.terminate()};
+  drcWorker.on("message",data => drcPort.onmessage?.({data}));
+  drcWorker.on("error",error => drcPort.onerror?.(error));
+  const drcClient = WaffleLivePourClient.create(() => drcPort);
+  try {
+    assert.equal(WaffleLayers.signed.standsFor(key5), undefined, "not yet settled on the page");
+    const v5 = U.documentVersions(board5,root,true);
+    await drcClient.check(board5,map5,root,U,() => true,{operation:"batch",version:v5,outer:v5.outer,preferences:{},checkPours:true});
+    assert.ok(WaffleLayers.signed.standsFor(key5)?.startsWith("6:"), "the DRC worker returned what it settled");
+  } finally {drcClient.close();}
 }
 // Tile sessions over the vertex cap of a followed drag (tests/support/tile-cap.cjs), with the refill in
 // the live worker and the tiles in a stand-in for their worker whose replies can be held. First: the
@@ -1277,12 +1299,33 @@ async function lateLook() {
     console.log("a worker that looks late goes by what the page found");
   } finally {client.close();}
 }
+// A speculative refill over a drag position never settles a pair: moving back to the right place stays current.
+async function speculatePassing() {
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.project(), doc = E.boardOf(root), map = E.defsOf(root);
+  const track = doc.items.find(row => row.id === "track");
+  track.points = [[-16, -10], [16, -10]];
+  P.apply(doc, map, {project: root, reuse: false}); E.sign(root);
+  const right = track.points;
+  doc.items.find(row => row.id === "top").locked = true;
+  track.points = right.map(([x, y]) => [x, y + 3]); U.record(root);
+  const client = WaffleLivePourClient.create(() => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"));
+  try {
+    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    const over = {...track, points:right.map(([x, y]) => [x, -y])};
+    await client.speculate(doc, {overlay:[{id:track.id, item:over}], removed:[], defs:map, project:root, journal:U, known:["top","bottom"], failed:{}}, () => true);
+    track.points = right; U.record(root, [{doc, items:[track]}]);
+    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    assert.deepEqual(P.stale(doc, map, {project:root}), [], "the drop at the right place is current");
+    console.log("a speculative refill over a drag settles no pair");
+  } finally {client.close();}
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   ...["worker","page","unseen"].map(how => [earlierCopper, how]),
-  [lateLook], [rejectedResult], [copperText], [drcCopperDelta]
+  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);
