@@ -421,8 +421,28 @@ globalThis.WaffleMCADPanel = (() => {
     Mo.animate({duration: "fast", ease: "accelerate", step: k => { r.style.opacity = String(1 - k); }, done: go});
     setTimeout(go, Mo.duration("fast") + 40); // the decision never waits on a frame that does not come (hidden page)
   }
-  function paintEnclosure(d) {
-    const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d), field = box.contains(document.activeElement) && document.activeElement;
+  // What Derive is asked for is stored nowhere, so its controls stay the same ones over every redraw of an enclosure.
+  function deriveControls(enc, e) {
+    const lift = e.offset?.[2] || 0;
+    if (ui.derive?.digest !== e.digest || !ui.derive.current()) {
+      const mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field");
+      mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
+      level.setAttribute("aria-label", "Height");
+      inset.type = "number"; inset.dataset.numericUnit = "mm"; inset.step = "0.1"; inset.defaultValue = "0.5"; inset.setAttribute("aria-label", "Inset");
+      inset.onchange = () => { inset.defaultValue = inset.value; };
+      ui.derive = {digest: e.digest, current: ui.current, mode, level, inset, lift};
+    }
+    // The heights move with the enclosure, and the chosen face with them.
+    const {level} = ui.derive, [z, up] = level.value.split("|"), moved = lift - ui.derive.lift;
+    level.replaceChildren();
+    for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
+    level.add(new Option("Section 0.5 mm above the board", "auto|1"));
+    level.value = [...level.options].map(o => o.value).find(v => { const at = v.split("|"); return at[1] === up && Math.abs(at[0] - z - moved) < .002; }) || "auto|1";
+    ui.derive.lift = lift;
+    return ui.derive;
+  }
+  function paintEnclosure(d, field) {
+    const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
     // Not under a value that is being typed for this enclosure: drawn when the field is left.
     if (field && field.matches("input") && field.value !== field.defaultValue && ui.encShown.current() && ui.encShown.digest === e?.digest) return field.addEventListener("focusout", schedule, {once: true});
     ui.encShown = {current, digest: e?.digest};
@@ -471,15 +491,12 @@ globalThis.WaffleMCADPanel = (() => {
         }
       }
       // Outline and keep-outs from a section or a horizontal face.
-      const row2 = el("div", "mcad-derive"), mode = el("select", "ui-field"), level = el("select", "ui-field"), inset = el("input", "ui-field");
-      mode.setAttribute("aria-label", "Derive from"); mode.add(new Option("Section", "section")); mode.add(new Option("Face", "face"));
-      level.setAttribute("aria-label", "Height");
-      for (const lv of ST().levels(enc).slice(0, 24)) level.add(new Option("z " + lv.z + " mm · " + (lv.up ? "up" : "down") + " · " + lv.area + " mm²", lv.z + "|" + (lv.up ? 1 : 0)));
-      level.add(new Option("Section 0.5 mm above the board", "auto|1"));
-      level.value = "auto|1";
-      inset.type="number";inset.dataset.numericUnit="mm";inset.step = "0.1"; inset.defaultValue = "0.5"; inset.setAttribute("aria-label", "Inset");
-      row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(() => {
+      const row2 = el("div", "mcad-derive"), {mode, level, inset} = deriveControls(enc, e);
+      row2.append(mode, level, inset, btn("Derive", "mcad-btn", () => run(async () => {
+        const fields = G.WaffleNumericFields;
+        if (fields && !await fields.flush(box)) return; // the field says what is wrong with its text
         if (!current() || ST().current(d) !== enc) return schedule();
+        deriveControls(enc, MC().peek(d).enclosure); // a height as it is now, when the enclosure was moved just before
         const [zs, up] = level.value.split("|"), m = mode.value;
         const des = ST().derive(host.project(), d, enc, {mode: m, z: zs === "auto" ? undefined : +zs, up: up === "1", inset: +inset.value || 0});
         receive(des, e.name + " (" + (m === "face" ? "face" : "section") + ")", "enclosure");
@@ -498,6 +515,8 @@ globalThis.WaffleMCADPanel = (() => {
   function paint() {
     clearTimeout(paintTimer); paintTimer = 0;
     if (!panel || panel.hidden || !host) return;
+    // A button that is held down stays where it is until its click.
+    if (panel.matches(":active")) return schedule();
     // A delayed repaint must not select a board after the user switched to a sheet.
     const d = host.doc();
     if (d?.kind !== "pcb") {
@@ -516,7 +535,12 @@ globalThis.WaffleMCADPanel = (() => {
     ui.decided.hidden = !done.length;
     ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";
     ui.decidedList.replaceChildren(...done.map(x => row(x, false)));
-    paintEnclosure(d);
+    // The control with the focus keeps it, also when a new one takes its place.
+    const active = document.activeElement, field = ui.encBox.contains(active) && active, name = n => n.getAttribute("aria-label") || n.textContent;
+    paintEnclosure(d, field);
+    if (!field || document.activeElement === field) return;
+    const now = [...ui.encBox.querySelectorAll("input, select, button")].find(n => name(n) === name(field));
+    now?.focus({preventScroll: true});
   }
   function schedule() { if (!panel || panel.hidden || paintTimer) return; paintTimer = setTimeout(paint, 60); }
   function toggle(show) {

@@ -115,6 +115,39 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(view.typing[2], /tray\.step · \d+ triangles/); assert.deepEqual(view.typing[3], [false, "-0.5", -.5]);
     assert.equal(view.drawn, true); assert.match(view.loaded, /^\d+ (collision|clearance issue)s? .*↔ tray\.step/); assert.match(view.lost, / · enclosure tray\.step not loaded, not checked · /);
     assert.deepEqual(v.errors, []); await v.close();
+    // Real keys and presses as long as a hand's: leaving a field redraws the box, but never under a held button, and what
+    // Derive is asked for and the focus stay over a redraw.
+    const w = await open(), p = w.page, box = p.locator(".panel-mcad"), control = name => box.locator('[aria-label="' + name + '"]');
+    const type = async (name, text) => { await control(name).click(); await p.keyboard.press("ControlOrMeta+a"); await p.keyboard.type(text); };
+    const press = name => box.getByRole("button", {name, exact: true}).click({delay: 150});
+    const pending = n => p.waitForFunction(n => WaffleMCAD.pending(WaffleNavHost.doc()).length === n, n, {timeout: 10000});
+    const left = () => p.evaluate(() => Math.min(...WaffleMCAD.pending(WaffleNavHost.doc())[0].after.outline.map(q => q[0])));
+    // Does it and waits until the box is drawn anew.
+    const redrawn = async does => {
+      await p.evaluate(() => { globalThis.shownGrid = document.querySelector(".panel-mcad .mcad-grid"); });
+      await does(); await p.waitForFunction(() => !shownGrid.isConnected);
+    };
+    const clear = () => redrawn(() => p.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { WaffleMCAD.store(d).inbox = []; }, "Clear", [{doc: d, items: [], fields: ["mcad"]}]); }));
+    await p.evaluate(async () => { await WaffleLazy.need("WaffleMCADPanel"); WaffleMCADPanel.toggle(true); });
+    await control("Inset").waitFor();
+    await press("Derive"); await pending(1); const before = await left(); await clear();
+    await type("Inset", "0.8"); await type("Z", "-0.5"); await press("Derive"); await pending(1);
+    assert.ok(Math.abs(await left() - before - .3) < 1e-6, "derived with the inset that was typed"); assert.equal(await control("Inset").inputValue(), "0.8");
+    await redrawn(async () => { await type("Z", "-0.25"); await press("Accept All"); await pending(0); });
+    // The height of a face turned down moves with the enclosure, also when Derive is pressed before the redraw.
+    await control("Derive from").selectOption("face");
+    await control("Height").selectOption("4.75|0");
+    await clear();
+    assert.deepEqual([await control("Derive from").inputValue(), await control("Height").inputValue(), await control("Inset").inputValue()], ["face", "4.75|0", "0.8"]);
+    await redrawn(async () => { await type("Z", "0"); await press("Derive"); await pending(1); });
+    assert.equal(await control("Height").inputValue(), "5|0"); await clear();
+    await redrawn(async () => { await type("Turn", "15"); await p.keyboard.press("Enter"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 15); });
+    await redrawn(async () => { await type("Z", "0.5"); await p.keyboard.press("Tab"); });
+    await p.keyboard.type("7"); await p.keyboard.press("Tab"); await p.waitForFunction(() => WaffleNavHost.doc().mcad.enclosure.rz === 7, null, {timeout: 10000});
+    // A text that is no number is refused, not taken as no inset.
+    await control("Derive from").selectOption("section"); await type("Inset", "wide"); await press("Derive");
+    await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Inset"); await pending(0);
+    assert.deepEqual(w.errors, []); await w.close();
     console.log("PASS a saved enclosure is read again by the DRC, a release, the 3D view and the MCAD panel of a fresh window");
   } finally { await browser.close(); server.close(); fs.rmSync(tmp, {recursive: true, force: true}); }
 });
