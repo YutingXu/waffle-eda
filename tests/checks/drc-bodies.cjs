@@ -198,6 +198,21 @@ test("without the rule nothing is asked and nothing is kept", async () => {
   assert.equal(C3.letGo(Infinity), 0, "the trees are let go");
 });
 
+test("batch DRC reports wantsBodies and unfitted parts, and drops bodies without the rule", async () => {
+  const p = page([{def: "tall", x: 10, y: 10, link: "L1"}, {def: "tall", x: 14.1, y: 10}, {def: "tall", x: 18.2, y: 10}], [CLEAR]);
+  p.redraw({id: "s0", kind: "part", def: "tall", ref: "U0", link: "L1", x: 0, y: 0, dnp: true});
+  const first = await p.ask("batch");
+  assert.deepEqual(first.wantsBodies, {clears: true});
+  assert.equal(first.unfit, p.doc.items[0].id);
+  bring(p, (await p.ask("bodies")).lacking);
+  await p.ask("bodies");
+  assert.ok(C3.letGo(Infinity) > 0);
+  R.store(p.doc, p.project, R.migrate({...R.create(), list: [{...CLEAR, enabled: false}]}));
+  p.journal.record(p.doc, null, null, "1");
+  assert.equal((await p.ask("batch")).wantsBodies, null);
+  assert.equal(C3.letGo(Infinity), 0, "batch drops body trees when the rule is off");
+});
+
 (async () => {
   for (const [name, run] of cases) { await run(); console.log("ok - " + name); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

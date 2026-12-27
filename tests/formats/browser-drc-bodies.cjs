@@ -32,9 +32,11 @@ async function linked(browser, url) {
     WaffleProjectRules.store(p, board, WaffleRules.migrate(rules));
     await H.replaceProject(p, {force: true, dirty: false});
     const id = kind => H.project().documents.find(d => d.kind === kind).id;
+    window.idOf = id;
     window.show = kind => H.selectDocument(id(kind));
     window.change = (kind, item, fields) => H.edit(() => { Object.assign(H.project().documents.find(d => d.kind === kind).items.find(i => i.id === item), fields); }, "Change");
     window.pairs = () => WaffleDRCView.netWide(id("pcb")).filter(v => v.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
+    window.problemPairs = () => WaffleChecks.violations({doc: id("pcb"), source: "drc-net"}).map(v => v.raw).filter(v => v?.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
     window.asked = [];
     window.meanwhile = {}; // by operation: what to do as soon as it is asked of the worker
     const post = Worker.prototype.postMessage;
@@ -78,8 +80,78 @@ async function linked(browser, url) {
     await page.evaluate(() => change("pcb", "b2", {x: 13}));
     await found("b1,b2", "back after " + what);
   }
+
+  // Single-pane Undo of schematic DNP after Run DRC invalidates batch findings and refreshes the DRC detail panel.
+  await page.evaluate(async () => {
+    show("schematic"); await new Promise(done => setTimeout(done, 100));
+    change("schematic", "s1", {dnp: true}); await new Promise(done => setTimeout(done, 200));
+    show("pcb"); await WaffleDRCView.run();
+  });
+  assert.deepEqual(await page.evaluate(() => [pairs(), problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch]), ["", "", true]);
+  await page.evaluate(async () => {
+    show("schematic"); await new Promise(done => setTimeout(done, 100));
+    WaffleNavHost.act("undo"); await new Promise(done => setTimeout(done, 200));
+    show("pcb");
+  });
+  await found("b1,b2", "Undo of DNP in schematic after Run DRC");
+  assert.deepEqual(await page.evaluate(() => [problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch, document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision.")]),
+    ["b1,b2", false, true]);
+
+  // Split-pane schematic DNP after Run DRC invalidates batch findings and refreshes Problems and the DRC detail panel.
+  await page.evaluate(async () => {
+    await WaffleDRCView.run();
+    WaffleNavHost.act("split-right");
+    show("schematic");
+  });
+  assert.deepEqual(await page.evaluate(() => [pairs(), problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch]), ["b1,b2", "b1,b2", true]);
+  await page.evaluate(() => change("schematic", "s1", {dnp: true}));
+  await found("", "DNP in split-pane schematic after Run DRC");
+  assert.deepEqual(await page.evaluate(() => [problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch, document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision.")]),
+    ["", false, true]);
+
   assert.deepEqual(errors, []);
   await page.close();
+
+  // Check Design (batch DRC before online DRC ever runs), followed by an unrelated schematic edit, keeps Component Clearance.
+  const page2 = await browser.newPage({viewport: {width: 1280, height: 900}}), errors2 = [];
+  page2.setDefaultTimeout(20000);
+  page2.on("pageerror", e => errors2.push(e.message));
+  await page2.goto(url);
+  await page2.waitForFunction(() => !!globalThis.WaffleNavHost);
+  await page2.evaluate(async () => {
+    await WaffleLazy.need(["WaffleRules", "WaffleProjectRules", "WaffleChecks", "WaffleUndoStore"]);
+    const H = WaffleNavHost, p = Waffle.project("Linked", []), board = Waffle.sheet("pcb", "Board"), sheet = Waffle.sheet("schematic", "Sheet");
+    p.library = [{id: "u", name: "u", prefix: "U", height: 2, symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+      footprint: {name: "u", pads: [{number: "1", x: 0, y: 0, w: .8, h: .8}], shapes: [{kind: "path", layer: "Mechanical 13", closed: true, points: [[-2, -1], [2, -1], [2, 1], [-2, 1]]}]}}];
+    const part = (doc, n, x, y) => ({id: doc + n, kind: "part", def: "u", ref: "U" + n, value: "", x, y, angle: 0, link: "L" + n});
+    board.outline = [[0, 0], [60, 0], [60, 30], [0, 30]];
+    board.items = [...[10, 13, 40].map((x, k) => ({...part("b", k + 1, x, 10), layer: "Top"})), {id: "t", kind: "track", layer: "Top", net: "N1", width: .2, points: [[20, 20], [30, 20]]}];
+    sheet.items = [0, 30, 60].map((x, k) => part("s", k + 1, x, 0));
+    p.documents = [sheet, board];
+    const rules = WaffleRules.create();
+    rules.list = [{id: "cc", type: "componentClearance", name: "Bodies", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: .3, vertical: .3}];
+    WaffleProjectRules.store(p, board, WaffleRules.migrate(rules));
+    await H.replaceProject(p, {force: true, dirty: false});
+    const id = kind => H.project().documents.find(d => d.kind === kind).id;
+    window.idOf = id;
+    window.pairs = () => WaffleDRCView.netWide(id("pcb")).filter(v => v.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
+    window.problemPairs = () => WaffleChecks.violations({doc: id("pcb"), source: "drc-net"}).map(v => v.raw).filter(v => v?.type === "componentClearance").map(v => [v.id, v.otherId].sort().join()).sort().join(" ");
+    H.selectDocument(id("schematic"));
+    await WaffleChecks.checkDesign(H);
+  });
+  assert.deepEqual(await page2.evaluate(() => [pairs(), problemPairs(), WaffleChecks.meta(idOf("pcb"), "drc-net")?.batch]), ["b1,b2", "b1,b2", true]);
+  await page2.evaluate(async () => {
+    const H = WaffleNavHost;
+    H.selectDocument(idOf("schematic"));
+    await new Promise(done => setTimeout(done, 50));
+    H.edit(() => { H.project().documents.find(d => d.kind === "schematic").items.find(i => i.id === "s3").x += 10; }, "Move");
+    await new Promise(done => setTimeout(done, 300));
+    H.selectDocument(idOf("pcb"));
+  });
+  await page2.waitForFunction(() => WaffleDRCView.status() === null && !WaffleDRCView.unchecked()?.busy && pairs() === "b1,b2" && problemPairs() === "b1,b2")
+    .catch(async () => assert.deepEqual(await page2.evaluate(() => [pairs(), problemPairs(), WaffleDRCView.status(), WaffleDRCView.unchecked()]), ["b1,b2", "b1,b2", null, null], "Check Design followed by schematic edit"));
+  assert.deepEqual(errors2, []);
+  await page2.close();
   console.log("ok - Component Clearance follows the schematic, and outlasts the other checks");
 }
 

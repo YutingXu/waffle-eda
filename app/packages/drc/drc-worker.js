@@ -140,6 +140,9 @@ globalThis.WaffleDRCWorker = (() => {
         wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null},
         [["violations","serials"],["pours","pourSerials"]],true);
     }
+    state.learnt = models?.learnt();
+    const clears = !!bodies?.checks(doc,rules);
+    if (!clears) state.bodies = void state.bodies?.drop();
     options.compiled = compiled();
     let pours;
     const result = WaffleDRC.batch(doc,defs,rules,{...options,onPours:rows => {pours=rows;}});
@@ -149,7 +152,9 @@ globalThis.WaffleDRCWorker = (() => {
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore()},
+    return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+      wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null,
+      ...(bodies && (doc.mcad?.enclosure || rules.list?.some(r => r.type === "componentClearance" && r.enabled !== false)) ? {unfit:bodies.unfit(doc,defs,project).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);
   }
   return {check, rememberEnclosure, forget:doc => {boards.delete(doc); enclosures.delete(doc);}};

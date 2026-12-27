@@ -403,7 +403,7 @@ globalThis.WaffleDRCView = (() => {
     }
   }
   const findCurrent = id => current(host?.docById?.(id) || visibleBoards().find(d => d.id === id));
-  const batchCurrent = d => last?.doc === d && last.stamp === stamp(d);
+  const batchCurrent = d => last?.doc === d && last.stamp === stamp(d) && (globalThis.WaffleDRCBodiesLive?.sameFit(d, last, host?.project?.(), journalVersion(d)?.others) ?? true);
   const checksPours = (d, options = onlineMode) => !!R()?.pourChecks(d,options).length;
   const needsPourCheck = d => checksPours(d) &&
     (d.pcbDrawing?.pours?.length || d.items.some(i => i.kind === "polygon"));
@@ -470,7 +470,7 @@ globalThis.WaffleDRCView = (() => {
     }};
   function bodiesDue(d) {
     if (!enabled || !checks.get(d)?.wantsBodies) return;
-    if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
+    if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (last?.doc === d && !batchCurrent(d)) invalidateResults(); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
     globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => bodiesDue(d), error => host.info?.(error.message));
   }
   function unavailable(d, error) {
@@ -588,7 +588,7 @@ globalThis.WaffleDRCView = (() => {
         }
         let [list, pours] = !checked.serials ? [checked.list, checked.pours] : replies().adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
-        last = {doc:d, result, stamp:versionAtStart, options};
+        last = {doc:d, result, stamp:versionAtStart, options, others:journalVersion(d)?.others, unfit:checked.unfit};
         state.pours = pours;
         state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)
@@ -597,8 +597,8 @@ globalThis.WaffleDRCView = (() => {
         if (hosted()) state.unrouted = boardUnrouted(d) ? (result.violations || []).filter(v => v.type === "unrouted") : null;
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
         state.onlineAt = seeded ? versionAtStart : null;
-        state.wantsStore = wantsStore;
-        state.bodies = hosted() ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
+        state.wantsStore = wantsStore; state.wantsBodies = checked.wantsBodies;
+        state.bodies = hosted() && checked.wantsBodies ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && (x.type === "unrouted" || x.type === "componentClearance"))), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
@@ -1106,12 +1106,12 @@ globalThis.WaffleDRCView = (() => {
       if (!documents.has(d)) {sessions.delete(d); session.worker?.close();}
       else if (!visible.has(d)) session.worker?.idle();
     }
-    const superseded = !!manual && !manual.stays(), stale = !!last && !batchCurrent(last.doc);
+    const superseded = !!manual && !manual.stays(), staleDoc = last && !batchCurrent(last.doc) ? last.doc : null;
     if (superseded) {manual.cancel?.(); manual = null; if (enabled) schedule();}
     for (const d of boards.values()) settle(d);
-    if (stale) last = null;
+    if (staleDoc) {last = null; if (current(staleDoc)) publishNetWide(staleDoc);}
     const M = globalThis.WaffleMessages;
-    if ((superseded || stale) && M?.detail() === "DRC" && !manual) M.show(host.messageContext(), {group:"DRC", detail:true, focus:false, preserve:true,
+    if ((superseded || staleDoc) && M?.detail() === "DRC" && !manual) M.show(host.messageContext(), {group:"DRC", detail:true, focus:false, preserve:true,
       status:"Run DRC to check this revision.", rerun:() => host.act("drc"), rerunLabel:"Run DRC"});
   }
   // After a waiver is added or removed: markers, counts and Messages from the current results.

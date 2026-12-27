@@ -22,8 +22,8 @@ globalThis.WaffleDRCBodiesLive = (() => {
   let view = null;
   const scheduler = () => globalThis.WaffleChecks.scheduler;
   // The parts of a board that are not fitted. A schematic says that too, and the board's stamp does not move with it.
-  function unfitted(d) {
-    const fits = globalThis.WaffleVariants.includer(view.project());
+  function unfitted(d, project = view.project()) {
+    const fits = globalThis.WaffleVariants.includer(project);
     return d.items.filter(i => i.kind === "part" && !fits(i)).map(i => i.id).join();
   }
   // Whether a board's bodies were judged as they are now.
@@ -32,6 +32,14 @@ globalThis.WaffleDRCBodiesLive = (() => {
     if (b?.at !== view.stamp(d)) return false;
     if (s.wantsBodies.clears && b.others !== others) { b.others = others; b.refit = b.unfit !== unfitted(d); }
     return !b.refit;
+  }
+  // Whether a batch run's part fitting still holds (only re-read when another document changed).
+  function sameFit(d, entry, project = view?.project(), others = view?.others(d)) {
+    if (entry.refit) return false;
+    if (entry.unfit == null || !project) return true;
+    if (entry.others === others) return true;
+    entry.others = others;
+    return !(entry.refit = entry.unfit !== unfitted(d, project));
   }
   const due = d => { const s = view?.state(d); return !!s?.wantsBodies && view.current(d) && !judged(d, s); };
   function attach(v) {
@@ -71,12 +79,12 @@ globalThis.WaffleDRCBodiesLive = (() => {
   }
   function note(boards) {
     const states = boards.map(d => [d, view?.state(d)]).filter(([, s]) => s?.wantsBodies), sum = field => states.reduce((n, [, s]) => n + (s.bodies?.[field] || 0), 0);
-    const say = (id, count) => t("drc.bodies." + id + (count === 1 ? ".one" : ".many"), {count});
     if (!states.length) return null;
-    if (states.some(([, s]) => s.reading)) return {text: say("reading", sum("lacks")), busy: true};
+    if (states.some(([, s]) => s.reading)) { const count = sum("lacks"); return {text: count === 1 ? t("drc.bodies.reading.one", {count}) : t("drc.bodies.reading.many", {count}), busy: true}; }
     if (states.some(([, s]) => s.bodies?.failed)) return {text: t("drc.bodies.failed"), busy: false};
     if (states.some(([d, s]) => !judged(d, s))) return {text: t("drc.bodies.checking"), busy: true};
-    return sum("partly") ? {text: say("partly", sum("partly")), busy: false} : null;
+    const count = sum("partly");
+    return count ? {text: count === 1 ? t("drc.bodies.partly.one", {count}) : t("drc.bodies.partly.many", {count}), busy: false} : null;
   }
-  return Object.freeze({attach, due, note});
+  return Object.freeze({attach, due, note, sameFit});
 })();
