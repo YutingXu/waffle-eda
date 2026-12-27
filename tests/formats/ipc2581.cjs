@@ -741,5 +741,39 @@ console.log("PASS ipc2581 contour plan and pour arcs");
   assert.deepEqual(Object.values(exposure({})).sort(), ["COVERED", "COVERED", "COVERED", "EXPOSED"], "IPC-2581 exposes the same opening");
   assert.deepEqual(masks({tentVias: false}), [2, 2]);
   assert.deepEqual(Object.values(exposure({tentVias: false})), ["EXPOSED", "EXPOSED", "EXPOSED", "EXPOSED"]);
+  // Issue #917: a tented via whose centre lies inside another component pad's top mask opening is EXPOSED on TOP and COVERED on BOTTOM.
+  const p917 = A.project("Issue917IPC2581", []), b917 = p917.documents.find(d => d.kind === "pcb");
+  b917.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  p917.library.push({
+    id: "ep", name: "EP", prefix: "U",
+    symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+    footprint: {name: "EP", pads: [{number: "1", x: 0, y: 0, w: 2.75, h: 2.75, shape: "rect", layer: "Top"}], shapes: []}
+  });
+  b917.items.push(
+    {id: "u1", kind: "part", def: "ep", ref: "U1", value: "EP", x: 10, y: 10, layer: "Top", pinNets: {"1": "GND"}},
+    {id: "v-in", kind: "via", x: 9.39, y: 9.40, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}},
+    {id: "v-out", kind: "via", x: 20, y: 10, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}}
+  );
+  const out917 = X.build(p917, b917, {date, origin: "absolute"}), t917 = X.parse(out917.content);
+  assert.deepEqual(X.check(out917.content).errors, []);
+  const gndPts = all(all(t917, "PhyNet").find(n => n.attrs.name === "GND"), "PhyNetPoint");
+  const ptAt = (layerRef, x, y) => gndPts.find(pt => pt.attrs.layerRef === layerRef && Math.abs(+pt.attrs.x - x) < 1e-3 && Math.abs(+pt.attrs.y - (-y)) < 1e-3);
+  assert.equal(ptAt("TOP", 9.39, 9.40)?.attrs.exposure, "EXPOSED", "tented via exposed through top SMD pad opening is EXPOSED on TOP");
+  assert.equal(ptAt("BOTTOM", 9.39, 9.40)?.attrs.exposure, "COVERED", "tented via remains COVERED on BOTTOM");
+  assert.equal(ptAt("TOP", 20, 10)?.attrs.exposure, "COVERED", "isolated tented via is COVERED on TOP");
+  assert.equal(ptAt("BOTTOM", 20, 10)?.attrs.exposure, "COVERED", "isolated tented via is COVERED on BOTTOM");
+  // Pure-flex coverlay-only board: tented via under solid coverlay stays COVERED, exposed pad stays EXPOSED.
+  const fp917 = A.project("PureFlexViaIPC2581", []), fb917 = fp917.documents.find(d => d.kind === "pcb");
+  fb917.outline = [[0, 0], [20, 0], [20, 12], [0, 12]];
+  fb917.stackup = {version: 1, main: {name: "Flex", flex: true}, layers: WaffleStackup.flexLayers(["Top", "Bottom"], WaffleStackup.preset("2").layers)};
+  fb917.items.push(
+    {id: "p1", kind: "pad", layer: "Top", x: 5, y: 6, w: 1.2, h: 0.8, shape: "rect", net: "SIG1"},
+    {id: "v1", kind: "via", layer: "Multi", x: 14, y: 6, diameter: 0.6, drill: 0.3, net: "SIG1", tent: {top: true, bottom: true}}
+  );
+  const fOut = X.build(fp917, fb917, {date, origin: "absolute"}), fT = X.parse(fOut.content);
+  assert.deepEqual(X.check(fOut.content).errors, []);
+  const sigPts = all(all(fT, "PhyNet").find(n => n.attrs.name === "SIG1"), "PhyNetPoint");
+  assert.equal(sigPts.find(pt => pt.attrs.via !== "true" && pt.attrs.layerRef === "TOP")?.attrs.exposure, "EXPOSED", "flex pad with coverlay opening is EXPOSED");
+  assert.deepEqual(sigPts.filter(pt => pt.attrs.via === "true").map(pt => pt.attrs.exposure), ["COVERED", "COVERED"], "tented via under solid coverlay stays COVERED on both faces");
 }
 console.log("PASS ipc2581 via exposure follows the solder mask");

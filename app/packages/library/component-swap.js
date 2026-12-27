@@ -121,7 +121,9 @@ globalThis.WaffleSwap = (() => {
     const anchor=opts.anchor==="origin"?"origin":"centroid";
     // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
     const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs,p);
+    const cloneLabels=rows=>Array.isArray(rows)?rows.map(a=>({...a,at:Array.isArray(a.at)?a.at.slice():a.at})):null;
     const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
+      designator:p.designator,boardLabels:p.boardLabels,hiddenBoardLabels:p.hiddenBoardLabels,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
@@ -129,7 +131,25 @@ globalThis.WaffleSwap = (() => {
       const half=(over(p)!==flips)!==q.over&&(flips||q.side===sideOf(p)),set={angle:half?(q.angle+180)%360:q.angle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
       else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,set.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
-      if(opts.text){set.refAt=offset(q.refAt);set.valueAt=offset(q.valueAt);}
+      if(opts.text){
+        set.refAt=offset(q.refAt);set.valueAt=offset(q.valueAt);
+        if(kind==="pcb"){
+          const spinDesignator=d=>d&&half&&Number.isFinite(d.x)?{...d,x:0-d.x,y:0-d.y,angle:((d.angle||0)+180)%360}:d?{...d}:null;
+          const copyLabels=rows=>rows?(half&&A().pcbMirror?.labelsTurned?A().pcbMirror.labelsTurned(rows):cloneLabels(rows)):null;
+          if(p.designator!=null||q.designator!=null)set.designator=spinDesignator(q.designator);
+          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=copyLabels(q.boardLabels);
+          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=copyLabels(q.hiddenBoardLabels);
+          // When keeping each part on its own side across a Top/Bottom swap, reflect copied PCB
+          // designator/boardLabels to match the destination side (leaving refAt/valueAt untouched).
+          if(!flips&&q.side!==sideOf(p)&&A().pcbMirror?.partText){
+            const m={designator:set.designator,boardLabels:set.boardLabels,hiddenBoardLabels:set.hiddenBoardLabels};
+            A().pcbMirror.partText(m);
+            if("designator" in set)set.designator=m.designator;
+            if("boardLabels" in set)set.boardLabels=m.boardLabels;
+            if("hiddenBoardLabels" in set)set.hiddenBoardLabels=m.hiddenBoardLabels;
+          }
+        }
+      }
       ops.push({doc:doc.id,id:p.id,...(flips&&{side:q.side}),set});
       if(kind==="schematic")moves.push(...pinMoves(p,def,kind,set));
     });

@@ -2931,6 +2931,11 @@ globalThis.Waffle = (() => {
         if(i.teardropStyle!=null){const s=i.teardropStyle;if(!obj(s)||!(["curved","straight"].includes(s.style)||lenient&&str(s.style)&&s.style.length<=64)||!xy(s.length)||!xy(s.width)||s.length<=0||s.width<=0||s.clearance!=null&&typeof s.clearance!=="boolean")invalid();}
         if(i.kind==="pad")pad(i);
         if(i.kind==="via"){if(!xy(i.diameter)||i.diameter<=0)invalid();padOrVia(i);}
+        if(i.kind==="part"&&(i.showRef!=null&&typeof i.showRef!=="boolean"||i.showValue!=null&&typeof i.showValue!=="boolean"))invalid();
+        if(i.designator!=null){
+          const dg=i.designator;
+          if(d.kind!=="pcb"||i.kind!=="part"||!obj(dg)||!xy(dg.x)||!xy(dg.y)||dg.angle!=null&&!xy(dg.angle)||dg.height!=null&&(!xy(dg.height)||!(dg.height>0)))invalid();
+        }
         if(d.kind==="pcb"){
           if(i.regionShape!=null){if(i.kind!=="graphic"&&i.kind!=="polygon")invalid();region(i.regionShape);}
           if(i.powerPlane!=null){if(i.kind!=="polygon")invalid();plane(i);}
