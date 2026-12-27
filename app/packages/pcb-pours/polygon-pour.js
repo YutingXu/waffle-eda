@@ -3917,8 +3917,10 @@ globalThis.WafflePolygonPour=(()=>{
     }else if(!list.length)gapFn=(net,kind,item)=>raised(.2,kind,item);
     else{
       const unscoped=list.length===1&&K.allScope(list[0].scope)&&K.allScope(list[0].scope2)?list[0]:null;
-      // wall: that of a drill no land covers (WALL, for an unplated one HOLE). Its gap is wallGap's (rules.js).
-      const before=options.asBefore,gapOf=(rule,ck,item,wall)=>wall&&!isBefore(before,BEFORE_LANDLESS)?K.wallGap(rule,compiled,item?.kind,wall===WALL&&!before):K.clearanceGap(rule,"poly",ck);
+      // wall: that of a drill no land covers (WALL: wallGap in rules.js), or a hole without a land that keeps the gap to holes
+      // but for a plated one under a rule from Altium (HOLE), as the former did before BEFORE_WALLS too.
+      const before=options.asBefore,gapOf=(rule,ck,item,wall)=>!wall||isBefore(before,BEFORE_LANDLESS)?K.clearanceGap(rule,"poly",ck):
+        wall===WALL&&!before||compiled.altium().has(rule.id)?K.wallGap(rule,item):K.clearanceGap(rule,"poly","hole");
       gapFn=(net,kind,item,parent,at,core,radius=0,wall=0)=>{
         if(unscoped)return raised(gapOf(unscoped,kind,item,wall),kind,item);
         const ck=kind||"track";
@@ -4019,6 +4021,7 @@ globalThis.WafflePolygonPour=(()=>{
     };
   }
   function connectContext(doc,defs,options={}){
+    const len=mm=>Waffle.units.format(mm,options.unit,3); // for the reasons (options.unit, mm)
     const RU=globalThis.WaffleRules,held=rulesHeld(doc,options);let set=null,resolve=null,compiled=null,error=null;
     if(held?.connect&&held.defs===defs)return held.connect;
     if(RU?.compiled)try{compiled=options.compiled||compiledFor(doc,defs,options);set=compiled.set;resolve=RU.resolver(doc,{compiled});}catch(e){error=ruleError(e);}
@@ -4071,7 +4074,7 @@ globalThis.WafflePolygonPour=(()=>{
       const amps=currentOf(net),threshold=ask("polygonConnect",{net})?.powerWidth??.5,width=ask("width",{net});
       if(cls)why="net class "+cls[0];
       else if(amps>=.5)why=amps+" A";
-      else if(width?.preferred!=null&&width.preferred>=threshold-1e-9)why="Width rule "+width.ruleName+" prefers "+width.preferred+" mm";
+      else if(width?.preferred!=null&&width.preferred>=threshold-1e-9)why="Width rule "+width.ruleName+" prefers "+len(width.preferred);
       else if(!ground&&POWER_NAME.test(net))why="power net name";
       else if(!ground){const parts=[];for(const e of onNet.get(net)||[]){const w=powerPart(e);if(w)parts.push(w);if(parts.length>=3)break;}if(parts.length)why=parts.join(", ");}
       const out={power:!!why,reason:why,ground};netPower.set(net,out);return out;
@@ -4084,7 +4087,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(o.kind==="via")return {style:"direct",reason:"Via: direct connect. Vias are not soldered and a direct joint has the lowest impedance."};
       if(o.parent&&f&&f.exposed===o.index){
         const w=+o.pad.w||0,h=+o.pad.h||0,n=Math.max(1,Math.floor((w-.3)/1+1))*Math.max(1,Math.floor((h-.3)/1+1));
-        return {style:"direct",reason:"Exposed/thermal pad of "+o.parent.ref+": direct for heat transfer.",hint:"Add a via array under the pad: about "+n+" vias of 0.3 mm at 1.0 mm pitch."};
+        return {style:"direct",reason:"Exposed/thermal pad of "+o.parent.ref+": direct for heat transfer.",hint:"Add a via array under the pad: about "+n+(n===1?" via":" vias")+" of "+len(.3)+" at "+len(1)+" pitch."};
       }
       const pre=prefix(o.parent);
       if(o.kind==="smd"&&f&&SMALL.has(f.size)&&f.pads.length===2&&/^(R|C|L|FB|D|LED)$/.test(pre))
@@ -4113,7 +4116,7 @@ globalThis.WafflePolygonPour=(()=>{
       let spokeWidth=geom.width;const current=currentOf(o.net);
       if(style==="relief"&&source==="auto"&&current>0){
         const t=thickness(o.layer),need=ipcWidth(current,t,o.layer==="Top"||o.layer==="Bottom",rule?.tempRise??10),per=need/geom.entries;
-        if(per>spokeWidth){spokeWidth=per;reason+=" Spokes widened to "+per.toFixed(3)+" mm so "+geom.entries+" carry "+current+" A.";}
+        if(per>spokeWidth){spokeWidth=per;reason+=" Spokes widened to "+len(per)+" so "+geom.entries+" carry "+current+" A.";}
         const cap=Math.min(+o.pad.w||+o.pad.diameter||Infinity,+o.pad.h||+o.pad.diameter||Infinity);
         if(spokeWidth>cap){spokeWidth=cap;reason+=" Clamped to the pad width; consider a direct connect.";}
       }
@@ -8004,7 +8007,7 @@ globalThis.WafflePolygonPour=(()=>{
   function* signHoleSteps(basis,doc,defs,options,chunk){
     const holes=[...basis.holes.values()].flat();if(!holes.length)return;
     const h=fastHasher(true),K=globalThis.WaffleRules?.kit,rows=list=>[...new Set(list.map(q=>q.row))];let asks;
-    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>["pad","via"].some(kind=>K.wallGap(r,C,kind,false)>K.clearanceGap(r,"poly","hole")));}return asks;};
+    const padsAsk=()=>{if(asks==null){const C=compiledFor(doc,defs,options);asks=(C?.byType.clearance||[]).some(r=>C.altium().has(r.id)&&["pad","via"].some(kind=>K.wallGap(r,{kind})>K.clearanceGap(r,"poly","hole")));}return asks;};
     for(const b of basis)if(b.words)try{
       let word=holeWords.get(b.words);
       if(word===undefined){
@@ -11735,6 +11738,8 @@ globalThis.WafflePolygonPour=(()=>{
     // A drag starts without an editor event: the first pointer move of a drag starts the tile loop.
     try{globalThis.document?.addEventListener?.("pointermove",dragWatch,{capture:true,passive:true});}catch{/* no DOM */}
     // Preferences › PCB › Interactive editing (prefs.js): repour after edits, and while dragging.
+    // The mode is kept from here on, so that the listener tells a change made elsewhere from setLiveMode's own.
+    live.mode=liveMode();
     try{
       const prefs=globalThis.WafflePrefs;
       prefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});

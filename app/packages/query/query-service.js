@@ -531,7 +531,7 @@ globalThis.WaffleQueryService = (() => {
           violations = checked.violations.filter(issue => issue.ruleId === ruleId && !issue.scopeDiagnostic).map(issue => ({
             id:issue.id,otherId:issue.otherId,type:issue.type,actual:issue.actual,required:issue.required}));
           diagnostics = checked.diagnostics;
-          for (const note of checked.notes) if (/\b(?:needs?|unavailable|skipped|out of date|unsupported shapes)\b/i.test(note))
+          for (const note of checked.notes) if (/\b(?:needs?|unavailable|skipped|out of date|unsupported shapes?)\b/i.test(note))
             diagnostics.push({code:"coverage",message:note});
         }
         for (const issue of scopeIssues) if (!diagnostics.some(d => d.ruleId === issue.ruleId && d.side === issue.side && d.code === issue.code))

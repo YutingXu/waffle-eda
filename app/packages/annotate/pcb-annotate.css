@@ -3,5 +3,8 @@
 .pcb-ov-body {display:flex;flex-direction:column;gap:var(--s-8);min-height:0}
 .pcb-ov-bar {display:flex;align-items:center;gap:var(--s-8)}
 .pcb-ov-search {flex:1}
-.pcb-ov-wrap {max-height:min(54vh,420px);overflow:auto}
+/* The box takes the 8 px its table overhangs by, so the table fits inside it. */
+.pcb-ov-wrap {max-height:min(54vh,420px);overflow:auto;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
 .pcb-ov-ref {white-space:nowrap;font-family:var(--mono);font-size:var(--fs-11)}
+/* Positional re-annotate: in a dialog narrower than a 1024 px window gives it, the last column gives way and cuts its text. */
+@container ui-split (max-width:877px) {.pcb-ann-table :is(th,td):last-child {inline-size:100%;max-inline-size:0;min-inline-size:56px}}

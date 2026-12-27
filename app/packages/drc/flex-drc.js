@@ -220,7 +220,7 @@ globalThis.WaffleFlexDRC = (() => {
     const twin = (x, y) => x !== y && x.p.t.id === y.p.t.id && x.q.t.id === y.q.t.id && x.place === y.place;
     for (const x of told) {
       const {r, length, p, q, g, a, b, place} = x, at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", also:R.saved([g.id]), place:place + (told.some(y => twin(x, y)) ? "|" + at.map(v => v.toFixed(3)) : ""), measured:{actual:length, required:r.minStackRun, limit:"max"}, subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:"Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for " + length.toFixed(2) + " mm in flex region " + g.name + " (I-beam); stagger the traces", at, severity:"warning", warning:true});
+      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", also:R.saved([g.id]), place:place + (told.some(y => twin(x, y)) ? "|" + at.map(v => v.toFixed(3)) : ""), measured:{actual:length, required:r.minStackRun, limit:"max"}, subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:["Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for ", Waffle.units.length(length, 2, "0"), " in flex region " + g.name + " (I-beam); stagger the traces"], at, severity:"warning", warning:true});
     }
   }
 
@@ -297,7 +297,7 @@ globalThis.WaffleFlexDRC = (() => {
         const gap = G.gap(a.poly, b.poly), [p, q] = a.k < b.k ? [a, b] : [b, a];
         // Pads under one drawn opening share it.
         if (!(gap > EPS && gap < least(r.minWeb, EPS) - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
-        flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:"Warning: " + gap.toFixed(3) + " mm of coverlay between the openings in " + p.region.name + " (minimum " + r.minWeb + " mm); space the pads or gang the openings",
+        flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:["Warning: ", Waffle.units.length(gap, 3, "0"), " of coverlay between the openings in " + p.region.name + " (minimum ", r.minWeb, "); space the pads or gang the openings"],
           at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
       });
     }

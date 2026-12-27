@@ -85,7 +85,7 @@ globalThis.WaffleDocViews = (() => {
   }
   function hide(id) {
     const v = views.get(id); if (!v || v.el.hidden) return;
-    v.el.hidden = true; decorate(); host()?.canvas?.()?.focus?.();
+    v.el.hidden = true; decorate(); if (!host()?.focusMoved?.()) host()?.canvas?.()?.focus?.();
     try { v.onHide?.(); } catch { /* the view's own state */ }
   }
   function close(id, detail = {}) {

@@ -148,7 +148,7 @@ globalThis.WaffleSchPatch = (() => {
     const count=wire.integer("LocationCount");
     // Earlier imports read the two records as two wires.
     if(!whole||before.length===count)return setWirePoints(whole?wire:rest,points);
-    if(points.length<before.length)throw Error("Points cannot be taken out of a wire of more than "+count+" points. Edit this wire in Altium.");
+    if(points.length<before.length)throw Error("Points cannot be taken out of a wire that has more than "+count+". Edit this wire in Altium.");
     for(let k=0;k<count;k++){wire.coordinate("X"+(k+1),tickOf(points[k][0]));wire.coordinate("Y"+(k+1),tickOf(-points[k][1]));}
     setWirePoints(rest,points.slice(count-1));
     wire.set("ExtraLocationCount",String(points.length-count));
@@ -156,7 +156,7 @@ globalThis.WaffleSchPatch = (() => {
   function settleLongWire({wire,rest}){
     const count=wire.integer("LocationCount"),extra=wire.integer("ExtraLocationCount");
     if(rest.integer("LocationCount")!==extra+1||["X","Y"].some(a=>wire.ticks(a+count)!==rest.ticks(a+1)))
-      throw Error("A wire of more than "+count+" points is in two parts here. Move both parts together, and keep their number of points.");
+      throw Error("A wire with more points than "+count+" is in two parts here. Move both parts together, and keep their number of points.");
     for(let k=1;k<=extra;k++)for(const a of ["X","Y"])wire.coordinate("E"+a+(count+k),rest.ticks(a+(k+1)));
   }
   function appendWiring(streams,header,records,context,changes,appended,oldToNew=null){

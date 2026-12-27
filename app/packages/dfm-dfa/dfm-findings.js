@@ -18,7 +18,7 @@ globalThis.WaffleDFMFindings = (() => {
     const subject = i.subject, pad = i.check === "ring" ? subject?.padKey : null, sig = pad ?? (i.within ? "in:" + i.within : "");
     const keys = pad ? F.padKeys(check, "", idStr, subject) : i.within ? [F.keyRaw(check, "", idStr)] : null;
     return F.make({key: F.keyRaw(check, "", idStr, sig), keys, check, source: "dfm", origin: {kind: "fab", preset: preset || null}, severity: i.level === "error" ? "error" : "warning",
-      domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], subject, text: i.title + ": " + i.text,
+      domain: "layout", doc: d, objects: ids.map(id => ({doc: d, id})), at: q ? [{doc: d, point: q}] : [], subject, text: i.said ? [i.title + ": ", i.said.text] : i.title + ": " + i.text,
       measure: i.actual != null && i.required != null ? {actual: i.actual, required: i.required, limit: i.limit || "min", unit: i.unit || "mm"} : null}, i);
   }
 

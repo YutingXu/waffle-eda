@@ -173,7 +173,7 @@ globalThis.WaffleViaStubs = (() => {
     let stack;
     try { stack = measureBoard(doc, defs, null, Infinity, (via, row) => rows.push([via, row])).P; }
     catch (e) { notes?.push("Via stub check skipped: " + e.message); return; }
-    if (stack.estimated) notes?.push("Via stub lengths assume an evenly spread " + round(stack.total) + " mm stack: define the layer stack for exact values.");
+    if (stack.estimated) notes?.push(["Via stub lengths assume an evenly spread ", stack.total, " stack: define the layer stack for exact values."]);
     for (const [via, row] of rows) {
       const r = first("viaStub", ruleSubject(via, row.span));
       if (!r || row.status === "unused") continue;
@@ -210,9 +210,9 @@ globalThis.WaffleViaStubs = (() => {
     const fmt = mm => (U ? U.value(mm, unit, unit === "mil" ? 1 : 3) : round(mm)) + "\u00a0" + unit; // "0 mm", as elsewhere in the UI
     let max = DEFAULT_MAX, onlyIssues = false, rep = null, d = null;
     const say = text => d.update({status: text});
-    const limitBox = K.field({type: "number", value: max, unit: "mm", label: "Limit without a rule"}), limit = limitBox.querySelector("input");
-    limit.min = "0"; limit.step = "0.05"; limit.dataset.numericUnit = "mm";
-    limit.onchange = () => { const v = Number(limit.value); if (v >= 0) { max = v; paint(); } };
+    const limitBox = K.field({type: "number", value: Waffle.units.value(max, unit), unit, label: "Limit without a rule"}), limit = limitBox.querySelector("input");
+    limit.min = "0"; limit.step = unit === "mil" ? "any" : "0.05"; limit.dataset.numericUnit = unit;
+    limit.onchange = () => { const v = Waffle.units.toMm(Number(limit.value), unit); if (v >= 0) { max = v; paint(); } };
     const filter = K.checkbox("Only vias that need attention", {onChange: on => { onlyIssues = on; paint(); }});
     const backdrillAll = K.button("Back-drill all flagged", {variant: "quiet", title: "Set back-drills from the exposed outer stub side(s) to the nearest used layer on every flagged via", run: () => {
       const byId = new Map(ctx.doc.items.map(i => [i.id, i])), locks = globalThis.Waffle.locks;

@@ -684,7 +684,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
           return tr;
         }));
         const count = built.library.length;
-        setStatus(`${state.rows.length} rows · ${built.report.paired} paired · ${count} ready to import`);
+        setStatus(`${state.rows.length} ${state.rows.length === 1 ? "row" : "rows"} · ${built.report.paired} paired · ${count} ready to import`);
         if (importAction.button) {
           importAction.button.disabled = !count;
           importAction.button.textContent = count ? `Import ${count} component${count === 1 ? "" : "s"}` : "Import components";
@@ -711,7 +711,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
             state.xlsx = null; state.sheetName = "";
             state.headers = parsed.headers; state.rows = parsed.rows;
             sheetSelect.textContent = ""; sheetSelect.disabled = true;
-            tableBadge.textContent = `${file.name} (${parsed.rows.length} rows)`;
+            tableBadge.textContent = `${file.name} (${parsed.rows.length} ${parsed.rows.length === 1 ? "row" : "rows"})`;
             state.mapping = autoMapping(state.config, state.headers);
           } else if (/\.xlsx$/.test(lower)) {
             const xlsx = parseXlsx(bytes, {sheet: state.config?.tableName});
@@ -722,7 +722,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
             fillOptions(sheetSelect, xlsx.sheets.map(sh => ({value: sh.name, label: sh.name})));
             sheetSelect.value = state.sheetName;
             sheetSelect.disabled = xlsx.sheets.length <= 1;
-            tableBadge.textContent = `${file.name} (${state.rows.length} rows)`;
+            tableBadge.textContent = `${file.name} (${state.rows.length} ${state.rows.length === 1 ? "row" : "rows"})`;
             state.mapping = autoMapping(state.config, state.headers);
           } else if (/\.(?:schlib|pcblib|intlib|lbr|kicad_sym|kicad_mod)$/.test(lower)) {
             const sha = globalThis.WaffleSourceFile?.sha256 ? WaffleSourceFile.sha256(bytes) : null;

@@ -396,7 +396,7 @@ async function delayedDialogs(page) {
     const restored = h.doc().items.length;
     click(dialog, "Fanout");
     if (unrouted.items.length !== count || h.doc().items.length !== restored ||
-        !dialog.innerText.includes("project or document changed")) failures.push("fanout / stale preview after undo");
+        !dialog.innerText.includes("The board changed. Review the preview again.")) failures.push("fanout / stale preview after undo");
     dialog.close();
     return failures;
   });

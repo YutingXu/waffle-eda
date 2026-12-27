@@ -54,9 +54,9 @@ async function coldTextMenu(page, release) {
     await page.keyboard.press("Tab");
     await page.waitForFunction(value => WaffleNavHost.doc().items.find(item => item.id === "s-R1")?.value === value, text);
     assert.equal(await field.inputValue(), text);
-    // (Properties follows the undo in its frame; flushChrome() brings it at once.)
-    await page.evaluate(() => { WaffleNavHost.act("undo"); WaffleNavHost.flushChrome(); });
-    assert.equal(await field.inputValue(), original);
+    // (Properties follows the undo in its frame, or once the value that Tab gave has settled.)
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(value => document.querySelector('#inspector [aria-label="Comment"]')?.value === value, original);
 
     await field.click(); await page.keyboard.press("Shift+F10");
     await menu.waitFor();

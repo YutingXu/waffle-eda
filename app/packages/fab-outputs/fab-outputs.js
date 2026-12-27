@@ -539,7 +539,9 @@ globalThis.WaffleFabOutputs = (() => {
     const {project, doc} = boardFor(input, requested, options), defs = new Map(project.library.map(d => [d.id, d]));
     const film = options?.provenance && globalThis.WaffleTranslatorPrecision?.forExport(project, options.provenance, "gerber");
     const retainedDrill = doc.sourceDrillDrawing && options?.provenance && globalThis.WaffleTranslatorProvenance?.drillDrawing(options.provenance,doc.id);
-    const notes = new Map(), note = (m, n = 1) => notes.set(m, (notes.get(m) || 0) + n);
+    // A note with a length in it is given as parts (Waffle.units): the files read it in mm, and warnings() in a reader's unit.
+    const notes = Object.assign(new Map(), {said: {}});
+    const note = (m, n = 1) => { const text = Waffle.units.sentence(m); if (text !== m) notes.said[text] = m; notes.set(text, (notes.get(text) || 0) + n); };
     const cu = outputCopper(project, doc, defs, options);
     const {physical, stack, pours, missing, layerIssues} = admitCopper(doc, defs, cu);
     const material = globalThis.WaffleGeometryMaterial, stackIndex = new Map(stack.map((l, i) => [l, i]));
@@ -911,9 +913,9 @@ globalThis.WaffleFabOutputs = (() => {
     if (pours === "current" && options?.pourCheck !== false) {
       try {
         pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
-        const [first] = pourClearance, mm = x => Math.round(x * 1e4) / 1e4;
-        if (first) note("Poured copper breaks the board's design rules (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: " + first.title +
-          (first.required ? ", " + mm(first.actual) + " mm where " + first.required + " mm is required" : "") + "). Fix the pour's clearance or the copper, repour and check again.");
+        const [first] = pourClearance;
+        if (first) note(["Poured copper breaks the board's design rules (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: ", first.said?.title ?? first.title,
+          ...(first.required ? [", ", first.actual, " where ", first.required, " is required"] : []), "). Fix the pour's clearance or the copper, repour and check again."]);
       } catch (e) { note("Poured copper could not be checked against the design rules: " + e.message); }
     }
     return prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
@@ -995,7 +997,7 @@ globalThis.WaffleFabOutputs = (() => {
     o.layers = {...defaults().layers, ...(options?.layers || {})};
     if (!GERBER_FORMATS[o.units]) throw Error("Gerber units must be mm or in.");
     if (!GERBER_FORMATS[o.units].includes(o.format)) o.format = GERBER_FORMATS[o.units][0];
-    if (!Number.isFinite(o.profileWidth) || o.profileWidth <= 0) throw Error("Enter a positive profile stroke width in mm.");
+    if (!Number.isFinite(o.profileWidth) || o.profileWidth <= 0) throw Error("Enter a positive profile stroke width.");
     const profileDiameter = trim(o.profileWidth * gerberScale(o.units));
     if (profileDiameter === "0" || profileDiameter.includes("e")) throw Error("The profile stroke width cannot be written in the selected Gerber units.");
     if (!DRILL_FORMATS[o.drillUnits]) throw Error("Drill units must be mm or in.");
@@ -2168,7 +2170,7 @@ globalThis.WaffleFabOutputs = (() => {
     // Notes on stored pick and place rules, once per plan: the readme and the package both report them.
     return {options: o, files, sourceDrill, ...(o.pnp ? {extraWarnings: [...WafflePickAndPlace.resolveProjectSettings(model, o).notes]} : {})};
   }
-  const warnings = model => [...model.notes].map(([m, n]) => m + (n > 1 ? " (" + n + " instances)" : ""));
+  const warnings = (model, unit) => [...model.notes].map(([m, n]) => Waffle.units.sentence(model.notes.said?.[m] ?? m, unit) + (n > 1 ? " (" + n + " instances)" : ""));
   // Copper, solder mask and coverlay are always plotted by default: an empty mask
   // file still tells the fabricator that side is fully covered, and an empty
   // coverlay file that the stack's coverlay has nothing left.
@@ -2296,9 +2298,11 @@ globalThis.WaffleFabOutputs = (() => {
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
     // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
     const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
-    const number = (value, label) => {
-      const box = K.field({type: "number", value: String(value), unit: "mm", label}), input = box.querySelector("input");
-      input.dataset.numericUnit = "mm";
+    // A length kept in mm, shown and typed in the project's unit.
+    const U = Waffle.units, unit = U.normal(ctx.project.units);
+    const number = (mm, label) => {
+      const box = K.field({type: "number", value: Number.isFinite(mm) ? String(U.value(mm, unit)) : "", unit, label}), input = box.querySelector("input");
+      input.dataset.numericUnit = unit; input.step = "any";
       return [box, input];
     };
     const row = (caption, control, help) => K.propRow(caption, control, help ? {help} : {});
@@ -2308,11 +2312,12 @@ globalThis.WaffleFabOutputs = (() => {
       d?.update({body: [warn, panel[key]]});
     }
     const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
-      choice++; settling?.abort(); settling = null; doc = boards.find(b => b.id === target.value) || doc; options = null;
+      choice++; settling?.abort(); settling = null; doc = board(target.value); options = null;
       d.update({title: title()});
       load();
     });
     const title = () => "Fabrication outputs · " + doc.name;
+    const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb") || doc;
     function version() {
       const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
@@ -2323,11 +2328,8 @@ globalThis.WaffleFabOutputs = (() => {
       return a.board != null && b.board != null ? a.board === b.board : a.rev != null && a.rev === b.rev;
     }
     function checkDownload(selected, source) {
-      if (!d.open) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
-      if (choice !== selected || ctx.isCurrent?.() === false || (ctx.currentProject && ctx.currentProject() !== ctx.project) ||
-          !ctx.project.documents.includes(doc) || (source && !sameVersion(source, version()))) {
-        throw Error("The design or output settings changed. Export again.");
-      }
+      WaffleProjectSession.exportCheck(() => ctx.isCurrent?.() !== false && (!ctx.currentProject || ctx.currentProject() === ctx.project) &&
+        ctx.project.documents.includes(doc) && (!source || sameVersion(source, version())), {signal: {aborted: !d.open}, settings: () => choice === selected})();
     }
     // Copper pours out of date or still settling: the analysis leaves them pending (no solve on this
     // thread) while settle() waits for the live repour or runs Repour All with its progress display;
@@ -2368,7 +2370,7 @@ globalThis.WaffleFabOutputs = (() => {
           await load(true);
           if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
-        }, e => { if (settling?.ac === ac) { settling = null; if (e?.name !== "AbortError") say(e.message); } throw e; });
+        }, e => { if (settling?.ac === ac) { settling = null; if (!ac.signal.aborted) say(e?.name === "AbortError" ? "" : e.message); } throw e; });
       settling = {ac, promise, abort: () => ac.abort()};
       return promise;
     }
@@ -2376,24 +2378,24 @@ globalThis.WaffleFabOutputs = (() => {
     function render() {
       const holes = model.drills.length, parts = model.parts.length;
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
-        (model.pours === "current" ? " · " + model.pourRegions + " pour regions" : model.pours === "pending" ? " · copper pours filling" : "");
+        (model.pours === "current" ? " · " + model.pourRegions + (model.pourRegions === 1 ? " pour region" : " pour regions") : model.pours === "pending" ? " · copper pours filling" : "");
       // The warnings: one notice holding a list, one item per warning.
-      const items = warnings(model);
+      const items = warnings(model, unit);
       warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
       say(message);
     }
-    function change(fn) { return e => { choice++; fn(e.target); remember(); say(""); }; }
+    function change(fn) { return e => { choice++; say(""); fn(e.target); remember(); }; }
     function renderGerber() {
       const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.units, "Gerber units", change(t => { options.units = t.value; options.format = GERBER_FORMATS[t.value][0]; renderGerber(); }));
       const format = select(GERBER_FORMATS[options.units].map(f => [f, LEGACY_FORMATS.has(f) ? f + " (legacy, low resolution)" : f]), settle({units: options.units, format: options.format}).format, "Gerber format", change(t => { options.format = t.value; }));
       const origin = select(originChoices(model.doc), options.origin === "user" ? "auto" : options.origin, "Origin", change(t => { options.origin = t.value; }));
-      const [widthBox, width] = number(Number.isFinite(options.profileWidth) ? options.profileWidth : "", "Profile stroke width");
-      width.step = "any"; width.min = "0";
+      const [widthBox, width] = number(options.profileWidth, "Profile stroke width");
+      width.min = "0";
       width.onchange = change(t => {
-        options.profileWidth = t.validity.badInput ? NaN : t.value === "" ? DEFAULT_PROFILE_WIDTH : t.valueAsNumber;
-        if (t.value === "" && !t.validity.badInput) t.value = String(DEFAULT_PROFILE_WIDTH);
+        options.profileWidth = t.validity.badInput ? NaN : t.value === "" ? DEFAULT_PROFILE_WIDTH : U.toMm(t.valueAsNumber, unit);
+        if (t.value === "" && !t.validity.badInput) t.value = String(U.value(DEFAULT_PROFILE_WIDTH, unit));
       });
       const stem = K.field({value: options.fileStem || "", label: "File names"});
       stem.spellcheck = false; stem.placeholder = baseName(model.doc.name);
@@ -2414,8 +2416,9 @@ globalThis.WaffleFabOutputs = (() => {
         layers.append(box);
       }
       const [maskBox, mask] = number(options.maskExpansion, "Mask expansion"), [pasteBox, paste] = number(options.pasteExpansion, "Paste expansion");
-      mask.step = paste.step = "0.0254"; mask.min = paste.min = "-1"; mask.max = paste.max = "1";
-      const numeric = (key, input) => change(() => { const v = Number(input.value); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say("Enter an expansion between -1 and 1 mm."); });
+      if (unit === "mm") mask.step = paste.step = "0.0254";
+      mask.min = paste.min = String(U.value(-1, unit)); mask.max = paste.max = String(U.value(1, unit));
+      const numeric = (key, input) => change(() => { const v = U.toMm(Number(input.value), unit); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say(U.sentence(["Enter an expansion between ", U.length(-1, undefined, "#"), " and ", 1, "."], unit)); });
       mask.onchange = numeric("maskExpansion", mask); paste.onchange = numeric("pasteExpansion", paste);
       const masks = [];
       if (model.expansionRules) masks.push(row("Override rules", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
@@ -2477,8 +2480,8 @@ globalThis.WaffleFabOutputs = (() => {
         row("Units", units), row("Layout", style), row("Centroid", centroid), row("Assembler", asm),
         row("Part overrides", overrides, ruleCount ? ruleCount + " custom override" + (ruleCount === 1 ? "" : "s") + " active" : "Inspect centroid deltas and set per-part rotation and centroid overrides.")),
       K.section("Drawings", {},
-        row("Top drawing", check(options.assemblyTop, "Top assembly drawing", change(t => { options.assemblyTop = t.checked; })), model.parts.length - bottoms + " components."),
-        row("Bottom drawing", check(options.assemblyBottom, "Bottom assembly drawing", change(t => { options.assemblyBottom = t.checked; })), bottoms ? bottoms + " components, mirrored view." : "No bottom-side components."),
+        row("Top drawing", check(options.assemblyTop, "Top assembly drawing", change(t => { options.assemblyTop = t.checked; })), model.parts.length - bottoms + (model.parts.length - bottoms === 1 ? " component." : " components.")),
+        row("Bottom drawing", check(options.assemblyBottom, "Bottom assembly drawing", change(t => { options.assemblyBottom = t.checked; })), bottoms ? bottoms + (bottoms === 1 ? " component" : " components") + ", mirrored view." : "No bottom-side components."),
         row("Readme", check(options.readme, "Readme", change(t => { options.readme = t.checked; })), "File list and settings for the fabricator.")));
     }
     function renderFiles() {
@@ -2508,10 +2511,11 @@ globalThis.WaffleFabOutputs = (() => {
     async function save(file) {
       if (busy) return false;
       busy = true;
+      const selected = choice, was = doc;
       try {
-        const selected = choice;
+        doc = board(doc.id);
         checkDownload(selected);
-        if (!settling && (!model || modelVersion && !sameVersion(modelVersion, version()))) {
+        if (!settling && (!model || doc !== was || modelVersion && !sameVersion(modelVersion, version()))) {
           await load();
           checkDownload(selected);
         }
@@ -2519,21 +2523,21 @@ globalThis.WaffleFabOutputs = (() => {
         await ready();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
-        if (!file) say("Generating…");
+        say("Generating…");
         const {files, details} = await translated(file?.name, check);
         check();
+        say("");
         if (file) {
           if (await ctx.exportFile(files[0].name, files[0].text, {manufacturing:true}) && ctx.isCurrent?.() !== false) ctx.info?.("Exported " + files[0].name);
           return;
         }
         const bytes = globalThis.WaffleZip.create(files.map(f => ({name:f.name, data:f.text})), {date:new Date(details.options.date)});
-        say("");
-        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + " files)"); return; }
-      } catch (e) { if (e?.name !== "AbortError") say(e.message); }
+        if (await ctx.exportFile(details.packageName, bytes, {manufacturing:true}) && ctx.isCurrent?.() !== false) { ctx.info?.("Exported " + details.packageName + " (" + files.length + (files.length === 1 ? " file" : " files") + ")"); return; }
+      } catch (e) { if (e?.name !== "AbortError") say(e.message); else if (d.open && choice === selected) say(); }
       finally { busy = false; }
       return false;
     }
-    const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open({...ctx, doc}); }}] : [];
+    const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open(Object.create(ctx, {doc: {value: doc}})); }}] : [];
     await load();
     if (ctx.isCurrent?.() === false) { settling?.abort(); return; }
     d = globalThis.WaffleShell.dialog({title: title(), status: message || stats, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",

@@ -19,6 +19,7 @@
 globalThis.WaffleCalc = (() => {
   const PI = Math.PI, finite = Number.isFinite;
   const MIL = 0.0254;            // mm per mil
+  const height = (mm, style = "0") => Waffle.units.length(mm, 3, style);
   const OZ_UM = 35;              // nominal 1 oz/ft² copper, µm (IPC-4562 nominal; matches WaffleStackup.OZ)
   const K_CU = 385;              // W/(m·K), copper thermal conductivity
   const fail = m => { throw Error(m); };
@@ -83,7 +84,7 @@ globalThis.WaffleCalc = (() => {
       const ba = C.conductor({...o, method: "brooksAdam"}), u = C.conductor({...o, method: "ipc2152"}), m = u.modifiers;
       const wBA = ba.width, w2152 = u.width, w2221 = C.conductor({...o, method: "ipc2221"}).width;
       const T = v.ambient + dT, R = v.length > 0 ? resistance(v.length, wBA * t, T) : 0;
-      const warnings = [...new Set([...ba.warnings, ...u.warnings])];
+      const warnings = [...ba.warnings, ...u.warnings];
       return {values: {width: wBA, width_ipc2152: w2152, width_ipc2221: w2221, area: wBA * t, resistance: R, drop: R * I, power: R * I * I,
         modifiers: {copper: m.copper, board: m.board, plane: m.plane, conductivity: m.conductivity}},
       rows: [["Width (Brooks & Adam, IPC-2152)", wBA, "mm", true], ["", wBA / MIL, "mil"],
@@ -122,7 +123,7 @@ globalThis.WaffleCalc = (() => {
       rows.push(["Cross-section", r.area * 1e6, "µm²"]);
       if (r.modifiers) rows.push(["  modifiers cu·board·plane·k", [r.modifiers.copper, r.modifiers.board, r.modifiers.plane, r.modifiers.conductivity].map(x => x.toFixed(3)).join(" · "), ""]);
       return {values: {width: r.width, current: r.current, rise: r.rise, area: r.area, method: r.method, modifiers: r.modifiers,
-        compare: Object.fromEntries(Object.entries(all).map(([m, x]) => [m, x.error ? null : {width: x.width, current: x.current, rise: x.rise}]))}, rows, warnings: [...new Set(r.warnings)]};
+        compare: Object.fromEntries(Object.entries(all).map(([m, x]) => [m, x.error ? null : {width: x.width, current: x.current, rise: x.rise}]))}, rows, warnings: r.warnings};
     }
   });
 
@@ -223,7 +224,7 @@ globalThis.WaffleCalc = (() => {
       rows: [[diff ? "Differential impedance" : "Impedance", z, "Ω", true], ...(actual?.ok ? [["At input width", actual.z, "Ω"]] : []), ...(syn?.ok ? [["Width for " + v.target + " Ω", w, "mm", true]] : []),
         ...(diff ? [["Odd / even mode", r.zodd.toFixed(2) + " / " + r.zeven.toFixed(2), "Ω"], ["Single-ended Z0", r.z0, "Ω"]] : []),
         ["Effective Dk", r.eeff, ""], ["Delay", r.delay, "ps/mm"], ["Loss at " + v.freq + " GHz", r.loss?.total, "dB/mm"], ["Model", r.model, ""],
-        ...(from ? [["Stack-up layer", from + (structure === "microstrip" ? " · h " + h.toFixed(3) : " · h " + h1.toFixed(3) + " / " + h2.toFixed(3)) + " mm · Dk " + er.toFixed(2), ""]] : [])], warnings};
+        ...(from ? [["Stack-up layer", [from + " · h ", ...(structure === "microstrip" ? [height(h)] : [height(h1, "0#"), " / ", height(h2)]), " · Dk " + er.toFixed(2)], ""]] : [])], warnings};
     }
   });
 
@@ -485,9 +486,11 @@ globalThis.WaffleCalc = (() => {
     }
     const r = c.run(v, ctx, given);
     const clean = o => JSON.parse(JSON.stringify(o, (k, x) => typeof x === "number" ? (finite(x) ? +x.toPrecision(10) : null) : x));
+    const warnings = [...new Map((r.warnings || []).map(w => [Waffle.units.sentence(w), w])).values()];
     return {ok: true, calculator: c.id, title: c.title, inputs: clean(v), values: clean(r.values),
-      rows: r.rows.map(([label, value, unit, primary]) => ({label, value: typeof value === "number" ? +value.toPrecision(10) : value, unit, text: fmt(value, unit), ...(primary ? {primary: true} : {})})),
-      formula: c.formula, assumptions: c.assumptions, sources: c.sources, warnings: r.warnings || [], board: b ? (ctx.doc.name || ctx.doc.id) : null};
+      rows: r.rows.map(([label, value, unit, primary]) => { const parts = Array.isArray(value), plain = parts ? Waffle.units.sentence(value) : value;
+        return Waffle.units.record({label, value: typeof plain === "number" ? +plain.toPrecision(10) : plain, unit, text: parts ? value : fmt(plain, unit), ...(primary ? {primary: true} : {})}, "text"); }),
+      formula: c.formula, assumptions: c.assumptions, sources: c.sources, warnings: Waffle.units.record(warnings, ...warnings.keys()), board: b ? (ctx.doc.name || ctx.doc.id) : null};
   }
   // MCP / headless: {calculator, inputs, document_id?} with a project.
   function headless(a, {project, board} = {}) {

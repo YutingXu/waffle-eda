@@ -85,6 +85,7 @@ require("../support/async-suite.cjs")(async () => {
   globalThis.document = document; globalThis.window = window;
   require("../../app/shell/workbench/nav-common.js");
   require("../../app/shell/ui/dialog.js");
+  require("../../app/shell/ui/kit.js");
   require("../../app/packages/editor-tools/signals-panel-ui.js");
   let edits = 0, info = "";
   const host = {project: () => p, focusMoved: () => false, doc: () => b, defs: () => new Map(), edit: fn => { edits++; fn(); }, info: m => { info = m; }, selection: () => [], setHighlight() {}, zoomTo() {},

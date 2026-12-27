@@ -35,14 +35,15 @@ module.exports = async function oneChange(browser) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(() => WaffleLazy.need(["WaffleSchPlace", "WaffleSchHarness", "WafflePastePlan", "WaffleGuides", "WafflePCBEdit", "WaffleSchObjectTools", "WaffleWireEdit", "WaffleERC", "WaffleLiveSchematic", "WaffleKeymapPresets", "WafflePCBList"]));
     await page.evaluate(() => {WaffleKeymap.setPreset("altium"); WaffleNavHost.on("change", d => {if (!d?.source) __count.edits++;});});
-    const open = (items, ids) => page.evaluate(async ({items, ids, defs, grid}) => {
+    const open = (items, ids, child) => page.evaluate(async ({items, ids, child, defs, grid}) => {
       const h = WaffleNavHost, p = Waffle.project("One change", defs), doc = p.documents.find(d => d.kind === "schematic");
+      if (child) p.documents.push({...Waffle.sheet("schematic", "Child"), id:"child", items:child});
       doc.grid = grid; doc.items = items;
       await h.openProject(p); await h.selectDocument(doc.id);
       h.zoomTo([-5 * grid, -5 * grid, 70 * grid, 40 * grid], {margin:.02});
       for (let held = 0; held < 2; held++) {h.select(ids, ids[0]); await new Promise(done => setTimeout(done, 40)); if (h.selection().length !== ids.length) held = -1;}
       h.canvas().focus(); h.info("--");
-    }, {items, ids, defs:[DEF, IC], grid:G});
+    }, {items, ids, child, defs:[DEF, IC], grid:G});
     const state = () => page.evaluate(() => ({items:JSON.stringify(WaffleNavHost.doc().items), steps:WaffleNavHost.undoSteps().history.length, status:document.querySelector("#status").textContent}));
     const item = id => page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id), id);
     const act = async action => {await page.evaluate(action => {WaffleNavHost.act(action);}, action); await page.waitForTimeout(40);};
@@ -130,6 +131,47 @@ module.exports = async function oneChange(browser) {
     check(after.steps === 0 && (await item("a")).y === 10 * G, after.steps + " undo steps, a is at " + (await item("a")).y / G);
     check(/^Nothing moved: .*would be joined\.$/.test(after.status), "says " + after.status);
     check(+(await row("Y (").inputValue()) === 10 * G, "the field shows " + await row("Y (").inputValue());
+
+    // A box's size grip, dragged: its wires follow, and a contact of it does not reach the pin of e.
+    const entries = (side, ...list) => list.map(([id, offset]) => ({id, name:id.toUpperCase(), side, offset:offset * G, io:"unspecified"}));
+    const BOXES = {
+      sheetsymbol:{name:"S", sheet:"child", entries:entries("right", ["r", 2], ["q", 6])},
+      harnessconnector:{harnessType:"SPI", side:"left", offset:4 * G, entries:entries("right", ["r", 2], ["q", 6])},
+    };
+    const boxed = kind => [{id:"s", kind, x:10 * G, y:10 * G, w:10 * G, h:8 * G, ...BOXES[kind]}, part("b", 32, 12), wire("w", [20, 12], [30, 12]), part("e", 25, 18, {angle:90})];
+    for (const kind of Object.keys(BOXES)) for (const [to, refused] of [[25, true], [23, false]]) {
+      what = "the size grip of a " + kind + (refused ? " onto another net" : "");
+      await open(boxed(kind), ["s"]);
+      const start = await state();
+      await drag(at(20, 14), at(to, 14));
+      after = await state();
+      if (refused) check(after.items === start.items && after.steps === 0 && /^Not moved: .* would be joined\.$/.test(after.status), after.steps + " undo steps, says " + after.status);
+      else {
+        check(after.steps === 1 && near((await item("s")).w, to - 10) && near((await item("w")).points[0][0], to), after.steps + " undo steps, says " + after.status + ": " + after.items);
+        await act("undo"); check((await state()).items === start.items, "undo does not restore the sheet");
+      }
+    }
+
+    // A dialog whose edit is refused says why, and stays as the user set it to adjust and try again.
+    const port = {id:"p", kind:"port", x:0, y:0, text:"AN_ENTRY_WITH_A_LONG_NAME", io:"input"}, dialog = page.locator("dialog[open]");
+    const grown = await page.evaluate(({box, name}) => 10 + WaffleSchObjects.fitSymbol({...box, entries:[...box.entries, {id:"n", name, side:"left", offset:5.08, io:"input"}]}).w / 2.54, {box:boxed("sheetsymbol")[0], name:port.text});
+    const DIALOGS = {
+      "sch-sync-entries":["Apply changes", {"Action for R":"skip", "Action for Q":"skip"}],
+      "sch-smart-paste":["Paste", {"Paste as":"sheetentries"}],
+    };
+    for (const [command, [button, set]] of Object.entries(DIALOGS)) {
+      what = command + " refused";
+      await open([...boxed("sheetsymbol").slice(0, 3), part("e", grown, 18, {angle:90}), port], ["p"], [port]);
+      await act("copy"); await page.evaluate(() => WaffleNavHost.select(["s"], "s")); await act(command);
+      for (const [label, value] of Object.entries(set)) await dialog.getByLabel(label, {exact:true}).selectOption(value);
+      const start = await state(), chosen = () => dialog.locator("select").evaluateAll(all => all.map(s => s.value)), was = await chosen();
+      await dialog.getByRole("button", {name:button, exact:true}).click(); await page.waitForTimeout(60);
+      after = await state();
+      check(after.items === start.items && after.steps === start.steps, "changes the sheet");
+      check(/Nothing moved: .* would be joined\./.test(await dialog.innerText()), "says " + await dialog.innerText());
+      check(String(await chosen()) === String(was), "the choices " + was + " became " + await chosen());
+      await dialog.getByRole("button", {name:"Cancel", exact:true}).click();
+    }
 
     what = "a typed vertex where wires meet";
     await open([part("a", 10, 10), part("b", 24, 10), part("c", 17, 20, {angle:90}), wire("w", [12, 10], [17, 10]), wire("x", [17, 10], [22, 10]), wire("y", [17, 10], [17, 18]),

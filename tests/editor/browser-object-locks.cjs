@@ -31,7 +31,7 @@ const REFUSES = {
   released: {least: 40, reason: /^Rev A is released and read-only/, edits: (_, action) => !/^revision/.test(action)},
   held: {least: 40, reason: /^Ann is editing/, edits: () => true},
   opening: {least: 40, reason: /^Opening…/, edits: () => true},
-  window: {least: 6, reason: /^A detached tab can only change its own document/, edits: control => control.wrote.includes("other")}
+  window: {least: 6, reason: /^This changes more than the document in this window/, edits: control => control.wrote.includes("other")}
 };
 
 // These change only open fields (Waffle.locks.OPEN), and so locked objects too.
@@ -79,6 +79,8 @@ async function open(browser) {
       await frames(3);
     };
     let edits = 0; host.onEdit(() => { edits++; });
+    // The project's records of the work on a document, which its own window may change (project-window-client.js OWN_RECORDS).
+    const RECORDS = ["rules", "ruleSets", "review", "signals", "insights", "numericExpressions", "simulation", "blobs", "componentFamilies"];
     // What the editor answered each edit asked of it.
     let answers = []; const edit = host.edit; host.edit = (...args) => { const answer = edit(...args); answers.push(answer); return answer; };
     const dialogs = () => [...document.querySelectorAll("dialog[open]")], usable = dialog => [...dialog?.querySelectorAll("button,input,select,textarea") || []].filter(c => !c.disabled && !c.readOnly && c.offsetParent);
@@ -157,8 +159,8 @@ async function open(browser) {
         const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
           steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog, line: line === ready ? null : line,
           controls: controls.map(nameOf), missing: !!name && !control, made: answers.filter(a => a !== false).length,
-          // What the project holds now that it did not, in the open document or its library, or elsewhere. (Undo leaves stored revision chunks too.)
-          wrote: WaffleProposal.diff(design, host.project()).filter(o => !/^revision(Store|Assets)$/.test(o.path?.[0])).map(o => (o.target === "item" ? o.document : o.target === "document" && o.op === "set" ? o.id : o.target === "library" ? id : o.target) === id ? "own" : "other"),
+          // What the project holds now that it did not, in the open document, its library or its records, or elsewhere. (Undo leaves stored revision chunks too.)
+          wrote: WaffleProposal.diff(design, host.project()).filter(o => !/^revision(Store|Assets)$/.test(o.path?.[0])).map(o => (o.target === "item" ? o.document : o.target === "document" && o.op === "set" ? o.id : o.target === "library" || RECORDS.includes(o.path?.[0]) ? id : o.target) === id ? "own" : "other"),
           lost: /unlock in Inspector$/.test(status.textContent) && host.undoSteps().history.length === steps && host.selection().length !== items.length};
         if (!locked.length && !dialog && host.currentId() === id && host.undoSteps().history.length === steps && same(this.items(), before)) this.clean = {kind, project: host.project()};
         for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
@@ -196,8 +198,9 @@ async function everyAction(browser, kind) {
       if (!got || got.missing) continue;
       const fault = text => faults.push(label + " (" + mode + ") " + text);
       if (got.failed) fault("failed: " + JSON.stringify(got.said));
-      if (!stops || got.handed) continue;
+      if (!stops) continue;
       refused++;
+      if (got.handed) continue;
       if (got.steps || got.edits || got.sent || got.wrote.length) fault("edited the design");
       if (got.made) fault("was answered that its edit was made");
       if (!reason.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));

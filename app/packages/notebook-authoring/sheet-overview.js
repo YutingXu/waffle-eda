@@ -374,7 +374,7 @@ globalThis.WaffleSheetOverview = (() => {
     showing.observe(box, {attributes:true, attributeFilter:["hidden"]});
     const changed = () => {dirty = true; schedule();};
     const change = h.on("change", changed), owner = h.on("folder-owner", changed);
-    const replace = h.on("replace", () => V.close(id));
+    const replace = h.on("replace", detail => {if (detail?.sameProject) changed(); else V.close(id);});
     box.addEventListener("keydown", e => {
       if (e.key === "Escape") {e.preventDefault(); V.hide(id);}
       e.stopPropagation();

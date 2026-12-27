@@ -47,7 +47,8 @@
 .stk-sep {width:1px;height:20px;align-self:center;background:var(--line);margin:0 var(--s-2)}
 .stk-imp {display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--s-12);align-items:start;min-height:100%}
 .stk-imp:has(> .stk-imp-side[hidden]) {grid-template-columns:minmax(0,1fr)}
-.stk-imp-side {align-self:stretch;contain:size;overflow:auto}
+/* The box takes the 8 px its list overhangs by, so the list fits inside it. */
+.stk-imp-side {align-self:stretch;contain:size;overflow:auto;margin-inline:calc(-1 * var(--s-8));padding-inline:var(--s-8)}
 .stk-imp-main {min-width:0}
 .stk-imp-wide {grid-column:1 / -1;min-width:0}
 .stk-imp-wide:empty {display:none}
@@ -88,12 +89,13 @@
 .stk-imp-values {display:grid;grid-template-columns:minmax(150px,max-content) 1fr;gap:var(--s-4) var(--s-16);margin:0;font-size:var(--fs-12)}
 .stk-imp-values dt {color:var(--muted)}
 .stk-imp-values dd {margin:0;font-variant-numeric:tabular-nums;color:var(--ink)}
-@media (max-width:780px) {
-  .stk-split {grid-template-columns:minmax(0,1fr);overflow:auto}
+@container ui-split (max-width:754px) {
+  .stk-split {grid-template-columns:minmax(0,1fr);grid-template-rows:max-content max-content;overflow:auto}
   .stk-splitter {display:none}
   .stk-main {overflow:visible}
   .stk-side {overflow:visible;border-block-start:1px solid var(--line)}
   .stk-imp,.stk-xsec-wrap {grid-template-columns:1fr}
+  .stk-imp-side {contain:none;overflow:visible}
   .stk-text {min-width:80px}
 }
 @supports (text-box: trim-both cap alphabetic) {

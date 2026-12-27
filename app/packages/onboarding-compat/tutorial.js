@@ -105,7 +105,8 @@ globalThis.WaffleTutorial = (() => {
     "step.erc.title": "Run the electrical rules check",
     "step.erc.body": "Validate project runs the ERC. The results go to the Messages panel; click a row to find the object.",
     "step.erc.wait": "Waiting for an ERC run with no errors.",
-    "step.erc.errors": "The last ERC run found {count} error(s). Click each in Messages to find it, fix it, and run the check again.",
+    "step.erc.errors": "The last ERC run found {count} errors. Click each in Messages to find it, fix it, and run the check again.",
+    "step.erc.errors_one": "The last ERC run found {count} error. Click it in Messages to find it, fix it, and run the check again.",
     "step.erc.altium": "Altium calls this Compile PCB Project. Project › Project options – Error reporting sets the severities.",
     "step.erc.kicad": "KiCad's Electrical Rules Checker. Results appear in the docked Messages panel instead of a dialog.",
     "step.eco.title": "Update the PCB",
@@ -141,7 +142,8 @@ globalThis.WaffleTutorial = (() => {
     "step.drc.title": "Check the board",
     "step.drc.body": "Run design rule check and aim for zero errors. Click a row in Messages to see a violation on the board.",
     "step.drc.wait": "Waiting for a design rule check with no violations.",
-    "step.drc.errors": "The last check found {count} violation(s). Click each in Messages, fix it, and run the check again.",
+    "step.drc.errors": "The last check found {count} violations. Click each in Messages, fix it, and run the check again.",
+    "step.drc.errors_one": "The last check found {count} violation. Click it in Messages, fix it, and run the check again.",
     "step.drc.altium": "Online DRC also marks violations while you edit; passed rules collapse into one row.",
     "step.drc.kicad": "KiCad's Design Rules Checker (DRC).",
     "step.fab.title": "Generate fabrication files",
@@ -259,13 +261,13 @@ globalThis.WaffleTutorial = (() => {
     {id: "annotate", kind: "schematic", action: "annotate", done: (f, c) => f.annotated && (c.ran.annotate || c.seen.annotate || c.entry.annotated === false),
       skip: async (c, f, {check}) => { const AN = await c.need("WaffleAnnotate"); check(); c.edit(p => { const plan = AN.plan(p, {}); if (plan.changes.length) AN.apply(p, plan, {boards: "*"}); }, everything(c.host, () => [])); c.ran.annotate = true; }},
     {id: "erc", kind: "schematic", action: "compile", done: (f, c) => c.ran.erc?.errors === 0,
-      wait: (f, c) => c.ran.erc?.errors ? t("step.erc.errors", {count: c.ran.erc.errors}) : null,
+      wait: (f, c) => c.ran.erc?.errors ? t(c.ran.erc.errors === 1 ? "step.erc.errors_one" : "step.erc.errors", {count: c.ran.erc.errors}) : null,
       skip: async (c, f, {check}) => { const E = await c.need("WaffleERC"); check(); const r = await E.runAsync(c.host.project()); check();
         c.ran.erc = {errors: (r.counts?.Error || 0) + (r.counts?.Fatal || 0), at: Date.now()}; c.show("compile"); }},
     {id: "eco", kind: "schematic", action: "eco", done: f => f.synced,
       skip: async (c, f, {check}) => { const E = await c.need("WaffleECO"); check();
         let r = null;
-        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || r.failed + " changes failed"); }, everything(c.host, () => r.library ?? true));
+        c.edit(p => { const plan = E.plan(p, {board: f.pcb.id, scope: "*", direction: "pcb"}); r = E.execute(p, plan, null); if (r.failed) throw Error(r.error || WaffleI18n.plural(r.failed, "change") + " failed"); }, everything(c.host, () => r.library ?? true));
         c.view(f.pcb.id, "fit-document"); }},
     {id: "shape", kind: "pcb", action: "board-wizard", done: f => !!f.outline,
       skip: (c, f) => { c.edit(p => c.author().setBoardOutline(p, {board: f.pcb.id, rect: [0, 0, 30, 20]}), board(f)); c.view(f.pcb.id, "fit-document"); }},
@@ -288,7 +290,7 @@ globalThis.WaffleTutorial = (() => {
       skip: async (c, f, {check}) => { const PP = await c.need("WafflePolygonPour"); check(); need(f.outline, "Give the board a shape first.");
         c.edit(() => { f.pcb.items.push(PP.make(f.outline.map(q => [...q]), {net: "GND", layer: "Top", name: "GND pour"})); PP.apply(f.pcb, f.defs, {}); }, board(f)); }},
     {id: "drc", kind: "pcb", action: "drc", done: (f, c) => c.ran.drc?.errors === 0,
-      wait: (f, c) => c.ran.drc?.errors ? t("step.drc.errors", {count: c.ran.drc.errors}) : null,
+      wait: (f, c) => c.ran.drc?.errors ? t(c.ran.drc.errors === 1 ? "step.drc.errors_one" : "step.drc.errors", {count: c.ran.drc.errors}) : null,
       skip: async (c, f, {check}) => { const R = await c.need("WaffleRules"); check(); const defs = f.defs, p = c.host.project();
         const res = R.checkBoard(f.pcb, defs, R.stored(f.pcb, p) || R.defaults(), {connections: () => globalThis.WaffleConnectivity?.inspect(f.pcb, defs), project: p});
         c.ran.drc = {errors: res.total, at: Date.now()}; c.show("drc"); }},
@@ -296,7 +298,7 @@ globalThis.WaffleTutorial = (() => {
       skip: async (c, f, {check, replay}) => { const F = await c.need("WaffleFabOutputs"); check(); const p = c.host.project();
         const result = F.build(p, f.pcb.id, {fileStem: F.defaultStem ? F.defaultStem(p, f.pcb) : f.pcb.name});
         if (!result.files.length) throw Error("No files were generated.");
-        if (!replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; check(); c.host.info?.("Exported " + result.name + " (" + result.files.length + " files)"); }
+        if (!replay) { const saved = await c.host.exportFile?.(result.name, F.zip(result)); if (saved === false) return; check(); c.host.info?.("Exported " + result.name + " (" + WaffleI18n.plural(result.files.length, "file") + ")"); }
         c.ran.fab = {files: result.files.length, name: result.name}; }}
   ];
   const TRACKS = ["standard", "altium", "kicad"];
@@ -594,7 +596,7 @@ globalThis.WaffleTutorial = (() => {
       }
       if (s.id === "fab") {
         const status = d.getElementById("status")?.textContent || "";
-        if (/^Exported .+\(\d+ files\)/.test(status)) c.ran.fab = {status};
+        if (/^Exported .+\(\d+ files?\)/.test(status)) c.ran.fab = {status};
       }
     }
     c.schedule();
@@ -744,7 +746,7 @@ globalThis.WaffleTutorial = (() => {
       mount(host, c);
     } else ui.c.reopen();
     render(true);
-    focusLater('[data-tut="start"], [data-tut="skip"], [data-tut="return"], [data-tut="back"], [data-tut="close-done"]');
+    if (!host.focusMoved?.()) focusLater('[data-tut="start"], [data-tut="skip"], [data-tut="return"], [data-tut="back"], [data-tut="close-done"]');
     if (ui.c.status === "running" && ui.c.step()) announce(stepText(ui.c));
     return ui.card;
   }

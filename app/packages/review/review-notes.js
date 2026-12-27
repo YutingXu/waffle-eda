@@ -5,7 +5,8 @@ globalThis.WaffleReviewNotes=(()=>{
   const names={sticky:"Sticky note",callout:"Callout",reviewChecklist:"Review checklist",inkStroke:"Sketch"};
   const pretty=s=>s[0].toUpperCase()+s.slice(1);
   const fresh=()=>G.Waffle.id();
-  let host,panel,contents,draft,armed,brush="pen",colour="blue",penWidth=.55,highWidth=2.4;
+  // callout: what is chosen for a callout's anchor until Attach callout, with the note's id.
+  let host,panel,contents,draft,callout,armed,brush="pen",colour="blue",penWidth=.55,highWidth=2.4;
   try {
     const s=JSON.parse(G.localStorage?.getItem("waffle.notes.brush") || "{}");
     if(["pen","highlighter","eraser"].includes(s.brush))brush=s.brush;
@@ -28,6 +29,15 @@ globalThis.WaffleReviewNotes=(()=>{
     if(max!=null)c.max=max;if(min!=null)c.min=min;if(step!=null)c.step=step;
     c.setAttribute("aria-label",title);c.onchange=()=>run(()=>change(type==="checkbox"?c.checked:c.value));
     if(type==="checkbox")l.className="rn-check";l.append(name,c);parent.append(l);return c;
+  }
+  // A length: value, limits and change in mm, the field in the project's unit.
+  function length(parent,title,value,min,max,step,change) {
+    const U=G.Waffle.units,unit=host.units();
+    return input(parent,title+" ("+unit+")",U.value(value,unit),v=>{
+      const mm=v===""?NaN:U.toMm(Number(v),unit);
+      if(!(mm>min-1e-6&&mm<max+1e-6))throw Error(title+": enter a length from "+U.format(min,unit)+" to "+U.format(max,unit)+".");
+      change(mm);
+    },{type:"number",min:U.value(min,unit),max:U.value(max,unit),step:unit==="mil"?"any":step});
   }
   function group(parent,title) {const s=el("fieldset"),legend=el("legend",title);s.append(legend);parent.append(s);return s;}
   function repaint(){const d=host.doc();host.invalidateDocument(d.id);host.redraw(true);}
@@ -214,10 +224,7 @@ globalThis.WaffleReviewNotes=(()=>{
     input(s,"Drawing tool",brush,v=>{brush=v;storeBrush();if(!armed)arm();else refresh();},{options:[["pen","Pen"],["highlighter","Highlighter"],["eraser","Whole-stroke eraser"]]});
     if(brush!=="eraser"){
       input(s,"Ink colour",colour,v=>{colour=v;storeBrush();},{options:M.colours.map(c=>[c,pretty(c)])});
-      input(s,"Stroke width (mm)",brush==="highlighter"?highWidth:penWidth,v=>{
-        const n=Number(v);if(!Number.isFinite(n)||n<.1||n>20)throw Error("Choose a width from 0.1 to 20 mm.");
-        if(brush==="highlighter")highWidth=n;else penWidth=n;storeBrush();
-      },{type:"number",min:.1,max:20,step:.05});
+      length(s,"Stroke width",brush==="highlighter"?highWidth:penWidth,.1,20,.05,n=>{if(brush==="highlighter")highWidth=n;else penWidth=n;storeBrush();});
     }
     btn(s,armed?"Finish sketch":"Start sketch",()=>{if(armed){host.setTool("select");release();refresh();}else arm();});
   }
@@ -247,13 +254,10 @@ globalThis.WaffleReviewNotes=(()=>{
       }
       btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
-    if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+i.ink.width+" mm"));return;}
+    if(k==="inkStroke"){s.append(el("span",pretty(i.ink.brush)+" · "+G.Waffle.units.format(i.ink.width,host.units())));return;}
     btn(s,"Edit note text",()=>editRich(i));
     input(s,"Note colour",i[k].colour,v=>editCurrent(i.id,"Change note colour",live=>{live[k].colour=v;}),{options:M.colours.map(c=>[c,pretty(c)])});
-    for(const [key,title] of [["w","Note width (mm)"],["h","Note height (mm)"]])input(s,title,i[key],v=>{
-      const n=Number(v);if(!Number.isFinite(n)||n<4||n>10000)throw Error("Choose a note size from 4 to 10000 mm.");
-      editCurrent(i.id,"Resize note",live=>{live[key]=n;});
-    },{type:"number",min:4,max:10000,step:.5});
+    for(const [key,title] of [["w","Note width"],["h","Note height"]])length(s,title,i[key],4,10000,.5,n=>editCurrent(i.id,"Resize note",live=>{live[key]=n;}));
     if(k==="sticky") {
       const v=M.localView(d);
       btn(s,v.minimized.has(i.id)?"Restore note":"Minimize note",()=>local(state=>{if(state.minimized.has(i.id))state.minimized.delete(i.id);else state.minimized.add(i.id);}));
@@ -266,16 +270,20 @@ globalThis.WaffleReviewNotes=(()=>{
         if(it===i || M.kind(it))continue;const id=sheet.id+"/"+it.id;
         const caption=sheet.name+" · "+R.labelFor(it); choices.push([id,caption]);refs.set(id,[sheet,it]);
       }
-      let target=a.itemId?a.docId+"/"+a.itemId:"",pin=a.pin || "",instance=a.instanceId || "";
-      input(s,"Anchor target",target,v=>{target=v;},{options:choices});
-      input(s,"Pin (optional)",pin,v=>{pin=v;});input(s,"Sheet instance ID (optional)",instance,v=>{instance=v;});
-      btn(s,"Attach callout",()=>{const pair=refs.get(target);if(!pair||!at())throw Error("Choose a live target.");
-        const anchor=M.reference(p,pair[0],pair[1],pin,instance,host.defs());editCurrent(i.id,"Attach callout",live=>{live.callout.anchor=anchor;});});
+      const to={target:a.itemId?a.docId+"/"+a.itemId:"",pin:a.pin || "",instance:a.instanceId || "",...(callout?.id===i.id&&callout)};
+      const choose=key=>v=>{to[key]=v;callout={...callout?.id===i.id&&callout,id:i.id,[key]:v};};
+      input(s,"Anchor target",to.target,choose("target"),{options:choices});
+      input(s,"Pin (optional)",to.pin,choose("pin"));input(s,"Sheet instance ID (optional)",to.instance,choose("instance"));
+      btn(s,"Attach callout",()=>{const pair=refs.get(to.target);if(!pair||!at())throw Error("Choose a live target.");
+        const anchor=M.reference(p,pair[0],pair[1],to.pin,to.instance,host.defs());callout=null;editCurrent(i.id,"Attach callout",live=>{live.callout.anchor=anchor;});});
     }
   }
   function refresh(){
     syncTool();if(!panel || panel.hidden)return;
     if(host.doc().kind!=="schematic"){close();return;}
+    G.WaffleUIKit.redraw(contents,show,()=>[[host.doc().id,selected()?.id,!!armed].join(),host.project(),host.doc()]);
+  }
+  function show(){
     const filtersOpen=contents.querySelector("details")?.open || false;
     contents.replaceChildren();const i=selected(),k=M.kind(i);
     if(k)cardControls(contents,i,k);
