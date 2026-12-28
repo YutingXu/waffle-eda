@@ -1,12 +1,557 @@
 "use strict";
-// The product in 3D: the scene, renderer, camera and picking of view3d.js, fed with one mesh for each board and
-// population (assembly.meshes) and one matrix for each installed board (assembly.poses).
-//   open(el, tab) -> {show(), hide(), close()}   fills el with its toolbar and canvas. It reads tab.state and hears tab.on
-//   sections(tab, instance) -> [Element]         Fit and Position of an installed board, which the tab puts under the canvas
-// How a connection by cable is drawn stays in one function of this file.
+// The product in 3D: the scene, renderer, camera and picking of view3d.js, fed with one mesh for each unique
+// (child, pcb, variant) board (assembly.meshes), one matrix for each installed board (assembly.poses), and
+// flat/table cables plus placed W8 loose parts (assembly.cableMeshes).
+//   open(el, tab) -> {show(), hide(), close(), stats(), camera(c?), scene(), pickAt(x, y), renderNow()}
+//   sections(tab, instance) -> [Element]   Fit and Position (with Seat from connection) for Properties
+// Pure helpers exported for tests: pickScene, nextPickTarget, buildAssemblyParts.
 globalThis.WaffleAssembly3D = (() => {
-  const LATER = "The 3D view of a product is not built yet.";
-  function open(_el, _tab) { throw Error(LATER); }
-  const sections = (_tab, _instance) => [];
-  return Object.freeze({open, sections});
+  const G = globalThis;
+  const t = G.WaffleI18n.define({
+    "assembly.3d.fit": "Fit",
+    "assembly.3d.top": "Top",
+    "assembly.3d.bottom": "Bottom",
+    "assembly.3d.clearance": "Clearance",
+    "assembly.3d.clearanceUnit": "mm",
+    "assembly.3d.severity": "Clearance severity",
+    "assembly.3d.sev.fatal": "Fatal",
+    "assembly.3d.sev.error": "Error",
+    "assembly.3d.sev.warning": "Warning",
+    "assembly.3d.sev.hint": "Hint",
+    "assembly.3d.sev.off": "Off",
+    "assembly.3d.empty.title": "No boards have a position yet.",
+    "assembly.3d.empty.text": "Place the first board at the origin to start building the 3D view.",
+    "assembly.3d.placeFirst": "Place first board at origin",
+    "assembly.3d.noPos": "No position",
+    "assembly.3d.placeOrigin": "Place at origin",
+    "assembly.3d.clearPos": "Clear position",
+    "assembly.3d.noWebgl": "3D rendering needs WebGL, which is unavailable here. Export the product as STEP to inspect it in an MCAD viewer.",
+    "assembly.3d.harnessesNote": "Cables are listed, not drawn.",
+    "assembly.3d.checking": "Checking…",
+    "assembly.3d.clear": "Clear",
+    "assembly.3d.notChecked": "Not checked",
+    "assembly.3d.checkNow": "Check clearance",
+    "assembly.3d.fitSection": "Fit",
+    "assembly.3d.posSection": "Position",
+    "assembly.3d.status": "Status",
+    "assembly.3d.placed": "Placed",
+    "assembly.3d.on": "On",
+    "assembly.3d.origin": "Origin",
+    "assembly.3d.offset": "Offset",
+    "assembly.3d.turn": "Turn",
+    "assembly.3d.seatFrom": "Seat from connection",
+    "assembly.3d.seat": "Seat",
+    "assembly.3d.height": "Height",
+    "assembly.3d.compression": "Compression",
+    "assembly.3d.nestedReadOnly": "Inside a module (read-only)",
+    "assembly.3d.decidedIn": "Decided in {name}",
+    "assembly.3d.loadError": "3D view could not be built."
+  });
+
+  const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const FALLBACK_BG = [0.95, 0.96, 0.97], FALLBACK_FOCUS = [0.22, 0.52, 0.96];
+  const FALLBACK_DANGER = [0.85, 0.22, 0.22], FALLBACK_WARN = [0.88, 0.58, 0.12];
+  const CORE_COLOR = [0.78, 0.71, 0.5, 1];
+
+  function parseCssRgb(value, fallback) {
+    const s = String(value || "").trim(), hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+    if (hex) { const h = hex[1].length === 3 ? hex[1].replace(/./g, c => c + c) : hex[1]; return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
+    const rgb = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
+    return rgb ? [rgb[1] / 255, rgb[2] / 255, rgb[3] / 255] : fallback;
+  }
+  function cssRgb(el, name, fallback) {
+    try { return parseCssRgb(globalThis.getComputedStyle?.(el)?.getPropertyValue(name), fallback); }
+    catch { return fallback; }
+  }
+  const mixRgb = (a, b, k) => [a[0] * (1 - k) + b[0] * k, a[1] * (1 - k) + b[1] * k, a[2] * (1 - k) + b[2] * k];
+  const productGiven = tab => {
+    const project = tab.host?.project?.();
+    return project && (G.WaffleAssemblyJobs ? G.WaffleAssemblyJobs.given(project) : project);
+  };
+  const clearanceRuleOf = tab => {
+    const p = tab.host?.project?.();
+    if (p && G.WaffleProjectRules?.betweenBoards) return G.WaffleProjectRules.betweenBoards(p);
+    if (p && G.WaffleAssemblyRows?.clearance) return G.WaffleAssemblyRows.clearance(p);
+    return {gap: tab.state.gap ?? 1, severity: "warning"};
+  };
+
+  // ------------------------------------------------------------------ pure scene & picking helpers
+  // Build scene parts from placed board matrices and shared per-(child, pcb, variant) mesh buffers,
+  // plus cable and loose-part meshes. Shared buffers are NEVER copied per instance.
+  function buildAssemblyParts(boards, matrices, meshByKey, extraParts = []) {
+    const M = G.Waffle3D.math, parts = [];
+    for (const board of boards) {
+      const pose = matrices.get(board.instance);
+      if (!pose) continue;
+      const mesh = meshByKey.get(board.meshKey);
+      if (!mesh?.parts?.length) continue;
+      const poseArr = Float32Array.from(pose);
+      for (const p of mesh.parts) {
+        const world = p.matrix ? M.mul(poseArr, p.matrix) : poseArr;
+        parts.push({...p, id: board.instance, matrix: world});
+      }
+    }
+    for (const p of extraParts) {
+      parts.push({...p, matrix: p.matrix instanceof Float32Array ? p.matrix : Float32Array.from(p.matrix || IDENTITY)});
+    }
+    return parts;
+  }
+
+  // Transform-aware picking across moved/turned/nested boards, components, cables and loose parts.
+  // Reuses Waffle3D.pick for components and Waffle3D.math.rayBox/rayTri with inst.inv for non-component batches
+  // (board, stiffener, strip, socket, part, enclosure). Solid objects win over translucent enclosures.
+  function pickScene(scene, o, d, opts = {}) {
+    if (!scene?.batches?.length) return {t: Infinity, inst: null, point: null};
+    const V = G.Waffle3D, M = V.math, A = G.WaffleGeometry.affine3D;
+    const visible = opts.visible || (() => true);
+    const pickPass = allowEnclosure => {
+      const compHit = allowEnclosure ? {t: Infinity, inst: null, point: null}
+        : V.pick(scene, o, d, {visible: inst => inst.kind === "component" && visible(inst)});
+      let best = compHit.inst ? compHit : {t: Infinity, inst: null, point: null};
+      for (const b of scene.batches) {
+        if (b.kind === "component") continue;
+        const isEnc = b.kind === "enclosure";
+        if (isEnc !== allowEnclosure) continue;
+        for (const inst of b.instances) {
+          if (!visible(inst) || !inst.inv) continue;
+          if (!(M.rayBox(o, d, inst.box) < best.t)) continue;
+          const lo = A.point(inst.inv, o), ld = A.direction(inst.inv, d), l = Math.hypot(ld[0], ld[1], ld[2]);
+          if (!(l > 1e-12)) continue;
+          const dir = [ld[0] / l, ld[1] / l, ld[2] / l], invL = 1 / l;
+          const P = b.positions, I = b.indices;
+          for (let i = 0; i < I.length; i += 3) {
+            const hitT = M.rayTri(lo, dir, P, I[i], I[i + 1], I[i + 2]) * invL;
+            if (hitT < best.t) best = {t: hitT, inst, point: null};
+          }
+        }
+      }
+      if (best.inst && !best.point) best.point = [o[0] + d[0] * best.t, o[1] + d[1] * best.t, o[2] + d[2] * best.t];
+      return best;
+    };
+    const solid = pickPass(false);
+    return solid.inst ? solid : pickPass(true);
+  }
+
+  // Nested selection progression: 1st click on a board inside a module chooses the module,
+  // 2nd click advances one level deeper to the board (or inner sub-module) inside it.
+  function nextPickTarget(inst, chosen) {
+    if (!inst?.id) return null;
+    const kind = inst.kind === "strip" || inst.kind === "mark" || inst.kind === "socket" ? "run" : inst.kind === "part" ? "part" : "instance";
+    if (kind !== "instance") return {kind, id: inst.id};
+    const segs = String(inst.id).split("/");
+    if (segs.length === 1) return {kind: "instance", id: inst.id};
+    if (chosen?.kind === "instance" && typeof chosen.id === "string") {
+      if (chosen.id === inst.id) return {kind: "instance", id: inst.id};
+      if (inst.id.startsWith(chosen.id + "/")) {
+        const depth = chosen.id.split("/").length;
+        return {kind: "instance", id: segs.slice(0, depth + 1).join("/")};
+      }
+    }
+    return {kind: "instance", id: segs[0]};
+  }
+
+  // Resolve which scene instance IDs (board paths, cable runs, loose parts) are highlighted for tab.state.chosen.
+  function highlightedIds(tab) {
+    const chosen = tab.state.chosen, out = new Set();
+    if (!chosen) return out;
+    const model = tab.state.model, boards = tab.state.boards || [];
+    if (chosen.kind === "instance") {
+      out.add(chosen.id);
+      const prefix = chosen.id + "/";
+      for (const b of boards) if (b.instance === chosen.id || b.instance.startsWith(prefix)) out.add(b.instance);
+    } else if (chosen.kind === "source") {
+      for (const [id, row] of model?.instances || []) if (row.source === chosen.id) out.add(id);
+      for (const node of tab.state.report?.tree || []) if (node.source === chosen.id) out.add(node.path);
+    } else if (chosen.kind === "mate") {
+      const m = model?.mates?.get(chosen.id);
+      if (m) { out.add(m.from[0]); out.add(m.to[0]); }
+    } else if (chosen.kind === "run" || chosen.kind === "part") {
+      out.add(chosen.id);
+    } else if (chosen.kind === "cable") {
+      for (const [id, r] of model?.runs || []) if (r.cable === chosen.id) out.add(id);
+    }
+    return out;
+  }
+
+  // Map instance IDs -> worst clearance finding tone ("danger" | "warning"), and collect located 3D pins.
+  function findingOverlaysOf(tab) {
+    const tones = new Map(), pins = [], list = tab.state.fit?.findings || [];
+    for (const f of list) {
+      const sev = String(f.severity || "").toLowerCase();
+      const tone = sev === "error" || sev === "fatal" ? "danger" : sev === "warning" ? "warning" : null;
+      if (!tone) continue;
+      for (const e of f.ends || []) {
+        if (!e?.instance) continue;
+        if (tones.get(e.instance) !== "danger") tones.set(e.instance, tone);
+      }
+      if (Array.isArray(f.at) && f.at.length === 3 && f.at.every(Number.isFinite)) {
+        const target = f.run ? {kind: "run", id: f.run} : f.ends?.[0]?.instance ? {kind: "instance", id: f.ends[0].instance} : null;
+        pins.push({at: f.at, tone, text: f.text || f.kind, target});
+      }
+    }
+    return {tones, pins};
+  }
+
+  // All cables (flat, table, loose harnesses) and W8 loose parts in ONE place (editor-contract.md §7).
+  async function loadCablesAndParts(tab, product, variant) {
+    let parts = [];
+    try {
+      const res = await tab.reader.ask("assembly.cableMeshes", {product, variant});
+      if (Array.isArray(res?.parts)) parts = res.parts;
+    } catch { parts = []; } // silent: probe. Older stand-in reader without cableMeshes falls back cleanly.
+    const hasHarness = [...(tab.state.model?.mates?.values() || [])].some(m => m.harness);
+    return {parts, harnessNote: hasHarness ? t("assembly.3d.harnessesNote") : ""};
+  }
+
+  // ------------------------------------------------------------------ Properties sections (Fit & Position)
+  function fitSection(K, tab, instance) {
+    const fit = tab.state.fit, rows = [];
+    if (!fit) {
+      rows.push(K.propRow(t("assembly.3d.status"), K.button(t("assembly.3d.checkNow"), {variant: "quiet", size: "sm", run: () => tab.need("fit")})));
+      return K.section(t("assembly.3d.fitSection"), {quiet: true}, ...rows);
+    }
+    const hits = (fit.findings || []).filter(f => f.ends?.some(e => e?.instance === instance) || f.places?.includes(instance));
+    const hasErr = hits.some(f => /^(?:error|fatal)$/i.test(f.severity || "")), hasWarn = hits.some(f => /^warning$/i.test(f.severity || ""));
+    const badge = hasErr ? K.badge(String(hits.length), "danger") : hasWarn ? K.badge(String(hits.length), "warning") : K.badge(t("assembly.3d.clear"), "success");
+    rows.push(K.propRow(t("assembly.3d.status"), badge));
+    for (const f of hits.slice(0, 5)) rows.push(K.propRow(f.kind || t("assembly.3d.fitSection"), f.text || ""));
+    const mates = tab.state.model?.mates;
+    for (const m of fit.mates || []) {
+      const row = mates?.get(m.mate);
+      if (!row || row.from[0] !== instance && row.to[0] !== instance) continue;
+      if (m.height) rows.push(K.propRow(row.name + " · " + t("assembly.3d.height"), m.height[0] === m.height[1] ? m.height[0] + " mm" : m.height[0] + "–" + m.height[1] + " mm"));
+      if (m.compression > 0) rows.push(K.propRow(row.name + " · " + t("assembly.3d.compression"), m.compression + " mm"));
+    }
+    return K.section(t("assembly.3d.fitSection"), {quiet: true}, ...rows);
+  }
+
+  function positionSection(K, tab, instance) {
+    const model = tab.state.model, readOnly = !!model?.readOnly, isNested = typeof instance === "string" && instance.includes("/");
+    if (isNested) {
+      const node = tab.state.report?.tree?.find(x => x.path === instance);
+      const msg = node?.by?.name ? t("assembly.3d.decidedIn", {name: node.by.name}) : t("assembly.3d.nestedReadOnly");
+      return K.section(t("assembly.3d.posSection"), {quiet: true}, K.propRow(t("assembly.3d.status"), msg));
+    }
+    const row = model?.instances?.get(instance);
+    if (!row) return null;
+    const pose = row.pose || null, rows = [];
+    const applyPose = next => tab.edit([{op: "place", instance, pose: next}]);
+    const headActions = pose
+      ? [K.button(t("assembly.3d.clearPos"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose(null)})]
+      : [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose({datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]})})];
+    rows.push(K.propRow(t("assembly.3d.status"), pose ? t("assembly.3d.placed") : t("assembly.3d.noPos")));
+    if (pose) {
+      const onName = pose.on ? (model.instances.get(pose.on.instance)?.name || pose.on.instance) : t("assembly.3d.origin");
+      rows.push(K.propRow(t("assembly.3d.on"), onName));
+      const numRow = (label, vec, unit, key) => {
+        const wrap = K.el("div"); wrap.style.display = "flex"; wrap.style.gap = "4px";
+        vec.forEach((v, idx) => {
+          const f = K.field({type: "number", value: String(v ?? 0), unit, disabled: readOnly, label: label + " " + ["X", "Y", "Z"][idx]});
+          const inp = f.querySelector("input") || f;
+          inp.addEventListener("change", () => {
+            const val = Number(inp.value);
+            if (!Number.isFinite(val)) return;
+            const next = [...vec]; next[idx] = val;
+            applyPose({...pose, [key]: next});
+          });
+          wrap.append(f);
+        });
+        return K.propRow(label, wrap);
+      };
+      rows.push(numRow(t("assembly.3d.offset"), pose.at || [0, 0, 0], "mm", "at"));
+      rows.push(numRow(t("assembly.3d.turn"), pose.turn || [0, 0, 0], "°", "turn"));
+    }
+    const directMates = [...(model.mates?.values() || [])].filter(m => !m.harness && (m.from[0] === instance || m.to[0] === instance));
+    if (directMates.length) {
+      let chosenMate = directMates[0].id, seatHeight = "";
+      const sel = K.select(directMates.map(m => [m.id, m.name]), {value: chosenMate, disabled: readOnly, label: t("assembly.3d.seatFrom"), onChange: v => { chosenMate = v; }});
+      const hField = K.field({type: "number", value: "", unit: "mm", placeholder: "0", disabled: readOnly, label: t("assembly.3d.height"), onInput: v => { seatHeight = v; }});
+      const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: async () => {
+        const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
+        const h = seatHeight.trim() === "" ? undefined : Number(seatHeight);
+        const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(Number.isFinite(h) && {height: h})});
+        await applyPose(nextPose);
+      }});
+      const seatBox = K.el("div"); seatBox.style.display = "flex"; seatBox.style.gap = "4px"; seatBox.style.alignItems = "center";
+      seatBox.append(sel, hField, seatBtn);
+      rows.push(K.propRow(t("assembly.3d.seatFrom"), seatBox));
+    }
+    return K.section(t("assembly.3d.posSection"), {actions: headActions, quiet: true}, ...rows);
+  }
+
+  function sections(tab, instance) {
+    if (!tab || !instance || !G.WaffleUIKit) return [];
+    const K = G.WaffleUIKit, out = [fitSection(K, tab, instance)];
+    const pos = positionSection(K, tab, instance);
+    if (pos) out.push(pos);
+    return out;
+  }
+
+  // ------------------------------------------------------------------ viewer helpers
+  function createToolbar(K, tab, actions) {
+    const rule = clearanceRuleOf(tab);
+    let gapValue = rule.gap, sevValue = rule.severity || "warning";
+    const commit = () => {
+      if (tab.state.model?.readOnly || !Number.isFinite(gapValue) || gapValue < 0) return;
+      tab.edit([{op: "set_clearance", gap: gapValue, severity: sevValue}]);
+    };
+    const gapField = K.field({type: "number", value: String(gapValue), unit: t("assembly.3d.clearanceUnit"), label: t("assembly.3d.clearance"), disabled: !!tab.state.model?.readOnly});
+    const gapInput = gapField.querySelector("input") || gapField;
+    gapInput.min = "0"; gapInput.step = "0.1";
+    gapInput.addEventListener("change", () => { const v = Number(gapInput.value); if (Number.isFinite(v) && v >= 0) { gapValue = v; commit(); } });
+    const sevSelect = K.select(["fatal", "error", "warning", "hint", "off"].map(v => [v, t("assembly.3d.sev." + v)]),
+      {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
+    const statusBadge = K.el("span"); statusBadge.style.display = "flex"; statusBadge.style.gap = "6px"; statusBadge.style.alignItems = "center";
+    const bar = K.toolbar([
+      K.button(t("assembly.3d.fit"), {variant: "quiet", size: "sm", run: actions.fit}),
+      K.button(t("assembly.3d.top"), {variant: "quiet", size: "sm", run: actions.top}),
+      K.button(t("assembly.3d.bottom"), {variant: "quiet", size: "sm", run: actions.bottom}),
+      "|", K.el("span", null, t("assembly.3d.clearance")), gapField, sevSelect, "->", statusBadge
+    ]);
+    function sync() {
+      const r = clearanceRuleOf(tab), ro = !!tab.state.model?.readOnly;
+      gapValue = r.gap; sevValue = r.severity || "warning";
+      if (document.activeElement !== gapInput) gapInput.value = String(r.gap);
+      gapInput.disabled = ro; sevSelect.value = sevValue; sevSelect.disabled = ro;
+    }
+    return {bar, statusBadge, sync};
+  }
+
+  function bindCanvasInput(canvas, stage, M, state) {
+    let stopDrag = null;
+    canvas.addEventListener("pointerdown", down => {
+      if (down.button !== 0 && down.button !== 1 && down.button !== 2) return;
+      stopDrag?.();
+      const drag = {x: down.clientX, y: down.clientY, startX: down.clientX, startY: down.clientY, pan: down.shiftKey || down.button !== 0, moved: false};
+      stopDrag = G.WafflePointerDrag.follow(canvas, down, {
+        move(e) {
+          const cam = state.cam();
+          if (!cam) return;
+          const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+          drag.x = e.clientX; drag.y = e.clientY;
+          if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= 4) drag.moved = true;
+          state.setCam(drag.pan ? M.pan(cam, dx, dy, stage.clientHeight || 400) : M.orbit(cam, dx, dy));
+        },
+        end(e) {
+          stopDrag = null;
+          if (e?.type === "pointerup" && !drag.moved && down.button === 0) state.click(e.clientX, e.clientY);
+        }
+      });
+    });
+    canvas.addEventListener("wheel", e => {
+      const cam = state.cam();
+      if (!cam) return;
+      e.preventDefault();
+      state.setCam(M.zoomAt(cam, null, Math.pow(1.0015, e.deltaY)));
+    }, {passive: false});
+    canvas.addEventListener("keydown", e => {
+      if (e.key === "Escape") state.clear();
+      else if (e.key === "f" || e.key === "F") state.fit();
+      else if (e.key === "t" || e.key === "T") state.top();
+      else if (e.key === "b" || e.key === "B") state.bottom();
+    });
+    canvas.addEventListener("contextmenu", e => e.preventDefault());
+    return () => { stopDrag?.(); stopDrag = null; };
+  }
+
+  function boardEntriesOf(tab) {
+    const model = tab.state.model, tree = tab.state.report?.tree || [], names = new Map(tree.map(n => [n.path, n.name]));
+    const fromBoards = (tab.state.boards || []).map(b => {
+      const inst = model?.instances?.get(b.instance), pcb = b.pcb ?? model?.sources?.get(inst?.source)?.pcb ?? null, vid = b.variant?.id ?? null;
+      return {instance: b.instance, child: b.child, pcb, variant: vid, name: names.get(b.instance) || inst?.name || b.instance, meshKey: JSON.stringify([b.child, pcb, vid])};
+    });
+    if (fromBoards.length) return fromBoards;
+    return [...(model?.instances?.values() || [])].map(inst => {
+      const src = model.sources.get(inst.source), vid = inst.variant ?? null;
+      const child = src ? (G.WaffleAssemblyTree?.keyOf?.(src) || src.id) : inst.source;
+      return {instance: inst.id, child, pcb: src?.pcb ?? null, variant: vid, name: inst.name, meshKey: JSON.stringify([child, src?.pcb ?? null, vid])};
+    });
+  }
+
+  function applySceneColors(root, tab, scene, renderer, toolbar, harnessNote) {
+    if (!scene) return [];
+    const focus = cssRgb(root, "--focus", FALLBACK_FOCUS), danger = cssRgb(root, "--error", FALLBACK_DANGER), warn = cssRgb(root, "--warning", FALLBACK_WARN);
+    const selected = highlightedIds(tab), {tones, pins} = findingOverlaysOf(tab);
+    for (const b of scene.batches) {
+      const isEnc = b.kind === "enclosure";
+      b.translucent = isEnc;
+      for (const x of b.instances) {
+        let c = Array.isArray(x.color) ? x.color : [0.55, 0.55, 0.57];
+        const tone = tones.get(x.id);
+        if (tone === "danger") c = mixRgb(c, danger, 0.45);
+        else if (tone === "warning") c = mixRgb(c, warn, 0.35);
+        if (selected.has(x.id)) c = mixRgb(c, focus, 0.48);
+        x.rgba = [c[0], c[1], c[2], isEnc ? (x.opacity ?? 0.35) : 1];
+      }
+      if (renderer && b.gl) renderer.instances(b, b.instances);
+    }
+    const K = G.WaffleUIKit;
+    toolbar.statusBadge.replaceChildren();
+    if (harnessNote) toolbar.statusBadge.append(K.badge(harnessNote));
+    if (pins.length) toolbar.statusBadge.append(K.badge(String(pins.length), pins.some(p => p.tone === "danger") ? "danger" : "warning"));
+    return pins;
+  }
+
+  function renderPinLayer(K, M, tab, pinLayer, pins, vp, w, h) {
+    pinLayer.replaceChildren();
+    if (!vp || !pins.length) return;
+    for (const pin of pins) {
+      const xy = M.project(vp, pin.at, w, h);
+      if (!xy || xy[0] < 0 || xy[0] > w || xy[1] < 0 || xy[1] > h) continue;
+      const btn = K.button("", {variant: "quiet", size: "sm", run: () => { if (pin.target) tab.choose(pin.target); }});
+      btn.title = pin.text; btn.setAttribute("aria-label", pin.text); btn.append(K.dot(pin.tone));
+      btn.style.position = "absolute"; btn.style.left = Math.round(xy[0]) + "px"; btn.style.top = Math.round(xy[1]) + "px";
+      btn.style.transform = "translate(-50%, -50%)"; btn.style.pointerEvents = "auto";
+      pinLayer.append(btn);
+    }
+  }
+
+  function renderUnplacedPanel(K, tab, {stage, emptyBox, unplacedBox}, installed, placedIds, hasScene) {
+    const unplaced = installed.filter(b => !placedIds.has(b.instance)), readOnly = !!tab.state.model?.readOnly;
+    const firstTop = [...(tab.state.model?.instances?.values() || [])][0] || null;
+    if (!placedIds.size && !hasScene) {
+      stage.style.display = "none"; unplacedBox.style.display = "none"; emptyBox.style.display = "flex";
+      const actions = firstTop ? [K.button(t("assembly.3d.placeFirst"), {variant: "primary", disabled: readOnly, run: () =>
+        tab.edit([{op: "place", instance: firstTop.id, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : [];
+      emptyBox.replaceChildren(K.empty({title: t("assembly.3d.empty.title"), text: t("assembly.3d.empty.text"), centred: true, actions}));
+      return;
+    }
+    stage.style.display = "block"; emptyBox.style.display = "none";
+    if (!unplaced.length) { unplacedBox.style.display = "none"; unplacedBox.replaceChildren(); return; }
+    unplacedBox.style.display = "block";
+    const rows = unplaced.map(b => K.row({title: b.name || b.instance, selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
+      run: () => tab.choose({kind: "instance", id: b.instance}),
+      actions: !b.instance.includes("/") && !readOnly ? [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
+        run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : []}));
+    unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows)));
+  }
+
+  // ------------------------------------------------------------------ interactive viewer
+  function open(el, tab) {
+    const V = G.Waffle3D, M = V.math, K = G.WaffleUIKit;
+    const root = K.el("div", "asm-3d");
+    root.style.display = "flex"; root.style.flexDirection = "column"; root.style.flex = "1 1 auto"; root.style.minHeight = "0"; root.style.position = "relative";
+
+    let closed = false, visible = true, scene = null, cam = null, renderer = null, rafId = 0, loadSeq = 0;
+    let lastMatrices = new Map(), lastBoards = [], lastPins = [], lastHarnessNote = "", firstFrame = true;
+    const meshCache = new Map();
+
+    const body = K.el("div"); body.style.display = "flex"; body.style.flex = "1 1 auto"; body.style.minHeight = "0"; body.style.position = "relative";
+    const stage = K.el("div"); stage.style.flex = "1 1 auto"; stage.style.position = "relative"; stage.style.minHeight = "0"; stage.style.overflow = "hidden";
+    const canvas = K.el("canvas"); canvas.tabIndex = 0; canvas.style.display = "block"; canvas.style.width = "100%"; canvas.style.height = "100%";
+    const pinLayer = K.el("div"); pinLayer.style.position = "absolute"; pinLayer.style.inset = "0"; pinLayer.style.pointerEvents = "none"; pinLayer.style.overflow = "hidden";
+    const emptyBox = K.el("div"); emptyBox.style.display = "none"; emptyBox.style.flex = "1 1 auto"; emptyBox.style.alignItems = "center"; emptyBox.style.justifyContent = "center";
+    const unplacedBox = K.el("aside"); unplacedBox.style.display = "none"; unplacedBox.style.width = "220px"; unplacedBox.style.overflow = "auto"; unplacedBox.style.padding = "8px";
+    stage.append(canvas, pinLayer); body.append(stage, emptyBox, unplacedBox);
+    const panes = {stage, emptyBox, unplacedBox};
+
+    const aspect = () => Math.max(1, stage.clientWidth || canvas.width || 640) / Math.max(1, stage.clientHeight || canvas.height || 400);
+    const fitCamera = angles => { if (scene && Number.isFinite(scene.box[0])) { cam = M.cameraFor(scene.box, aspect(), angles || (cam ? {yaw: cam.yaw, pitch: cam.pitch} : M.HOME), 30); invalidate(); } };
+    const setAngles = angles => { if (!cam) fitCamera(angles); else { cam = {...cam, yaw: angles.yaw, pitch: angles.pitch}; invalidate(); } };
+    const toolbar = createToolbar(K, tab, {fit: () => fitCamera(), top: () => setAngles(M.TOP), bottom: () => setAngles(M.BOTTOM)});
+    root.append(toolbar.bar, body); el.append(root);
+
+    try { renderer = V.createRenderer(canvas); } catch { renderer = null; }
+    if (!renderer) {
+      const notice = K.notice(t("assembly.3d.noWebgl"), {tone: "info"});
+      notice.style.position = "absolute"; notice.style.left = "12px"; notice.style.top = "12px"; notice.style.right = "12px";
+      stage.append(notice);
+    }
+
+    function renderNow() {
+      rafId = 0;
+      if (closed || !visible || !scene || !cam) return;
+      const w = Math.max(1, stage.clientWidth || 640), h = Math.max(1, stage.clientHeight || 400), dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+      const m = M.matrices(cam, w / h, scene.sphere, M.clearanceOf(M.frame(cam).eye, scene.batches, () => true));
+      renderPinLayer(K, M, tab, pinLayer, lastPins, m.vp, w, h);
+      if (!renderer) return;
+      const l = [0, 1, 2].map(i => m.back[i] - 0.45 * m.right[i] + 0.55 * m.up[i]), nl = Math.hypot(...l) || 1;
+      renderer.draw({w: canvas.width, h: canvas.height, bg: cssRgb(root, "--canvas-bg", FALLBACK_BG), m, shade: null,
+        light: l.map(v => v / nl), hemi: [0, 0, cam.pitch < 0 ? -1 : 1], clip: null, edge: 0.32, core: CORE_COLOR,
+        opaque: scene.batches.filter(b => !b.translucent), blend: scene.batches.filter(b => b.translucent)});
+    }
+    function invalidate() {
+      if (closed || !visible || rafId) return;
+      rafId = globalThis.requestAnimationFrame ? requestAnimationFrame(renderNow) : (renderNow(), 0);
+    }
+    async function rebuild() {
+      const seq = ++loadSeq, product = productGiven(tab), variant = tab.state.variant?.id ?? null;
+      toolbar.sync();
+      if (!product || !tab.reader) return;
+      try {
+        if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "shape", signal: tab.signal});
+        if (closed || seq !== loadSeq) return;
+        const poseRes = await tab.reader.ask("assembly.poses", {product, variant}, {signal: tab.signal});
+        if (closed || seq !== loadSeq) return;
+        const boards = boardEntriesOf(tab), matrices = poseRes?.matrices || new Map();
+        lastMatrices = matrices; lastBoards = boards;
+        const neededKeys = new Map();
+        for (const b of boards) if (matrices.has(b.instance) && !meshCache.has(b.meshKey)) neededKeys.set(b.meshKey, b);
+        for (const [key, b] of neededKeys) {
+          const m = await tab.reader.ask("assembly.meshes", {product, child: b.child, pcb: b.pcb, variant: b.variant}, {signal: tab.signal});
+          if (closed || seq !== loadSeq) return;
+          meshCache.set(key, m);
+        }
+        const {parts: extraParts, harnessNote} = await loadCablesAndParts(tab, product, variant);
+        if (closed || seq !== loadSeq) return;
+        lastHarnessNote = harnessNote;
+        const allParts = buildAssemblyParts(boards, matrices, meshCache, extraParts);
+        scene = allParts.length ? V.buildScene({parts: allParts}) : null;
+        if (renderer) { if (scene) renderer.upload(scene); else renderer.release(); }
+        renderUnplacedPanel(K, tab, panes, boards, new Set(matrices.keys()), !!scene?.batches?.length);
+        if (scene) {
+          lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote);
+          if (firstFrame || !cam) { fitCamera(M.HOME); firstFrame = false; } else invalidate();
+          if (tab.state.fit == null) tab.need("fit");
+        } else { lastPins = []; toolbar.statusBadge.replaceChildren(); }
+      } catch (err) {
+        if (err?.name !== "AbortError" && !closed) tab.host?.info?.(err?.message || t("assembly.3d.loadError"));
+      }
+    }
+    function pickAt(clientX, clientY) {
+      if (!scene || !cam) return null;
+      const rect = canvas.getBoundingClientRect?.() || {left: 0, top: 0, width: stage.clientWidth || 640, height: stage.clientHeight || 400};
+      const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+      const r = M.ray(cam, w / h, (clientX - rect.left) / w * 2 - 1, 1 - (clientY - rect.top) / h * 2), hit = pickScene(scene, r.o, r.d);
+      return hit.inst ? hit : null;
+    }
+    const stopInput = bindCanvasInput(canvas, stage, M, {
+      cam: () => cam, setCam: c => { cam = c; invalidate(); },
+      click: (x, y) => { const hit = pickAt(x, y); tab.choose(hit ? nextPickTarget(hit.inst, tab.state.chosen) : null); },
+      clear: () => tab.choose(null), fit: () => fitCamera(), top: () => setAngles(M.TOP), bottom: () => setAngles(M.BOTTOM)
+    });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => invalidate()) : null;
+    ro?.observe(stage);
+    const stopTab = tab.on(changed => {
+      if (changed.has("model") || changed.has("variant") || changed.has("report") || changed.has("boards") || changed.has("readAt")) {
+        if (changed.has("readAt")) meshCache.clear();
+        rebuild();
+      } else if (changed.has("chosen") || changed.has("fit") || changed.has("gap")) {
+        toolbar.sync();
+        lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote);
+        renderUnplacedPanel(K, tab, panes, lastBoards, new Set(lastMatrices.keys()), !!scene?.batches?.length);
+        invalidate();
+      }
+    });
+    const ready = rebuild();
+    return Object.freeze({
+      show() { visible = true; root.style.display = "flex"; invalidate(); },
+      hide() { visible = false; root.style.display = "none"; if (rafId && globalThis.cancelAnimationFrame) { cancelAnimationFrame(rafId); rafId = 0; } },
+      close() {
+        if (closed) return;
+        closed = true;
+        if (rafId && globalThis.cancelAnimationFrame) { cancelAnimationFrame(rafId); rafId = 0; }
+        stopInput(); stopTab?.(); ro?.disconnect(); renderer?.dispose?.(); renderer = null;
+        scene = null; meshCache.clear(); root.remove();
+      },
+      ready: () => ready, rebuild, renderNow, fitCamera, pickAt, scene: () => scene,
+      camera: c => { if (c) { cam = {...cam, ...c}; invalidate(); } return cam; },
+      stats: () => ({batches: scene?.batches.length || 0, triangles: scene?.triangles || 0, cpuBytes: scene?.cpuBytes || 0,
+        instances: scene ? scene.batches.reduce((n, b) => n + b.instances.length, 0) : 0, uniqueMeshes: meshCache.size, pins: lastPins.length})
+    });
+  }
+
+  return Object.freeze({open, sections, pickScene, nextPickTarget, buildAssemblyParts});
 })();
+if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly3D;
