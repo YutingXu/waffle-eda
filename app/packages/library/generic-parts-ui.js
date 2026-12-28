@@ -238,6 +238,12 @@ globalThis.WaffleGenericPartsUI = (() => {
   // ------------------------------------------------------------------ Connector / Header dialog
   // mode: place (a new connector) or edit (the selected generic connector: Apply regenerates it). The parameters on
   // the rail, the symbol and footprint on the stage, the part's summary (and what an edit would lose) in the footer.
+  // Asks before an edit removes connected pins.
+  async function removesPins(part, {connected, gates}) {
+    if (!connected.length && !gates.length) return true;
+    const lost = [connected.length && "pins " + compact(connected), gates.length && "parts " + gates.join(", ")].filter(Boolean).join(" and ");
+    return await WaffleShell.confirm((connected.length ? "The pins are connected. " : "") + "Undo brings them back.", {title: "Remove " + lost + " of " + part.ref + "?", confirmLabel: "Remove"});
+  }
   function connectorDialog(host, o = {}) {
     ensureCss();
     const C = CG(), editing = o.part && GP().isGeneric(o.def);
@@ -292,11 +298,12 @@ globalThis.WaffleGenericPartsUI = (() => {
       form.replaceChildren(connector, symbol, options);
       refresh();
     }
-    const go = dialog => {
+    const go = async dialog => {
       if (!def) return false;
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
-        if ((loss.connected.length || loss.gates.length) && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + o.part.ref + " are connected and will be removed" + (loss.gates.length ? ", with parts " + loss.gates.join(", ") : "") + ". Apply?")) return false;
+        const current = WaffleProjectSession.capture(host, {revision: true});
+        if (!await removesPins(o.part, loss) || !current()) return false;
         let r = null;
         const touched = GP().touching(host.project(), o.part);
         try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
@@ -345,11 +352,12 @@ globalThis.WaffleGenericPartsUI = (() => {
       const s = g;
       box.append(el("p", s.rows + "×" + s.cols + " · " + s.pitch + " mm · " + CG().NUMBERING.find(n => n[0] === s.numbering)?.[1] + " · " + (s.orientation === "right-angle" ? "right-angle" : "vertical") + ", " + (s.mount === "smd" ? "SMD" : "through-hole"), "gp-note"));
       const cols = Object.assign(el("input"), {type: "number", min: 1, max: 100, value: s.cols});
-      field(box, "Pins per row", cols, "field-row").onchange = () => {
+      field(box, "Pins per row", cols, "field-row").onchange = async () => {
         const next = Number(cols.value);
         let made; try { made = GP().make({...s, cols: next}, host.project()); } catch (e) { ctx.info?.(e.message); cols.value = s.cols; return; }
         const loss = GP().losses(host.project(), part, made);
-        if (loss.connected.length && !globalThis.confirm?.("Pins " + compact(loss.connected) + " of " + part.ref + " are connected and will be removed. Apply?")) { cols.value = s.cols; return; }
+        const current = WaffleProjectSession.capture(host, {revision: true});
+        if (!await removesPins(part, {connected: loss.connected, gates: []}) || !current()) { cols.value = s.cols; return; }
         edit(p => GP().edit(p, part, {cols: next, force: true}), "Edit connector");
       };
       box.append(WaffleNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));

@@ -356,7 +356,8 @@ globalThis.WaffleCollabPresence = (() => {
   }
   async function takeOver(id, who, manager = L()?.manager()) {
     if (!manager || manager !== L()?.manager() ||
-        G.confirm?.("Take the lock from " + who + "? If they are still editing, their unsaved changes to this document will conflict with yours when either of you saves.") !== true) return;
+        !await G.WaffleShell.confirm("If they are still editing, their unsaved changes to this document will conflict with yours when either of you saves.",
+          {title: "Take the lock from " + who + "?", confirmLabel: "Take lock"}) || manager !== L()?.manager()) return;
     const result = await L().takeOver(id, manager);
     if (manager === L().manager()) say(result?.state === "held" ? "You now hold the lock" : "Could not take the lock");
     soon();
@@ -462,8 +463,8 @@ globalThis.WaffleCollabPresence = (() => {
     if (!H?.gitQuery || !folder) return null;
     const current = () => H === G.WaffleHost && savedFolder() === folder && generation === H.projectGeneration;
     const out = el("p", "Checking Git LFS (local only)…");
-    const run = async (op, confirmText) => {
-      if (!current() || confirmText && (!open() || G.confirm?.(confirmText) !== true || !current())) return null;
+    const run = async (op, title, confirmLabel) => {
+      if (!current() || title && (!open() || !await G.WaffleShell.confirm(server, {title, confirmLabel}) || !current())) return null;
       try {
         const result = await H.gitQuery(op, op === "lfsStatus" ? {} : {confirm:true});
         return open() && current() ? result : null;
@@ -474,10 +475,10 @@ globalThis.WaffleCollabPresence = (() => {
     };
     let server = "", path = "";
     // Each asks before it contacts the server; a read-only folder offers only the check.
-    const commands = [quiet("Check locks…", async () => { const r = await run("lfsLocks", server + " Continue?"); if (r) out.textContent = r.locked ? "Locked by " + (r.owner || "someone") + (r.mine ? " (you)" : "") + "." : "Not locked on the server."; }),
+    const commands = [quiet("Check locks…", async () => { const r = await run("lfsLocks", "Check the lock on " + path + "?", "Check"); if (r) out.textContent = r.locked ? "Locked by " + (r.owner || "someone") + (r.mine ? " (you)" : "") + "." : "Not locked on the server."; }),
       ...folder.readOnly ? [] : [
-        quiet("Lock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsLock", server + " Lock " + path + " for you?"); if (r) out.textContent = r.locked ? "Locked for you on the LFS server." : (r.message || "Not locked."); }),
-        quiet("Unlock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsUnlock", server + " Release your LFS lock on " + path + "?"); if (r) out.textContent = r.unlocked ? "Unlocked." : (r.message || "Not unlocked."); })]];
+        quiet("Lock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsLock", "Lock " + path + " for you?", "Lock"); if (r) out.textContent = r.locked ? "Locked for you on the LFS server." : (r.message || "Not locked."); }),
+        quiet("Unlock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsUnlock", "Release your lock on " + path + "?", "Release"); if (r) out.textContent = r.unlocked ? "Unlocked." : (r.message || "Not unlocked."); })]];
     for (const b of commands) b.hidden = true;
     run("lfsStatus").then(s => {
       if (!s) return;

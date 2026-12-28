@@ -1,8 +1,8 @@
 "use strict";
 // The pcb-tools dialogs on the one builder, through the real app: each one's main action does its work and its other
 // buttons do theirs, Enter in a field leaves the board alone (as on main, where none had a default action), and
-// Escape closes (the Layer stack manager asks first when its stack changed; Via templates drops its changes, as
-// both did on main). Run: node tests/pcb/browser-pcb-tool-dialogs.cjs
+// Escape closes (the Layer stack manager and Via templates ask first when there are changes to lose, as their Cancel
+// does). Run: node tests/pcb/browser-pcb-tool-dialogs.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
@@ -297,6 +297,17 @@ async function test(browser) {
     await stack.waitFor({state: "detached"});
     assert.deepEqual(await page.evaluate(id => WaffleNavHost.doc().items.find(i => i.id === id).padStack, via.id), {Top: {diameter: 0.9, shape: "rect"}, Bottom: {diameter: 0}});
 
+    // Save as template… asks for the name in Waffle's own dialog; the new template is the via's.
+    await act(page, "viaStack"); await stack.waitFor();
+    await stack.getByRole("button", {name: "Save as template…", exact: true}).click();
+    const named = page.getByRole("dialog", {name: "Template name", exact: true});
+    await named.getByRole("textbox").fill("Probe via");
+    await page.keyboard.press("Enter");
+    await named.waitFor({state: "detached"});
+    assert.ok(await page.evaluate(() => WaffleNavHost.doc().viaTemplates.list.some(t => t.name === "Probe via")), "Save as template stores the named construction");
+    await stack.getByRole("button", {name: "Cancel", exact: true}).click();
+    await stack.waitFor({state: "detached"});
+
     const library = page.getByRole("dialog", {name: "Via templates · Sensor board", exact: true});
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();
@@ -309,8 +320,9 @@ async function test(browser) {
     const before = await undo(page);
     await library.getByRole("treeitem", {name: /^New via/}).focus();
     await page.keyboard.press("Escape");
+    await ask.getByRole("button", {name: "Discard", exact: true}).click();
     await library.waitFor({state: "detached"});
-    assert.equal(await undo(page), before, "Escape drops the template changes without asking, as on main");
+    assert.equal(await undo(page), before, "Escape asks as Cancel does, and Discard drops the template changes");
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();
     await library.getByRole("button", {name: "Save", exact: true}).click();
@@ -345,25 +357,29 @@ async function test(browser) {
     await dialog.getByRole("tab", {name: "Stackup", exact: true}).click();
     // The selected dielectric's Dk field commits on Save stackup (a press on a cell edits it inline; Escape leaves
     // that edit with the row selected).
-    await page.evaluate(() => { globalThis.asked = false; globalThis.confirm = () => (globalThis.asked = true, false); });
+    const ask = page.getByRole("dialog", {name: "Discard the layer stack changes?", exact: true});
     await dialog.getByRole("cell", {name: "Dielectric 1", exact: true}).click();
     await page.keyboard.press("Escape");
     assert.equal(await dialog.getByLabel("Layer name", {exact: true}).count(), 0, "Escape leaves the inline edit");
-    assert.equal(await page.evaluate(() => globalThis.asked), false, "that Escape stays in the table");
+    assert.equal(await ask.count(), 0, "that Escape stays in the table");
     const dk = dialog.getByLabel("Selected Dk", {exact: true});
     await dk.fill("4.2"); await dk.press("Tab");
     await dialog.getByRole("cell", {name: /^Top Layer/}).click();
     await page.keyboard.press("Escape");
     const thickness = dialog.getByLabel("Selected thickness in mm", {exact: true});
     await thickness.fill("0.07"); await thickness.press("Tab");
-    // Escape on a changed stack asks; answering no keeps the dialog.
+    // Escape and Cancel on a changed stack ask the same; answering no keeps the dialog.
     // (A tooltip takes the first Escape: the pointer rests on the title, which has none, and any tooltip goes.)
     await dialog.locator("h2").hover();
     await page.evaluate(() => WaffleTooltip.dismiss());
     await dialog.getByLabel("Selected layer name", {exact: true}).focus();
     await page.keyboard.press("Escape");
-    assert.equal(await page.evaluate(() => globalThis.asked), true, "Escape asks before dropping the changes");
-    assert.ok(await dialog.isVisible(), "the answer keeps the dialog");
+    for (const press of [null, () => dialog.getByRole("button", {name: "Cancel", exact: true}).click()]) {
+      await press?.();
+      await ask.getByRole("button", {name: "Cancel", exact: true}).click();
+      await ask.waitFor({state: "detached"});
+      assert.ok(await dialog.isVisible(), "the answer keeps the dialog");
+    }
     const before = await undo(page);
     await dialog.getByRole("button", {name: "Save stackup", exact: true}).click();
     await dialog.waitFor({state: "detached"});
@@ -375,11 +391,10 @@ async function test(browser) {
     await act(page, "stackup"); await dialog.waitFor();
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).fill("0.05");
     await dialog.getByLabel("Selected thickness in mm", {exact: true}).press("Tab");
-    await page.evaluate(() => { globalThis.asked = false; });
     await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+    await ask.getByRole("button", {name: "Discard", exact: true}).click();
     await dialog.waitFor({state: "detached"});
-    assert.equal(await page.evaluate(() => globalThis.asked), false, "Cancel closes at once, as on main");
-    assert.equal(await undo(page), before + 1, "Cancel keeps the board");
+    assert.equal(await undo(page), before + 1, "Discard keeps the board");
   });
 
   await section(browser, "Layer stack manager, flex board", async page => {

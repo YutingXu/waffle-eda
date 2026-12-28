@@ -139,8 +139,6 @@ globalThis.WaffleDocTabs = (() => {
   // The save question: Don't save · Cancel · Save (all, selected); rows are the documents to tick when there are several.
   // -> "save", "discard" or null (cancelled)
   async function ask(title, lost, rows = [], boxes = []) {
-    const S = globalThis.WaffleShell;
-    if (!S?.dialog) return globalThis.confirm?.(title) ? "save" : null;
     const el = (tag, text, cls) => { const n = D().createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
     const body = [el("p", lost), ...rows];
     if (!host?.folderProject?.()) body.push(el("p", t("tabs.one_file"), "side-note"));
@@ -148,7 +146,7 @@ globalThis.WaffleDocTabs = (() => {
     const one = !boxes.length;
     const actions = [{label: "Don’t save", run: () => { choice = "discard"; }}, {label: "Cancel", role: "dismiss", run: () => { choice = null; }},
       {label: one ? "Save" : "Save all", role: "primary", run: () => { choice = "save"; }}];
-    const dlg = S.dialog({title, body, className: "doc-tabs-dialog", actions});
+    const dlg = WaffleShell.dialog({title, body, className: "doc-tabs-dialog", actions});
     const primary = actions[2].button;
     for (const b of boxes) b.addEventListener("change", () => { const all = boxes.every(x => x.checked), none = !boxes.some(x => x.checked);
       if (primary) { primary.textContent = all ? "Save all" : none ? "Close without saving" : "Save selected"; } });

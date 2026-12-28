@@ -564,12 +564,10 @@ globalThis.WaffleFolderProjectUI = (() => {
   // variant, default}; a "Keep …" answer may be the dismiss when there is no Cancel). Resolves the value of the answer
   // pressed, or null for Cancel and for Escape without a dismiss of its own.
   async function confirm(message, name, options, {cancel = true} = {}) {
-    const Shell = globalThis.WaffleShell;
-    if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
     const text = document.createElement("p");
     text.textContent = message;
-    const d = Shell.dialog({title:name, body:[text],
+    const d = WaffleShell.dialog({title:name, body:[text],
       actions:[...(cancel ? [{label:"Cancel", role:"dismiss", run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
     await d.done;
     return value;

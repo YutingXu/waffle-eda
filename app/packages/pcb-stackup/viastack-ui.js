@@ -219,12 +219,15 @@ globalThis.WaffleViaStackUI = (() => {
       if (t) applyTemplate(state, t); else delete state.template;
       d.update({body:[mount()]}); tplSel.value = t ? t.id : "";
     };
-    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
-      const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
-      if (!name) return;
+    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:async () => {
+      const files = await WaffleLazy.need("WaffleEditorFiles");
+      files.promptValue("Template name", "Via " + round(state.diameter) + "/" + round(state.drill), saveTemplate, "Save");
+    }});
+    const saveTemplate = name => {
+      if (!d.open || ctx.isCurrent?.() === false) return;
       try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
-    }});
+    };
     const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
@@ -446,18 +449,14 @@ globalThis.WaffleViaStackUI = (() => {
       Waffle.editOrThrow(ctx, () => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       unchanged = WaffleProjectSession.holdValue(stored); dirty = false;
     }
-    // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
-    let escaping = false;
+    // Cancel, and Escape as Cancel, ask before they drop changes.
     const cancel = {label:"Cancel", role:"dismiss", run:async () => {
-      const ask = dirty && !escaping;
-      escaping = false;
-      if (ask && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the template changes?", confirmLabel:"Discard", danger:true})) return false;
+      if (dirty && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the template changes?", confirmLabel:"Discard", danger:true})) return false;
     }};
     const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units)); return false;}}};
     paintList(); paintDetail();
     d = WaffleShell.dialog({title:"Via templates · " + (doc.name || "Board"), meta:P.keys.length + "-layer · " + u.fmt(P.total), size:"large", height:680, labelWidth:96,
       className:"vs-dialog vs-lib", headActions:[newBtn, importBtn, exportBtn], body:[body], actions:[applyAction, cancel, save]});
-    d.addEventListener("keydown", e => {if (e.key === "Escape") {escaping = true; setTimeout(() => {escaping = false;});}}, true);
     syncApply();
     return d;
   }

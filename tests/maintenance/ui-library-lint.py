@@ -36,6 +36,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
   danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
             be undone. DANGER_OK lists each file's red buttons with what they lose for good;
+  system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
+            and for a name with K.nameRow or WaffleEditorFiles.promptValue;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -109,6 +111,7 @@ DANGER_OK = {
     "app/packages/library/library-panel-ui.js": ["unsaved changes to a library"],
     "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
     "app/packages/pcb-routing/route-habits.js": ["learned routing habits"],
+    "app/packages/pcb-stackup/stackup-ui.js": ["unapplied layer stack changes"],
     "app/packages/pcb-stackup/viastack-ui.js": ["unapplied template changes"],
     "app/packages/schematic-authoring/parameter-manager.js": ["staged parameter changes"],
     "app/packages/schematic-authoring/sch-templates.js": ["a saved sheet template"],
@@ -120,12 +123,14 @@ DANGER_OK = {
     "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
     "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
     "app/shell/project-io-staging/foreign-draft-ui.js": ["the only copy of an import"],
+    "app/shell/project-io-staging/leave-project.js": ["an editor's unapplied changes"],
     "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
     "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft", "a snapshot"],
     "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
     "app/shell/workbench/dock.js": ["a saved layout"],
 }
 DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
+SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
 HTML_MENU_OK = re.compile(r"""^<summary\b|submenu-trigger|action-menu-button|data-project-menu|has-flyout""")
@@ -316,6 +321,8 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+        for line in system_boxes(text):
+            found.append(("system", rel, "line " + str(line), "the window's confirm, alert or prompt"))
         for _ in LIBRARY_DIALOG.findall(text):
             found.append(("dialog", rel, "", "Library ui.dialog"))
     return found
@@ -329,6 +336,18 @@ HAND_BUILT_DIALOG, STATIC_DIALOG, LIBRARY_DIALOG = _INVENTORY["CONSTRUCTOR"], _I
 def hand_built_dialogs(text, *, html=False):
     """Hand-built <dialog> elements (see the dialog rule above): one per construction call, or per tag in HTML."""
     return (STATIC_DIALOG if html else HAND_BUILT_DIALOG).findall(text)
+
+
+def system_boxes(text):
+    """Lines that call the window's confirm, alert or prompt; a file's own function of that name is not one."""
+    text = re.sub(r"(?m)(?<![:\"'\w])//.*$", "", text)
+    out = []
+    for m in SYSTEM_BOX.finditer(text):
+        name = m.group(2)
+        if name and re.search(rf"\bfunction\s+{name}\b|(?<![\w.$?]){name}\s*=[^=]|[{{,]\s*{name}\s*[,}}]|(?<![\w.$]){name}\([^()]*\)\s*\{{", text):
+            continue
+        out.append(text.count("\n", 0, m.start()) + 1)
+    return out
 
 
 def script_faces(text):
@@ -426,6 +445,12 @@ def self_test():
                        ('<button class="layer-menu-button action-menu-button" aria-haspopup="menu">', 0)]:
         got = len(list(menu_findings("app/index.html", text, html=True)))
         assert got == want, f"ui-library-lint self-test: {got} menu finding(s), expected {want}, in: {text!r}"
+    for text, want in [('if (!G.confirm?.("Apply?")) return;', [1]), ('const ok = typeof confirm !== "function" || confirm("Discard?");', [1]),
+                       ('const run = () => {\n  const name = prompt?.("Name", "Via");\n};', [2]), ('window.alert(e.message)', [1]),
+                       ('await WaffleShell.confirm("Gone.", {title:"Delete?"})', []), ('// the last alert (J E)\nconst a = 1;', []),
+                       ('function prompt(s) {}\nH.info(prompt(s));', []), ('async ({confirm, name}) => await confirm()', []),
+                       ('const api = {async prompt({name}) { return name; }};', [])]:
+        assert system_boxes(text) == want, f"ui-library-lint self-test: system boxes in {text!r}: {system_boxes(text)}"
     for text, want in [('{label:"Delete", variant:"danger"}', 1), ('variant:id==="discard"?"danger":undefined', 1), ('b.dataset.variant = "danger"', 1),
                        ('ui.button("Remove", run, "lib-mini", "danger")', 1), ('S.confirm("Gone.", {title:"Delete?", danger:true})', 1), ('K.badge("Failed", "danger")', 0), ('K.button("Go", {run:() => say(text, "danger")})', 0), ('K.notice({tone:"danger"})', 0)]:
         assert len(DANGER.findall(text)) == want, f"ui-library-lint self-test: red buttons in {text!r}"
@@ -478,7 +503,7 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "use the UI library (docs/ui-library.md)"
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)" if kind == "system" else "use the UI library (docs/ui-library.md)"
             problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:
