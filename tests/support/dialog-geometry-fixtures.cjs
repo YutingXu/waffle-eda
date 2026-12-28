@@ -132,6 +132,28 @@ function cases(page) {
       finish:demo,
     },
     {
+      // While Annotate is off, the footer names the buttons that give it work, in order.
+      name:"Annotate schematics says how to start",
+      async open() {
+        await demo();
+        await page.evaluate(async () => {
+          const host = WaffleNavHost;
+          await host.selectDocument(host.project().documents.find(doc => doc.kind === "schematic").id);
+          const [first, second, third] = host.doc().items.filter(item => item.kind === "part");
+          host.edit(() => { second.ref = first.ref; third.ref = third.ref.replace(/\d+$/, "?"); });
+        });
+        await runLoaded("annotate");
+        const target = dialog("Annotate schematics"), accept = target.getByRole("button", {name:"Annotate", exact:true});
+        assert.ok(await accept.isDisabled());
+        const said = await target.locator(".ui-status-text").textContent();
+        const named = (await target.locator(".ui-workspace-stage button").allTextContents()).filter(name => said.includes(name)).sort((a, b) => said.indexOf(a) - said.indexOf(b));
+        for (const name of named) await target.getByRole("button", {name, exact:true}).click();
+        assert.ok(await accept.isEnabled(), `“${said}” does not lead to Annotate`);
+        assert.doesNotMatch(await target.locator(".ui-status-text").textContent(), /unannotated|duplicated/);
+      },
+      finish:demo,
+    },
+    {
       // Four buttons leave the footer no room, so the answer to one stands whole in the window.
       name:"Multichannel answers its buttons",
       async open() {

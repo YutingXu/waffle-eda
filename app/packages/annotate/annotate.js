@@ -444,7 +444,14 @@ globalThis.WaffleAnnotate=(()=>{
     function options(action){
       return {order:state.order,matching:state.matching,action,sheets:state.sheets,proposed:state.proposed,locks:state.locks,selected};
     }
-    // The footer status shows the counts; a message about the last step takes its place until the next refresh.
+    // The footer status shows the counts, or why there is nothing to accept and what makes work; a message about the
+    // last step takes its place until the next refresh.
+    function nothingToDo(pendingCount){
+      if(!result.rows.length)return "There are no parts to annotate.";
+      const twice=result.duplicates.length,free=result.rows.some(r=>r.duplicate&&!r.locked);
+      if(!pendingCount&&!free)return twice||result.rows.some(r=>pending(r.proposed))?"The parts to renumber are locked. Clear a lock to change them.":"Every part is numbered. There is nothing to change.";
+      return [pendingCount&&pendingCount+" unannotated",twice&&twice+" duplicated"].filter(Boolean).join(" · ")+". Press "+(free?"Reset duplicates, then ":"")+"Update change list.";
+    }
     function refresh(action,text=""){
       message=text;known=ctx.revision?.();
       try{
@@ -485,9 +492,10 @@ globalThis.WaffleAnnotate=(()=>{
       if(issues.length){const ul=node("ul",null,"ann-issues");for(const m of issues)ul.append(node("li",m));issueBox.append(K.section(issues.length+" note"+(issues.length===1?"":"s"),{collapsible:true,open:false},ul));}
       const work=job?job.schematic.length+job.locks:0;
       if(stale())message="The project changed outside this dialog. Close and reopen Annotate schematics.";
+      if(!work)counts=nothingToDo(pendingCount);
       say(message||counts);
       accept.button.disabled=!job||!work||stale();
-      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":"No changes to accept";
+      accept.button.title=job&&work?job.schematic.length+" schematic"+(job.board.length?" and "+job.board.length+" board":"")+(job.schematic.length+job.board.length===1?" designator change":" designator changes")+". ECO = Engineering Change Order: the same renaming is recorded as a list of changes for the board, so the board can follow.":counts;
     }
     function acceptChanges(){
       if(!job)return;
