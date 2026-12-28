@@ -101,7 +101,8 @@ globalThis.WaffleAssembly = (() => {
     for (const source of model.sources.values()) if (at.has(source.id) && source.pcb !== null && !source.refused) {
       const reject = ({reason, detail}, instance) => missing.push({source: source.id, ...(instance && {instance: instance.id}), reason, text: refusal(source.name, {reason, detail}, instance?.name)});
       const {owner} = f.children.get(source.id), revision = source.revision === "working" ? undefined : source.revision;
-      const choose = placed => G.WaffleProjectSelection.resolve({project: f.product}, {release: release && !source.supply, designs: designsOf(f.children),
+      const allSupplied = !!source.supply || at.get(source.id).every(row => model.places.get(row.id)?.enclosed);
+      const choose = placed => G.WaffleProjectSelection.resolve({project: f.product}, {release: release && !allSupplied, designs: designsOf(f.children),
         children: s => s.path.length ? [] : placed.map(({id, variant}) => ({id, variant, project: owner, revision}))}).slice(1);
       try {
         const [{source: design}] = choose([{id: source.id, variant: null}]);
@@ -287,8 +288,9 @@ globalThis.WaffleAssembly = (() => {
         for (const [tag, paths] of tags) if (s.startsWith(tag + "/")) for (const path of paths) at.add(path);
       }
       const deep = [...at].sort((a, b) => b.split("/").length - a.split("/").length || order(a, b)), mine = new Map();
+      const isTopRow = s => f.model.instances.has(s) || f.model.parts.has(s) || f.model.mates.has(s) || f.model.runs.has(s);
       for (const path of deep) {
-        const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m, path).get(rel) : all.every(s => !s.includes("/") && !f.model.instances.has(s) || s.startsWith(path + "/")) && finding;
+        const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m, path).get(rel) : all.every(s => !s.includes("/") && !isTopRow(s) || s.startsWith(path + "/")) && finding;
         if (!theirs || theirs.reason !== finding.reason || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel && (!own || mine.get("theirs").text === theirs.text))) continue;
         if (!mine.size) mine.set("key", m.key).set("rel", rel).set("paths", []).set("theirs", theirs).set("m", m);
         mine.get("paths").push(path);
@@ -328,11 +330,13 @@ globalThis.WaffleAssembly = (() => {
       const {name, project, revision, supply} = sources.get(source), own = faces.get(source)?.own, root = revision === "working" ? "working" : revision.root;
       if (status === "unused" && whole) say("source-unused", "Hint", [source], name + (revision !== "working" && [...sources.values()].some(o => o.id !== source && o.project.id === project.id) ? " Rev " + revision.letter : "") + " is not installed anywhere in this product.", [], {meta: {rowId: source, root}});
       if (own) for (const p of own.problems.filter(p => p.key.startsWith("interface."))) { unread++; say("row-unreadable", "Error", [source, p.id], name + ": " + p.text, [], {reason: p.reason}); }
-      if (!supply) {
+      const activePlaces = [...places.values()].filter(p => p.source === source);
+      const supplied = !!supply || (activePlaces.length > 0 && activePlaces.every(p => p.enclosed));
+      if (!supplied) {
         if (status === "obsolete") say("child-obsolete", "Hint", [source], name + " Rev " + letter + " is obsolete.", [], {meta: {source, root}});
         else if (!["unused", "unavailable", "released"].includes(status)) say("child-unreleased", "Hint", [source], status === "working" ? name + " uses the working design, not a revision." : name + " Rev " + letter + " is not released: " + G.WaffleRevisionStore.statusLabel(status) + ".", [], {meta: {source, root}});
       }
-      if (newer && !supply) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter], meta: {source, root}});
+      if (newer && !supplied) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter], meta: {source, root}});
     }
     for (const {path, name, because, ends} of loose) {
       const many = because.includes(", "), free = ends === 0 ? "with no board at either end" : "with one end free";
@@ -411,38 +415,17 @@ globalThis.WaffleAssembly = (() => {
       (mediator ? " through " + instances.get(mediator.instance).name + " (" + mediator.net + ")" : "") + (clashes.length > 1 ? ", and " + (clashes.length - 1) + " more like it" : "") + ". These supplies must not meet.",
       ends.slice(0, 20), {reason: "clash", meta: {instances: [...seenInst.values()], pairs}});
   }
-  // Known board-face side ("Top" | "Bottom" | null) of a contact's connector from its joint statement, for through-hole W3 checks.
-  function jointSideOf(view, instance, ownerId) {
-    const row = view.instances.get(instance), chosen = view.selected.get(instance), info = row && view.faces.get(row.source);
-    if (!chosen || !info || !ownerId) return null;
-    const about = chosen.contacts.part(ownerId);
-    if (!about) return null;
-    const said = Cable.statementFor(info.stated, "joint", ownerId, Cable.seenOf(about));
-    const dir = said.statement?.states?.[0]?.dir;
-    if (!Array.isArray(dir)) return null;
-    const z = (about.side === "Bottom" ? -1 : 1) * dir[2];
-    return Math.abs(z) > 0.1 ? (z > 0 ? "Top" : "Bottom") : null;
-  }
-  // W3: A plated through-hole pin (side "Multi") may touch up to 2 boards (1 per side); a surface land allows 1;
-  // two touches on the same side or 3+ touches on one pin still emit contact-twice.
+  // W3: A plated through-hole pin (side "Multi") may touch up to 2 boards (1 per side, verified in 3D by
+  // assembly-fit.js checkThroughHoleSides); a surface land allows 1; 3+ touches or duplicate partner touches emit contact-twice.
   function checkDirectTwice(view, direct, say, label) {
     for (const entries of direct.values()) {
       if (entries.length <= 1) continue;
       const end0 = entries[0].end, through = end0.side === "Multi";
-      let sameSide = null;
-      if (through && entries.length === 2) {
-        const [a, b] = entries;
-        if (a.mate !== b.mate && a.other.instance !== b.other.instance) {
-          const sA = jointSideOf(view, end0.instance, a.end.object), sB = jointSideOf(view, end0.instance, b.end.object);
-          if (sA && sB && sA === sB) sameSide = sA;
-          else continue;
-        }
-      }
+      if (through && entries.length === 2 && entries[0].mate !== entries[1].mate && entries[0].other.instance !== entries[1].other.instance) continue;
       const mateIds = [...new Set(entries.map(e => e.mate))].sort(order), allEnds = [end0, ...entries.map(e => e.other)];
       const participants = entries.map(e => [e.mate, e.other.instance, e.other.contact || e.other.object || ""]).sort((a, b) => order(a[0], b[0]) || order(a[1], b[1]) || order(a[2], b[2]));
       const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
-      const text = sameSide ? label(end0) + " touches 2 contacts on the " + sameSide.toLowerCase() + " side at once." : label(end0) + " touches " + count(entries.length, "contact") + " at once.";
-      say("contact-twice", "Error", [end0.instance, end0.contact], text, allEnds, {...(sameSide && {reason: "same-side"}), meta: {rows: mateIds, participants}});
+      say("contact-twice", "Error", [end0.instance, end0.contact], label(end0) + " touches " + count(entries.length, "contact") + " at once.", allEnds, {meta: {rows: mateIds, participants}});
     }
   }
   // W6: Respect "stays empty" on instance/choices (and parent modules), group unmated contact-open to ONE finding per connector
@@ -760,8 +743,28 @@ globalThis.WaffleAssembly = (() => {
         if (plugs.length) draft.put("assembly", {...kept, plugs, ...Cable.trimmed(want, ends)}, r.id); else { left.delete(r.id); draft.drop("assembly." + r.id); }
       }
       for (const r of runs.values()) if (!left.has(r.id)) for (const cable of cablesOf(r)) if (cables.has(cable) && ![...left.values()].some(o => cablesOf(o).includes(cable))) draft.drop("assembly." + cable);
-      for (const m of mates.values()) if (gone.has(m.from[0]) || gone.has(m.to[0])) draft.drop("assembly." + m.id);
+      const droppedMates = new Set([...(mates.has(id) ? [id] : []), ...[...mates.values()].filter(m => gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id)]);
+      for (const mId of droppedMates) if (mId !== id) draft.drop("assembly." + mId);
       for (const {pose, ...i} of instances.values()) if (!gone.has(i.id) && gone.has(pose?.on?.instance)) draft.put("assembly", i, i.id);
+      for (const p of draft.rows.parts.values()) {
+        if (p.id === id) continue;
+        let next = p, changed = false;
+        if (droppedMates.has(next.on)) { const {on, ...rest} = next; next = rest; changed = true; }
+        if (gone.has(next.pose?.on?.instance)) { const {pose, ...rest} = next; next = rest; changed = true; }
+        if (next.choices) for (const v of Object.keys(next.choices)) {
+          const c = next.choices[v];
+          if (droppedMates.has(c.on) || gone.has(c.pose?.on?.instance)) {
+            next = withChoice(next, v, old => {
+              const out = {...old};
+              if (droppedMates.has(out.on)) delete out.on;
+              if (gone.has(out.pose?.on?.instance)) delete out.pose;
+              return out;
+            });
+            changed = true;
+          }
+        }
+        if (changed) draft.put("assembly", next, p.id);
+      }
       if (instances.has(id)) draft.sweep([row.source, ...Object.values(row.choices ?? {}).map(c => c.source)].filter(Boolean));
       return "remove " + row.name;
     },

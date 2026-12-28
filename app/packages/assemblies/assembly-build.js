@@ -103,7 +103,8 @@ globalThis.WaffleAssemblyBuild = (() => {
   function placesOf({things: list}, top) {
     const out = new Map(), walk = (number, path, name) => {
       const t = list[number], {project, pcb, variant, letter, root, items = [], holds = [], joins = null} = t;
-      out.set(path, {what: pcb ? "board" : "product", key: project + "/" + (pcb?.id ?? ""), name, title: t.name, letter, root, text: [letter === null ? "working design" : "Rev " + letter, variant?.name].filter(Boolean).join(", "), variant: variant?.id ?? null, joins});
+      const supplyText = t.supply === "bought" ? "bought" + (told(t.bought ?? {}) ? " (" + told(t.bought) + ")" : "") : t.supply === "none" ? "not supplied" : null;
+      out.set(path, {what: pcb ? "board" : "product", key: project + "/" + (pcb?.id ?? ""), name, title: t.name, letter, root, text: [letter === null ? "working design" : "Rev " + letter, variant?.name, supplyText].filter(Boolean).join(", "), variant: variant?.id ?? null, joins});
       const down = path ? path + "/" : "", say = path ? name + " › " : "";
       for (const [id, own, text, quantity] of items) out.set(down + id, {what: "item", key: project + "/" + id, name: say + own, title: own, text: (quantity > 1 ? quantity + " × " : "") + text});
       for (const [id, own, inner] of holds) walk(inner, down + id, say + own);

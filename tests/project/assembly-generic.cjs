@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const D = require("../support/assembly-demo.cjs"), N = require("../support/nested-demo.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["stackup-materials", "impedance", "viastack", "ipc2581", "panel", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step",
-  "part-models", "kicad-export", "project-rules", "findings", "waivers", "assembly-findings", "assembly-cable-route", "assembly-cable-sheet", "assembly-fit", "assembly-build", "assembly-release", "format-2-model"]) {
+  "part-models", "kicad-export", "project-rules", "findings", "waivers", "checks", "assembly-findings", "assembly-cable-route", "assembly-cable-sheet", "assembly-fit", "assembly-build", "assembly-release", "format-2-model"]) {
   require(appFile(m + ".js"));
 }
 
@@ -149,19 +149,30 @@ function makeProduct(list) {
   assert.equal(starF.length, 2, "star of 3 boards on 2 through-hole pins emits 2 contact-twice errors");
   assert.ok(starF.every(f => /touches 3 contacts at once/.test(f.text)));
 
-  // Through-hole two ends with joint statements (without poses!): opposite sides (+Z vs -Z) clean; same side (+Z vs +Z) caught in assembly.js!
-  const jMid = board("JMid", [part(block("J", 2, 2, 2, ["1"]), "J1", 10, 10, {1: "S"})], [], [30, 30]);
-  const jDef = block("J", 2, 2, 2, ["1"]); thPad(jDef, 0);
-  jMid.library = [jDef]; boardOf(jMid).items[0].def = jDef.id;
-  publish(jMid, "J1", [contact("P1", "", boardOf(jMid).items[0].id, "1")]);
+  // Valid 3-board stack-through bus with a +Z joint statement on Mid: 0 false contact-twice in report() & opposite-side fit(),
+  // 3D checkThroughHoleSides catches same-side without duplicating keys, and checks:["assembly.contact-twice"] runs 3D checks!
+  const jDef = block("J", 2, 2, 2, ["1", "2"]); thPad(jDef, 0); thPad(jDef, 1);
+  const jMid = board("JMid", [part(jDef, "J1", 10, 10, {1: "S", 2: "GND"})], [jDef], [30, 30]);
+  publish(jMid, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(jMid).items[0].id, n)));
   const jTop = makeTH("JTop", "S"), jBot = makeTH("JBot", "S");
-  const jSame = makeProduct([{name: "Mid", owner: jMid}, {name: "Top", owner: jTop}, {name: "Bot", owner: jBot}]);
-  jSame.connect("U1", ["Mid", "J1"], ["Top", "Bus"]);
-  jSame.connect("U2", ["Mid", "J1"], ["Bot", "Bus"]);
-  jSame.joint("Mid", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {}});
-  const jSameF = jSame.report().findings.filter(f => f.kind === "contact-twice");
-  assert.equal(jSameF.length, 1, "two connections sharing a +Z joint statement on Mid emit same-side contact-twice without poses");
-  assert.equal(jSameF[0].reason, "same-side");
+  const jStack = makeProduct([{name: "Mid", owner: jMid}, {name: "Top", owner: jTop}, {name: "Bot", owner: jBot}]);
+  jStack.connect("U1", ["Mid", "J1"], ["Top", "Bus"]);
+  jStack.connect("U2", ["Mid", "J1"], ["Bot", "Bus"]);
+  jStack.joint("Mid", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {}});
+  assert.deepEqual(jStack.report().findings.filter(f => f.kind === "contact-twice"), [], "valid stack-through bus with +Z joint statement emits 0 false contact-twice in report()");
+  jStack.place("Mid", [0, 0, 0]).place("Bot", [0, 0, -10]).place("Top", [0, 0, 10]);
+  assert.deepEqual(jStack.fit().findings.filter(f => f.kind === "contact-twice"), [], "opposite-side 3-board stack with +Z joint statement emits 0 contact-twice in 3D");
+  jStack.place("Bot", [0, 0, 8]);
+  const jEval = jStack.eval();
+  const jTwice = jEval.raw.filter(f => f.kind === "contact-twice");
+  assert.equal(jTwice.length, 2, "same-side 3D emits 2 contact-twice with no duplicate keys");
+  assert.equal(new Set(jTwice.map(f => f.key)).size, 2, "no duplicate contact-twice keys");
+  const chkTwice = globalThis.WaffleChecks.headless("check", {checks: ["assembly.contact-twice"]}, {project: () => jStack.p, children: jStack.children()});
+  assert.equal(chkTwice.items.length, 2, "checks:['assembly.contact-twice'] runs 3D checkThroughHoleSides");
+  // Also verify checks:["assembly.contact-twice"] without any joint statement catches 3D same-side (1 active + 1 waived)!
+  const chkNoJoint = globalThis.WaffleChecks.headless("check", {checks: ["assembly.contact-twice"], include_waived: true}, {project: () => stack.p, children: stack.children()});
+  assert.equal(chkNoJoint.items.length, 2, "checks:['assembly.contact-twice'] catches 3D same-side without joint statements");
+  assert.equal(chkNoJoint.waived, 1);
 
   // Surface land still allows only 1 touch!
   const makeSMD = name => {
@@ -303,6 +314,60 @@ function makeProduct(list) {
   assert.equal(rel.ok, true);
   assert.ok(rel.record.build.things.some(t => t.supply === "bought" && t.bought?.mpn === "ESP32-WROOM"));
   assert.ok(rel.record.build.things.some(t => t.supply === "none"));
+
+  // Build.compare() reports supply and bought MPN changes between releases!
+  const prod2 = copy(prod.p);
+  const wifiSrcId = [...S.read(prod2).sources.values()].find(s => s.supply === "bought").id;
+  S.edit(prod2, {op: "set", id: wifiSrcId, values: {bought: {comment: "ESP32 WiFi module", mpn: "ESP32-S3", manufacturer: "Espressif"}}});
+  const rel2 = X.release(prod2, load(prod2, prod.owners), {build: 1, date: "2026-12-28T01:00:00Z", overrides: drcIds});
+  const diffMpn = globalThis.WaffleAssemblyBuild.compare(rel.record, rel2.record);
+  assert.equal(diffMpn.lines.length, 1, "bought MPN change reported in Build.compare()");
+  assert.equal(diffMpn.lines[0].change, "changed");
+  assert.match(diffMpn.lines[0].before, /ESP32-WROOM/);
+  assert.match(diffMpn.lines[0].after, /ESP32-S3/);
+
+  // Nested frozen module containing a bought/none child at "working" does NOT block parent Tree.ladder() or gate!
+  const carrierB = board("CarrierN", [part(rDef, "R1", 5, 5, {1: "S", 2: "GND"})], [rDef], [30, 20]);
+  const rCarrier = D.release(carrierB, "A");
+  const boughtSensor = board("BoughtSens", [part(rDef, "RS1", 5, 5, {1: "S", 2: "GND"})], [rDef], [15, 15]);
+  const noneBracket = board("NoneBrk", [], [], [15, 15]);
+  const sensorMod = A.project("SensorMod");
+  N.install(sensorMod, [carrierB], "Carrier", carrierB, rCarrier);
+  S.edit(sensorMod, {op: "add_board", name: "Sensor", project: D.about(boughtSensor), pcb: boardOf(boughtSensor).id, revision: "working", variant: null, supply: "bought", bought: {comment: "Bought Sensor", mpn: "SENS-1"}});
+  S.edit(sensorMod, {op: "add_board", name: "Bracket", project: D.about(noneBracket), pcb: boardOf(noneBracket).id, revision: "working", variant: null, supply: "none"});
+  const rSensorMod = D.release(sensorMod, "A");
+  const topNestedBought = A.project("TopNestedBought");
+  N.install(topNestedBought, [carrierB, boughtSensor, noneBracket, sensorMod], "Mod 1", sensorMod, rSensorMod, {product: true});
+  const topKids = load(topNestedBought, [carrierB, boughtSensor, noneBracket, sensorMod]);
+  const topLad = T.ladder(topNestedBought, topKids);
+  assert.equal(topLad.ready, true, "frozen nested module with bought/none child at working does NOT block Tree.ladder()");
+  assert.deepEqual(topLad.steps, []);
+  const topGate = X.gate(topNestedBought, topKids, {build: 1});
+  assert.ok(!topGate.some(g => g.kind === "child-unavailable"), "gate emits no child-unavailable/unpinned error");
+
+  // Bought / not-supplied nested sub-assembly (pcb: null): NO internal PCB fab orders, NO expanded internal BOM, ONE Parts-to-buy line!
+  const innerPcb = board("InnerPCB", [part(rDef, "R_INT", 5, 5, {1: "V", 2: "GND"})], [rDef], [20, 20]);
+  const vendorBrick = A.project("VendorBrick");
+  S.edit(vendorBrick, {op: "add_board", name: "Inner", project: D.about(innerPcb), pcb: boardOf(innerPcb).id, revision: "working", variant: null});
+  const foreignSub = A.project("ForeignSub");
+  S.edit(foreignSub, {op: "add_board", name: "Inner2", project: D.about(innerPcb), pcb: boardOf(innerPcb).id, revision: "working", variant: null});
+  const topBrick = A.project("TopBrick");
+  N.install(topBrick, [carrierB], "Host", carrierB, rCarrier);
+  S.edit(topBrick, {op: "add_board", name: "Brick", project: D.about(vendorBrick), pcb: null, revision: "working", variant: null, supply: "bought", bought: {comment: "Vendor Power Brick", mpn: "VPB-1", manufacturer: "PowerCo"}});
+  S.edit(topBrick, {op: "add_board", name: "Foreign", project: D.about(foreignSub), pcb: null, revision: "working", variant: null, supply: "none"});
+  const brickKids = load(topBrick, [carrierB, innerPcb, vendorBrick, foreignSub]);
+  assert.equal(T.ladder(topBrick, brickKids).ready, true);
+  assert.deepEqual(S.report(topBrick, brickKids).findings.filter(f => f.kind === "child-unreleased"), [], "no child-unreleased on inner boards of bought/none sub-assemblies");
+  const brickPlan = X.plan(topBrick, brickKids, 3);
+  assert.deepEqual(brickPlan.jobs.map(j => j.name), ["CarrierN"], "bought/none sub-assembly generates NO internal PCB fab orders");
+  const brickQty = X.quantities(topBrick, brickKids, 3);
+  assert.deepEqual(brickQty.boards.map(b => b.name), ["CarrierN"]);
+  assert.ok(!brickQty.parts.some(p => p.uses.some(u => u.refs?.includes("R_INT"))), "bought/none sub-assembly does NOT expand internal BOM");
+  const vpbLine = brickQty.parts.find(p => p.mpn === "VPB-1");
+  assert.ok(vpbLine && vpbLine.comment === "Vendor Power Brick" && vpbLine.quantity === 3, "bought sub-assembly emits one Parts-to-buy line");
+  const brickGate = X.gate(topBrick, brickKids, {build: 3});
+  const brickRel = X.release(topBrick, brickKids, {build: 3, date: "2026-12-28T02:00:00Z", overrides: brickGate.filter(g => g.status === "fail" && g.overridable).map(g => ({check: g.id, reason: "Fixture"}))});
+  assert.equal(brickRel.ok, true, "release with bought/none nested sub-assemblies succeeds cleanly");
 }
 
 // ================================================================== 5. W2 (Joint statements: parallel, card-edge, angled, non-contact, unstated, proposeJoint)
@@ -391,6 +456,11 @@ function makeProduct(list) {
   pcie.joint("Host", "Slot", {opens: {at: [0, 0, 4], dir: [0, 0, 1], ref: [0, 1, 0]}, at: 0, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
   pcie.joint("Card", "Edge", {opens: {at: [0, 0, 0], dir: [-1, 0, 0], ref: [0, 1, 0]}, at: 0, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
   pcie.seat(matePcie);
+  const pcieM = Fit.poses(pcie.p, pcie.children()).matrices.get(pcie.id("Card"));
+  // Assert true 90° upright orientation with 0° tilt (card +X points up along +Z, card +Y along +Y, card +Z horizontal along -X)!
+  near(pcieM[0], 0, 1e-4, "PCIe cardX.x"); near(pcieM[1], 0, 1e-4, "PCIe cardX.y"); near(pcieM[2], 1, 1e-4, "PCIe cardX.z upright");
+  near(pcieM[4], 0, 1e-4, "PCIe cardY.x"); near(pcieM[5], 1, 1e-4, "PCIe cardY.y"); near(pcieM[6], 0, 1e-4, "PCIe cardY.z");
+  near(pcieM[8], -1, 1e-4, "PCIe cardZ.x horizontal"); near(pcieM[9], 0, 1e-4, "PCIe cardZ.y"); near(pcieM[10], 0, 1e-4, "PCIe cardZ.z");
   const pcieFit = pcie.fit({gap: 0});
   assert.deepEqual(pcieFit.findings, [], "seated 90° card-edge has 0 false contact-apart and 0 false socket-card collision");
   // Pull AMC/PCIe card 3 mm out along +Z -> measured as 3 mm!
@@ -405,23 +475,69 @@ function makeProduct(list) {
   S.edit(pcieMir, {op: "set", id: matePcie, values: {pins: origPins.map((p, k) => ({from: p.from, to: origPins[origPins.length - 1 - k].to}))}});
   assert.equal(Fit.clearance(pcieMir, load(pcieMir, pcie.owners)).findings.find(f => f.kind === "contact-apart")?.reason, "mirrored", "mirrored 90° card-edge slot caught");
 
-  // (b2) Side-by-side Pmod (edge-to-edge +X facing -X in the same plane) + proposeJoint edge detection!
-  const pmodDef = block("Pmod", 4, 8, 3, ["1", "2"]);
-  pmodDef.footprint.pads = [{number: "1", x: 0, y: -2, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}, {number: "2", x: 0, y: 2, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}];
-  const pmA = board("PmHost", [part(pmodDef, "J1", 38, 15, {1: "S1", 2: "S2"})], [pmodDef], [40, 30]);
-  const pmB = board("PmCard", [part(pmodDef, "J1", 2, 15, {1: "S1", 2: "S2"})], [pmodDef], [30, 30]);
-  publish(pmA, "Pmod", ["1", "2"].map(n => contact("P" + n, "", boardOf(pmA).items[0].id, n)));
-  publish(pmB, "Pmod", ["1", "2"].map(n => contact("P" + n, "", boardOf(pmB).items[0].id, n)));
+  // (b1b) Horizontal asymmetric double-sided edge connectors: M.2 Key A+E (30 Top + 29 Bottom) and USB-C (12 Top + 10 Bottom)
+  const testEdgeHorizontal = (label, nTop, nBot, pitch) => {
+    const names = [...Array.from({length: nTop}, (_, i) => "T" + (i + 1)), ...Array.from({length: nBot}, (_, i) => "B" + (i + 1))];
+    const sDef = block(label + "Sock", 6, Math.max(nTop, nBot) * pitch + 4, 4.5, names);
+    sDef.footprint.pads = [
+      ...Array.from({length: nTop}, (_, i) => ({number: "T" + (i + 1), x: 1, y: (i - (nTop - 1) / 2) * pitch, w: 0.3, h: 0.3, layer: "Top", shape: "rect"})),
+      ...Array.from({length: nBot}, (_, i) => ({number: "B" + (i + 1), x: -1, y: (i - (nTop - 1) / 2) * pitch, w: 0.3, h: 0.3, layer: "Top", shape: "rect"}))
+    ];
+    const cDef = D.component(label + "Edge", names); cDef.componentKind = 3;
+    cDef.footprint.pads = [
+      ...Array.from({length: nTop}, (_, i) => ({number: "T" + (i + 1), x: 0, y: (i - (nTop - 1) / 2) * pitch, w: 1, h: 0.3, layer: "Top", shape: "rect"})),
+      ...Array.from({length: nBot}, (_, i) => ({number: "B" + (i + 1), x: 0, y: (i - (nTop - 1) / 2) * pitch, w: 1, h: 0.3, layer: "Bottom", shape: "rect"}))
+    ];
+    const nets = Object.fromEntries(names.map(n => [n, "N_" + n]));
+    const hB = board(label + "Host", [part(sDef, "J1", 35, 20, nets)], [sDef], [40, 40]);
+    const cB = board(label + "Card", [part(cDef, "E1", 0.5, 20, nets)], [cDef], [30, 40]);
+    publish(hB, "Slot", names.map(n => contact(n, "", boardOf(hB).items[0].id, n)));
+    publish(cB, "Edge", names.map(n => ({...contact(n, "", boardOf(cB).items[0].id, n), land: true})));
+    const ep = makeProduct([{name: "Host", owner: hB}, {name: "Card", owner: cB}]);
+    const em = ep.connect(label, ["Host", "Slot"], ["Card", "Edge"]);
+    ep.place("Host", [0, 0, 0]);
+    ep.joint("Host", "Slot", {opens: {at: [3, 0, 3.0], dir: [1, 0, 0], ref: [0, 1, 0]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
+    ep.joint("Card", "Edge", {opens: {at: [0, 0, 0], dir: [-1, 0, 0], ref: [0, 1, 0]}, at: 0, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
+    ep.seat(em);
+    const cm = Fit.poses(ep.p, ep.children()).matrices.get(ep.id("Card"));
+    near(cm[0], 1, 1e-4, label + " cardX.x"); near(cm[5], 1, 1e-4, label + " cardY.y"); near(cm[10], 1, 1e-4, label + " cardZ.z horizontal");
+    assert.deepEqual(ep.fit({gap: 0}).findings, [], label + " asymmetric double-sided edge connector gives 0 false mirrored errors");
+    // Reversing all pins catches mirrored!
+    const epMir = copy(ep.p), ps0 = epMir["assembly." + em].pins;
+    S.edit(epMir, {op: "set", id: em, values: {pins: ps0.map((p, k) => ({from: p.from, to: ps0[ps0.length - 1 - k].to}))}});
+    assert.equal(Fit.clearance(epMir, load(epMir, ep.owners)).findings.find(f => f.kind === "contact-apart")?.reason, "mirrored", label + " reversed pins caught");
+  };
+  testEdgeHorizontal("M2", 30, 29, 0.5);
+  testEdgeHorizontal("USBC", 12, 10, 0.5);
+
+  // (b2) Side-by-side 2x6 right-angle Pmod (edge-to-edge +X facing -X in the same plane): right pose horizontal + swapped rows 1..6 <-> 7..12 caught!
+  const pmodPins = Array.from({length: 12}, (_, i) => String(i + 1));
+  const pmodDef = block("Pmod2x6", 5.08, 16, 5, pmodPins);
+  pmodDef.footprint.pads = pmodPins.map((n, i) => ({number: n, x: i < 6 ? 1.27 : -1.27, y: ((i % 6) - 2.5) * 2.54, w: 0.9, h: 0.9, layer: "Top", shape: "rect"}));
+  const pmodCardDef = block("PmodCard2x6", 5.08, 16, 5, pmodPins);
+  pmodCardDef.footprint.pads = pmodPins.map((n, i) => ({number: n, x: i < 6 ? -1.27 : 1.27, y: ((i % 6) - 2.5) * 2.54, w: 0.9, h: 0.9, layer: "Top", shape: "rect"}));
+  const pmodNets = Object.fromEntries(pmodPins.map(n => [n, "S" + n]));
+  const pmA = board("PmHost", [part(pmodDef, "J1", 37.5, 15, pmodNets)], [pmodDef], [40, 30]);
+  const pmB = board("PmCard", [part(pmodCardDef, "J1", 2.5, 15, pmodNets)], [pmodCardDef], [30, 30]);
+  publish(pmA, "Pmod", pmodPins.map(n => contact("P" + n, "", boardOf(pmA).items[0].id, n)));
+  publish(pmB, "Pmod", pmodPins.map(n => contact("P" + n, "", boardOf(pmB).items[0].id, n)));
   const pm = makeProduct([{name: "Host", owner: pmA}, {name: "Card", owner: pmB}]);
   const matePm = pm.connect("Pmod", ["Host", "Pmod"], ["Card", "Pmod"]);
   pm.place("Host", [0, 0, 0]);
   const edgeProp = Fit.proposeJoint(pm.p, pm.children(), [pm.id("Host"), faceOf(pmA, "Pmod").id]);
   assert.equal(edgeProp.proposal, true);
   assert.deepEqual(edgeProp.states[0].dir, [1, 0, 0], "proposeJoint detects edge-mounted connector opening +X");
-  pm.joint("Host", "Pmod", {opens: {at: [2, 0, 1.5], dir: [1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
-  pm.joint("Card", "Pmod", {opens: {at: [-2, 0, 1.5], dir: [-1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+  pm.joint("Host", "Pmod", {opens: {at: [2.54, 0, 2.5], dir: [1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+  pm.joint("Card", "Pmod", {opens: {at: [-2.54, 0, 2.5], dir: [-1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
   pm.seat(matePm);
-  assert.deepEqual(pm.fit().findings, [], "side-by-side Pmod seats cleanly with 0 errors");
+  const pmM = Fit.poses(pm.p, pm.children()).matrices.get(pm.id("Card"));
+  near(pmM[0], 1, 1e-4, "Pmod cardX.x"); near(pmM[5], 1, 1e-4, "Pmod cardY.y"); near(pmM[10], 1, 1e-4, "Pmod cardZ.z horizontal");
+  assert.deepEqual(pm.fit().findings, [], "side-by-side 2x6 Pmod seats cleanly with 0 errors");
+  // Swap Row 1 (pins 1..6) with Row 2 (pins 7..12) on 2x6 Pmod -> caught as mirrored (12 of 12)!
+  const pmSwap = copy(pm.p), pmOrig = pmSwap["assembly." + matePm].pins;
+  S.edit(pmSwap, {op: "set", id: matePm, values: {pins: pmOrig.map((p, k) => ({from: p.from, to: pmOrig[(k + 6) % 12].to}))}});
+  const pmSwapF = Fit.clearance(pmSwap, load(pmSwap, pm.owners)).findings.find(f => f.kind === "contact-apart");
+  assert.ok(pmSwapF && pmSwapF.reason === "mirrored" && pmSwapF.values[0] === 12, "2x6 Pmod swapped rows 1..6 <-> 7..12 caught on all 12 contacts");
 
   // (c) Angled solder joint (41.8 degrees)
   const rad = 41.8 * Math.PI / 180;
@@ -460,6 +576,22 @@ function makeProduct(list) {
   // Flip magnet behind -> caught as "turned"!
   S.edit(magProd.p, {op: "place", instance: magProd.id("Mag"), pose: {...magPose, turn: [0, 0, 0]}});
   assert.equal(magProd.fit({gap: 0}).findings.find(f => f.kind === "contact-apart")?.reason, "turned");
+
+  // (e) Product-side contact-less interface (child has NO connectors; product publishes contacts:[] and sets joint statement via set_connector with part)!
+  const bMagRaw = board("MagRaw", [part(magDef, "M1", 10, 10)], [magDef], [20, 20]);
+  const bHallRaw = board("HallRaw", [part(hallDef, "U1", 10, 10, {1: "OUT"})], [hallDef], [20, 20]);
+  const magProdSide = makeProduct([{name: "Hall", owner: bHallRaw}, {name: "Mag", owner: bMagRaw}]);
+  S.edit(magProdSide.p, {op: "publish", name: "HallFace", pcb: boardOf(bHallRaw).id, project: bHallRaw.id, contacts: []});
+  S.edit(magProdSide.p, {op: "publish", name: "MagFace", pcb: boardOf(bMagRaw).id, project: bMagRaw.id, contacts: []});
+  const pHallFace = [...S.read(magProdSide.p).interfaces.values()].find(f => f.name === "HallFace");
+  const pMagFace = [...S.read(magProdSide.p).interfaces.values()].find(f => f.name === "MagFace");
+  S.edit(magProdSide.p, {op: "set_connector", on: [magProdSide.id("Hall"), pHallFace.id], part: boardOf(bHallRaw).items[0].id, kind: "joint", opens: {at: [0, 0, 1], dir: [0, 0, 1]}, at: 2, play: {nearer: 1, farther: 2, beside: 1.5, bend: 10}}, magProdSide.children());
+  S.edit(magProdSide.p, {op: "set_connector", on: [magProdSide.id("Mag"), pMagFace.id], part: boardOf(bMagRaw).items[0].id, kind: "joint", opens: {at: [0, 0, 2], dir: [0, 0, 1]}, at: 0, play: {}}, magProdSide.children());
+  S.edit(magProdSide.p, {op: "connect", name: "ProdSense", from: [magProdSide.id("Hall"), pHallFace.id], to: [magProdSide.id("Mag"), pMagFace.id], pins: []});
+  const mProdSense = idOf(magProdSide.p, "mate", "ProdSense");
+  magProdSide.place("Hall", [0, 0, 0]);
+  magProdSide.seat(mProdSense);
+  assert.deepEqual(magProdSide.fit({gap: 0}).findings, [], "product-side contact-less joint statement resolves via stated and seats cleanly");
 }
 
 // ================================================================== 6. W10 (Unmatched mounting holes & multi-connection seat)
@@ -546,7 +678,8 @@ function makeProduct(list) {
     q.place("Charger", [68, 5, -3], [0, 0, 0]);
     assert.ok(q.fit({gap: 0}).findings.some(f => f.kind === "contact-apart"), "flat pose on folded " + angle + "° rigid-flex emits contact-apart error");
   }
-  // Unevaluable fold (bend inside rigid region): reported honestly as not checked (Hint, NEVER an Error!)
+  // Unevaluable fold (bend inside rigid region): reported honestly as not checked (Hint, NEVER an Error!),
+  // and emits unassessed diagnostic so clearance(), AF.evaluate(), and WaffleChecks.headless("check") all agree on complete: false!
   {
     const {q, m} = makeRigidFlex(90, true);
     q.place("Charger", [68, 5, -3], [0, 0, 0]);
@@ -555,6 +688,12 @@ function makeProduct(list) {
     assert.deepEqual(fitBad.findings.filter(f => f.severity === "Error"), [], "unevaluable fold never emits a false Error");
     assert.ok(fitBad.findings.some(f => f.kind === "fit-unchecked" && f.reason === "flexible" && f.severity === "Hint"));
     assert.ok(fitBad.notChecked.some(s => /not checked/.test(s)));
+    assert.ok(fitBad.diagnostics.some(d => d.code === "unassessed" && d.reason === "flexible"), "unevaluable fold emits unassessed diagnostic");
+    const evBad = q.eval();
+    assert.ok(evBad.diagnostics.some(d => d.code === "unassessed" && d.reason === "flexible"), "AF.evaluate propagates flexible unassessed diagnostic");
+    const chkBad = globalThis.WaffleChecks.headless("check", {domains: ["assembly"]}, {project: () => q.p, children: q.children()});
+    assert.equal(chkBad.complete, false, "check() reports complete:false for unevaluable flexible board");
+    assert.equal(chkBad.passed, false, "check() reports passed:false when unassessed diagnostic present");
   }
 
   // Flexible jumper folded 180°: both plugs on Bottom face -> 0 errors and NO collision when folded 180°!
@@ -673,6 +812,53 @@ function makeProduct(list) {
   // Move unrelated tall component U1 into the bullet -> boards-collide Error!
   boardOf(cxA).items[1].x = 11;
   assert.ok(cx.fit({gap: 0}).findings.some(f => f.kind === "boards-collide" && /SMP Bullet/.test(f.text)), "unrelated part hitting coax bullet still caught");
+
+  // (d) EDITS.remove clears dangling part.on and part.pose.on (including variant choices)!
+  {
+    const rmP = copy(q.p), vAlt = V.create(rmP, {name: "Alt"}).id;
+    const intId = idOf(rmP, "part", "Interposer 3mm");
+    S.edit(rmP, {op: "add_part", name: "OnTop", quantity: 1, part: {comment: "Magnet", mpn: "M1"},
+      pose: {datum: null, on: {instance: q.id("Top"), contact: faceOf(bB, "Pad").contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}, size: [4, 4, 2]});
+    const onTopId = idOf(rmP, "part", "OnTop");
+    S.edit(rmP, {op: "choose", id: intId, variant: vAlt, values: {on: mInt}});
+    S.edit(rmP, {op: "choose", id: onTopId, variant: vAlt, values: {pose: {datum: null, on: {instance: q.id("Top"), contact: faceOf(bB, "Pad").contacts[0].id}, at: [0, 0, 4], turn: [0, 0, 0]}}});
+    S.edit(rmP, {op: "remove", id: q.id("Top")});
+    assert.equal(rmP["assembly." + intId].on, undefined, "removing board clears part.on referencing dropped mate");
+    assert.equal(rmP["assembly." + intId].choices?.[vAlt]?.on, undefined, "removing board clears choice.on referencing dropped mate");
+    assert.equal(rmP["assembly." + onTopId].pose, undefined, "removing board clears part.pose referencing removed board");
+    assert.equal(rmP["assembly." + onTopId].choices?.[vAlt]?.pose, undefined, "removing board clears choice.pose referencing removed board");
+    assert.deepEqual(Rows.read(rmP).problems, [], "no orphan/damaged rows left after removing board with loose parts");
+  }
+
+  // (e) WaffleAssembly.folded() keeps top-level loose-part collisions with nested-module boards owned by parent product!
+  {
+    const uDef = block("Chip", 6, 6, 4, ["1"]);
+    const inB = board("InnerL", [part(uDef, "U1", 10, 10, {1: "S"})], [uDef], [20, 20]);
+    const rIn = D.release(inB, "A");
+    const subM = A.project("SubLoose");
+    const iIn = N.install(subM, [inB], "Inner", inB, rIn);
+    S.edit(subM, {op: "place", instance: iIn, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+    const rSub = D.release(subM, "A");
+    const topL = A.project("TopLoose");
+    const m1 = N.install(topL, [inB, subM], "Mod 1", subM, rSub, {product: true});
+    const m2 = N.install(topL, [inB, subM], "Mod 2", subM, rSub, {product: true});
+    S.edit(topL, {op: "place", instance: m1, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+    S.edit(topL, {op: "place", instance: m2, pose: {datum: null, on: null, at: [60, 0, 0], turn: [0, 0, 0]}});
+    S.edit(topL, {op: "add_part", name: "TopBar", quantity: 1, part: {comment: "Bar", mpn: "BAR-1"},
+      pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, size: [8, 8, 4]});
+    const topBarId = idOf(topL, "part", "TopBar");
+    const kidsL = load(topL, [inB, subM]);
+    const fitL = Fit.clearance(topL, kidsL);
+    const colL = fitL.findings.find(f => f.kind === "boards-collide" && /TopBar/.test(f.text));
+    assert.ok(colL, "collision between Mod 1 > Inner and TopBar found");
+    assert.equal(colL.owner, undefined, "top-level loose-part collision is NOT folded into nested module");
+    const vCol = AF.finding(colL);
+    assert.ok(vCol.places.some(p => p.path === topBarId), "waiver.places includes TopBar anchor");
+    const wCol = W.waive(topL, vCol, {note: "Intentional bar overlap"});
+    assert.equal(W.match(topL, [vCol]).states.get(wCol.id), "holds");
+    S.edit(topL, {op: "remove", id: topBarId});
+    assert.equal(W.match(topL, []).states.get(wCol.id), "stale", "deleting TopBar turns its waiver stale, not unused");
+  }
 }
 
 // ================================================================== 9. W9 (Table cables, loose lead length, flex finger tail)
@@ -701,15 +887,60 @@ function makeProduct(list) {
   // Cable sheet page renders cleanly for table cable!
   const sheetHtml = globalThis.WaffleCableSheet.page(S.read(tab.p).cables.values().next().value, {product: "Rack", revision: "A", date: "2026-12-28", quantity: 1});
   assert.match(sheetHtml, /Table cable, 6 wires/);
-  // Reversed table cable (-12V on +12V) -> supply Error!
+  // Reversed table cable (-12V on +12V) -> supply Error with board instance anchors in waiver.places!
   const cabId = [...S.read(tab.p).cables.keys()][0];
   S.edit(tab.p, {op: "set_cable", id: cabId, values: {wires: [{[eA]: "P1", [eB]: "P5"}, {[eA]: "P5", [eB]: "P1"}, {[eA]: "P3", [eB]: "P3"}]}});
   const rBad = tab.report();
-  assert.ok(rBad.findings.some(f => f.kind === "supply" && f.severity === "Error"), "table cable catches -12V on +12V supply clash");
+  const supTab = rBad.findings.find(f => f.kind === "supply" && f.severity === "Error");
+  assert.ok(supTab, "table cable catches -12V on +12V supply clash");
+  const vSupTab = AF.finding(supTab);
+  assert.ok(vSupTab.places.some(p => p.path === tab.id("Bus")) && vSupTab.places.some(p => p.path === tab.id("Mod")), "META.supply keeps both plugged board instance anchors for table cables");
   assert.ok(rBad.findings.some(f => f.kind === "cable-wiring" && f.reason === "role"), "table cable catches role mismatch");
-  // Table cable length checked when boards have poses!
+  // Table cable length checked in BOTH Fit.clearance() and Fit.cables()!
   tab.place("Bus", [0, 0, 0]).place("Mod", [200, 0, 0]);
-  assert.ok(tab.fit().findings.some(f => f.kind === "cable-length" && f.severity === "Error" && f.reason === "short"), "table cable too short caught");
+  assert.ok(tab.fit().findings.some(f => f.kind === "cable-length" && f.severity === "Error" && f.reason === "short"), "table cable too short caught in clearance()");
+  const fitCabs = Fit.cables(tab.p, tab.children());
+  assert.equal(fitCabs.cables.length, 1, "Fit.cables() includes kind:'table' cables");
+  assert.ok(fitCabs.findings.some(f => f.kind === "cable-length" && f.severity === "Error" && f.reason === "short"), "Fit.cables() catches short kind:'table' cable");
+
+  // WaffleCableSheet.alike() compares wires on kind:'table' cables, catching conflicting pinouts with same MPN at release!
+  const Sheet = globalThis.WaffleCableSheet;
+  const e1a = uuid(), e1b = uuid(), e2a = uuid(), e2b = uuid();
+  const cStraight = {name: "C1", kind: "table", supply: "ready", bought: {mpn: "CAB-100", manufacturer: "Acme"}, ends: [{id: e1a, along: 0}, {id: e1b, along: 100}], wires: [{[e1a]: "1", [e1b]: "1"}, {[e1a]: "2", [e1b]: "2"}]};
+  const cCrossed = {name: "C2", kind: "table", supply: "ready", bought: {mpn: "CAB-100", manufacturer: "Acme"}, ends: [{id: e2a, along: 0}, {id: e2b, along: 100}], wires: [{[e2a]: "1", [e2b]: "2"}, {[e2a]: "2", [e2b]: "1"}]};
+  const cSameRev = {name: "C3", kind: "table", supply: "ready", bought: {mpn: "CAB-100", manufacturer: "Acme"}, ends: [{id: e2a, along: 0}, {id: e2b, along: 100}], wires: [{[e2b]: "2", [e2a]: "2"}, {[e2a]: "1", [e2b]: "1"}]};
+  assert.equal(Sheet.alike(cStraight, cCrossed), false, "Sheet.alike() rejects table cables with different wire tables");
+  assert.equal(Sheet.alike(cStraight, cSameRev), true, "Sheet.alike() accepts equivalent table cables regardless of wire row order");
+  // End-to-end release gate catches two differently-wired table cables sharing MPN CAB-100!
+  {
+    const tcA = makeBus("TcA", ["S1", "S2"], 2.54), tcB = makeBus("TcB", ["S1", "S2"], 2.54);
+    const tcP = makeProduct([{name: "A1", owner: tcA}, {name: "B1", owner: tcB}, {name: "A2", owner: tcA}, {name: "B2", owner: tcB}]);
+    const x1 = uuid(), x2 = uuid(), y1 = uuid(), y2 = uuid();
+    S.edit(tcP.p, {op: "connect_cable", name: "Run1", cable: {name: "CabA", kind: "table", supply: "ready", bought: {mpn: "CAB-100", manufacturer: "Acme"},
+      ends: [{id: x1, along: 0}, {id: x2, along: 100}], wires: [{[x1]: "P1", [x2]: "P1"}, {[x1]: "P2", [x2]: "P2"}]},
+      plugs: [{on: [tcP.id("A1"), faceOf(tcA, "J1").id]}, {on: [tcP.id("B1"), faceOf(tcB, "J1").id]}]}, tcP.children());
+    S.edit(tcP.p, {op: "connect_cable", name: "Run2", cable: {name: "CabB", kind: "table", supply: "ready", bought: {mpn: "CAB-100", manufacturer: "Acme"},
+      ends: [{id: y1, along: 0}, {id: y2, along: 100}], wires: [{[y1]: "P1", [y2]: "P2"}, {[y1]: "P2", [y2]: "P1"}]},
+      plugs: [{on: [tcP.id("A2"), faceOf(tcA, "J1").id]}, {on: [tcP.id("B2"), faceOf(tcB, "J1").id]}]}, tcP.children());
+    const tcGate = X.gate(tcP.p, tcP.children(), {build: 1});
+    assert.ok(tcGate.some(g => g.id === "cable-data" && g.status === "fail" && /CAB-100/.test(g.summary)), "release gate catches duplicate MPN on differently-wired table cables");
+  }
+
+  // verdictTable() skips supply & role checks on unfitted (DNP) contacts, matching direct mates!
+  {
+    const dnpA = makeBus("DnpA", ["+5V", "GND"], 2.54), dnpB = makeBus("DnpB", ["GND", "+5V"], 2.54);
+    boardOf(dnpB).items[0].dnp = true;
+    // Mark contacts optional (required: false) so open wires don't trigger contact-open
+    for (const b of [dnpA, dnpB]) for (const c of faceOf(b, "J1").contacts) c.required = false;
+    const dnpP = makeProduct([{name: "A", owner: dnpA}, {name: "B", owner: dnpB}]);
+    const da = uuid(), db = uuid();
+    S.edit(dnpP.p, {op: "connect_cable", name: "TabDNP", cable: {name: "DnpCab", kind: "table", supply: "ready",
+      ends: [{id: da, along: 0}, {id: db, along: 50}], wires: [{[da]: "P1", [db]: "P1"}, {[da]: "P2", [db]: "P2"}]},
+      plugs: [{on: [dnpP.id("A"), faceOf(dnpA, "J1").id]}, {on: [dnpP.id("B"), faceOf(dnpB, "J1").id]}]}, dnpP.children());
+    const rDnp = dnpP.report();
+    assert.ok(rDnp.wires.every(w => w.state === "open" && w.reason === "unfitted"), "DNP table cable wires are open/unfitted");
+    assert.deepEqual(rDnp.findings.filter(f => f.kind === "supply" || f.kind === "cable-wiring"), [], "verdictTable() emits 0 false supply/role errors on DNP contacts");
+  }
 
   // (b) Loose lead (harness.length): ok, tight (Warning + while-not-worse waiver), short (Error), and obstacle (cable-route/through)!
   const qCtrl = board("Ctrl", [{...D.land("1", 10, 10, "GND"), layer: "Top"}, {...D.land("2", 12, 10, "3V3"), layer: "Top"}], [], [20, 20]);

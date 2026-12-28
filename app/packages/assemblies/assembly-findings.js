@@ -53,7 +53,7 @@ globalThis.WaffleAssemblyFindings = (() => {
   const BY_KIND = new Map(CHECKS.map(c => [c.kind, c]));
   const FIT_FINDING_REASONS = new Set(["size", "estimate", "flexible", "height"]);
   const SPACE_CHECKS = Object.freeze(["assembly.boards-close", "assembly.boards-collide", "assembly.contact-apart",
-    "assembly.pose-unresolved", "assembly.mounting-hole", "assembly.cable-length", "assembly.cable-route", "assembly.fit-unchecked"]);
+    "assembly.contact-twice", "assembly.pose-unresolved", "assembly.mounting-hole", "assembly.cable-length", "assembly.cable-route", "assembly.fit-unchecked"]);
   const SEV = {Fatal: "fatal", Error: "error", Warning: "warning", Hint: "hint", fatal: "fatal", error: "error", warning: "warning", hint: "hint"};
 
   // Strictly assembly.* rows — never interface.* alone (child boards publish interfaces without being products).
@@ -130,7 +130,7 @@ globalThis.WaffleAssemblyFindings = (() => {
       meaning: canon({ends: ends.map(e => ({net: e.net ?? "", role: e.role ?? ""}))})
     }),
     supply: (raw, m, ends) => ({
-      places: [rowAnchor(m.mate || m.run), ...(m.instances ? m.instances.map(i => instAnchor(i.instance, i.id)) : endAnchors(ends))],
+      places: [rowAnchor(m.mate || m.run), ...(m.instances ? m.instances.map(i => typeof i === "string" ? instAnchor(i) : instAnchor(i.instance, i.id)) : []), ...endAnchors(ends)],
       meaning: canon({kind: raw.reason ?? "clash", pairs: m.pairs ?? ends.map(e => [e.instance ?? "", e.contact || e.terminal || "", e.net ?? ""])})
     }),
     "pin-conflict": (raw, m, ends) => ({
@@ -299,7 +299,8 @@ globalThis.WaffleAssemblyFindings = (() => {
         }
       } else if (fit || Fit) {
         clearance = fit || Fit.clearance(project, children, {variant, modelMesh, propose});
-        raw.push(...clearance.findings);
+        const seenKeys = new Set(raw.map(f => f.key));
+        for (const f of clearance.findings) if (!seenKeys.has(f.key)) { seenKeys.add(f.key); raw.push(f); }
         if (clearance.diagnostics?.length) diagnostics.push(...clearance.diagnostics);
         if (clearance.notes?.length) notes.push(...clearance.notes);
         if (clearance.notChecked?.length) notChecked.push(...clearance.notChecked);

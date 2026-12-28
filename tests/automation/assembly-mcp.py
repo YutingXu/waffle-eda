@@ -1410,6 +1410,14 @@ class Assembly(Client, unittest.TestCase):
             cabs = self.report(section="cables")["items"]
             self.assertEqual(len(cabs), 1)
             self.assertEqual((cabs[0]["cable"]["kind"], cabs[0]["cable"]["wires"], cabs[0]["judged"]["state"]), ("table", 3, "right"))
+            # Product-side publish with contacts:[] + set_connector with part (contact-less interface) works in live MCP!
+            pub_empty = self.edit([
+                {"op": "publish", "id": "Host", "name": "NoContactFace", "contacts": []},
+                {"op": "set_connector", "connector": ["Host", "NoContactFace"], "kind": "joint", "part": "X1",
+                 "opens": {"at": [0, 0, 2], "dir": [0, 0, 1]}, "at": 0, "play": {}}], "write")
+            self.assertGreaterEqual(pub_empty["rows"], 1)
+            ifaces = self.report(section="interfaces")["items"]
+            self.assertTrue(any(f["name"] == "NoContactFace" and f["kept_in"] == "product" and f["contacts"] == [] for f in ifaces), ifaces)
 
     def test_command_line(self):
         def run(tool, args):

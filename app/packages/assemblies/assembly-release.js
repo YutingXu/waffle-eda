@@ -66,8 +66,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     const builds = buildsOf(product, build), reads = readAll(product, children, builds, options), jobs = new Map(), folders = new Set(), zeros = () => builds.map(() => 0);
     reads.forEach(({selected, flat: {model}}, at) => {
       for (const s of selected) {
-        const [path] = s.path, {source, pcb} = model.places.get(path), src = model.sources.get(source), {key: child, name} = src, variant = s.variant?.id ?? null;
-        if (src.supply === "bought" || src.supply === "none") continue;
+        const [path] = s.path, spot = model.places.get(path), {source, pcb} = spot, src = model.sources.get(source), {key: child, name} = src, variant = s.variant?.id ?? null;
+        if (src.supply === "bought" || src.supply === "none" || spot.enclosed) continue;
         const revision = s.revision ? {id: s.revision.id, root: s.revision.root, letter: s.revision.letter} : "working", fabrication = R.fabricationVariant(s.source, variant && {id: variant})?.id ?? null;
         const job = add(jobs, JSON.stringify([s.owner.id, revision === "working" ? child : revision.root, pcb, fabrication]), () => ({key: s.owner.id + "/" + pcb + (fabrication ? "/" + fabrication : ""), child, name,
           project: s.owner.id, pcb, revision, fabrication, one: zeros(), facts: facts(s.source, pcb), variants: new Map(), design: s.source, owner: s.owner, entry: s.revision, loaded: children.get(child)}));
@@ -130,9 +130,9 @@ globalThis.WaffleAssemblyRelease = (() => {
     const lost = {unplaced: new Map(), unlisted: new Map()};
     reads.forEach(({selected, designs, flat: {model}}, at) => {
       const on = new Map(selected.map(s => [s.path[0], s])), suppressed = suppressedHostRefs(model, on);
-      const sourceOf = s => model.sources.get(model.places.get(s.path[0]).source);
-      const madeSelected = selected.filter(s => !sourceOf(s)?.supply);
-      const boughtSelected = selected.filter(s => sourceOf(s)?.supply === "bought");
+      const spotOf = s => model.places.get(s.path[0]), sourceOf = s => model.sources.get(spotOf(s).source);
+      const madeSelected = selected.filter(s => !sourceOf(s)?.supply && !spotOf(s)?.enclosed);
+      const boughtSelected = selected.filter(s => sourceOf(s)?.supply === "bought" && !spotOf(s)?.enclosed);
       const placed = madeSelected.map(s => ({id: s.path[0], project: s.owner, revision: s.revision?.id, variant: s.variant?.id ?? null, board: s.board}));
       const bom = placed.length ? G.WaffleRevisions.bom({id: product.id, name: product.name, documents: [], library: []}, {designs, children: s => s.path.length ? [] : placed}) : {lines: [], unplacedOccurrences: [], unlistedOccurrences: []};
       for (const l of bom.lines) {
@@ -148,17 +148,21 @@ globalThis.WaffleAssemblyRelease = (() => {
         const {owner, revision} = on.get(o.path[0]), {name, key: child} = model.sources.get(model.places.get(o.path[0]).source);
         add(lost[kind], child, () => ({child, name, revision: revision ? {id: revision.id, root: revision.root, letter: revision.letter} : "working", project: owner.id, refs: new Set()})).refs.add(o.ref);
       }
-      for (const s of boughtSelected) {
-        const path = s.path[0], src = sourceOf(s), b = src.bought || {};
-        const part = {comment: b.comment || src.name, footprint: "", mpn: b.mpn || "", manufacturer: b.manufacturer || ""};
+      const addBought = (path, src) => {
+        const b = src.bought || {}, part = {comment: b.comment || src.name, footprint: "", mpn: b.mpn || "", manufacturer: b.manufacturer || ""};
         use(line(part, b.mpn ? null : src.id), at, 1, {instance: path}, 1);
+      };
+      for (const s of boughtSelected) addBought(s.path[0], sourceOf(s));
+      for (const spot of model.places.values()) if (spot.product && !spot.enclosed) {
+        const src = model.sources.get(spot.source);
+        if (src?.supply === "bought") addBought(spot.path, src);
       }
       for (const {id, name, pins, harness} of leadsOf(model)) {
         const lead = add(leads, JSON.stringify([id, harness]), () => ({mate: id, name: harness.name, installed: name, wires: pins.length, one: zeros()}));
         lead.one[at]++;
         for (const part of harness.parts) use(line(part), at, part.quantity, {mate: id}, part.quantity);
       }
-      for (const {id, part, quantity} of model.parts.values()) use(line(part ?? {}), at, quantity, {part: id}, quantity);
+      for (const {id, part, quantity} of model.parts.values()) if (!isEnclosed(model, id)) use(line(part ?? {}), at, quantity, {part: id}, quantity);
     });
     for (const {row, one, runs} of flat) {
       const parts = new Map();
@@ -174,13 +178,21 @@ globalThis.WaffleAssemblyRelease = (() => {
       harness: [...leads.values()].map(({one, ...l}) => ({...l, ...amounts(builds, one)})),
       cables: flat.map(({row, one, runs}) => ({cable: row.id, name: row.name, supply: row.supply, text: Sheet.describe(row), length: lengthOf(row), cut: Sheet.cutOf(row), ...amounts(builds, one), runs: [...runs.keys()]}))};
   }
-  // The leads that are installed, also with one end free.
-  const leadsOf = model => [...model.mates.values(), ...model.loose.filter(l => l.type === "mate").map(l => l.row)].filter(m => m.harness);
+  // Whether a row path sits inside a bought or not-supplied enclosing sub-assembly.
+  function isEnclosed(model, path) {
+    for (let i = path.indexOf("/"); i > 0; i = path.indexOf("/", i + 1)) {
+      const spot = model.places.get(path.slice(0, i));
+      if (spot && (spot.enclosed || model.sources.get(spot.source)?.supply)) return true;
+    }
+    return false;
+  }
+  // The leads that are installed, also with one end free (excluding those internal to a bought/none sub-assembly).
+  const leadsOf = model => [...model.mates.values(), ...model.loose.filter(l => l.type === "mate").map(l => l.row)].filter(m => m.harness && !isEnclosed(model, m.id));
   // The flat cables that are installed: [{row, one: how many in one product of each build, runs: Map(path -> {name, on})}], by name.
   function cablesOf(reads) {
     const out = new Map();
     reads.forEach(({flat: {model}}, at) => {
-      for (const run of [...model.runs.values(), ...model.loose.filter(l => l.type === "run").map(l => l.row)]) if (model.cables.has(run.cable)) {
+      for (const run of [...model.runs.values(), ...model.loose.filter(l => l.type === "run").map(l => l.row)]) if (model.cables.has(run.cable) && !isEnclosed(model, run.id)) {
         const cable = add(out, run.cable, () => ({row: model.cables.get(run.cable), one: reads.map(() => 0), runs: new Map()}));
         cable.one[at]++;
         add(cable.runs, run.id, () => ({name: run.name, on: new Set()})).on.add(at);
@@ -635,8 +647,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     const out = new Map(), put = (name, i, p) => { const line = [(name + " part " + (i + 1)).replace(/,/g, " "), p.comment ?? "", p.footprint ?? "", p.mpn ?? "", 0]; out.set(JSON.stringify(line), line); };
     for (const {flat: {model}} of reads) {
       for (const m of leadsOf(model)) m.harness.parts.forEach((p, i) => put(m.name, i, p));
-      for (const p of model.parts.values()) put(p.name, 0, p.part ?? {});
-      for (const p of model.places.values()) { const src = model.sources.get(p.source); if (src?.supply === "bought") put(p.name, 0, {comment: src.bought?.comment || src.name, mpn: src.bought?.mpn, manufacturer: src.bought?.manufacturer}); }
+      for (const p of model.parts.values()) if (!isEnclosed(model, p.id)) put(p.name, 0, p.part ?? {});
+      for (const p of model.places.values()) { if (p.enclosed) continue; const src = model.sources.get(p.source); if (src?.supply === "bought") put(p.name, 0, {comment: src.bought?.comment || src.name, mpn: src.bought?.mpn, manufacturer: src.bought?.manufacturer}); }
     }
     for (const {row} of cablesOf(reads)) (row.supply === "drawing" ? [{comment: Sheet.describe(row) + ", to drawing"}] : partsOf(row)).forEach((p, i) => put(row.name, i, p));
     return [...out.values()];

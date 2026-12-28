@@ -197,9 +197,17 @@ globalThis.WaffleAssemblyFit = (() => {
     if (!conn) return null;
     const {chosen: s, stated, face} = conn;
     const doc = boardOf(s), defs = defsOf(s.project), Cable = G.WaffleAssemblyCable;
-    const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined && c.land !== true).map(c => c.ownerId))];
+    const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined).map(c => c.ownerId))];
     const jointDecl = face.connectors?.find(c => c?.kind === "joint")?.part;
-    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length && jointDecl ? jointDecl : null);
+    const statedJointPart = () => {
+      const allJoints = stated.filter(x => x.statement?.kind === "joint" && doc.items.some(i => i.id === x.statement.part));
+      if (!allJoints.length) return null;
+      const ownJoints = allJoints.filter(x => x.own), pool = ownJoints.length ? ownJoints : allJoints;
+      const contactParts = new Set(s.interfaces.flatMap(f => f.contacts.map(c => c.ownerId)));
+      const contactless = pool.filter(x => !contactParts.has(x.statement.part)), pick = contactless.length ? contactless : pool;
+      return pick[0].statement.part;
+    };
+    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (jointDecl ?? statedJointPart()) : null);
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     if (item && partId) {
       const about = s.contacts.part(partId);
@@ -239,6 +247,66 @@ globalThis.WaffleAssemblyFit = (() => {
   }
   const hasJointSpec = (jA, jB) => !!jA && !!jB && (jA.mode === "stated" || jB.mode === "stated") && jA.mode !== "unstated" && jB.mode !== "unstated";
 
+  // Spatial contact alignment along opens.ref and by side/row order (face for double-sided fingers,
+  // offset along dir for right-angle headers, offset across ref for vertical headers).
+  function jointPairAlignment(view, pairs, jA, jB, MA, MB, dA, dB, axis) {
+    const pairsByPlace = [], mismatched = [];
+    let inPlaneAngle = 0;
+    if (!pairs.length || !view) return {pairsByPlace, mismatched, inPlaneAngle};
+    const refHint = jA.ref ? direction(MA, jA.ref) : jB.ref ? direction(MB, jB.ref) : null;
+    const {x: uAxis, y: vAxis} = orthoBasis(axis, refHint);
+    const meanOf = list => scale(1 / list.length, list.reduce((acc, p) => add3(acc, p), [0, 0, 0]));
+    const span = a => Math.max(...a) - Math.min(...a), mid = a => (Math.max(...a) + Math.min(...a)) / 2;
+    const normMid = a => { const sp = span(a), m = mid(a); return sp > 0.2 ? a.map(x => (x - m) / (sp / 2)) : a.map(() => 0); };
+    const sideInfo = (sideKey, M, dSide) => {
+      const centers = [];
+      let partNorm = null;
+      for (const pair of pairs) {
+        const {end, pads} = pair[sideKey], s = view.at.get(end.instance);
+        const pts = pads.map(pad => { const f = facesOf(s, pad)[0]; if (!partNorm) partNorm = norm(direction(M, view.normal(s, pad, f))); return point(M, view.spot(s, pad, f)); });
+        centers.push(meanOf(pts));
+      }
+      const u = centers.map(p => dot(p, uAxis)), v = centers.map(p => dot(p, vAxis)), w = centers.map(p => dot(p, dSide));
+      const meanU = u.reduce((a, b) => a + b, 0) / u.length, meanV = v.reduce((a, b) => a + b, 0) / v.length;
+      return {u, v, w, du: u.map(x => x - meanU), dv: v.map(x => x - meanV), spanU: span(u), spanV: span(v), spanW: span(w), normV: normMid(v), normW: normMid(w), partNorm: partNorm || [0, 0, 1]};
+    };
+    const sA = sideInfo("a", MA, dA), sB = sideInfo("b", MB, dB);
+    const hasVA = sA.spanV > 0.2, hasVB = sB.spanV > 0.2, hasWA = sA.spanW > 0.2, hasWB = sB.spanW > 0.2;
+    const twisted = (sA.spanU > 0.2 && sB.spanU <= 0.2 && hasVB) || (sB.spanU > 0.2 && sA.spanU <= 0.2 && hasVA);
+    let rA = sA.du.map(() => 0), rB = sB.du.map(() => 0), rowScale = 1;
+    if (hasVA && hasVB) {
+      rA = sA.normV; rB = sB.normV;
+      rowScale = Math.max(1, Math.min(sA.spanV, sB.spanV) / 2);
+    } else if (!hasVA && hasWA && !hasVB && hasWB) {
+      const sign = dot(sA.partNorm, sB.partNorm) >= 0 ? 1 : -1;
+      rA = sA.normW; rB = sB.normW.map(x => sign * x);
+      rowScale = Math.max(1, Math.min(sA.spanW, sB.spanW) / 2);
+    } else if (!hasVA && hasWA && hasVB && !twisted) {
+      const sign = sA.normW.reduce((acc, x, i) => acc + x * sB.normV[i], 0) >= 0 ? 1 : -1;
+      rA = sA.normW; rB = sB.normV.map(x => sign * x);
+      rowScale = Math.max(1, Math.min(sA.spanW, sB.spanV) / 2);
+    } else if (hasVA && !hasVB && hasWB && !twisted) {
+      const sign = sA.normV.reduce((acc, x, i) => acc + x * sB.normW[i], 0) >= 0 ? 1 : -1;
+      rA = sA.normV; rB = sB.normW.map(x => sign * x);
+      rowScale = Math.max(1, Math.min(sA.spanV, sB.spanW) / 2);
+    }
+    const coordA = i => [sA.du[i], rA[i] * rowScale], coordB = i => [sB.du[i], rB[i] * rowScale];
+    const dist2 = (i, j) => { const p = coordA(i), q = coordB(j); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    let dDot = 0, dCross = 0, normA = 0, normB = 0;
+    for (let i = 0; i < pairs.length; i++) {
+      const dWired = dist2(i, i);
+      let bestJ = i, dBest = dWired;
+      for (let j = 0; j < pairs.length; j++) { const dj = dist2(i, j); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
+      const ok = !(bestJ !== i && dBest < dWired - 0.05);
+      pairsByPlace.push({index: i, nearest: bestJ, dWired: round(dWired, 4), dBest: round(dBest, 4), ok});
+      if (!ok) mismatched.push(pairs[i]);
+      const p = twisted ? [sA.du[i], sA.dv[i]] : coordA(i), q = twisted ? [sB.du[i], sB.dv[i]] : coordB(i);
+      dDot += p[0] * q[0] + p[1] * q[1]; dCross += p[0] * q[1] - p[1] * q[0]; normA += p[0] * p[0] + p[1] * p[1]; normB += q[0] * q[0] + q[1] * q[1];
+    }
+    if (pairs.length >= 2 && normA > EPS && normB > EPS) inPlaneAngle = Math.abs(Math.atan2(dCross, dDot)) * 180 / Math.PI;
+    return {pairsByPlace, mismatched, inPlaneAngle};
+  }
+
   // W2 ONE SHARED GEOMETRY FUNCTION: derives from two joint statements (or stated + bare land):
   //   - seatBInA / seatAInB: rigid 4x4 seating transforms (supporting extra parallel joints for multi-connector seating)
   //   - engaged: whether the two mating connector bodies may interpenetrate
@@ -251,8 +319,8 @@ globalThis.WaffleAssemblyFit = (() => {
     const beside = jA.play.beside + jB.play.beside, bend = jA.play.bend + jB.play.bend;
     const FA = frameMatrix(add3(jA.origin, scale(jA.at + extraHeight, jA.dir)), jA.basis), invFA = invertRigid(FA);
     const FB = frameMatrix(jB.mating, jB.basis), invFB = invertRigid(FB);
-    // Solve roll angle theta around zA from contact pairs (centroid-centered so housing-to-pad offset on right-angle/angled
-    // connectors never biases roll) and any secondary joints between the same two boards (relative to the primary mating origin).
+    // Solve roll angle theta around zA. When both joints specify explicit opens.ref (without overriding extraJoints),
+    // derive roll directly from opens.ref and use pads only to snap 0° vs 180° so asymmetric pads never tilt the seat.
     const samples = [];
     const padLocal = (invF, s, pads) => point(invF, view.spot(s, pads[0], facesOf(s, pads[0])[0]));
     if (view) {
@@ -264,9 +332,16 @@ globalThis.WaffleAssemblyFit = (() => {
       }
       for (const {a: eA, b: eB} of extraJoints) samples.push([point(invFA, eA.mating), point(invFB, eB.mating)]);
     }
-    let sCos = 0, sSin = 0;
-    for (const [pa, pb] of samples) { sCos += pa[0] * pb[0] - pa[1] * pb[1]; sSin += pa[0] * pb[1] + pa[1] * pb[0]; }
-    const theta = Math.hypot(sCos, sSin) > EPS ? Math.atan2(sSin, sCos) : 0;
+    let theta = 0;
+    if (jA.explicitRef && jB.explicitRef && !extraJoints.length) {
+      let along = 0, full = 0;
+      for (const [pa, pb] of samples) { along += pa[0] * pb[0]; full += pa[0] * pb[0] - pa[1] * pb[1]; }
+      theta = (Math.abs(along) > EPS ? along : full) < -EPS ? Math.PI : 0;
+    } else {
+      let sCos = 0, sSin = 0;
+      for (const [pa, pb] of samples) { sCos += pa[0] * pb[0] - pa[1] * pb[1]; sSin += pa[0] * pb[1] + pa[1] * pb[0]; }
+      theta = Math.hypot(sCos, sSin) > EPS ? Math.atan2(sSin, sCos) : 0;
+    }
     const ct = Math.cos(theta), st = Math.sin(theta);
     const Rmate = [ct, st, 0, 0, st, -ct, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
     const seatBInA = C.mul4(C.mul4(FA, Rmate), invFB), seatAInB = invertRigid(seatBInA);
@@ -279,31 +354,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const delta = sub(mB, mA), axial = dot(delta, axis), separation = dot(sub(pB, pA), axis);
     const lateral = Math.hypot(...sub(delta, scale(axial, axis)));
     const TOL_MM = C.CONTACT, TOL_DEG = 0.5;
-    // Spatial pair alignment in the mating plane (catches mirrored slots & rotated connectors without penalizing right-angle fanout).
-    const pairsByPlace = [], mismatched = [];
-    let inPlaneAngle = 0;
-    if (pairs.length && view) {
-      const proj = p => sub(p, scale(dot(sub(p, mA), axis), axis));
-      const ptsA = pairs.map(({a}) => { const s = view.at.get(a.end.instance); return a.pads.map(pad => proj(point(MA, view.spot(s, pad, facesOf(s, pad)[0])))); });
-      const ptsB = pairs.map(({b}) => { const s = view.at.get(b.end.instance); return b.pads.map(pad => proj(point(MB, view.spot(s, pad, facesOf(s, pad)[0])))); });
-      const distPP = (listA, listB) => Math.min(...listA.flatMap(x => listB.map(y => Math.hypot(...sub(y, x)))));
-      const meanOf = list => scale(1 / list.length, list.reduce((acc, p) => add3(acc, p), [0, 0, 0]));
-      const cA = ptsA.map(meanOf), cB = ptsB.map(meanOf);
-      const mCA = meanOf(cA), mCB = meanOf(cB);
-      const uPtsA = ptsA.map(list => list.map(p => sub(p, mCA))), uPtsB = ptsB.map(list => list.map(p => sub(p, mCB)));
-      let dDot = 0, dCross = 0, normA = 0, normB = 0;
-      for (let i = 0; i < pairs.length; i++) {
-        const dWired = distPP(uPtsA[i], uPtsB[i]);
-        let bestJ = i, dBest = dWired;
-        for (let j = 0; j < pairs.length; j++) { const dj = distPP(uPtsA[i], uPtsB[j]); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
-        const ok = !(bestJ !== i && dBest < dWired - 0.05);
-        pairsByPlace.push({index: i, nearest: bestJ, dWired: round(dWired, 4), dBest: round(dBest, 4), ok});
-        if (!ok) mismatched.push(pairs[i]);
-        const uA = sub(cA[i], mCA), uB = sub(cB[i], mCB);
-        dDot += dot(uA, uB); dCross += dot(cross(uA, uB), axis); normA += dot(uA, uA); normB += dot(uB, uB);
-      }
-      if (pairs.length >= 2 && normA > EPS && normB > EPS) inPlaneAngle = Math.abs(Math.atan2(dCross, dDot)) * 180 / Math.PI;
-    }
+    const {pairsByPlace, mismatched, inPlaneAngle} = jointPairAlignment(view, pairs, jA, jB, MA, MB, dA, dB, axis);
     const engaged = angleDeg <= Math.max(bend, 15) + TOL_DEG && axial <= Math.max(farther, 2) + TOL_MM && axial >= -Math.max(nearer, 2) - TOL_MM && lateral <= Math.max(beside, 2) + TOL_MM;
     let problem = null;
     if (angleDeg > bend + TOL_DEG) {
@@ -647,8 +698,10 @@ globalThis.WaffleAssemblyFit = (() => {
   function cables(product, children, {variant, propose = false, modelMesh} = {}) {
     const view = open(product, children, {variant});
     if (!view.runs.size) return {cables: [], findings: [], diagnostics: []};
-    const {rows, findings, diagnostics} = cablesOf(stageOf(view, modelMesh), propose);
-    return {cables: rows.map(toldOf), findings: S.folded(view, findings, false), diagnostics};
+    const stage = stageOf(view, modelMesh);
+    const {rows, findings, diagnostics} = cablesOf(stage, propose);
+    const tableRows = checkTableCableLengths(stage, findings);
+    return {cables: [...rows.map(toldOf), ...tableRows], findings: S.folded(view, findings, false), diagnostics};
   }
   // W8: Loose part 3D geometry (box, cylinder, size, or inferred from on + thickness).
   function loosePartShape(p, mateSpan) {
@@ -763,19 +816,26 @@ globalThis.WaffleAssemblyFit = (() => {
     return out;
   }
   function checkTableCableLengths(stage, findings) {
-    const {view, matrices} = stage;
-    if (!view.runs.size) return;
+    const {view, matrices} = stage, out = [];
+    if (!view.runs.size) return out;
     for (const {run, cable, plugs} of S.cables(view.flat.product, view.flat.children).filter(({cable: c}) => c.kind === "table")) {
-      const on = plugs.filter(p => p.plug && !p.reason);
+      const on = plugs.filter(p => p.plug && !p.reason), spans = [];
       for (let i = 1; i < on.length; i++) {
         const p = on[i - 1], q = on[i];
-        if (p.end.along === undefined || q.end.along === undefined || !matrices.has(p.instance) || !matrices.has(q.instance)) continue;
+        const has = p.end.along === undefined || q.end.along === undefined ? null : q.end.along - p.end.along;
+        if (has === null || !matrices.has(p.instance) || !matrices.has(q.instance)) {
+          spans.push({from: p.id, to: q.id, has, reason: has === null ? "length" : "position"});
+          continue;
+        }
         const a = endPointOf(view, matrices, p.instance, p.interface, [], "a"), b = endPointOf(view, matrices, q.instance, q.interface, [], "b");
-        if (!a || !b) continue;
+        if (!a || !b) { spans.push({from: p.id, to: q.id, has, reason: "wires"}); continue; }
         const own = new Set([...a.parts, ...b.parts]), ends = [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})}));
-        checkLinearLead(stage, run.id, run.name, p.instance, q.instance, a.p, b.p, a.n, b.n, q.end.along - p.end.along, cable.tolerance, own, ends, findings, [run.id, p.id, q.id]);
+        const res = checkLinearLead(stage, run.id, run.name, p.instance, q.instance, a.p, b.p, a.n, b.n, has, cable.tolerance, own, ends, findings, [run.id, p.id, q.id]);
+        spans.push({from: p.id, to: q.id, has, needs: res.needs, spare: res.spare});
       }
+      out.push({run: run.id, cable: cable.id, kind: "table", spans});
     }
+    return out;
   }
 
   // What a cable goes through on its way, apart from the parts it is plugged into. How near it comes to others is not told: it gives.
@@ -844,7 +904,9 @@ globalThis.WaffleAssemblyFit = (() => {
     const sFrom = view.at.get(mate.from[0]), sTo = view.at.get(mate.to[0]);
     if (sFrom && !view.fold(sFrom).ok || sTo && !view.fold(sTo).ok) {
       const msg = mate.name + ": contacts on a folded board whose fold geometry cannot be evaluated are not checked.";
+      const ends = [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}));
       notChecked.push(msg); notes.push(msg);
+      diagnostics.push(unassessed("flexible", msg, ends));
       return;
     }
     const pairs = pairsOf(view, mate), lost = mate.pins.length - pairs.length;
@@ -1091,7 +1153,7 @@ globalThis.WaffleAssemblyFit = (() => {
     checkThroughHoleSides(view, matrices, findings);
     checkMountingHoles(view, matrices, findings);
     const harnesses = checkHarnesses(stage, findings);
-    checkTableCableLengths(stage, findings);
+    const tableCables = checkTableCableLengths(stage, findings);
     // Allow a loose part placed on a mate to touch the two mated boards' faces without false boards-close,
     // and to engage the two mating connector parts of that mate (e.g. a coax bullet plugged into both SMP receptacles).
     const looseTouch = new Set(), looseEngaged = new Set();
@@ -1153,12 +1215,16 @@ globalThis.WaffleAssemblyFit = (() => {
       const [guesses, rest] = [true, false].map(v => estimated.filter(p => p.guessed === v).map(p => p.ref));
       if (guesses.length) unchecked("size", ids, name + " has " + count(guesses.length, "part", "parts") + " without a 3D body or a height, so the size is only a guess: " + some(guesses) + ".", [], {source: source.id, root, refs: [...guesses].sort(order)});
       if (rest.length) unchecked("estimate", ids, name + " has " + count(rest.length, "part", "parts") + " without a 3D body. The size is estimated from the footprint and the height: " + some(rest) + ".", [], {source: source.id, root, refs: [...rest].sort(order)});
-      if (fold?.bends && !fold.ok) unchecked("flexible", ids, name + " is flexible, and its fold geometry could not be evaluated, so it is not checked folded.", [], {source: source.id, root, refs: []});
+      if (fold?.bends && !fold.ok) {
+        const msg = name + " is flexible, and its fold geometry could not be evaluated, so it is not checked folded.";
+        unchecked("flexible", ids, msg, [], {source: source.id, root, refs: []});
+        diagnostics.push(unassessed("flexible", msg));
+      }
     }
     const rank = {Fatal: 0, Error: 1, Warning: 2, Hint: 3};
     return {complete: !view.problems.length && !diagnostics.length && !notChecked.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate" && f.reason !== "height"),
       gap: topRule.gap, mates, ...(harnesses.length && {harnesses}), ...(placedParts.length && {parts: placedParts.map(({p, M}) => ({part: p.id, name: p.name, matrix: M}))}),
-      simplified, cables: flat.rows.map(toldOf), diagnostics, notes, notChecked,
+      simplified, cables: [...flat.rows.map(toldOf), ...tableCables], diagnostics, notes, notChecked,
       findings: S.folded(view, findings, false).sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 

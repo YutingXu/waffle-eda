@@ -99,7 +99,7 @@ globalThis.WaffleAssemblyTree = (() => {
     const top = Rows.read(product), me = {id: product.id, name: product.name};
     Object.assign(out, {clearance: top.clearance, interfaces: top.interfaces, readOnly: top.readOnly, top});
     walk.rows.set("", top);
-    new Level(walk, {design: product, title: product.name || "The product", tag: "", folder, at: [], names: [], variant: chosen, above: [...above, me], frozen}).walk();
+    new Level(walk, {design: product, title: product.name || "The product", tag: "", folder, at: [], names: [], variant: chosen, above: [...above, me], frozen, supply: null}).walk();
     const live = A.variants.list(product).map(v => v.id);
     for (const [rows, kind] of [[top.sources, "sources"], [top.cables, "cables"]]) for (const [id, row] of rows) if (!Rows.users(top, id, live).length) { out.idle[kind].add(id); out[kind].set(id, kind === "sources" ? {...row, key: keyOf(row, folder)} : row); }
     for (const kind of ["sources", "instances", "mates", "cables", "runs", "parts"]) out[kind] = sorted(out[kind]);
@@ -149,15 +149,24 @@ globalThis.WaffleAssemblyTree = (() => {
     // ring: this product or one around it, told once.
     source(row, ring) {
       const {out, w, folder, frozen} = this, id = this.tagged(row.id), known = out.sources.get(id);
-      if (known) return known;
+      const effectiveSupply = row.supply || this.supply || null;
+      if (known) {
+        if (!effectiveSupply && known.enclosedSupply) {
+          known.enclosedSupply = null;
+          const child = w.children.get(known.key), unpinned = frozen && row.revision === "working" && !row.supply;
+          known.refused = ring ? {reason: "circle"} : unpinned ? {reason: "unpinned"} : refused(row, child, w.release);
+          if (known.refused) out.missing.push({source: id, reason: known.refused.reason, text: ring ?? (this.at.length ? this.title + ": " : "") + refusal(row.name, known.refused)});
+        }
+        return known;
+      }
       const key = keyOf(row, folder), pin = row.revision !== "working" && w.children.get(key)?.owner?.revisions?.find(r => r.id === row.revision.id);
       // The letter is the one that the project itself gives the revision.
-      const source = {...row, ...(pin && {revision: {...row.revision, letter: pin.letter}}), id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working" && !row.supply;
+      const source = {...row, ...(pin && {revision: {...row.revision, letter: pin.letter}}), ...(this.supply && !row.supply && {enclosedSupply: this.supply}), id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working" && !effectiveSupply;
       if (!child && !unpinned && !ring) want(w.wanted, {key, project: {id: row.project.id, name: row.name, path: joined(folder, row.project.path ?? "")}, revision: row.revision, above: this.tag || null});
       out.sources.set(id, source);
       w.kids.set(id, child);
       out.keeps.set(id, [...this.rows.interfaces.values()].filter(f => f.project === row.project.id && f.pcb === row.pcb));
-      source.refused = ring ? {reason: "circle"} : unpinned ? {reason: "unpinned"} : refused(row, child, w.release);
+      source.refused = ring ? {reason: "circle"} : unpinned ? {reason: "unpinned"} : refused(effectiveSupply ? {...row, supply: effectiveSupply} : row, child, w.release);
       if (source.refused) out.missing.push({source: id, reason: source.refused.reason, text: ring ?? (this.at.length ? this.title + ": " : "") + refusal(row.name, source.refused)});
       w.roots.add(key);
       return source;
@@ -180,7 +189,7 @@ globalThis.WaffleAssemblyTree = (() => {
       const reject = (reason, text) => { out.dark.add(path); out.missing.push({source: source.id, instance: path, reason, text: text ?? refusal(own.name, {reason}, name)}); };
       if (this.at.length + 1 > LIMIT.depth) return reject("depth");
       if (w.boards >= LIMIT.boards || out.places.size >= LIMIT.places || w.roots.size > LIMIT.revisions) { w.full = true; return reject("limit"); }
-      const spot = {path, name, title: own.name, project: own.project.id, pcb: own.pcb, key: source.key, source: source.id, revision: source.revision, variant: r.variant, by: this.by, choice, row: row.variant, product: own.pcb === null};
+      const spot = {path, name, title: own.name, project: own.project.id, pcb: own.pcb, key: source.key, source: source.id, revision: source.revision, variant: r.variant, by: this.by, choice, row: row.variant, product: own.pcb === null, ...(this.supply && {enclosed: this.supply})};
       out.places.set(path, spot);
       if (own.pcb !== null) { w.boards++; return; }
       if (source.refused) { out.dark.add(path); return; }
@@ -188,8 +197,8 @@ globalThis.WaffleAssemblyTree = (() => {
         const design = designAt(w.children, w.children.get(source.key), own.revision), variant = r.variant === null ? null : A.variants.find(design, {id: r.variant});
         if (r.variant !== null && !variant) return reject("variant-missing");
         out.instances.delete(path);
-        const frozen = own.revision !== "working";
-        const sub = new Level(w, {design, title: own.name, tag: source.key, folder: source.folder, at: [...this.at, row.id], names: [...this.names, row.name], variant, above: [...this.above, {id: own.project.id, name: own.name}], frozen}).walk();
+        const frozen = own.revision !== "working", subSupply = this.supply || own.supply || null;
+        const sub = new Level(w, {design, title: own.name, tag: source.key, folder: source.folder, at: [...this.at, row.id], names: [...this.names, row.name], variant, above: [...this.above, {id: own.project.id, name: own.name}], frozen, supply: subSupply}).walk();
         this.subs.set(row.id, sub);
         const modFaces = sub.faces();
         if (Array.isArray(r.empty) && r.empty.length) {
@@ -394,7 +403,7 @@ globalThis.WaffleAssemblyTree = (() => {
       if (child.saved && last && !Store.matchesDesign(child.saved, designAt(children, child, last))) more.ahead = true;
       if (child.uncompared) more.uncompared = child.uncompared;
       if (!["released", "obsolete"].includes(entry.status)) return {...more, state: "unreleased"};
-      const design = source.pcb === null ? designAt(children, child, source.revision) : null, loose = design ? usedBy(design).filter(s => s.revision === "working") : [];
+      const design = source.pcb === null ? designAt(children, child, source.revision) : null, loose = design ? usedBy(design).filter(s => s.revision === "working" && !s.supply) : [];
       if (loose.length) return {...more, state: "unpinned", after: loose.map(s => s.name)};
       const after = design ? waiting(used(design, folder, below, ownerRow)) : [];
       return {...more, ...(after.length ? {state: "waits", after} : {state: entry.status === "obsolete" ? "obsolete" : "used"})};

@@ -498,23 +498,29 @@ globalThis.WaffleAssemblyCable = (() => {
   const pinOf = (p, e, nameOf) => nameOf(p) + (e ? "." + (e.terminal ?? e.name ?? "?") + (e.net ? " (" + e.net + (e.role ? ", " + e.role : "") + ")" : e.role ? " (" + e.role + ")" : " (no net)") : " (no pad)");
   // Judging a kind:"table" cable: contact-by-contact wire list across arbitrary connectors.
   // Checks roles, supply clashes & crossed supplies via WaffleERC.supplies, and accepted wiring (want) without comparing pitch or way count.
-  function verdictTable({run, cable, plugs}, nameOf, {say, directSupplyPairs, supplyPairKey}) {
+  function verdictTable({run, cable, plugs}, nameOf, {say, directSupplyPairs, supplyPairKey, lack}) {
     const ERC = G.WaffleERC, ways = cable.wires.length, sure = plugs.map((p, at) => at).filter(at => known(plugs[at]));
     const instances = [...new Set(plugs.filter(p => p.instance).map(p => p.instance))];
     const wire = (idx, a, b) => "wire " + idx + " joins " + pinOf(plugs[a], plugs[a].ends[idx - 1], nameOf) + " to " + pinOf(plugs[b], plugs[b].ends[idx - 1], nameOf);
     const endsAt = (idx, a, b) => [a, b].map(x => plugs[x].ends[idx - 1]).filter(Boolean);
+    const isSound = c => !!c && c.found === "yes" && !lack(c);
     const roleBad = [], supplyBad = [], crossed = [], wantChanged = new Set();
     let pairCount = 0;
     for (const a of sure) for (const b of sure) if (a < b) {
       pairCount++;
       const [p, q] = [plugs[a], plugs[b]], pairWires = [];
       for (let i = 0; i < ways; i++) {
-        const [x, y] = [p.ends[i], q.ends[i]];
-        if (x?.net && y?.net) pairWires.push([x.net, y.net]);
+        const [ca, cb] = [p.found?.[i], q.found?.[i]];
+        if (isSound(ca) && isSound(cb)) pairWires.push([ca.end.net, cb.end.net]);
       }
       for (let i = 0; i < ways; i++) {
-        const [x, y] = [p.ends[i], q.ends[i]];
+        const [ca, cb] = [p.found?.[i], q.found?.[i]], [x, y] = [p.ends[i], q.ends[i]];
         if (!x || !y) continue;
+        if (run.want?.[i]) {
+          const [wa, wb] = [run.want[i][p.id], run.want[i][q.id]];
+          if (wa && wa.net !== x.net || wb && wb.net !== y.net) wantChanged.add(i + 1);
+        }
+        if (!isSound(ca) || !isSound(cb)) continue;
         const [rx, ry] = [plainRole(x.role), plainRole(y.role)];
         const roleClash = !!(rx && ry && rx !== ry);
         if (roleClash) roleBad.push([i + 1, a, b]);
@@ -526,10 +532,6 @@ globalThis.WaffleAssemblyCable = (() => {
           } else if (res?.kind === "crossed" && !roleClash) {
             crossed.push([i + 1, a, b, res]);
           }
-        }
-        if (run.want?.[i]) {
-          const [wa, wb] = [run.want[i][p.id], run.want[i][q.id]];
-          if (wa && wa.net !== x.net || wb && wb.net !== y.net) wantChanged.add(i + 1);
         }
       }
     }
@@ -704,7 +706,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
-      const home = (own && faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (own && type === "joint" && face ? faces.find(f => f.id === face.id) : null);
+      const home = (own && faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (type === "joint" && face ? faces.find(f => f.id === face.id) : null);
       const seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
       if (own && !home && type !== "joint") fail("Publish the contacts of " + about.ref + " first.");
       const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null];

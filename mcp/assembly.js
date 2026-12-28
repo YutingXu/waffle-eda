@@ -555,7 +555,22 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const nextEnds = values.ends ? values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id ?? G.WaffleUUID.next()})) : ends;
       return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: nextEnds}), ...(values.wires && {wires: resolveTableWires(nextEnds, values.wires, at + ".cable")})}}, children);
     },
-    set_connector: (p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, source}, at) => S.edit(p, {op: "set_connector", on: endOf(p, connector, at + ".connector").ids, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, source}).filter(([, v]) => v !== undefined))}, children),
+    set_connector(p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, part, source}, at) {
+      const on = endOf(p, connector, at + ".connector").ids;
+      let partId = part;
+      if (part !== undefined) {
+        if (typeof part !== "string" || !part.trim()) fail(at + ".part: Give a component ID or designator.");
+        const view = S.open(p, children, {variant: null, all: true}), s = view.selected.get(on[0]);
+        if (s) {
+          const doc = s.project.documents.find(d => d.id === s.board), items = (doc?.items || []).filter(i => i.kind === "part");
+          const key = part.trim().toUpperCase(), byRef = items.filter(i => (i.ref || "").trim().toUpperCase() === key);
+          const hit = items.find(i => i.id === part) || (byRef.length > 1 ? fail(at + ".part: Several components are called " + quote(part) + ". Give the ID of one.") : byRef[0]);
+          if (!hit) fail(at + ".part: There is no component " + quote(part) + " on that board.");
+          partId = hit.id;
+        }
+      }
+      return S.edit(p, {op: "set_connector", on, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, part: partId, source}).filter(([, v]) => v !== undefined))}, children);
+    },
     accept_wiring: (p, {id, wiring, in: which}, at) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring, variant: ownVariant(p, which, at + ".in")}, children),
     // on: a connector of something installed here, for the products that contain this one. Else the contacts of a board released without them.
     publish(p, {id, name, interface: which, contacts, on}, at) {

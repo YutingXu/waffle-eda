@@ -16,7 +16,8 @@ globalThis.WaffleCableSheet = (() => {
   function alike(a, b) {
     const other = {front: "back", back: "front", first: "last", last: "first"}, drawn = (cable, back, over) => {
       const ends = Cable.inOrder(cable.ends), list = back ? [...ends].reverse() : ends, turn = (v, by) => by ? other[v] : v;
-      return JSON.stringify([cable.kind, cable.ways, cable.pitch, list.map(e => [Math.round(Math.abs(e.along - list[0].along) * 1000), turn(e.face, back !== over), turn(e.stripe, over) ?? null])]);
+      const wires = cable.kind === "table" ? (cable.wires || []).map(w => JSON.stringify(list.flatMap((e, idx) => Object.hasOwn(w, e.id) ? [[idx, w[e.id]]] : []))).sort() : null;
+      return JSON.stringify([cable.kind, cable.ways ?? null, cable.pitch ?? null, list.map(e => [Math.round(Math.abs(e.along - list[0].along) * 1000), turn(e.face, back !== over) ?? null, turn(e.stripe, over) ?? null]), wires]);
     };
     return [false, true].some(back => [false, true].some(over => drawn(a, back, over) === drawn(b, false, false)));
   }
