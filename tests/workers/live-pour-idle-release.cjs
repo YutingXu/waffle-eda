@@ -28,6 +28,8 @@ const bootstrap = `
   const {resolve} = require("node:path");
   const sources = new Map();
   let active = 0, started = 0, terminated = 0;
+  const solverList = new Set(), solverInstances = new Set();
+  const storeOps = {full: 0, patch: 0, splice: 0, noop: 0, needStore: 0, keptTrue: 0, keptFalse: 0};
   globalThis.Blob = class { constructor(parts) { this.text = parts.join(""); } };
   URL.createObjectURL = blob => { const id = "blob:test/" + sources.size; sources.set(id, blob.text); return id; };
   URL.revokeObjectURL = id => { sources.delete(id); };
@@ -39,17 +41,30 @@ const bootstrap = `
       const w = this.w = new Thread(shim + "\\n" + code + ';parentPort.on("message", data => globalThis.onmessage && globalThis.onmessage({data}));', {eval:true});
       this.isSolver = !isProbe;
       if (this.isSolver) {
-        active++; started++;
-        parentPort.postMessage({type:"test-solvers", active, started, terminated});
+        active++; started++; solverList.add(w); solverInstances.add(this);
+        parentPort.postMessage({type:"test-solvers", active, started, terminated, storeOps: {...storeOps}});
       }
-      w.on("message", data => this.onmessage?.({data}));
+      w.on("message", data => {
+        if (this.isSolver && data) {
+          if (data.needStore) storeOps.needStore++;
+          if (data.storeKept === true) storeOps.keptTrue++;
+          else if (data.storeKept === false) storeOps.keptFalse++;
+        }
+        this.onmessage?.({data});
+      });
       w.on("error", e => this.onerror?.(e));
     }
-    postMessage(data, transfer) { this.w.postMessage(data, transfer); }
+    postMessage(data, transfer) {
+      if (this.isSolver && data?.task?.storeOp) {
+        storeOps[data.task.storeOp] = (storeOps[data.task.storeOp] || 0) + 1;
+        parentPort.postMessage({type:"test-solvers", active, started, terminated, storeOps: {...storeOps}});
+      }
+      this.w.postMessage(data, transfer);
+    }
     terminate() {
       if (this.isSolver) {
-        this.isSolver = false; active--; terminated++;
-        parentPort.postMessage({type:"test-solvers", active, started, terminated});
+        this.isSolver = false; active--; terminated++; solverList.delete(this.w); solverInstances.delete(this);
+        parentPort.postMessage({type:"test-solvers", active, started, terminated, storeOps: {...storeOps}});
         // Simulate a late termination error event (as browsers can emit during worker shutdown);
         // stop() must detach handlers / lost() must ignore dead pools so solvers is never poisoned.
         const errHandler = this.onerror;
@@ -70,7 +85,12 @@ const bootstrap = `
   };
   globalThis.postMessage = data => parentPort.postMessage(data);
   importScripts("live-pour-worker.js");
-  parentPort.on("message", data => globalThis.onmessage({data}));
+  parentPort.on("message", data => {
+    if (data?.type === "test-drop-store") { for (const w of solverList) w.postMessage({drop: data.key}); return; }
+    if (data?.type === "test-crash-solver") { for (const inst of solverInstances) { inst.onerror?.(Error("deliberate nested crash")); break; } return; }
+    if (data?.type === "test-ops") { parentPort.postMessage({type:"test-solvers", active, started, terminated, storeOps: {...storeOps}}); return; }
+    globalThis.onmessage({data});
+  });
 `;
 
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, H = WaffleHoldings;
@@ -203,6 +223,86 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal((await P.settle(board, defs, {project})).state, "current");
   exactAgainstCold("post-release edit");
 
+  // 6. Worker-owned ShapeStore delta protocol: add a dense shallow-angle crossing cluster on Top
+  //    so gnd_top snap-rounds (store kept on solve worker, detached on refill worker) while gnd_bot
+  //    stays ordinary (store dropped on solve worker). Verify patch, splice, and needStore recovery
+  //    all match cold repourAll byte-for-byte.
+  const cluster = [];
+  for (let k = 0; k < 36; k++) {
+    const a = k * 0.087, dx = Math.cos(a) * 1.8, dy = Math.sin(a) * 1.8, ox = (k % 5 - 2) * 0.013, oy = ((k / 5 | 0) - 3) * 0.011;
+    cluster.push({
+      id: "snap_t" + k, kind: "track", layer: "Top", net: "SNAP" + (k % 3), width: 0.16,
+      points: [[25 + ox - dx, 20 + oy - dy], [25 + ox + dx, 20 + oy + dy]]
+    });
+  }
+  host.edit(() => { board.items.push(...cluster); }, undefined, {doc: board, items: cluster});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  exactAgainstCold("snap-rounded setup");
+  rawWorker.postMessage({type: "test-ops"});
+  await wait(20);
+  const opsBefore = {...(solverState.storeOps || {})};
+  assert.ok(opsBefore.keptTrue >= 1, "snap-rounded pour retains worker-owned ShapeStore: " + JSON.stringify(opsBefore));
+  assert.ok(opsBefore.keptFalse >= 1, "ordinary pour drops worker-owned ShapeStore (zero duplicate copy): " + JSON.stringify(opsBefore));
+
+  // 6a. In-place via move -> compact patch delta (not full store resend).
+  host.edit(() => { via.x += 0.2; }, undefined, {doc: board, items: [via]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  exactAgainstCold("remote patch delta");
+  rawWorker.postMessage({type: "test-ops"});
+  await wait(20);
+  assert.ok((solverState.storeOps.patch || 0) > (opsBefore.patch || 0), "warm move sends patch delta: " + JSON.stringify(solverState.storeOps));
+
+  // 6b. Insert + remove via -> compact splice delta.
+  const opsPreSplice = {...solverState.storeOps};
+  const addedVia = {id: "v_splice", kind: "via", layer: "Multi", net: "S0", x: 18.3, y: 15.7, diameter: 0.7, drill: 0.3};
+  host.edit(() => { board.items.push(addedVia); }, undefined, {doc: board, items: [addedVia]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  exactAgainstCold("remote splice insert");
+  host.edit(() => { board.items.splice(board.items.indexOf(addedVia), 1); }, undefined, {doc: board, items: [addedVia]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  exactAgainstCold("remote splice remove");
+  rawWorker.postMessage({type: "test-ops"});
+  await wait(20);
+  assert.ok((solverState.storeOps.splice || 0) > (opsPreSplice.splice || 0), "add/remove sends splice delta: " + JSON.stringify(solverState.storeOps));
+
+  // 6c. Simulate unexpected worker store loss -> needStore recovery seamlessly falls back to full send.
+  const opsPreDrop = {...solverState.storeOps};
+  rawWorker.postMessage({type: "test-drop-store", key: "gnd_top:1"});
+  await wait(30);
+  host.edit(() => { via.y -= 0.2; }, undefined, {doc: board, items: [via]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  assert.deepEqual(P.failures(board), {}, "no failed pours after needStore recovery");
+  exactAgainstCold("needStore recovery");
+  rawWorker.postMessage({type: "test-ops"});
+  await wait(20);
+  assert.ok((solverState.storeOps.needStore || 0) > (opsPreDrop.needStore || 0), "dropped worker store triggers needStore recovery: " + JSON.stringify(solverState.storeOps));
+
+  // 6d. Snap-rounded -> Ordinary transition: remove crossing cluster while gnd_top holds a detached
+  //     remote ShapeStore. Worker drops its store (storeKept: false); areaSolveSteps must not call
+  //     areaInputs on the detached store, session drops stale prepared store, and follow-up edits succeed.
+  const clusterIds = new Set(cluster.map(t => t.id));
+  host.edit(() => { board.items = board.items.filter(i => !clusterIds.has(i.id)); }, undefined, {doc: board, items: cluster});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  assert.deepEqual(P.failures(board), {}, "no failed pours on snap-rounded -> ordinary transition");
+  exactAgainstCold("snap-rounded -> ordinary transition");
+  host.edit(() => { via.x -= 0.12; }, undefined, {doc: board, items: [via]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  assert.deepEqual(P.failures(board), {}, "no failed pours on edit after ordinary transition");
+  exactAgainstCold("post snap->ordinary edit");
+
+  // 6e. Nested solve-worker crash (lost() -> solvers = false) while holding detached remote ShapeStores:
+  //     re-add cluster so gnd_top is snap-rounded remote, crash a nested solver, then edit via ->
+  //     local fallback must clear/recover detached stores cleanly with zero failed pours and exact copper.
+  host.edit(() => { board.items.push(...cluster); }, undefined, {doc: board, items: cluster});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  assert.deepEqual(P.failures(board), {}, "re-enabled snap-rounded pour has no failures");
+  rawWorker.postMessage({type: "test-crash-solver"});
+  await until(() => solverState.active === 0, "nested solver crash terminates pool");
+  host.edit(() => { via.y += 0.18; }, undefined, {doc: board, items: [via]});
+  assert.equal((await P.settle(board, defs, {project})).state, "current");
+  assert.deepEqual(P.failures(board), {}, "local fallback after nested solver crash has no failed pours");
+  exactAgainstCold("post nested-solver-crash local fallback");
+
   P.live.reset();
-  console.log("live-pour-idle-release: ok (" + solverState.started + " nested solvers started, " + solverState.terminated + " retired; holdings " + (activeBytes / 1048576).toFixed(1) + " -> " + (idleBytes / 1048576).toFixed(1) + " MiB)");
+  console.log("live-pour-idle-release: ok (" + solverState.started + " nested solvers started, " + solverState.terminated + " retired; holdings " + (activeBytes / 1048576).toFixed(1) + " -> " + (idleBytes / 1048576).toFixed(1) + " MiB; ops " + JSON.stringify(solverState.storeOps) + ")");
 }, {exit: true});
