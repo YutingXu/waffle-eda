@@ -251,8 +251,14 @@ module.exports = async function analysisDialogs(browser) {
     assert.deepEqual((await finding.locator("td").allInnerTexts()).filter(text => /^[a-z]+(?:-[a-z]+)*$/.test(text.trim())), [], "no cell shows a code of the analysis (no-reference)");
     await finding.last().focus(); await page.keyboard.press("Enter");
     assert.deepEqual(await finding.evaluateAll(rows => rows.map((r, i) => r.getAttribute("aria-selected") === "true" ? i : -1).filter(i => i >= 0)), [found - 1], "Enter marks the one row");
+    assert.equal(await finding.last().evaluate(row => row === document.activeElement), true, "the keyboard stays in the list");
     await finding.first().click();
     assert.equal(await si.locator(".si-main tbody tr[aria-selected=true]").count(), 1, "a click moves the mark");
+    // Another net, analysed on its own: the detail shows it, so no finding of the first stays marked.
+    const other = await page.evaluate(() => { const H = WaffleNavHost, t = H.doc().items.find(i => i.kind === "track" && i.net && i.net !== "SIG"); H.select([t.id], t.id); return t.net; });
+    await si.getByRole("button", {name: "Analyse selected net"}).click();
+    assert.equal(await page.evaluate(() => WaffleSI.state().focus), other, "the detail shows the net of the selection");
+    assert.equal(await si.locator(".si-main tbody tr[aria-selected=true]").count(), 0, "no finding of the net before is marked");
 
     // 8. A dialog uses the same row: its action's run awaits the job, and its footer is as it was afterwards.
     for (const frame of ["plain", "banded"]) {

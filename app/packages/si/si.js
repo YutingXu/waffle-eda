@@ -3260,7 +3260,7 @@ globalThis.WaffleSI = (() => {
             const ctx = context(H.doc(), H.defs(), opts()), n = analyzeNet(ctx, net);
             if (!last || last.document_id !== H.doc().id) last = summarize(ctx, [n], n.ms);
             else { last.nets = last.nets.filter(x => x.net !== net).concat(n); last = summarize(ctx, last.nets, last.stats.ms); }
-            focusNet = net;
+            focusNet = net; opened = null;
             refreshTargetBadges();
             syncHeader(last, n.ms);
             paint(); H.invalidate();
@@ -3316,7 +3316,7 @@ globalThis.WaffleSI = (() => {
               tr.parentElement.querySelector("[aria-selected]")?.removeAttribute("aria-selected"); tr.setAttribute("aria-selected", "true");
               paintDetail(last);
             };
-            tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tr.click(); } };
+            tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tr.click(); tr.focus(); } }; // the board took the focus with the selection
             return tr;
           }, {wrapClass: "si-table-wrap", tableClass: "ui-table si-table", labelledBy: tabButtons[tab], doc: tDoc()});
           wrap.querySelector("table")?.setAttribute("data-flush", "");
