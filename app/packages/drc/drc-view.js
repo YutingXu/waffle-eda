@@ -380,6 +380,7 @@ globalThis.WaffleDRCView = (() => {
   // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
+    if (!host) return {done: Promise.reject(Error("Design Rule Check is not attached.")), cancel() {}};
     bindProject();
     const request = {id:operation, doc:d};
     const start = async () => {
@@ -1811,6 +1812,6 @@ globalThis.WaffleDRCView = (() => {
       const list = unwaived(d, onlineNetWide(d) || EMPTY); return half(d) ? fresh(d, list) : list; },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
     focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
-    markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
+    markerAt, groupAt, status, attachedProject: () => host?.project?.() || null, get NET_WIDE() { return netWideSet(); }, attach};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCView;
