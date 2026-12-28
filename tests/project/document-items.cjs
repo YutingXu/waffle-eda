@@ -169,4 +169,97 @@ compare();
   assert.ok(walks < steps / 4, "most steps are taken without reading the list (" + walks + " of " + steps + ")");
   console.log("  " + steps + " random steps, the list read in " + walks);
 }
+// Bulk 5,000-object edit, Undo, and Redo stay incremental without triggering a journal gap or full list walk.
+{
+  const bulk = board.items.filter(i => i.kind === "track").slice(0, 5000);
+  assert.equal(bulk.length, 5000);
+  compare();
+  visits = 0;
+  const outer0 = J.outer(), lib0 = J.libraryVersion();
+  for (let round = 0; round < 2; round++) {
+    const seq0 = J.recordedChanges(board, null).seq;
+    edit(() => { for (const t of bulk) t.width = +(t.width + .05).toFixed(4); }, bulk);
+    const chEdit = J.recordedChanges(board, seq0), sdEdit = J.recordedSides(board, seq0);
+    assert.equal(chEdit.ids?.size, 5000, "5k bulk edit stays within recordedChanges default limit");
+    assert.equal(sdEdit.sides?.length, 5000, "5k bulk edit stays within recordedSides default limit");
+    compare();
+    const seq1 = chEdit.seq;
+    step(-1);
+    const chUndo = J.recordedChanges(board, seq1), sdUndo = J.recordedSides(board, seq1);
+    assert.equal(chUndo.ids?.size, 5000, "5k bulk undo stays incremental");
+    assert.equal(sdUndo.sides?.length, 5000, "5k bulk undo sides stay incremental");
+    compare();
+    const seq2 = chUndo.seq;
+    step(1);
+    const chRedo = J.recordedChanges(board, seq2), sdRedo = J.recordedSides(board, seq2);
+    assert.equal(chRedo.ids?.size, 5000, "5k bulk redo stays incremental");
+    assert.equal(sdRedo.sides?.length, 5000, "5k bulk redo sides stay incremental");
+    compare();
+  }
+  assert.equal(visits, 0, "5k bulk edit/undo/redo never falls back to a full documentItems walk");
+  assert.equal(J.outer(), outer0, "sliding jlog window never triggers a false outer gap");
+  assert.equal(J.libraryVersion(), lib0, "sliding jlog window never invalidates libraryVersion");
+}
+// Regressions for oldKindsOf/updateProjection, escaped IDs, nested "kind" fields, duplicate IDs, and placeOf.
+{
+  // B1(a): kind change + Undo (and two kind changes returning to original) without an intermediate documentItems() read.
+  compare();
+  const target = tracks[10];
+  edit(() => { target.kind = "via"; }, [target]);
+  step(-1);
+  compare();
+  edit(() => { target.kind = "via"; }, [target]);
+  edit(() => { target.kind = "pad"; }, [target]);
+  edit(() => { target.kind = "track"; }, [target]);
+  compare();
+
+  // B1(b): item added after since, then kind-changed or renamed before documentItems() is read.
+  const added1 = {id: "new-kind-change", kind: "via", x: 1, y: 2};
+  const added2 = {id: "new-rename-a", kind: "via", x: 3, y: 4};
+  edit(() => { board.items.push(added1, added2); }, [added1, added2]);
+  edit(() => { added1.kind = "track"; added2.id = "new-rename-b"; added2.kind = "pad"; }, [added1, added2]);
+  compare();
+  edit(() => { board.items = board.items.filter(i => i !== added1 && i !== added2); }, [added1, added2]);
+  compare();
+
+  // B2: renaming an item with an escaped backslash id ("a\\" -> "a\\\\").
+  const esc = {id: "a\\", kind: "via", x: 9, y: 9};
+  edit(() => { board.items.push(esc); }, [esc]);
+  compare();
+  const seqEsc = J.recordedChanges(board, null).seq;
+  edit(() => { esc.id = "a\\\\"; }, [esc]);
+  const chEsc = J.recordedChanges(board, seqEsc);
+  assert.ok(chEsc.ids.has("a\\") && chEsc.ids.has("a\\\\"), "escaped id rename records both old and new ids");
+  const viewEsc = compare();
+  assert.equal(viewEsc.byId.has("a\\"), false);
+  assert.equal(viewEsc.byId.get("a\\\\"), esc);
+  edit(() => { board.items.splice(board.items.indexOf(esc), 1); }, [esc]);
+  compare();
+
+  // B3: nested "kind":"..." with non-string top-level kind must not confuse kindOfVal().
+  const partsBefore = compare().counts.get("part");
+  const nested = {id: "nested-kind-1", kind: null, sub: {kind: "part"}};
+  edit(() => { board.items.push(nested); }, [nested]);
+  assert.equal(projectItems().counts.get("part"), partsBefore);
+  edit(() => { nested.kind = "track"; }, [nested]);
+  assert.equal(compare().counts.get("part"), partsBefore, "nested sub.kind must not decrement part count");
+  edit(() => { board.items.splice(board.items.indexOf(nested), 1); }, [nested]);
+  compare();
+
+  // B1(c) & Polish 1: full rebuild with duplicate IDs keeps counts consistent with byId,
+  // and placeOf(doc, obj) stays consistent before and after string-id placeOf(doc, "dup").
+  const p2 = A.project("Duplicate IDs"), b2 = p2.documents.find(d => d.kind === "pcb");
+  const d1 = {id: "dup", kind: "via", x: 1, y: 1}, d2 = {id: "dup", kind: "track", width: .2, layer: "Top", points: [[0, 0], [1, 0]]};
+  b2.items.push(d1, d2);
+  U.reset(); J.touch(p2); J.sync(p2);
+  const v2 = J.documentItems(b2, p2);
+  assert.equal(v2.byId.size, 1);
+  assert.equal(v2.byId.get("dup"), d2);
+  assert.deepEqual(new Map([...v2.counts].filter(([, n]) => n > 0)), new Map([["track", 1]]), "duplicate ids are not double-counted in counts");
+  assert.equal(J.placeOf(b2, d1), 0, "placeOf by object ref before string-id lookup");
+  assert.equal(J.placeOf(b2, d2), 1, "placeOf by object ref before string-id lookup");
+  assert.equal(J.placeOf(b2, "dup"), -1, "placeOf by ambiguous string id returns -1");
+  assert.equal(J.placeOf(b2, d1), 0, "placeOf by object ref stays consistent after string-id lookup");
+  assert.equal(J.placeOf(b2, d2), 1, "placeOf by object ref stays consistent after string-id lookup");
+}
 console.log("PASS dense document item projection, membership, ordering, and Undo/Redo");

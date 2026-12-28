@@ -72,6 +72,7 @@ globalThis.WaffleJournal = (() => {
   const skip = v => v === undefined || typeof v === "function" || typeof v === "symbol";
   const isObj = v => v !== null && typeof v === "object";
   const js = v => { const s = JSON.stringify(v); return s === undefined ? "null" : s; };
+  const hasOwn = Object.prototype.hasOwnProperty;
   // What a value of the shadow takes. A container (a node) is measured from what it holds now.
   const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
@@ -258,21 +259,36 @@ globalThis.WaffleJournal = (() => {
   // A list's hash is the sum of one value per element, made from that element's hash and the hash
   // of the one before it. It depends on the order, and an element that changes, comes or goes
   // costs a few values and not a pass over the list.
-  //   n.hs    element hashes (undefined: not known)
-  //   n.hp    each position's value in the sum (undefined: not in it; then the position is in n.todo)
+  //   n.hs    element hashes (Float64Array, -1: not known)
+  //   n.hp    each position's value in the sum (Float64Array, -1: not in it; then the position is in n.todo)
   //   n.sum   the sum, undefined until the list is first hashed
   const HM = 4503599627370496, link = (a, b) => mix(a, b) % HM;   // 2^52: sums stay exact
+  const blankF64 = n => new Float64Array(n).fill(-1);
+  function editF64(arr, removed, inserted) {
+    if (removed.length === inserted.length && removed.every((op, i) => op[0] === inserted[i][0])) {
+      for (const op of inserted) arr[op[0]] = -1;
+      return arr;
+    }
+    const total = arr.length - removed.length + inserted.length, out = new Float64Array(total);
+    let i = 0, r = 0, q = 0;
+    for (let j = 0; j < total; j++) {
+      if (q < inserted.length && inserted[q][0] === j) { out[j] = -1; q++; continue; }
+      while (r < removed.length && removed[r][0] === i) { r++; i++; }
+      out[j] = arr[i++];
+    }
+    return out;
+  }
   function listHash(n) {
-    const V = n.vals, N = V.length, hs = n.hs ??= new Array(N), of = i => hs[i] ??= valHash(V[i]);
+    const V = n.vals, N = V.length, hs = n.hs ??= blankF64(N), of = i => { let h = hs[i]; if (h < 0) hs[i] = h = valHash(V[i]); return h; };
     if (n.sum === undefined) {
-      const hp = n.hp = new Array(N);
+      const hp = n.hp = blankF64(N);
       let sum = 0;
       for (let i = 0; i < N; i++) { hp[i] = link(i ? hs[i - 1] : 19, of(i)); sum = (sum + hp[i]) % HM; }
       n.sum = sum; n.todo = [];
     } else if (n.todo.length) {
       const hp = n.hp;
       let sum = n.sum;
-      for (const i of n.todo) if (i < N && hp[i] === undefined) { hp[i] = link(i ? of(i - 1) : 19, of(i)); sum = (sum + hp[i]) % HM; }
+      for (const i of n.todo) if (i < N && hp[i] < 0) { hp[i] = link(i ? of(i - 1) : 19, of(i)); sum = (sum + hp[i]) % HM; }
       n.sum = sum; n.todo.length = 0;
     }
     return mix(mix(11, N), n.sum);
@@ -280,7 +296,7 @@ globalThis.WaffleJournal = (() => {
   // Takes a position's value out of the sum until its hashes are known again.
   function drop(n, i) {
     const hp = n.hp;
-    if (i < hp.length && hp[i] !== undefined) { n.sum = (n.sum - hp[i] + HM) % HM; hp[i] = undefined; n.todo.push(i); }
+    if (i < hp.length && hp[i] >= 0) { n.sum = (n.sum - hp[i] + HM) % HM; hp[i] = -1; n.todo.push(i); }
   }
   function nodeHash(n) {
     if (n.t === "o") {
@@ -318,24 +334,30 @@ globalThis.WaffleJournal = (() => {
     n.hr = undefined; shadowGen++;
     if (n.locked) holdLock(n, i);
     if (!n.hs) return;
-    n.hs[i] = undefined;
+    n.hs[i] = -1;
     if (n.sum !== undefined) { drop(n, i); drop(n, i + 1); }
   }
   function reshape(n, removed, inserted) {
     n.hr = undefined; shadowGen++;
     if (n.locked) { for (const op of removed) n.locked.delete(op[1]); for (const op of inserted) holdLock(n, op[0]); }
-    // The position map (place) follows the change: an object after it is then off by at most
+    // The position maps (place) follow the change: an object after it is then off by at most
     // the number of elements that came or went, which place() looks across.
-    if (n.at) {
-      const at = n.at, was = n.refs.length - inserted.length;
-      for (const op of removed) if (isObj(op[1])) { at.delete(op[1]); if (typeof op[1].id === "string") at.delete(op[1].id); }
-      for (const op of inserted) if (isObj(op[1])) { at.set(op[1], op[0]); if (typeof op[1].id === "string") { if (at.has(op[1].id)) (n.twins ??= new Set()).add(op[1].id); at.set(op[1].id, op[0]); } }
+    if (n.at || n.atId) {
+      const at = n.at, atId = n.atId, was = n.refs.length - inserted.length;
+      if (at) {
+        for (const op of removed) if (isObj(op[1])) at.delete(op[1]);
+        for (const op of inserted) if (isObj(op[1])) at.set(op[1], op[0]);
+      }
+      if (atId) {
+        for (const op of removed) if (isObj(op[1]) && typeof op[1].id === "string") atId.delete(op[1].id);
+        for (const op of inserted) if (isObj(op[1]) && typeof op[1].id === "string") { if (atId.has(op[1].id)) (n.twins ??= new Set()).add(op[1].id); atId.set(op[1].id, op[0]); }
+      }
       if (removed.length || inserted.length && inserted[0][0] < was) n.drift += removed.length + inserted.length;
-      if (n.drift > 4096) n.at = null;
+      if (n.drift > 4096) { n.at = null; n.atId = null; n.twins = null; }
     }
     if (!n.hs) return;
     if (n.sum !== undefined && n.todo.length * (removed.length + inserted.length) > 4096) n.sum = undefined;   // cheaper to add up again
-    if (n.sum === undefined) { edit(n.hs, removed, inserted, 4); n.hp = null; return; }
+    if (n.sum === undefined) { n.hs = editF64(n.hs, removed, inserted); n.hp = null; return; }
     // In the old order: each element that goes leaves the sum, and so does the one after it.
     for (const op of removed) { drop(n, op[0]); drop(n, op[0] + 1); }
     // Positions still to add, moved to the new order.
@@ -347,7 +369,7 @@ globalThis.WaffleJournal = (() => {
       for (const op of inserted) { if (op[0] <= x) x++; else break; }
       todo.push(x);
     }
-    edit(n.hs, removed, inserted, 4); edit(n.hp, removed, inserted, 4);
+    n.hs = editF64(n.hs, removed, inserted); n.hp = editF64(n.hp, removed, inserted);
     // In the new order: each element that came is to add, and the one after it is to add again.
     for (const op of inserted) { todo.push(op[0]); n.todo = todo; drop(n, op[0] + 1); }
     n.todo = todo;
@@ -356,7 +378,7 @@ globalThis.WaffleJournal = (() => {
     n.hr = undefined; shadowGen++;
     if (n.t === "o") { n.kh = undefined; for (const kid of n.kids.values()) if (typeof kid === "object") forget(kid); return; }
     if (n.t === "l") { for (const v of n.vals) if (v?.t) forget(v); return; }
-    n.sum = undefined; n.hp = null; if (n.hs) n.hs = new Array(n.vals.length);
+    n.sum = undefined; n.hp = null; n.hs = null;
     for (const v of n.vals) if (v?.sh) v.hash = undefined;
   }
   function* lists(n) {
@@ -369,9 +391,9 @@ globalThis.WaffleJournal = (() => {
     const r = root;
     let k = 0;
     for (const n of lists(r)) {
-      const V = n.vals, hs = n.hs ??= new Array(V.length);
+      const V = n.vals, hs = n.hs ??= blankF64(V.length);
       if (n === n.doc?.kids.get("items")) lockedOf(n);
-      for (let i = 0; i < V.length; i++) if (hs[i] === undefined) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
+      for (let i = 0; i < V.length; i++) if (hs[i] < 0) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
     }
     nodeHash(r);
     return true;
@@ -633,7 +655,6 @@ globalThis.WaffleJournal = (() => {
       return n;
     }
     n.refs = v.slice(); n.vals = new Array(v.length); n.sh = t === "a" && /(^|\.)pours$/.test(path);
-    if (t === "a") n.hs = new Array(v.length);
     const oldAt = old && old.t === t ? new Map() : null;
     if (oldAt) for (let i = 0; i < old.refs.length; i++) if (isObj(old.refs[i])) oldAt.set(old.refs[i], old.vals[i]);
     for (let i = 0; i < v.length; i++) {
@@ -759,19 +780,26 @@ globalThis.WaffleJournal = (() => {
     }
   }
   // Where the shadow has an object (or the object with an id): its index in n.refs, or -1.
+  // Object refs live in n.at; string ids live in a lazy n.atId built only when looked up by id.
   function place(n, h) {
-    let at = n.at;
-    const R = n.refs;
+    const R = n.refs, byId = typeof h === "string";
+    let at = byId ? n.atId : n.at;
     if (!at) {
-      at = n.at = new Map(); n.drift = 0; n.twins = null;
-      for (let i = R.length - 1; i >= 0; i--) if (isObj(R[i])) {
-        at.set(R[i], i);
-        if (typeof R[i].id === "string") { if (at.has(R[i].id)) (n.twins ??= new Set()).add(R[i].id); at.set(R[i].id, i); }
+      if (!n.at && !n.atId) n.drift = 0;
+      if (byId) {
+        at = n.atId = new Map(); n.twins = null;
+        for (let i = R.length - 1; i >= 0; i--) if (isObj(R[i]) && typeof R[i].id === "string") {
+          if (at.has(R[i].id)) (n.twins ??= new Set()).add(R[i].id);
+          at.set(R[i].id, i);
+        }
+      } else {
+        at = n.at = new Map();
+        for (let i = R.length - 1; i >= 0; i--) if (isObj(R[i])) at.set(R[i], i);
       }
     }
     const i = at.get(h);
     if (i === undefined) return -1;
-    const is = j => { const e = R[j]; return e === h || typeof h === "string" && isObj(e) && e.id === h; };
+    const is = byId ? j => { const e = R[j]; return isObj(e) && e.id === h; } : j => R[j] === h;
     if (is(i)) return i;
     for (let d = 1; d <= n.drift; d++) {
       if (i - d >= 0 && is(i - d)) { at.set(h, i - d); return i - d; }
@@ -781,15 +809,15 @@ globalThis.WaffleJournal = (() => {
     return -1;
   }
   // Where a document's list holds an object (or the object with an id), by the places the journal keeps:
-  // its index in doc.items, or -1 when the journal cannot say (a list it does not hold, an id two objects
-  // bear or have borne since the places were read, an object it has not recorded or that the list now
-  // holds elsewhere). It costs
+  // its index in doc.items, or -1 when the journal cannot say (a list it does not hold, a string id two
+  // objects bear or have borne since the id map was read, an object it has not recorded or that the list
+  // now holds elsewhere). It costs
   // the objects that came or went since the places were last read.
   function placeOf(doc, item) {
     const docs = root?.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1, n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null;
     if (n?.t !== "a" || n.ref !== doc.items || !(isObj(item) || typeof item === "string")) return -1;
     const i = place(n, item);
-    if (i < 0 || n.twins?.has(isObj(item) ? item.id : item)) return -1;
+    if (i < 0 || typeof item === "string" && n.twins?.has(item)) return -1;
     const e = doc.items[i];
     return e === item || typeof item === "string" && isObj(e) && e.id === item ? i : -1;
   }
@@ -847,18 +875,28 @@ globalThis.WaffleJournal = (() => {
       if (moved) { vs.structure++; structure(n, out, s, ordered); }
     }
     if (!s.size) return;
-    const R = n.refs, V = n.vals, at = new Set();
+    const R = n.refs, V = n.vals, indices = [];
+    let sorted = true, prev = -1;
     for (const changed of s) {
       const index = place(n, changed);
-      if (index >= 0) at.add(index);
+      if (index < 0) continue;
+      if (index <= prev) sorted = false;
+      prev = index;
+      indices.push(index);
     }
-    if (named) vs.defs += at.size;
-    for (const i of [...at].sort((a,b) => a-b)) {
-      const e=R[i],before=V[i],record=cells?captureCell(n,e,before,cells.get(e.id)):null;
-      const after=record?valuesOf(record).after:element(n,e,before);
-      if(after!==before){
-        out.push(record??captureElementEdit(n,e,before,after,tableCellHint(e)));
-        V[i]=after;leaf(n,i);
+    if (!sorted) {
+      indices.sort((a, b) => a - b);
+      let w = 0;
+      for (let k = 0; k < indices.length; k++) if (k === 0 || indices[k] !== indices[k - 1]) indices[w++] = indices[k];
+      indices.length = w;
+    }
+    if (named) vs.defs += indices.length;
+    for (let k = 0; k < indices.length; k++) {
+      const i = indices[k], e = R[i], before = V[i], record = cells ? captureCell(n, e, before, cells.get(e.id)) : null;
+      const after = record ? valuesOf(record).after : element(n, e, before);
+      if (after !== before) {
+        out.push(record ?? captureElementEdit(n, e, before, after, tableCellHint(e)));
+        V[i] = after; leaf(n, i);
       }
     }
   }
@@ -1145,6 +1183,7 @@ globalThis.WaffleJournal = (() => {
     const previousLibrary = libraryVersion;
     host.weigh?.(out);
     for (const r of out) { journal(r, 1); stackEdit(r); }
+    trimJlog();
     for (const r of out) log.push(r);
     host.recorded?.(out);
     out.length = 0;
@@ -1198,6 +1237,18 @@ globalThis.WaffleJournal = (() => {
   function patch(o, text) {
     const v = typeof text === "string" ? JSON.parse(text) : text.table ? tableObject(text) : fromShallow(text);
     if (Array.isArray(o)) { o.length = v.length; for (let i = 0; i < v.length; i++) o[i] = v[i]; return; }
+    if (typeof text === "string") {
+      const keys = Object.keys(v);
+      let same = true, n = 0;
+      for (const k in o) {
+        if (!hasOwn.call(o, k)) continue;
+        if (n >= keys.length || keys[n++] !== k) { same = false; break; }
+      }
+      if (!same || n !== keys.length) for (const k of Object.keys(o)) delete o[k];
+      for (let i = 0; i < keys.length; i++) { const k = keys[i]; o[k] = v[k]; }
+      liveTables.delete(o);
+      return;
+    }
     const h = text.sh ? heldOf(v) : null, c = h && P().copperOf(v);
     const keys = Object.keys(v), put = k => text.sh ? setField(o, k, h?.[k] ? c : v[k]) : o[k] = v[k];
     for (const k of Object.keys(o)) if (!(k in v)) delete o[k];
@@ -1246,8 +1297,9 @@ globalThis.WaffleJournal = (() => {
   }
   // ---- change journal: the document items each applied record touched (online DRC reads it) -------------
   // Entries [doc, item, its value before or undefined, present after]. Positions only grow; floor is
-  // the first one from which the journal is complete (raised by a project or document-list change, a
-  // fresh shadow, a reset, an overflow, or a record that replaces a document's items list).
+  // the structural gap floor (raised by a project or document-list change, a fresh shadow, a reset, or
+  // a record that replaces a document's items list), while jbase is the oldest position still kept in
+  // jlog (slid forward when trimJlog drops older entries without raising floor or outer).
   // outer counts the applied records outside documents' items and poured regions (library, rules,
   // layer names, outline, other keys) and every gap: online DRC reuses its whole-board extra checks
   // while the items, this and the rules are unchanged (a live pour's repour changes only pours).
@@ -1336,6 +1388,13 @@ globalThis.WaffleJournal = (() => {
     }
     return "";
   }
+  const JLOG_MAX = 32768, JLOG_KEEP = 16384;
+  function trimJlog() {
+    if (jlog.length <= JLOG_MAX) return;
+    const cut = jlog.length - JLOG_KEEP;
+    jlog = jlog.slice(cut);
+    jbase += cut;
+  }
   function jot(doc, ref, was, present, next, at) {
     if (isObj(ref)) {
       // [document, item, its value before (undefined: absent), present after, its value after,
@@ -1345,7 +1404,6 @@ globalThis.WaffleJournal = (() => {
       if (ref.kind === "part" || partValue(was) || partValue(next)) assemblyVersion++;
       if (doc.kind === "schematic" && sheetTreeValue(was) !== sheetTreeValue(next)) sheetTreeVersion++;
     }
-    if (jlog.length > 8192) gap();
   }
   // The first meander creates the store with no groups and no targets, which reads as no store.
   const emptyTuning = v => v?.t === "o" && [...v.kids].every(([k, x]) => k === "meanders" || k === "version" ||
@@ -1522,19 +1580,41 @@ globalThis.WaffleJournal = (() => {
   }
   // Renderers can read the committed journal without serializing the project in a frame.
   // A null sequence means an edit still needs to be recorded. Live previews are outside the journal.
-  function recordedChanges(doc, since, limit = 2000) {
+  // True when a JS string needs no JSON escaping (so raw JSON bytes match the string 1:1).
+  function simpleText(s) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 32 || c === 34 || c === 92 || (c >= 0xd800 && c <= 0xdfff)) return false;
+    }
+    return true;
+  }
+  // Fast prefix check for top-level "id":"..." without JSON.stringify/JSON.parse on every jlog entry.
+  function hasSameId(was, id) {
+    if (!was.startsWith('{"id":')) return false;
+    if (typeof id === "string" && simpleText(id)) {
+      if (was.charCodeAt(6) !== 34 || !was.startsWith(id, 7)) return false;
+      const end = 7 + id.length, next = was.charCodeAt(end + 1);
+      return was.charCodeAt(end) === 34 && (next === 44 || next === 125);
+    }
+    if (id === undefined) return false;
+    const q = JSON.stringify(id), next = was.charCodeAt(6 + q.length);
+    return was.startsWith(q, 6) && (next === 44 || next === 125);
+  }
+  function recordedChanges(doc, since, limit = 8192) {
     if (dirty || scope) return {seq: null, ids: null, items: null};
     const seq = jend();
-    if (!root || since == null || since < floor || since > seq) return {seq, ids: null, items: null};
+    if (!root || since == null || since < jbase || since > seq) return {seq, ids: null, items: null};
     const last = new Map(), ids = new Set();
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, ref, was, present] = jlog[k];
       if (d !== doc) continue;
-      last.delete(ref); last.set(ref, present);
+      const prevSize = last.size;
+      last.set(ref, present);
+      if (last.size === prevSize) { last.delete(ref); last.set(ref, present); }
       if (last.size > limit) return {seq, ids: null, items: null};
       ids.add(ref.id);
-      if(was?.table)ids.add(was.id);
-      if (typeof was === "string" && !was.includes('"id":' + JSON.stringify(ref.id))) { try { ids.add(JSON.parse(was).id); } catch { return {seq, ids: null, items: null}; } }
+      if (was?.table) ids.add(was.id);
+      if (typeof was === "string" && !hasSameId(was, ref.id)) { try { ids.add(JSON.parse(was).id); } catch { return {seq, ids: null, items: null}; } }
     }
     const items = new Map();
     for (const [ref, present] of last) if (present) items.set(ref.id, ref);
@@ -1548,10 +1628,10 @@ globalThis.WaffleJournal = (() => {
   //   now      its recorded value at seq (as the journal's last record of it left it, which a drag preview
   //            does not move), undefined when absent now
   // sides is null when the journal cannot say (a gap, more than `limit` items, an unrecorded edit).
-  function recordedSides(doc, since, limit = 2000) {
+  function recordedSides(doc, since, limit = 8192) {
     if (dirty || scope) return {seq: null, sides: null};
     const seq = jend();
-    if (!root || since == null || since < floor || since > seq) return {seq, sides: null};
+    if (!root || since == null || since < jbase || since > seq) return {seq, sides: null};
     const first = new Map();
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, ref, was, present, next] = jlog[k];
@@ -1648,7 +1728,7 @@ globalThis.WaffleJournal = (() => {
   // Qualify journaled edits without recording the project. A comparator sees the
   // saved value before each update and the current item. Any splice is uncertain.
   function onlyRecordedItemUpdates(doc, since, matches) {
-    if (dirty || scope || !root || since == null || since < floor || since > jend()) return false;
+    if (dirty || scope || !root || since == null || since < jbase || since > jend()) return false;
     let found = false;
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, item, was, present] = jlog[k];
@@ -1691,7 +1771,7 @@ globalThis.WaffleJournal = (() => {
   // tracked (optional): Map item -> its place at `since`, brought to its place now in the same pass;
   // an item that left the list leaves the map.
   function placedItems(doc, since, limit = 256, tracked = null) {
-    if (dirty || scope || !root || since == null || since < floor || since > jend()) return null;
+    if (dirty || scope || !root || since == null || since < jbase || since > jend()) return null;
     const placed = new Map();
     for (let k = since - jbase; k < jlog.length; k++) {
       const [d, ref, was, present, , at] = jlog[k];
@@ -1712,8 +1792,57 @@ globalThis.WaffleJournal = (() => {
     if (tracked) for (const [item, i] of tracked) if (doc.items[i] !== item) return null;
     return new Map([...placed].sort((a, b) => a[1] - b[1]));
   }
+  // Extracts a provably top-level (depth-0) unescaped string "kind" without JSON.parse in the common case.
+  function kindOfVal(v) {
+    if (v?.table) return "textframe";
+    if (typeof v !== "string") return undefined;
+    let val = -1;
+    if (v.startsWith('{"kind":"')) val = 9;
+    else if (v.startsWith('{"id":"')) {
+      for (let i = 7; i < v.length; i++) {
+        const c = v.charCodeAt(i);
+        if (c === 92) break;
+        if (c === 34) {
+          if (v.startsWith(',"kind":"', i + 1)) val = i + 10;
+          break;
+        }
+      }
+    }
+    if (val >= 0) {
+      for (let j = val; j < v.length; j++) {
+        const c = v.charCodeAt(j);
+        if (c === 92) break;
+        if (c === 34) {
+          const next = v.charCodeAt(j + 1);
+          if (next === 44 || next === 125) return v.slice(val, j);
+          break;
+        }
+      }
+    }
+    return JSON.parse(v)?.kind;
+  }
+  // Previous kinds (by id at `since`) for items already in `entry.byId` whose kind changed since `since`.
+  // Returns null when every touched item kept its kind (the 99.99% case: zero Map allocations).
+  function oldKindsOf(doc, since, entry) {
+    let seen = null, out = null;
+    const multi = jlog.length - (since - jbase) > 1;
+    for (let k = since - jbase; k < jlog.length; k++) {
+      const [d, ref, was] = jlog[k];
+      if (d !== doc || was === undefined) continue;
+      let id = ref.id;
+      if (was?.table) id = was.id;
+      else if (typeof was === "string" && !hasSameId(was, id)) id = JSON.parse(was).id;
+      if (seen?.has(id)) continue;
+      const prev = entry.byId.get(id);
+      if (prev !== ref) continue;
+      if (multi) (seen ??= new Set()).add(id);
+      const oldKind = kindOfVal(was);
+      if (oldKind !== prev.kind) (out ??= new Map()).set(id, oldKind);
+    }
+    return out;
+  }
   // One demand-driven item projection for consumers of identities, counts and component membership:
-  // {byId, kinds, counts, parts, components, uses: definition id -> Map(part id -> part)}.
+  // {byId, counts, parts, components, uses: definition id -> Map(part id -> part)}.
   const itemProjections = new WeakMap();
   function documentItems(doc, project, version = documentVersions(doc, project, true)) {
     if (!version) return null;
@@ -1735,23 +1864,25 @@ globalThis.WaffleJournal = (() => {
         // An object under a label another bears: the objects under it are kept in the list's order (placedItemChanges).
         if (ordered) {
           const seen = new Set();
+          const clash = (k, id) => {
+            if (typeof k !== "string" || !k) return false;
+            const ids = entry.named.get(k);
+            if (seen.has(k) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(id))) return true;
+            seen.add(k); return false;
+          };
           for (const item of change.items.values()) {
-            for (const k of new Set([item.ref, item.name])) {
-              if (typeof k !== "string" || !k) continue;
-              const ids = entry.named.get(k);
-              if (seen.has(k) || ids && (ids.size > 1 || ids.size === 1 && !ids.has(item.id))) { ordered = false; break; }
-              seen.add(k);
-            }
-            if (!ordered) break;
+            const ref = item.ref, name = item.name;
+            if (clash(ref, item.id) || name !== ref && clash(name, item.id)) { ordered = false; break; }
           }
         }
       }
       if (ordered) {
-        for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+        const oldKinds = oldKindsOf(doc, since, entry);
+        for (const id of change.ids) updateProjection(entry, id, change.items.get(id), oldKinds);
         // Parts at the end of the list, in its order.
-        for (let k = end; k < doc.items.length; k++) { const item = doc.items[k]; if (item.kind === "part" && entry.parts.delete(item.id)) updateProjection(entry, item.id, item); }
-      } else if (!entry || !placedItemChanges(entry, doc)) {
-        entry = {project, source: doc.items, byId: new Map(), kinds: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
+        for (let k = end; k < doc.items.length; k++) { const item = doc.items[k]; if (item.kind === "part" && entry.parts.delete(item.id)) { entry.parts.set(item.id, item); entry.components = null; } }
+      } else if (!entry || !placedItemChanges(entry, doc, change)) {
+        entry = {project, source: doc.items, byId: new Map(), counts: new Map(), parts: new Map(), components: null, named: new Map(), labels: new Map(), defs: new Map(), uses: new Map()};
         for (const item of doc.items) updateProjection(entry, item.id, item);
         itemProjections.set(doc, entry);
       }
@@ -1764,11 +1895,10 @@ globalThis.WaffleJournal = (() => {
   // takes each changed object where it is. The list's order is kept among the parts (components) and among
   // the objects that bear one label (named), where it breaks a tie: those the change reached are put in it
   // again by their places in the shadow. Anything the shadow cannot place is read with the whole list (false).
-  function placedItemChanges(entry, doc) {
-    if (editing) return false;
-    const change = recordedChanges(doc, entry.version.seq);
-    if (!change.ids) return false;
-    for (const id of change.ids) updateProjection(entry, id, change.items.get(id));
+  function placedItemChanges(entry, doc, change = !editing && recordedChanges(doc, entry.version.seq)) {
+    if (editing || !change?.ids) return false;
+    const oldKinds = oldKindsOf(doc, entry.version.seq, entry);
+    for (const id of change.ids) updateProjection(entry, id, change.items.get(id), oldKinds);
     let parts = false, n;
     const node = () => { if (n === undefined) { const docs = root?.kids.get("documents"), k = docs?.t === "l" ? docs.refs.indexOf(doc) : -1; n = k >= 0 ? docs.vals[k]?.kids?.get("items") : null; if (n?.t !== "a") n = null; } return n; };
     // Objects in the list's order, or null.
@@ -1780,7 +1910,16 @@ globalThis.WaffleJournal = (() => {
     };
     for (const item of change.items.values()) {
       if (item.kind === "part") parts = true;
-      for (const k of entry.labels.get(item.id) || []) {
+      const lbl = entry.labels.get(item.id);
+      if (!lbl) continue;
+      if (typeof lbl === "string") {
+        const ids = entry.named.get(lbl);
+        if (ids && ids.size >= 2) {
+          const sorted = inOrder([...ids].map(id => entry.byId.get(id)));
+          if (!sorted) return false;
+          entry.named.set(lbl, new Set(sorted.map(i => i.id)));
+        }
+      } else for (const k of lbl) {
         const ids = entry.named.get(k);
         if (!ids || ids.size < 2) continue;
         const sorted = inOrder([...ids].map(id => entry.byId.get(id)));
@@ -1794,20 +1933,36 @@ globalThis.WaffleJournal = (() => {
     entry.parts = new Map(sorted.map(part => [part.id, part])); entry.components = null;
     return true;
   }
-  function updateProjection(entry, id, item) {
-    const before = entry.kinds.get(id), after = item?.kind;
+  function updateProjection(entry, id, item, oldKinds) {
+    const prev = entry.byId.get(id);
+    const before = prev ? (oldKinds?.has(id) ? oldKinds.get(id) : prev.kind) : undefined, after = item?.kind;
     if (before !== after) {
       if (before) entry.counts.set(before, entry.counts.get(before) - 1);
       if (after) entry.counts.set(after, (entry.counts.get(after) || 0) + 1);
     }
-    if (item) { entry.byId.set(id, item); entry.kinds.set(id, after); }
-    else { entry.byId.delete(id); entry.kinds.delete(id); }
+    if (item) entry.byId.set(id, item);
+    else entry.byId.delete(id);
     // named: the ids of the items that bear a designator or a name, by it (a rule scope that names a
     // component is bound through it and not by reading the list).
-    const labelled = entry.labels.get(id), now = item ? [item.ref, item.name].filter(v => typeof v === "string" && v) : [];
-    if (labelled) for (const k of labelled) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
-    if (now.length) { entry.labels.set(id, now); for (const k of now) { let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id); } }
-    else if (labelled) entry.labels.delete(id);
+    const labelled = entry.labels.get(id);
+    const ref = item && typeof item.ref === "string" && item.ref ? item.ref : "";
+    const name = item && typeof item.name === "string" && item.name && item.name !== ref ? item.name : "";
+    const sameLabel = typeof labelled === "string" && labelled === ref && !name;
+    if (!sameLabel) {
+      if (labelled !== undefined) {
+        if (typeof labelled === "string") { const s = entry.named.get(labelled); if (s && s.delete(id) && !s.size) entry.named.delete(labelled); }
+        else for (const k of labelled) { const s = entry.named.get(k); if (s && s.delete(id) && !s.size) entry.named.delete(k); }
+      }
+      if (ref && name) {
+        entry.labels.set(id, [ref, name]);
+        let s = entry.named.get(ref); if (!s) entry.named.set(ref, s = new Set()); s.add(id);
+        s = entry.named.get(name); if (!s) entry.named.set(name, s = new Set()); s.add(id);
+      } else if (ref || name) {
+        const k = ref || name;
+        entry.labels.set(id, k);
+        let s = entry.named.get(k); if (!s) entry.named.set(k, s = new Set()); s.add(id);
+      } else if (labelled !== undefined) entry.labels.delete(id);
+    }
     if (after === "part") { entry.parts.set(id, item); entry.components = null; }
     else if (entry.parts.delete(id)) entry.components = null;
     // The parts of each definition, by the definition each part was last seen with.
@@ -1930,6 +2085,7 @@ globalThis.WaffleJournal = (() => {
     index = new Map();
     if (dir > 0) for (const r of recs) { play(r, 1); stackEdit(r); }
     else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); stackEdit(recs[i]); }
+    trimJlog();
     index = new Map();
     if (held) {
       const came = new Set();
@@ -2048,6 +2204,7 @@ globalThis.WaffleJournal = (() => {
       else journal(r, 1);
       stackEdit(r);
     }
+    trimJlog();
     diskEpoch++;
     return out;
   }
@@ -2342,7 +2499,7 @@ globalThis.WaffleJournal = (() => {
     start: () => base, end, recordAt: pos => log[pos - base], records: (from = base, to = end()) => log.slice(from - base, to - base),
     cut: from => log.splice(from - base), dropFirst, prepend, extend, run, invert, elements, weigh, coppersOf, pourSizes, describe, read, changedDocuments, cursorAt,
     // The entries between two positions of the item journal, or null when it does not reach back that far.
-    position: jend, entries: (from, to) => from < floor ? null : jlog.slice(from - jbase, to - jbase),
+    position: jend, entries: (from, to) => from < jbase ? null : jlog.slice(from - jbase, to - jbase),
     node: () => root, shadowSerial, libraryRefs: () => root?.kids.get("library")?.refs || [], markLibraryShared() { const l = root?.kids.get("library"); if (l) l.shared = true; }, capture: (project, like) => build(project, "o", 0, "", null, like), shadowBytes: () => root ? contents(root) : 0, shadowGen: () => shadowGen, rootHash, prime,
     sync, syncTold, syncWaiting() { if (dirty || scope || owed) sync(); }, settleLater, hinted, addScope, compareAll, reconcile, noted: () => dirty || !!scope,
     // A mark was taken: what follows is an edit under way. / An undo or redo left the shadow equal to the live project.
@@ -2360,6 +2517,6 @@ globalThis.WaffleJournal = (() => {
     currentInstance: () => active,
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); }
   };
-  for (const k of Object.keys(active)) facade[k] = (...args) => active[k](...args);
+  for (const k of Object.keys(active)) facade[k] = (a, b, c, d, e) => active[k](a, b, c, d, e);
   return Object.freeze(facade);
 })();

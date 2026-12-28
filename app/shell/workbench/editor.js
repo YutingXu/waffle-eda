@@ -521,11 +521,12 @@
       saving:setFolderSaving,
       // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
       outside(run){
+        clearSelItemsCache();
         const {resume}=clearForEdit(undefined,{derived:true,disk:true});
-        try{return run();}finally{if(resume){refreshDefs();refresh();resume();navEmit("reread");}}
+        try{return run();}finally{clearSelItemsCache();if(resume){refreshDefs();refresh();resume();navEmit("reread");}}
       },
       // Disk edits invalidate the same pending commands and release checks as local edits.
-      updated(detail){if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
+      updated(detail){clearSelItemsCache();if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
         const schematic=detail?.kind==="schematic"||detail?.kind==="project"||detail?.kind==="library";
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
@@ -694,6 +695,7 @@
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
   // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
   const revive=(s,hint,way="rollback")=>{
+    clearSelItemsCache();
     if(UNDO&&s.project==null)return UNDO[way](s,hint);
     const was=JSON.parse(s.project);
     if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
@@ -1338,10 +1340,18 @@
     if(partCount.textContent!==count)partCount.textContent=count;
   }
   // Properties inspector controller (app/shell/workbench/inspector-host.js).
+  let selItemsCache=null,selItemsKey="",selItemsList=null;
+  const clearSelItemsCache=()=>{selItemsCache=null;selItemsKey="";selItemsList=null;};
   function selectedItems(ids=selectedIds){
-    const d=doc(),byId=ids.size?documentItems(d)?.byId:null,out=[];
+    const d=doc(),mine=ids===selectedIds,j=mine?journal():null;
+    const cacheable=mine&&!j?.unrecorded?.();
+    const key=cacheable?selectionVersion+"|"+revision+"|"+current+"|"+d.items.length+"|"+(j?.recordedVersion?.()??""):"";
+    if(cacheable&&key===selItemsKey&&selItemsList===d.items)return selItemsCache;
+    const byId=ids.size?documentItems(d)?.byId:null,out=[];
     if(byId)for(const id of ids){const i=byId.get(id);if(i)out.push(i);}
-    return out.length===ids.size?out:d.items.filter(i=>ids.has(i.id));
+    const res=out.length===ids.size?out:d.items.filter(i=>ids.has(i.id));
+    if(cacheable){selItemsCache=res;selItemsKey=key;selItemsList=d.items;}
+    return res;
   }
   // What the commands' needs (keymap.js SELECTION) read. The objects are kept until the selection or the document changes;
   // the rest is as it stands.
@@ -1349,8 +1359,15 @@
   function selectionFacts(){
     const key=[selectionVersion,revision,current].join("|");if(key===factsKey)return facts;
     const d=doc(),items=selectedItems();factsKey=key;
-    return facts={kind:d.kind,items,parts:items.filter(i=>i.kind==="part"),pours:items.filter(i=>i.kind==="polygon"&&!i.cutout),
-      unions:new Set(items.map(i=>i.unionId||(String(i.groupId).startsWith("union:")?i.groupId:""))),
+    const parts=[],pours=[],unions=new Set();
+    for(let k=0;k<items.length;k++){
+      const i=items[k];
+      if(i.kind==="part")parts.push(i);
+      else if(i.kind==="polygon"&&!i.cutout)pours.push(i);
+      const u=i.unionId||(typeof i.groupId==="string"&&i.groupId.startsWith("union:")?i.groupId:"");
+      unions.add(u);
+    }
+    return facts={kind:d.kind,items,parts,pours,unions,
       get primary(){return active();},get highlight(){return highlight;},get held(){return carrying()||!pcb()&&(!!drag||!!fieldSel||tool==="label");},
       get turns(){return canRotate(true);},
       // Why nothing selected on a sheet turns, and the component whose own text is selected.
