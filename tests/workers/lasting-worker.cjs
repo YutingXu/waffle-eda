@@ -214,7 +214,7 @@ require("../support/async-suite.cjs")(async () => {
     const one = {}, R = WaffleHoldings, {worker, faults, ios, alive} = make({busy: () => busy, holding: {bytes: () => 7, needed: () => needed, of: () => one}});
     const list = () => R.list().map(x => [x.id, x.bytes, x.state].join()), later = () => { R.look(performance.now() + R.WARM); return alive(); };
     assert.deepEqual(list(), []);
-    const a = worker.run("a"); await tick(); assert.deepEqual(list(), ["test,7,busy"]); await a;
+    const a = worker.run("a"); assert.deepEqual(list(), ["test,7,busy"]); await a;
     assert.deepEqual([list(), later()], [["test,7,needed"], 1]);
     needed = false; busy = true; assert.deepEqual([list(), later()], [["test,7,busy"], 1]);
     busy = false; const b = worker.run("b"); assert.equal(later(), 1, "one that was asked something stays"); await b;

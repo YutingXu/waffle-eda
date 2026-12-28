@@ -35,7 +35,7 @@
 if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
 globalThis.WaffleWorkerPool = (() => {
   // What fails in the background is kept over a restart, for the diagnostics report.
-  globalThis.WaffleDiagnostics?.follow(globalThis.WaffleFaults);
+  globalThis.WaffleDiagnostics?.follow?.(globalThis.WaffleFaults);
   const MAX_WORKERS = 8, IDLE_MS = 10000, EFFICIENT_WORKERS = 2, WATCHDOG_MS = 240000;
   /** @type {Map<string, any>} */
   const pools = new Map();

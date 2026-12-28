@@ -144,6 +144,7 @@ globalThis.WaffleLivePourClient = (() => {
       const still = request[4];
       if (!still()) return Promise.reject(moved());
       cancel();
+      held = {project:request[2], doc:request[0]};
       const asked = waiting = lasting.run(...request), over = () => {if (waiting === asked) waiting = null;}; // (it holds the board and the answer)
       asked.then(over, over);
       return asked;
@@ -521,12 +522,12 @@ globalThis.WaffleLivePourClient = (() => {
    *  again: when it is lost, what it was asked ends, and the pours' sessions are built again for the next edit.
    *    source()  its source text;  doc()  the board whose pours it holds;  needed()  as above;  lost()  what it held is gone;  retried()  as above
    *  -> {run(message, transfer, progress), clear() lets go of what it holds, close(), running, waiting, failed} */
-  function tiles({source, doc, needed, lost, retried}) {
+  function tiles({source, of, doc, needed, lost, retried}) {
     const waits = new Map();
     let worker = null, sequence = 0;
     const lasting = globalThis.WaffleJobHost.lasting({
       service:{id:"tiles", owner:"pcb-pours", recovery:"discard", restarts:1, name:"pour preview worker", says:t("faults.tiles"), retried},
-      holding:{bytes:() => 2e6 + 2 * copperSize(doc()), needed}, silenceMs:() => TIMEOUT_MS,
+      holding:{of, bytes:() => 2e6 + 2 * copperSize(doc()), needed}, silenceMs:() => TIMEOUT_MS,
       start(heard, gone) {
         const opened = WaffleWorkerPool.blobWorker(source());
         if (!opened) throw Error("The pour preview worker could not start.");

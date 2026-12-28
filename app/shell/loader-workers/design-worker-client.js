@@ -156,14 +156,14 @@ globalThis.WaffleDesignWorker = (() => {
   }
 
   function client(host) {
-    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
+    let worker=null, mirror=null, filling=null, heldProject=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
     const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
     // The worker and its copy of the design are let go by the rule of WaffleHoldings, and replaced when they are lost;
     // the next request sends the design again. A warm that waits for its delay needs them. (bytes: fitted to designs of 400,
     // 24,000 and 72,000 objects.)
-    const mirrored=()=>(filling || mirror)?.where.project;
+    const mirrored=()=>(filling || mirror)?.where.project || heldProject;
     const service=G.WaffleJobHost.lasting({
       service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker",
         says:t("faults.design")},
@@ -215,7 +215,7 @@ globalThis.WaffleDesignWorker = (() => {
         ended=error || abort();
         opened.terminate();
         if (mirror) kept={where:mirror.where,generation:mirror.generation};
-        worker=null;mirror=null;filling=null;
+        worker=null;mirror=null;filling=null;heldProject=null;
         warmedKeys.clear();
         // (Under a new number: what is still on its way for the old one says nothing.)
         for (const job of [...jobs.values()]) if (job.refuse) {
@@ -289,7 +289,7 @@ globalThis.WaffleDesignWorker = (() => {
       return next;
     }
     // Nothing asked of the design that was shown is answered. (Another project's worker is let go: WaffleHoldings.shown.)
-    host.on?.("replace",()=>{epoch++;cancelWarm();warmedKeys.clear();kept=null;for (const job of jobs.values()) cancel(job);});
+    host.on?.("replace",detail=>{epoch++;cancelWarm();warmedKeys.clear();kept=null;for (const job of jobs.values()) cancel(job);if (!detail?.sameProject && !worker) service.close();});
     host.on?.("folder-owner",()=>{epoch++;cancelWarm();warmedKeys.clear();for (const job of jobs.values()) cancel(job);});
     host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values())
       if (!same(job.where,position(host,epoch),job.copper) || job.isCurrent?.()===false) cancel(job);});
@@ -314,6 +314,7 @@ globalThis.WaffleDesignWorker = (() => {
     function run(operation,args,{signal,isCurrent,onProgress,coalesce}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
+      heldProject=where.project;
       const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation), stop=()=>cancel(job);
       const job={id:++sequence,where,operation,copper:readsCopper(operation),args,coalesce,isCurrent,onProgress,span,drop:null,answer:null,refuse:null};
       jobs.set(job.id,job);

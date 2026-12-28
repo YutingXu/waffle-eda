@@ -326,7 +326,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
-    if (resetProject) { sessions.clear(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
+    if (resetProject) { for (const s of sessions.values()) if (s.worker && !s.worker.running()) s.worker.close(); sessions.clear(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
     restoreDrag();
     manual?.cancel?.();
     clearPublished(null);

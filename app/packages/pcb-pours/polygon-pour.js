@@ -11702,9 +11702,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(project===owner)return;
       owner=project;
       forgetTilePreview();
+      textDigests.clear();textDigestChars=0;
       stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.failed=null;
       cancelDragSpec("replace",false);
-      live.client?.cancel();cancelExact();
+      if(live.client?.running?.())live.client.cancel();else live.client?.close();cancelExact();
       specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
       clearTimeout(live.timer);live.timer=null;live.again=false;
       known.clear();noteKnown();
@@ -12111,7 +12112,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // (Here, not where the first request is made: they are kept, and would hold its board.)
   const retryRefill=()=>{live.failed=live.cache=null;schedule();};
-  const TILE_SERVICE={source:tileWorkerSource,doc:()=>tiles.state?.doc,needed:()=>!!(tiles.state||tiles.building),lost(){tiles.state=null;},
+  const TILE_SERVICE={source:tileWorkerSource,of:()=>(tiles.state||tiles.building)?.project,doc:()=>tiles.state?.doc,needed:()=>!!(tiles.state||tiles.building),lost(){tiles.state=null;},
     retried(){const H=live.host;if(canMirrorBoard(H?.doc?.(),H?.project?.()))warmMirrorTiles(H);else tileSchedule();}};
   const liveClient=()=>globalThis.WaffleLivePourClient||globalThis.WaffleLazy.need("WaffleLivePourClient");
   // Send one message to the tile engine: its worker, or this thread in a host that has none (Node). Resolves with
@@ -12568,7 +12569,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!polygons(doc).length||!tileUse(doc).kept||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
     const defs=H.defs(),rev=revisionOf(H),options={project:H.project?.()};
     const J=journalOf(),at=(J?.recordedChanges?.(doc)??J?.changed?.(doc))?.seq,outer=J?.outer?.();
-    const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc};
+    const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc,project:options.project};
     const draft=H.drag?.()?.before;
     tiles.building=token;
     const ownsBuild=()=>tiles.building===token;
