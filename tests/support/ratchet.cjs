@@ -1,8 +1,8 @@
 "use strict";
 // Ratchet baselines for the static checks over app/ (tests/core/module-closure.cjs,
 // tests/core/silent-fallbacks.cjs, tests/core/guarded-edits.cjs, tests/core/code-size.cjs,
-// tests/core/layer-direction.cjs and tests/core/headless-code.cjs): known cases counted per key in a JSON file {comment, counts}, which may only shrink.
-//   node tests/support/ratchet.cjs [--since-main] [--update] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs
+// tests/core/layer-direction.cjs, tests/core/kernel-levels.cjs and tests/core/headless-code.cjs): known cases counted per key in a JSON file {comment, counts}, which may only shrink.
+//   node tests/support/ratchet.cjs [--since-main] [--update] tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs
 // runs the checks in one process, so app/ is parsed once, and reports every failure. With --since-main
 // (scripts/ci-local.sh static) it first compares each check's baseline with the one where this branch
 // left origin/main. --update lowers the counts that fell; it never raises one, and a new case still fails.
@@ -80,7 +80,7 @@ function grown(file) {
 }
 
 // The failure for counts that fell: one line with the command that writes the smaller baseline, then the keys.
-const CORE = "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/headless-code.cjs";
+const CORE = "tests/core/module-closure.cjs tests/core/silent-fallbacks.cjs tests/core/guarded-edits.cjs tests/core/code-size.cjs tests/core/layer-direction.cjs tests/core/kernel-levels.cjs tests/core/headless-code.cjs";
 const lower = (fallen, checks = CORE) => fallen.length + " count(s) fell below the baseline (cases were fixed): run node tests/support/ratchet.cjs --update " +
   checks + " and commit the smaller baseline; --update only lowers counts.\n" + fallen.join("\n");
 

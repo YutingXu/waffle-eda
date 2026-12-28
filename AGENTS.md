@@ -44,7 +44,7 @@ The kernel has eight levels. **Calls go down or stay on the level, never up.**
 | Level | Name | Holds | Where |
 |---|---|---|---|
 | 7 | Calls | The API for extensions, scripts and MCP | `runtime/` (API and extension worker) |
-| 6 | Services | Session, findings, work after an edit, jobs, crash recovery, what is held in memory | `jobs/`, `faults/`, `findings/`, rest of `runtime/` |
+| 6 | Services | Session, findings, work after an edit, jobs, crash recovery, what is held in memory | `jobs/`, `faults/`, `findings/`, `holdings/`, rest of `runtime/` |
 | 5 | Commit | The one way to change a design: permission, change, locks, followers, revision, undo record. Proposals and collaboration order | `transactions/`, `collab/`, `model/board-edit.js` |
 | 4 | Format | Files, saved revisions, which boards a project selects | `format2/`, `model/revision-store.js`, `model/project-selection.js` |
 | 3 | Meaning | Geometry, copper, hierarchy, signals, net ties | `geometry/`, `model/{hierarchy,signals,net-ties}.js` |
@@ -104,7 +104,7 @@ Before you hand over, merge current `main` into the branch and run on the result
 ```sh
 python3 scripts/prepare-assets.py             # first, in a new checkout
 sh scripts/typecheck.sh
-node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,headless-code}.cjs
+node tests/support/ratchet.cjs --since-main tests/core/{module-closure,silent-fallbacks,guarded-edits,code-size,layer-direction,kernel-levels,headless-code}.cjs
 python3 -B tests/maintenance/single-owner.py
 ```
 

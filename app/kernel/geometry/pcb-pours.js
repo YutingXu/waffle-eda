@@ -1092,9 +1092,9 @@ globalThis.WafflePCBPours=(()=>{
       try{
         const runs=new Map();
         for(const [list,side] of [[g.old,0],[g.now,1]])for(const r of list){
-          const t=table(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
+          const t=table(r),heldArcs=!!heldField(r,"arcs"),plainArcs=!heldArcs&&r.arcs?.length?r.arcs:null;
           t.runs.forEach((run,j)=>{
-            const rk=!plainArcs&&run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
+            const rk=heldArcs&&run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
             let l=runs.get(rk);if(!l)runs.set(rk,l=[]);
             const twin=l.findIndex(x=>x.side!==side);
             if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,j});

@@ -119,30 +119,46 @@ function coldRings(r) {
   assert.equal(at, b.length);
   return out;
 }
-// copperChange as first written (pcb-pours.js before runs): rings from the stored words, compared word by word.
+// copperChange as first written (pcb-pours.js before runs, plus true arcs): rings from the stored words, compared word by word.
 function changeOracle(before, after) {
   const key = r => (r.polygon ?? "") + "\u0000" + r.layer + "\u0000" + (r.net || ""), groups = new Map();
   const kept = new Set(before || []), group = k => { let g = groups.get(k); if (!g) groups.set(k, g = {old: [], now: []}); return g; };
+  const sameArcs = (a, b) => a === b || !(a?.length) && !(b?.length) || !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
   const fresh = [];
   for (const r of after || []) if (kept.has(r)) kept.delete(r); else fresh.push(r);
   for (const r of kept) group(key(r)).old.push(r);
-  for (const r of fresh) { const g = group(key(r)), i = g.old.findIndex(o => o.count === r.count && o.data === r.data); if (i >= 0) g.old.splice(i, 1); else g.now.push(r); }
-  const words = r => { const b = Buffer.from(r.data, "base64"), w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)), out = []; let at = 0;
-    for (let k = 0; k < r.count; k++) { const n = w[at]; out.push({w: w.subarray(at + 1, at + 1 + 4 * n), role: k ? 1 : 0, ring: coldRings({data: r.data, count: r.count})[k]}); at += 1 + 4 * n; } return out; };
+  for (const r of fresh) { const g = group(key(r)), i = g.old.findIndex(o => o.count === r.count && o.data === r.data && sameArcs(o.arcs, r.arcs)); if (i >= 0) g.old.splice(i, 1); else g.now.push(r); }
+  const words = r => {
+    const b = Buffer.from(r.data, "base64"), w = new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    const decoded = coldRings({data: r.data, count: r.count}), byRing = new Map(), out = [];
+    if (r.arcs?.length) for (let j = 0; j + 4 < r.arcs.length; j += 5) {
+      const ri = r.arcs[j]; let l = byRing.get(ri); if (!l) byRing.set(ri, l = []);
+      l.push(r.arcs[j + 1], r.arcs[j + 2], r.arcs[j + 3], r.arcs[j + 4]);
+    }
+    let at = 0;
+    for (let k = 0; k < r.count; k++) { const n = w[at]; out.push({w: w.subarray(at + 1, at + 1 + 4 * n), role: k ? 1 : 0, ring: decoded[k], arcs: byRing.get(k) || null}); at += 1 + 4 * n; }
+    return out;
+  };
   const changes = [];
+  const tally = (m, id, v) => { const y = m.get(id); if (y && y.side !== v.side && y.n) { y.n--; if (!y.n) m.delete(id); } else if (y && y.side === v.side) y.n++; else m.set(id, v); };
   for (const g of groups.values()) {
     if (!g.old.length && !g.now.length) continue;
     const rings = [];
     for (const [list, side] of [[g.old, 0], [g.now, 1]]) for (const r of list) for (const e of words(r)) {
-      const twin = rings.findIndex(x => x.side !== side && x.role === e.role && x.w.length === e.w.length && x.w.every((v, i) => v === e.w[i]));
+      const twin = rings.findIndex(x => x.side !== side && x.role === e.role && x.w.length === e.w.length && x.w.every((v, i) => v === e.w[i]) && sameArcs(x.arcs, e.arcs));
       if (twin >= 0) rings.splice(twin, 1); else rings.push({...e, side});
     }
-    const edges = new Map();
-    for (const x of rings) { const n = x.ring.length >> 1; for (let i = 0; i < n; i++) { const j = (i + 1) % n, e = [x.ring[2 * i], x.ring[2 * i + 1], x.ring[2 * j], x.ring[2 * j + 1]], id = x.role + ":" + e.join(","), y = edges.get(id);
-      if (y && y.side !== x.side && y.n) { y.n--; if (!y.n) edges.delete(id); } else if (y && y.side === x.side) y.n++; else edges.set(id, {e, side: x.side, n: 1}); } }
-    if (!edges.size) continue;
+    const edges = new Map(), arcEdges = new Map();
+    for (const x of rings) {
+      const n = x.ring.length >> 1;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n, e = [x.ring[2 * i], x.ring[2 * i + 1], x.ring[2 * j], x.ring[2 * j + 1]]; tally(edges, x.role + ":" + e.join(","), {e, side: x.side, n: 1}); }
+      if (x.arcs) for (let j = 0; j + 3 < x.arcs.length; j += 4) { const i0 = x.arcs[j] % n, i1 = x.arcs[j + 1] % n, cx = x.arcs[j + 2], cy = x.arcs[j + 3], ax = x.ring[2 * i0], ay = x.ring[2 * i0 + 1]; tally(arcEdges, x.role + ":" + ax + "," + ay + "," + x.ring[2 * i1] + "," + x.ring[2 * i1 + 1] + "," + cx + "," + cy, {ax, ay, cx, cy, side: x.side, n: 1}); }
+    }
+    if (!edges.size && !arcEdges.size) continue;
     const s = g.now[0] || g.old[0], out = {polygon: s.polygon ?? null, layer: s.layer, net: s.net || "", boxes: []};
+    for (const {ax, ay, cx, cy} of arcEdges.values()) { const rad = Math.hypot(ax - cx, ay - cy); out.boxes.push([cx - rad, cy - rad, cx + rad, cy + rad]); }
     changes.push(out);
+    if (!edges.size) continue;
     if (edges.size > 20000) { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const {e} of edges.values()) { b[0] = Math.min(b[0], e[0], e[2]); b[1] = Math.min(b[1], e[1], e[3]); b[2] = Math.max(b[2], e[0], e[2]); b[3] = Math.max(b[3], e[1], e[3]); } out.boxes.push(b); continue; }
     const parent = new Map(), find = v => { let r = v; while (parent.get(r) !== r) r = parent.get(r); return r; };
     const vertex = (x, y) => { const id = x + "," + y; if (!parent.has(id)) parent.set(id, id); return id; };
@@ -498,6 +514,27 @@ await test("a region edited in place after a view was taken leaves its damage un
   const renamed = D.view(list);
   assert.equal(C.copperChange([a], [a]).same, true);
   assert.deepEqual([...D.viewDamage(renamed, D.view(list), 10)], []);
+});
+await test("copperChange and its oracle agree when only true arcs change", async () => {
+  if (!engine) return;
+  const ring = [[0, 0], [4, 0], [4, 4], [0, 4]];
+  const plain = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: []});
+  const withArc = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  const got = C.copperChange([plain], [withArc]), exp = changeOracle([plain], [withArc]);
+  assert.equal(got.same, false);
+  assert.equal(canonBoxes(got), canonBoxes(exp));
+  assert.equal(canonBoxes(C.copperChange([{...plain}], [{...withArc}])), canonBoxes(exp));
+  assert.equal(C.copperChange([withArc], [C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]})]).same, true);
+  // Clearing or deleting .arcs in place on a run-held region must still report the arc removal.
+  const cleared = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  cleared.arcs = [];
+  const deleted = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  delete deleted.arcs;
+  assert.equal(canonBoxes(C.copperChange([withArc], [cleared])), canonBoxes(changeOracle([withArc], [cleared])));
+  assert.equal(C.copperChange([withArc], [cleared]).same, false);
+  assert.equal(canonBoxes(C.copperChange([withArc], [deleted])), canonBoxes(changeOracle([withArc], [deleted])));
+  assert.equal(C.copperChange([withArc], [deleted]).same, false);
+  assert.equal(C.copperChange([plain], [cleared]).same, true);
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));
