@@ -214,14 +214,46 @@
   // solves, the long part, go to SOLVERS workers, each solve key homed on one that keeps its solved
   // components between refills (polygon-pour.js stickySolveSource). Without nested workers (or with
   // too few cores) the pours are solved here one after another.
-  const SOLVERS = 6;
+  const SOLVERS = 4;
   // What the area sessions the mirror keeps between refills may hold, in bytes (polygon-pour.js
   // sessionBytes, boundSessions). It has to hold the pours one edit refills: with less, each edit
   // drops the sessions the next one needs and prepares those pours in full again, which takes longer
-  // and leaves more garbage than keeping them. A dense board with planes on many layers needs most of
-  // this for one edit. Where the pours of an edit need more, the largest that fit are kept.
-  const SESSION_BYTES = 320 * 1048576;
-  let solvers = null, solverStats = null, nested = null;
+  // and leaves more garbage than keeping them. Where the pours of an edit need more, the largest
+  // that fit are kept.
+  const SESSION_BYTES = 192 * 1048576;
+  // Nested solve workers and warm pour sessions retire after this much idle time without a refill
+  // (matching WaffleHoldings.WARM), returning their heaps and WASM memory while the board mirror stays warm.
+  const IDLE_SOLVER_MS = 30000, SOLVER_BASE_BYTES = 8 * 1048576;
+  let solvers = null, solverStats = null, nested = null, restTimer = null;
+  function cancelRest() { if (restTimer !== null) { clearTimeout(restTimer); restTimer = null; } }
+  function cacheMemoryBytes() {
+    let bytes = 0;
+    if (area?.sessions) for (const s of area.sessions.values()) bytes += s.bytes || 0;
+    if (solvers) bytes += solvers.bytes();
+    return bytes;
+  }
+  function releaseCache(notify = true) {
+    cancelRest();
+    area?.sessions.clear();
+    components.clear();
+    if (solvers) { solvers.close(); solvers = null; }
+    if (area) area.dirtyBoxes = null;
+    carried = mirrorSignatures = boardText = null;
+    G.WafflePolygonPour?._internal?.releaseAreaCaches?.();
+    const pours = project?.documents?.[board]?.pcbDrawing?.pours;
+    if (pours?.length) G.WafflePCBPours?.release?.(pours, []);
+    if (notify) G.postMessage({type:"memory", cacheBytes:0});
+  }
+  function scheduleRest() {
+    cancelRest();
+    if (typeof setTimeout !== "function") return;
+    if (!solvers && !area?.sessions.size && !components.size) return;
+    restTimer = setTimeout(() => {
+      restTimer = null;
+      if (!running && !queue.length) releaseCache(true);
+    }, IDLE_SOLVER_MS);
+    restTimer?.unref?.();
+  }
   // WebKit on file:// exposes Worker inside a Blob worker, but refuses to start nested Blob workers (onerror
   // with no message). Probe once before handing a pour's solve to the nested pool.
   function canNest() {
@@ -257,23 +289,25 @@
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
       let sequence = 0, dead = false;
-      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); try { slot.w.terminate(); } catch { /* gone */ } };
+      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); slot.bytes = 0; if (slot.w) { slot.w.onmessage = slot.w.onerror = null; try { slot.w.terminate(); } catch { /* gone */ } } };
       // A worker that fails takes the pool with it: solves still asked of it fail at once, and the next
       // refill solves here again.
-      const lost = () => { dead = true; for (const slot of slots) stop(slot); solvers = false; };
+      const lost = () => { if (dead) return; dead = true; for (const slot of slots) stop(slot); try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ } solvers = false; };
       const start = slot => {
         const w = slot.w = new G.Worker(url), jobs = slot.jobs;
+        slot.bytes = 0;
         w.onmessage = e => {
           const job = jobs.get(e.data.id);
           if (!job) return;
           jobs.delete(e.data.id);
+          if (typeof e.data.bytes === "number") slot.bytes = e.data.bytes;
           if (job.at && typeof e.data.ms === "number") learn(job.at, e.data.ms, !!e.data.cold);
           if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
           if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
         };
         w.onerror = e => { e?.preventDefault?.(); lost(); };
       };
-      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), load:0, began:0, expect:0}; start(slot); return slot; });
+      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), load:0, began:0, expect:0, bytes:0}; start(slot); return slot; });
       // Each solve key (a pour's stage) keeps the worker it was first given, where its cache is: the
       // one then carrying the least, by the shapes of the tasks of its keys. A task of no key goes to
       // the worker with the fewest solves waiting. What a key's solve costs is learnt from its worker's
@@ -328,6 +362,13 @@
           const keep = new Set(ids);
           for (const [key, at] of home) if (!keep.has(key.slice(0, key.lastIndexOf(":")))) { at.slot.load -= at.weight; home.delete(key); }
           for (const slot of slots) slot.w.postMessage({keep:ids});
+        },
+        bytes() { return dead ? 0 : slots.reduce((sum, s) => sum + SOLVER_BASE_BYTES + s.bytes, 0); },
+        close() {
+          if (dead) return;
+          dead = true; home.clear();
+          for (const slot of slots) stop(slot);
+          try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ }
         }
       };
     } catch { solvers = false; }
@@ -434,7 +475,9 @@
     }
   }
   function commitDrawing(d, drawing, stamp) {
+    const previous = d.pcbDrawing?.pours;
     d.pcbDrawing = drawing;
+    if (previous?.length) G.WafflePCBPours?.release?.(previous, drawing?.pours || []);
     if (stamp) d.sourcePourSignature = stamp;
     else delete d.sourcePourSignature;
   }
@@ -543,14 +586,14 @@
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
     // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
-    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, signed:G.WaffleLayers.signed.pairs()}); return;}
+    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, cacheBytes:cacheMemoryBytes(), signed:G.WaffleLayers.signed.pairs()}); return;}
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
-      // Components of pours the board no longer has.
-      const pours = new Set();
-      for (const item of doc.items) if (item.kind === "polygon") pours.add(item.id);
-      for (const key of components.keys()) if (!pours.has(key.slice(0, key.lastIndexOf(":")))) components.delete(key);
-      if (solvers) solvers.keep([...pours]);
+      // Keep cached components only for pours retained in the active working set (area.sessions + refilled).
+      const active = new Set(area.sessions.keys());
+      for (const pid of value.ids || []) active.add(pid);
+      for (const key of components.keys()) if (!active.has(key.slice(0, key.lastIndexOf(":")))) components.delete(key);
+      if (solvers) solvers.keep([...active]);
     }
     const {drawing, ...result} = value;
     if (result.stats) result.stats.components = windowed;
@@ -558,7 +601,7 @@
       pending = {id, drawing, stamp:result.stamp};
       streamDrawing(id, doc, drawing, result, null);
     }
-    G.postMessage({type:"result", id, result, signed:G.WaffleLayers.signed.pairs()});
+    G.postMessage({type:"result", id, result, cacheBytes:cacheMemoryBytes(), signed:G.WaffleLayers.signed.pairs()});
   }
 
   async function run() {
@@ -570,8 +613,8 @@
         load();
         if (open && m.type !== "field") seal();
         G.WaffleLayers?.signed.take(m.signed);
-        if (m.type === "reset") reset(m);
-        else if (m.type === "release") area?.sessions.clear();
+        if (m.type === "reset") { cancelRest(); reset(m); }
+        else if (m.type === "release") releaseCache(true);
         else if (m.type === "document") {
           const {fields, drawing} = m;
           incoming = specPending = null;
@@ -687,12 +730,14 @@
           // An editor that reads finding tables (m.tables) gets the lists as tables, their streams transferred.
           if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result,signed:G.WaffleLayers.signed.pairs()}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
         } else if (m.type === "refill") {
+          cancelRest();
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);
           else {forget();area.dirtyBoxes = null;carried = specPending = null;}
           running = 0;
           cancelled.delete(m.id);
         } else if (m.type === "speculateRefill") {
+          cancelRest();
           running = m.id;
           if (!cancelled.has(m.id)) await speculateRefill(m);
           running = 0;
@@ -727,10 +772,11 @@
       }
     }
     busy = false;
+    scheduleRest();
   }
   G.onmessage = ({data}) => {
     if (data.type === "cancel") {
       if (running === data.id || queue.some(m => m.id === data.id && (m.type === "refill" || m.type === "drc" || m.type === "speculateRefill"))) cancelled.add(data.id);
-    } else {queue.push(data);run();}
+    } else {cancelRest();queue.push(data);run();}
   };
 })();

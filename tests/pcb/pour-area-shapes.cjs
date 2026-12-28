@@ -218,7 +218,7 @@ require("../support/async-suite.cjs")(async () => {
   };
   const box = id => I.itemBox(doc.items.find(i => i.id === id), defs);
   const edit = async (label, id, next) => { const b = box(id), k = doc.items.findIndex(i => i.id === id); doc.items[k] = {...doc.items[k], ...next}; return refill(label, [id], [b, box(id)]); };
-  const shapesOf = () => { const all = new Map(); for (const [id, s] of area.sessions) for (const [row, rec] of s.prepared.sources) for (const e of rec.shapes) if (e instanceof C.KeptShape) all.set(e, id + "/" + row); return all; };
+  const shapesOf = () => { const all = new Map(); for (const [id, s] of area.sessions) for (const [row, rec] of s.prepared.sources) { const list = rec.shapes || (rec.ns ? s.prepared.kept.task.shapes.slice(rec.inputAt, rec.inputAt + rec.ns) : []); for (const e of list) if (e instanceof C.KeptShape) all.set(e, id + "/" + row); } return all; };
   // The kept shapes that hold an array of their ring (none is long, and the outlines are of no row).
   const viewed = () => [...shapesOf()].filter(([e]) => e.r).map(([, name]) => name);
   const words = e => [e.n, ...e.ring, ...e.tags || []].join();
@@ -270,5 +270,34 @@ require("../support/async-suite.cjs")(async () => {
   first.clear();
   for (let k = 0; k < 4; k++) { await new Promise(done => setImmediate(done)); gc(); }
   assert.equal(gone.filter(w => w.deref()).length, 0, "nothing holds a shape an edit replaced");
+
+  // Regression: previous.sources offsets must never be mutated in place across a gatherScale !== S
+  // retry or a gatherScale === null (deferScale / clearanceFor) pass with thermal-relief spokes.
+  const qBefore = area.sessions.get("q").prepared;
+  const g2Snap = {...qBefore.sources.get("g2")};
+  assert.equal(g2Snap.shapes, null, "compact thermal pad record starts without a shapes array");
+  assert.ok(g2Snap.ns > 0 && g2Snap.na > 0 && g2Snap.nk > 0, "thermal pad record has shapes, anchors and spokes");
+  // 1) Force deferScale = true (gatherScale === null) while reusing compact previous.sources (with
+  //    an earlier item removed so offsets shift), then reuse that resulting preparation again.
+  const removedItem = doc.items.find(i => i.id === "v100");
+  const removedIdx = doc.items.indexOf(removedItem);
+  doc.items.splice(removedIdx, 1);
+  const qPoly = doc.items.find(i => i.id === "q");
+  const runPrep = (prev, defer) => { const g = I.prepareSteps(doc, defs, qPoly, {project, area, areaPrevious: prev}, defer); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  area.dirtyBoxes = [I.itemBox(removedItem, defs)]; area.changedItems = new Set(["v100"]); area.narrowed = false;
+  const deferredJob = runPrep(qBefore, true);
+  assert.deepEqual(qBefore.sources.get("g2"), g2Snap, "deferScale pass does not mutate previous.sources in place");
+  const g2Deferred = deferredJob.areaPrepared.sources.get("g2");
+  assert.ok(Array.isArray(g2Deferred.shapes) && g2Deferred.shapes.length === g2Snap.ns, "deferred pass snapshots shapes onto the new record");
+  const afterDeferred = runPrep(deferredJob.areaPrepared, false);
+  assert.equal(afterDeferred.task.shapes.length, deferredJob.task.shapes.length, "reusing deferred preparation keeps all shapes");
+  assert.equal(afterDeferred.spokes.rings.length, deferredJob.spokes.rings.length, "reusing deferred preparation keeps all spokes");
+  // 2) Trigger a real gatherScale !== S retry (extent > LIMIT / 1e5 = 167.8 mm) via a long track
+  //    crossing the pour after removing an earlier item, and verify exact copper equivalence + untouched previous.sources.
+  const farTrack = {id: "long_far", kind: "track", layer: "Top", net: "SIG", width: 0.5, points: [[30, 30], [230, 30]]};
+  doc.items.push(farTrack);
+  await refill("scale retry", ["v100", "long_far"], [I.itemBox(removedItem, defs), I.itemBox(farTrack, defs)]);
+  assert.deepEqual(qBefore.sources.get("g2"), g2Snap, "gatherScale !== S retry does not mutate previous.sources in place");
+  assert.ok(area.sessions.get("q").prepared.S < 1e5, "long track triggered coarse scale retry (S < 1e5)");
   console.log("PASS pour-area-shapes: kept shapes read as they were packed, and what is remembered of one goes with it");
 });
