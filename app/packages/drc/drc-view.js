@@ -380,14 +380,16 @@ globalThis.WaffleDRCView = (() => {
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
     bindProject();
-    const request = {id:operation, doc:d};
+    const owner = host, project = owner.project(), here = () => host === owner && owner.project() === project;
+    const request = {id:operation, doc:d, stays:here}, cancelled = () => Object.assign(Error("Cancelled"), {cancelled:true});
     const start = async () => {
-      // (As a Manual DRC: the stamp then keeps its form. The journal that arrives during the check would end it.)
-      if (!globalThis.WaffleJournal) await WaffleLazy.need("WaffleJournal");
-      if (!boardVersion(d)) WaffleJournal.sync(host.project());
-      const owner = host, project = owner.project(), at = authored(d);
-      request.stays = () => host === owner && owner.project() === project && at === authored(d);
       try {
+        // (As a Manual DRC: the stamp then keeps its form. The journal that arrives during the check would end it.)
+        if (!globalThis.WaffleJournal) await WaffleLazy.need("WaffleJournal");
+        if (manual !== request || !here()) throw cancelled();
+        if (!boardVersion(d)) WaffleJournal.sync(project);
+        const at = authored(d);
+        request.stays = () => here() && at === authored(d);
         for (let tries = 0;; tries++) {
           try {return await workerCheck(d, operation, options(), () => manual === request);}
           catch (error) {if (!error.cancelled || tries === 2 || manual !== request || !request.stays()) throw error;}   // silent: asked again
@@ -397,7 +399,7 @@ globalThis.WaffleDRCView = (() => {
         if (enabled) schedule();
       }
     };
-    return {done:inTurn(request, start, () => {throw Object.assign(Error("Cancelled"), {cancelled:true});}), cancel:() => end(request)};
+    return {done:inTurn(request, start, () => {throw cancelled();}), cancel:() => end(request)};
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);

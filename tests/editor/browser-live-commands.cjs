@@ -329,7 +329,7 @@ module.exports = async function liveCommands(browser) {
   const loading = async command => {
     // (Duplicate finds out what it needs as it runs.)
     const names = await inPage(a => [a === "duplicate" ? "WafflePastePlan" : WaffleLazy.forAction(a, "pcb")].flat().filter(n => n && globalThis[n] == null), command);
-    assert.ok(names.length, "control: " + command + " has code to load"); await slow(...names); await act(command); assert.equal(await status(), "Loading…", "control: it loads");
+    assert.ok(names.length, "control: " + command + " has code to load"); await slow(...names); await act(command); assert.match(await status(), /^(?:Loading|Checking)…$/, "control: it loads");
     return async () => { for (const n of names) await loaded(n); await wait(200); };
   };
   const pull = async (from, to) => { await move(from); await page.mouse.down(); await move([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]); await move(to); };
@@ -350,6 +350,14 @@ module.exports = async function liveCommands(browser) {
       const points = () => inPage(() => JSON.stringify(WaffleNavHost.doc().items.map(i => i.points || [i.x, i.y]))), before = await points();
       await page.mouse.up(); await wait(150); if (state === "move") assert.notDeepEqual((await item("r1")).slice(0, 2), [10, 10], "it landed"); else assert.notEqual(await points(), before, "it landed");
     }
+  });
+  // A window opens beside such a move, whose part stays in the hand. A check, which would wait for its end, puts it back.
+  for (const [command, puts, shown] of [["logo", false, () => T.dialog()], ["symbol-wizard", false, () => T.dialog()], ["drc", true, () => /rule violation/.test(T.status())]]) await check(command + " that loads " + (puts ? "puts back" : "leaves") + " a move begun meanwhile", async () => {
+    await fresh(); await inPage(() => T.setup("pcb")); const arrive = await loading(command); await pull([10, 10], [14, 14]);
+    const held = await item("r1"); assert.notDeepEqual(held, [10, 10, 0], "control: it is held elsewhere");
+    await arrive(); await page.waitForFunction(shown).catch(async () => { throw Error("it did not start: " + await status()); });
+    assert.deepEqual([await inPage(() => !!WaffleNavHost.drag()?.before), await item("r1")], puts ? [false, [10, 10, 0]] : [true, held]);
+    await page.mouse.up();
   });
   // (A drag that is over, or that was held when the command was asked, takes nothing from it.)
   const STARTED = {"lasso-select":() => T.modes().includes("lasso"), "view-3d":() => WaffleNavHost.in3D(), duplicate:() => WaffleNavHost.tool() === "paste"};
