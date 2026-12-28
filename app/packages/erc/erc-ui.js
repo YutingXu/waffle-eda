@@ -30,6 +30,7 @@ globalThis.WaffleERCUI = (() => {
         return compile(ctx, snapshot);
       }).catch(e => { if (e.name !== "AbortError") ctx.info?.(e.message); });
     }
+    live?.putMoveBack?.();
     let result;
     try {result = run(project, {cache:new WeakMap(), calculationSnapshot});}
     catch (error) {ctx.info?.("Compile failed: " + error.message); throw error;}

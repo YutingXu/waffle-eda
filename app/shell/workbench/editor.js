@@ -2496,10 +2496,11 @@
       preview:p=>{fencePreview=p&&{...p,unit:unit()};draw();},select:target.whileCurrent(selectItems)});
   }
   function selectItems(ids){assignSelection(ids);inspect();syncTools();draw();}
-  // For a command that reads the finished design. One that comes late leaves the tool taken up since.
+  // For a command that reads the finished design. One that comes late leaves the tool taken up since, but for a move: that
+  // is in the design, and what the command shows can wait for the end of it or cover it.
   // The prompt of what ended goes with it, also where it was to stand again after a load (waitForAction).
   function endTool(){
-    if(late())return;
+    if(late()){navHost.putMoveBack();return;}
     const live=tool!=="select"||!!liveTool(),prompt=$("status")?.textContent;
     resetTools();syncTools();
     if(!live)return;

@@ -375,14 +375,16 @@ globalThis.WaffleDRCView = (() => {
     if (manual === request) {over(); stopJob(request.doc);}
     else if (asked.includes(request)) {asked = asked.filter(r => r !== request); request.left();}
   }
-  // Another check of a whole board (the DFM check), in the board's own worker, whose copy of the board is current. The
+  // Another check that was asked for (the DFM check, a net's), in the board's own worker, whose copy of the board is current. The
   // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
     bindProject();
     const request = {id:operation, doc:d};
     const start = async () => {
-      if (!boardVersion(d)) globalThis.WaffleJournal?.sync?.();   // (as a Manual DRC: the stamp then keeps its form)
+      // (As a Manual DRC: the stamp then keeps its form. The journal that arrives during the check would end it.)
+      if (!globalThis.WaffleJournal) await WaffleLazy.need("WaffleJournal");
+      if (!boardVersion(d)) WaffleJournal.sync(host.project());
       const owner = host, project = owner.project(), at = authored(d);
       request.stays = () => host === owner && owner.project() === project && at === authored(d);
       try {
@@ -404,7 +406,7 @@ globalThis.WaffleDRCView = (() => {
       if (reason === "clear") for (const d of host?.project?.().documents || []) if (d.kind === "pcb") cleared.set(d, stamp(d));
     }
     restoreDrag();
-    for (const request of [...asked, manual]) if (request && (resetProject || request.id === "drc")) end(request);
+    for (const request of [...asked, manual]) if (request && (resetProject || request.id !== "dfm")) end(request);
     if (resetProject) { for (const s of sessions.values()) if (s.worker && !s.worker.running()) s.worker.close(); sessions.clear(); fixesLoad?.clear(); adapters.clear(); cleared = new WeakMap(); }
     clearPublished(null);
     checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = focused = hover = null;
@@ -610,6 +612,7 @@ globalThis.WaffleDRCView = (() => {
     if (!owner) return globalThis.WaffleNavHost ? ctx.info?.("Design Rule Check is unavailable.") :
       globalThis.WaffleEditorWorkflows?.checkDRC(ctx);
     bindProject();
+    owner.putMoveBack?.();   // (the check would wait for its end)
     const project = owner.project();
     let d = owner.doc();
     if (d.kind !== "pcb") {
@@ -1464,13 +1467,17 @@ globalThis.WaffleDRCView = (() => {
     if (d?.kind !== "pcb") { host.info?.("Open a PCB layout to run DRC on a net."); return null; }
     const nets = [...new Set((typeof target === "string" ? [target] : Array.isArray(target) || target instanceof Set ? [...target] : selectedNets(d)).filter(Boolean))];
     if (!nets.length) { host.info?.("Select an object on a net or highlight a net to run DRC."); return null; }
-    const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex, key = stamp(d);
+    host.putMoveBack?.();
+    const project = host.project(), defs = host.defs(), state = stateFor(d), prevIdx = state.netIndex; let key = stamp(d);
     const current = () => host.project() === project && checks.get(d) === state && key === stamp(d) &&
       (opts.doc ? project.documents.includes(d) : host.doc() === d);
     let result, checkedNets, compiled = opts.compiled || null;
     if (hosted()) {
-      // Overtaken by an edit, another check or Clear DRC markers: there is nothing to show.
-      const checked = await workerCheck(d, "nets", {nets, types: opts.types, netWideOnly: opts.netWideOnly}).catch(e => { if (!e.cancelled) throw e; });
+      // Overtaken by an edit, another check of a net or Clear DRC markers: there is nothing to show.
+      const checked = await boardCheck(d, "nets", () => {
+        key = stamp(d);   // the board as it is read, at its turn
+        return {nets, types: opts.types, netWideOnly: opts.netWideOnly};
+      }).done.catch(e => { if (!e.cancelled) throw e; });
       if (!checked || !current()) return null;
       result = checked.result; checkedNets = result?.checkedNets || checked.checkedNets || nets;
       if (!compiled && R()?.compiled) compiled = R().compiled(d, {rules: opts.rules || rulesOf(d, project), defs, project});

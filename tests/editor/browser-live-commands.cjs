@@ -14,6 +14,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {showPanel} = require("../support/window-panels.cjs");
 const {becomeMirror} = require("./browser-mirror-window-tools.js");
 
 const PADS = [["1", -1], ["2", 1.5]].map(([number, x]) => ({number, name:number, x, y:0, w:.8, h:1, shape:"rect", layer:"Top"}));
@@ -36,8 +37,8 @@ const ENDS = new Set([
   "compile", "eco", "eco-reverse", "output-jobs", "drc", "erc", "annotate", "board-channel-overrides", "board-cutouts", // they read the finished design
   "layer-next", "layer-prev" // (a route ends on a layer without copper)
 ]);
-// These build their files from the board, so they put a move back. What is laid or pasted is not in it yet, and stays.
-const PUT_BACK = {move:["gerber-viewer", "gerber-overlay", "gerber-diff"], object:["gerber-viewer", "gerber-overlay", "gerber-diff"]};
+// These build their files from the board or check it, so they put a move back. What is laid or pasted is not in it yet, and stays.
+const READS = ["gerber-viewer", "gerber-overlay", "gerber-diff", "drc-check-net"], PUT_BACK = {move:READS, object:READS};
 // Commands that ask for a point and change nothing: a released design takes them.
 const PICKS = ["select-inside", "select-outside", "select-touching", "select-connection", "select-physical", "select-net", "route-corridor"];
 
@@ -391,6 +392,12 @@ module.exports = async function liveCommands(browser) {
   // given it by a wrapper around its engine or its job; an export is read back from its file. (The current capacity check names no project.)
   const READERS = {
     "the DFM check":[async () => { const D = await WaffleLazy.need("WaffleDFM"); globalThis.WaffleDFM = {...D, inputs(p, b) { T.read(p, b); return D.inputs(p, b); }}; }, () => WaffleNavHost.act("dfm-check")],
+    "Check design":[async () => { await WaffleLazy.need(["WaffleChecks", "WaffleDRCView", "WaffleERCUI"]); }, () => { const H = WaffleNavHost; void WaffleChecks.checkDesign(H).then(() => T.read(H.project(), H.doc())); }],
+    "Run DRC":[async () => { await WaffleLazy.need("WaffleDRCView"); }, () => { const H = WaffleNavHost; void Promise.resolve(WaffleDRCView.run()).then(r => r && T.read(H.project(), H.doc())); }],
+    "the check of a net":[async () => { await WaffleLazy.need("WaffleDRCView"); }, () => {
+      globalThis.historyHere = true; const H = WaffleNavHost;   // (the history starts the board's versions anew, which ends a check)
+      void T.wait(500).then(() => WaffleDRCView.checkNet("A")).then(r => r && T.read(H.project(), H.doc()));
+    }],
     "the temperature map":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.solve(); }],
     "the current capacity check":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.check(); }],
     "a rail of the PDN analyser":[async () => { await T.jobs("WafflePDNView", "pdn-analysis"); await T.until(() => WafflePDNView.state().setup?.nets.length, "a rail"); }, () => { void WafflePDNView.analyse(); }],
@@ -470,6 +477,13 @@ module.exports = async function liveCommands(browser) {
     await inPage(ask); await inPage(() => { globalThis.historyHere = true; });
     await page.waitForFunction(() => T.built.length, null, {timeout:6000}).catch(async () => { throw Error("it read nothing: " + await status()); });
     assert.deepEqual(await inPage(() => [T.built, !!WaffleNavHost.drag()]), [[[true, true, true, [10, 10, 0]]], false], "[the open project, its board, the one held before, where r1 is]");
+  });
+  await check("the Nets panel opened under a held part leaves it in the hand, and lists the nets once it is dropped", async () => {
+    await fresh(); await inPage(() => T.setup("pcb")); await inPage(() => T.START.object()); const held = await item("r1");
+    await showPanel(page, "nets"); await wait(600); const rows = () => page.locator(".nets-table tbody tr[data-r]").count();
+    assert.deepEqual([await inPage(() => !!WaffleNavHost.drag()?.before), await item("r1")], [true, held], "it is still held where it was");
+    await inPage(() => T.click([14, 14])); assert.equal(await inPage(() => !!WaffleNavHost.drag()), false, "control: it is dropped");
+    await page.waitForFunction(() => document.querySelector(".nets-table tbody tr[data-r]")); assert.ok(await rows() > 1);
   });
   // (The code of the router is held back, so a drop on the end of a track waits for it.)
   const ROUTER_LATER = () => { const append = Element.prototype.append; Element.prototype.append = function (...nodes) { if (nodes[0]?.tagName !== "SCRIPT" || !/pcb-routing\/(?:router|diffpair|route-feel|drag-reroute)\.js$/.test(nodes[0].src)) append.apply(this, nodes); }; };
