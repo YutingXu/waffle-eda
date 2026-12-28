@@ -39,8 +39,23 @@ else
 fi
 [ -d "$node_modules_dir" ] && [ ! -e node_modules ] && ln -s "$node_modules_dir" node_modules
 fail=0
+shard_idx=0 shard_total=0 shard_seen=0
+if [ -n "${WAFFLE_SHARD:-}" ]; then
+  shard_idx=${WAFFLE_SHARD%/*}
+  shard_total=${WAFFLE_SHARD#*/}
+  case "$shard_idx/$shard_total" in
+    *[!0-9/]*) echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
+  esac
+  if [ "$shard_total" -lt 1 ] || [ "$shard_idx" -lt 1 ] || [ "$shard_idx" -gt "$shard_total" ]; then
+    echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected 1<=K<=N)" >&2; exit 2
+  fi
+fi
 run() { # run LABEL CMD...: prints a header, runs, records failure without stopping the step
   label=$1; shift
+  if [ "$step" = browser-suites ] && [ "$shard_total" -gt 1 ]; then
+    shard_seen=$((shard_seen + 1))
+    [ $(( ((shard_seen - 1) % shard_total) + 1 )) -eq "$shard_idx" ] || return 0
+  fi
   echo "::group::$label"
   "$@"; rc=$?
   echo "::endgroup::"
@@ -61,7 +76,7 @@ installed_native_open() (
     chown -R nobody:nogroup "$work" || exit 1
     open_member() {
         runuser -u nobody -- env "TMPDIR=$work/tmp" "XDG_RUNTIME_DIR=$work/runtime" \
-            WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
             dbus-run-session -- xvfb-run -a -s '-screen 0 1380x860x24' \
             python3 native/tests/linux-harness/durable-open.py "$@"
     }
@@ -153,7 +168,7 @@ case $step in
     run "native/tests/project_journal.py" env WAFFLE_SKIP_WINDOWS=1 python3 native/tests/project_journal.py
     for t in git_head host_state source_copies external_tools power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done ;;
   webkitgtk)
-    export WEBKIT_DISABLE_DMABUF_RENDERER=1
+    export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1
     run "WebKitGTK web view smoke" xvfb-run -a -s "-screen 0 1440x900x24" python3 scripts/ci/webkitgtk-smoke.py
     run "GTK3 native editor startup" xvfb-run -a -s "-screen 0 1440x900x24" python3 native/tests/linux-harness/gdk-startup.py
     run "Mouse thumb buttons in the native editor" xvfb-run -a -s "-screen 0 1380x860x24" python3 native/tests/linux-harness/thumb-buttons.py
@@ -311,9 +326,19 @@ case $step in
     run "Rules and netlist views on a dense design in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/schematic/browser-rules-netlist.js
     fi
     if [ "$step" != browser-suites ]; then
-    # Last: it runs for the longest, and where the step runs out of time the checks above have reported.
-    scripts/ci/node-suites.sh integration-browser palette-actions.browser > "$work_dir/browser.log"; cat "$work_dir/browser.log"
-    run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node "$work_dir/browser.log"
+      if [ -n "${WAFFLE_INTEGRATION_GROUPS:-}" ]; then
+        for grp in $WAFFLE_INTEGRATION_GROUPS; do
+          run "integration-browser ($grp)" node tests/integration-browser.cjs --executable "$CHROME" --group "$grp"
+        done
+        if [ "${WAFFLE_INCLUDE_PALETTE:-0}" = 1 ]; then
+          scripts/ci/node-suites.sh palette-actions.browser > "$work_dir/browser.log"; cat "$work_dir/browser.log"
+          run "palette-actions.browser vs tests/known-failures.txt" python3 scripts/ci/check-results.py node "$work_dir/browser.log"
+        fi
+      else
+        # Last: it runs for the longest, and where the step runs out of time the checks above have reported.
+        scripts/ci/node-suites.sh integration-browser palette-actions.browser > "$work_dir/browser.log"; cat "$work_dir/browser.log"
+        run "browser suites vs tests/known-failures.txt" python3 scripts/ci/check-results.py node "$work_dir/browser.log"
+      fi
     fi ;;
   *) echo "unknown step $step" >&2; exit 2 ;;
 esac

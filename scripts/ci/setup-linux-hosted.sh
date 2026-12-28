@@ -89,7 +89,29 @@ if [ -n "$apt_packages" ]; then
   sudo apt-get install -y --no-install-recommends $apt_packages
 fi
 
-# 5. Browser wrapper for Playwright and direct Chrome scripts (mirrors /usr/local/bin/chromium-ci).
+# 5. Browser wrapper and deterministic fontconfig (mirrors scripts/ci/linux.Dockerfile).
+wrapper_dir="${RUNNER_TEMP:-$cache}"
+mkdir -p "$wrapper_dir"
+fontconfig_file=""
+if [ "$profile" = webkitgtk ] || [ "$profile" = browser ]; then
+  fontconfig_file="$wrapper_dir/fonts-$profile.conf"
+  fc_tmp=$(mktemp "$wrapper_dir/fonts-$profile.XXXXXX")
+  {
+    printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
+    printf '  <dir>/usr/share/fonts/truetype/dejavu</dir>\n'
+    if [ "$profile" = browser ]; then
+      printf '  <dir>/usr/share/fonts/truetype/liberation</dir>\n'
+    fi
+    printf '  <cachedir>%s/fc-cache</cachedir>\n' "$wrapper_dir"
+    printf '  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
+    printf '  <alias><family>system-ui</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
+    printf '  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>\n'
+    printf '</fontconfig>\n'
+  } > "$fc_tmp"
+  chmod 644 "$fc_tmp"
+  mv -f "$fc_tmp" "$fontconfig_file"
+fi
+
 chrome_wrapper=""
 if [ "$profile" = browser ]; then
   chrome_bin=""
@@ -100,8 +122,6 @@ if [ "$profile" = browser ]; then
     fi
   done
   [ -n "$chrome_bin" ] || { echo "setup-linux-hosted: Chrome or Chromium not found on host" >&2; exit 1; }
-  wrapper_dir="${RUNNER_TEMP:-$cache}"
-  mkdir -p "$wrapper_dir"
   chrome_wrapper="$wrapper_dir/chrome-ci"
   chrome_bin_sq=$(printf '%s' "$chrome_bin" | sed "s/'/'\\\\''/g")
   wrapper_tmp=$(mktemp "$wrapper_dir/chrome-ci.XXXXXX")
@@ -124,6 +144,11 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     printf 'NODE_PATH=%s\n' "$ci_node_dir/node_modules"
     if [ "$profile" = webkitgtk ]; then
       printf 'WEBKIT_DISABLE_DMABUF_RENDERER=1\n'
+      printf 'WEBKIT_DISABLE_COMPOSITING_MODE=1\n'
+      printf 'LIBGL_ALWAYS_SOFTWARE=1\n'
+    fi
+    if [ -n "$fontconfig_file" ]; then
+      printf 'FONTCONFIG_FILE=%s\n' "$fontconfig_file"
     fi
     if [ -n "$chrome_wrapper" ]; then
       printf 'CHROME=%s\n' "$chrome_wrapper"

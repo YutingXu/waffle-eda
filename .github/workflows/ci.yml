@@ -96,8 +96,41 @@ jobs:
           WAFFLE_CI_INPLACE: '1'
         run: sh scripts/ci/linux-steps.sh rust
 
-  linux-unit-mcp:
-    name: Linux unit, MCP & native (x64)
+  linux-node:
+    name: Linux Node suites (${{ matrix.shard }})
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node and test dependencies
+        run: sh scripts/ci/setup-linux-hosted.sh base
+      - name: Node suites (shard ${{ matrix.shard }}, known failures in tests/known-failures.txt)
+        timeout-minutes: 25
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-node
+          WAFFLE_CI_INPLACE: '1'
+          WAFFLE_SHARD: ${{ matrix.shard }}
+        run: sh scripts/ci/linux-steps.sh node
+
+  linux-mcp-native:
+    name: Linux MCP & native (x64)
     if: >-
       !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
     runs-on: ubuntu-24.04
@@ -116,16 +149,8 @@ jobs:
           key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
       - name: Set up pinned Rust, Node, npm deps and JavaScriptCore-GTK
         run: sh scripts/ci/setup-linux-hosted.sh mcp
-      - name: Node suites (known failures in tests/known-failures.txt)
-        timeout-minutes: 20
-        env:
-          WAFFLE_CI_SRC: ${{ github.workspace }}
-          WAFFLE_CI_WORK: ${{ runner.temp }}/work-node
-          WAFFLE_CI_INPLACE: '1'
-        run: sh scripts/ci/linux-steps.sh node
       - name: MCP tests (JavaScriptCore-GTK and Node)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 25
         env:
           WAFFLE_CI_SRC: ${{ github.workspace }}
           WAFFLE_CI_WORK: ${{ runner.temp }}/work-mcp
@@ -196,11 +221,15 @@ jobs:
             sh scripts/ci/linux-steps.sh deb-install
 
   linux-browser-suites:
-    name: Linux browser suites (x64)
+    name: Linux browser suites (${{ matrix.shard }})
     if: >-
       !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -215,22 +244,36 @@ jobs:
           key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
       - name: Set up pinned Rust, Node, Playwright deps and Chrome wrapper
         run: sh scripts/ci/setup-linux-hosted.sh browser
-      - name: Chromium reachability, click-through and standalone browser suites
-        timeout-minutes: 40
+      - name: Chromium reachability, click-through and standalone browser suites (${{ matrix.shard }})
+        timeout-minutes: 30
         env:
           WAFFLE_CI_SRC: ${{ github.workspace }}
           WAFFLE_CI_WORK: ${{ runner.temp }}/work-browser-suites
           WAFFLE_CI_INPLACE: '1'
           WAFFLE_SKIP_PERF: '1'
           WAFFLE_SKIP_GPU: '1'
+          WAFFLE_SHARD: ${{ matrix.shard }}
         run: sh scripts/ci/linux-steps.sh browser-suites
 
   linux-browser-integration:
-    name: Linux browser integration (x64)
+    name: Linux browser integration (${{ matrix.label }})
     if: >-
       !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: projects-audits
+            groups: projects audits declared-edits object-locks lock-scope resolved-geometry saveback
+            palette: '0'
+          - label: interaction
+            groups: editor-interaction editor-gpu
+            palette: '0'
+          - label: interface-palette
+            groups: editor-interface titlebar typing
+            palette: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -245,14 +288,39 @@ jobs:
           key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
       - name: Set up pinned Rust, Node, Playwright deps and Chrome wrapper
         run: sh scripts/ci/setup-linux-hosted.sh browser
-      - name: Chromium integration and palette action suites
-        timeout-minutes: 40
+      - name: Chromium integration groups (${{ matrix.label }})
+        timeout-minutes: 30
         env:
           WAFFLE_CI_SRC: ${{ github.workspace }}
           WAFFLE_CI_WORK: ${{ runner.temp }}/work-browser-int
           WAFFLE_CI_INPLACE: '1'
           WAFFLE_SKIP_PERF: '1'
+          WAFFLE_INTEGRATION_GROUPS: ${{ matrix.groups }}
+          WAFFLE_INCLUDE_PALETTE: ${{ matrix.palette }}
         run: sh scripts/ci/linux-steps.sh browser-integration
+
+  macos-jsc:
+    name: macOS JavaScriptCore suites (arm64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml', 'scripts/ci/install-rust.sh') }}
+      - name: Install the pinned Rust toolchain for application assets
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
+      - name: JS suites under JavaScriptCore (known failures in tests/known-failures.txt)
+        timeout-minutes: 50
+        run: scripts/ci-local.sh jsc
 
   macos-core:
     name: macOS core & packaging (arm64)
@@ -289,12 +357,8 @@ jobs:
       - name: Install the pinned Rust toolchain for application assets
         run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
       # Every step below runs even when an earlier one failed, so one run reports everything.
-      - name: JS suites under JavaScriptCore (known failures in tests/known-failures.txt)
-        timeout-minutes: 30
-        run: scripts/ci-local.sh jsc
       - name: MCP, headless parity, ECO end to end
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: scripts/ci-local.sh mcp
       - name: Static checks (tokens, ratchets, reachability, shortcuts, startup budget, bundles)
         if: ${{ !cancelled() }}

@@ -41,6 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw "The pinned wasm build toolchain ($rustChannel)
 "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
 "CARGO_HOME=$env:CARGO_HOME" >> $env:GITHUB_ENV
 "PYTHONNOUSERSITE=1" >> $env:GITHUB_ENV
+"PYTHONUTF8=1" >> $env:GITHUB_ENV
 "WAFFLE_PYTHON=$(Join-Path $pythonDir 'python.exe')" >> $env:GITHUB_ENV
 $pythonDir >> $env:GITHUB_PATH
 (Join-Path $env:CARGO_HOME 'bin') >> $env:GITHUB_PATH

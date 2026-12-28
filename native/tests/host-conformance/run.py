@@ -120,7 +120,7 @@ def subset(expected, actual):
 
 def call(cmd, names, root, manifest, command, request, env):
     proc = subprocess.run(cmd + [str(root), manifest, names.get(command, command)], input=json.dumps(request),
-                          capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+                          capture_output=True, text=True, encoding="utf-8", timeout=120, env={**os.environ, **env})
     # Not splitlines: U+0085 and U+2028 are text inside a line.
     lines = [json.loads(line) for line in proc.stdout.split("\n") if line.startswith("{")]
     errors = [r["error"] for r in lines if isinstance(r.get("error"), str) and r["error"]]
