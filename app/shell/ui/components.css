@@ -322,7 +322,8 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
 /* A value that stacks several lines (data-top) starts with a field: the caption sits on that field's centre line. */
 :is(.ui-prop-row)[data-top] {align-items:start}
 :is(.ui-prop-row)[data-top] > :first-child {padding-block-start:calc((var(--field-height) - 1lh) / 2)}
-:is(.ui-prop-row) > :is(.ui-button) {justify-self:start;min-inline-size:0;max-inline-size:100%}
+/* A button or a badge in the value column is as wide as its words. */
+:is(.ui-prop-row) > :is(.ui-button,.ui-badge) {justify-self:start;min-inline-size:0;max-inline-size:100%}
 :is(.ui-prop-row)[data-stacked] {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 /* A help or error line: one face wherever it sits, under a property row's value, under a stacked value, or after a
    field with no caption (R21). It starts on the value's text edge: a field's text (9 px in: its padding and border),

@@ -1775,8 +1775,13 @@ async function smallParts(page) {
       s.input.value = "0"; s.input.dispatchEvent(new Event("input"));
       return [k, text <= atMax && width() === atMax];
     }));
+    // A badge in a property row is as wide as it is anywhere else; a real link takes the accent ink, with no line at rest.
+    const caption = K.el("div", "ui-prop-row"), badge = K.badge("Draft"), alone = K.badge("Draft"), link = Object.assign(K.el("a", null, "The licence"), {href:"#licence"}), accent = K.el("span");
+    caption.append(K.el("span", null, "Lifecycle"), badge); caption.style.inlineSize = "300px"; accent.style.color = "var(--accent-text)"; dialog.querySelector(".ui-dialog-body").append(caption, link, accent); accent.append(alone);
+    const badgeFits = badge.getBoundingClientRect().width === alone.getBoundingClientRect().width, face = getComputedStyle(link);
+    const linkFace = [face.color === getComputedStyle(accent).color, face.textDecorationLine];
     dialog.close(); legacy.remove();
-    return {bare, fits};
+    return {bare, fits, badgeFits, linkFace};
   });
 }
 
@@ -2195,8 +2200,8 @@ async function libraryParts(browser, touch) {
       tabOut:{focus:"After", selected:["Evaluation kit"], picks:[], stops:1}, tabIn:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:[], stops:1},
       click:{focus:"Base design", selected:["Base design"], picks:["Base design"], stops:1}, rowAction:{focus:"Delete Prototype", selected:["Base design"], picks:[], stops:1}},
       "a picker list: one tab stop, arrows move, Enter, Space and a click pick, the search field hands the focus in");
-    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}},
-      "the close is bare at rest in dialogs; a slider's output holds its widest value");
+    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}, badgeFits:true, linkFace:[true, "none"]},
+      "the close is bare at rest in dialogs; a slider's output holds its widest value; a badge is as wide as its word; a link has one face");
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
     assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
     for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);

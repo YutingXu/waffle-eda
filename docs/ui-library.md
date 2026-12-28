@@ -28,7 +28,7 @@ The user has approved these rules. A change to any of them needs the user's appr
 - Dialogs are compact rows, like Altium's Output Job dialog. Do not use large cards or extra subtitles.
 - The app uses one accent colour, `--accent`. Status uses status tones, not more accents.
 - Chrome is drawn on whole pixels (`WaffleWorkbench.wholePixels`, `round()` in CSS).
-- The app must not behave like a web page. Focus rings show only during keyboard navigation (`html[data-focus-nav=keys]`). Only real links use `cursor:pointer`. Chrome never uses `cursor:grab`. Chrome text is not selectable. The page cannot zoom or overscroll. See [Native behaviour](design-system.md#native-behaviour).
+- The app must not behave like a web page. Focus rings show only during keyboard navigation (`html[data-focus-nav=keys]`). Only real links (`a[href]`) use `cursor:pointer`; one is in the accent ink and underlined under the pointer only. Chrome never uses `cursor:grab`. Chrome text is not selectable. The page cannot zoom or overscroll. See [Native behaviour](design-system.md#native-behaviour).
 - Every dropdown opens through `WaffleSelectPopup`.
 - Switches animate over `--motion-toggle`.
 - Dialogs stay inside the window's safe area. Nothing but a title-bar row draws under the macOS title bar or beside the Windows window controls (see [Window safe area](#window-safe-area)).
@@ -263,7 +263,8 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Markup** `<span class="ui-badge" data-tone="warning">Stale</span>`, `<span class="ui-count">12</span>` (`data-tone="danger" data-strong` gives the solid red count), `<span class="ui-dot" data-tone="success" data-pulse>` (`data-pulse` adds a still halo for a live state; `data-size="sm"` is the compact 6 px status-bar dot; `data-tone="insight"` is the Design Insights violet for hint-tier problems). `K.badge(text, tone)`, `K.count(n, {tone, strong})`, `K.dot(tone, {pulse, size, label})`.
 - **Tokens** status ink on its tint (`--success` on `--tint-success`, and so on), `--r-pill`, `--fs-11` (`--fs-10` for counts).
 - **Outline** `.ui-badge[data-outline]` is the compact outline label for fabrication profiles. In a selected row it follows the row's selection ink, and filled `.ui-badge` and non-strong `.ui-count` pills switch to a transparent, selection-ink outlined face so they stay readable over `--selection`.
-- **Don't** use a badge as a button.
+- **In a property row** a badge is as wide as its word, at the start of the value column.
+- **Don't** use a badge as a button, nor beside a control that says the same.
 
 <a id="avatar"></a>
 ### Avatars

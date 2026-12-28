@@ -119,10 +119,7 @@ globalThis.WafflePartInspector = (() => {
     const libRow = row(section, "Library", libText);
     let primary = null, proj = null, life = "", shownLife = null, libTip = null, badge = null, sel = null, lastRow = libRow, notice = null, built = false;
     if (def) {
-      const badgeRow = el("div", null, "ui-prop-row");
-      badge = el("span", "", "ui-badge");
-      badgeRow.append(el("span", "Status"), badge);
-      section.append(badgeRow); lastRow = badgeRow;
+      // One row says it: the choice where the part can be edited, the badge where it can only be read.
       if (typeof ctx.edit === "function") {
         sel = selectRow(section, "Lifecycle", "Lifecycle state", lifeStates.map(st => [lifeLabels[st] || st, st]), life, to => {
           try {
@@ -133,6 +130,11 @@ globalThis.WafflePartInspector = (() => {
           } catch (e) { sel.value = life; ctx.info?.(e.message); }
         });
         lastRow = sel.parentNode;
+      } else {
+        lastRow = el("div", null, "ui-prop-row");
+        badge = el("span", "", "ui-badge");
+        lastRow.append(el("span", "Lifecycle"), badge);
+        section.append(lastRow);
       }
     }
     const library = () => {
@@ -150,9 +152,10 @@ globalThis.WafflePartInspector = (() => {
       if (sel && sel.value !== life) sel.value = life;
       if (life === shownLife) return;
       shownLife = life;
-      badge.textContent = lifeLabels[life] || life;
-      if (lifeTones[life]) badge.dataset.tone = lifeTones[life]; else delete badge.dataset.tone;
-      badge.title = "Lifecycle: " + (lifeLabels[life] || life);
+      if (badge) {
+        badge.textContent = lifeLabels[life] || life;
+        if (lifeTones[life]) badge.dataset.tone = lifeTones[life]; else delete badge.dataset.tone;
+      }
       if (life === "obsolete" || life === "deprecated") {
         notice ||= el("div", null, "ui-notice");
         notice.dataset.tone = life === "obsolete" ? "danger" : "warning";
