@@ -307,10 +307,21 @@ globalThis.WaffleDRCFixes = (() => {
   function extras() {
     let st = null;
     const SMALL = 64, NONE = [];
-    // The nets an object stands under for net antennae: a part, track, via or pad under each of its
-    // nets ("" for none), a polygon or filled shape under its net when it has one. Nothing else is copper here.
     const COPPER = new Set(["part", "track", "via", "pad"]);
-    const copperNets = (item, nets, kind = item.kind) => COPPER.has(kind) || kind === "graphic" && item.fill && !item.keepout && !item.cutout && nets[0] ? nets : NONE;
+    const isLand = kind => kind === "part" || kind === "via" || kind === "pad";
+    // The nets an object stands under for net antennae: a part, via or pad under each net its
+    // placed copper carries (including footprint pad.net and pads omitted from pinNets, which carry ""),
+    // a track under its net ("" for none), and a filled shape under its net when it has one.
+    function copperNets(item, nets, kind = item.kind, lands = null) {
+      if (lands) {
+        if (!lands.length) return NONE;
+        if (kind !== "part") return [lands[0].net];
+        const out = new Set();
+        for (const q of lands) out.add(q.net);
+        return [...out];
+      }
+      return COPPER.has(kind) || kind === "graphic" && item.fill && !item.keepout && !item.cutout && nets[0] ? nets : NONE;
+    }
     // What an end can touch of an object lies in its copper box, on the copper layers of this position (st.copper:
     // the edit summary's own reading of them can be from before the layer was first used).
     const reachBox = b => b && [b[0] - 1e-5, b[1] - 1e-5, b[2] + 1e-5, b[3] + 1e-5];
@@ -397,9 +408,9 @@ globalThis.WaffleDRCFixes = (() => {
         const i = plain(row), {id, kind} = i;
         if (seen.has(id)) { st.twice = true; continue; }
         seen.set(id, row);
-        const lands = kind === "via" || kind === "pad" || kind === "part" ? contactsOf(doc, defs, i, st.copper) : undefined;
+        const lands = isLand(kind) ? contactsOf(doc, defs, i, st.copper) : null;
         if (lands) placed.set(row, lands);
-        const nets = copperNets(i, S.netsOf(i), kind), box = nets.length ? copperBox(i, doc, defs, lands) : null;
+        const nets = copperNets(i, S.netsOf(i), kind, lands), box = nets.length ? copperBox(i, doc, defs, lands) : null;
         if (!given) boxes.set(id, box);
         if (nets.length) index(id, i, nets, box, board);
         if (kind === "part") {
@@ -469,8 +480,13 @@ globalThis.WaffleDRCFixes = (() => {
         };
         for (const [id, o] of S.objects) {
           const was = o.was, live = o.now ? S.items.get(id) : null;
-          const wasNets = was ? copperNets(was.item, was.nets) : NONE, nowNets = live ? copperNets(live, o.now.nets) : NONE;
-          const wasBox = wasNets.length ? copperBox(was.item, doc, defs) : null, nowBox = nowNets.length ? copperBox(live, doc, defs) : null;
+          const wasItem = was ? plain(was.item) : null, liveItem = live ? plain(live) : null;
+          const wasLands = wasItem && isLand(wasItem.kind) ? contactsOf(doc, defs, wasItem, st.copper) : null;
+          const nowLands = liveItem && isLand(liveItem.kind) ? contactsOf(doc, defs, liveItem, st.copper) : null;
+          const wasNets = wasItem ? copperNets(wasItem, was.nets, wasItem.kind, wasLands) : NONE;
+          const nowNets = liveItem ? copperNets(liveItem, o.now.nets, liveItem.kind, nowLands) : NONE;
+          const wasBox = wasNets.length ? copperBox(wasItem, doc, defs, wasLands) : null;
+          const nowBox = nowNets.length ? copperBox(liveItem, doc, defs, nowLands) : null;
           if (wasNets.length) unindex(id, wasNets);
           st.own?.set(id, live ? nowBox : undefined);
           st.late.set(id, ++st.turn);

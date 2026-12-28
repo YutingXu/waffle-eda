@@ -286,6 +286,59 @@ test("clipOut cuts a line around a rotated box", () => {
   assert.equal(F.clipOut([[-3, 5], [3, 5]], [0, 0], 2, 1, 30).length, 1);
 });
 
+test("issue #727: incremental netAntennae tracks parts with omitted pinNets and footprint pad.net", () => {
+  require("../../app/kernel/transactions/undo-store.js");
+  const U = WaffleUndoStore, J = WaffleJournal;
+  const conn = {
+    id: "conn4", name: "CONN4", pins: [],
+    footprint: {
+      name: "CONN4", courtyard: [-1, -1, 9, 1], shapes: [],
+      pads: [
+        {number: "1", x: 0, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+        {number: "2", x: 2.54, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+        // Pad 3 is omitted from part.pinNets (unassigned net ""), Pad 4 inherits footprint pad.net.
+        {number: "3", x: 5.08, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top"},
+        {number: "4", x: 7.62, y: 0, w: 1.2, h: 1.2, shape: "rect", layer: "Top", net: "SHIELD"}
+      ]
+    }
+  };
+  const sig = list => list.filter(v => v.type === "netAntennae").map(v => [v.id, v.end, v.title]).sort();
+  for (const large of [false, true]) {
+    const items = [];
+    if (large) {
+      for (let k = 0; k < 70; k++) {
+        items.push(via("vg" + k, "GND", 2 + k * .5, 16), via("vu" + k, "", 2 + k * .5, 18), via("vs" + k, "SHIELD", 2 + k * .5, 20));
+      }
+    }
+    const part = {id: "j1", kind: "part", def: "conn4", ref: "J1", x: 10, y: 5, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "VCC"}};
+    // Two tracks whose south ends lie 1 mm east of pads 3 ("") and 4 ("SHIELD"), and whose north ends touch pads.
+    items.push(
+      part,
+      pad("pu", "", 16.08, 12), pad("ps", "SHIELD", 18.62, 12),
+      track("tu", "", [[16.08, 5], [16.08, 12]]),
+      track("ts", "SHIELD", [[18.62, 5], [18.62, 12]])
+    );
+    const d = board(items), project = {format: "atrium", version: 1, name: "Ant727", documents: [d], library: [conn]};
+    const lib = new Map([[conn.id, conn]]), E = F.extras(), journal = {store: J, project};
+    try {
+      U.reset(); J.touch(project); J.sync(project);
+      const init = E.update(d, lib, journal);
+      assert.deepEqual(sig(init), sig(F.checks(d, lib)), "large=" + large + " initial");
+      assert.equal(sig(init).length, 2, "large=" + large + " two stubs before nudge");
+      // Nudge part east by 1 mm onto both tracks: both Net Antennae findings must clear.
+      part.x += 1; J.record(project, {doc: d, items: [part]});
+      const after = E.update(d, lib, journal);
+      assert.deepEqual(sig(after), [], "large=" + large + " both antennae cleared after part nudge");
+      assert.deepEqual(sig(after), sig(F.checks(d, lib)), "large=" + large + " matches fresh check after nudge");
+      // Nudge back west by 1 mm: both Net Antennae findings return.
+      part.x -= 1; J.record(project, {doc: d, items: [part]});
+      const back = E.update(d, lib, journal);
+      assert.deepEqual(sig(back), sig(F.checks(d, lib)), "large=" + large + " matches fresh check after nudge back");
+      assert.equal(sig(back).length, 2, "large=" + large + " both stubs return");
+    } finally { U.reset(); }
+  }
+});
+
 let failed = 0;
 for (const c of cases) {
   try { c.run(); console.log("PASS " + c.name); }
