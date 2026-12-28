@@ -158,6 +158,14 @@ function cases(page) {
     }, async finish() {
       await page.evaluate(() => WafflePrefs.set("butter.odb", false));
     }},
+    // The command opens the first step; every later one is a page of its own.
+    ...["Theme", "Units and grid", "Mouse and navigation", "Animations", "Performance and battery", "Fab house", "AI assistants (optional)"].map(step => (
+      {name:"Customise Waffle, " + step, async open() {
+        await page.evaluate(() => WaffleNavHost.act("customise-waffle"));
+        const setup = modal("Customise Waffle");
+        await setup.locator(".ui-row", {has:page.getByText(step, {exact:true})}).click();
+        await setup.locator(".wl-main > .ui-section").first().waitFor();
+      }})),
   ];
 }
 
