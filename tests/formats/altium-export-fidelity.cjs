@@ -17,7 +17,7 @@ for (const name of [
   "net-intent", "signals", "rules", "project-rules", "altium-rule-conversion", "import-rules", "pcb-text-rich", "pcb-text",
   "pcb-draw", "pcb-appearance", "zip", "sha256", "base64", "library-pairing", "library-store",
   "import-link", "source-file", "sch-import", "altium-rules", "pcb-import", "library-import-altium",
-  "sexpr", "io", "altium-library-export", "sch-appearance", "altium-export",
+  "sexpr", "import-formats", "io", "altium-library-export", "sch-appearance", "altium-export",
   "translator-table", "translator-registry", "translator-provenance", "translator-exports", "translators"
 ]) require(appFile(name + ".js"));
 const oracle = require("../e2e/altium-oracle.cjs");

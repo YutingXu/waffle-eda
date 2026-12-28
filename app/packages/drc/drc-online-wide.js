@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Non-local / wide-scope rule updaters for Online DRC (drc-online.js).
 // Pure headless module (runs in browser, DRC worker, Node and JavaScriptCore; no page/DOM code).
 // Keeps local spatial incremental DRC focused on local neighborhoods while delegating rules whose

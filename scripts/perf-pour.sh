@@ -11,6 +11,7 @@
 # Each metric is the median over RUNS fresh browser launches (default 3), as in perf-canvas.sh.
 # Usage: scripts/perf-pour.sh [--json] [--measure-only]
 # Env: CHROME=/path/to/chrome  APP=/path/to/app  DRAG=always|live|drop  RUNS=3  TILES=0 (the exact path only, for comparison)
+#      GPU=1 leaves the GPU on (GPU raster, and the GPU renderer where the editor picks it; default is CPU raster)
 #      PROBE_UNCHANGED_REPOUR=1 to exercise the no-change display control
 root=${0:A:h:h}
 json=0; measure=0
@@ -39,7 +40,8 @@ open(tmp + "/pour.html", "w").write(h)
 def run_once():
     s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
     subprocess.run(["rm", "-rf", tmp + "/prof"])
-    proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
+    gpu = os.environ.get("GPU", "") not in ("", "0")
+    proc = subprocess.Popen([chrome, "--headless=new", *([] if gpu else ["--disable-gpu", "--disable-accelerated-2d-canvas"]), "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
         "--user-data-dir=" + tmp + "/prof", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=1", "file://" + tmp + "/pour.html"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -94,7 +96,8 @@ if stale: fail.append("%s pour(s) left stale" % stale)
 if errors: fail.append("page errors: " + json.dumps(errors))
 if asjson: print(json.dumps({"metrics": m, "checks": c, "failed": fail}, indent=2))
 else:
-    print("Live repour, 25.6k board with 10 pours, headless Chrome (%s Hz), real clock, median of %d runs, ms" % (c.get("refreshHz"), runs))
+    mode = "GPU (%s)" % c.get("renderer", "2d") if os.environ.get("GPU", "") not in ("", "0") else "CPU raster"
+    print("Live repour, 25.6k board with 10 pours, headless Chrome (%s, %s Hz), real clock, median of %d runs, ms" % (mode, c.get("refreshHz"), runs))
     for k, x in m.items():
         print("  %-14s %s" % (k, "p50 %(p50)s  p95 %(p95)s  max %(max)s  (n %(n)s)" % x if isinstance(x, dict) else x))
     print("  checks: " + json.dumps(c))

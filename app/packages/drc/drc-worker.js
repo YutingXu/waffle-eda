@@ -105,7 +105,11 @@ globalThis.WaffleDRCWorker = (() => {
     // Pass `rules` only when storedRules exists; omitting it lets compiled() see `rules === source` (null === null) and keep its cache.
     const compiled = () => WaffleRules.compiled(doc,{defs,project,...(storedRules ? {rules} : null),store:changes?.reader});
     if (operation === "report") {
-      const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(enc ? {enclosure:enc} : null)}),stopped);
+      const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(request.limit != null ? {limit:request.limit} : null),...(enc ? {enclosure:enc} : null)}),stopped);
+      return result ? {result} : null;
+    }
+    if (operation === "pours") {
+      const result = await inSlices(WaffleDRCPours.steps(doc,defs,null,{project,compiled:compiled()}),stopped);
       return result ? {result} : null;
     }
     if (operation === "dfm") {

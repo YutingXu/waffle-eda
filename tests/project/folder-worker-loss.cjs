@@ -10,7 +10,7 @@ const path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 require("../../app/translator-worker-modules.js");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
+for (const name of ["i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "revision-store", "folder-project"])
   require(paths.appFileFrom(app, name + ".js"));
 const {nextFiles, sha} = require("../support/folder-host-rules.cjs");
 const {shelf} = require("./folder-drafts.cjs");

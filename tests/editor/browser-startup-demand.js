@@ -309,7 +309,7 @@ async function diffConnectivityRetry(browser) {
     await chip.click();
     await dialog.waitFor({state:"hidden"});
     await page.evaluate(() => {
-      globalThis.WaffleRules = {...WaffleRules, checkBoard() { throw Error("No answer."); }};
+      globalThis.WaffleLivePourClient = {...WaffleLivePourClient, check() { return Promise.reject(Error("No answer.")); }};
       WaffleDiffView.session().model.drc = null;
     });
     await chip.click();

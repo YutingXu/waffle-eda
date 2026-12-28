@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 
 globalThis.WaffleCanvas = (() => {
@@ -388,6 +389,21 @@ globalThis.WaffleCanvas = (() => {
     ctx.save();ctx.globalAlpha*=.7;ctx.strokeStyle=PCB.system.selection;ctx.lineWidth=1/scale;
     ctx.beginPath();ctx.rect(b[0]-pad,b[1]-pad,b[2]-b[0]+pad*2,b[3]-b[1]+pad*2);ctx.stroke();ctx.restore();
   }
+  function boardSelectionBoxes(ctx, boxes, scale, viewport) {
+    if (!boxes.length) return;
+    const pad = 2/scale;
+    let any = false;
+    ctx.save();ctx.globalAlpha*=.7;ctx.strokeStyle=PCB.system.selection;ctx.lineWidth=1/scale;
+    ctx.beginPath();
+    for (const b of boxes) {
+      if (!b) continue;
+      if (viewport && (b[2]+pad<viewport[0] || b[0]-pad>viewport[2] || b[3]+pad<viewport[1] || b[1]-pad>viewport[3])) continue;
+      ctx.rect(b[0]-pad,b[1]-pad,b[2]-b[0]+pad*2,b[3]-b[1]+pad*2);
+      any = true;
+    }
+    if (any) ctx.stroke();
+    ctx.restore();
+  }
   // Rubber-band selection: blue for enclosed objects, green for touching.
   // Selection marquee: a fill and a device-pixel edge in the palette's marquee ink. b: a box of the board, or {from,to},
   // the rectangle the screen shows between two of its points (a turned view tells them apart).
@@ -688,11 +704,11 @@ globalThis.WaffleCanvas = (() => {
         ctx.stroke();
         ctx.restore();
       }
-      if (selected && i.kind!=="graphic" && pcb) {
+      if (selected && i.kind!=="graphic" && pcb && (opts.selectedIds?.size || 0) <= (PCB.trackHandleLimit ?? 64)) {
         // Altium's square edit handles.
         const r=3/scale;ctx.fillStyle=PCB.system.selection;ctx.strokeStyle=PCB.system.board;ctx.lineWidth=1/scale;
         for(const p of i.points){ctx.beginPath();ctx.rect(p[0]-r,p[1]-r,r*2,r*2);ctx.fill();ctx.stroke();}
-      } else if (selected && i.kind!=="graphic") {
+      } else if (selected && i.kind!=="graphic" && !pcb) {
         ctx.fillStyle=color.field;ctx.strokeStyle=accent;ctx.lineWidth=1.2/scale;
         for(const p of i.points){if(SCH){SCH.grip(ctx,p,scale);continue;}circle(ctx,p[0],p[1],2.6/scale);ctx.fill();ctx.stroke();}
       }
@@ -788,11 +804,26 @@ globalThis.WaffleCanvas = (() => {
   }
   function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod){
     const regions=PCB.paintRegions(doc);
-    const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(opts.partBoxesOnly){
-      for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
+      const boxes=[], pad=2/scale;
+      for(const i of items){
+        if(i.kind!=="part" || opts.hide?.has(i) || !chosen(i,opts))continue;
+        const def=getDef(defs,i,doc), fp=def?.footprint;
+        if(!fp)continue;
+        const b=partBox(i,fp);
+        if(viewport && (b[2]+pad<viewport[0] || b[0]-pad>viewport[2] || b[3]+pad<viewport[1] || b[1]-pad>viewport[3]))continue;
+        let shown=false;
+        for(const group of PCB.footprintLayers(i,fp)){
+          if(!PCB.visible(group.layer,null,opts))continue;
+          if(group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,PCB.shown(p,i,regions),opts))){shown=true;break;}
+        }
+        if(!shown)for(const row of PCB.partText(doc,i,def))if(PCB.visible(row.text.layer,i,opts)){shown=true;break;}
+        if(shown)boxes.push(b);
+      }
+      boardSelectionBoxes(ctx,boxes,scale,viewport);
       return;
     }
+    const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(boardOrder.force){const at=boardOrder.force;ordered.sort((a,b)=>(at.get(a.layer)??1e9)-(at.get(b.layer)??1e9));}
     else boardOrder.last=ordered.map(p=>p.layer);
     // Preserve preview alpha across physical layer passes recorded by Smart PDF.
@@ -865,7 +896,7 @@ globalThis.WaffleCanvas = (() => {
       if (clip) ctx.restore();
     }
     opts.recordLayer?.(null);base=outer;fade(1);
-    for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
+    if(selectedParts.length)boardSelectionBoxes(ctx,selectedParts.map(i=>partBox(i,getDef(defs,i,doc).footprint)),scale,viewport);
   }
   // One part's lettering as world-space strokes and filled rings, for a renderer that keeps it as geometry.
   // It follows drawBoard's footprint text and label passes: minScale is the scale (CSS px per mm) above which

@@ -3,7 +3,7 @@
 // steps (pour worker, or idle slices) and gives exactly the copper that the synchronous adopt()
 // gives on first inspection.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "pcb-pours", "polygon-pour", "sexpr", "import-eagle", "net-ties", "connectivity", "net-intent", "signals", "rules", "import-link"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "board-shape", "board-shape-sources", "stackup", "pcb-pours", "polygon-pour", "sexpr", "import-formats", "import-eagle", "net-ties", "connectivity", "net-intent", "signals", "rules", "import-link"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, enc = new TextEncoder();
 const fixture = fs.readFileSync(path.join(__dirname, "../fixtures/import/demo-eagle.brd"), "utf8");
 function board() {

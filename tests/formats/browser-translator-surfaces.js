@@ -5,7 +5,6 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const {createHash} = require("node:crypto");
-require("../../app/shared/parsers/sexpr.js");
 require("../../app/shared/encoding-crypto/zip.js");
 const {pathToFileURL} = require("node:url");
 const {openDocument} = require("../support/open-document.cjs");
@@ -169,7 +168,7 @@ async function checkTabs(browser) {
     await fab.getByRole("button",{name:"Export fab ZIP"}).click();
     const packageFile=await manufacturing;
     assert.equal(await packageFile.failure(),null);
-    const archive=WaffleImportFormats.unzip(await fs.readFile(await packageFile.path()));
+    const archive=WaffleZip.unzip(await fs.readFile(await packageFile.path()));
     const members=[...archive.keys()];
     assert.ok(members.some(name=>/\.GTL$/i.test(name)) && members.some(name=>/\.(TXT|DRL)$/i.test(name)),"fabrication package includes copper and drill files");
     const expectedBottom = await page.evaluate(id => {
@@ -340,7 +339,7 @@ async function downloadProject(page, imported = false) {
   assert.match(name,/\.zip$/);
   assert.equal(await file.failure(),null);
   const buffer=await fs.readFile(await file.path());
-  return {name,buffer,files:WaffleImportFormats.unzip(buffer)};
+  return {name,buffer,files:WaffleZip.unzip(buffer)};
 }
 
 async function checkFormat2(browser) {

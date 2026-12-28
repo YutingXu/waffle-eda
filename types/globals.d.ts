@@ -537,6 +537,26 @@ interface WaffleModelAPI {
   moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
+  registerValidator(id: string, hooks: WaffleModelValidator | null): WaffleModelValidator | null;
+  provideRegionShape(provider: WaffleRegionShapeProvider | null): WaffleRegionShapeProvider | null;
+  provideSheetInstances(provider: WaffleSheetInstancesProvider | null): WaffleSheetInstancesProvider | null;
+  sheetInstances(): WaffleSheetInstancesProvider | null;
+  sheetSubtree(project: {documents?: Array<{id: string; kind: string; items?: Array<{kind: string; sheet?: string}>}>}, ids: Iterable<string>): Set<string>;
+}
+interface WaffleModelValidator {
+  project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  afterProject?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+}
+interface WaffleRegionShapeProvider {
+  regionOf: (item: any) => any;
+  translate: (shape: any, dx: number, dy: number) => any;
+  mapCutoutRegions: (shape: any, target: any, map: (contour: any) => any) => any;
+  signature: (points: any) => any;
+}
+interface WaffleSheetInstancesProvider {
+  peek: (project: any) => any;
+  instances: (project: any) => any;
 }
 
 /** app/lazy.js: on-demand module loader. */
@@ -711,6 +731,7 @@ declare var WaffleMultichannelUI: WaffleGen<"WaffleMultichannelUI">; // app/pack
 declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
 declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
 declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
+declare var WaffleOrderKeys: WaffleGen<"WaffleOrderKeys">; // app/shared/encoding-crypto/order-keys.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
 declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
 declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
@@ -997,11 +1018,12 @@ declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/im
 declare var WaffleImpedancePlan: WaffleGen<"WaffleImpedancePlan">; // app/impedance-plan.js
 declare var WaffleImport: WaffleGen<"WaffleImport">; // app/import-worker-client.js
 declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/import-export.js
-declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/sexpr.js
+declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/packages/translator-worker/import-formats.js
 declare var WaffleImportLink: WaffleGen<"WaffleImportLink">; // app/import-link.js
 declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
 declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js
 declare var WaffleImportSaveView: WaffleGen<"WaffleImportSaveView">; // app/import-save-view.js
+declare var WaffleImportScrub: WaffleGen<"WaffleImportScrub">; // app/packages/translator-worker/import-scrub.js
 declare var WaffleImportSidecars: WaffleGen<"WaffleImportSidecars">; // app/import-sidecars.js
 declare var WaffleInsights: WaffleGen<"WaffleInsights">; // app/insights.js
 declare var WaffleInsightsIntent: WaffleGen<"WaffleInsightsIntent">; // app/insights-intent.js

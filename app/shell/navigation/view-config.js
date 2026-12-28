@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 // View configuration card for the 2D board view, modelled on Altium's
 // Ctrl+L panel: layers grouped as signal, mechanical and other layers with

@@ -1459,22 +1459,50 @@ void main(){
     if (!ids) goneCache.set(opts, ids = [...(opts.routePreview?.hidden || []), ...[...opts.hide].map(i => i.id)]);
     return ids;
   }
+  const EMPTY_SET = new Set();
+  const selTokens = new WeakMap();
+  let nextSelToken = 1;
+  // O(1) stamp for large selection sets (editor.js replaces the Set on every selection change);
+  // small sets keep exact element identity so callers passing fresh equal Sets match too.
+  function selectionToken(opts) {
+    const sel = opts.selected ?? "", ids = opts.selectedIds;
+    if (!ids?.size) return sel === "" ? "" : "s:" + sel;
+    if (ids.size <= 32) return sel + "|" + [...ids].join("\u0001");
+    let tok = selTokens.get(ids);
+    if (!tok) selTokens.set(ids, tok = nextSelToken++);
+    return sel + "#" + tok + ":" + ids.size;
+  }
   function states(S, opts, tint) {
-    const ids = opts.selectedIds, hidden = goneIds(opts);
+    const ids = opts.selectedIds, hidden = goneIds(opts), sel = opts.selected;
     const rest = (opts.highlight || "") + "|" + (hidden?.length ? hidden.join(",") : "") + "|" + tint.key;
-    const chosen = new Set(ids || []); if (opts.selected != null) chosen.add(opts.selected);
-    // A selection change (a click) recomputes only the slots of the objects whose selection changed; the
-    // highlight, the router's hidden objects or the net colours changing recompute every slot.
-    let ranges = null;
-    if (rest === S.stKey && S.stSel && chosen.size <= 64) {
-      const changed = [...chosen].filter(x => !S.stSel.has(x)).concat([...S.stSel].filter(x => !chosen.has(x)));
-      if (!changed.length && !S.fresh.length) return 0;
-      ranges = S.fresh.slice();
-      for (const id of changed) for (const r of S.recs.get(id) || []) ranges.push(r);
-      // Connection lines and the edge carry no ids.
+    const idsSize = ids?.size || 0;
+    if (rest === S.stKey && S.stSel && idsSize > 64 && S.stIdsRef === ids && S.stIdsSize === idsSize && S.stPrimary === sel && !S.fresh.length) return 0;
+    // A selection change recomputes only the slots of objects whose selection changed whenever fewer
+    // than half the board's objects flipped; highlight, router hidden items or net colours scan all slots.
+    let ranges = null, nextSel = S.stSel;
+    if (rest === S.stKey && S.stSel) {
+      const prev = S.stSel, changed = [];
+      if (idsSize) for (const id of ids) if (!prev.has(id)) changed.push(id);
+      if (sel != null && !ids?.has(sel) && !prev.has(sel)) changed.push(sel);
+      for (const id of prev) if (!(id === sel || ids?.has(id))) changed.push(id);
+      if (!changed.length && !S.fresh.length) {
+        S.stIdsRef = ids || null; S.stIdsSize = idsSize; S.stPrimary = sel;
+        return 0;
+      }
+      if (!changed.length || changed.length * 2 <= S.recs.size) {
+        ranges = S.fresh.slice();
+        for (const id of changed) for (const r of S.recs.get(id) || []) ranges.push(r);
+      }
+      if (changed.length) {
+        nextSel = idsSize || sel != null ? new Set(ids || []) : EMPTY_SET;
+        if (sel != null && nextSel !== EMPTY_SET) nextSel.add(sel);
+      }
+    } else {
+      nextSel = idsSize || sel != null ? new Set(ids || []) : EMPTY_SET;
+      if (sel != null && nextSel !== EMPTY_SET) nextSel.add(sel);
     }
-    S.stKey = rest; S.stSel = chosen.size <= 64 ? chosen : null;
-    const hi = opts.highlight ? S.nets.get(opts.highlight) ?? -2 : -2, sel = opts.selected, gone = hidden?.length ? new Set(hidden) : null;
+    S.stKey = rest; S.stSel = nextSel; S.stIdsRef = ids || null; S.stIdsSize = idsSize; S.stPrimary = sel;
+    const hi = opts.highlight ? S.nets.get(opts.highlight) ?? -2 : -2, gone = hidden?.length ? new Set(hidden) : null;
     const tn = tint.byNet, names = S.netNames;
     let visited = 0;
     for (const [b, s0, n0] of ranges || [...bufs(S)].map(b => [b, 0, b.n])) {
@@ -1933,7 +1961,10 @@ void main(){
   }
   // The exact frame and its overlay (overlayV holds the overlay's paint closures, which hold the board;
   // ovAt is where it was last scrolled) go together.
-  function dropExact(st) { st.exact = st.overlayV = st.ovAt = null; }
+  function dropExact(st) {
+    st.exact = st.exactV = st.overlayV = st.ovAt = st.redrawBase = st.drawnBaseKey = null;
+    st.baseReused = false;
+  }
   function hide(I, st = views.get(I)) {
     if (!st) return;
     cancelSettle(st); cancelDriverMemoryProbe(st);
@@ -1979,6 +2010,7 @@ void main(){
     freeCamCache(gl);
     st.ui = {ring: buffer("blob"), line: buffer("seg"), hFill: buffer("blob"), hOn: buffer("blob"), hLine: buffer("blob"), selOut: buffer("blob"), selIn: buffer("blob")};
     st.uiKey = null; st.backingValid = false; st.checkMemory = true; st.over = st.memoryRetry = null;
+    st.drawnBaseKey = null; st.baseReused = false; st.redrawBase = null;
     st.driverOutOfMemory = false; st.driverMemoryPending = false; st.driverMemoryProbe = null; st.driverMemoryEpoch = 0; st.commandEpoch = 0;
     st.stats.setupMs = now() - t; st.stats.pourBytes = 0; st.stats.pourCacheBytes = 0;
   }
@@ -2037,7 +2069,7 @@ void main(){
     if (!made) throw Error("no WebGL2 context");
     try { st.gl.getExtension("WEBGL_lose_context")?.loseContext(); } catch {}
     old.replaceWith(made.canvas); G.WaffleCanvas.resizeBacking(old,1,1);
-    st.canvas = made.canvas; st.gl = made.gl; st.shown = false; st.place = "";
+    st.canvas = made.canvas; st.gl = made.gl; st.shown = false; st.place = ""; st.drawnBaseKey = null; st.baseReused = false; st.redrawBase = null;
     listen(I, st);
   }
   function state(I, choice) {
@@ -2052,7 +2084,9 @@ void main(){
       return st;
     }
     const doc = G.document, host = I.canvas?.parentNode;
-    if (!doc || !host || typeof G.WebGL2RenderingContext !== "function") { failed = true; failReason = "WebGL2 is not available"; return null; }
+    // A detached/offscreen canvas (e.g. a reference probe) falls back to 2D on its own without disabling WebGL2 globally.
+    if (!host || !I.canvas?.isConnected) return null;
+    if (!doc || typeof G.WebGL2RenderingContext !== "function") { failed = true; failReason = "WebGL2 is not available"; return null; }
     // Views whose canvas left the page (a closed split pane) give their context back first.
     for (const V of [...views.keys()]) if (!V.canvas?.isConnected) destroy(V);
     if (views.size >= MAX_VIEWS) return null;
@@ -2088,6 +2122,9 @@ void main(){
       const room = (n, max) => resizing ? Math.min(max, n + (n >> 2)) : n;
       G.WaffleCanvas.resizeBacking(g, room(W, st.maxW), room(H, st.maxH));
       st.backingValid = false;
+      st.drawnBaseKey = null;
+      st.baseReused = false;
+      st.redrawBase = null;
       st.checkMemory = true;
     }
     if (!st.backingValid) {
@@ -2098,7 +2135,7 @@ void main(){
     const key = g.width + "x" + g.height + "/" + W + "x" + H + "/" + width + "x" + height + "/" + left + "," + top;
     if (st.place !== key) {
       // The top layer's pixels (moveOverlay, scrollOverlay) were for the old size.
-      if (st.place.split("/")[1] !== W + "x" + H) { releaseOverlayCopy(st); st.ovAt = null; }
+      if (st.place.split("/")[1] !== W + "x" + H) { releaseOverlayCopy(st); st.ovAt = null; st.drawnBaseKey = null; st.baseReused = false; st.redrawBase = null; }
       st.place = key;
       // In the 2D canvas's own CSS pixels per device pixel: the view's part lies exactly under it, the rest is clipped.
       const kx = width / W, ky = height / H, right = (g.width - W) * kx, above = (g.height - H) * ky;
@@ -2356,6 +2393,7 @@ void main(){
     return plan.pourPasses;
   }
   function draw(I, st, doc, defs, opts, cam, c, list, wireResult, moving = wireResult === undefined) {
+    st.baseReused = false; st.drawnBaseKey = null;
     const [cx, cy, scale, flipped, width, height, dpr] = cam, gl = st.gl, S = st.scene, P = st.prog, sys = PCB.system;
     const kinds = PCB.opacity, layerAlpha = PCB.layerAlpha || (() => 1);
     // The view's device size: the backing can be larger while a pane resizes (place).
@@ -2701,14 +2739,16 @@ void main(){
     }
     // Draw each selected track's edit handles after its segments. Later artwork on the
     // same layer covers the handles, just as in drawItem on the 2D canvas.
-    const handleAt = new Map();
-    if (opts.selected != null || opts.selectedIds?.size) {
+    const handleAt = new Map(), handleLimit = PCB.trackHandleLimit ?? 64;
+    if ((opts.selected != null || opts.selectedIds?.size) && (opts.selectedIds?.size || 0) <= handleLimit) {
       const byId = S.byId || (S.byId = new Map(S.cache.all.map(i => [i.id, i])));
-      for (const id of new Set([...(opts.selectedIds || []), ...(opts.selected != null ? [opts.selected] : [])])) {
+      const visitHandle = id => {
         const i = byId.get(id);
-        if (!i || twoD(i) || !i.points || i.kind === "graphic" || !PCB.visible(boardLayer(i), i, opts)) continue;
+        if (!i || twoD(i) || !i.points || i.kind === "graphic" || !PCB.visible(boardLayer(i), i, opts)) return;
         const l = boardLayer(i); let a = handleAt.get(l); if (!a) handleAt.set(l, a = []); a.push(i);
-      }
+      };
+      if (opts.selectedIds?.size) for (const id of opts.selectedIds) visitHandle(id);
+      if (opts.selected != null && !opts.selectedIds?.has(opts.selected)) visitHandle(opts.selected);
     }
     const handles = (list, base) => {
       if (!list) return;
@@ -2897,6 +2937,7 @@ void main(){
   function selectionStands(I, S, doc, defs, c, opts) {
     const at = S.orderAt, was = S.orderChosen, met = S.orderMet, list = S.orderList;
     if (!at || at.doc !== doc || at.defs !== defs || !was || !I.paintLayers || !c.byId) return false;
+    if ((opts.selectedIds?.size || 0) + was.size > 128) return false;
     const now = chosenIds(opts);
     if (now.size + was.size > 128) return false;
     const stands = id => {
@@ -2931,7 +2972,7 @@ void main(){
     // Single-layer mode shows only the active layer and spanning Multi copper, whose ranks differ.
     const tied = opts.layerMode !== "single" && I.paintOrder && plan.tied;
     const baseKey = tied ? [...cam, active, opts.layerMode, ...(opts.hidden || []), opts.highlight || "", ...(goneIds(opts) || [])].join("|") : null;
-    const viewKey = tied ? baseKey + "|" + [opts.selected, ...(opts.selectedIds || [])].join("|") : null, key = tied ? c.rev + "|" + viewKey : null;
+    const viewKey = tied ? baseKey + "|" + selectionToken(opts) : null, key = tied ? c.rev + "|" + viewKey : null;
     // The same view after an edit that cannot change the order (orderStands): the order is not asked again.
     if (tied && key !== S.orderKey && S.order && S.orderView === viewKey && S.orderPours === list && !opts.transientGeometry &&
         orderStands(I, S, doc, defs, c)) { S.orderKey = key; S.orderRev = c.rev; }
@@ -2969,7 +3010,7 @@ void main(){
         if (S.order?.size !== names.length || names.some((layer, i) => S.order.get(layer) !== i))
           S.order = new Map(names.map((l, i) => [l, i]));
         S.orderKey = key; S.orderPourSignature = contribution; S.orderView = viewKey;
-        S.orderBase = baseKey; S.orderRev = c.rev; S.orderChosen = chosenIds(opts); const first = I.firstMet?.(); S.orderMet = first?.met || null; S.orderList = first?.candidates || null;
+        S.orderBase = baseKey; S.orderRev = c.rev; S.orderChosen = (opts.selectedIds?.size || 0) <= 128 ? chosenIds(opts) : null; const first = I.firstMet?.(); S.orderMet = first?.met || null; S.orderList = first?.candidates || null;
         // The scene's layers whose rank no other layer of the order shares (orderStands).
         const E = G.WaffleEditSummary, cursor = !opts.transientGeometry && E ? E.cursor(doc, {defs}) : null;
         if (!cursor?.stamp) S.orderAt = null;
@@ -3182,18 +3223,63 @@ void main(){
     if (st.revealCopy) { st.revealCopy.canvas.width = st.revealCopy.canvas.height = 1; st.revealCopy = null; }
   }
   function overlayTop(I, doc, defs, opts, area, strips, V, frame) {
-    const before = overlays;
+    const before = overlays, g = I.ctx;
     overlays = true;
+    g.save?.();
     try { I.paintTop(doc, defs, opts, area, true, doc.outline?.length >= 3 && !opts.hidden?.has("Board"), strips, V, frame); }
-    finally { overlays = before; }
+    finally { g.restore?.(); overlays = before; }
   }
   // What the world overlay shows besides the board revision: the selection, Board Planning and the layer view.
   // A wide copy painted for another key is stale.
   function overlayKey(opts) {
-    const ids = opts.selectedIds, planning = G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex ? opts.planning || {} : null;
-    return [opts.selected ?? "", ids?.size ? [...ids].join("\u0001") : "", planning ? "planning " + displayUnits() : "", planning?.selected ?? "",
+    const planning = G.WaffleStackup?.isPlanning?.() && G.WaffleRigidFlex ? opts.planning || {} : null;
+    return [selectionToken(opts), planning ? "planning " + displayUnits() : "", planning?.selected ?? "",
       opts.layer || "", opts.layerMode || "",
-      opts.hidden?.size ? [...opts.hidden].join("\u0001") : ""].join("|");
+      opts.hidden?.size ? [...opts.hidden].join("\u0001") : "",
+      opts.visibleLayers ? "v:" + opts.visibleLayers.join("\u0001") : ""].join("|");
+  }
+  function baseFrameKey(st, doc, opts, cam, c, frame, list) {
+    if (opts.boardHandles?.length || G.WafflePourAnim?.active?.(doc) || list?.some(r => r?.patch)) return null;
+    if (!opts.noCamOverlay && camOverlayProvider?.(doc)?.layers?.length) return null;
+    const hidden = goneIds(opts), sys = PCB.system, nc = opts.netColors, pourPaint = list?.length ? G.WafflePourPaint : null;
+    const netColors = nc?.size ? (st.tint?.map === nc && st.tint.size === nc.size ? st.tint.key : [...nc].map(([n, k]) => n + "=" + k).join(";")) : "";
+    return [c.rev, c.docSig || "", ...cam, doc.grid || 0, doc.origin?.[0] || 0, doc.origin?.[1] || 0, doc.outline?.length || 0,
+      opts.grid !== false ? 1 : 0, opts.origin !== false ? 1 : 0, opts.viaMarks !== false ? 1 : 0,
+      opts.netNames !== false ? 1 : 0, opts.hideRegionGuides ? 1 : 0, opts.transientGeometry ? 1 : 0,
+      opts.showUnrouted ? 1 : 0, opts.highlight || "", netColors,
+      hidden?.length ? hidden.join(",") : "", overlayKey(opts),
+      appearanceVersion, sys.workspace, sys.board, sys.selection, sys.edge, sys.connection,
+      pourPaint ? pourPaint.lod.version : "", frame?.state ?? "", G.__waffleGpuFault || ""].join("|");
+  }
+  function restoreWorldOverlay(I, st) {
+    const g = I.ctx;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+    if (st.overlayWorld) {
+      g.save(); g.globalCompositeOperation = "copy";
+      g.drawImage(st.overlayWorld, 0, 0);
+      g.restore();
+    } else g.clearRect(0, 0, I.canvas.width, I.canvas.height);
+  }
+  function reuseBaseFrame(I, st, doc, defs, opts, cam, c, list, wireResult, frame, t0, stages) {
+    const E = st.exact, exactWires = E.wires;
+    restoreWorldOverlay(I, st);
+    I.boardTransform();
+    if (exactWires) {
+      // Stroke the cached Path2D directly onto I.canvas rather than round-tripping through an
+      // offscreen copy (transparent GPU-accelerated 2D copies quantize premultiplied RGB by +-1).
+      const viewport = I.artworkViewport();
+      const paint = colors => I.drawAirwires(doc, defs, viewport, opts.highlight, false, colors);
+      if (fault("wireGeometry") || fault("wireTintOrder")) faultWireRaster(I, exactWires, opts, cam[2] * cam[6], paint);
+      else paint(opts.netColors);
+    }
+    overlayTop(I, doc, defs, opts, null, undefined, st.exactV || null, frame);
+    st.baseReused = true;
+    st.redrawBase = () => draw(I, st, doc, defs, opts, cam, c, list, wireResult, false);
+    const elapsed = now() - t0, a = st.stats.acc;
+    a.n++; a.gesture++; a.overlay += elapsed;
+    st.stats.baseReuses = (st.stats.baseReuses || 0) + 1;
+    if (stages) stages.renderStage("reuse-base-overlay", elapsed);
+    return true;
   }
   const wideKey = st => st.overlayWorld ? st.overlayKey ?? "" : null;
   // The world-sized part of the overlay (a zoom gesture scales it), kept in st.overlayWorld.
@@ -3213,21 +3299,28 @@ void main(){
     // Selection boxes above the layered geometry. Text and track handles stay with their layers.
     if (sel != null || ids?.size) {
       const byId = S.byId || (S.byId = new Map(c.all.map(i => [i.id, i])));
-      const chosen = new Set(ids || []); if (sel != null) chosen.add(sel);
-      const parts = [];
-      for (const id of chosen) {
+      const parts = [], pad = 2 / scale;
+      let boxed = false;
+      const visit = id => {
         const i = byId.get(id);
-        if (i?.kind === "part") { parts.push(i); continue; }
+        if (i?.kind === "part") { parts.push(i); return; }
         const lettered = i && S.textBoxes?.get(id);
-        if (!i || twoD(i) && !lettered || !PCB.visible(boardLayer(i), i, opts)) continue;
+        if (!i || twoD(i) && !lettered || !PCB.visible(boardLayer(i), i, opts)) return;
         if (lettered || i.kind === "via" || i.kind === "pad") {
-          const b = lettered || G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb")), pad = 2 / scale;
-          if (!b) continue;
-          drew = true;
-          ctx.save(); ctx.globalAlpha *= .7; ctx.strokeStyle = PCB.system.selection; ctx.lineWidth = 1 / scale;
-          ctx.beginPath(); ctx.rect(b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2); ctx.stroke(); ctx.restore();
+          const b = lettered || G.Waffle.bounds(G.Waffle.itemPoints(i, null, "pcb"));
+          if (!b) return;
+          if (viewport && (b[2] + pad < viewport[0] || b[0] - pad > viewport[2] || b[3] + pad < viewport[1] || b[1] - pad > viewport[3])) return;
+          if (!boxed) {
+            boxed = true; drew = true;
+            ctx.save(); ctx.globalAlpha *= .7; ctx.strokeStyle = PCB.system.selection; ctx.lineWidth = 1 / scale;
+            ctx.beginPath();
+          }
+          ctx.rect(b[0] - pad, b[1] - pad, b[2] - b[0] + pad * 2, b[3] - b[1] + pad * 2);
         }
-      }
+      };
+      if (ids?.size) for (const id of ids) visit(id);
+      if (sel != null && !ids?.has(sel)) visit(sel);
+      if (boxed) { ctx.stroke(); ctx.restore(); }
       if (parts.length) {
         drew = true;
         I.drawBoard(ctx, parts, doc, defs, scale, {...V.o2, partBoxesOnly: true}, null, viewport, null);
@@ -3325,7 +3418,7 @@ void main(){
         const keep = copyCanvas(I.canvas);
         try { overlayWorld(I, st, doc, defs, opts, cam, V); }
         finally { restorePixels(I.ctx, keep); keep.width = keep.height = 1; }
-        st.exact = {...st.exact, cx: cam[0], cy: cam[1], scale: cam[2], width: cam[4], height: cam[5]}; st.ovAt = null; releaseOverlayCopy(st);
+        st.exact = {...st.exact, cx: cam[0], cy: cam[1], scale: cam[2], width: cam[4], height: cam[5], baseKey: null}; st.drawnBaseKey = null; st.ovAt = null; releaseOverlayCopy(st);
       }
       repaint(I);
     });
@@ -3452,6 +3545,11 @@ void main(){
     // Editor frames only (the active pane's carry reuseBase, the other split pane's editorPane): print, PDF,
     // diff, previews and thumbnails stay on the 2D renderer.
     if (!visible()) return false;
+    if (!I.canvas?.isConnected) {
+      cancelPreparation(I);
+      if (views.has(I)) destroy(I);
+      return false;
+    }
     if (doc.kind !== "pcb" || !opts || !("reuseBase" in opts || opts.editorPane)) {
       cancelPreparation(I);
       if (views.has(I)) hide(I);
@@ -3551,6 +3649,19 @@ void main(){
       }
       // An overlay-only repaint can reuse the pending camera. Artwork or visibility changes need a fresh draw.
       const pending = !gesture && !settling && opts.reuseBase && st.settleJob?.at === cam.join() && !opts.noReuse;
+      // An overlay-only repaint at rest (e.g. marquee box drag, hover) reuses the exact WebGL board frame
+      // whenever st.canvas still holds that settled rest frame and all base inputs are unchanged.
+      if (!gesture && !settling && !st.idle && !st.settleJob && opts.reuseBase && !opts.noReuse && E && !E.wirePreview && E.baseKey &&
+          st.drawnBaseKey === E.baseKey && E.doc === doc && E.defs === defs && E.outline === doc.outline && E.scene === st.scene &&
+          E.updates === st.stats.updates && E.rev === c.rev && E.pourList === list && E.bw === w && E.bh === h) {
+        const bKey = baseFrameKey(st, doc, opts, cam, c, frame, list);
+        if (bKey === E.baseKey) {
+          const showWires = opts.showUnrouted && !opts.transientGeometry;
+          const wireResult = showWires ? I.airwireConnectivity(doc, defs) ?? null : null;
+          const wireList = wireResult?.airwires?.length ? wireResult.airwires : null;
+          if (E.wires === wireList) return reuseBaseFrame(I, st, doc, defs, opts, cam, c, list, wireResult, frame, t0, stages);
+        }
+      }
       // Each exact gesture frame is a new st.exact: a refused wider build stays off until the gesture ends.
       if (settling || !gesture && !pending) st.wideNowOff = false;
       // A moving or settling camera owns these refreshes. Its last completed wide copy is still usable.
@@ -3650,7 +3761,10 @@ void main(){
       if (!memory(I, st, doc)) return false;
       const t2 = now();
       overlay(I, st, doc, defs, opts, cam, V, hasWires ? exactWires : null, frame);
-      st.exact = {doc, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, dpr: cam[6], exactWires:hasWires, wirePreview, pourList:list};
+      const bKey = !wirePreview ? baseFrameKey(st, doc, opts, cam, c, frame, list) : null;
+      st.exact = {doc, defs, outline: doc.outline, scene: st.scene, updates: st.stats.updates, rev: c.rev, cx: cam[0], cy: cam[1], scale: cam[2], flipped: cam[3], width, height, bw: w, bh: h, dpr: cam[6], exactWires: hasWires, wires: hasWires ? exactWires : null, wirePreview, pourList: list, baseKey: bKey};
+      st.drawnBaseKey = bKey;
+      st.exactV = V; st.redrawBase = null;
       // The first moving frame replaces the settled wires with WebGL strokes. Starting its
       // overlay afresh keeps the stationary wires out of the scrolling tool pixels.
       st.ovAt = hasWires ? null : [0, 0];
@@ -3740,11 +3854,17 @@ void main(){
       parkedScenes: st?.parked.size ?? 0, work: st ? resourceCounters(I) : null};
   }
   // Forces the GPU to finish (benchmarks only: a readback stalls the pipeline).
-  function finish(I) { const st = I ? views.get(I) : views.values().next().value; if (st && !st.lost) st.gl.readPixels(0, 0, 1, 1, st.gl.RGBA, st.gl.UNSIGNED_BYTE, new Uint8Array(4)); }
+  function finish(I) { const st = I ? views.get(I) : views.values().next().value; if (st && !st.lost && !st.baseReused) st.gl.readPixels(0, 0, 1, 1, st.gl.RGBA, st.gl.UNSIGNED_BYTE, new Uint8Array(4)); }
   // The two canvases composited, for pixel comparisons (benchmarks and tests), right after a render.
   function composite(I) {
     const [V, st] = I ? [I, views.get(I)] : [...views].find(([, s]) => s.shown) || [...views][0] || [];
     if (!st || !st.shown) return null;
+    if (st.baseReused && st.redrawBase && st.scene && !st.lost) {
+      const keptKey = st.exact?.baseKey || null;
+      st.redrawBase();
+      st.baseReused = false;
+      st.drawnBaseKey = keptKey;
+    }
     const c = G.document.createElement("canvas"), W = c.width = V.canvas.width, H = c.height = V.canvas.height;
     // The view is the bottom-left corner of the board layer's backing (place).
     const g = c.getContext("2d"); g.drawImage(st.canvas, 0, st.canvas.height - H, W, H, 0, 0, W, H); g.drawImage(V.canvas, 0, 0);

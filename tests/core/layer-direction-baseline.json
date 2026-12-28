@@ -133,21 +133,6 @@
   "kernel/transactions/edit-summary.js|WaffleNavHost": 1,
   "kernel/transactions/edit-summary.js|WaffleRules": 4,
   "kernel/transactions/undo-store.js|WafflePref": 1,
-  "kernel/transactions/undo-store.js|WafflePrefs": 1,
-  "shared/geometry-graphics/copper-solver.js|WaffleStackup": 1,
-  "shared/parsers/altium-records.js|WaffleLibraryStore": 1,
-  "shared/parsers/kicad-records.js|WaffleTranslatorPrecision": 1,
-  "shared/parsers/sexpr.js|WaffleBoardShape": 1,
-  "shared/parsers/sexpr.js|WaffleBoardShapeSources": 1,
-  "shared/parsers/sexpr.js|WaffleEagleImport": 1,
-  "shared/parsers/sexpr.js|WaffleEasyEDAImport": 1,
-  "shared/parsers/sexpr.js|WaffleGeometryCurves": 2,
-  "shared/parsers/sexpr.js|WaffleIO": 2,
-  "shared/parsers/sexpr.js|WaffleKiCadImport": 1,
-  "shared/parsers/sexpr.js|WaffleLibraryImportKiCad": 2,
-  "shared/parsers/sexpr.js|WaffleRules": 2,
-  "shared/parsers/sexpr.js|kernel/geometry/resolved-geometry-curves.js": 1,
-  "shared/pdf-fonts/pdf.js|WaffleMathPDF": 2,
-  "shared/pdf-fonts/pdf.js|WafflePCBText": 1
+  "kernel/transactions/undo-store.js|WafflePrefs": 1
  }
 }

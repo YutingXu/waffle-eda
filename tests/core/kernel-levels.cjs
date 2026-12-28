@@ -20,9 +20,9 @@ const LEVELS = ["ground", "journal", "data", "meaning", "format", "commit", "ser
 const MAP = {
   ground: ["trace/*", "format2/source-file"],
   journal: ["journal/*"],
-  data: ["model/layers", "model/spatial", "model/packed-board", "model/packed-store", "model/model", "records/*"],
-  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties"],
-  format: ["format2/*", "model/revision-store", "model/project-selection"],
+  data: ["model/layers", "model/spatial", "model/packed-board", "model/model", "records/*"],
+  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "model/packed-store", "transactions/edit-summary", "records/project-rules"],
+  format: ["format2/*", "model/revision-store", "model/project-selection", "records/table-format"],
   commit: ["transactions/*", "model/board-edit", "collab/*"],
   services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session", "runtime/idle", "runtime/power", "runtime/adaptive"],
   calls: ["runtime/atrium-api", "runtime/api-calls", "runtime/extension-host-worker"]
@@ -120,6 +120,14 @@ function upward(tok, file, level, homes) {
   assert.deepEqual([[...both.homes], [...both.twice]], [[["WaffleA", 1], ["WaffleB", 2]], ["WaffleA"]]);
   assert.equal(levelOf("kernel/format2/source-file.js"), 0);
   assert.equal(levelOf("kernel/format2/format-2-codec.js"), 4);
+  assert.equal(levelOf("kernel/records/note-fields.js"), 2);
+  assert.equal(levelOf("kernel/records/project-rules.js"), 3);
+  assert.equal(levelOf("kernel/records/table-format.js"), 4);
+  assert.equal(levelOf("kernel/records/"), 4);
+  assert.equal(levelOf("kernel/transactions/edit-summary.js"), 3);
+  assert.equal(levelOf("kernel/transactions/commit.js"), 5);
+  assert.equal(levelOf("kernel/transactions/"), 5);
+  assert.deepEqual(of("require('./' + f);", "kernel/records/note-fields.js"), ["kernel/records/:1"]);
   assert.equal(levelOf("kernel/holdings/holdings.js"), 6);
   assert.equal(levelOf("kernel/model/"), 5);
   assert.equal(levelOf("kernel/runtime/"), 7);

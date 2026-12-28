@@ -132,14 +132,13 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   // The journal proves which object geometry changed between two paints. A full rebuild also
   // replaces the per-list caches, including those belonging to inactive panes and waived rows.
-  // Match drc-view.js outerOf: length-tuning meander records do not affect DRC findings or markers.
-  const outerOf = v => v?.outer != null ? v.outer - (v.meanders || 0) : undefined;
+  const outerOf = v => (globalThis.WaffleJournal?.outerOf ?? globalThis.WaffleFixedJournal?.outerOf)?.(v);
   const boards = new WeakMap();
   function geometry(doc, defs, rev) {
     const undo = rev != null && globalThis.WaffleJournal;
     const version = undo?.documentVersions?.(doc);
     const store = (version || !undo?.documentVersions && undo?.root?.()?.documents?.includes(doc)) ? undo : null;
-    const prior = rev != null && boards.get(doc), outer = outerOf(version) ?? store?.outer?.(), library = version?.library;
+    const prior = rev != null && boards.get(doc), outer = version ? outerOf(version) : store?.outer?.(), library = version?.library;
     const same = store && outer != null && prior && prior.items === doc.items && prior.length === doc.items.length &&
       prior.defs === defs && prior.store === store && prior.outer === outer && prior.library === library;
     if (same && version && prior.seq === version.seq && prior.seq >= version.floor) return prior;
@@ -417,7 +416,7 @@ globalThis.WaffleDRCMarkers = (() => {
     // The painter and the pointer must describe the same board with the same key: a board with no
     // waived findings has no waived list, whichever way a caller spells that.
     const pKey = o.previewKey ?? (o.pushed?.length ? o.pushed : o.preview instanceof Set ? o.preview : null);
-    const outer = outerOf(v);
+    const outer = v && outerOf(v);
     const input = o.publication && v && o.preview !== true && (o.visual || !o.selectable) && !o.view ?
       [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, outer, v.library, v.pours,
         pKey, ...(o.visual || []), ...(o.hidden || [])] : null;

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // WaffleCanvasFast: frame-time shortcuts for the board canvas (lazy; prefetched when the editor is
 // first idle, so canvas.js stays small at startup). Every shortcut gives the pixels of a full repaint;
 // until this loads, canvas.js simply repaints everything.

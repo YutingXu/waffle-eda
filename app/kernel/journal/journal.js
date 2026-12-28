@@ -76,16 +76,28 @@ globalThis.WaffleJournal = (() => {
   // What a value of the shadow takes. A container (a node) is measured from what it holds now.
   const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
+  const libraryListeners = new Set();
+  let instanceSeq = 0;
+  // The change journal of one project. host, what its owner is told (each optional):
+  //   verify()         whether every declared sync is checked by a full one ("throw": a difference throws)
+  //   pours()          the pour engine (WafflePCBPours), when loaded, for shared copper runs
+  //   waiting()        a change waits to be recorded (touch): call syncWaiting() when idle
+  //   recording()      it is being recorded now
+  //   captured(first)  a shadow of the whole project was made; first: there was none
+  //   weigh(records)   new records, before the versions move
+  //   recorded(records) and once they stand in the log
+  function create(host = {}) {
+  const epochBase = (instanceSeq++) * 1000000;
   // Poured regions (pcbDrawing.pours) are replaced, not edited, by the pour engine and hold large
   // encoded copper: the shadow keeps their fields by reference ({sh: [key, value, ...]}), which
   // shares the strings with the live region instead of copying them into JSON. Against the budget, the
   // data (data) of the old regions records keep counts once each.
-  // A region the pour engine holds as runs shares its copper (WafflePCBPours.copperOf: runs shared by
-  // every version of the island) in place of its data text, which is never joined here. The budget
-  // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
-  // whether or not the live board still holds them (copperHeld; the engine names the runs and their
-  // sizes, copperRunSizes); a record itself counts only its fields.
-  const P = () => G.WafflePCBPours;
+  // A region the pour engine holds as runs shares its copper (copperOf: runs shared by every version of
+  // the island) in place of its data text, which is never joined here. The budget counts the distinct
+  // runs every retained record holds (Undo, Redo, alternate branches), each once, whether or not the
+  // live board still holds them (copperHeld; the engine names the runs and their sizes, copperRunSizes);
+  // a record itself counts only its fields.
+  const P = host.pours || (() => null);
   // The fields the engine says e's copper holds (heldFields, asked once per object; null for any
   // other object) read as that copper; every other field as it is.
   const heldOf = e => P()?.heldFields?.(e) || null;
@@ -114,17 +126,6 @@ globalThis.WaffleJournal = (() => {
     return out;
   }
   const held = v => v && v.sh ? 64 + (copperIn(v) ? v.data : 0) : size(v);
-  const libraryListeners = new Set();
-  let instanceSeq = 0;
-  // The change journal of one project. host, what its owner is told (each optional):
-  //   verify()         whether every declared sync is checked by a full one ("throw": a difference throws)
-  //   waiting()        a change waits to be recorded (touch): call syncWaiting() when idle
-  //   recording()      it is being recorded now
-  //   captured(first)  a shadow of the whole project was made; first: there was none
-  //   weigh(records)   new records, before the versions move
-  //   recorded(records) and once they stand in the log
-  function create(host = {}) {
-  const epochBase = (instanceSeq++) * 1000000;
   // The coppers a record holds (its before and after values, or the elements it removes and inserts). A container that
   // leaves or comes (a document, a drawing) holds what its other side does not: the log keeps what left, a Redo state or
   // a branch what comes with it (redo). The rest is the project's, or another record's.
@@ -1447,6 +1448,12 @@ globalThis.WaffleJournal = (() => {
     // The display units say how lengths are shown, and change no object, definition or rule: a change of
     // the project (the editor puts them back after every undo that would change them), not a gap.
     if (r.t === "k" && r.node.path === "" && r.key === "units") { outer++; projectVersion++; return; }
+    // Project design rules live in project.rules (WaffleProjectRules.store replaces project.rules):
+    // changing them changes no document items or library definitions, so it is a project change, not a gap.
+    if (r.t !== "r" && !r.node.doc && (r.node.path === "rules" || r.node.path.startsWith("rules.") ||
+        r.t === "k" && r.node.path === "" && r.key === "rules")) {
+      outer++; projectVersion++; return;
+    }
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
@@ -2449,7 +2456,7 @@ globalThis.WaffleJournal = (() => {
       }
       return h;
     },
-    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
+    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, outerOf: WaffleFixedJournal.outerOf, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing
@@ -2467,7 +2474,7 @@ globalThis.WaffleJournal = (() => {
     for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
     return false;
   }
-  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "libraryVersion", "isCleanFolder"]);
+  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "outerOf", "libraryVersion", "isCleanFolder"]);
   for (const k of Object.keys(api)) {
     const f = api[k];
     if (typeof f !== "function" || settles.has(k)) continue;

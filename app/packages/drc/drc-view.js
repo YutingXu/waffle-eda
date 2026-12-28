@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
 // Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in
@@ -379,6 +380,7 @@ globalThis.WaffleDRCView = (() => {
   // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
+    if (!host) return {done: Promise.reject(Error("Design Rule Check is not attached.")), cancel() {}};
     bindProject();
     const request = {id:operation, doc:d};
     const start = async () => {
@@ -476,7 +478,7 @@ globalThis.WaffleDRCView = (() => {
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
   // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
-  const outerOf = v => v.outer - (v.meanders || 0);
+  const outerOf = v => (globalThis.WaffleJournal?.outerOf ?? globalThis.WaffleFixedJournal?.outerOf)?.(v);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
   const versionText = v => v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : host?.revision?.() ?? 0;
   // The board as it was made, without the copper poured from it: what a refill leaves as it was.
@@ -1810,6 +1812,6 @@ globalThis.WaffleDRCView = (() => {
       const list = unwaived(d, onlineNetWide(d) || EMPTY); return half(d) ? fresh(d, list) : list; },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
     focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
-    markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
+    markerAt, groupAt, status, attachedProject: () => host?.project?.() || null, get NET_WIDE() { return netWideSet(); }, attach};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCView;

@@ -274,14 +274,14 @@ globalThis.WaffleDesignQueryIndex = (() => {
     const hierVer=derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined;
     const libVer=store?.libraryVersion?.();
     const prior=view.job;
-    if(prior && prior.seq===seq && prior.floor===ver?.floor && prior.outer===ver?.outer && prior.parameters===ver?.parameters &&
+    if(prior && prior.seq===seq && prior.floor===ver?.floor && prior.outer===ver?.outer && prior.project===ver?.project && prior.parameters===ver?.parameters &&
         prior.library===libVer && prior.hierVer===hierVer && prior.revision===o.revision && prior.items===doc.items &&
         prior.count===doc.items?.length && prior.occurrence===ctx.occurrence) {
       const result=await prior.promise;
       const bad=current(o);if(bad)return bad;
       if(!result.diagnostic || !["cancelled","denied","stale","budget"].includes(result.diagnostic.code))return result;
     }
-    const job={seq,floor:ver?.floor,outer:ver?.outer,parameters:ver?.parameters,library:libVer,hierVer,
+    const job={seq,floor:ver?.floor,outer:ver?.outer,project:ver?.project,parameters:ver?.parameters,library:libVer,hierVer,
       revision:o.revision,items:doc.items,count:doc.items?.length,occurrence:ctx.occurrence};
     job.promise=buildIndex(project,doc,ctx,plan,o,view,store);
     view.job=job;
@@ -296,7 +296,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     // parameters and the hierarchy instance. A change of one builds the projection whole. An edit of
     // objects, parts included, changes the rows of those objects and the nets they stand under, which
     // the journal's summary names below.
-    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.floor,version?.outer,version?.parameters,
+    const signature=[doc.items,doc.items?.length,project.library,store?.libraryVersion?.(),doc.kind,version?.floor,version?.outer,version?.project,version?.parameters,
       ctx.occurrence,derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined];
     const sameSchema = view.signature && signature[0]===view.signature[0] && signature[2]===view.signature[2] &&
       signature[3]===view.signature[3] && signature[4]===view.signature[4] && signature.slice(5).every((v,i)=>v===view.signature[5+i]);

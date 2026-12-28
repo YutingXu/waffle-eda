@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 // Board edits: turn, flip and place objects, lock them, join them in unions, and what must be put right after any
 // edit of a board. The editor, the 3D view, the importers and the headless commands all run them from here.
 // DOM-free: a plan reads the document, an apply changes it in place (call it inside the editor's edit()), and

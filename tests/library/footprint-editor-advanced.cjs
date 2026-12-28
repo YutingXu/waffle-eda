@@ -378,7 +378,7 @@ const makeMockCtx = (onFill, onStroke) => ({
 {
   const fs = require("node:fs");
   const stepText = fs.readFileSync(require("node:path").join(__dirname, "../fixtures/mcad/tray.step"), "utf8");
-  for (const m of ["base64", "sexpr", "board-shape-core", "geometry-material", "land-contours", "resolved-geometry-curves", "resolved-geometry", "stackup", "rigid-flex", "step-export"]) {
+  for (const m of ["base64", "zip", "board-shape-core", "geometry-material", "land-contours", "resolved-geometry-curves", "resolved-geometry", "stackup", "rigid-flex", "step-export"]) {
     require(appFile(m));
   }
 

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Cross-project Layout Block Extraction and Transplant (eval-kit copy workflow).
 //
 // Extracts a self-contained layout block from a source project (native Waffle or

@@ -681,7 +681,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     const on = show ?? panel.hidden;
     panel.hidden = !on;
     document.body.classList.remove("hide-left");
-    globalThis.WaffleNavCommon?.setChecked("navigator-panel", on);
+    WaffleNavCommon.setChecked("navigator-panel", on);
     if (on) {
       if (usesWorker() && !globalThis.WaffleQueryFilter?.looksLikeQuery?.(ui?.search?.value || "")) {dirty = true; refreshWorker(true, true);}
       else {compute(); refresh(); host.info("Navigator: " + (current.parts.length) + (current.parts.length === 1 ? " component" : " components") + ", " + current.nets.length + (current.nets.length === 1 ? " net" : " nets"));}
@@ -689,8 +689,9 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host);
-  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleJournal?.unrecorded?.();
+  const efficient = () => !!globalThis.WafflePower?.efficient?.();
+  const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host, efficient());
+  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host, efficient()) && !globalThis.WaffleJournal?.unrecorded?.();
   function scheduleRefresh(rank) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {

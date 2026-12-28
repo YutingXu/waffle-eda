@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Route Suggestions: autocomplete for copper (lazy module WaffleRouteSuggest; engine in
 // route-suggest-engine.js, search off the main thread in route-suggest-worker.js, learned habits
 // in route-habits.js). With the Route tool on a board:

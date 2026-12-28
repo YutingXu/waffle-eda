@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // The board's polygon pours as the Pours panel lists and edits them: rows with state, area and islands,
 // inline edits, pour order, shelving and repour. The panel is pour-manager-ui.js (WafflePourManagerUI).
 //
