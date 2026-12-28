@@ -105,24 +105,304 @@ globalThis.WaffleDRCView = (() => {
     const s = WaffleDRCWaivers.split(d, list);
     return {active: s.active, waived: s.waived.length ? s.waived.map(waivedCopy) : EMPTY};
   };
-  function writeMarkers(d, active, waived, pubOrFn, direct = false) {
+  const waiverNamedCache = new WeakMap();
+  function waiverMeta(d, outerKey) {
+    const ws = d?.drcWaivers;
+    if (!ws?.length) return null;
+    let m = outerKey != null ? waiverNamedCache.get(ws) : null;
+    if (!m || m.len !== ws.length || m.outer !== outerKey) {
+      const ids = new Set(), F = globalThis.WaffleFindings, nw = netWideSet();
+      let hasCopper = false, hasUnscoped = false;
+      for (const w of ws) {
+        if (!w || typeof w !== "object") continue;
+        if (w.copper) hasCopper = true;
+        const isNetWide = !!(F?.check?.(w.check)?.netWide || nw.has(String(w.check || "").replace(/^layout\./, "")));
+        if (!Array.isArray(w.objects) || !w.objects.length || isNetWide) hasUnscoped = true;
+        else for (const id of w.objects) ids.add(id);
+      }
+      m = {len: ws.length, outer: outerKey, ids, hasCopper, hasUnscoped};
+      if (outerKey != null) waiverNamedCache.set(ws, m);
+    }
+    return m;
+  }
+  function waiverObjectsClean(d, prev) {
+    const U = globalThis.WaffleJournal;
+    if (U?.unrecorded?.()) return false;
+    const v = U?.documentVersions?.(d);
+    if (!v || prev.waiverSeq == null || prev.waiverSeq < v.floor) return false;
+    const outer = outerOf(v);
+    if (outer == null || prev.waiverOuter !== outer || prev.waiverLibrary !== (v.library ?? null) ||
+        prev.waiverProject !== (v.project ?? null) || prev.waiverCount !== (d.drcWaivers?.length || 0)) return false;
+    const m = waiverMeta(d, outer);
+    if (!m || m.hasUnscoped) return false;
+    if (m.hasCopper && v.pours !== prev.waiverPours) return false;
+    if (prev.waiverSeq === v.seq) return true;
+    const ch = U.recordedChanges?.(d, prev.waiverSeq);
+    if (!ch?.ids) return false;
+    for (const id of ch.ids) if (m.ids.has(id)) return false;
+    return true;
+  }
+  function diffSmall(before, after) {
+    const aMap = new Map(before.map((x, i) => [x, i])), bSet = new Set(after), gone = [], added = [], addedAt = [];
+    for (const x of before) if (!bSet.has(x)) gone.push(x);
+    let last = -1, keptOrdered = true;
+    for (let i = 0; i < after.length; i++) {
+      const x = after[i], p = aMap.get(x);
+      if (p === undefined) { added.push(x); addedAt.push(i); }
+      else { if (p < last) keptOrdered = false; last = p; }
+    }
+    return {gone, added, addedAt, exact: true, keptOrdered};
+  }
+  // Shared ordered diff core for both worker partial replies (serial keys) and headless online updates (object keys).
+  // Handles deletions, mid-list insertions, and swap-remove moves in O(N) without Map/Set allocations on ordered inputs.
+  function orderedDiff(oldList, oldKeys, newKeys, {ownMap = null, buildList = false, resolveAdded}) {
+    const m = oldKeys ? oldKeys.length : 0, n = newKeys.length;
+    const list = buildList ? new Array(n) : null;
+    const skipped = [], skippedKeys = [], added = [], addedKeys = [], addedAt = [], moved = [], movedAt = [];
+    let o = 0, keptOrdered = !!oldList, oldPos = null, movedKeys = null;
+    const buildOldPos = () => {
+      if (!oldPos) { oldPos = new Map(); for (let w = 0; w < m; w++) oldPos.set(oldKeys[w], w); }
+      return oldPos;
+    };
+    const nextAligns = k => {
+      if (k + 1 >= n) return true;
+      const nx = newKeys[k + 1];
+      for (let w = o, end = Math.min(o + 16, m); w < end; w++) if (oldKeys[w] === nx) return true;
+      return false;
+    };
+    for (let k = 0; k < n; k++) {
+      const key = newKeys[k];
+      if (o < m && oldKeys[o] === key) {
+        if (list) list[k] = oldList[o];
+        o++;
+        continue;
+      }
+      let j = -1;
+      if (keptOrdered && oldKeys) {
+        for (let w = o, end = Math.min(o + 64, m); w < end; w++) if (oldKeys[w] === key) { j = w; break; }
+      }
+      if (j >= o) {
+        if (list) list[k] = oldList[j];
+        for (let w = o; w < j; w++) { skipped.push(oldList[w]); skippedKeys.push(oldKeys[w]); }
+        o = j + 1;
+        continue;
+      }
+      const inOwn = ownMap ? ownMap.has(key) : (oldKeys ? buildOldPos().has(key) : false);
+      if (inOwn) {
+        const kept = ownMap ? ownMap.get(key) : oldList[buildOldPos().get(key)];
+        if (list) list[k] = kept;
+        if (keptOrdered && oldKeys) {
+          if (nextAligns(k) && moved.length < 256) {
+            moved.push(kept); movedAt.push(k); (movedKeys ??= new Set()).add(key);
+          } else {
+            j = buildOldPos().get(key) ?? -1;
+            if (j >= o) {
+              for (let w = o; w < j; w++) { skipped.push(oldList[w]); skippedKeys.push(oldKeys[w]); }
+              o = j + 1;
+            } else if (moved.length < 256) {
+              moved.push(kept); movedAt.push(k); (movedKeys ??= new Set()).add(key);
+            } else {
+              keptOrdered = false;
+              if (!buildList) return null;
+            }
+          }
+        }
+      } else {
+        const v = resolveAdded(key, k);
+        if (v === undefined) return null;
+        if (list) list[k] = v;
+        added.push(v); addedKeys.push(key); addedAt.push(k);
+      }
+    }
+    let gone = skipped, goneKeys = skippedKeys;
+    if (oldList) {
+      if (keptOrdered) {
+        for (let w = o; w < m; w++) { skipped.push(oldList[w]); skippedKeys.push(oldKeys[w]); }
+        if (movedKeys) {
+          gone = []; goneKeys = [];
+          for (let i = 0; i < skipped.length; i++) if (!movedKeys.has(skippedKeys[i])) { gone.push(skipped[i]); goneKeys.push(skippedKeys[i]); }
+        }
+      } else {
+        if (!buildList) return null;
+        gone = []; goneKeys = [];
+        const present = new Set(newKeys);
+        for (let w = 0; w < m; w++) if (!present.has(oldKeys[w])) { gone.push(oldList[w]); goneKeys.push(oldKeys[w]); }
+      }
+    }
+    const delta = oldList ? {from: oldList, gone, added, addedAt: keptOrdered ? addedAt : null, moved: keptOrdered ? moved : null, movedAt: keptOrdered ? movedAt : null, exact: true, keptOrdered} : null;
+    return {list, delta, goneKeys, addedKeys, added};
+  }
+  function diffOrdered(before, after) {
+    if (before === after) return {from: before, gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, exact: true, keptOrdered: true};
+    if (!before || !after) return null;
+    if (before.length === after.length) {
+      let k = 0;
+      while (k < after.length && before[k] === after[k]) k++;
+      if (k === after.length) return {from: before, gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, exact: true, keptOrdered: true};
+    }
+    return orderedDiff(before, before, after, {resolveAdded: v => v})?.delta ?? null;
+  }
+  const concatParts = (...parts) => {
+    let out = null, owned = false;
+    for (const p of parts) {
+      if (!p?.length) continue;
+      if (!out) out = p;
+      else if (owned) out.push(...p);
+      else { out = out.concat(p); owned = true; }
+    }
+    return out || EMPTY;
+  };
+  function composeDelta(prev, rest, pours, found, deltas) {
+    if (!prev) return null;
+    const rD = rest === prev.rest ? {gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, keptOrdered: true}
+      : deltas?.v?.from === prev.rest ? deltas.v : null;
+    if (!rD) return null;
+    const pD = pours === prev.pours ? {gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, keptOrdered: true}
+      : deltas?.p?.from === prev.pours ? deltas.p
+      : prev.pours.length + pours.length <= 256 ? diffSmall(prev.pours, pours) : null;
+    if (!pD) return null;
+    const fD = found === prev.found ? {gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, keptOrdered: true}
+      : prev.found.length + found.length <= 256 ? diffSmall(prev.found, found) : null;
+    if (!fD) return null;
+    const gone = concatParts(rD.gone, pD.gone, fD.gone), added = concatParts(rD.added, pD.added, fD.added);
+    const moved = concatParts(rD.moved, pD.moved, fD.moved);
+    const keptOrdered = !!(rD.keptOrdered && pD.keptOrdered && fD.keptOrdered);
+    let addedAt = null, movedAt = null;
+    if (keptOrdered) {
+      const pOff = rest.length, fOff = pOff + pours.length;
+      if (!pD.added.length && !fD.added.length) addedAt = rD.addedAt || EMPTY;
+      else {
+        addedAt = [];
+        for (const p of rD.addedAt || EMPTY) addedAt.push(p);
+        for (const p of pD.addedAt || EMPTY) addedAt.push(p + pOff);
+        for (const p of fD.addedAt || EMPTY) addedAt.push(p + fOff);
+      }
+      if (!pD.moved?.length && !fD.moved?.length) movedAt = rD.movedAt || EMPTY;
+      else {
+        movedAt = [];
+        for (const p of rD.movedAt || EMPTY) movedAt.push(p);
+        for (const p of pD.movedAt || EMPTY) movedAt.push(p + pOff);
+        for (const p of fD.movedAt || EMPTY) movedAt.push(p + fOff);
+      }
+    }
+    return {from: prev.combined, gone, added, addedAt, moved, movedAt, exact: true, keptOrdered};
+  }
+  function splitDelta(d, list, prev, comp) {
+    if (!waivers(d)) {
+      const active = list || EMPTY;
+      const ac = comp ? {...comp, from: prev.active} : null;
+      const wc = prev && !prev.waived.length ? {from: prev.waived, gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, exact: true, keptOrdered: true} : null;
+      return {active, waived: EMPTY, waivedMap: null, activeChange: ac, waivedChange: wc};
+    }
+    if (prev && prev.waivers === d.drcWaivers && comp?.keptOrdered && waiverObjectsClean(d, prev)) {
+      const addSplit = comp.added.length ? splitBoard(d, comp.added) : {active: EMPTY, waived: EMPTY};
+      const prevMap = prev.waivedMap, activeGone = [], waivedGone = [];
+      let nextMap = prevMap;
+      for (const v of comp.gone) {
+        const wCopy = prevMap?.get(v);
+        if (wCopy) { waivedGone.push(wCopy); if (nextMap === prevMap) nextMap = new Map(prevMap); nextMap.delete(v); }
+        else activeGone.push(v);
+      }
+      const addedWaivedRaw = addSplit.waived.length ? new Map() : null;
+      if (addedWaivedRaw) {
+        if (!nextMap || nextMap === prevMap) nextMap = new Map(prevMap || EMPTY);
+        for (const raw of comp.added) {
+          const c = waivedCopies.get(raw);
+          if (c && addSplit.waived.includes(c.copy)) { nextMap.set(raw, c.copy); addedWaivedRaw.set(raw, c.copy); }
+        }
+      }
+      const activeMoved = [], waivedMoved = [];
+      for (const v of comp.moved || EMPTY) {
+        const wCopy = nextMap?.get(v);
+        if (wCopy) waivedMoved.push(wCopy); else activeMoved.push(v);
+      }
+      let nextWaived = prev.waived, waivedAddedAt = EMPTY, waivedMovedAt = EMPTY;
+      if (waivedGone.length || addSplit.waived.length || waivedMoved.length) {
+        const wmSet = waivedMoved.length ? new Set(waivedMoved) : null;
+        nextWaived = []; waivedAddedAt = []; waivedMovedAt = [];
+        for (let i = 0; i < list.length; i++) {
+          const wCopy = nextMap?.get(list[i]);
+          if (!wCopy) continue;
+          if (addedWaivedRaw?.has(list[i])) waivedAddedAt.push(nextWaived.length);
+          else if (wmSet?.has(wCopy)) waivedMovedAt.push(nextWaived.length);
+          nextWaived.push(wCopy);
+        }
+        if (!nextWaived.length) nextWaived = EMPTY;
+      }
+      let nextActive = prev.active, activeAddedAt = EMPTY, activeMovedAt = EMPTY;
+      if (activeGone.length || addSplit.active.length || activeMoved.length) {
+        if (!nextWaived.length) {
+          nextActive = list; activeAddedAt = comp.addedAt; activeMovedAt = comp.movedAt;
+        } else {
+          const wPos = [];
+          nextActive = [];
+          for (let i = 0; i < list.length; i++) {
+            const v = list[i];
+            if (nextMap.has(v)) wPos.push(i);
+            else nextActive.push(v);
+          }
+          const shift = pos => { let n = 0; for (let j = 0; j < wPos.length; j++) if (wPos[j] < pos) n++; return pos - n; };
+          if (addSplit.active.length) {
+            const addSet = new Set(addSplit.active);
+            activeAddedAt = [];
+            for (let i = 0; i < comp.added.length; i++) if (addSet.has(comp.added[i])) activeAddedAt.push(shift(comp.addedAt[i]));
+          }
+          if (activeMoved.length) {
+            const amSet = new Set(activeMoved);
+            activeMovedAt = [];
+            for (let i = 0; i < comp.moved.length; i++) if (amSet.has(comp.moved[i])) activeMovedAt.push(shift(comp.movedAt[i]));
+          }
+        }
+      }
+      const ac = {from: prev.active, gone: activeGone, added: addSplit.active, addedAt: activeAddedAt, moved: activeMoved, movedAt: activeMovedAt, exact: true, keptOrdered: true};
+      const wc = {from: prev.waived, gone: waivedGone, added: addSplit.waived, addedAt: waivedAddedAt, moved: waivedMoved, movedAt: waivedMovedAt, exact: true, keptOrdered: true};
+      return {active: nextActive, waived: nextWaived, waivedMap: nextMap, activeChange: ac, waivedChange: wc};
+    }
+    const s = splitBoard(d, list);
+    let waivedMap = null;
+    if (s.waived.length) {
+      waivedMap = new Map();
+      const wSet = new Set(s.waived);
+      for (const raw of list) { const c = waivedCopies.get(raw); if (c && wSet.has(c.copy)) waivedMap.set(raw, c.copy); }
+    }
+    return {active: s.active, waived: s.waived, waivedMap, activeChange: null, waivedChange: null};
+  }
+  function writeMarkers(d, active, waived, pubOrFn, direct = false, changes = null) {
     const id = d.id;
     if (active != null) shown.set(id, active); else shown.delete(id);
     if (waived?.length) waivedShown.set(id, waived); else waivedShown.delete(id);
     if (direct) {
       if (pubOrFn != null) markerPublications.set(id, pubOrFn); else markerPublications.delete(id);
+      if (changes) markerChanges.set(id, changes); else markerChanges.delete(id);
     } else if ((active || EMPTY).some(v => v.type !== "unrouted" && (v.at || v.otherAt)) || waivedShown.has(id)) {
       const pub = () => markerPublications.get(id) === pub && pubOrFn();
       markerPublications.set(id, pub);
-    } else markerPublications.delete(id);
+      if (changes) markerChanges.set(id, changes); else markerChanges.delete(id);
+    } else { markerPublications.delete(id); markerChanges.delete(id); }
   }
-  function applyMarkerLists(d, list, pubActive = () => current(d)) {
-    const {active, waived} = splitBoard(d, list);
-    writeMarkers(d, list ? active : null, waived, pubActive);
+  function applyMarkerLists(d, list, pubActive = () => current(d), composition = null) {
+    if (!composition) {
+      const state = checks.get(d);
+      if (state) state.composition = null;
+      const {active, waived} = splitBoard(d, list);
+      writeMarkers(d, list ? active : null, waived, pubActive);
+      return null;
+    }
+    const {state, rest, pours, found, deltas} = composition, prev = state.composition;
+    const comp = composeDelta(prev, rest, pours, found, deltas);
+    const res = splitDelta(d, list, prev, comp);
+    const v = globalThis.WaffleJournal?.documentVersions?.(d);
+    state.composition = {rest, pours, found, combined: list, active: res.active, waived: res.waived, waivedMap: res.waivedMap,
+      waivers: d.drcWaivers, waiverCount: d.drcWaivers?.length || 0, waiverSeq: v?.seq ?? null, waiverOuter: v ? outerOf(v) : null,
+      waiverLibrary: v?.library ?? null, waiverProject: v?.project ?? null, waiverPours: v?.pours ?? null};
+    const mChanges = res.activeChange?.keptOrdered || res.waivedChange?.keptOrdered
+      ? {active: res.activeChange?.keptOrdered ? res.activeChange : null, waived: res.waivedChange?.keptOrdered ? res.waivedChange : null} : null;
+    writeMarkers(d, list ? res.active : null, res.waived, pubActive, false, mChanges);
+    return {active: res.activeChange, waived: res.waivedChange};
   }
   // Markers for a board: active violations, plus its waived ones (drawn as quiet dashed markers).
   // online: the list is the board worker's online reply, which holds no shorts (its requests leave them out).
-  function show(d, list, batch = false, online = false) {
+  function show(d, list, batch = false, online = false, deltas = null) {
     const state = stateFor(d), key = stamp(d), held = holdsBatch(state, key), shorts = boardShorts(d), connected = shorts || boardUnrouted(d);
     // The findings without the board's shorts (rest): the worker's online reply is that already, the published
     // list brings back the rest kept with it, and any other list (a batch check's, which holds its own shorts)
@@ -138,7 +418,7 @@ globalThis.WaffleDRCView = (() => {
       // The findings wait for poured copper, so its check must be on its way. The view attaches (and plans
       // "drc") after the board opened, and nothing else plans pour clearance until the next edit.
       if (!WaffleFollow.pending("pour-drc", d)) WaffleFollow.plan("pour-drc", {doc: d});
-      return;
+      return null;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
     const joining = !batch && connected && !connectionsIn(d, state);
@@ -146,12 +426,16 @@ globalThis.WaffleDRCView = (() => {
     if (joining || !batch && halves(d) && state.poursAt !== key) {
       if (!held) pending(d);
       if (!held && half(d)) {
-        const last = [...state.pours || EMPTY, ...shorts && state.shorts || EMPTY];
-        applyMarkerLists(d, last.length ? rest.concat(last) : rest, () => showing(d));
-        publish(d, true);
+        const pours = state.pours?.length ? state.pours : EMPTY, found = shorts && state.shorts?.length ? state.shorts : EMPTY;
+        const prev = state.composition;
+        const combined = prev && rest === prev.rest && pours === prev.pours && found === prev.found ? prev.combined
+          : pours.length || found.length ? rest.concat(pours, found) : rest;
+        const changes = applyMarkerLists(d, combined, () => showing(d), {state, rest, pours, found, deltas});
+        publish(d, true, null, changes);
         offerFixes(fresh(d, shown.get(d.id)));
+        return changes;
       }
-      return;
+      return null;
     }
     const replacesBatch = held && list !== state.heldBatch;
     if (replacesBatch) state.heldBatch = null;
@@ -168,10 +452,12 @@ globalThis.WaffleDRCView = (() => {
     // leaves Short-Circuit out.
     const pours = state.pours?.length && checksPours(d) ? state.pours : EMPTY;
     const found = shorts ? (connectionsIn(d, state) && state.shorts || EMPTY) : EMPTY;
-    if (shorts) list = pours.length || found.length ? rest.concat(pours, found) : rest;
-    else if (pours.length) list = list.concat(pours);
-    applyMarkerLists(d, list, () => current(d));
-    publish(d);
+    const prev = state.composition;
+    const base = shorts ? rest : list;
+    const combined = prev && base === prev.rest && pours === prev.pours && found === prev.found ? prev.combined
+      : pours.length || found.length ? base.concat(pours, found) : base;
+    const changes = applyMarkerLists(d, combined, () => current(d), {state, rest: base, pours, found, deltas});
+    publish(d, false, null, changes);
     offerFixes(shown.get(d.id));
     if (replacesBatch && host.doc() === d) {
       const inspector = globalThis.WaffleDRCInspector, inspected = inspector?.current();
@@ -182,6 +468,7 @@ globalThis.WaffleDRCView = (() => {
         else inspector.close();
       }
     }
+    return changes;
   }
   // The board worker evaluates the rules, so the editor thread no longer loads drc-fixes.js to check.
   // drc-fixes-ui.js offers the fixes (the Fix button of a Messages row, the hover card), so it is loaded
@@ -198,32 +485,64 @@ globalThis.WaffleDRCView = (() => {
   // number, so the editor keeps its earlier copy and that copy's shared form above.
   const identities = new WeakMap();
   function adopt(d, checked, lists) {
-    const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null, byNumber = new Map();
-    const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
-      const kept = before?.get(numbers[k]) ?? v;
-      byNumber.set(numbers[k], kept);
-      return kept;
-    }));
-    identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
-    return out;
+    const held = identities.get(d), a = checked._adopt;
+    if (a && held === a.held && held.mark === a.fromMark) {
+      const applyMap = (map, res, serials) => {
+        if (!res?.list || !serials) { map.clear(); return {list: res?.list, serials: null, delta: null}; }
+        for (const s of res.goneSerials) map.delete(s);
+        for (let i = 0; i < res.addedSerials.length; i++) map.set(res.addedSerials[i], res.added[i]);
+        return {list: res.list, serials, delta: res.delta};
+      };
+      const v = applyMap(held.vMap, a.v, checked.serials), p = applyMap(held.pMap, a.p, checked.pourSerials);
+      held.mark = checked.mark;
+      held.vList = v.list; held.vSerials = v.serials;
+      held.pList = p.list; held.pSerials = p.serials;
+      return [v.list, p.list, v.delta, p.delta];
+    }
+    const sameWorker = checked.worker != null && held?.worker === checked.worker;
+    const beforeV = sameWorker ? held.vMap : null, beforeP = sameWorker ? held.pMap : null;
+    const maps = [new Map(), new Map()];
+    const out = lists.map(([list, numbers], idx) => {
+      if (!list || !numbers) return list;
+      const map = maps[idx];
+      return list.map((v, k) => {
+        const n = numbers[k], kept = beforeV?.get(n) ?? beforeP?.get(n) ?? v;
+        map.set(n, kept);
+        return kept;
+      });
+    });
+    identities.set(d, {worker: checked.worker, mark: checked.mark, vMap: maps[0], pMap: maps[1],
+      vList: out[0], vSerials: lists[0]?.[1] || null, pList: out[1], pSerials: lists[1]?.[1] || null});
+    return [out[0], out[1], null, null];
   }
   // An online reply leaves out the findings of the reply the request named (have), which the editor
-  // still holds by number: put them back, so every reader sees whole lists. Null when they are not
-  // the ones held (the caller then asks for every finding).
+  // still holds by number: put them back, so every reader sees whole lists, while preserving the
+  // exact added/removed delta so downstream consumers update in O(Δ). Null when they are not the
+  // ones held (the caller then asks for every finding).
   function whole(d, checked, have) {
     if (!checked.partial) return checked;
     const held = identities.get(d);
     if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
     let complete = true;
-    const fill = (fresh, numbers) => {
-      if (!fresh || !numbers) return fresh;
-      let k = 0;
-      const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
-      if (k !== fresh.length || list.includes(undefined)) complete = false;
-      return list;
+    const fill = (fresh, numbers, oldList, oldSerials, ownMap, otherMap) => {
+      if (!fresh || !numbers) return {list: fresh, delta: null, goneSerials: EMPTY, addedSerials: EMPTY, added: EMPTY};
+      const n = numbers.length, m = oldSerials ? oldSerials.length : 0;
+      if (!fresh.length && oldList && m === n) {
+        let same = true;
+        for (let k = 0; k < n; k++) if (oldSerials[k] !== numbers[k]) { same = false; break; }
+        if (same) return {list: oldList, delta: {from: oldList, gone: EMPTY, added: EMPTY, addedAt: EMPTY, moved: EMPTY, movedAt: EMPTY, exact: true, keptOrdered: true}, goneSerials: EMPTY, addedSerials: EMPTY, added: EMPTY};
+      }
+      let f = 0;
+      // Only `ownMap` counts as kept in `oldList`; a serial found in `otherMap` (cross-channel) is reused without
+      // consuming `fresh[f++]` and enters `added` so both lists' deltas stay exact.
+      const res = orderedDiff(oldList, oldSerials, numbers, {ownMap, buildList: true,
+        resolveAdded: num => { const x = otherMap.get(num); return x !== undefined ? x : (f < fresh.length ? fresh[f++] : undefined); }});
+      if (!res || f !== fresh.length) { complete = false; return null; }
+      return {list: res.list, delta: res.delta, goneSerials: res.goneKeys, addedSerials: res.addedKeys, added: res.added};
     };
-    const violations = fill(checked.violations, checked.serials), pours = fill(checked.pours, checked.pourSerials);
-    return complete ? {...checked, violations, pours, partial:false} : null;
+    const v = fill(checked.violations, checked.serials, held.vList, held.vSerials, held.vMap, held.pMap);
+    const p = complete ? fill(checked.pours, checked.pourSerials, held.pList, held.pSerials, held.pMap, held.vMap) : null;
+    return complete ? {...checked, violations: v.list, pours: p.list, partial: false, _adopt: {held, fromMark: have, v, p}} : null;
   }
   function clearPublished(id) {
     for (const source of ["drc", "drc-waived", "drc-net"]) globalThis.WaffleChecks?.clear?.(id, source);
@@ -262,21 +581,29 @@ globalThis.WaffleDRCView = (() => {
     // Net-wide results come from batch DRC when current, else incrementally updated net-wide findings (batch: false keeps batch-only waivers non-stale).
     const batch = !pending && batchCurrent(d), raw = batch ? last.result : !pending || half(d) ? onlineNetWide(d) : null;
     // (Before an edit's check has any answer, what the board shows stays, as its markers do.)
-    if (pending && !raw && halves(d) && checkComing(d) && netWide.has(d)) { K.publish(d.id, "drc-net", netWide.get(d).list, a, {batch, pending}); return; }
+    if (pending && !raw && halves(d) && checkComing(d) && netWide.has(d)) {
+      const list = netWide.get(d).list;
+      K.publish(d.id, "drc-net", list, a, {batch, pending}, {from: list, gone: EMPTY, added: EMPTY, exact: true});
+      return;
+    }
     const key = batch ? raw : raw?.length ? raw : null;
     if (!key) { netWide.delete(d); K.publish(d.id, "drc-net", EMPTY, a, {batch}); return; }
-    let held = netWide.get(d);
+    let held = netWide.get(d), same = true;
     if (!held || held.key !== key || held.waivers !== d.drcWaivers || held.batch !== batch) {
+      same = false;
       netWide.set(d, held = {key, waivers: d.drcWaivers, batch, list: batch ? netWideOf(d) : unwaived(d, raw)});
     }
-    K.publish(d.id, "drc-net", held.list, a, {batch, ...(pending ? {pending} : null)});
+    K.publish(d.id, "drc-net", held.list, a, {batch, ...(pending ? {pending} : null)},
+      same ? {from: held.list, gone: EMPTY, added: EMPTY, exact: true} : null);
   }
-  function publish(d, pending = false, unavailable = null) {
+  function publish(d, pending = false, unavailable = null, changes = null) {
     const K = globalThis.WaffleChecks;
     if (!K) return;
-    const a = adapterFor(d);
-    K.publish(d.id, "drc", shown.get(d.id) || EMPTY, a, {pending, unavailable});
-    K.publish(d.id, "drc-waived", waivedShown.get(d.id) || EMPTY, a, {waived: true});
+    const a = adapterFor(d), active = shown.get(d.id) || EMPTY, waived = waivedShown.get(d.id) || EMPTY;
+    const ac = changes?.active ?? (pending ? {from: active, gone: EMPTY, added: EMPTY, exact: true} : null);
+    const wc = changes?.waived ?? (pending ? {from: waived, gone: EMPTY, added: EMPTY, exact: true} : null);
+    K.publish(d.id, "drc", active, a, {pending, unavailable}, ac);
+    K.publish(d.id, "drc-waived", waived, a, {waived: true}, wc);
     publishNetWide(d, pending, a);
   }
 
@@ -286,6 +613,7 @@ globalThis.WaffleDRCView = (() => {
   const shown = new Map();      // docId → violations drawn as markers
   const waivedShown = new Map(); // docId → waived violations ({...violation, waived:waiver})
   const markerPublications = new Map(); // Render rows stay stable until the next publication.
+  const markerChanges = new Map(); // docId → {active, waived} delta from previous publication
   let hover = null;
   try {
     const s = JSON.parse(globalThis.localStorage?.getItem("atrium-online-drc") || "null");
@@ -409,7 +737,7 @@ globalThis.WaffleDRCView = (() => {
     for (const request of [...asked, manual]) if (request && (resetProject || request.id === "drc")) end(request);
     if (resetProject) { for (const s of sessions.values()) if (s.worker && !s.worker.running()) s.worker.close(); sessions.clear(); fixesLoad?.clear(); adapters.clear(); cleared = new WeakMap(); }
     clearPublished(null);
-    checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = focused = hover = null;
+    checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); markerChanges.clear(); last = focused = hover = null;
   }
   function bindProject() {
     const project = host?.project?.();
@@ -432,7 +760,64 @@ globalThis.WaffleDRCView = (() => {
     }
     return boards;
   }
-  function redrawBoard(d) {
+  const DAMAGE_MAX_MARKERS = 64, DAMAGE_MAX_RECTS = 16;
+  const boxesOverlap = (a, b) => a[0] <= b[2] && a[1] <= b[3] && a[2] >= b[0] && a[3] >= b[1];
+  const markerDrawn = v => !!v && v.type !== "unrouted" && (v.type !== "courtyard" || v === focused);
+  function markerDamage(d, activeChange, waivedChange) {
+    if (!activeChange || !waivedChange) return null;
+    const changed = [], goneSet = new Set();
+    for (const ch of [activeChange, waivedChange]) {
+      for (const v of ch.gone) if (markerDrawn(v)) { changed.push(v); goneSet.add(v); }
+      for (const v of ch.added) if (markerDrawn(v)) changed.push(v);
+      if (ch.moved?.length) for (const v of ch.moved) if (markerDrawn(v)) changed.push(v);
+    }
+    if (!changed.length) return EMPTY;
+    if (changed.length > DAMAGE_MAX_MARKERS) return null;
+    const M = globalThis.WaffleDRCMarkers, defs = host?.defs?.(), rev = host?.revision?.() ?? null;
+    const boxes = [];
+    for (const v of changed) {
+      let b = M?.cachedBox && defs ? M.cachedBox(d, defs, v, rev, goneSet.has(v)) : null;
+      if (!b) {
+        if (goneSet.has(v) && (v.id || v.otherId)) return null;
+        for (const p of [v.at, v.otherAt]) if (p) {
+          b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])] : [p[0], p[1], p[0], p[1]];
+        }
+      }
+      if (!b) return null;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const q = boxes[i];
+        if (!boxesOverlap(b, q)) continue;
+        b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])];
+        boxes.splice(i, 1); i = boxes.length;
+      }
+      boxes.push(b);
+    }
+    if (boxes.length > DAMAGE_MAX_RECTS) {
+      let u = boxes[0];
+      for (let i = 1; i < boxes.length; i++) u = [Math.min(u[0], boxes[i][0]), Math.min(u[1], boxes[i][1]), Math.max(u[2], boxes[i][2]), Math.max(u[3], boxes[i][3])];
+      return [u];
+    }
+    return boxes;
+  }
+  function redrawBoard(d, damage = null) {
+    if (damage) {
+      if (!damage.length) return;
+      const panes = host.panes?.()?.filter(p => p.docId === d.id);
+      if (panes?.length && panes.every(p => typeof p.view?.worldViewport === "function")) {
+        const P = globalThis.WaffleProblemMarks, M = globalThis.WaffleDRCMarkers;
+        const hit = panes.some(p => {
+          const vp = p.view.worldViewport(null, 64);
+          if (!vp) return true;
+          if (damage.some(b => boxesOverlap(b, vp))) return true;
+          const coarse = P?.pcbCell?.({scale: p.view.scale?.(), worldToScreen: p.view.worldToScreen}) > 0;
+          return coarse && (M?.cellDamageReaches ? M.cellDamageReaches(p.canvas, d, damage, vp) : true);
+        });
+        if (!hit) return;
+      }
+      if (host.invalidateDocument) host.invalidateDocument(d.id, false, damage);
+      else host.invalidate();
+      return;
+    }
     if (host.invalidateDocument) host.invalidateDocument(d.id); else host.invalidate();
   }
   // A publication after an edit that brings back the findings the board shows (the check keeps the objects of the
@@ -449,12 +834,25 @@ globalThis.WaffleDRCView = (() => {
     restoreMarkerSnapshot(d, transient);
     return true;
   }
-  function republish(d, list, online = false) {
+  const captureMarkerState = d => ({active: shown.get(d.id), waived: waivedShown.get(d.id), pub: markerPublications.has(d.id), drawn: showing(d)});
+  function redrawAfterShow(d, before, changes, force = false) {
+    const nextActive = shown.get(d.id), nextWaived = waivedShown.get(d.id);
+    const metaFlipped = before.pub !== markerPublications.has(d.id) || before.drawn !== showing(d);
+    if (!metaFlipped && changes && (changes.active?.from === before.active || !before.active && !nextActive) &&
+        (changes.waived?.from === before.waived || !before.waived && !nextWaived)) {
+      const damage = markerDamage(d, changes.active, changes.waived);
+      if (force && damage === EMPTY) redrawBoard(d);
+      else redrawBoard(d, damage);
+      return;
+    }
+    if (force || metaFlipped || !sameList(before.active, nextActive) || !sameList(before.waived, nextWaived)) redrawBoard(d);
+  }
+  function republish(d, list, online = false, deltas = null) {
     // What is drawn before the publication; outside a drag updateWhileDragging shows the list here, once.
-    const active = shown.get(d.id), waived = waivedShown.get(d.id), publication = markerPublications.has(d.id), drawn = showing(d);
-    if (updateWhileDragging(d, () => show(d, list, false, online))) return;
-    // (Waived markers are copies made at each publication: any is drawn again.)
-    if (!sameList(active, shown.get(d.id)) || waived || waivedShown.has(d.id) || publication !== markerPublications.has(d.id) || drawn !== showing(d)) redrawBoard(d);
+    const before = captureMarkerState(d);
+    let changes = null;
+    if (updateWhileDragging(d, () => { changes = show(d, list, false, online, deltas); })) return;
+    redrawAfterShow(d, before, changes);
   }
   // The journal counts the other documents' changes together (others). They move a board's version only
   // when they change what its rules read from those documents (WaffleRules.outsideReads): a schematic wire
@@ -555,7 +953,8 @@ globalThis.WaffleDRCView = (() => {
     return had;
   }
   function withdraw(d) {
-    const had = release(d);
+    const had = release(d), state = checks.get(d);
+    if (state) state.composition = null;
     writeMarkers(d, null, null, null, true);
     if (had) redrawBoard(d);
   }
@@ -1062,7 +1461,7 @@ globalThis.WaffleDRCView = (() => {
       const land = checked => {
         if (checks.get(d) !== state || authored(d) !== at || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
         if (state.onlineAt === at && (!copper || state.poursAt === key)) return checked;
-        const [violations, pours] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
+        const [violations, pours, vDelta, pDelta] = adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
         state.onlineAt = at; state.wantsStore = checked.wantsStore; state.poured = checked.poured;
         if (checked.netWide !== undefined) state.netWide = checked.netWide;
         if (pours) state.pours = pours;
@@ -1072,7 +1471,8 @@ globalThis.WaffleDRCView = (() => {
           const gone = new Set(checked.gone), here = v => !gone.has(v.id) && !gone.has(v.otherId);
           state.shorts = state.shorts?.filter(here); state.unrouted = state.unrouted?.filter(here);
         }
-        if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true);
+        const deltas = vDelta || pDelta ? {v: vDelta, p: pDelta} : null;
+        if (checked.complete || !holdsBatch(state,key)) republish(d,violations,true,deltas);
         else if (!(dragState?.doc === d && dragState.active)) redrawBoard(d);
         if (!checked.complete) unavailable(d, Error("Online Design Rule Check is incomplete."));
         refreshMessages(d);
@@ -1159,9 +1559,15 @@ globalThis.WaffleDRCView = (() => {
     else list = extraChecks(d, r.violations, U && {store:U, project:host.project(), settle:false});
     state.extra = outer != null ? {list:r.violations, outer, F, out:list} : null;
     adoptNetState(state, r.netWide, version);
-    if (r.complete !== false || !holdsBatch(state, key)) show(d, list);
+    const before = captureMarkerState(d);
+    const vDelta = r.mode === "incremental" && state.composition?.rest ? diffOrdered(state.composition.rest, list) : null;
+    let changes = null;
+    if (r.complete !== false || !holdsBatch(state, key)) changes = show(d, list, false, false, vDelta ? {v: vDelta} : null);
     if (r.complete === false) unavailable(d, Error("Online Design Rule Check is incomplete."));
-    if (r.mode !== "none" || !reuse) {redrawBoard(d); refreshMessages(d);}
+    if (r.mode !== "none" || !reuse) {
+      redrawAfterShow(d, before, changes, r.mode !== "incremental");
+      refreshMessages(d);
+    }
     return r;
   }
   // An extra check chosen or dropped outside the board (Preferences › Design Checks › Missing Courtyard):
@@ -1235,7 +1641,7 @@ globalThis.WaffleDRCView = (() => {
     const visible = new Set(visibleBoards()), boards = new Map([...visible].map(d => [d.id, d]));
     for (const d of host.project().documents) if (adapters.has(d.id)) boards.set(d.id, d);
     for (const id of adapters.keys()) if (!boards.has(id)) {
-      adapters.delete(id); shown.delete(id); waivedShown.delete(id); markerPublications.delete(id); clearPublished(id);
+      adapters.delete(id); shown.delete(id); waivedShown.delete(id); markerPublications.delete(id); markerChanges.delete(id); clearPublished(id);
     }
     for (const d of boards.values()) if (!current(d) && (shown.has(d.id) || enabled && visible.has(d))) pending(d);
     for (const d of checkedProject?.documents || []) {
@@ -1259,6 +1665,7 @@ globalThis.WaffleDRCView = (() => {
     for (const d of visibleBoards()) {
       const state = stateFor(d);
       if (!current(d)) continue;
+      state.composition = null;
       show(d, state.published);
       state.waivers = globalThis.WaffleDRCWaivers;
       refreshMessages(d);
@@ -1719,7 +2126,8 @@ globalThis.WaffleDRCView = (() => {
     if (!publication || !globalThis.WaffleDRCMarkers) return null;
     const d = host?.docById?.(pane.docId) || host?.doc();
     if (d?.id !== pane.docId || !current(d) && !half(d)) return null;
-    return WaffleDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover, current(d) ? null : v => !ofCopper(checks.get(d), v)) || null;
+    const ch = markerChanges.get(d.id);
+    return WaffleDRCMarkers.groupAt(host, pane, shown.get(d.id), clientX, clientY, waivedShown.get(d.id), publication, focused, hover, current(d) ? null : v => !ofCopper(checks.get(d), v), ch?.active, ch?.waived) || null;
   }
   const markerAt = (pane, x, y) => groupAt(pane, x, y)?.v || null;
 
@@ -1762,7 +2170,8 @@ globalThis.WaffleDRCView = (() => {
       const hasCommitted = !!publication && (dragPreview || showing(d));
       if (!hasPreview) {
         if (!hasCommitted) return null;
-        return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived: waivedShown.get(d.id), publication, preview: dragPreview}) || null;
+        const ch = dragPreview ? null : markerChanges.get(d.id);
+        return markerModule(d)?.renderFor(host, d, shown.get(d.id), {focused, hover, waived: waivedShown.get(d.id), publication, preview: dragPreview, change: ch?.active, waivedChange: ch?.waived}) || null;
       }
       const preview = precommit.violations.length ? precommit.violations : null;
       if (!hasCommitted && !preview) return null;

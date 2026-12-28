@@ -65,10 +65,15 @@ globalThis.WaffleChecks = (() => {
     if (!old) keysAdded++;
     const next = {scope, source, raw: list, adapt, meta, list: null, at: Date.now()};
     // (A chain of changes not yet counted is cut after a few: a report then reads the list whole.)
-    if (change && old && old.raw === change.from && old.adapt === adapt && (old.depth || 0) < 8)
-      Object.assign(next, {prev: old, gone: change.gone || [], added: change.added || [], depth: (old.depth || 0) + 1});
+    const delta = change && old && old.raw === change.from && old.adapt === adapt && (old.depth || 0) < 8 ? change : null;
+    if (delta) Object.assign(next, {prev: old, gone: delta.gone || [], added: delta.added || [], exact: !!delta.exact, depth: (old.depth || 0) + 1});
     layers.set(k, next);
-    if (source !== "insights") shadow.read = false;
+    if (source !== "insights" && !(meta?.waived && (!old || old.meta?.waived))) {
+      // A delta on a tallied layer that touches no merging finding cannot change the shadow set.
+      const keepShadow = shadow.read && !!delta && !!adapt.tally && !meta?.waived === !old.meta?.waived &&
+        next.gone.every(x => adapt.tally(x) != null) && next.added.every(x => adapt.tally(x) != null);
+      if (!keepShadow) shadow.read = false;
+    }
     revision++; notify();
     span?.end("completed");
     return true;
@@ -98,11 +103,12 @@ globalThis.WaffleChecks = (() => {
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
+    if (scope == null && source == null) { lastProblems = null; cachedWaiverFilter = null; }
     if (n) { shadow.read = false; revision++; notify(); }
     return n;
   }
   function listOf(l) {
-    if (!l.list) { const out = [], raws = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) { out.push(v); raws.push(x); } } l.list = out; l.raws = raws; }
+    if (!l.list) { const out = [], raws = [], c = l.cached; for (const x of l.raw) { let v = c?.get(x) ?? null; if (!v) try { v = l.adapt(x); } catch { v = null; } if (v) { out.push(v); raws.push(x); } } l.list = out; l.raws = raws; }
     return l.list;
   }
   // filter: {doc?, docs?, scope?, scopes? (a Set), source?, sources?, domain?, severity? (one or a list), check?, checks?}
@@ -173,10 +179,7 @@ globalThis.WaffleChecks = (() => {
 
   // The status and Messages share the same report. Merge only documents whose published
   // inputs changed, including where a project-wide check overlaps a document's checks.
-  let projected = {revision:-1, docs:new Map()}, lastProblems;
-  function severityCounts(list, stale = []) {
-    return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
-  }
+  let projected = {revision:-1, docs:new Map()}, lastProblems, cachedWaiverFilter = null, waiverFilterSeq = 0;
   // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
   // (A layer of one document's findings, as a board's are, gives its own lists.)
   function byDocument(layer) {
@@ -195,6 +198,16 @@ globalThis.WaffleChecks = (() => {
     return layer.byDocument;
   }
   function adapted(layer, x) { try { return layer.adapt(x) || null; } catch { return null; } }
+  function adaptedCached(layer, x) {
+    if (layer.cached?.has(x)) return layer.cached.get(x);
+    if (layer.list && layer.raws) {
+      const idx = layer.raws.indexOf(x);
+      if (idx >= 0) { (layer.cached ??= new Map()).set(x, layer.list[idx]); return layer.list[idx]; }
+    }
+    const v = adapted(layer, x);
+    if (v) (layer.cached ??= new Map()).set(x, v);
+    return v;
+  }
   // The findings of a layer that can merge with other engines' (all of them, where their rows must say).
   const merging = l => l.list || !l.adapt.tally ? listOf(l) : l.raw.filter(x => !l.adapt.tally(x)).map(x => adapted(l, x)).filter(Boolean);
   // The documents a layer has findings of, or had (a document it has none of now counts none): those of the
@@ -209,7 +222,12 @@ globalThis.WaffleChecks = (() => {
     }
     return layer.docs = new Set(byDocument(layer).keys());
   }
-  function findingsByDocument() {
+  function syncWaiverCands(c, layer, wf) {
+    c.waiverKey = wf.key;
+    c.waiverCands = new Set();
+    for (const x of layer.raw) if (layer.adapt.tally(x) && wf.mayMatch(x)) c.waiverCands.add(x);
+  }
+  function findingsByDocument(wf = null) {
     if (projected.revision === revision) return projected.docs;
     const inputs = new Map();
     for (const layer of layers.values()) {
@@ -223,10 +241,10 @@ globalThis.WaffleChecks = (() => {
     for (const [doc, held] of inputs) {
       const previous = projected.docs.get(doc);
       if (previous?.held.length === held.length && held.every((layer, i) => layer === previous.held[i])) docs.set(doc, previous);
-      else docs.set(doc, regroup(previous, doc, held));
+      else docs.set(doc, regroup(previous, doc, held, wf));
     }
     // Every layer is counted now: what came before it is let go.
-    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.depth = 0; }
+    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.exact = false; layer.depth = 0; }
     projected = {revision, docs};
     return docs;
   }
@@ -235,11 +253,13 @@ globalThis.WaffleChecks = (() => {
   // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
   // published as a change of the one counted under its key, or of a chain of changes from it (publish),
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
-  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
-  // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
+  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf).
+  // A layer whose adapter tallies (WaffleDRCFindings.tally) follows exact deltas incrementally and keeps
+  // only the findings that merge (plus any waiver candidates), counting plain findings as two numbers.
+  // The merged list itself is made when it is read, as merge() makes it.
   const badRank = v => v.severity === "fatal" || v.severity === "error";
   const layerKey = l => l.scope + "|" + l.source;
-  function regroup(previous, doc, held) {
+  function regroup(previous, doc, held, wf = null) {
     const e = previous?.keys ? previous : {keys: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, counted: new Map()};
     const touched = new Set();
     const one = (v, sign) => {
@@ -247,7 +267,7 @@ globalThis.WaffleChecks = (() => {
       if (!F.mergesOf(m)) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
       const k = F.groupKeyOf(v, m);
       let g = e.keys.get(k);
-      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, badCount: 0});
       if (sign > 0) g.members.add(v); else g.members.delete(v);
       touched.add(k);
     };
@@ -256,26 +276,58 @@ globalThis.WaffleChecks = (() => {
     for (const layer of held) {
       const key = layerKey(layer), c = e.counted.get(key);
       keys.add(key);
-      if (c?.layer === layer) continue;
-      if (layer.adapt.tally) {
-        const was = c || {found: new Map(), plain: 0, plainBad: 0}, is = {layer, found: new Map(), plain: 0, plainBad: 0};
-        for (const x of layer.raw) {
-          const severity = layer.adapt.tally(x), v = severity ? null : was.found.get(x) || adapted(layer, x);
-          if (severity) { is.plain++; if (badRank({severity})) is.plainBad++; }
-          else if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1); }
-        }
-        for (const v of was.found.values()) one(v, -1);
-        e.plain += is.plain - was.plain; e.plainBad += is.plainBad - was.plainBad; e.counted.set(key, is);
+      if (c?.layer === layer) {
+        if (wf && layer.adapt.tally && c.waiverKey !== wf.key) syncWaiverCands(c, layer, wf);
         continue;
       }
       // The changes from the layer counted to this one, oldest first.
       const steps = [];
       for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev ? l : null);
-      if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
+      const chained = !!(c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer);
+      if (layer.adapt.tally) {
+        if (chained && steps.every(l => l.exact)) {
+          const trackW = !!wf && c.waiverKey === wf.key;
+          for (let k = steps.length - 1; k >= 0; k--) {
+            const l = steps[k];
+            for (const x of l.gone) {
+              const severity = l.adapt.tally(x);
+              if (severity) {
+                c.plain--; e.plain--;
+                if (badRank({severity})) { c.plainBad--; e.plainBad--; }
+                if (trackW) c.waiverCands.delete(x);
+              } else { const v = c.found.get(x); if (v) { one(v, -1); c.found.delete(x); } }
+            }
+            for (const x of l.added) {
+              const severity = l.adapt.tally(x);
+              if (severity) {
+                c.plain++; e.plain++;
+                if (badRank({severity})) { c.plainBad++; e.plainBad++; }
+                if (trackW && wf.mayMatch(x)) c.waiverCands.add(x);
+              } else if (!c.found.has(x)) { const v = adaptedCached(l, x); if (v) { c.found.set(x, v); one(v, 1); } }
+            }
+          }
+          c.layer = layer;
+          if (wf && !trackW) syncWaiverCands(c, layer, wf);
+          continue;
+        }
+        const was = c || {found: new Map(), plain: 0, plainBad: 0};
+        const is = {layer, found: new Map(), plain: 0, plainBad: 0, waiverKey: wf ? wf.key : null, waiverCands: wf ? new Set() : null};
+        for (const x of layer.raw) {
+          const severity = layer.adapt.tally(x), v = severity ? null : was.found.get(x) || adaptedCached(layer, x);
+          if (severity) {
+            is.plain++; if (badRank({severity})) is.plainBad++;
+            if (wf && wf.mayMatch(x)) is.waiverCands.add(x);
+          } else if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1); }
+        }
+        for (const v of was.found.values()) one(v, -1);
+        e.plain += is.plain - was.plain; e.plainBad += is.plainBad - was.plainBad; e.counted.set(key, is);
+        continue;
+      }
+      if (chained) {
         for (let k = steps.length - 1; k >= 0; k--) {
           const l = steps[k];
           for (const x of l.gone) { const v = c.found.get(x); if (v) { one(v, -1); c.found.delete(x); } }
-          for (const x of l.added) if (!c.found.has(x)) { const v = adapted(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1); } }
+          for (const x of l.added) if (!c.found.has(x)) { const v = adaptedCached(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1); } }
         }
         c.layer = layer;
         continue;
@@ -288,11 +340,11 @@ globalThis.WaffleChecks = (() => {
     for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
     for (const k of touched) {
       const g = e.keys.get(k);
-      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      e.keyed -= g.count; e.keyedBad -= g.badCount;
       if (!g.members.size) { e.keys.delete(k); continue; }
-      const members = [...g.members], bad = members.some(badRank);
-      g.count = F.rowsOf(members).length; g.bad = bad;
-      e.keyed += g.count; if (bad) e.keyedBad++;
+      const members = [...g.members], rows = F.rowsOf(members), badCount = rows.filter(r => r.some(badRank)).length;
+      g.count = rows.length; g.badCount = badCount;
+      e.keyed += g.count; e.keyedBad += g.badCount;
     }
     return report(held, doc, e.keys, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);
   }
@@ -302,7 +354,7 @@ globalThis.WaffleChecks = (() => {
     let findings = null;
     return {held, keys, counted, plain, plainBad, keyed, keyedBad,
       get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
-      total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
+      total: plain + keyed, badCount: plainBad + keyedBad, bad: plainBad > 0 || keyedBad > 0};
   }
   // Whether what is published settles a waiver's check on its document, so one with no finding is stale.
   function coveredBy(doc, rule) {
@@ -316,24 +368,97 @@ globalThis.WaffleChecks = (() => {
     if (U?.outer && U.root?.() === project && !U.unrecorded?.()) return "o" + U.outer();
     return JSON.stringify([project?.waivers, d, muted, (project?.documents || []).map(doc => doc.drcWaivers).filter(list => list?.length)]);
   }
+  function waiverFilterFor(W, project, stamp) {
+    if (cachedWaiverFilter?.project === project && cachedWaiverFilter.stamp === stamp) return cachedWaiverFilter;
+    const recs = W.records(project), nonInsight = recs.filter(r => r.store !== "insights");
+    const checks = new Set(), objects = new Set(), unscoped = new Set();
+    for (const r of nonInsight) {
+      checks.add(r.check); checks.add(F.mergedId(r.check));
+      if ((!r.objects.length && !r.record?.copper) || F.check(r.check)?.netWide) { unscoped.add(r.check); unscoped.add(F.mergedId(r.check)); }
+      for (const o of r.objects) objects.add(o.id);
+      if (r.record?.copper) objects.add(r.record.copper);
+    }
+    const mayMatch = x => {
+      if (!nonInsight.length || !x?.type) return false;
+      const check = "layout." + x.type;
+      if (!checks.has(check)) return false;
+      if (unscoped.has(check)) return true;
+      if (objects.has(x.id) || objects.has(x.otherId) || (x.copper && objects.has(x.copper))) return true;
+      if (x.also) for (const id of x.also) if (objects.has(id)) return true;
+      if (x.subject?.island) for (const id of x.subject.island) if (objects.has(id)) return true;
+      return false;
+    };
+    return cachedWaiverFilter = {project, stamp, key: ++waiverFilterSeq, recs, nonInsightCount: nonInsight.length, mayMatch};
+  }
   function problemReport(project) {
     const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
     const stamp = W ? waiverStamp(project, d, muted) : "";
     if (lastProblems?.revision === revision && lastProblems.project === project && lastProblems.stamp === stamp) return lastProblems;
-    const scopes = [...findingsByDocument().values()];
-    let active, waived;
+    const hasWaivers = !!(W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length)));
+    const wf = hasWaivers ? waiverFilterFor(W, project, stamp) : null;
+    const scopes = [...findingsByDocument(wf?.nonInsightCount ? wf : null).values()];
+    let active, waived, hidden = null, hiddenMembers = null, priorWaived = null, hiddenCount = 0;
+    const isHidden = v => hidden.has(v) || (!!v.member && hiddenMembers.has(v.member));
     const report = {revision, project, stamp,
-      get active() {return active ??= scopes.flatMap(entry => entry.findings);},
-      get waived() {return waived ??= violations({waived:"only"});},
+      get active() {
+        if (active !== undefined) return active;
+        const all = scopes.flatMap(entry => entry.findings);
+        return active = hiddenCount ? all.filter(v => !isHidden(v)) : all;
+      },
+      get waived() {
+        if (waived !== undefined) return waived;
+        const prior = priorWaived ?? violations({waived: "only"});
+        return waived = hiddenCount ? prior.concat(scopes.flatMap(entry => entry.findings).filter(isHidden)) : prior;
+      },
       stale:[], total:0, bad:false};
-    if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length))) {
-      const findings = report.active, priorWaived = report.waived;
-      const m = W.match(project, findings.concat(priorWaived), {complete:coveredBy});
-      const hidden = new Set(m.waived.map(match => match.violation));
-      active = findings.filter(v => !hidden.has(v));
-      waived = priorWaived.concat(findings.filter(v => hidden.has(v)));
+    if (hasWaivers) {
+      const candidates = [], candOrigin = new Map();
+      const pinOrigin = (v, layer, x) => { if (!candOrigin.has(v)) candOrigin.set(v, [layer, x]); };
+      for (const scope of scopes) {
+        const keyed = [];
+        for (const layer of scope.held) {
+          const c = scope.counted.get(layerKey(layer));
+          if (!c) continue;
+          if (layer.adapt.tally) {
+            if (wf.nonInsightCount) {
+              if (c.waiverKey !== wf.key) syncWaiverCands(c, layer, wf);
+              for (const x of c.waiverCands) { const v = adaptedCached(layer, x); if (v) { pinOrigin(v, layer, x); candidates.push(v); } }
+            }
+            for (const [x, v] of c.found) { pinOrigin(v, layer, x); keyed.push(v); }
+          } else {
+            const takePlain = wf.nonInsightCount > 0 || layer.source === "insights";
+            for (const [x, v] of c.found) {
+              if (F.mergesOf(F.mergedId(v.check))) { pinOrigin(v, layer, x); keyed.push(v); }
+              else if (takePlain) { pinOrigin(v, layer, x); candidates.push(v); }
+            }
+          }
+        }
+        if (keyed.length) for (const v of F.merge(keyed)) candidates.push(v);
+      }
+      priorWaived = violations({waived: "only"});
+      const candSet = new Set(candidates);
+      const m = W.match(project, candidates.concat(priorWaived), {complete: coveredBy, records: wf.recs});
+      hidden = new Set(); hiddenMembers = new Set();
+      let hiddenBad = 0;
+      const pinCached = v => {
+        const origin = candOrigin.get(v);
+        if (origin) (origin[0].cached ??= new Map()).set(origin[1], v);
+      };
+      for (const match of m.waived) {
+        const v = match.violation;
+        if (!candSet.has(v) || hidden.has(v)) continue;
+        hidden.add(v);
+        pinCached(v);
+        if (v.member) { hiddenMembers.add(v.member); pinCached(v.member); }
+        if (v.members) for (const mv of v.members) pinCached(mv);
+        hiddenCount++;
+        if (badRank(v)) hiddenBad++;
+      }
+      let totalAll = 0, badAll = 0;
+      for (const scope of scopes) { totalAll += scope.total; badAll += scope.badCount; }
       report.stale = m.stale;
-      Object.assign(report, severityCounts(active, report.stale));
+      report.total = totalAll - hiddenCount + m.stale.length;
+      report.bad = (badAll - hiddenBad) > 0;
     } else for (const scope of scopes) {report.total += scope.total; report.bad ||= scope.bad;}
     lastProblems = report;
     return report;
@@ -616,7 +741,7 @@ globalThis.WaffleChecks = (() => {
       project = h.project?.();
       if (project === was) return false;
       clear(); told.clear();
-      lastProblems = null; projected = {revision:-1, docs:new Map()};
+      lastProblems = null; cachedWaiverFilter = null; projected = {revision:-1, docs:new Map()};
       return true;
     };
     h.on?.("change", changed); // (at once: a check of the new project may answer before its frame)
