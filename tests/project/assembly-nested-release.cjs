@@ -280,5 +280,59 @@ let first;
   assert.equal(tOut.record.designHash, pinnedHash);
   X.apply(takeProd, tOut.edit);
   assert.equal(tOut.record.designHash, L.designHash(takeProd), "record.designHash matches the applied pinned design");
+
+  // Case 6 (always-uninstalled working/unread/obsolete child matches ladder() in gate() and release(), and never lets an unpinned revision freeze).
+  const extraUnused = D.project("ExtraUnrel", [D.placed(partDef, "X1", 5, 5, {1: "SIG"})], [partDef]); // never released
+  const subUnused = A.project("SubUnusedWorking"), suOwners = [bA, extraUnused];
+  N.install(subUnused, suOwners, "Card", bA, rBA);
+  const suEx = N.install(subUnused, suOwners, "ExtraUnrel", extraUnused, "working");
+  N.choose(subUnused, suOwners, suEx, null, {installed: false});
+  const suKids = load(subUnused, suOwners);
+  const suLad = T.ladder(subUnused, suKids);
+  assert.deepEqual([suLad.ready, suLad.steps.map(s => [s.name, s.state])], [false, [["ExtraUnrel", "never"]]]);
+  const suGate = X.gate(subUnused, suKids, {build: 1});
+  const suUnrel = suGate.find(r => r.kind === "child-unreleased");
+  assert.ok(suUnrel && suUnrel.status === "fail" && suUnrel.overridable === false && suUnrel.variants === undefined, "always-uninstalled working child must block gate");
+  assert.throws(() => X.release(subUnused, suKids, {build: 1, date: DATE, freeze: {letter: "A"}}), /Not released/);
+
+  // Unread always-uninstalled child blocks gate as child-unavailable and marks incomplete.
+  const suMissingKids = new Map([...suKids].filter(([, c]) => c.owner !== extraUnused));
+  const suMissRow = X.gate(subUnused, suMissingKids, {build: 1}).find(r => r.kind === "child-unavailable");
+  assert.ok(suMissRow && suMissRow.status === "fail" && suMissRow.overridable === false && suMissRow.incomplete === true);
+  assert.throws(() => X.release(subUnused, suMissingKids, {build: 1, date: DATE, freeze: {letter: "A"}}), /Not released/);
+
+  // Pre-existing frozen sub-product with an always-uninstalled working child is blocked as unpinned in a parent's gate & release.
+  const badSub = copy(subUnused);
+  const badRev = D.release(badSub, "A");
+  const topBad = A.project("TopBad");
+  N.install(topBad, [badSub, bA, extraUnused], "Sub", badSub, badRev, {product: true});
+  const badKids = load(topBad, [badSub, bA, extraUnused]);
+  assert.deepEqual(T.ladder(topBad, badKids).steps.map(s => [s.name, s.state, s.after]), [["SubUnusedWorking", "unpinned", ["ExtraUnrel"]]]);
+  const badRow = X.gate(topBad, badKids, {build: 1}).find(r => r.kind === "child-unavailable");
+  assert.ok(badRow && badRow.status === "fail" && badRow.overridable === false && badRow.incomplete === true);
+  assert.throws(() => X.release(topBad, badKids, {build: 1, date: DATE, freeze: {letter: "A"}}), /Not released/);
+
+  // Once ExtraUnrel is released (matching working), taken() pins it, freeze succeeds, and a parent sees ready: true (not unpinned).
+  const rExtra = D.release(extraUnused, "A");
+  const suReadyKids = load(subUnused, suOwners);
+  assert.equal(T.ladder(subUnused, suReadyKids).ready, true);
+  const suRel = X.release(subUnused, suReadyKids, {build: 1, date: DATE, freeze: {letter: "A"}, overrides: accept(subUnused, suReadyKids, {build: 1})});
+  X.apply(subUnused, suRel.edit);
+  const topGood = A.project("TopGood");
+  N.install(topGood, [subUnused, bA, extraUnused], "Sub", subUnused, {id: subUnused.revisions[0].id, root: subUnused.revisions[0].root, letter: "A"}, {product: true});
+  const goodLad = T.ladder(topGood, load(topGood, [subUnused, bA, extraUnused]));
+  assert.deepEqual([goodLad.ready, goodLad.steps], [true, []]);
+
+  // Always-uninstalled child on an obsolete revision produces an overridable child-obsolete check.
+  Store.setStatus(extraUnused, rExtra.id, "obsolete");
+  const subObs = A.project("SubObs");
+  N.install(subObs, [bA, extraUnused], "Card", bA, rBA);
+  const obsEx = N.install(subObs, [bA, extraUnused], "ExtraUnrel", extraUnused, rExtra);
+  N.choose(subObs, [bA, extraUnused], obsEx, null, {installed: false});
+  const obsKids = load(subObs, [bA, extraUnused]);
+  const obsRow = X.gate(subObs, obsKids, {build: 1}).find(r => r.kind === "child-obsolete");
+  assert.ok(obsRow && obsRow.status === "fail" && obsRow.overridable === true);
+  assert.throws(() => X.release(subObs, obsKids, {build: 1, date: DATE}), /Not released/);
+  assert.ok(X.release(subObs, obsKids, {build: 1, date: DATE, overrides: accept(subObs, obsKids, {build: 1})}).ok);
 }
 console.log("assembly-nested-release: ok");

@@ -225,7 +225,8 @@ globalThis.WaffleAssemblyRelease = (() => {
   function reportsOf(product, children, builds) {
     const variants = A.variants.list(product), run = id => {
       const view = S.open(product, children, {variant: id});
-      return {report: S.report(product, children, {variant: id}, view), places: view.flat.model.places};
+      const {places, sources, idle} = view.flat.model;
+      return {report: S.report(product, children, {variant: id}, view), places, sources, idle: idle.sources};
     };
     const made = builds.map(b => run(b.id)), base = builds.some(b => b.id === null) ? null : run(null), others = variants.filter(v => !builds.some(b => b.id === v.id)).map(v => ({name: v.name, ...run(v.id)}));
     return {made, base, others};
@@ -240,15 +241,38 @@ globalThis.WaffleAssemblyRelease = (() => {
     }
     return [...found.values()];
   }
-  // Child revision checks that apply to every live variant, including unbuilt ones (nested.md §6 rules 1 and 3).
+  // Child revision checks that apply to every live variant, including unbuilt ones and sources left uninstalled in all variants (nested.md §6 rules 1 and 3).
   const PIN = new Set(["child-unreleased", "child-obsolete", "child-unavailable"]);
+  // Unpinned, unreleased, unread or obsolete sources from Tree.ladder that no variant installed (e.g. installed: false in all variants).
+  function ladderFindings(ladder, {made, base, others}, lists) {
+    const covered = new Set(), unpinned = new Set(), out = [];
+    for (const r of [...made, ...(base ? [base] : []), ...others]) for (const s of r.sources.values()) if (!r.idle.has(s.id)) covered.add(s.key);
+    for (const x of foundIn(lists)) if (x.f.kind === "child-unavailable" && x.f.reason === "unpinned") for (const k of x.at.keys()) unpinned.add(k);
+    for (const step of [...ladder.steps, ...ladder.used.filter(s => s.state === "obsolete")]) {
+      if (step.state === "waits") continue;
+      if (step.state === "unpinned") {
+        if (unpinned.has(step.key)) continue;
+        out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", overridable: false, reason: "unpinned", incomplete: true,
+          text: step.name + " Rev " + step.letter + " does not say which revision of " + step.after.join(", ") + " it holds. It needs a new revision.", ends: []});
+        continue;
+      }
+      if (covered.has(step.key)) continue;
+      if (step.state === "unread") out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", overridable: false, reason: step.reason, incomplete: true, text: step.text, ends: []});
+      else if (step.state === "obsolete") out.push({key: JSON.stringify(["child-obsolete", step.key]), kind: "child-obsolete", severity: "Hint", overridable: true, text: step.name + " Rev " + step.letter + " is obsolete.", ends: []});
+      else out.push({key: JSON.stringify(["child-unreleased", step.key]), kind: "child-unreleased", severity: "Hint", overridable: false,
+        text: step.state === "unreleased" ? step.name + " Rev " + step.letter + " is not released." : step.name + " uses the working design, not a revision.", ends: []});
+    }
+    return out;
+  }
   // One row for each cause: the kind, the product that it belongs to, and the row that it is about. What only warns has one row for each
   // kind and product. The ID of a row is made of its findings, so a reason holds for those that were there when it was given. It is the same
   // in the release of the product inside, and a reason that was given there counts here too, only when every revision producing it recorded one.
-  function findingRows(product, children, {made, base, others}, fits, builds) {
+  function findingRows(product, children, reports, fits, builds, ladder) {
+    const {made, base, others} = reports;
     const built = [...made.map((r, i) => [builds[i].name, [...r.report.findings, ...(fits[i]?.findings ?? [])], r.places]), ...(base ? [["Base design", base.report.findings, base.places]] : [])];
     const extra = others.map(({name, report, places}) => [name, report.findings.filter(f => PIN.has(f.kind)), places]).filter(([, list]) => list.length);
-    const lists = [...built, ...extra], builtNames = new Set(built.map(([name]) => name)), causes = new Map(), kinds = Object.keys(LABEL), rank = k => (kinds.indexOf(k) + 1 || 99);
+    const hidden = ladderFindings(ladder, reports, [...built, ...extra]);
+    const lists = [...built, ...extra, ...(hidden.length ? [[null, hidden, new Map()]] : [])], builtNames = new Set(built.map(([name]) => name)), causes = new Map(), kinds = Object.keys(LABEL), rank = k => (kinds.indexOf(k) + 1 || 99);
     for (const x of foundIn(lists)) {
       const {f} = x, key = JSON.parse(f.key), own = f.owner ? (typeof key[2] === "object" && key[2] !== null ? key.slice(3) : key.slice(2)) : key, stops = f.kind === "child-unreleased" || f.kind === "child-obsolete" || f.severity === "Error";
       const cause = add(causes, JSON.stringify([f.owner?.project ?? "", f.kind, stops, stops ? own[1] ?? "" : ""]), () => ({stops, kind: f.kind, owner: f.owner, list: [], at: new Map()}));
@@ -256,12 +280,12 @@ globalThis.WaffleAssemblyRelease = (() => {
       for (const [k, spot] of x.at) if (!cause.at.has(k)) cause.at.set(k, spot);
     }
     return [...causes.values()].map(({stops, kind, owner, list, at}) => {
-      const [{f}] = list, names = lists.map(([name]) => name).filter(name => list.some(x => x.on.includes(name))), id = kind + "/" + J.sha256(R.canon([...new Set(list.map(x => x.own))].sort())).slice(0, 12), overridable = list.every(x => x.f.overridable);
+      const [{f}] = list, names = lists.map(([name]) => name).filter(name => name && list.some(x => x.on.includes(name))), id = kind + "/" + J.sha256(R.canon([...new Set(list.map(x => x.own))].sort())).slice(0, 12), overridable = list.every(x => x.f.overridable);
       const owners = [...at.values()], reasons = stops && overridable && owner && owners.length ? owners.map(spot => given(children, spot, id)) : null;
       const reason = reasons && reasons.every(Boolean) ? reasons[0] : null;
-      const showVariants = names.some(n => !builtNames.has(n)) || built.length > 1 && names.length < built.length;
+      const showVariants = names.length > 0 && (names.some(n => !builtNames.has(n)) || built.length > 1 && names.length < built.length);
       return {...row((owner ? owner.project + "/" : "") + id, LABEL[kind] ?? kind, stops ? "fail" : "warn", f.text + (list.length > 1 ? " And " + (list.length - 1) + " more." : ""),
-        {overridable, items: list.slice(0, 50).map(({f}) => ({text: f.text, level: f.severity === "Error" ? "fail" : "warn", ends: f.ends})), more: Math.max(0, list.length - 50)}),
+        {overridable, ...(list.some(x => x.f.incomplete) && {incomplete: true}), items: list.slice(0, 50).map(({f}) => ({text: f.text, level: f.severity === "Error" ? "fail" : "warn", ends: f.ends})), more: Math.max(0, list.length - 50)}),
         kind, ...(showVariants && {variants: names}), ...(owner && {owner: {project: owner.project, name: owner.name}}), ...(reason && {carried: {reason, from: owner.name}})};
     }).sort((a, b) => rank(a.kind) - rank(b.kind) || order(a.id, b.id));
   }
@@ -271,16 +295,16 @@ globalThis.WaffleAssemblyRelease = (() => {
     return children.get(at.key)?.owner?.revisions?.find(r => r.id === at.revision.id)?.overrides?.find(o => o.check === id)?.reason ?? null;
   }
   function productRows(product, children, {builds, reads}, reports, fit, {own, unplaced, unlisted}) {
-    const {instances, mates, runs} = S.read(product), fits = Array.isArray(fit) ? fit : fit ? [fit] : [], rows = [], {made, others} = reports;
+    const {instances, mates, runs} = S.read(product), fits = Array.isArray(fit) ? fit : fit ? [fit] : [], rows = [], {made, others} = reports, ladder = Tree.ladder(product, children);
     if (!instances.size) rows.push(row("boards", "Boards", "fail", "This product has no boards.", {overridable: false}));
     else builds.forEach((b, i) => { if (!reads[i].flat.model.places.size) rows.push(row("boards/" + (b.id ?? "base"), "Boards", "fail", b.name + " has no boards.", {overridable: false})); });
-    rows.push(...findingRows(product, children, reports, fits, builds));
+    rows.push(...findingRows(product, children, reports, fits, builds, ladder));
     for (const {name, report} of others) {
       const wrong = report.findings.filter(f => f.severity === "Error" && !PIN.has(f.kind) && !made.some(r => r.report.findings.some(x => x.key === f.key)));
       if (wrong.length) rows.push(row("variant-unbuilt/" + name, LABEL["variant-unbuilt"], "warn", name + " is not built. It has " + count(wrong.length, "error") + ": " + wrong[0].text, {items: wrong.slice(0, 50).map(f => ({text: f.text, level: "warn", ends: f.ends})), more: Math.max(0, wrong.length - 50)}));
     }
     // What is worked on beyond the revisions used is not in this release.
-    for (const step of Tree.ladder(product, children).ahead) rows.push(row("child-ahead/" + step.project, LABEL["child-ahead"], "warn", (step.ahead ? step.name + " has changes after its last released revision." : "Whether " + step.name + " has changes after its last released revision is not known. " + step.uncompared) + " This release uses Rev " + step.letter + "."));
+    for (const step of ladder.ahead) rows.push(row("child-ahead/" + step.project, LABEL["child-ahead"], "warn", (step.ahead ? step.name + " has changes after its last released revision." : "Whether " + step.name + " has changes after its last released revision is not known. " + step.uncompared) + " This release uses Rev " + step.letter + "."));
     const full = (product.releases?.length ?? 0) - R.MAX_RECORDS + 1, [oldest] = product.releases ?? [];
     if (full > 0) rows.push(row("records", "Release records", "warn", "A project keeps " + R.MAX_RECORDS + " releases. This one takes the place of " + oldest.name + " of " + String(oldest.date).slice(0, 10) + "."));
     // Nobody can make a cable that is not told in full. One that is bought ready has its number for that.
