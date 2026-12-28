@@ -162,19 +162,16 @@ globalThis.WaffleView3DEdit = (() => {
 
   // ------------------------------------------------------------------ model 3D offset helpers
   const NO_STANDOFF = "A standoff needs a 3D model or STEP body; a generated box sits flush on the board.";
-  const fpOf = (def, part) => G.Waffle.resolveFootprint ? G.Waffle.resolveFootprint(def, part) : def?.footprint;
-  const defModel3d = (def, part) => {
-    const fp = fpOf(def, part);
-    return (!def?.footprint || fp === def.footprint ? def?.model3d : null) || fp?.model3d || null;
-  };
-  function partBodyInfo(part, def, defs) {
-    if (G.WafflePartBody?.bodySource && part) {
-      const map = defs || (def && part.def ? new Map([[part.def, def]]) : null);
-      const src = map ? G.WafflePartBody.bodySource(null, null, part, map) : null;
+  function partBodyInfo(part, def, defs, doc) {
+    const map = defs || (def && part?.def ? new Map([[part.def, def]]) : null);
+    if (G.WafflePartBody?.bodySource && part && map) {
+      const src = G.WafflePartBody.bodySource(null, doc || null, part, map);
       if (src) return src;
     }
-    const fp = fpOf(def, part), records = part?.bodies3d?.length ? part.bodies3d : fp?.bodies3d?.length ? fp.bodies3d : null;
-    const defM3 = defModel3d(def, part);
+    const fp = map && part ? G.Waffle.placedFootprint(map, part, doc) : G.Waffle.resolveFootprint(def, part);
+    const records = part?.bodies3d?.length ? part.bodies3d : fp?.bodies3d?.length ? fp.bodies3d : null;
+    const primary = G.Waffle.resolveFootprint(def);
+    const defM3 = (!primary || fp === primary ? def?.model3d : null) || fp?.model3d || null;
     return {def, fp, records, defM3, m3: records ? null : G.Waffle.pcbMirror.modelOn(part, def, defM3, defs)};
   }
   function hasAdjustable3DModel(part, def, defs) {
@@ -200,8 +197,8 @@ globalThis.WaffleView3DEdit = (() => {
     return part.model3d;
   }
 
-  function ensureOwnBodies3d(doc, part, def, state) {
-    const fp = fpOf(def, part);
+  function ensureOwnBodies3d(doc, part, def, state, defs) {
+    const fp = partBodyInfo(part, def, defs, doc).fp;
     if (!part.bodies3d?.length) {
       if (!fp?.bodies3d?.length) return null;
       part.bodies3d = fp.bodies3d.map(b => ({
@@ -212,7 +209,7 @@ globalThis.WaffleView3DEdit = (() => {
       // Copy only inline STEP body assets onto doc.bodyModels via WaffleBodyModels.add (preserving collision-safe
       // ID renaming and assetId ordering); leave Format 2 native assets (asset.model) on fp.bodyModels so def.id
       // remains their verified owner in folder.readModel.
-      if (fp.bodyModels?.length && G.WaffleBodyModels?.add(doc, [part], fp, {inlineOnly: true})) {
+      if (fp.bodyModels?.length && G.WaffleBodyModels.add(doc, [part], fp, {inlineOnly: true})) {
         if (state) state.bodyModelsChanged = true;
       }
     } else {
@@ -250,7 +247,7 @@ globalThis.WaffleView3DEdit = (() => {
       m3.offset[2] = opts.absolute ? nm(dzWorld) : nm((m3.offset[2] || 0) + dzLocal);
       return true;
     }
-    const bodies = ensureOwnBodies3d(doc, part, def, opts.state);
+    const bodies = ensureOwnBodies3d(doc, part, def, opts.state, defs);
     if (bodies?.length) {
       for (const b of bodies) {
         const step = b.type === "step", shift = opts.absolute ? nm(dzWorld - ((step ? b.dz : b.minZ) || 0)) : nm(dzWorld * bodySideSign(part, b));
@@ -742,7 +739,7 @@ globalThis.WaffleView3DEdit = (() => {
     if (!material || !G.WaffleSTEP || !doc) return bare;
     try {
       const datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
-      return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, fpOf(def, item)) : bare;
+      return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, G.Waffle.placedFootprint(defs, item, doc)) : bare;
     } catch { return bare; }
   }
 
@@ -1037,7 +1034,7 @@ globalThis.WaffleView3DEdit = (() => {
         }
       }
       if (plan.bodies3d) {
-        const bodies = ensureOwnBodies3d(doc, part, def, state);
+        const bodies = ensureOwnBodies3d(doc, part, def, state, defs);
         if (bodies) {
           for (let k = 0; k < bodies.length && k < plan.bodies3d.length; k++) {
             const u = plan.bodies3d[k];
