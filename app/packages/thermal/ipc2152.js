@@ -185,10 +185,28 @@ globalThis.WaffleIPC2152 = (() => {
       }
     } catch { /* default two layers below */ }
     if (!out.size) { out.set("Top", {key: "Top", t: .035, z: 0, type: "Signal", internal: false}); out.set("Bottom", {key: "Bottom", t: .035, z: board, type: "Signal", internal: false}); }
-    // Planes: Plane layers, and copper layers that carry a polygon or pour (solid copper).
+    // Planes: Plane layers, and copper layers that carry heat-spreading copper (poured regions or unpoured active polygons).
     const solid = new Set([...out.values()].filter(l => l.type === "Plane").map(l => l.key));
-    for (const i of doc.items || []) if (i.kind === "polygon" && !i.cutout && !i.keepout && out.has(i.layer)) solid.add(i.layer);
-    for (const r of WaffleCopper.regions(doc)) if (out.has(r.layer)) solid.add(r.layer);
+    const evaluated = WaffleCopper.evaluated(doc), P = globalThis.WafflePCBPours, areaByLayer = new Map();
+    const addArea = (k, a) => { if (a > 0 && out.has(k)) areaByLayer.set(k, (areaByLayer.get(k) || 0) + a); };
+    const ringArea = q => { let a = 0; for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) a += q[j] * q[i + 1] - q[i] * q[j + 1]; return Math.abs(a) / 2; };
+    const polyArea = pts => { if (!Array.isArray(pts) || pts.length < 3) return 0; let a = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1]; return Math.abs(a) / 2; };
+    for (const r of WaffleCopper.regions(doc)) {
+      if (!out.has(r.layer)) continue;
+      let a = 0;
+      if (P?.contours) {
+        try {
+          const rings = P.contours(r);
+          if (rings?.length) { a = ringArea(rings[0]); for (let k = 1; k < rings.length; k++) a -= ringArea(rings[k]); a = Math.max(0, a); }
+        } catch { a = r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0; }
+      } else a = r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0;
+      addArea(r.layer, a);
+    }
+    for (const i of doc.items || []) {
+      if (i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && !evaluated.has(i.id) && out.has(i.layer)) addArea(i.layer, polyArea(i.points));
+    }
+    const outlineArea = polyArea(doc.outline), minPlaneArea = outlineArea > 0 ? Math.min(4, outlineArea * 0.05) : 4;
+    for (const [k, a] of areaByLayer) if (a >= minPlaneArea) solid.add(k);
     for (const l of out.values()) {
       let best = 0;
       for (const k of solid) if (k !== l.key) { const d = Math.abs(out.get(k).z - l.z); if (d > 0 && (!best || d < best)) best = d; }

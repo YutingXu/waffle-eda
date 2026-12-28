@@ -853,12 +853,17 @@ globalThis.WaffleDiff = (() => {
   // Which copper touches a pad: own-net copper (tracks, vias, pours of its net) and the nets of
   // any other copper touching it. Copper is indexed on a grid; only pads near a change are asked.
   function copperIndex(doc) {
-    const cell = 2, grid = new Map(), pours = [];
+    const cell = 2, grid = new Map(), pours = [], evaluated = WaffleCopper.evaluated(doc);
     const put = (x0, y0, x1, y1, e) => {
       for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) for (let y = Math.floor(y0 / cell); y <= Math.floor(y1 / cell); y++) {
         const k = x + "," + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(e);
       }
     };
+    for (const r of WaffleCopper.regions(doc)) {
+      if (!r.net) continue;
+      const rings = ringsOf(r);
+      if (rings?.length) pours.push({rings, box: r.bounds || null, net: r.net, layer: r.layer || "", id: r.polygon ?? null});
+    }
     for (const i of doc.items) {
       if (i.kind === "track" && Array.isArray(i.points) && i.points.length > 1) {
         const w = num(i.width) ? i.width / 2 : 0.1;
@@ -869,11 +874,31 @@ globalThis.WaffleDiff = (() => {
       } else if (i.kind === "via" && num(i.x)) {
         const r = (num(i.diameter) ? i.diameter : 0.6) / 2;
         put(i.x - r, i.y - r, i.x + r, i.y + r, {pt: [i.x, i.y], r, net: i.net || "", layer: null, id: i.id});
-      } else if (i.kind === "polygon" && Array.isArray(i.points) && i.points.length > 2 && !i.cutout && !i.keepout) pours.push({ring: i.points, net: i.net || "", layer: i.layer || "", id: i.id});
+      } else if (i.kind === "polygon" && Array.isArray(i.points) && i.points.length > 2 && !i.cutout && !i.keepout && !i.shelved && !evaluated.has(i.id)) {
+        pours.push({ring: i.points, net: i.net || "", layer: i.layer || "", id: i.id});
+      }
     }
     return {cell, grid, pours};
   }
   const inRing = (p, ring) => globalThis.WaffleGeometry.inRing(p, ring);
+  const inFlatRings = (p, rings) => {
+    let odd = false;
+    for (let k = 0; k < rings.length; k++) if (globalThis.WaffleGeometry.inFlatRing(p[0], p[1], rings[k])) odd = !odd;
+    return odd;
+  };
+  const touchesFlatRings = (p, padR, rings, box) => {
+    if (box && (p[0] < box[0] - padR || p[0] > box[2] + padR || p[1] < box[1] - padR || p[1] > box[3] + padR)) return false;
+    if (inFlatRings(p, rings)) return true;
+    if (!(padR > 0)) return false;
+    const r2 = padR * padR, px = p[0], py = p[1], d2 = globalThis.WaffleGeometry.pointSegmentDistanceSquared;
+    for (let k = 0; k < rings.length; k++) {
+      const q = rings[k], n = q.length >> 1;
+      for (let i = 0, j = n - 1; i < n; j = i++) {
+        if (d2(px, py, q[2 * j], q[2 * j + 1], q[2 * i], q[2 * i + 1]) <= r2) return true;
+      }
+    }
+    return false;
+  };
   function attachment(index, info, o) {
     const pad = info.pad, at = info.at, own = info.net || "", out = {own: false, foreign: new Set(), ids: new Set()};
     if (!pad || !at) return out;
@@ -900,7 +925,10 @@ globalThis.WaffleDiff = (() => {
       }
     }
     // A pour only joins its own net (it keeps clearance from other nets' pads).
-    if (own && !out.own) for (const pr of index.pours) if (pr.net === own && onLayer(pr.layer) && inRing(at, pr.ring)) { out.own = true; break; }
+    if (own && !out.own) for (const pr of index.pours) {
+      if (pr.net !== own || !onLayer(pr.layer)) continue;
+      if (pr.rings ? touchesFlatRings(at, r + o.tolerance, pr.rings, pr.box) : inRing(at, pr.ring)) { out.own = true; break; }
+    }
     return out;
   }
   // Routed copper per net: track length per layer, arcs, vias and pour area.
@@ -917,7 +945,7 @@ globalThis.WaffleDiff = (() => {
         s.box = unionBox(s.box, boundsOf(i.points));
       } else if (i.kind === "via") { s.vias++; s.box = unionBox(s.box, [i.x, i.y, i.x, i.y]); }
       else if (i.kind === "pad") s.pads++;
-      else if (i.kind === "polygon" && Array.isArray(i.points) && !i.cutout) {
+      else if (i.kind === "polygon" && Array.isArray(i.points) && !i.cutout && !i.shelved) {
         const a = polyArea(i.points); s.pours++; s.area += a; layer(s, i.layer || "").area += a; s.box = unionBox(s.box, boundsOf(i.points));
       }
     }
@@ -1831,6 +1859,27 @@ globalThis.WaffleDiff = (() => {
         for (const n of [...shorts,...cleared]) { touchedNets.add(n); netEntry(n).changes.push(c); }
         escalate.set(pb.part, pb.at);
         for (const cid of [...xa.ids, ...xb.ids]) escalate.set(cid, pb.at);
+      }
+      // Poured copper edits (e.g. shelving an inner-layer pour joining two vias) can split a net
+      // into more islands even when every pad still touches its own via or stub.
+      const C = globalThis.WaffleConnectivity;
+      if (C?.inspect && changes.some(c => c.category === "pcb" && c.geometry?.doc === id && /^(pour|copper)\./.test(c.kind))) {
+        try {
+          const ca = C.inspect(Aa.doc, IA.defs, undefined, {airwires: false, project: IA.p});
+          const cb = C.inspect(B.doc, IB.defs, undefined, {airwires: false, project: IB.p});
+          const byA = new Map((ca?.nets || []).map(n => [ren.get(n.name) ?? n.name, n]));
+          for (const nb of cb?.nets || []) {
+            const na = byA.get(nb.name);
+            if (!na || !(nb.islands > na.islands)) continue;
+            const c = push({kind: "net.opened", category: "connectivity", severity: "electrical",
+              target: {type: "net", id: null, net: nb.name, domain: "pcb:" + id, doc: id, docName: B.doc.name},
+              before: {islands: na.islands}, after: {islands: nb.islands}, idSuffix: id + ":" + nb.name,
+              text: "PCB " + B.doc.name + ": net " + nb.name + " opened (" + na.islands + " → " + nb.islands + " islands)",
+              geometry: {doc: id, box: null, before: null, after: null}, match: null, fields: []});
+            touchedNets.add(nb.name); netEntry(nb.name).changes.push(c);
+            for (const ch of changes) if (ch.category === "pcb" && ch.geometry?.doc === id && /^(pour|copper)\./.test(ch.kind) && (ch.target?.net === nb.name || ch.before?.net === nb.name || ch.after?.net === nb.name)) ch.severity = "electrical";
+          }
+        } catch { /* connectivity optional */ }
       }
       // The edits behind an open or short are electrical too.
       for (const c of changes) {

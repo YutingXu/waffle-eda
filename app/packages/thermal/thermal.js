@@ -591,13 +591,15 @@ globalThis.WaffleThermal = (() => {
     if (n * nl > S.maxNodes * 2.5) throw Error("The grid needs " + n * nl + " nodes; raise the pitch.");
     // Copper of every net.
     const P = globalThis.WafflePDN, CS = globalThis.WaffleCopperSolver;
-    const pourLayer = new Set(), own = new Set();   // own: layers with a poured region
-    const {poured, missingReader} = P?.readPourRings?.(
+    const own = new Set(), evaluated = WaffleCopper.evaluated(doc), corrupt = new Set();   // own: layers with a poured region
+    const currency = WaffleCopper.currencyNote(doc, defs, {project: opts.project});
+    if (currency.note) notes.push(currency.note);
+    const {missingReader} = P?.readPourRings?.(
       doc,
       r => index.has(r.layer),
-      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); if (r.polygon == null) pourLayer.add(r.layer); },
-      r => notes.push("A pour region on " + r.layer + " could not be read.")
-    ) || {poured: new Set(), missingReader: WaffleCopper.regions(doc).length > 0};
+      (r, rings) => { L[index.get(r.layer)].shapes.push(rings); own.add(index.get(r.layer)); },
+      r => { if (r.polygon != null) corrupt.add(r.polygon); notes.push("A pour region on " + r.layer + " could not be read."); }
+    ) || {missingReader: WaffleCopper.regions(doc).length > 0};
     if (missingReader) notes.push("Poured copper could not be read; polygons are assumed solid.");
     let assumed = 0;
     const vias = [], regions = WaffleLayers.regionsOf(doc);
@@ -630,7 +632,7 @@ globalThis.WaffleThermal = (() => {
       const l = index.get(i.layer || "Top");
       if (l == null || i.keepout || i.cutout || i.shelved) continue;
       if (i.kind === "polygon") {
-        if (poured.has(i.id) || pourLayer.has(i.layer) || !Array.isArray(i.points) || i.points.length < 3) continue;
+        if (evaluated.has(i.id) && !corrupt.has(i.id) && !missingReader || !Array.isArray(i.points) || i.points.length < 3) continue;
         L[l].shapes.push([flat(i.points)]); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points)) {
         if (i.fill && i.closed !== false && i.points.length >= 3) L[l].shapes.push([flat(i.points)]);
@@ -644,8 +646,8 @@ globalThis.WaffleThermal = (() => {
     for (const [l, layer] of L.entries()) {
       if (layer.type !== "Plane" || own.has(l)) continue;
       const on = (doc.items || []).filter(i => i.layer === layer.key);
-      if (on.some(i => i.net && St.copperFill(i))) continue;
-      const cutouts = on.filter(i => i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
+      if (on.some(i => i.net && St.copperFill(i) && !(i.kind === "polygon" && evaluated.has(i.id)))) continue;
+      const cutouts = (doc.items || []).filter(i => (i.layer === layer.key || i.layer === "Multi") && i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
       layer.plane = {rings: outline, cuts: cutouts.map(i => flat(i.points))};
       notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");
     }
@@ -686,7 +688,7 @@ globalThis.WaffleThermal = (() => {
     }
     return {x0, y0, nx, ny, h, outline, kCu: K_CU, plating: S.plating, layers: L, gaps: st.gaps, vias, hTop: S.hTop, hBottom: S.hBottom,
       edge: {mode: S.edge, h: S.hEdge}, sinks, q, ...(gTop ? {gTop} : {}), tol: 1e-6, maxIter: 20000,
-      meta: {notes, sources, setup: S, thickness: st.thickness, board: bx}};
+      meta: {notes, sources, setup: S, thickness: st.thickness, board: bx, copperUnverified: currency.unverified}};
   }
   // PDN result -> I²R per thermal cell (planar copper, 1D tracks, via barrels, and series parts);
   // copper losses scaled to match res.power. Returns {copper, series} in W.
@@ -815,6 +817,7 @@ globalThis.WaffleThermal = (() => {
   function report(doc, defs, j, res, opts = {}) {
     const S = j.meta.setup, ctx = opts._ctx || partContext(doc, defs, opts.project);
     const hs = hotspots(res, j.layers, opts).map(x => { const p = partAt(doc, x.at, ctx.parts); return {layer: x.layer, rise: r2(x.rise), temperature: r2(S.ambient + x.rise), at: [r4(x.at[0]), r4(x.at[1])], ref: p?.ref || null, id: p?.id || null}; });
+    const copperUnverified = !!j.meta.copperUnverified;
     const partRows = j.meta.sources.parts.map(s => {
       const p = ctx.byId.get(s.id), li = ctx.sideLayer(p, res.layers.length);
       const v = samplePartBoard(res, li, s.pads, p);
@@ -824,7 +827,7 @@ globalThis.WaffleThermal = (() => {
       return {ref: s.ref, id: s.id, power: r4(s.power), boardPower: r4(junc.pBoard), topPower: r4(junc.pTop), source: s.source,
         rise: fin(v) ? r2(v) : null, temperature: fin(v) ? r2(S.ambient + v) : null,
         tj: fin(junc.tj) ? r2(junc.tj) : null, tjMax: pkg.tjMax, margin: fin(junc.margin) ? r2(junc.margin) : null,
-        thetaJB: pkg.thetaJB, thetaJC: pkg.thetaJC, thetaSource: pkg.thetaSource, status: junc.status,
+        thetaJB: pkg.thetaJB, thetaJC: pkg.thetaJC, thetaSource: pkg.thetaSource, status: copperUnverified && junc.status === "ok" ? "unverified" : junc.status,
         at: p ? [r4(p.x), r4(p.y)] : null};
     }).sort((a, b) => {
       const ka = fin(a.tj) ? a.tj : fin(a.rise) ? a.rise : -Infinity;
@@ -854,6 +857,7 @@ globalThis.WaffleThermal = (() => {
       at: res.tMaxAt ? [r4(res.tMaxAt[0]), r4(res.tMaxAt[1])] : null, layer: res.layers[res.tMaxLayer]?.key || null,
       power: r4(totalPower), partsPower: r4(j.meta.sources.parts.reduce((s, p) => s + p.power, 0)), pdnPower: r4(j.meta.sources.pdn), pdnSeriesPower: r4(j.meta.sources.pdnSeries || 0), pdnNets: j.meta.sources.pdnNets,
       ...(j.meta.sources.pdnFailed?.length ? {railsNotSolved: j.meta.sources.pdnFailed} : {}), ...(j.meta.sources.pdnLeft?.length ? {returnsNotSolved: j.meta.sources.pdnLeft} : {}),
+      ...(copperUnverified ? {verdict: "unverified"} : {}),
       pitch: r4(res.grid.h), nodes: res.stats.nodes, iterations: res.stats.iterations, ms: r2(res.stats.ms.total), phases: Object.fromEntries(Object.entries(res.stats.ms).map(([k, v]) => [k, Math.round(v)])), balance: r4(res.balance),
       minRise: r2(res.layers.reduce((m, l) => { const t = l.t; for (let i = 0; i < t.length; i++) if (t[i] < m) m = t[i]; return m; }, Infinity))},
     layers: res.layers.map(l => ({layer: l.key, maxRise: r2(l.max), meanRise: r2(l.mean), at: l.maxAt ? [r4(l.maxAt[0]), r4(l.maxAt[1])] : null})),
