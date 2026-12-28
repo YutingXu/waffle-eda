@@ -272,7 +272,7 @@
   "packages/pcb-pours/polygon-pour.js|WafflePourPreview": 5,
   "packages/pcb-pours/polygon-pour.js|WafflePref": 3,
   "packages/pcb-pours/polygon-pour.js|WafflePrefs": 6,
-  "packages/pcb-pours/polygon-pour.js|WaffleWorkerPool": 6,
+  "packages/pcb-pours/polygon-pour.js|WaffleWorkerPool": 3,
   "packages/pcb-pours/polygon-pour.js|document": 1,
   "packages/pcb-pours/polygon-pour.js|requestAnimationFrame": 4,
   "packages/pcb-routing/bus-route.js|MutationObserver": 2,

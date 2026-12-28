@@ -572,23 +572,23 @@ async function refillStarts() {
   // The tile worker never answers.
   PP.tiles.reset();
   await ready();
-  const {live, tiles} = PP._internal.keptState(), {worker} = tiles;
-  tiles.worker = {postMessage() {}, terminate() {}};
+  const {live, tiles} = PP._internal.keptState(), {Worker} = globalThis;
+  require(appFile("live-pour-client.js"));
+  // Its stand-in, until run is null: this thread's engine has the sessions then, as before.
+  const answers = run => {
+    tiles.worker = run && {run, clear() {}, close() {}, running: true, waiting: 0, failed: false};
+    globalThis.Worker = run ? class { constructor() { throw Error("the stand-in answers"); } } : Worker;
+  };
+  answers(() => new Promise(() => {}));
   H.edit(() => { via.x += .3; });
   await refilled("a tile worker that never answers");
-  tiles.worker = worker;
+  answers(null);
   PP.tiles.reset();
 
   // An ordinary edit: its tile pass, the patch, then the refill, however long the pass takes (within the limit).
-  const slowTiles = ms => ({terminate() {}, postMessage(m) {
-    setTimeout(() => {
-      const answer = tiles.waiters.get(m.id);
-      tiles.waiters.delete(m.id);
-      answer?.(PP.tiles.message(tiles.engine, m).msg);
-    }, ms);
-  }});
+  const slowTiles = ms => answers(m => wait(ms).then(() => PP.tiles.message(tiles.engine, m).msg));
   await ready();
-  tiles.worker = slowTiles(40);
+  slowTiles(40);
   const patched = [];
   let running = live.running;
   Object.defineProperty(live, "running", {configurable:true, enumerable:true, get:() => running, set(value) {
@@ -604,11 +604,11 @@ async function refillStarts() {
 
   // The refill does not wait out a slower pass: the pass that ends after it leaves no patch on the exact copper.
   await ready();
-  tiles.worker = slowTiles(320);
+  slowTiles(320);
   for (let k = 0; k < 3; k++) { H.edit(() => { via.x += .3; }); await wait(60); }
   await until(() => settled() && !tiles.full && !PP.stale(board, defs).length, "slow tiles and the refill end", {attempts:2000});
   assert.equal(tiles.patches.size, 0, "no patch stays over the exact copper");
-  tiles.worker = worker;
+  answers(null);
   PP.tiles.reset();
 
   // Another document comes into view. The canvas paints the board once when it is back, or not at all where

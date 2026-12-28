@@ -81,7 +81,7 @@ globalThis.WaffleLazy = (() => {
     WaffleImportExport: {scripts:["shell/project-io-staging/import-export.js"],deps:["WaffleTranslatorRegistry"]},
     WaffleFolderDrafts: {scripts:["shell/project-io-staging/folder-drafts.js"],deps:["WaffleBase64"]},
     WaffleForeignDrafts: {scripts:["shell/project-io-staging/foreign-draft-ui.js","shell/project-io-staging/foreign-drafts.js"],deps:["WaffleFolderProjectUI","WaffleProjectArchiveUI","WaffleFormat2Closure","WaffleUIKit"]},
-    WaffleFolderProjectUI: {scripts: ["shell/project-io-staging/folder-project.js", "shell/project-io-staging/folder-project-ui.js"], css: ["shell/project-io-staging/folder-project-ui.css"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleWorkerPool", "WaffleFormat2Values"]},
+    WaffleFolderProjectUI: {scripts: ["shell/project-io-staging/folder-project.js", "shell/project-io-staging/folder-project-ui.js"], css: ["shell/project-io-staging/folder-project-ui.css"], deps: ["WaffleFolderDrafts", "WaffleUndoStore", "WaffleJobHost", "WaffleFormat2Values"]},
     WaffleEditorWorkflows: {scripts: ["shell/workbench/editor-workflows.js"]},
     WaffleEditorDemand: {scripts: ["shell/workbench/editor-demand.js"]},
     WaffleConnectivity: {scripts: ["packages/connectivity/connectivity.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours"]},
@@ -237,12 +237,12 @@ globalThis.WaffleLazy = (() => {
     WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WaffleGeometryCurves", "WaffleLandContours", "WafflePCBTextRich", "WaffleQueryFields", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours"]},
     WafflePolygonPourUI: {scripts: ["packages/pcb-pours/polygon-pour-ui.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WafflePolygonPour"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
-    WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
+    WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"], deps: ["WaffleFaults"]},
     WaffleLiveSchematic: {scripts: ["packages/schematic-authoring/schematic-wire.js", "packages/schematic-authoring/live-schematic.js"], deps: ["WaffleDesignWorker", "WaffleDesignQueryRecord"]},
-    WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore"]},
+    WaffleDesignWorker: {scripts:["shell/loader-workers/design-worker-client.js"],deps:["WaffleWorkerPool","WaffleUndoStore","WaffleJobHost"]},
     WaffleDesignWorkerSource: {scripts:["design-worker-source.js"]},
     WaffleDRCWorkerSource: {scripts:["drc-worker-source.js"]},
-    WaffleLivePourClient: {scripts: ["packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool"]},
+    WaffleLivePourClient: {scripts: ["packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"], deps: ["WaffleWorkerPool", "WaffleJobHost"]},
     // Repour All's progress animation, fetched with the worker pool.
     WafflePourAnim: {scripts: ["packages/pcb-pours/pour-anim.js"], deps: ["WaffleMotion"]},
     // Fast pour preview (pour-preview.js) for Repour All's progress.
@@ -513,7 +513,9 @@ globalThis.WaffleLazy = (() => {
   // Long calculations as jobs, and the trace of what ran; loaded with their first user.
   register("WaffleTrace", {scripts: ["kernel/trace/trace.js"], deps: []});
   register("WaffleJobs", {scripts: ["kernel/jobs/jobs.js"], deps: ["WaffleTrace"]});
-  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs"]});
+  register("WaffleFaults", {scripts: ["kernel/faults/faults.js"]});
+  register("WaffleFaultNotice", {scripts: ["shell/problems-diagnostics/fault-notice.js"], css: ["shell/problems-diagnostics/fault-notice.css"], deps: ["WaffleUIKit", "WaffleFaults"]});
+  register("WaffleJobHost", {scripts: ["shell/loader-workers/job-host.js"], deps: ["WaffleWorkerPool", "WaffleJobs", "WaffleFaults"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});

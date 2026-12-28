@@ -137,13 +137,14 @@ async function changedFindings() {
   const G = globalThis, K = WaffleChecks, F = WaffleERCFindings, project = synthetic(), prefs = {}, replies = [], copy = v => JSON.parse(JSON.stringify(v));
   const host = {project:() => project, revision:() => revision, defs:() => null, doc:() => project.documents[0], panes:() => [], on() {}};
   const old = Object.fromEntries(["document", "WaffleNavHost", "WafflePref", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
-  let revision = 1, lost = false, restarted = false, changed, compiled = new Set();
+  let revision = 1, lost = false, restarted = false, serviceFailed = false, changed, compiled = new Set();
   G.document = {hidden:false, addEventListener() {}, getElementById:() => null, querySelector:() => null};
   G.WaffleNavHost = host;
   G.WafflePref = {get:(k, d) => prefs[k] ?? d};
   G.WafflePrefs = {registerPage() {}, on:(keys, f) => { if (keys === "checks.") changed = f; }};
   G.WafflePower = {visible:() => true, efficient:() => false, onChange:() => () => {}};
   G.WaffleDesignWorker = {run: async (_, operation, args) => {
+    if (serviceFailed) throw Object.assign(Error("Search, navigation and the schematic checks stopped working."), {code:"service-failed"});
     const store = {documentIndex:id => project.documents.findIndex(doc => doc.id === id)};
     const reply = await WaffleSchematicWorker.run(operation, {...copy(args), ...(restarted && {from:-1})}, {project, generation:revision, store});
     if (lost) { lost = false; throw Object.assign(Error("superseded"), {name:"AbortError"}); }
@@ -190,7 +191,20 @@ async function changedFindings() {
     assert.ok(shown().some(v => v.severity === "hint"));
     prefs["checks.liveSeverity"] = "real"; changed({key:"checks.liveSeverity"});
     await settle("at real severities");
-    console.log("ok - a live pass sends the findings that changed, through lost replies, Compile, a new worker and a preference");
+    // When the design worker has failed, existing findings stay published and WaffleFollow marks ERC out of date until a later pass succeeds.
+    const kept = shown().map(text);
+    serviceFailed = true; edit(0, "X5");
+    WaffleFollow.plan("erc", {now:true});
+    for (let k = 0; k < 2000 && WaffleFollow.pending("erc", project); k++) await new Promise(done => setTimeout(done, 1));
+    assert.deepEqual(shown().map(text), kept, "existing findings stay shown when the worker has failed");
+    assert.equal(WaffleFollow.state("erc", project), "failed");
+    assert.equal(WaffleFollow.fault("erc", project)?.code, "service-failed");
+    assert.equal(K.status(), "ERC: results out of date", "the status bar names the out-of-date ERC checks");
+    serviceFailed = false;
+    await settle("after recovery from service-failed");
+    assert.equal(K.status(), null, "a fresh pass clears the out-of-date status");
+    assert.equal(WaffleFollow.state("erc", project), "current");
+    console.log("ok - a live pass sends the findings that changed, through lost replies, Compile, a new worker, service-failed and a preference");
   } finally { WaffleFollow.reset(); K.clear(); U.reset(); Object.assign(G, old); }
 }
 require("../support/async-suite.cjs")(async () => { await workerTopology(); await changedFindings(); });

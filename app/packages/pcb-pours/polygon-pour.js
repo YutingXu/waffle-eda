@@ -9360,7 +9360,6 @@ globalThis.WafflePolygonPour=(()=>{
     }
     catch(e){
       const id=ctx.list[j].id,reason=failureText(e);
-      try{globalThis.WaffleDiagnostics?.record?.("pour-failed",reason);}catch{/* no log */}
       ctx.unavailable[j]=1;
       return {regions:ctx.copperOf(id),stats:{polygon:id,failed:reason},failed:reason};
     }
@@ -9489,7 +9488,8 @@ globalThis.WafflePolygonPour=(()=>{
   const PARTITIONING=new WeakMap();
   // A crashed solve is retried once in a fresh worker, then fails (the pour keeps its copper); only
   // where no worker can start does a solve run here, in idle time with its budget (mainSolve).
-  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return globalThis.WaffleWorkerPool?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
+  const workerPool=()=>globalThis.WaffleWorkerPool;
+  const solvePool=()=>{const n=POOL_SIZE.n||POOL_WORKERS;return workerPool()?.get?.(n===POOL_WORKERS?"pour-solve":"pour-solve-"+n,solveSource,{size:n,reserveCores:0,local:t=>t.groups||t.componentMode||t.previewOnly?null:mainSolve(t),sourceVersion:solveVersion,watchdogMs:2*POUR_BUDGET_MS})||null;};
   // ---- a pour solve on the editor's thread (no worker can run it)
   // In the page it runs only in idle time (WaffleFollow, client "pour-solve"): the JS core in steps (one per
   // phase), the Rust/WebAssembly core as one step that cannot be cut. No step starts while the user
@@ -9557,7 +9557,7 @@ globalThis.WafflePolygonPour=(()=>{
     }});
   }
   // The pool module is small and lazy: fetched once this module loads, so Repour All finds it.
-  try{if(!globalThis.WaffleWorkerPool&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
+  try{if(!workerPool()&&typeof Worker==="function")globalThis.WaffleLazy?.need?.("WaffleWorkerPool")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}catch{/* serial repour */}
   // The Repour All progress display and its display-only preview (worker source reads the preview: fetched before the first worker starts).
   try{if(typeof Worker==="function"){if(!globalThis.WafflePourAnim)globalThis.WaffleLazy?.need?.("WafflePourAnim")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));if(!globalThis.WafflePourPreview)globalThis.WaffleLazy?.need?.("WafflePourPreview")?.catch?.(e=>globalThis.WaffleNavHost?.info?.(e.message));}}catch{/* no animation */}
   // One forward pass over pourDependencies' ordered list. A pour closes when any earlier prerequisite is already closed.
@@ -9990,6 +9990,7 @@ globalThis.WafflePolygonPour=(()=>{
           preview:(id,job,task)=>previewFor(A,showing,doc,id,job,task,token)},pool);
         if(!owned())return;
         if(result)main+=result.stats.main;
+        if(result?.failed?.length&&pool&&!pool.available&&await workerPool()?.runs?.()===false){pool=null;continue;}
         if(!result||!still()){rev=revisionOf(H);restarts++;continue;}
         // What planAhead has not done yet, the signatures of the new copper, then the commit. The
         // canvas paths of pours done last are built by the first frame that shows them (pours in
@@ -10018,6 +10019,8 @@ globalThis.WafflePolygonPour=(()=>{
       info("Couldn’t repour polygon pours. " + (e?.message || e));
     }finally{
       if(pooled===token)pooled=null;
+      // The user has asked for the copper: live refills that were given up are tried again too.
+      if(!options.only&&owned())live.client?.again();
       // A live refill waited, and this run ended without its copper.
       if(token.waiting)schedule();
       signal?.removeEventListener?.("abort",stop);
@@ -10380,7 +10383,7 @@ globalThis.WafflePolygonPour=(()=>{
         const pool=solvePool();
         return repourPooled(doc,H.defs?.()||defs,{...options,project:H.project?.()||options.project},edit,info,pool?.available?pool:null,owned);
       };
-      if(!globalThis.WaffleWorkerPool&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
+      if(!workerPool()&&typeof Worker==="function"&&globalThis.WaffleLazy?.need){
         info("Repouring polygon pours…");
         return WaffleLazy.need("WaffleWorkerPool").then(start,start);
       }
@@ -10875,7 +10878,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const i of doc.items)if(i.sourcePour!=null&&signed[i.sourcePour]==null)ids.add(i.sourcePour);
     if(regions.length)try{linkStored(doc,defs,regions);}catch(e){
       if(!(e instanceof RangeError)||e.message!=="Curve point budget exceeded.")throw e;
-      globalThis.WaffleDiagnostics?.record?.("pour-failed",failureText(e));return false;
+      return false;
     }
     delete d.sourceFill;
     delete d.sourceHatchSignature;
@@ -11025,7 +11028,8 @@ globalThis.WafflePolygonPour=(()=>{
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
   const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
-  const canMirror=()=>!live.remoteDisabled&&live.remoteEnabled!==false&&typeof Worker==="function"&&
+  const workersRun=()=>typeof Worker==="function"&&workerPool()?.canStart?.()!==false;
+  const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
   function editorVisible(){return globalThis.WafflePower?.visible?.()!==false;}
   function copperRuleScopes(doc,project){
@@ -11198,7 +11202,7 @@ globalThis.WafflePolygonPour=(()=>{
     return live.mode;
   }
   function makeWorker(){
-    if(live.workerBroken||typeof Worker!=="function"||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
+    if(live.workerBroken||!workersRun()||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
     try{
       const url=URL.createObjectURL(new Blob([solveSource()],{type:"text/javascript"})),w=new Worker(url);
       setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -11300,7 +11304,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
-  async function interruptedRefill(H,doc,defs,project,still,error){
+  async function interruptedRefill(H,doc,defs,project,still,error,lost){
     const options={project};
     // A missing dependency cannot establish that retained copper is stale.
     if(queryPending(doc,options)||folderPourDependencies(H,doc,project))return still();
@@ -11324,7 +11328,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(error){
         // Keep failed inputs dormant. An ordinary pause can retry on resume.
         const eligible=new Set(marked);
-        noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
+        if(!lost)noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
       }
       WaffleCopper.setUnverified(doc.pcbDrawing||={annotations:{}},marked);
     },{source:"pours",touched:hintFor(doc),persistDerived:true});
@@ -11560,7 +11564,7 @@ globalThis.WafflePolygonPour=(()=>{
     let fallback=false,again=false;
     try{
       const lazy=globalThis.WaffleLazy;
-      const C=globalThis.WaffleLivePourClient||await lazy.need("WaffleLivePourClient");
+      const C=await liveClient();
       // Body-distance scopes need the same measured outlines in the editor's
       // direct inspections and in the worker. Demand their reader on first use.
       if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
@@ -11569,7 +11573,7 @@ globalThis.WafflePolygonPour=(()=>{
         else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
       }
       if(!still())return;
-      const client=live.client??=C.create(undefined,undefined,keepRefillWorker);
+      const client=live.client??=C.create(undefined,undefined,keepRefillWorker,{...C.REFILL,retried:retryRefill});
       let r=null,promoted=false;
       const matched=matchSpecState(doc,defs,project,journal);
       if(matched){
@@ -11652,12 +11656,10 @@ globalThis.WafflePolygonPour=(()=>{
         received:r.bytes,regions:r.rows.length,kept:r.rows.filter(row=>typeof row==="number").length};
     }catch(e){
       if(!still()||e?.cancelled)return;
-      if(e?.hung){
-        if(await interruptedRefill(H,doc,defs,project,still,e.message))H.info?.(e.message+" Repour all to retry.");
-      }else{
-        live.client?.close();live.remoteDisabled=true;
-        fallback=true;
-      }
+      if(e?.unavailable&&!workersRun()){again=true;return;}   // none runs in this page: it refills by itself
+      // A worker that was lost, or could not start, says nothing of these pours: the next refill has them again.
+      const lost=e?.unavailable||e?.code==="service-failed";
+      if(await interruptedRefill(H,doc,defs,project,still,e.message,lost)&&e.code!=="service-failed")H.info?.(e.message+" Repour all to retry.");
     }finally{
       if(live.running===request){
         live.running=null;wakeSettle();
@@ -11711,7 +11713,7 @@ globalThis.WafflePolygonPour=(()=>{
       // (worker-pool.js cores(): its default reserve) and on two cores do not partition.
       const pool=livePool();
       if(pool){
-        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,globalThis.WaffleWorkerPool?.cores?.()??LIVE_WORKERS);
+        const limit=()=>globalThis.WafflePower?.efficient?.()?1:Math.min(LIVE_WORKERS,workerPool()?.cores?.()??LIVE_WORKERS);
         result=await repourParallel(doc,defs,{project:H.project(),only:ids,active:()=>!moved(),control,limit,beforeSlice:()=>waitingReader(doc),onProgress:p=>fillProgress(doc,p)},pool);
         if(!result||moved())throw "moved";
         main+=result.stats.main;steps=Math.max(steps,result.stats.longest);slices.push(["pool",+result.stats.main.toFixed(2)]);
@@ -11784,7 +11786,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!host)return;
     host.registerAction?.("repour-selected",()=>repourSelected(host));
     if(typeof host.derive!=="function")return;
-    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();live.remoteDisabled=false;}
+    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();}
     live.host=host;
     let owner=host.project?.();
     function bindProject(){
@@ -12190,32 +12192,37 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {msg:{id:m.id,stats,out},transfer:tr};
   }
-  const tiles={hold:false,settle:null,engine:null,worker:null,broken:false,seq:0,waiters:new Map(),state:null,busy:false,again:false,full:false,only:null,
+  const tiles={hold:false,settle:null,engine:null,worker:null,state:null,busy:false,again:false,full:false,only:null,
     patches:new Map(),version:0,list:null,listKey:null,clipped:new WeakMap(),last:null,dragLoop:0,pref:null,syncRev:null};
   function tileEngineLocal(){if(!tiles.engine)tiles.engine=PourTiles(CORE,offsetRing);return tiles.engine;}
-  function makeTileWorker(){
-    if(tiles.broken||typeof Worker!=="function"||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
-    try{
-      const src='"use strict";const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}='+WaffleGeometryCurves.roundProjectionSource()+';'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const offsetRing='+offsetRing.toString()+
+  function tileWorkerSource(){
+    tiles.bare=!globalThis.WaffleEngine?.available;
+    return '"use strict";const TAU=Math.PI*2;const {step:roundStep,envelope:roundEnvelope}='+WaffleGeometryCurves.roundProjectionSource()+';'+(globalThis.WaffleEngine?.workerSource?.()||"")+'const PourCore='+PourCore.toString()+';const offsetRing='+offsetRing.toString()+
         ';const PourTiles='+PourTiles.toString()+';const tileMessage='+tileMessage.toString()+';const T=PourTiles(PourCore(),offsetRing);\n'+
         'const reply=r=>postMessage(r.msg,r.transfer);onmessage=e=>{try{reply(tileMessage(T,e.data,reply));}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});}};';
-      const url=URL.createObjectURL(new Blob([src],{type:"text/javascript"})),w=new Worker(url);
-      setTimeout(()=>URL.revokeObjectURL(url),30000);
-      tiles.bare=!globalThis.WaffleEngine?.available;
-      w.onmessage=e=>{const d=e.data;d.arrived=now();const f=tiles.waiters.get(d.id);if(!d.partial)tiles.waiters.delete(d.id);f?.(d);};
-      w.onerror=e=>{e?.preventDefault?.();tiles.broken=true;tiles.worker=null;for(const f of tiles.waiters.values())f({error:"worker"});tiles.waiters.clear();tiles.state=null;};
-      return w;
-    }catch{tiles.broken=true;return null;}
   }
-  // Send one message to the tile engine (worker, else in-process). Resolves with {stats, out}.
-  function tileCall(m,transfer=[],progress=null){
-    return new Promise((resolve,reject)=>{
-      const id=++tiles.seq;m.id=id;
-      if(!tiles.worker&&!tiles.broken&&tiles.useWorker!==false)tiles.worker=makeTileWorker();
-      if(!tiles.worker){try{resolve(tileMessage(tileEngineLocal(),m).msg);}catch(e){reject(e);}return;}
-      tiles.waiters.set(id,d=>{if(d.error)reject(Error(d.error));else if(d.partial)progress?.(d);else resolve(d);});
-      try{tiles.worker.postMessage(m,transfer);}catch(e){tiles.waiters.delete(id);reject(e);}
-    });
+  // (Here, not where the first request is made: they are kept, and would hold its board.)
+  const retryRefill=()=>{live.failed=live.cache=null;schedule();};
+  const TILE_SERVICE={source:tileWorkerSource,lost(){tiles.state=null;},
+    retried(){const H=live.host;if(canMirrorBoard(H?.doc?.(),H?.project?.()))warmMirrorTiles(H);else tileSchedule();}};
+  const liveClient=()=>globalThis.WaffleLivePourClient||globalThis.WaffleLazy.need("WaffleLivePourClient");
+  // Send one message to the tile engine: its worker, or this thread in a host that has none (Node). Resolves with
+  // {stats, out}. A worker that is lost takes the sessions along: they are built again with the next edit.
+  async function tileCall(m,transfer=[],progress=null){
+    if(tiles.useWorker===false||!workersRun())
+      return tileMessage(tileEngineLocal(),m).msg;
+    // (A warm worker is asked at once: it has the edit before the paint.)
+    if(!tiles.worker){
+      const C=await liveClient();
+      if(!workersRun()||typeof workerPool()?.blobWorker!=="function")
+        return tileMessage(tileEngineLocal(),m).msg;
+      tiles.worker||=C.tiles(TILE_SERVICE);
+    }
+    try{return await tiles.worker.run(m,transfer,progress);}
+    catch(e){
+      if(e?.unavailable&&!workersRun())return tileMessage(tileEngineLocal(),m).msg;
+      throw e;
+    }
   }
   // A keyed job packed into one Int32Array (transferable).
   function packJob(job){
@@ -12648,10 +12655,16 @@ globalThis.WafflePolygonPour=(()=>{
   // the preference asks for it.
   function tileUse(doc){const p=tilePref(),kept=p==="always"||!large(doc);return {kept,drag:kept&&(p==="always"||p==="live")};}
   // A lost worker and a rule that cannot be asked are not faults of the tiles (the pour itself says which rule).
-  function tileFault(e){if(!(e instanceof RuleError)&&!/worker/.test(String(e?.message)))globalThis.console?.warn?.("tile repour",e);}
+  function tileFault(e){if(!(e instanceof RuleError)&&!e.cancelled&&!e.code)globalThis.console?.warn?.("tile repour",e);}
+  // This board keeps no sessions, or none could be built: nothing is left to diff.
+  // (So what waited for a pass to end has none to wait for.)
+  function tileRefused(){
+    tiles.quick=tiles.full=false;tiles.only=null;
+    const s=tiles.settle;if(s&&!tiles.busy){tiles.settle=null;tileSettled(s.doc,s.rev);}
+  }
   // Start (or restart) the sessions for the host's board.
   async function tileRebuild(){
-    if(!editorVisible()||tiles.building)return;
+    if(!editorVisible()||tiles.building||tiles.worker?.failed)return;
     const H=live.host,doc=H?.doc?.();if(!doc||doc.kind!=="pcb"||doc.pcbDrawing?.sourceFill){tiles.state=null;return;}
     if(!polygons(doc).length||!tileUse(doc).kept||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
     const defs=H.defs(),rev=revisionOf(H),options={project:H.project?.()};
@@ -12664,7 +12677,7 @@ globalThis.WafflePolygonPour=(()=>{
       H.project?.()===options.project&&editorVisible()&&(!mirror||revisionOf(H)===rev&&H.drag?.()?.before===draft);
     const abandon=()=>{if(ownsBuild()){tiles.building=null;if(live.host&&liveEnabled()&&!mirror)scheduleTileEdit(live.host);}};
     const failed=e=>{
-      if(ownsBuild()){tiles.building=null;tiles.state=null;}
+      if(ownsBuild()){tiles.building=null;tiles.state=null;tileRefused();}
       tileFault(e);
     };
     const g=tileBuildSteps(doc,defs,{...options,slices:true});
@@ -12731,16 +12744,14 @@ globalThis.WafflePolygonPour=(()=>{
   }
   function forgetTilePreview(){
     // The tile engine's sessions go with the page's state: nothing reads them until the next build.
-    // (No reply is awaited: the worker answers a message without an id to no one.)
-    if(tiles.worker)tiles.worker.postMessage({op:"clear"});else tiles.engine?.clear();
+    tiles.worker?.clear();tiles.engine?.clear();
     tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
     if(clearPatches())live.host?.redraw?.();
   }
   function dropTileWorker(){
     forgetTilePreview();
-    tiles.worker?.terminate();tiles.worker=null;tiles.bare=false;
-    // No reply comes now: a build an edit had set aside may still wait for one, and holds its board until told.
-    const waiting=[...tiles.waiters.values()];tiles.waiters.clear();for(const f of waiting)f({error:"worker"});
+    // (A build an edit had set aside may still wait for a reply, and holds its board until told that none comes.)
+    tiles.worker?.close();tiles.bare=false;
   }
   // Unkeyed or pour items cannot update an active tile session in place.
   function isKeyedTileItem(st,doc,id){
@@ -12822,7 +12833,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(tiles.busy)tiles.again=true;else tileRun();
     };
     // Online DRC gives way to this preview (tiles.previewing): its worker reply costs editor time too.
-    tiles.staged=WaffleFollow.stage("derive","live-pour-tiles",preview,{short:true,dispatch:!!(previous?.eligible&&tiles.worker&&!tiles.busy)});
+    tiles.staged=WaffleFollow.stage("derive","live-pour-tiles",preview,{short:true,dispatch:!!(previous?.eligible&&tiles.worker?.running&&!tiles.busy)});
   }
   function scheduleTileEdit(H){
     const start=(current,deadline)=>{
@@ -12864,12 +12875,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(st&&(st.doc!==doc||!tileUse(doc).kept||!mirror&&st.gk!==globalKey(doc,defs,options))){st=tiles.state=null;clearPatches();}
     if(!st){
       if(!tiles.building)tileRebuild();
-      // Refused (this board keeps no sessions): nothing is left to diff.
-      // (So what waited for a pass to end has none to wait for.)
-      if(!tiles.building){
-        tiles.quick=tiles.full=false;tiles.only=null;
-        const s=tiles.settle;if(s&&!tiles.busy){tiles.settle=null;tileSettled(s.doc,s.rev);}
-      }
+      if(!tiles.building)tileRefused();
       return;
     }
     if(tiles.recorded&&(tiles.recorded.st!==st||!tiles.recorded.current()))tiles.recorded=null;
@@ -13058,7 +13064,7 @@ globalThis.WafflePolygonPour=(()=>{
   return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
-      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.waiters.size;},
+      get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.worker?.waiting??0;},
       // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
       get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
@@ -13067,7 +13073,7 @@ globalThis.WafflePolygonPour=(()=>{
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.remoteDisabled=false;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.

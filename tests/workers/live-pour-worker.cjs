@@ -10,7 +10,7 @@ const packedMirror = require("../support/packed-mirror.cjs");
 const {nativeRoundTrip} = require(resolve(app,"../tests/support/native-cad.cjs"));
 const source = readFileSync(resolve(app,"translator-worker-modules.js"),"utf8");
 new Function(source)();
-for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
+for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "project-session.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
 const page = require("../support/follow.cjs").page({runs: true});
@@ -55,8 +55,26 @@ const bootstrap = `
 const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
-let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, solversStarted = 0;
-G.WaffleWorkerPool = {script(name) {
+let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, crashCount = 0, solversStarted = 0;
+// A stand-in for the tile worker, on this thread. Its replies can be held.
+let heldTiles = null, tileWorkers = 0;
+function tileWorker(source) {
+  assert.ok(source.includes("const PourTiles="), "only the tile worker starts from its source here");
+  const T = P.tiles.engine();
+  let over = false;
+  tileWorkers++;
+  return {
+    postMessage(m) {
+      const reply = r => {
+        const send = () => {if (!over) this.onmessage?.({data:r.msg});};
+        if (heldTiles && m.id != null) heldTiles.push(send); else setTimeout(send, 0);
+      };
+      reply(P.tiles.message(T, m, reply));
+    },
+    terminate() {over = true;tileWorkers--;}
+  };
+}
+G.WaffleWorkerPool = {blobWorker:tileWorker, runs:async () => true, start: file => WaffleWorkerPool.script(file), script(name) {
   assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
   workers++;
   const w = packedMirror.thread(bootstrap, {workerData:{app, solvers:withSolvers}});
@@ -64,8 +82,8 @@ G.WaffleWorkerPool = {script(name) {
     postMessage(data) {
       if (data.type === "refill") {
         requests++;
-        if (crashNext) {
-          crashNext = false;
+        if (crashNext || crashCount > 0) {
+          if (crashCount > 0) crashCount--; else crashNext = false;
           setImmediate(() => client.onerror?.({message:"deliberate worker crash"}));
           return;
         }
@@ -739,7 +757,7 @@ async function main() {
   assert.ok(crashSave,"save waits for the requested work even if the worker stops");
   await crashSave;
   assert.equal(crashNext,false,"the scheduled worker was crashed");
-  await settle("fallback after a worker crash");
+  await settle("a refill in a new worker after a crash");
   const reopened = nativeRoundTrip(project), saved = reopened.documents.find(d => d.kind === "pcb");
   assert.deepEqual(P.stale(saved,defs,{project:reopened}),[],"native round-trip retains fresh copper after recovery");
   assert.deepEqual(saved.pcbDrawing.pours.map(r => r.data),board.pcbDrawing.pours.map(r => r.data));
@@ -751,7 +769,7 @@ async function main() {
   assert.ok(remote.ready === remote.completed && remote.completed >= 3, "accepted worker replies terminate once");
   assert.ok(remote.cancelled >= 1 && remote.failed === 1, "an obsolete reply and a crashed worker have distinct outcomes");
   assert.equal(counts("publish").completed, commits, "only actual derived copper publications are recorded");
-  assert.equal(counts("fallback").completed, 1, "the real fallback completes after the worker crash");
+  assert.ok(!rows.some(row => row.component === "pours" && row.operation === "fallback"), "a lost worker moves no refill onto the page");
   assert.equal(counts("build").completed, 2, "a deliberately disabled worker uses the ordinary local path (the edit and the Repour All after it)");
   // Repour All reuses the copper of a pour whose inputs stand (polygon-pour.js reuseKey). A region that gets
   // another stack in the same edit leaves only Bottom, which both stacks hold, as it was.
@@ -983,7 +1001,7 @@ async function rejectedResult() {
   const transport = {postMessage(data) {
     if (data.type === "refill") queueMicrotask(() => transport.onmessage({data:{id:data.id,type:"result",error:"invalid pour"}}));
   }, terminate() {}};
-  G.WaffleWorkerPool = {script:() => transport};
+  G.WaffleWorkerPool = {start:() => transport};
   const client = WaffleLivePourClient.create();
   try {
     await assert.rejects(client.refill(board,defs,project,J,new Map(),{},()=>true),/invalid pour/);
@@ -1092,8 +1110,7 @@ async function drcCopperDelta() {
   } finally {drcClient.close();}
 }
 // Tile sessions over the vertex cap of a followed drag (tests/support/tile-cap.cjs), with the refill in
-// the live worker and the tiles in a stand-in for their worker whose replies can be held. First: the
-// other cases have no tile worker (it cannot start here, and the page then stops trying).
+// the live worker and the tiles in the stand-in for theirs.
 async function tileCap() {
   P.live.reset();
   U.reset();
@@ -1103,7 +1120,7 @@ async function tileCap() {
   WaffleSignals.attach(root);
   P.apply(doc, map, {project:root,reuse:false});
   const changed = new Set(), before = [], after = [];
-  let rev = 0, held = null, open = 0, staged = 0;
+  let rev = 0, staged = 0;
   const tell = detail => {rev++;for (const fn of changed) fn(detail);};
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},redraw() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
@@ -1111,33 +1128,15 @@ async function tileCap() {
     derive(fn) {fn();J.record(root);tell({source:"pours"});}};
   const F = WaffleFollow;
   G.WaffleFollow = {...F, stage(rank, key, ...rest) {if (key === "live-pour-tiles") staged++;return F.stage(rank, key, ...rest);}};
-  const real = {Worker:G.Worker,create:URL.createObjectURL,revoke:URL.revokeObjectURL,Blob:G.Blob};
-  G.Blob = class {constructor(parts) {this.text = parts.join("");}};
-  URL.createObjectURL = blob => blob.text.includes("const PourTiles=") ? "blob:tiles" : "blob:other";
-  URL.revokeObjectURL = () => {};
-  G.Worker = class {
-    constructor(url) {
-      if (url !== "blob:tiles") throw Error("only the tile worker starts here");
-      this.T = P.tiles.engine();open++;
-    }
-    postMessage(m) {
-      const reply = r => {
-        const send = () => {if (!this.over) this.onmessage?.({data:r.msg});};
-        if (held && m.id != null) held.push(send); else setTimeout(send, 0);
-      };
-      reply(P.tiles.message(this.T, m, reply));
-    }
-    terminate() {this.over = true;open--;}
-  };
   try {
     P.tiles.enable(true);P.live.setMode("live");P.live.attach(H);
     U.mark(root);
-    await cap.run({host:H,defs:map,options:{project:root},settled:() => !P.live.busy && !P.tiles.busy,tileWorkers:() => open,staged:() => staged,
-      holdTiles() {held = [];return () => {const list = held;held = null;for (const send of list) send();};}});
+    await cap.run({host:H,defs:map,options:{project:root},settled:() => !P.live.busy && !P.tiles.busy,tileWorkers:() => tileWorkers,staged:() => staged,
+      holdTiles() {heldTiles = [];return () => {const list = heldTiles;heldTiles = null;for (const send of list) send();};}});
     console.log("tile cap: sessions are kept under it, let go when a refill crosses it, built again below it");
   } finally {
     P.live.reset();P.tiles.enable(false);P.tiles.enable(true);P.tiles.setPref("live");
-    G.WaffleFollow = F;G.Worker = real.Worker;G.Blob = real.Blob;URL.createObjectURL = real.create;URL.revokeObjectURL = real.revoke;
+    G.WaffleFollow = F;
     U.reset();
     workers = requests = releases = solversStarted = 0;
   }
@@ -1234,18 +1233,18 @@ async function earlierCopper(how) {
   let rev = 0, landed = 0;
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
-    derive(fn, {touched}) {fn();U.record(root, touched);landed++;rev++;for (const f of changed) f({source:"pours"});}};
+    derive(fn, {touched}) {fn();J.record(root, touched);landed++;rev++;for (const f of changed) f({source:"pours"});}};
   const frames = how !== "unseen" && setInterval(() => P.displayState(doc, map), 1);
   const known = () => doc.items.filter(row => row.copperBasis).every(({copperBasis: b}) => WaffleLayers.signed.standsFor(b.inputs + "|" + b.contours));
   try {
-    U.record(root);
+    J.record(root);
     P.live.setMode("live");P.live.useWorker(how === "worker");P.live.attach(H);P.live.schedule();
     await until(() => known() && !P.live.busy, "the copper is judged");
     assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
     assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
     assert.equal(landed, 0, "no edit is told");
     const track = doc.items.find(row => row.id === "track");
-    track.points = track.points.map(([x, y]) => [x, -y]);U.record(root, [{doc, items:[track]}]);rev++;for (const f of changed) f({source:"edit"});
+    track.points = track.points.map(([x, y]) => [x, -y]);J.record(root, [{doc, items:[track]}]);rev++;for (const f of changed) f({source:"edit"});
     await until(() => landed && !P.live.busy, "the mirrored track is refilled");
     assert.ok(E.covers(doc, "Top", 0, -12) && !E.covers(doc, "Top", 0, 12));
     assert.deepEqual(P.stale(doc, map, {project:root}), []);
@@ -1257,7 +1256,7 @@ async function earlierCopper(how) {
 async function lateLook() {
   U.reset();
   const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root);
-  U.record(root);
+  J.record(root);
   let asked = 0;
   const client = WaffleLivePourClient.create(() => {
     const worker = WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js");
@@ -1266,7 +1265,7 @@ async function lateLook() {
     worker.onmessage = ({data}) => port.onmessage({data:data.signed ? {...data,signed:data.signed.map(([key]) => [key,"6:0"])} : data}); worker.onerror = event => port.onerror(event);
     return port;
   });
-  const refill = () => client.refill(doc, map, root, U, ["top","bottom"], {}, () => true), known = () => WaffleLayers.signed.pairs().filter(([key]) => /^5:/.test(key));
+  const refill = () => client.refill(doc, map, root, J, ["top","bottom"], {}, () => true), known = () => WaffleLayers.signed.pairs().filter(([key]) => /^5:/.test(key));
   try {
     const first = refill().catch(error => error);
     await until(() => asked === 1, "the first job is sent");
@@ -1274,7 +1273,7 @@ async function lateLook() {
     assert.ok((await first).cancelled);
     assert.deepEqual(P.stale(doc, map, {project:root}), []);
     const before = known(), track = doc.items.find(row => row.id === "track");
-    track.points = track.points.map(([x, y]) => [x, -y]); U.record(root, [{doc, items:[track]}]);
+    track.points = track.points.map(([x, y]) => [x, -y]); J.record(root, [{doc, items:[track]}]);
     const result = await refill();
     assert.equal(result.transport.mode, "journal", "the worker goes on from the board it held");
     assert.deepEqual(result.ids, ["top"], "the pour round the mirrored track is filled again");
@@ -1291,24 +1290,84 @@ async function speculatePassing() {
   P.apply(doc, map, {project: root, reuse: false}); E.sign(root);
   const right = track.points;
   doc.items.find(row => row.id === "top").locked = true;
-  track.points = right.map(([x, y]) => [x, y + 3]); U.record(root);
+  track.points = right.map(([x, y]) => [x, y + 3]); J.record(root);
   const client = WaffleLivePourClient.create(() => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"));
   try {
-    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    await client.refill(doc, map, root, J, ["top","bottom"], {}, () => true);
     const over = {...track, points:right.map(([x, y]) => [x, -y])};
-    await client.speculate(doc, {overlay:[{id:track.id, item:over}], removed:[], defs:map, project:root, journal:U, known:["top","bottom"], failed:{}}, () => true);
-    track.points = right; U.record(root, [{doc, items:[track]}]);
-    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    await client.speculate(doc, {overlay:[{id:track.id, item:over}], removed:[], defs:map, project:root, journal:J, known:["top","bottom"], failed:{}}, () => true);
+    track.points = right; J.record(root, [{doc, items:[track]}]);
+    await client.refill(doc, map, root, J, ["top","bottom"], {}, () => true);
     assert.deepEqual(P.stale(doc, map, {project:root}), [], "the drop at the right place is current");
     console.log("a speculative refill over a drag settles no pair");
   } finally {client.close();}
+}
+// A refill worker that loses the same board twice is given up (service-failed).
+// 1) Try Again (WaffleFaults.retry -> polygon-pour.js retryRefill) refills the stale board without another edit.
+// 2) Full Repour All (repourPooled finally -> live.client.again()) also clears the failure so later edits refill in the worker.
+async function failedRefillRecovery() {
+  P.live.reset(); U.reset();
+  const project = Waffle.project("Failed refill"), doc = project.documents.find(d => d.kind === "pcb");
+  const defs = new Map(project.library.map(d => [d.id, d])), listeners = new Map();
+  const via = {id:"v1", kind:"via", layer:"Multi", net:"SIG", x:10, y:10, diameter:.8, drill:.4};
+  const anchor = {id:"v0", kind:"via", layer:"Multi", net:"GND", x:30, y:20, diameter:.8, drill:.4};
+  const pour = P.make(rect(1,1,39,29), {id:"p1", net:"GND", layer:"Top", clearance:.3});
+  doc.outline = rect(0,0,40,30);
+  doc.items = [anchor, via, pour];
+  WaffleSignals.attach(project); P.apply(doc, defs, {project, reuse:false});
+  let rev = 0;
+  const change = source => { J.record(project); rev++; for (const fn of listeners.get("change") || []) fn({source}); };
+  const H = {
+    project: () => project, doc: () => doc, defs: () => defs, revision: () => rev, drag: () => null,
+    info() {}, on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); return () => listeners.get(event).delete(fn); },
+    onEdit(f, o) { return this.on("change", f, o); },
+    derive(fn) { fn(); change("pours"); }
+  };
+  const savedLazy = G.WaffleLazy;
+  G.WaffleLazy = {...savedLazy, need: async name => { if (name === "WaffleFaultNotice") return {show() {}}; return savedLazy?.need?.(name); }};
+  U.mark(project); P.live.setMode("live"); P.live.attach(H); P.live.useWorker(true);
+  try {
+    // 1. Two crashes on the same edit -> service-failed; Try Again refills without another edit.
+    crashCount = 2;
+    via.x = 12; change();
+    await until(() => WaffleFaults.failed().some(f => f.id.startsWith("refill:")) && !P.live.busy, "two losses fail the board's refill");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["p1"], "the board stays stale while refill is failed");
+    const [failed] = WaffleFaults.failed().filter(f => f.id.startsWith("refill:"));
+    WaffleFaults.retry(failed.key);
+    await until(() => !P.live.busy && !P.stale(doc, defs, {project}).length, "Try Again (retryRefill) refills without another edit");
+    assert.deepEqual(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")), []);
+    assert.deepEqual(doc.pcbDrawing.pours, P.repourAll(doc, defs, {project, reuse:false}).regions);
+
+    // 2. Fail again; partial repour (options.only) keeps it failed, while full Repour All calls live.client.again().
+    crashCount = 2;
+    via.x = 14; change();
+    await until(() => WaffleFaults.failed().some(f => f.id.startsWith("refill:")) && !P.live.busy, "second failure");
+    await P.repour(doc, defs, {project, only:["p1"]}, fn => { fn(); change(); }, () => {});
+    assert.equal(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")).length, 1, "options.only does not reset the failed refill service");
+    via.x = 16; change();
+    await until(() => !P.live.busy, "edit while still failed settles quickly");
+    assert.deepEqual(P.stale(doc, defs, {project}), ["p1"], "still refused until reset");
+    await P.repour(doc, defs, {project}, fn => { fn(); change(); }, () => {});
+    assert.deepEqual(WaffleFaults.failed().filter(f => f.id.startsWith("refill:")), [], "Repour All calls live.client.again()");
+    assert.deepEqual(P.stale(doc, defs, {project}), [], "Repour All filled the board");
+    const before = requests;
+    via.x = 18; change();
+    await until(() => !P.live.busy && !P.stale(doc, defs, {project}).length, "a later edit refills in the worker again");
+    assert.ok(requests > before, "the refill worker answered after Repour All reset it");
+    assert.deepEqual(doc.pcbDrawing.pours, P.repourAll(doc, defs, {project, reuse:false}).regions);
+    console.log("failed refill recovery: Try Again (retryRefill) and Repour All (again) OK");
+  } finally {
+    crashCount = 0;
+    P.live.reset();
+    if (savedLazy === undefined) delete G.WaffleLazy; else G.WaffleLazy = savedLazy;
+  }
 }
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   ...["worker","page","unseen"].map(how => [earlierCopper, how]),
-  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta]
+  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta], [failedRefillRecovery]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

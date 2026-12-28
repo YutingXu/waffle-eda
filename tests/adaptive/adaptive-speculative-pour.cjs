@@ -287,7 +287,7 @@ function makeTestHarness(title, board = makeBoard(title)) {
     onChange: () => () => {}
   };
   globalThis.WaffleWorkerPool = {
-    script() {
+    start() {
       workerPort = createInProcessWorker();
       return workerPort;
     }

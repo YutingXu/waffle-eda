@@ -33,6 +33,7 @@ G.WaffleDiagnostics = {performance: null}; G.WaffleNavHost = {afterWorkspaceGest
 for (const file of ["worker-source.js", ...WaffleTranslatorWorkerModules.release, "shell/loader-workers/job-host.js", "packages/translator-worker/translator-jobs.js"]) require(path.join(app, file));
 require(path.join(app, "drc-worker-source.js"));
 G.WaffleWorkerPool = {
+  start: file => WaffleWorkerPool.script(file), packaged: async (name, before) => WaffleWorkerPool.blobWorker(before() + G[name]),
   script: name => script(name.startsWith("file:") ? fileURLToPath(name) : path.join(app, name)),
   blobWorker: source => port(new Worker(`
     const {parentPort, workerData} = require("node:worker_threads");

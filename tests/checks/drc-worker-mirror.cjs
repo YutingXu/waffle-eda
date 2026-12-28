@@ -121,6 +121,7 @@ async function queue() {
 async function client() {
   const G = globalThis;
   G.WaffleSchAppearance = {singleNegation:() => true}; // (a preference the client sends with a request)
+  for (const file of ["prefs-theme-i18n/i18n.js", "loader-workers/job-host.js"]) require(resolve(app, "shell", file));
   for (const file of ["kernel/geometry/copper.js", "packages/drc/finding-table.js", "packages/pcb-pours/live-pour-client.js"]) new Function(readFileSync(resolve(app, file), "utf8"))();
   const timers = new Map(), realSet = G.setTimeout, realClear = G.clearTimeout;
   let n = 0;
@@ -179,14 +180,21 @@ async function client() {
     reply(workers[1]); await p;
     keep = false;
     assert.ok(fire(30000)); assert.equal(workers[1].terminated, 1, "an idle worker nobody keeps is retired");
-    // A worker that cannot start is reported as unavailable, and the same client's next check starts one.
+    // A worker that cannot start is reported as unavailable, and the same client's next check tries again. After the
+    // second start that failed in a row nothing is started until the user asks for it (again).
+    let told = 0;
+    G.WaffleLazy = {need:async name => {assert.equal(name, "WaffleFaultNotice"); return {show() {told++;}};}};
     let blocked = true;
     const before = workers.length, later = WaffleLivePourClient.create(() => blocked ? null : factory());
     const retry = () => later.check(doc, new Map(), project, {}, () => true, {operation:"online"});
     await assert.rejects(retry(), e => e.unavailable === true);
-    await assert.rejects(retry(), e => e.unavailable === true);
+    await assert.rejects(retry(), e => e.code === "service-failed" && /The board worker could not start/.test(e.message));
     assert.equal(workers.length, before);
     blocked = false;
+    await assert.rejects(retry(), e => e.code === "service-failed"); await flush();
+    assert.deepEqual([workers.length, told], [before, 1]);
+    delete G.WaffleLazy;
+    later.again();
     p = retry(); await flush();
     assert.equal(workers.length, before + 1, "the next check starts the worker");
     assert.ok(workers.at(-1).posted.some(m => m.type === "reset"), "a worker started on retry receives the whole board");

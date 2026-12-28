@@ -4,7 +4,7 @@
 // is told to clear them, so it does not hold every pour's shapes until the next build.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour"]) require(appFile(name + ".js"));
+for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "worker-pool", "live-pour-client"]) require(appFile(name + ".js"));
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const PP = WafflePolygonPour, A = Waffle;
 const rect = (x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]];

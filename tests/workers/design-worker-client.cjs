@@ -10,7 +10,7 @@ globalThis.setTimeout=(fn,ms,...rest)=>ms===30000 ? idleWait={fn,ms} : wait(fn,m
 globalThis.clearTimeout=timer=>{if (timer && timer===idleWait) idleWait=null;else stop(timer);};
 const elapse=()=>{const {fn}=idleWait;idleWait=null;fn();};
 Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=>clock+=4}});
-globalThis.WaffleWorkerPool={script() {
+globalThis.WaffleWorkerPool={start: file => WaffleWorkerPool.script(file), script() {
   return {terminate() {terminated++;},postMessage(packet) {
     messages.push(packet);
     onPost?.(packet);
@@ -26,6 +26,7 @@ globalThis.WaffleWorkerPool={script() {
 const stamp={floor:0,assembly:7,pours:2,outer:1,items:1};
 globalThis.WaffleJournal={projectDocumentVersions:project=>project.documents.map(()=>({...stamp}))};
 require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/loader-workers/job-host.js");
 require("../../app/shell/loader-workers/design-worker-client.js");
 
 function host() {

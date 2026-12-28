@@ -584,14 +584,14 @@ else await test("the design worker's mirror gives the same summary as the editor
   vm.runInContext(require("../support/packed-mirror.cjs").prelude, ctx);
   for (const m of ["uuid-v7", "layers", "model", "geometry", "pcb-appearance", "land-contours", "design-worker", "edit-summary"]) run(appFile(m + ".js"));
   let jobs = 0;
-  globalThis.WaffleWorkerPool = {script() {
+  globalThis.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
     const worker = {terminate() {}, postMessage(packet) {
       if (packet.type === "run") { jobs++; Promise.resolve().then(() => worker.onmessage({data: {type: "result", id: packet.id, generation: packet.generation, result: packet.generation}})); return; }
       ctx.onmessage({data: structuredClone(packet)});
     }};
     return worker;
   }};
-  require(appFile("design-worker-client.js"));
+  require(appFile("job-host.js")); require(appFile("design-worker-client.js"));
   const T = setup(401), {doc, project, env} = T;
   let revision = 1;
   const host = {revision: () => revision, project: () => project};

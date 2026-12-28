@@ -471,6 +471,7 @@ async function testPourWorkerRescope() {
   `;
 
   G.WaffleWorkerPool = {
+    start: file => WaffleWorkerPool.script(file),
     script(name) {
       assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
       const spawned = spawnWorker(bootstrap, {app}, data => {

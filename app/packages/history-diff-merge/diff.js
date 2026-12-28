@@ -2372,14 +2372,14 @@ globalThis.WaffleDiff = (() => {
       // Watchdog: a worker silent for WORKER_MS is stopped and the comparison runs in slices instead.
       // diff-worker.js posts a {progress} heartbeat at least once a second while it compares, and each
       // one re-arms the timer: a long comparison keeps going, only a hung worker is stopped.
-      const arm = () => { clearTimeout(dog); dog = setTimeout(() => { done(); globalThis.WaffleDiagnostics?.record?.("hang", "diff"); reject(Error("The diff worker stopped responding.")); }, WORKER_MS); };
+      const arm = () => { clearTimeout(dog); dog = setTimeout(() => { done(); globalThis.WaffleFaults.note({service: "diff", kind: "silent", outcome: "failed"}); reject(Error("The diff worker stopped responding.")); }, WORKER_MS); };
       const done = () => { clearTimeout(dog); clearInterval(timer); try { w.terminate(); } catch {} };
       arm();
       // A cancelled comparison (the view closed or another one started) stops the worker instead of
       // letting it finish a result nobody reads.
       if (typeof active === "function" && typeof setInterval === "function") timer = setInterval(() => { if (!active()) { done(); resolve(null); } }, 100);
       w.onmessage = e => { if (e.data?.progress) { arm(); return; } done(); if (e.data?.error) reject(Error(e.data.error)); else resolve(e.data.result); };
-      w.onerror = w.onmessageerror = e => { done(); e?.preventDefault?.(); globalThis.WaffleDiagnostics?.record?.("worker", "diff"); reject(Error(e?.message || "The diff worker failed.")); };
+      w.onerror = w.onmessageerror = e => { done(); e?.preventDefault?.(); globalThis.WaffleFaults.note({service: "diff", kind: "crash", outcome: "failed"}); reject(Error(e?.message || "The diff worker failed.")); };
       w.postMessage({before, after, opts: {...(opts || {}), worker: false}});
     });
   }
