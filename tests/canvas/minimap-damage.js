@@ -28,10 +28,11 @@
     const c = document.createElement("canvas"), ratio = Math.min(2,devicePixelRatio || 1);
     c.width=220*ratio; c.height=150*ratio;
     const g=c.getContext("2d"), PCB=d.kind==="pcb" && WafflePCBAppearance, m=WaffleMinimap.mapping(d);
-    const tokens=getComputedStyle(document.documentElement), color=(n,fallback) => tokens.getPropertyValue(n).trim() || fallback;
-    const ink=layer => PCB ? PCB.color(layer || "Top") : getComputedStyle(document.querySelector(".cam-minimap-base")).color;
+    const sheet=WaffleSchAppearance, ink=layer => PCB ? PCB.color(layer || "Top") : sheet.wire;
     g.setTransform(ratio,0,0,ratio,0,0);
-    g.fillStyle=PCB ? PCB.system.workspace : color("--canvas-bg","#202020"); g.fillRect(0,0,220,150);
+    g.fillStyle=(PCB ? PCB.system : sheet).workspace; g.fillRect(0,0,220,150);
+    // An infinite sheet is paper everywhere.
+    if (!PCB) { const page=sheet.pageBounds(d), [a,b]=sheet.isInfinite(d) ? [[0,0],[220,150]] : [m.to(page),m.to(page.slice(2))]; g.fillStyle=sheet.paper; g.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]); }
     function path(points) {
       g.beginPath(); g.moveTo(...m.to(points[0]));
       for (const p of points.slice(1)) g.lineTo(...m.to(p));
@@ -207,9 +208,9 @@
         assert(baseJobs()===0,"A certified finite schematic edit skips base work");
         compare("Finite schematic metadata leaves the base alone","reuse");
         theme(); compare("A motion or density change leaves the sheet bitmap alone","reuse");
-        document.documentElement.style.color="#7a8a9a"; theme();
-        compare("A new sheet ink refreshes the base","full");
-        document.documentElement.style.color=""; theme(); drain(idle);
+        WaffleSchAppearance.setTheme({paper:"#d8e4d0"}); theme();
+        compare("A new sheet colour refreshes the base","full");
+        WaffleSchAppearance.setTheme(); theme(); drain(idle);
         line.points[0][0]+=4; WaffleJournal.touch(project); change("change");
         // Run the explicit visible paint before the pending journal can offer a complete cursor.
         compare("Unrecorded edit falls back safely","full",()=>WaffleMinimap.repaint());

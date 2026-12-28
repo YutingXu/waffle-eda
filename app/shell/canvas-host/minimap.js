@@ -12,9 +12,9 @@ globalThis.WaffleMinimap = (() => {
   let box = null, base = null, over = null, tip = null, scratch = null, cache = null, baseJob = null, frame = 0, lastRect = "", dragging = false, appearance = 0, hotCluster = null, clusterRev = 0;
 
   const token = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
-  // The theme colours a sheet's bitmap reads. A board's come from WafflePCBAppearance, which has its own event.
-  const sheetInk = () => getComputedStyle(base).color;
-  const sheetTokens = () => token("--canvas-bg") + "|" + sheetInk();
+  // A sheet's bitmap has the sheet's own colours (WaffleSchAppearance), as a board's has WafflePCBAppearance's, which has its own event.
+  const sheetColours = () => globalThis.WaffleSchAppearance;
+  const sheetTokens = () => sheetColours().workspace + "|" + sheetColours().paper;
 
   const union = (a,b) => !a ? b : !b ? a : [Math.min(a[0],b[0]), Math.min(a[1],b[1]), Math.max(a[2],b[2]), Math.max(a[3],b[3])];
   const sameBounds = (a,b) => a===b || !!a && !!b && a.every((v,n) => v===b[n]);
@@ -56,14 +56,18 @@ globalThis.WaffleMinimap = (() => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = pcb ? pcb.system.workspace : token("--canvas-bg") || "#202020"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = (pcb ? pcb.system : sheetColours()).workspace; ctx.fillRect(0, 0, W, H);
+    if (!pcb) {
+      const S = sheetColours(), page = S.isInfinite(d) ? null : S.pageBounds(d, host()?.defs?.()), a = page && m.to(page), b = page && m.to(page.slice(2));
+      ctx.fillStyle = S.paper; if (page) ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); else ctx.fillRect(0, 0, W, H);
+    }
     if (pcb && d.outline?.length >= 3) {
       ctx.beginPath(); d.outline.forEach((p, n) => { const q = m.to(p); n ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath();
       ctx.fillStyle = pcb.system.board; ctx.fill(); ctx.strokeStyle = pcb.system.edge; ctx.lineWidth = 1; ctx.stroke();
     }
   }
   function paintItems(ctx, items, m, pcb, hidden) {
-    const muted = pcb ? null : sheetInk();
+    const muted = pcb ? null : sheetColours().wire;
     const ink = pcb ? l => pcb.color(l || "Top") : () => muted;
     const alpha = pcb ? l => pcb.layerAlpha?.(l) ?? 1 : () => 1;
     ctx.lineCap = "round";
@@ -375,6 +379,7 @@ globalThis.WaffleMinimap = (() => {
     const a = v.screenToWorld([0, 0]), b = v.screenToWorld([c.clientWidth, c.clientHeight]), m = cache.m;
     const p = m.to([Math.min(a[0], b[0]), Math.min(a[1], b[1])]), q = m.to([Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
     const dpr = ratio();
+    if (cache.pcb) delete over.dataset.face; else over.dataset.face = "paper";
     const key = [dpr, appearance, cache.clusterRev || 0, hotCluster?.id || "", ...p.map(x => x.toFixed(1)), ...q.map(x => x.toFixed(1))].join(",");
     if (key === lastRect) return; lastRect = key;
     const ctx = over.getContext("2d");
@@ -384,8 +389,8 @@ globalThis.WaffleMinimap = (() => {
       lineStrong: token("--line-strong") || "#5a5a5a",
       overlayBg: token("--overlay") || "#2d2d2d",
       ink: token("--ink") || "#e2e2e2",
-      accent: token("--accent") || "#4c8dff",
-      tintAccent: token("--tint-accent") || "rgba(80,140,255,.15)"
+      // The accent for the ground this map has: a board's canvas, or a sheet's paper (camera.css).
+      accent: getComputedStyle(over).color
     };
     const clusters = cache.clusters;
     if (clusters?.length) {
@@ -401,12 +406,12 @@ globalThis.WaffleMinimap = (() => {
       ctx.restore();
     }
     const x = Math.max(-1, Math.min(W + 1, p[0])), y = Math.max(-1, Math.min(H + 1, p[1])), x2 = Math.max(-1, Math.min(W + 1, q[0])), y2 = Math.max(-1, Math.min(H + 1, q[1]));
-    ctx.fillStyle = colors.tintAccent; ctx.fillRect(x, y, x2 - x, y2 - y);
+    const tint = (...rect) => { ctx.globalAlpha = .15; ctx.fillStyle = colors.accent; ctx.fillRect(...rect); ctx.globalAlpha = 1; };
+    tint(x, y, x2 - x, y2 - y);
     ctx.strokeStyle = colors.accent; ctx.lineWidth = 1.5; ctx.strokeRect(x + .5, y + .5, Math.max(2, x2 - x - 1), Math.max(2, y2 - y - 1));
     if (hotCluster && clusters?.includes(hotCluster)) {
       const [rx, ry, rw, rh] = clusterScreenRect(hotCluster, m);
-      ctx.fillStyle = colors.tintAccent;
-      ctx.fillRect(rx, ry, rw, rh);
+      tint(rx, ry, rw, rh);
       ctx.strokeStyle = colors.accent;
       ctx.lineWidth = 1.5;
       ctx.strokeRect(Math.round(rx) + .5, Math.round(ry) + .5, Math.max(2, Math.round(rw) - 1), Math.max(2, Math.round(rh) - 1));
