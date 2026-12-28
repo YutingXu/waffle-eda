@@ -99,7 +99,7 @@ const { chromium } = require("../support/playwright.cjs");
       const h = WaffleNavHost, n = h.doc().items.find(i => i.id === id);
       const run = n.richText.blocks.flatMap(b => b.runs).find(r => r.type === "field" && r.binding?.field === "designator");
       const res = WaffleNoteFields.resolve(h.project(), h.doc(), run.expression, run.binding);
-      WaffleNoteFields.follow(h, res);
+      WaffleMentions.followField(h, res);
     }, setup.noteId);
     const jumpState = await page.evaluate(() => ({
       sel: WaffleNavHost.selection(),

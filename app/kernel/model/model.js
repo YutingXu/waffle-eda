@@ -1,5 +1,7 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 globalThis.Waffle = (() => {
+  const Host = globalThis.WaffleKernelHost;
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
@@ -1652,7 +1654,7 @@ globalThis.Waffle = (() => {
   // A nodes array collects [key, root] for each pin ("part/number"), net label, power port, port and off-sheet
   // connector (its ID) and sheet or harness entry ("symbol/entry"); equal roots share a net.
   function connectivity(doc, defs, nodes = null) {
-    const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "compute");
+    const span = Host.performance()?.begin("schematic", "compute");
     return span ? span.run(buildConnectivity, doc, defs, nodes) : buildConnectivity(doc, defs, nodes);
   }
   function buildConnectivity(doc, defs, nodes) {

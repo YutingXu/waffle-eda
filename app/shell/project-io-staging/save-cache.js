@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleSaveCache: incremental encoding of private editor snapshots.
 //
 // The snapshot text follows WaffleECO.serialize(p) (eco.js, "layout 2"): keys sorted at every level;
@@ -729,5 +730,7 @@ globalThis.WaffleSaveCache = (() => {
       reset() { ids=new WeakMap(); byText=new Map(); certified=new WeakMap(); largeEntries.clear(); held=0; lasts=new WeakMap(); }};
   }
   const api = create();
-  return Object.freeze({...api, create, constants: {FRONTIER, MAX_D}});
+  const exported = Object.freeze({...api, create, constants: {FRONTIER, MAX_D}});
+  WaffleKernelHost.provide("saveCache", exported);
+  return exported;
 })();

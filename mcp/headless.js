@@ -159,6 +159,7 @@
   }
 })();
 
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../app/kernel/trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("../app/kernel/journal/fixed-journal.js");
 globalThis.WaffleHeadless = (() => {
   const S = {base: null, digest: null, work: null, version: 0, cache: new Map(), baseCache: new Map(), views: new WeakMap(), fab: null};
@@ -2648,7 +2649,7 @@ if (typeof module !== "undefined" && typeof require === "function" && require.ma
       const vm = require("node:vm"), frame = frames(), request = JSON.parse(frame.args[0]);
       const context = vm.createContext({__waffleUUIDSeed: crypto.randomBytes(10).toString("hex")}, {microtaskMode: "afterEvaluate"}),
         limit = request.timeoutMs || 10000, started = Date.now();
-      for (const file of [require.resolve("../app/kernel/journal/fixed-journal.js"), __filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
+      for (const file of [require.resolve("../app/kernel/trace/kernel-host.js"), require.resolve("../app/kernel/journal/fixed-journal.js"), __filename, ...request.modules]) vm.runInContext(fs.readFileSync(file, "utf8"), context, {filename: file});
       context.__header = frame.args[0]; context.__project = frame.args[1];
       (async () => {
         let text = vm.runInContext("WaffleHeadlessScript(__header, __project)", context, {timeout: limit});

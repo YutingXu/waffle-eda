@@ -43,7 +43,7 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   assert.deepEqual(requests[0], {powerPreference:"low-power",failIfMajorPerformanceCaveat:true,width:1,height:1});
   assert.equal(d.use, P.autoGPU); assert.equal(need.includes("WaffleCanvasGPU"), P.autoGPU, "canvas-gpu.js loads only when it is used");
   assert.ok(contexts.every(g => g.lost), "the probe context is released");
-  assert.deepEqual(pages.map(p => p.id), ["display"]);
+  assert.deepEqual(pages.map(p => p.id), ["display"], "minimal WafflePower without mode() registers only display");
   globalThis.WafflePrefs.set("display.renderer", "gpu");
   P.request(() => true);
   assert.equal(P.decision().use, true); assert.ok(need.includes("WaffleCanvasGPU"));
@@ -152,6 +152,29 @@ for (const failure of [{lost:true},{queryError:true}]) {
   assert.deepEqual(requests, []);
   delete globalThis.WaffleCanvasGPU;
   delete globalThis.WafflePCBAppearance;
+}
+// With a full WafflePower API, the Energy section registers alongside Display and renders cleanly.
+{
+  const {pages} = page();
+  assert.deepEqual(pages.map(p => p.id), ["display"], "minimal mock omits Energy");
+  let modeVal = "auto", efficientVal = false;
+  const energyPages = [];
+  globalThis.WafflePrefs = {get: () => "auto", set() {}, reset() {}, on() {}, registerPage: p => energyPages.push(p)};
+  globalThis.WafflePower = {visible: () => true, onChange() {}, mode: () => modeVal, setMode: v => { modeVal = v; efficientVal = v === "always"; }, efficient: () => efficientVal, saver: () => "mac"};
+  const node = (tag, cls, text) => ({tag, cls, textContent: text || "", dataset: {}, children: [], attrs: {},
+    append(...xs) { this.children.push(...xs); }, setAttribute(k, v) { this.attrs[k] = v; }});
+  globalThis.WaffleUI = {badge: t => node("span", "badge", t)};
+  new Function(src)();
+  assert.deepEqual(energyPages.map(p => p.id), ["display", "energy"]);
+  const energy = energyPages.find(p => p.id === "energy");
+  const root = node("div");
+  energy.render(root, {group: (c, t) => { const g = node("section", "g", t); c.append(g); return g; }, el: node});
+  const sel = root.children[0].children[0].children[1].children[0];
+  assert.equal(sel.id, "prf-energy-efficiency");
+  assert.equal(sel.value, "auto");
+  sel.value = "always"; sel.onchange();
+  assert.equal(modeVal, "always");
+  delete globalThis.WaffleUI;
 }
 // Without a page nothing is probed and the board stays 2D.
 {

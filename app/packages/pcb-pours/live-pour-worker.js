@@ -29,6 +29,7 @@
   }
   // The board's own fields as rules read them (WaffleFixedJournal.outerOf): less the meander records
   // no rule reads; the imported-copper flag stays counted, as the pours read it.
+  if (!G.WaffleKernelHost) importScripts("../../kernel/trace/kernel-host.js");
   if (!G.WaffleFixedJournal) importScripts("../../kernel/journal/fixed-journal.js");
   const outerOf = G.WaffleFixedJournal.outerOf;
   const journal = G.WaffleFixedJournal({
@@ -114,7 +115,8 @@
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
-    importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
+    const files = G.WaffleTranslatorWorkerModules["polygon-pour"].filter(p => !(p === "kernel/trace/kernel-host.js" && G.WaffleKernelHost));
+    importScripts(...files.map(path => "../../" + path));
     ready = true;
   }
   const held = row => tables.add(row);

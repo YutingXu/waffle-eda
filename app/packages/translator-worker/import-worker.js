@@ -71,7 +71,7 @@
   // The kernel keeps derived views (Waffle.gate) only under a change journal. An export reads one model that
   // does not change while it runs: each export holds it as one journal version.
   let exporting = null, exports = 0;
-  scripts(["kernel/journal/fixed-journal.js"]);
+  scripts(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js"]);
   WaffleFixedJournal({root: () => exporting, libraryVersion: () => exports, unrecorded: () => false});
   function journalled(model, run, same = false) {
     exporting = model; if (!same) exports++;
