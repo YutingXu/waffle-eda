@@ -1805,7 +1805,7 @@ globalThis.WaffleAltiumExport = (() => {
         for (const item of d.items) {
           if (item.kind !== "part") continue;
           const def = defs.get(item.def), fp = Atr.placedFootprint(defs, item, d);
-          if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
+          if ((!item.bodies3d?.length && fp?.bodies3d?.length) || (item.bodies3d?.some(b => b.footprintModel) && fp?.bodyModels?.length)) sources.add(fp);
           if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
             const m3 = Atr.pcbMirror.modelHolder(item, ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d);
             if (m3 && !modelFiles.has(m3)) {

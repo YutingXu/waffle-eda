@@ -1630,4 +1630,149 @@ const pairsPcbBytes = fs.readFileSync(pairsPcbPath);
   console.log("PASS net names beyond Windows-1252 stay apart, and an added part's texts are read back exactly");
 }
 
+// ============================================================================
+// Binary source-copy: added footprintModel: true parts (non-colliding, colliding + dedup, and removal with colliding ID)
+// ============================================================================
+{
+  for (const mod of ["zip", "sexpr", "altium-library-export"]) require(appFile(mod));
+  const fpStepText = "ISO-10303-21;\nHEADER;\n/* fp-native-added */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpRef = {mediaType: "model/step", sha256: "c".repeat(64), byteLength: fpStepText.length};
+  const mkFpDef = (id, name, modelId, extraAsset = null) => ({
+    id, name, category: "PCB footprints", prefix: "U", value: "FP_ADDED",
+    footprint: {
+      name,
+      pads: [{kind: "pad", number: "1", x: 0, y: 0, w: 1.0, h: 1.0, shape: "rect", angle: 0, layer: "Top"}],
+      shapes: [],
+      bodies3d: [{
+        type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+        rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]],
+        identifier: "FP_ADDED_BODY", modelId,
+        at: [0, 0], angle: 0, rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2.0, color: 0, opacity: 1
+      }],
+      bodyModels: [{id: modelId, file: "fp-native-added.step", model: fpRef, stepText: fpStepText, ...(extraAsset || {})}]
+    }
+  });
+  const mkBody = (modelId, dz, footprintModel) => ({
+    type: "step", layer: "Mechanical 13", side: "Top", ownerSide: "Top",
+    rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]],
+    identifier: "FP_ADDED_BODY", modelId, ...(footprintModel ? {footprintModel: true} : {}),
+    at: [0, 0], angle: 0, rotation: [0, 0, 0], dz, minZ: dz, maxZ: dz + 2.0, color: 0, opacity: 1
+  });
+
+  // (1) Non-colliding modelId with footprintModel: true (as produced by standoff edit) passes equalBodies and embeds fp-native-added.step.
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const beforeModels = streamCount(pidpPcbBytes, "models");
+    const nonCollidingId = "{11111111-2222-3333-4444-555555555555}";
+    const def = mkFpDef(Waffle.id(), "FP_NONCOLLIDE", nonCollidingId);
+    prj.library.push(def);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: def.id, ref: "U998", value: "FP_ADDED",
+      x: 5, y: 5, angle: 0, layer: "Top", pinNets: {},
+      bodies3d: [mkBody(nonCollidingId, 0.75, true)]
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    assert.equal(streamCount(out.bytes, "models"), beforeModels + 1, "non-colliding footprintModel embedded");
+    const re = readPcb(out.name, out.bytes);
+    const rU = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U998");
+    assert.equal(rU.bodies3d.length, 1);
+    assert.equal(rU.bodies3d[0].modelId, nonCollidingId);
+    assert.ok(close(rU.bodies3d[0].dz, 0.75, 1e-4));
+    const rAsset = re.documents[0].bodyModels.find(m => m.id === nonCollidingId);
+    assert.equal(rAsset?.file, "fp-native-added.step");
+    assert.equal(WaffleImportFormats.stepText(rAsset), fpStepText);
+  }
+
+  // (2) Colliding modelId (matches existing board model in models/data) with footprintModel: true:
+  //     mints a fresh non-colliding modelId, deduplicates across two added parts sharing the same fp asset,
+  //     embeds fp-native-added.step, and preserves the existing board model untouched.
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const beforeModels = streamCount(pidpPcbBytes, "models");
+    const existing = doc.bodyModels.find(m => m.zlib && m.file);
+    assert.ok(existing, "fixture has an existing embedded STEP model");
+    const def = mkFpDef(Waffle.id(), "FP_COLLIDE", existing.id);
+    prj.library.push(def);
+    doc.items.push(
+      {
+        id: Waffle.id(), kind: "part", def: def.id, ref: "U999A", value: "FP_ADDED",
+        x: 5, y: 5, angle: 0, layer: "Top", pinNets: {},
+        bodies3d: [mkBody(existing.id, 0.5, true)]
+      },
+      {
+        id: Waffle.id(), kind: "part", def: def.id, ref: "U999B", value: "FP_ADDED",
+        x: 15, y: 5, angle: 0, layer: "Top", pinNets: {},
+        bodies3d: [mkBody(existing.id, 1.0, true)]
+      }
+    );
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    assert.equal(streamCount(out.bytes, "models"), beforeModels + 1, "two colliding footprintModel parts deduplicate to one new model stream");
+    const re = readPcb(out.name, out.bytes);
+    const rA = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U999A");
+    const rB = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U999B");
+    assert.notEqual(rA.bodies3d[0].modelId, existing.id, "colliding footprintModel received fresh non-colliding modelId");
+    assert.equal(rB.bodies3d[0].modelId, rA.bodies3d[0].modelId, "shared footprint asset deduplicated to one modelId");
+    const rOrig = re.documents[0].bodyModels.find(m => m.id === existing.id);
+    assert.equal(rOrig?.file, existing.file, "existing board model preserved untouched");
+    assert.equal(rOrig?.zlib, existing.zlib, "existing board model payload preserved untouched");
+    const rNew = re.documents[0].bodyModels.find(m => m.id === rA.bodies3d[0].modelId);
+    assert.equal(rNew?.file, "fp-native-added.step");
+    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+  }
+
+  // (3) Inherited fp.bodies3d (no standoff edit) with colliding modelId also mints fresh modelId and embeds fp payload.
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const beforeModels = streamCount(pidpPcbBytes, "models");
+    const existing = doc.bodyModels.find(m => m.zlib && m.file);
+    const def = mkFpDef(Waffle.id(), "FP_COLLIDE_INHERIT", existing.id);
+    prj.library.push(def);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: def.id, ref: "U999C", value: "FP_ADDED",
+      x: 25, y: 5, angle: 0, layer: "Top", pinNets: {}
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    assert.equal(streamCount(out.bytes, "models"), beforeModels + 1);
+    const re = readPcb(out.name, out.bytes);
+    const rC = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U999C");
+    assert.notEqual(rC.bodies3d[0].modelId, existing.id);
+    const rNew = re.documents[0].bodyModels.find(m => m.id === rC.bodies3d[0].modelId);
+    assert.equal(rNew?.file, "fp-native-added.step");
+    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+  }
+
+  // (4) Removing the sole board owner of a colliding doc.bodyModels entry while adding a footprintModel: true part
+  //     with that same modelId passes withoutRemoved() cleanly.
+  {
+    const prj = readPcb("PiDP11IOExpander.PcbDoc", pidpPcbBytes);
+    const doc = prj.documents[0];
+    const modelUseCount = new Map();
+    for (const it of doc.items) for (const b of it.bodies3d || []) if (b.type === "step" && b.modelId) modelUseCount.set(b.modelId, (modelUseCount.get(b.modelId) || 0) + 1);
+    const victim = doc.items.find(it => it.kind === "part" && it.bodies3d?.some(b => b.type === "step" && modelUseCount.get(b.modelId) === 1));
+    assert.ok(victim, "fixture has a part uniquely owning a STEP model");
+    const victimModelId = victim.bodies3d.find(b => b.type === "step" && modelUseCount.get(b.modelId) === 1).modelId;
+    doc.items = doc.items.filter(it => it.id !== victim.id);
+    const def = mkFpDef(Waffle.id(), "FP_COLLIDE_REM", victimModelId);
+    prj.library.push(def);
+    doc.items.push({
+      id: Waffle.id(), kind: "part", def: def.id, ref: "U999D", value: "FP_ADDED",
+      x: 5, y: 5, angle: 0, layer: "Top", pinNets: {},
+      bodies3d: [mkBody(victimModelId, 0.25, true)]
+    });
+    const out = WaffleSourceCopy.prepare(doc, prj.library, pidpPcbBytes, {project: prj});
+    const re = readPcb(out.name, out.bytes);
+    const rD = re.documents[0].items.find(i => i.kind === "part" && i.ref === "U999D");
+    assert.ok(rD && rD.bodies3d.length === 1);
+    assert.notEqual(rD.bodies3d[0].modelId, victimModelId);
+    assert.equal(re.documents[0].bodyModels.find(m => m.id === victimModelId), undefined, "removed part's old model dropped");
+    const rNew = re.documents[0].bodyModels.find(m => m.id === rD.bodies3d[0].modelId);
+    assert.equal(rNew?.file, "fp-native-added.step");
+    assert.equal(WaffleImportFormats.stepText(rNew), fpStepText);
+  }
+  console.log("PASS binary source-copy handles added footprintModel: true parts (non-colliding, colliding+dedup, inherited, and removal)");
+}
+
 console.log("ALL W5 ALTIUM BINARY SOURCE-COPY EDIT TESTS PASSED.");

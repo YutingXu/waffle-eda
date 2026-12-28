@@ -438,3 +438,67 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   assert.deepEqual(reasons("oval 1 2"), ["KiCad leaves slots out of this check; Waffle includes them."]);
   assert.deepEqual(reasons("1"), [undefined]);
 }
+
+// KiCad export placedModels() must not let doc.bodyModels shadow fp.bodyModels for footprintModel: true bodies.
+{
+  const model = Waffle.project("KiCadFpCollision"), doc = model.documents.find(d => d.kind === "pcb");
+  doc.name = "collision"; doc.outline = [[0, 0], [20, 0], [20, 10], [0, 10]];
+  const boardStep = "ISO-10303-21;\n/* board */\nEND-ISO-10303-21;\n";
+  const fpStep = "ISO-10303-21;\n/* fp */\nEND-ISO-10303-21;\n";
+  const fpRef = {mediaType: "model/step", sha256: "b".repeat(64), byteLength: fpStep.length};
+  doc.bodyModels = [
+    {id: "m1", file: "unrelated-board-model.step", stepText: boardStep},
+    {id: "m2", file: "doc-inline.step", stepText: boardStep}
+  ];
+  const def = {
+    id: "def-kc-fp", name: "KC_FP", prefix: "U", value: "IC",
+    footprint: {
+      name: "KC_FP",
+      pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}],
+      shapes: [],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP", modelId: "m1", at: [0, 0], angle: 0, rotation: [0, 0, 0],
+        dz: 0, minZ: 0, maxZ: 2, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      }],
+      bodyModels: [
+        {id: "m1", file: "fp-native.step", model: fpRef},
+        {id: "m1-alias", file: "fp-native-alias.step", assetId: "m1"}
+      ]
+    }
+  };
+  model.library = [def];
+  const part = {
+    id: "u1", kind: "part", def: def.id, ref: "U1", value: "IC", x: 10, y: 5, angle: 0, layer: "Top", pinNets: {},
+    bodies3d: [
+      {
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP", modelId: "m1", footprintModel: true, at: [0, 0], angle: 0, rotation: [0, 0, 0],
+        dz: 0.5, minZ: 0.5, maxZ: 2.5, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      },
+      {
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP_ALIAS", modelId: "m1-alias", footprintModel: true, at: [2, 0], angle: 0, rotation: [0, 0, 0],
+        dz: 0.5, minZ: 0.5, maxZ: 2.5, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      },
+      {
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "DOC", modelId: "m2", at: [4, 0], angle: 0, rotation: [0, 0, 0],
+        dz: 0, minZ: 0, maxZ: 1, rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      }
+    ]
+  };
+  doc.items = [part];
+  const defs = new Map([[def.id, def]]);
+  const placed = WaffleKiCadFootprint.placedModels(part, def, def.footprint, doc, defs);
+  assert.deepEqual(placed.models.map(m => m.file), ["fp-native.step", "fp-native.step", "doc-inline.step"]);
+  assert.equal(placed.models[0].asset?.file, "fp-native.step");
+  assert.equal(placed.models[1].asset?.file, "fp-native.step");
+  assert.equal(placed.models[2].asset?.file, "doc-inline.step");
+  const exported = WaffleKiCad.exportProject(model);
+  const pcbText = exported.files.find(f => f.name.endsWith(".kicad_pcb")).content;
+  assert.ok(pcbText.includes('(model "fp-native.step"'), "KiCad PCB emits fp-native.step");
+  assert.ok(pcbText.includes('(model "doc-inline.step"'), "KiCad PCB emits doc-inline.step");
+  assert.ok(!pcbText.includes("unrelated-board-model.step"), "colliding doc.bodyModels must not shadow fp.bodyModels");
+  console.log("PASS KiCad export placedModels() respects footprintModel: true on colliding bodyModel IDs");
+}

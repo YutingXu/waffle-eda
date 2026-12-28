@@ -1945,10 +1945,14 @@ globalThis.WafflePCBPatch = (() => {
     modelRows.forEach(({raw},i)=>{const mid=prop(raw,"ID","models/data");if(mid)existingModels.set(mid.trim().toUpperCase(),i);});
     const newModelMeta=[];
     const bodyModelCatalog=new Map((context.afterDoc?.bodyModels||[]).map(a=>[a.id,a]));
-    const ensureStepModel=(b,fp,label)=>{
-      if(b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
-      const rawAsset=b.footprintModel?fp?.bodyModels?.find(a=>a.id===b.modelId):(bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId));
-      const actual=rawAsset?.assetId?((b.footprintModel?fp?.bodyModels?.find(a=>a.id===rawAsset.assetId):bodyModelCatalog.get(rawAsset.assetId))||rawAsset):rawAsset;
+    const embeddedFpAssets=new Map();
+    const ensureStepModel=(b,fp,label,fromFp=false)=>{
+      const fpRaw=fp?.bodyModels?.find(a=>a.id===b.modelId);
+      const useFp=!!b.footprintModel||(fromFp&&!!fpRaw);
+      if(!useFp&&b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
+      const rawAsset=useFp?fpRaw:(bodyModelCatalog.get(b.modelId)||fpRaw);
+      if(useFp&&rawAsset&&embeddedFpAssets.has(rawAsset))return embeddedFpAssets.get(rawAsset);
+      const actual=rawAsset?.assetId?((useFp?fp?.bodyModels?.find(a=>a.id===rawAsset.assetId):(bodyModelCatalog.get(rawAsset.assetId)||fp?.bodyModels?.find(a=>a.id===rawAsset.assetId)))||rawAsset):rawAsset;
       let zlibBytes=null,checksum=rawAsset?.checksum;
       if(actual?.zlib){zlibBytes=decodeBase64Bytes(actual.zlib);}
       else if(typeof actual?.stepText==="string"){
@@ -1956,15 +1960,28 @@ globalThis.WafflePCBPatch = (() => {
         zlibBytes=globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(rawBytes)||null;
         if(checksum==null&&globalThis.WaffleZip?.crc32)checksum=globalThis.WaffleZip.crc32(rawBytes);
       }
-      if(!zlibBytes?.length)return {id:b.modelId||R.guid(label),embed:false,file:rawAsset?.file||""};
       const idx=modelRows.length+newModelMeta.length;
-      const mid=b.modelId||R.guid("Waffle/Model/"+idx+"/"+label);
+      const uniqueModelId=(preferred,seed)=>{
+        let id=preferred||R.guid(seed);
+        for(let n=0;existingModels.has(id.trim().toUpperCase());n++)id=R.guid(seed+"/"+n);
+        return id;
+      };
+      if(!zlibBytes?.length){
+        const id=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid(label));
+        if(useFp&&id!==b.modelId)existingModels.set(id.trim().toUpperCase(),-1);
+        const info={id,embed:false,file:rawAsset?.file||""};
+        if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+        return info;
+      }
+      const mid=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid("Waffle/Model/"+idx+"/"+label));
       const fileName=(rawAsset?.file||"model.step").split(/[\\/]/).pop()||"model.step";
       const recStr=R.record([["EMBED","TRUE"],["MODELSOURCE","Undefined"],["ID",mid],["ROTX","0.000"],["ROTY","0.000"],["ROTZ","0.000"],["DZ",0],["CHECKSUM",(checksum??0)|0],["NAME",fileName]]).slice(1);
       newModelMeta.push(R.textBlock(recStr));
       replacements.set("models/"+idx,zlibBytes);
       existingModels.set(mid.trim().toUpperCase(),idx);
-      return {id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      const info={id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+      return info;
     };
     const hasShapeRegs=streams.has("shapebasedregions6/data");
     const hasShapeBodies=streams.has("shapebasedcomponentbodies6/data");
@@ -2207,7 +2224,7 @@ globalThis.WafflePCBPatch = (() => {
           const atW=worldB(b.at||[0,0]);
           const rot2d=R.mod((mirrorX?180-(b.angle||0):(b.angle||0))-partAngle,360);
           const modelType=b.type==="step"?1:b.type==="extruded"?0:(Number(b.modelType)||0);
-          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label):null;
+          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label,!item.bodies3d?.length):null;
           const bFields=[
             ["V7_LAYER",ln],["NAME"," "],["KIND",0],["SUBPOLYINDEX",-1],["UNIONINDEX",0],
             ["ARCRESOLUTION","0.5mil"],["ISSHAPEBASED","TRUE"],
