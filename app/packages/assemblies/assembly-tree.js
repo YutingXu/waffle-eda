@@ -84,7 +84,7 @@ globalThis.WaffleAssemblyTree = (() => {
   //   published Set(instance + " " + contact) that the product publishes itself
   //   links     [{ends: [path], on: [path]}], what holds the boards together: all ends, and those that are joined now. idle: {sources, cables} used by no row and no variant, top: the product's own rows
   // One source for each product that decides and row of it: what a product says about a connector counts for the boards it installs.
-  const made = new WeakMap(), COLLECT = () => ({sources: new Map(), instances: new Map(), mates: new Map(), cables: new Map(), runs: new Map(), parts: new Map(), interfaces: new Map(), problems: [], readOnly: false,
+  const made = new WeakMap(), COLLECT = () => ({sources: new Map(), instances: new Map(), mates: new Map(), cables: new Map(), runs: new Map(), parts: new Map(), clearance: new Map(), interfaces: new Map(), problems: [], readOnly: false,
     places: new Map(), modules: new Map(), left: [], loose: [], missing: [], dark: new Set(), wrong: [], keeps: new Map(), named: new Map(), free: new Map(), published: new Set(), links: [], idle: {sources: new Set(), cables: new Set()}});
   function chosenOf(product, variant) {
     if (variant === undefined && A.variants.list(product).length) fail("Say which variant of " + (product.name || "the product") + " is meant, or null for the base design.");
@@ -97,7 +97,7 @@ globalThis.WaffleAssemblyTree = (() => {
     const chosen = chosenOf(product, variant), out = COLLECT(), kids = new Map();
     const walk = {children, kids, out, all, release, rows: new Map(), wanted: new Map(), roots: new Set(), boards: 0, full: false};
     const top = Rows.read(product), me = {id: product.id, name: product.name};
-    Object.assign(out, {interfaces: top.interfaces, readOnly: top.readOnly, top});
+    Object.assign(out, {clearance: top.clearance, interfaces: top.interfaces, readOnly: top.readOnly, top});
     walk.rows.set("", top);
     new Level(walk, {design: product, title: product.name || "The product", tag: "", folder, at: [], names: [], variant: chosen, above: [...above, me], frozen}).walk();
     const live = A.variants.list(product).map(v => v.id);

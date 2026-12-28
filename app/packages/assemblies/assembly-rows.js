@@ -8,6 +8,7 @@
 //                      pins:[{from: contact, to: contact, via?: harness part}], harness?:{name, parts:[{id, comment, footprint, mpn, manufacturer, quantity}]}}
 //                     {format, type:"cable" | "run", …}, a flat cable and one installed cable: assembly-cable.js
 //                     {format, type:"part", name, quantity, part:{comment, footprint, mpn, manufacturer}}, what has no board: a mains lead, screws
+//                     {format, type:"clearance", name, gap, severity, info?}, minimum board-to-board clearance (1-line row, deterministic ID)
 //   interface.<uuid>  {format:"waffle-interface-1", name, pcb, project?, contacts:[{id, name, role, required, ownerId, terminal?, land?}]}
 //                     in the child, frozen with each revision; or, with project, in the product for a child released without one
 //                     {format, name, on:[instance, interface], contacts:[{id, name, of: contact}]}, a connector of something inside
@@ -20,7 +21,8 @@
 globalThis.WaffleAssemblyRows = (() => {
   const Cable = globalThis.WaffleAssemblyCable;
   const ROW = "waffle-assembly-1", FACE = "waffle-interface-1";
-  const LIMIT = Object.freeze({source: 64, instance: 200, mate: 500, cable: Cable.LIMIT.cable, run: Cable.LIMIT.run, part: 200, interfaces: 64, contacts: 2000, name: 160, path: 1024, quantity: 1e6});
+  const LIMIT = Object.freeze({source: 64, instance: 200, mate: 500, cable: Cable.LIMIT.cable, run: Cable.LIMIT.run, part: 200, clearance: 1, interfaces: 64, contacts: 2000, name: 160, path: 1024, quantity: 1e6});
+  const SEVERITIES = new Set(["fatal", "error", "warning", "hint", "off"]);
   const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, KEY = /^(assembly|interface)\.(.+)$/;
   const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
   const text = (v, max = LIMIT.name) => typeof v === "string" && !!v.trim() && v.length <= max;
@@ -39,6 +41,7 @@ globalThis.WaffleAssemblyRows = (() => {
     cable: {...own, kind: 1, ways: 1, pitch: 1, ends: [{id: 1, along: 1, face: 1, stripe: 1, clamp: 1, part: stock}], supply: 1, ribbon: {...stock, thickness: 1, radius: 1}, bought: stock, tolerance: 1, note: 1},
     run: {...own, cable: 1, plugs: [{id: 1, on: 1, turned: 1, behind: 1, contacts: 1}], want, ...chosen({cable: 1, want})},
     part: {...own, quantity: 1, part: bought, ...chosen({quantity: 1, part: bought})},
+    clearance: {...own, gap: 1, severity: 1},
     interface: {format: 1, name: 1, info: 1, pcb: 1, project: 1, contacts: [{id: 1, name: 1, role: 1, required: 1, ownerId: 1, terminal: 1, land: 1}],
       connectors: [{part: 1, kind: 1, states: 1, seen: {footprint: 1, mpn: 1, pads: 1}, source: 1}]},
     published: {format: 1, name: 1, info: 1, on: 1, contacts: [{id: 1, name: 1, of: 1}]}
@@ -73,6 +76,9 @@ globalThis.WaffleAssemblyRows = (() => {
       return r.pins.every(p => p.via === undefined || parts.some(q => q.id === p.via)) ? null : "names a harness part that is not in its list";
     },
     part: r => !text(r.name) ? "has no name" : !many(r.quantity) ? "does not say how many" : buys(r.part) ? null : "does not say what is bought",
+    clearance: r => !text(r.name) ? "has no name" :
+      !(typeof r.gap === "number" && Number.isFinite(r.gap) && r.gap >= 0 && r.gap <= LIMIT.quantity) ? "does not state a clearance distance" :
+      !SEVERITIES.has(r.severity) ? "has an unknown severity" : null,
     interface: r => !text(r.name) ? "has no name" : r.on !== undefined ? !side(r.on) ? "does not name the connector that it publishes" : contacts(r, c => text(c.of)) ? null : "has a damaged list of contacts" :
       !text(r.pcb) || r.project !== undefined && !text(r.project) ? "does not name its board" :
         contacts(r, c => optional(c.role) && text(c.ownerId) && (c.terminal === undefined || typeof c.terminal === "string" && c.terminal.length <= LIMIT.name)) ? null : "has a damaged list of contacts",
@@ -90,7 +96,7 @@ globalThis.WaffleAssemblyRows = (() => {
     for (const v of Object.keys(row.choices ?? {})) wrong ??= CHECK[kind](settled(row, v));
     return wrong;
   }
-  const WORD = {source: "The board", instance: "The installed board", mate: "The connection", cable: "The cable", run: "The installed cable", part: "The loose part", interface: "The interface", assembly: "The assembly row"};
+  const WORD = {source: "The board", instance: "The installed board", mate: "The connection", cable: "The cable", run: "The installed cable", part: "The loose part", clearance: "The clearance rule", interface: "The interface", assembly: "The assembly row"};
   const called = (kind, row, id) => WORD[kind] + " " + (text(row?.name) ? row.name : id);
 
   // One row's type and problem. newer: this build cannot tell what the row says.
@@ -111,7 +117,7 @@ globalThis.WaffleAssemblyRows = (() => {
   function read(project) {
     const made = flats.get(project);
     if (made) return made;
-    const maps = {source: new Map(), instance: new Map(), mate: new Map(), cable: new Map(), run: new Map(), part: new Map(), interface: new Map()}, problems = [], faces = new Map();
+    const maps = {source: new Map(), instance: new Map(), mate: new Map(), cable: new Map(), run: new Map(), part: new Map(), clearance: new Map(), interface: new Map()}, problems = [], faces = new Map();
     for (const key of Object.keys(project).filter(k => KEY.test(k)).sort(order)) {
       const [, prefix, id] = KEY.exec(key), row = project[key], {kind, reason, text} = inspect(prefix, id, row);
       if (reason) { problems.push({key, id, reason, text}); continue; }
@@ -124,7 +130,17 @@ globalThis.WaffleAssemblyRows = (() => {
     for (const row of maps.instance.values()) if (!maps.source.has(row.source) && !problems.some(p => p.id === row.source))
       problems.push({key: "assembly." + row.id, id: row.id, reason: "orphan", text: called("instance", row) + " uses a board that is no longer in this product."});
     for (const {row, text} of Cable.orphans(maps.cable, maps.run, id => problems.some(p => p.id === id))) problems.push({key: "assembly." + row.id, id: row.id, reason: "orphan", text});
-    return {sources: maps.source, instances: maps.instance, mates: maps.mate, cables: maps.cable, runs: maps.run, parts: maps.part, interfaces: maps.interface, problems, readOnly: problems.some(p => p.reason === "newer")};
+    return {sources: maps.source, instances: maps.instance, mates: maps.mate, cables: maps.cable, runs: maps.run, parts: maps.part, clearance: maps.clearance, interfaces: maps.interface, problems, readOnly: problems.some(p => p.reason === "newer")};
+  }
+  function clearanceId(project) {
+    const pid = typeof project === "string" ? project : project?.id ?? "";
+    const h = globalThis.WaffleSHA256.text("waffle-assembly-clearance\0" + pid);
+    return h.slice(0, 8) + "-" + h.slice(8, 12) + "-7" + h.slice(13, 16) + "-" + (8 | parseInt(h[16], 16) & 3).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
+  }
+  function clearance(project) {
+    if (!plain(project)) return {gap: 1, severity: "warning", id: null};
+    const row = [...read(project).clearance.values()][0];
+    return row ? {gap: row.gap, severity: row.severity, id: row.id} : {gap: 1, severity: "warning", id: null};
   }
 
   // Who uses a row, in the row itself or in what a variant chose: [{row, variant: null | id}]. variants: only the choices of these
@@ -143,6 +159,6 @@ globalThis.WaffleAssemblyRows = (() => {
     const live = new Set(variants);
     return [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).filter(r => Object.keys(r.choices ?? {}).some(v => !live.has(v)));
   }
-  return Object.freeze({ROW, FACE, LIMIT, UUID, plain, text, order, read, settled, users, strays, flats});
+  return Object.freeze({ROW, FACE, LIMIT, UUID, SEVERITIES, plain, text, order, read, settled, users, strays, flats, clearanceId, clearance});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRows;

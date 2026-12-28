@@ -628,6 +628,17 @@ globalThis.WaffleAssembly = (() => {
       const owners = new Set(contacts.map(c => c.ownerId)), {connectors, ...rest} = old, kept = Array.isArray(connectors) ? connectors.filter(c => owners.has(c?.part)) : [];
       draft.put("interface", {...rest, ...(kept.length && {connectors: kept}), name, pcb, ...(project !== undefined && {project}), contacts: contacts.map(c => ({...c, id: c.id ?? G.WaffleUUID.next()}))}, id);
       return "publish " + name;
+    },
+    // Board-to-board clearance rule (1-line assembly row with deterministic ID derived from project.id).
+    set_clearance(draft, {gap, severity, name, info}) {
+      const current = [...draft.rows.clearance.values()][0] || null;
+      const id = current?.id ?? Rows.clearanceId(draft.product);
+      const nextGap = gap !== undefined ? gap : (current?.gap ?? 1);
+      const nextSeverity = severity !== undefined ? severity : (current?.severity ?? "warning");
+      const nextName = name !== undefined ? name : (current?.name ?? "Clearance between boards");
+      const nextInfo = info === null ? undefined : info !== undefined ? info : current?.info;
+      draft.put("assembly", {type: "clearance", name: nextName, gap: nextGap, severity: nextSeverity, ...(nextInfo !== undefined && {info: nextInfo})}, id);
+      return "set clearance between boards";
     }
   };
   // What is inside a product is decided in that product. Its rows are not these.
@@ -650,7 +661,7 @@ globalThis.WaffleAssembly = (() => {
     const label = EDITS[op]({
       product, children, rows: before, view: (variant, all = true) => variant === undefined ? whole ??= open(product, children, {variant: null, all}) : open(product, children, {variant, all}),
       own: pcb => boardContacts(product, pcb, null), note: text => notes.push(text),
-      any: id => before.sources.get(id) || before.instances.get(id) || before.cables.get(id) || before.runs.get(id) || before.parts.get(id) || need(before.mates, id, "row"),
+      any: id => before.sources.get(id) || before.instances.get(id) || before.cables.get(id) || before.runs.get(id) || before.parts.get(id) || before.clearance.get(id) || need(before.mates, id, "row"),
       // Sources that nobody uses any more after the edit.
       sweep(ids) { const now = read(next); for (const id of new Set(ids)) if (now.sources.has(id) && !Rows.users(now, id).length) { delete next["assembly." + id]; changed.add("assembly." + id); } },
       put(prefix, {id: own, ...row}, id = G.WaffleUUID.next()) {
