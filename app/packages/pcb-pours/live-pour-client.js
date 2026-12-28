@@ -32,11 +32,12 @@ globalThis.WaffleLivePourClient = (() => {
     if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(resolve, {timeout:50});
     else setTimeout(resolve, 0);
   });
+  const outerOf = v => (globalThis.WaffleJournal?.outerOf ?? globalThis.WaffleFixedJournal?.outerOf)?.(v);
   function stableVersions(a, b, doc, check) {
     if (!a || !b || a.length !== b.length) return false;
     return a.every(([d, v], k) => {
       const [next, x] = b[k];
-      return d === next && v && x && v.floor === x.floor && v.outer === x.outer &&
+      return d === next && v && x && v.floor === x.floor && outerOf(v) === outerOf(x) &&
         (v.pours === x.pours || check && d === doc) && v.project === x.project && v.library === x.library &&
         v.parameters === x.parameters && (d === doc || v.items === x.items);
     });
@@ -402,8 +403,8 @@ globalThis.WaffleLivePourClient = (() => {
         const [d, v] = a[k], [next, x] = versions[k];
         if (d !== next || !v || !x || v.floor !== x.floor || v.library !== x.library) return null;
         if (v.project !== x.project || v.parameters !== x.parameters) plan.project = true;
-        if (d === doc) plan.outer = v.outer !== x.outer;
-        else if (v.items !== x.items || v.outer !== x.outer || v.pours !== x.pours) plan.documents.push(k);
+        if (d === doc) plan.outer = outerOf(v) !== outerOf(x);
+        else if (v.items !== x.items || outerOf(v) !== outerOf(x) || v.pours !== x.pours) plan.documents.push(k);
       }
       const items = boardEdits(doc, journal, previous);
       return items && Object.assign(items, plan);
@@ -490,7 +491,8 @@ globalThis.WaffleLivePourClient = (() => {
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
-      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null, signed:WaffleLayers.signed.pairs(),
+      const keyVersions = check && outgoing.keyVersions === undefined ? journal?.documentKeyVersions?.(doc, project, true) ?? null : outgoing.keyVersions;
+      const result = await ask({...outgoing, ...(keyVersions ? {keyVersions} : null), incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null, signed:WaffleLayers.signed.pairs(),
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, command, still, async id => {
         let item;
         do {

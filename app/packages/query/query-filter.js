@@ -162,7 +162,7 @@ globalThis.WaffleQueryFilter = (() => {
     for (const d of rawDocs) {
       if (dragStore?.dragging?.(d)) return null;
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.floor, v.outer, v.parameters, v.library); }
+      if (v) { hasVersion = true; parts.push(d.id, v.seq, v.floor, v.outer, v.project, v.parameters, v.library); }
       else parts.push(d.id, d.items?.length ?? 0);
     }
     if (!hasVersion) return null;

@@ -94,7 +94,7 @@ globalThis.WaffleChecks = (() => {
     if (n) { shadow.read = false; revision++; notify(); }
     prunedAt = {docs, outer, keys: keysAdded, versioned: [...layers.values()].some(l => l.meta?.version != null)};
   }
-  function docVersion(d, p) { const v = d && G.WaffleJournal?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.pours : null; }
+  function docVersion(d, p) { const v = d && G.WaffleJournal?.documentVersions?.(d, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.pours + "/" + v.project : null; }
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }

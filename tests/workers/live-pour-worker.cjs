@@ -1389,12 +1389,83 @@ async function failedRefillRecovery() {
     if (savedLazy === undefined) delete G.WaffleLazy; else G.WaffleLazy = savedLazy;
   }
 }
+async function outerKeysAndMeanderMirror() {
+  U.reset();
+  const p = Waffle.project("OuterMirror"), doc = p.documents.find(d => d.kind === "pcb");
+  const defs = new Map(p.library.map(d => [d.id, d]));
+  doc.name = "M";
+  doc.outline = rect(0, 0, 50, 30);
+  const t1 = {id: "t1", kind: "track", layer: "Top", net: "A", width: .2, points: [[5, 5], [15, 5]]};
+  const t2 = {id: "t2", kind: "track", layer: "Top", net: "B", width: .2, points: [[5, 6], [15, 6]]};
+  doc.items = [t1, t2];
+  const R = WaffleRules, book = R.migrate(R.stored(doc, p) || R.defaults());
+  R.placeRule(book.list, R.make("boardOutlineClearance", "Edge", {id: "edge", gap: .5}), 1);
+  R.store(doc, p, book);
+  U.mark(p);
+
+  const wire = [];
+  const worker = new Worker(`
+    const {parentPort, workerData} = require("node:worker_threads");
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
+    new Function("require", "module", workerData)();
+    parentPort.on("message", data => globalThis.onmessage({data}));
+  `, {eval: true, workerData: WaffleDRCWorkerSource});
+  const port = {postMessage(data) { wire.push(data); worker.postMessage(data); }, terminate: () => worker.terminate()};
+  worker.on("message", data => port.onmessage?.({data}));
+  worker.on("error", error => port.onerror?.(error));
+  const client = WaffleLivePourClient.create(() => port);
+  const ask = () => {
+    J.record(p);
+    const v = J.documentVersions(doc, p, true);
+    const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+    return client.check(doc, defs, p, J, () => true, {operation: "online", version: v, outer, preferences: {}, checkPours: true});
+  };
+  try {
+    const r0 = await ask();
+    assert.equal(r0.mode, "full");
+    const v0 = client.versionsFor(p, J);
+
+    // Meander edit: sameVersions stays true (no refill snapshot) and DRC mirror skips fields/drawing re-send.
+    t1.points = [[5, 5], [15.5, 5]];
+    doc.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "m1", source: {trackId: "t1"}}]};
+    J.record(p);
+    const v1 = client.versionsFor(p, J);
+    assert.equal(client.sameVersions(v0, v1, doc), true, "meander edit keeps live-pour sameVersions true");
+    wire.length = 0;
+    const rMeander = await ask();
+    assert.equal(rMeander.mode, "incremental", "meander edit stays incremental in DRC worker");
+    assert.ok(!wire.some(m => m.type === "fields" || m.type === "drawing" || m.type === "reset"),
+      "meander edit sends no fields/drawing/reset to DRC worker: " + wire.map(m => m.type).join(","));
+
+    // Board rename, tuning targets, and waivers pass keyVersions to the worker and skip whole-board rebuild.
+    for (const [label, edit] of [
+      ["board rename", () => { doc.name = "Renamed"; }],
+      ["tuning targets", () => { doc.lengthTuning.targets = {"net:A": 12}; }],
+      ["drcWaivers", () => { doc.drcWaivers = [{id: "w1", type: "clearance"}]; }]
+    ]) {
+      edit();
+      const r = await ask();
+      assert.notEqual(r.mode, "full", label + " skips whole-board rebuild in worker (got " + r.mode + ": " + r.why + ")");
+    }
+
+    // Outline change still triggers a full rebuild in the worker and matches fresh DRC.
+    doc.outline = rect(0, 0, 14, 30);
+    const rOutline = await ask();
+    assert.equal(rOutline.mode, "full", "outline edit triggers full rebuild in worker");
+    assert.ok(rOutline.violations.some(v => v.type === "boardOutlineClearance"), "outline violation detected");
+    console.log("outer keys and meander mirror: live-pour-client + DRC worker OK");
+  } finally {
+    client.close();
+    U.reset();
+  }
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
   ...["worker","page","unseen"].map(how => [earlierCopper, how]),
-  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta], [failedRefillRecovery]
+  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta], [failedRefillRecovery],
+  [outerKeysAndMeanderMirror]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

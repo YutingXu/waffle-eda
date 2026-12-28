@@ -135,7 +135,7 @@ globalThis.WaffleQueryLint = (() => {
     const parts = [];
     for (const d of docs) {
       const v = store?.documentVersions?.(d, project);
-      if (v) { hasStore = true; parts.push(d.id, v.seq, v.outer, v.library); }
+      if (v) { hasStore = true; parts.push(d.id, v.seq, v.floor, v.outer, v.project, v.library); }
       else parts.push(d.id, d.items?.length || 0, d.rooms?.length || 0);
     }
     if (!hasStore && opts.revision == null) return null;

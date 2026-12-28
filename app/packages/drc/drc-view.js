@@ -477,7 +477,7 @@ globalThis.WaffleDRCView = (() => {
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
   // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
-  const outerOf = v => v.outer - (v.meanders || 0);
+  const outerOf = v => (globalThis.WaffleJournal?.outerOf ?? globalThis.WaffleFixedJournal?.outerOf)?.(v);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
   const versionText = v => v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : host?.revision?.() ?? 0;
   // The board as it was made, without the copper poured from it: what a refill leaves as it was.

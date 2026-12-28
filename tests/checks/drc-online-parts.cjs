@@ -267,4 +267,332 @@ test("an edit that opens or closes coverlay measures all of it again", () => {
   assert.deepEqual(edit("t", () => d.items.splice(d.items.indexOf(bare), 1)), []);
 });
 
+test("outerOf and narrowed outer invalidation skip non-DRC metadata while rebuilding on DRC inputs", () => {
+  for (const m of ["undo-store", "edit-summary", "note-fields", "stroke-font", "vectorize", "pcb-text", "drc-certs"]) {
+    require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  }
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, A = globalThis.Waffle;
+  assert.equal(J.outerOf(null), null);
+  assert.equal(J.outerOf({outer: 9, meanders: 4, sourceFill: 2}), 5);
+  assert.equal(J.outerOf({outer: 9, meanders: 4, sourceFill: 2}, {sourceFill: false}), 3);
+
+  const makeSetup = (withSheetLabels = false) => {
+    const p = A.project("OuterKeys"), d = p.documents.find(x => x.kind === "pcb");
+    const defs = new Map(p.library.map(x => [x.id, x]));
+    d.name = "B";
+    d.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+    d.items = [
+      {id: "t1", kind: "track", layer: "Top", net: "A", width: .2, points: [[2, 5], [10, 5]]},
+      {id: "t2", kind: "track", layer: "Top", net: "B", width: .2, points: [[2, 6], [10, 6]]},
+      {id: "v1", kind: "via", layer: "Multi", net: "A", x: 20, y: 10, diameter: .6, drill: .3},
+      {id: "v2", kind: "via", layer: "Multi", net: "B", x: 20.9, y: 10, diameter: .6, drill: .3}
+    ];
+    if (withSheetLabels) {
+      d.items.push(
+        {id: "lc", kind: "label", layer: "Top", text: "{Sheet.Name}", x: 15, y: 20, size: 1.5, net: ""},
+        {id: "tc", kind: "track", layer: "Top", net: "C", width: .2, points: [[17.5, 18], [17.5, 22]]},
+        {id: "ls", kind: "label", layer: "Silk", text: "{Sheet.Name}", x: 30, y: 20, size: 1.5, net: ""},
+        {id: "ps", kind: "pad", layer: "Top", number: "1", net: "D", x: 32.5, y: 20, w: .6, h: .6, shape: "rect"}
+      );
+    }
+    const rules = R.migrate(R.stored(d, p) || R.defaults());
+    R.placeRule(rules.list, R.make("boardOutlineClearance", "Edge", {id: "edge", gap: .5}), 1);
+    R.placeRule(rules.list, R.make("holeToHole", "Holes", {id: "holes", gap: .5}), 1);
+    R.store(d, p, rules);
+    U.reset(); U.mark(p);
+    const engine = V.online();
+    const run = () => {
+      J.record(p);
+      const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+      const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+      const curRules = R.stored(d, p);
+      const r = engine.update(d, defs, curRules, {
+        project: p, journal: J, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items,
+        outer, library: v.library, pours: v.pours, floor: v.floor
+      });
+      const fresh = R.drc(d, defs, curRules, {project: p, types: engine.types(d), limit: Infinity, checkMode: "online"}).violations;
+      assert.deepEqual(set(r.violations), set(fresh), "matches fresh DRC");
+      return r;
+    };
+    return {p, d, defs, engine, run};
+  };
+
+  try {
+    // 1. Non-DRC outer edits never trigger a whole-board rebuild.
+    {
+      const {p, d, engine, run} = makeSetup(false);
+      assert.equal(run().mode, "full");
+      const nonDrc = [
+        ["meander record", () => { d.lengthTuning = {version: 1, groups: [], targets: {}, meanders: [{id: "m1", source: {trackId: "t1"}}]}; }],
+        ["tuning targets", () => { d.lengthTuning.targets = {"net:A": 25}; }],
+        ["tuning groups", () => { d.lengthTuning.groups = [{name: "G", members: ["A"]}]; }],
+        ["board rename (no sheet labels)", () => { d.name = "BoardRenamed"; }],
+        ["drcWaivers", () => { d.drcWaivers = [{id: "w1", type: "clearance"}]; }],
+        ["grid", () => { d.grid = 0.5; }],
+        ["layerSets", () => { d.layerSets = [{name: "TopOnly", shown: ["Top"]}]; }],
+        ["thermal", () => { d.thermal = {ambient: 25}; }],
+        ["si", () => { d.si = {nets: ["A"]}; }],
+        ["notes", () => { d.notes = ["review note"]; }],
+        ["views", () => { d.views = [{name: "v"}]; }],
+        ["view3d", () => { d.view3d = {yaw: 1}; }],
+        ["camera", () => { d.camera = {x: 0, y: 0}; }],
+        ["bookmarks", () => { d.bookmarks = []; }],
+        ["comments", () => { d.comments = []; }],
+        ["reviewComments", () => { d.reviewComments = []; }],
+        ["guides", () => { d.guides = []; }],
+        ["appliedSourceRuleRecords", () => { d.appliedSourceRuleRecords = [1]; }],
+        ["pdn (no pdn currentCapacity rule)", () => { d.pdn = {rails: []}; }]
+      ];
+      for (const [label, edit] of nonDrc) {
+        edit();
+        const r = run();
+        assert.notEqual(r.mode, "full", label + " must not trigger a full rebuild (got " + r.mode + ": " + r.why + ")");
+      }
+      // Self-contained rule edits stay in "rules" mode and match fresh DRC.
+      for (const [label, edit] of [
+        ["boardOutlineClearance rule", r => { r.list.find(x => x.id === "edge").gap = 2.5; }],
+        ["routingPriority rule", r => { r.list.push(R.make("routingPriority", "Pri", {id: "pri", value: 5})); }]
+      ]) {
+        const next = R.migrate(R.stored(d, p));
+        edit(next); R.store(d, p, next);
+        const r = run();
+        assert.equal(r.mode, "rules", label + " stays incremental rules pass (got " + r.mode + ": " + r.why + ")");
+      }
+    }
+
+    // 2. Board rename with copper and silkscreen {Sheet.Name} labels stays incremental and accurate, with and without certs.
+    for (const withStore of [false, true]) {
+      const {d, engine, run} = makeSetup(true);
+      assert.equal(run().mode, "full");
+      if (withStore && engine.wantsStore()) for (const it = engine.buildStore(); !it.next().done;);
+      const beforeCount = engine.violations().length;
+      d.name = "IIIIIIIIIIII";
+      const r1 = run();
+      assert.equal(r1.mode, "incremental", "rename with sheet labels stays incremental (store=" + withStore + "): " + r1.why);
+      assert.ok(r1.violations.length > beforeCount, "expanded {Sheet.Name} labels create new clearance/silk findings");
+      d.name = "B";
+      const r2 = run();
+      assert.equal(r2.mode, "incremental", "shrink rename stays incremental (store=" + withStore + ")");
+      assert.equal(r2.violations.length, beforeCount, "shrunk {Sheet.Name} labels clear findings");
+    }
+
+    // 3. Every DRC-affecting outer edit (and unknown keys) STILL rebuilds accurately.
+    const drcEdits = [
+      ["outline", ({d}) => { d.outline = [[0, 0], [9, 0], [9, 30], [0, 30]]; }],
+      ["boardShape", ({d}) => { d.boardShape = {cutouts: [[[5, 4], [7, 4], [7, 7], [5, 7]]]}; }],
+      ["stackup", ({d}) => { d.stackup = JSON.parse(JSON.stringify(WaffleStackup.preset(4))); }],
+      ["layerNames", ({d}) => { d.layerNames = {Top: "Front"}; }],
+      ["thickness", ({d}) => { d.thickness = 2.0; }],
+      ["rooms", ({d}) => { d.rooms = [{id: "rm1", name: "R", points: [[0, 0], [10, 0], [10, 10], [0, 10]]}]; }],
+      ["netClasses", ({d}) => { d.netClasses = [{name: "PWR", nets: ["A"]}]; }],
+      ["componentClasses", ({d}) => { d.componentClasses = [{name: "C1", members: []}]; }],
+      ["viaTemplates", ({d}) => { d.viaTemplates = [{name: "v", diameter: .5, drill: .25}]; }],
+      ["viaFences", ({d}) => { d.viaFences = [{id: "f1"}]; }],
+      ["timing", ({d}) => { d.timing = {speed: 150}; }],
+      ["ruleCheckSelection", ({d}) => { d.ruleCheckSelection = {batch: [], online: ["holeToHole"]}; }],
+      ["lengthTuning.topologies", ({d}) => { d.lengthTuning = {version: 1, groups: [], targets: {}, topologies: {A: {order: []}}}; }],
+      ["lengthTuning.xSignals", ({d}) => { d.lengthTuning = {version: 1, groups: [], targets: {}, xSignals: [{name: "X1", nets: ["A"]}]}; }],
+      ["pdn with active PDN currentCapacity rule", ({p, d, run}) => {
+        const next = R.migrate(R.stored(d, p));
+        R.placeRule(next.list, R.make("currentCapacity", "Cur", {id: "cur", source: "pdn"}), 1);
+        R.store(d, p, next); run();
+        d.pdn = {rails: [{net: "A", current: 2}]};
+      }],
+      ["project.rules non-SELF (solderMask)", ({p, d}) => {
+        const next = R.migrate(R.stored(d, p));
+        next.list.push(R.make("solderMask", "Mask", {id: "sm", expansion: 0.4}));
+        R.store(d, p, next);
+      }],
+      ["project.rules diffPairs", ({p, d}) => {
+        const next = R.migrate(R.stored(d, p));
+        next.diffPairs = [{name: "DP", positive: "A", negative: "B"}];
+        R.store(d, p, next);
+      }],
+      ["project.parameters", ({p}) => { p.parameters = {Rev: "2"}; }],
+      ["project.classes", ({p}) => { p.classes = {net: [{name: "HV", members: ["A"]}]}; }],
+      ["project.variants", ({p}) => { p.variants = [{id: "v1", name: "V1"}]; }],
+      ["unknown outer key (fail-closed)", ({d}) => { d.unknownFutureRuleInput = 1; }]
+    ];
+    for (const [label, edit] of drcEdits) {
+      const ctx = makeSetup(false);
+      assert.equal(ctx.run().mode, "full");
+      edit(ctx);
+      const r = ctx.run();
+      assert.equal(r.mode, "full", label + " must trigger a full rebuild (got " + r.mode + ")");
+    }
+
+    // 4. Unbound sheet.name rule scope rebuilds on board rename and matches fresh DRC.
+    {
+      for (const m of ["design-query-context", "design-query", "query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+      const ctx = makeSetup(false), {p, d, run} = ctx;
+      d.name = "PowerBoard";
+      const next = R.migrate(R.stored(d, p));
+      R.placeRule(next.list, R.make("width", "PowerWidth", {
+        id: "pw", min: 0.5, scope: globalThis.WaffleDesignQueryRecord.create('track where sheet.name = "PowerBoard"')
+      }), 1);
+      R.store(d, p, next);
+      assert.equal(run().mode, "full");
+      assert.ok(ctx.engine.violations().some(v => v.ruleId === "pw"), "initial board name matches query scope");
+      d.name = "OtherBoard";
+      const r = run();
+      assert.equal(r.mode, "full", "board rename with sheet.name query scope must rebuild");
+      assert.ok(!r.violations.some(v => v.ruleId === "pw"), "renamed board drops sheet.name violation");
+    }
+
+    // 5. flexBuild.coverlayExpansion affects silkToMask and triggers a full rebuild.
+    {
+      require(require("../support/app-source-paths.cjs").appFile("kernel/geometry/mask-openings.js"));
+      const S = WaffleStackup, RF = WaffleRigidFlex, p = A.project("FlexCoverlay"), d = p.documents.find(x => x.kind === "pcb"), defs = new Map();
+      d.outline = [[0, 0], [60, 0], [60, 20], [0, 20]];
+      const st = S.preset(4);
+      delete st.derived;
+      st.substacks = [{id: "flex", name: "Flex", flex: true, layers: S.flexLayers(["Top", "Bottom"], st.layers.filter(S.isCopper))}];
+      d.stackup = JSON.parse(JSON.stringify(st));
+      S.splitRegion(d, {a: [20, -1], b: [20, 21]});
+      S.assignStack(d, RF.regions(d).find(g => RF.geometry.inside([30, 10], g.points)).id, "flex");
+      d.items = [
+        {id: "pad1", kind: "pad", layer: "Top", number: "1", net: "A", x: 30, y: 10, w: 1, h: 1, shape: "rect"},
+        {id: "silk1", kind: "graphic", layer: "Silk", width: .12, points: [[30.85, 8], [30.85, 12]]}
+      ];
+      const rules = R.migrate(R.stored(d, p) || R.defaults());
+      R.placeRule(rules.list, R.make("flexBuild", "Coverlay", {id: "fb", coverlayExpansion: 0.05}), 1);
+      R.placeRule(rules.list, R.make("silkToMask", "SilkMask", {id: "sm", gap: 0.15, exposedCopper: false}), 1);
+      R.store(d, p, rules);
+      U.reset(); U.mark(p);
+      const engine = V.online();
+      const step = () => {
+        J.record(p);
+        const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+        const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+        const cur = R.stored(d, p);
+        const r = engine.update(d, defs, cur, {project: p, journal: J, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items, outer, library: v.library, pours: v.pours, floor: v.floor});
+        assert.deepEqual(set(r.violations), set(R.drc(d, defs, cur, {project: p, types: engine.types(d), limit: Infinity, checkMode: "online"}).violations));
+        return r;
+      };
+      const r0 = step();
+      assert.equal(r0.mode, "full");
+      assert.equal(r0.violations.filter(v => v.type === "silkToMask").length, 0);
+      const next = R.migrate(R.stored(d, p));
+      next.list.find(x => x.id === "fb").coverlayExpansion = 0.35;
+      R.store(d, p, next);
+      const r1 = step();
+      assert.equal(r1.mode, "full", "flexBuild.coverlayExpansion edit must trigger full rebuild for silkToMask");
+      assert.ok(r1.violations.some(v => v.type === "silkToMask"), "coverlay-opening silkToMask violation detected");
+    }
+
+    // 6. Without documentKeyVersions ("*" fallback), ruleBridge still rebuilds if lengthTuning.topologies or pdn changed alongside a SELF rule edit.
+    for (const [label, mutate] of [
+      ["lengthTuning.topologies + SELF rule", ({d}) => { d.lengthTuning = {version: 1, groups: [], targets: {}, topologies: {A: {order: []}}}; }],
+      ["pdn + SELF rule", ({d}) => { d.pdn = {rails: [{net: "A", current: 3}]}; }]
+    ]) {
+      const ctx = makeSetup(false), {p, d, defs} = ctx;
+      const noKeys = {...J, documentKeyVersions: undefined};
+      const engine = V.online();
+      const step = () => {
+        J.record(p);
+        const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+        const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+        return engine.update(d, defs, R.stored(d, p), {
+          project: p, reader: noKeys, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items,
+          outer, library: v.library, pours: v.pours, floor: v.floor
+        });
+      };
+      assert.equal(step().mode, "full");
+      mutate(ctx);
+      const next = R.migrate(R.stored(d, p));
+      next.list.find(x => x.id === "edge").gap = 2.5;
+      R.store(d, p, next);
+      assert.equal(step().mode, "full", label + " without documentKeyVersions must rebuild");
+    }
+
+    // 7. rulesChange keeps state.netWide current even if an edit ran with hint.netWide === false.
+    {
+      require(require("../support/app-source-paths.cjs").appFile("more-rules.js"));
+      const ctx = makeSetup(false), {p, d, defs} = ctx;
+      const rules = R.migrate(R.stored(d, p));
+      R.placeRule(rules.list, R.make("viaCount", "Vias", {id: "vc", max: 5}), 1);
+      R.store(d, p, rules);
+      U.reset(); U.mark(p);
+      const engine = V.online();
+      const step = netWide => {
+        J.record(p);
+        const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+        const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+        return engine.update(d, defs, R.stored(d, p), {
+          project: p, journal: J, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items,
+          outer, library: v.library, pours: v.pours, floor: v.floor, netWide
+        });
+      };
+      assert.equal(step(true).netWide.filter(v => v.type === "viaCount").length, 0);
+      const next = R.migrate(R.stored(d, p));
+      next.list.find(x => x.id === "vc").max = 0;
+      R.store(d, p, next);
+      step(false);
+      const after = step(true);
+      assert.ok(after.netWide.some(v => v.type === "viaCount"), "state.netWide stays current across hint.netWide === false rule edit");
+    }
+
+    // 8. Legacy/standalone doc.rules SELF rule edits still take the incremental "rules" path.
+    {
+      const p = A.project("DocRules"), d = p.documents.find(x => x.kind === "pcb"), defs = new Map();
+      d.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+      d.items = [{id: "t1", kind: "track", layer: "Top", net: "A", width: .2, points: [[2, 5], [10, 5]]}];
+      const rules = R.migrate(R.defaults());
+      R.placeRule(rules.list, R.make("boardOutlineClearance", "Edge", {id: "edge", gap: .5}), 1);
+      d.rules = rules;
+      U.reset(); U.mark(p);
+      const engine = V.online();
+      const step = () => {
+        J.record(p);
+        const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+        const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+        return engine.update(d, defs, d.rules, {
+          project: p, journal: J, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items,
+          outer, library: v.library, pours: v.pours, floor: v.floor
+        });
+      };
+      assert.equal(step().mode, "full");
+      d.rules = {...d.rules, list: d.rules.list.map(r => r.id === "edge" ? {...r, gap: 2.5} : r)};
+      assert.equal(step().mode, "rules", "doc.rules SELF rule edit stays incremental");
+    }
+
+    // 9. Cross-document edits with hint.geometry still consult geometry.changes(state.revision).
+    {
+      const ctx = makeSetup(false), {p, d, defs} = ctx, sch = p.documents.find(x => x.kind !== "pcb");
+      const engine = V.online();
+      const step = geometry => {
+        J.record(p);
+        const v = J.documentVersions(d, p, true), ch = J.recordedChanges(d, engine.at(), 8192);
+        const outer = [v.floor, J.outerOf(v), v.project, v.parameters, v.library, v.others].join("/");
+        return engine.update(d, defs, R.stored(d, p), {
+          project: p, journal: J, from: engine.at(), to: ch.seq, ids: ch.ids, items: ch.items,
+          outer, library: v.library, pours: v.pours, floor: v.floor, geometry
+        });
+      };
+      assert.equal(step(WaffleResolvedGeometry.read({kind: "editor", project: p, root: d})).mode, "full");
+      sch.items.push({id: "w1", kind: "wire", points: [[0, 0], [5, 0]]});
+      J.record(p);
+      // A snapshot view has a distinct binding whose changes(state.revision) is "cold".
+      const g1 = WaffleResolvedGeometry.read({kind: "editor", project: p, root: d});
+      const r = step(WaffleResolvedGeometry.read({kind: "snapshot", project: p, root: d, revision: g1.revision}));
+      assert.equal(r.mode, "full", "cold geometry delta on cross-document edit must not be skipped by metadataOnly");
+    }
+
+    // 10. project.rules non-gap edits invalidate WaffleQueryFilter and WaffleChecks.docVersion.
+    {
+      for (const m of ["drc-findings", "checks", "design-query-parser", "query-filter"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+      const ctx = makeSetup(false), {p, d} = ctx;
+      const v0 = WaffleChecks.docVersion(d, p);
+      const q0 = WaffleQueryFilter.compile("=track where rule(MinWidth) > 0.25mm", p, d, {domain: "items"});
+      assert.equal(q0.matchesItem(d.items[0]), false, "initial MinWidth <= 0.25mm");
+      // Edit width.min in place without changing project.rules.list.length.
+      p.rules.list.find(r => r.type === "width").min = 0.4;
+      J.record(p);
+      assert.notEqual(WaffleChecks.docVersion(d, p), v0, "WaffleChecks.docVersion changes on in-place project.rules edit");
+      const q1 = WaffleQueryFilter.compile("=track where rule(MinWidth) > 0.25mm", p, d, {domain: "items"});
+      assert.equal(q1.matchesItem(d.items[0]), true, "WaffleQueryFilter invalidates cache on in-place project.rules edit");
+    }
+  } finally { U.reset(); }
+});
+
 console.log(passed + " drc-online-parts tests passed");
