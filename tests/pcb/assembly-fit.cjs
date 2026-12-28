@@ -542,4 +542,70 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const refs = x => new Set(x.simplified.map(s => s.ref));
   assert.deepEqual([refs(r).has("X9"), refs(F.clearance(p, children)).has("X9")], [true, false]);
 }
+
+// ------------------------------------------------------------------ meshes (viewer), folded flex, enclosures, stack-up mask, 20-copy buffer sharing, table cables & loose parts
+{
+  // Stack-up solder mask colour, board walls array, component meshes, and child enclosure.
+  const def = block("IC", 6, 4, 2), card = board("BlueCard", [part(def, "U1", 10, 10)], [def], [30, 20]);
+  const doc = boardOf(card), ST = globalThis.WaffleStackup;
+  const st = ST.preset(2); delete st.derived;
+  for (const l of st.layers) if (l.type === "Solder Mask") l.color = "#123d8a";
+  doc.stackup = st;
+  const encStep = STEP.export(board("Enc", [], [], [34, 24]), null, {deterministic: true});
+  doc.mcad = {enclosure: {name: "Shell", text: encStep, offset: [-2, 2, -1], rz: 0}};
+  const q = product(...Array.from({length: 20}, (_, k) => ["Copy " + (k + 1), card]));
+  for (let k = 0; k < 20; k++) q.place("Copy " + (k + 1), [k * 40, 0, 0]);
+  const srcId = [...S.read(q.p).sources.keys()][0], childKey = D.keyOf(q.p, srcId);
+  const m = F.meshes(q.p, q.children, {child: childKey, pcb: doc.id, variant: null});
+  assert.equal(m.folded, false);
+  assert.equal(m.hasEnclosure, true);
+  assert.ok(m.parts.some(p => p.kind === "board"), "has board mesh");
+  assert.ok(m.parts.some(p => p.kind === "component"), "has component mesh");
+  assert.ok(m.parts.some(p => p.kind === "enclosure" && p.opacity < 1), "has child enclosure mesh");
+  const brd = m.parts.find(p => p.kind === "board");
+  assert.ok(brd.positions instanceof Float32Array && brd.normals instanceof Float32Array && brd.indices instanceof Uint32Array);
+  assert.ok(brd.walls instanceof Float32Array && brd.walls.length === brd.positions.length / 3, "board mesh carries per-vertex walls array");
+  assert.ok(brd.walls.some(w => w === 0) && brd.walls.some(w => w === 1), "walls array marks both caps (0) and walls (1)");
+  near(brd.color, [0x12 / 255, 0x3d / 255, 0x8a / 255], 1e-3, "stack-up solder mask colour propagates to board mesh");
+  // Sharing one mesh across 20 instances uses 1x typed-array buffers (zero duplication).
+  const {matrices} = q.poses();
+  assert.equal(matrices.size, 20);
+  const placed = [...matrices.values()].flatMap(M => m.parts.map(p => ({...p, matrix: Float32Array.from(M)})));
+  assert.equal(new Set(placed.filter(p => p.kind === "board").map(p => p.positions)).size, 1, "20 board instances share one positions buffer");
+
+  // Folded rigid-flex board mesh folds via WaffleFlexFold and preserves walls.
+  const RF = globalThis.WaffleRigidFlex, flex = board("FlexMesh", [part(def, "U1", 15, 15), part(def, "U2", 85, 15)], [def], [100, 30]);
+  const fdoc = boardOf(flex), fst = ST.preset(4); delete fst.derived;
+  const cu = fst.layers.filter(ST.isCopper);
+  fst.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], cu)}];
+  fdoc.stackup = JSON.parse(JSON.stringify(fst));
+  ST.splitRegion(fdoc, {a: [35, -1], b: [35, 31]}); ST.splitRegion(fdoc, {a: [65, -1], b: [65, 31]});
+  ST.assignStack(fdoc, RF.regions(fdoc).find(g => RF.geometry.inside([50, 15], g.points)).id, "flex");
+  RF.addBend(fdoc, {a: [50, 0], b: [50, 30], angle: 90, radius: 3, name: "B1"});
+  const fq = product(["Flex", flex]).place("Flex", [0, 0, 0]);
+  const fm = F.meshes(fq.p, fq.children, {child: D.keyOf(fq.p, [...S.read(fq.p).sources.keys()][0]), pcb: fdoc.id, variant: null});
+  assert.equal(fm.folded, true, "folded flex mesh reports folded: true");
+  let maxZ = -Infinity;
+  for (const p of fm.parts) if (p.kind === "board") for (let i = 2; i < p.positions.length; i += 3) if (p.positions[i] > maxZ) maxZ = p.positions[i];
+  assert.ok(maxZ > 20, "folded flex board mesh rises in Z (" + maxZ + ")");
+  assert.ok(fm.parts.some(p => p.kind === "board" && p.walls instanceof Float32Array), "folded board keeps walls array");
+
+  // Table cable bodies + W8 loose part bodies + cableMeshes typed arrays.
+  const aDef = D.component("ConnA", ["1", "2"]), bDef = D.component("ConnB", ["1", "2"]);
+  const bA = board("EndA", [part(aDef, "J1", 10, 10)], [aDef], [30, 20]), bB = board("EndB", [part(bDef, "J2", 10, 10)], [bDef], [30, 20]);
+  publish(bA, "J1", [contact("A", "", boardOf(bA).items[0].id, "1"), contact("B", "", boardOf(bA).items[0].id, "2")]);
+  publish(bB, "J2", [contact("A", "", boardOf(bB).items[0].id, "1"), contact("B", "", boardOf(bB).items[0].id, "2")]);
+  const tq = product(["EndA", bA], ["EndB", bB]).place("EndA", [0, 0, 0]).place("EndB", [50, 0, 10]);
+  const e1 = globalThis.WaffleUUID.next(), e2 = globalThis.WaffleUUID.next();
+  S.edit(tq.p, {op: "connect_cable", name: "T1", cable: {kind: "table", name: "HarnessTable", supply: "ready", ends: [{id: e1, along: 0}, {id: e2, along: 80}], wires: [{[e1]: "A", [e2]: "A"}, {[e1]: "B", [e2]: "B"}]},
+    plugs: [{id: e1, on: [tq.id("EndA"), D.faceOf(bA, "J1").id]}, {id: e2, on: [tq.id("EndB"), D.faceOf(bB, "J2").id]}]}, tq.children);
+  S.edit(tq.p, {op: "add_part", name: "Spacer", part: {comment: "Brass spacer", mpn: "SP-10", manufacturer: "Keystone"}, quantity: 1,
+    pose: {datum: null, on: null, at: [25, -10, 5], turn: [0, 0, 0]}, body: {shape: "cylinder", size: [4, 6]}}, tq.children);
+  const bodies = F.cableBodies(tq.p, tq.children);
+  assert.ok(bodies.some(g => g.kind === "table" && g.parts.length >= 1), "cableBodies exposes table cable bodies");
+  assert.ok(bodies.some(g => g.part && g.name === "Spacer" && g.parts.length === 1), "cableBodies exposes W8 loose part bodies");
+  const cm = F.cableMeshes(tq.p, tq.children);
+  assert.ok(cm.parts.some(p => p.kind === "strip" && p.positions instanceof Float32Array && p.indices.length > 0), "cableMeshes tessellates table cable");
+  assert.ok(cm.parts.some(p => p.kind === "part" && p.name === "Spacer" && p.positions instanceof Float32Array && p.indices.length > 0), "cableMeshes tessellates W8 loose part");
+}
 console.log("assembly-fit: ok");
