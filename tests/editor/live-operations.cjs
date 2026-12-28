@@ -309,7 +309,15 @@ require("../support/async-suite.cjs")(async () => {
     const begunIn = H.project().revision.id, before = drafts().get(begunIn), depth = H.undoSteps().history.length;
     const start = async () => { if (!begin) return; await kind.start(); assert.ok(live(), "control: it is live; " + statusNode.textContent); };
     said = []; atRest = Waffle.clone(H.project());
-    if (way.late) await slowly(async () => { const opened = RUI.switchDraft({}, A); await start(); await opened; }, 60)();
+    if (way.late) {
+      let release;
+      const gate = new Promise(done => { release = done; });
+      H.requireProjectClosure = async o => { await gate; return requireClosure(o); };
+      let opened;
+      try { opened = RUI.switchDraft({}, A); await start(); }
+      finally { H.requireProjectClosure = requireClosure; release(); }
+      await opened;
+    }
     else { await start(); said = []; const held = hand(); await way.run?.(kind); if (way.keeps && held && !held.finishing) assert.deepEqual({...hand(), ...held}, hand(), "nothing of how it is held is lost"); }
     const kept = live(), route = H.routeSessionNow(), restart = route?.restart;
     let again = false;
