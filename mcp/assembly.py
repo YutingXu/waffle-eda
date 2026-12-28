@@ -23,7 +23,7 @@ from folder_design import FolderProject, being_saved, saved_model
 from folder_files import FolderError, FolderFiles, is_folder_selection
 from foreign_design import resolve_workspace_path
 
-MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "folder-project-mcp", "revision-store"), False)
+MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "assembly-jobs", "folder-project-mcp", "revision-store"), False)
 ENGINE = ("assembly-mcp",)
 FIT = (*ENGINE, "assembly-fit", "mcad-step")
 RECORDS = (*ENGINE, "assembly-build", "release")

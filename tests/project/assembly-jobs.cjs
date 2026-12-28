@@ -86,9 +86,113 @@ require("../support/async-suite.cjs")(async () => {
     await nested.ask("assembly.child", {keys: [sensorKey], owner: d.sensor});
     await nested.ask("assembly.report", {product: own, variant: ids.us});
     assert.equal(decodes, 1, "updating one child does not re-decode untouched module revisions");
+    // assembly.begin({load, keep}) keeps untouched decoded revisions and prunes dropped keys.
+    const keepKeys = [...kids.keys()].filter(k => k !== sensorKey);
+    assert.ok(J.compute("assembly.begin", {load: "test", keep: keepKeys}).value);
+    assert.equal(J.compute("assembly.needs", {product: own, load: "test"}).value.needs.length, 1, "only the dropped child is needed again");
+    assert.equal(decodes, 1, "keep preserves decoded revisions across assembly.begin");
   } finally {
     globalThis.WaffleRevisionStore = Store;
     globalThis.WaffleAssembly = S;
   }
-  console.log("PASS assembly-jobs: " + report.rows.length + " rows, quantities and edits as the open project gives them");
+
+  // Raw Format-2 folder decoding in assembly.child (pinned + compare + working), plus assembly.contacts and assembly.seat.
+  for (const name of ["import-sidecars", "zipjs-deflate", "format-2-models", "mcad-step"]) require(appFile(name + ".js"));
+  const F2 = globalThis.WaffleFormat2, F2M = globalThis.WaffleFormat2Model, FM = globalThis.WaffleFormat2Models;
+  const packOf = proj => {
+    const conv = F2M.fromEditor(proj, {encodeModel: FM.encode});
+    const map = new Map(conv.files.map(({path, file}) => [path, F2.serialize(file)]));
+    for (const {path, bytes} of [...conv.models, ...conv.assets]) map.set(path, bytes);
+    return {manifestPath: conv.manifestPath, files: map};
+  };
+  const hDisk = packOf(D.build().host), demo2 = D.build(), cDisk = packOf(demo2.card), hDisk2 = packOf(demo2.host);
+  const packInput = (disk, rev, {compare = false, working = false} = {}) => {
+    const mBytes = disk.files.get(disk.manifestPath), mf = F2M.manifest(F2M.parse(mBytes, {kind: "project"}));
+    const revs = rev === "working" ? (compare ? [Store.releasedOf(mf.project).at(-1)].filter(Boolean) : []) : [mf.project.revisions.find(r => r.id === rev.id)].filter(Boolean);
+    const packs = [...new Map(revs.flatMap(r => mf.revisionPacksOf[r.id] || []).map(p => [p.sha256, p])).values()]
+      .map(p => ({sha256: p.sha256, bytes: disk.files.get(F2M.assetPath(p))}));
+    const files = working || compare ? mf.members.filter(m => Object.hasOwn(F2.documentSuffix, m.kind) || m.kind === "library" || m.kind === "block").map(m => ({path: m.path, bytes: disk.files.get(m.path)})) : undefined;
+    return {manifestPath: disk.manifestPath, manifestBytes: mBytes, packs, ...(files && {files}), working, ...(compare && {compared: true})};
+  };
+  assert.ok(J.compute("assembly.begin", {load: "raw"}).value);
+  const hKey = D.keyOf(demo2.product, [...S.read(demo2.product).sources.values()].find(s => s.project.id === demo2.host.id).id);
+  const cKey = D.keyOf(demo2.product, [...S.read(demo2.product).sources.values()].find(s => s.project.id === demo2.card.id).id);
+  assert.equal(J.compute("assembly.child", {load: "raw", keys: [hKey], ...packInput(hDisk2, demo2.revisions.host, {compare: true})}).value.id, demo2.host.id);
+  assert.equal(J.compute("assembly.child", {load: "raw", keys: [cKey], ...packInput(cDisk, demo2.revisions.card, {compare: true})}).value.id, demo2.card.id);
+  const rawRep = J.compute("assembly.report", {load: "raw", product: J.given(demo2.product)}).value;
+  assert.deepEqual(plain(rawRep.report), plain(S.report(demo2.product, demo2.children)), "decoded raw Format-2 children match direct report");
+  assert.equal(J.compute("assembly.ladder", {load: "raw", product: J.given(demo2.product)}).value.ready, true, "decoded compare children make ladder ready");
+  const contacts = J.compute("assembly.contacts", {load: "raw", key: cKey, revision: demo2.revisions.card, pcb: D.boardOf(demo2.card).id, variant: null}).value;
+  assert.equal(contacts.length, 3, "assembly.contacts returns contacts of decoded child");
+  // assembly.seat on a direct mate.
+  const direct = D.build({harness: false}), dGiven = J.given(direct.product);
+  assert.ok(J.compute("assembly.begin", {load: "seat"}).value);
+  for (const [k, c] of direct.children) J.compute("assembly.child", {load: "seat", keys: [k], owner: c.owner});
+  S.edit(direct.product, {op: "place", instance: direct.instances.host, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  const seated = J.compute("assembly.seat", {load: "seat", product: J.given(direct.product), variant: null, mate: direct.mates[0], instance: direct.instances.cards[0], height: 2}).value;
+  assert.ok(Array.isArray(seated.at) && seated.at.length === 3, "assembly.seat returns a pose");
+
+  // Worker parity: given(project) forwards rules (ercPinMatrix), legacy erc, and waivers.
+  const parity = D.build();
+  const outDef = D.component("Out", ["1"], 2); // electrical 2 = Output
+  const pA = D.reopen(D.project("OutA", [D.placed(outDef, "U1", 10, 10, {"1": "BUS"})], [outDef]));
+  const pB = D.reopen(D.project("OutB", [D.placed(outDef, "U2", 10, 10, {"1": "BUS"})], [outDef]));
+  D.publish(pA, "J1", [D.contact("P1", "signal", D.boardOf(pA).items[0].id, "1")]);
+  D.publish(pB, "J1", [D.contact("P1", "signal", D.boardOf(pB).items[0].id, "1")]);
+  const rA = D.release(pA, "A"), rB = D.release(pB, "A");
+  const pProd = globalThis.Waffle.project("ERC Parity", []);
+  S.edit(pProd, {op: "add_board", name: "A", project: D.about(pA), pcb: D.boardOf(pA).id, revision: rA, variant: null});
+  S.edit(pProd, {op: "add_board", name: "B", project: D.about(pB), pcb: D.boardOf(pB).id, revision: rB, variant: null});
+  const iA = D.idOf(pProd, "instance", "A"), iB = D.idOf(pProd, "instance", "B");
+  const fA = D.faceOf(pA, "J1"), fB = D.faceOf(pB, "J1");
+  S.edit(pProd, {op: "connect", name: "Link", from: [iA, fA.id], to: [iB, fB.id], pins: [{from: fA.contacts[0].id, to: fB.contacts[0].id}]});
+  // Configure product ERC pin matrix so Output-Output is warning instead of error, and waive the finding.
+  globalThis.WaffleProjectRules.edit(pProd, b => {
+    b.list.push({id: globalThis.Waffle.id(), type: "ercPinMatrix", name: "PinMatrix", enabled: true, priority: 1, scope: globalThis.WaffleDesignQueryRecord.selector("all"), where: "schematic", matrix: {"2,2": "warning"}});
+  });
+  const pKids = D.load(pProd, [pA, pB]);
+  const directErc = S.report(pProd, pKids);
+  const directPin = directErc.findings.find(f => f.kind === "pin-conflict");
+  assert.equal(directPin.severity, "Warning", "ERC matrix rule changes Output-Output severity to Warning");
+  const pGiven = J.given(pProd);
+  assert.ok(pGiven.rules?.list?.some(r => r.type === "ercPinMatrix"), "given() forwards ercPinMatrix rules");
+  J.compute("assembly.begin", {load: "erc"});
+  for (const [k, c] of pKids) J.compute("assembly.child", {load: "erc", keys: [k], owner: c.owner});
+  const workerErc = J.compute("assembly.report", {load: "erc", product: pGiven}).value.report;
+  assert.deepEqual(plain(workerErc.findings), plain(directErc.findings), "worker ERC findings match direct report");
+  // Add a waiver on the product and verify given() forwards waivers and gate honors them identically.
+  const v = globalThis.WaffleAssemblyFindings.finding(directPin);
+  globalThis.WaffleWaivers.waive(pProd, v, {note: "Intentional shared bus"});
+  assert.equal(J.given(pProd).waivers.list.length, 1, "given() forwards project.waivers");
+  assert.deepEqual(plain(J.compute("assembly.gate", {load: "erc", product: J.given(pProd), options: {build: 1}}).value),
+    plain(B.gate(pProd, pKids, {build: 1})), "worker gate matches direct gate with forwarded rules & waivers");
+
+  // Shared wantedModels + assembly.wanted + assembly.files for STEP models (use: shape & release).
+  const boxDoc = {id: "s", kind: "pcb", name: "Pin", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+  const boxModel = globalThis.WaffleSTEP.model({name: "Pin", documents: [boxDoc], library: []}, "s", {components: false});
+  const boxRect = [[0, 0], [3, 0], [3, 3], [0, 3]], boxLoop = boxRect.map((p, i) => ({a: p, b: boxRect[(i + 1) % 4]}));
+  Object.assign(boxModel, {parts: [], layers: []});
+  boxModel.board.bodies = [{name: "Solid0", prism: {loops: [boxLoop], z0: 0, z1: 5}}];
+  const stepText = globalThis.WaffleSTEP.step(boxModel, {deterministic: true});
+  const mDef = D.component("Tall", ["1"]);
+  mDef.footprint.model3d = {file: "pin.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const mBoard = D.project("TallBoard", [D.placed(mDef, "U1", 5, 5, {"1": "SIG"})], [mDef]);
+  D.publish(mBoard, "J1", [D.contact("P1", "signal", D.boardOf(mBoard).items[0].id, "1")]);
+  const mRev = D.release(mBoard, "A"), mDisk = packOf(mBoard);
+  const mProd = globalThis.Waffle.project("ModelProd", []);
+  S.edit(mProd, {op: "add_board", name: "Tall", project: D.about(mBoard), pcb: D.boardOf(mBoard).id, revision: mRev, variant: null});
+  S.edit(mProd, {op: "place", instance: D.idOf(mProd, "instance", "Tall"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  const mKey = D.keyOf(mProd, [...S.read(mProd).sources.values()][0].id);
+  globalThis.WafflePartModels.forget(mProd); globalThis.WafflePartModels.clear();
+  J.compute("assembly.begin", {load: "models"});
+  J.compute("assembly.child", {load: "models", keys: [mKey], ...packInput(mDisk, mRev)});
+  const wantedShape = J.compute("assembly.wanted", {load: "models", product: J.given(mProd), use: "shape", variant: null}).value;
+  assert.equal(wantedShape.models.length, 1);
+  assert.equal(wantedShape.models[0].shape, true);
+  const gzBytes = mDisk.files.get(F2M.modelPath({sha256: wantedShape.models[0].sha256, byteLength: wantedShape.models[0].byteLength, mediaType: F2M.MEDIA.step}));
+  const applied = J.compute("assembly.files", {load: "models", files: [{...wantedShape.models[0], bytes: gzBytes, stored: true, shape: true, text: true}]}).value;
+  assert.deepEqual([applied.learned, applied.kept, applied.failed.length], [1, 1, 0]);
+  assert.equal(J.compute("assembly.wanted", {load: "models", product: J.given(mProd), use: "shape", variant: null}).value.models.length, 0, "learnt model is not requested again for shape");
+
+  console.log("PASS assembly-jobs: " + report.rows.length + " rows, raw Format-2 decoding, ERC/waiver parity, wantedModels/files, quantities and edits");
 });
