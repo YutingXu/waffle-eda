@@ -408,6 +408,7 @@ async function main() {
       autosaveFailures: "one"},
     serviceFailures: [{service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, minutesAgo: 0},
       {service: "unknown", kind: "silent", attempt: null, outcome: "failed", revision: null, minutesAgo: 2}],
+    heldInMemory: {now: [], letGo: []},
     rendererTerminations: {exited: "none", unresponsive: "two-to-four", browserExited: "unknown",
       memoryLimit: "five-or-more", terminated: "one"}
   });
@@ -416,6 +417,19 @@ async function main() {
   assert.doesNotMatch(report, new RegExp(String(firstDay)), "the report carries no UTC day buckets");
   assert.equal(writes.length, before, "previewing does not write storage");
   frameLease.stop();
+
+  new Function(source("app/kernel/holdings/holdings.js"))();
+  const H = G.WaffleHoldings, secretProject = {name: marker};
+  const h1 = H.hold({id: "refill", owner: "pcb-pours", of: () => secretProject, bytes: () => 64 * 1048576, needed: () => true, letGo() {}}, 0);
+  H.hold({id: "design-worker", owner: "app", of: () => secretProject, bytes: () => 8 * 1048576, letGo() {}}, 0);
+  H.look(H.WARM);
+  const holdingsReport = await G.WaffleRecover.report();
+  assert.deepEqual(JSON.parse(holdingsReport).heldInMemory, {
+    now: [{kind: "refill", size: "32-to-128MiB", state: "needed"}],
+    letGo: [{kind: "design-worker", size: "under-32MiB", why: "rested"}]
+  });
+  assert.doesNotMatch(holdingsReport, /PRIVATE_MARKER|\/Users\//);
+  H.end(h1); delete G.WaffleHoldings;
 
   const diagnosticLease = D.startPerformance();
   assert.equal(D.performance.begin(marker, "check"), null);

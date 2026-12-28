@@ -179,10 +179,12 @@ globalThis.WaffleFolderProject = (() => {
   // what the window holds, and answers the members whose files changed meanwhile: what was planned from one is refused.
   // A busy worker is never replaced, so there is no limit to its silence: one step of a large save can take as long as a
   // hang would. Nor is it ever given up: the next save tries again.
-  function projectWorker(start, restore) {
+  function projectWorker(start, restore, of) {
     let newIds = [], closed = false;
     const worker = globalThis.WaffleJobHost.lasting({
       service:{id:"folder-project",owner:"app",recovery:"replay",restarts:Infinity,name:"project worker"}, told,
+      // (What it knows of the files, up to a limit of its own: fitted to projects of 400, 24,000 and 72,000 objects.)
+      holding:{of,bytes:() => 2e6 + Math.min(65e6,2.7e3 * (of()?.documents || []).reduce((n,d) => n + (d.items?.length || 0),0))},
       start(heard, lost) {
         const io = start(lost);
         return {...io,run:(...args) => io.run(...args).then(value => { if (value?.newIds) ({newIds} = value); return value; })};
@@ -213,7 +215,7 @@ globalThis.WaffleFolderProject = (() => {
     return workerIO(null,copperSource);
   }
   async function open(folder, o = {}) {
-    const host = o.host || globalThis.WaffleHost, worker = projectWorker(o.workerFactory || workerIO,restoreWorker);
+    const host = o.host || globalThis.WaffleHost, worker = projectWorker(o.workerFactory || workerIO,restoreWorker,() => project);
     if (!host?.folderRead || !folder?.grant || !folder.manifest) { worker.close(); throw Error("Open a Waffle project folder."); }
     const {grant} = folder, listeners = new Set(), saved = new Map(), assets = new Map(), owners = new Map();
     const loads = new Map(), assetLoads = new Map(), staged = new Map(), dirty = new UnsavedEdits(o.settle || (() => {})), conflicts = new Map();

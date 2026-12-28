@@ -111,6 +111,7 @@ require("../support/async-suite.cjs")(async () => {
   { // The project is replaced: nothing of the old one is asked again, and a failure of its worker is over.
     lose(run("query-search"));
     const old = ended(D.run(host, "query-search", all["query-search"]));
+    WaffleHoldings.shown({});
     host.say("replace");
     assert.equal((await old).error.name, "AbortError");
     assert.equal(threads.alive(), 0);

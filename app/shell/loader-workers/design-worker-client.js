@@ -23,7 +23,7 @@ globalThis.WaffleDesignWorker = (() => {
     const says = operation === "schematic-live" && args.check ? "faults.design_checks" : SAYS[operation] ?? (operation.startsWith("find-") ? "faults.design_find" : "faults.design_query");
     return {id:[says,operation,args.docId ?? args.documentId ?? args.boardId ?? "",args.query ?? args.options?.query ?? ""].join(" "),says:t(says)};
   }
-  const batchSize = 64, sliceMs = 3, timeoutMs = 60000, idleMs = 30000;
+  const batchSize = 64, sliceMs = 3, timeoutMs = 60000;
   const abort = () => Object.assign(Error("The design request was cancelled."), {name:"AbortError"});
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const now = () => G.performance?.now?.() ?? Date.now();
@@ -156,7 +156,8 @@ globalThis.WaffleDesignWorker = (() => {
   }
 
   function client(host) {
-    let worker=null, mirror=null, filling=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
+    let worker=null, mirror=null, filling=null, heldProject=null, epoch=0, generation=0, sequence=0, heard=null, kept=null;
+    const embedded=G.location?.protocol==="file:" && !G.WaffleHost;
     const jobs=new Map(), warmedKeys=new Set();
     const current = (where,copper) => same(where,position(host,epoch),copper) && !host.drag?.()?.before;
     // A drag moves objects that no edit has recorded: nothing is read from the project then. A copy that was sent before it
@@ -165,12 +166,15 @@ globalThis.WaffleDesignWorker = (() => {
     const holds = job => job.stands ? job.where.project === host.project() && job.where.epoch === epoch && job.stands() :
       same(job.where,position(host,epoch),job.copper) && job.isCurrent?.() !== false;
     const canHear = job => holds(job) && (job.inDrag || job.stands || !host.drag?.()?.before);
-    // The worker and its copy of the design are let go after idleMs without a request, and replaced when they are lost;
-    // the next request sends the design again. A warm that waits for its delay keeps them.
+    // The worker and its copy of the design are let go by the rule of WaffleHoldings, and replaced when they are lost;
+    // the next request sends the design again. A warm that waits for its delay needs them. (bytes: fitted to designs of 400,
+    // 24,000 and 72,000 objects.)
+    const mirrored=()=>(filling || mirror)?.where.project || heldProject;
     const service=G.WaffleJobHost.lasting({
       service:{id:"design-worker",owner:"app",recovery:"rebuild",restarts:1,name:"design worker",
         says:t("faults.design")},
-      subject, start, silenceMs:()=>timeoutMs, idleMs, keep:()=>!!warmTimer, revision:()=>host.revision?.()
+      holding:{of:mirrored,needed:()=>!!warmTimer,bytes:()=>6e6+1e3*(mirrored()?.documents || []).reduce((n,doc)=>n+(doc.items?.length || 0),0)},
+      subject, start, silenceMs:()=>timeoutMs, revision:()=>host.revision?.()
     });
     function finish(job,error,result) {
       if (!jobs.delete(job.id)) return;
@@ -198,14 +202,6 @@ globalThis.WaffleDesignWorker = (() => {
       if (warmController) { warmController.abort(); warmController=null; }
       warmKey="";
     };
-    // The project is another one: nothing of this one is asked, answered or held on to.
-    function close() {
-      cancelWarm();
-      warmedKeys.clear();
-      for (const job of jobs.values()) finish(job,abort());
-      service.close(abort());
-      kept=null;
-    }
     // One worker, for lasting: run(job) sends the design's changes and then the request. A new worker has nothing, so its
     // first request sends the whole design. If it is still the same design, it goes under the generation it had: a page of
     // a search that is still shown (its cursor) goes on from where it was.
@@ -222,7 +218,7 @@ globalThis.WaffleDesignWorker = (() => {
         ended=error || abort();
         opened.terminate();
         if (mirror) kept={where:mirror.where,generation:mirror.generation};
-        worker=null;mirror=null;filling=null;
+        worker=null;mirror=null;filling=null;heldProject=null;
         warmedKeys.clear();
         // (Under a new number: what is still on its way for the old one says nothing.)
         for (const job of [...jobs.values()]) if (job.refuse) {
@@ -295,7 +291,8 @@ globalThis.WaffleDesignWorker = (() => {
       })();
       return next;
     }
-    host.on?.("replace",()=>{epoch++;warmedKeys.clear();close();});
+    // Nothing asked of the design that was shown is answered. (Another project's worker is let go: WaffleHoldings.shown.)
+    host.on?.("replace",detail=>{epoch++;cancelWarm();warmedKeys.clear();kept=null;for (const job of jobs.values()) cancel(job);if (!detail?.sameProject && !worker) service.close();});
     host.on?.("folder-owner",()=>{epoch++;cancelWarm();warmedKeys.clear();for (const job of jobs.values()) cancel(job);});
     host.on?.("change",()=>{cancelWarm();warmedKeys.clear();for (const job of jobs.values())
       if (!holds(job)) cancel(job);});
@@ -320,6 +317,7 @@ globalThis.WaffleDesignWorker = (() => {
     function run(operation,args,{signal,isCurrent,onProgress,coalesce,inDrag,stands}={}) {
       const where=position(host,epoch);
       if (!where.project || !current(where) || signal?.aborted || isCurrent?.()===false) return Promise.reject(abort());
+      heldProject=where.project;
       const span=G.WaffleDiagnostics?.performance?.queue("workers","request",operation), stop=()=>cancel(job);
       const job={id:++sequence,where,operation,copper:readsCopper(operation),args,coalesce,inDrag,stands,isCurrent,onProgress,span,drop:null,answer:null,refuse:null};
       jobs.set(job.id,job);

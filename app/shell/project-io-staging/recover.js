@@ -211,7 +211,7 @@ globalThis.WaffleRecover = (() => {
   const FAILURE_FIELDS = ["javascriptErrors", "unhandledRejections", "scriptLoadFailures", "autosaveFailures"];
   const TERMINATION_FIELDS = ["exited", "unresponsive", "browserExited", "memoryLimit", "terminated"];
   const GPU_WORK_FIELDS = ["frames", "gridBufferAllocations", "driverFenceSubmissions", "driverMemoryChecks"];
-  const MIB = 1048576;
+  const MIB = 1048576, MIBS = [1, 32 * MIB, 128 * MIB, 512 * MIB], MIB_WORDS = ["none", "under-32MiB", "32-to-128MiB", "128-to-512MiB", "512MiB-or-more"];
   const read = fn => { try { return fn(); } catch { return undefined; } };
   const field = (obj, key) => read(() => Object.getOwnPropertyDescriptor(obj, key)?.value);
   const oneOf = (value, choices) => choices.includes(value) ? value : "unknown";
@@ -228,6 +228,10 @@ globalThis.WaffleRecover = (() => {
   // (How long ago, not when: the report carries no date.)
   const serviceFailures = () => (read(() => globalThis.WaffleDiagnostics.services()) ?? []).map(({time, ...row}) =>
     ({...row, minutesAgo: Math.max(0, Math.round((Date.now() - time) / 60000))}));
+  // What is held in memory, and what was let go of last: the kinds, how large, and why it went.
+  const held = () => { const size = ({bytes}) => band(bytes, MIBS, MIB_WORDS);
+    return {now: (read(() => globalThis.WaffleHoldings?.list()) ?? []).map(row => ({kind: row.id, size: size(row), state: row.state})),
+      letGo: (read(() => globalThis.WaffleHoldings?.gone()) ?? []).slice(-8).map(row => ({kind: row.id, size: size(row), why: row.why}))}; };
   const reportText = value => JSON.stringify(value, null, 2) + "\n";
   function gpuWork(source) {
     const available = source != null && typeof source === "object" && !Array.isArray(source);
@@ -297,8 +301,7 @@ globalThis.WaffleRecover = (() => {
         webgl2: oneOf(field(preference, "capability"), ["disabled", "available", "unavailable", "software"]),
         renderState, retainedContexts: count(field(gpu, "contexts")), contextLosses: count(field(gpu, "losses")),
         warmupPending: flag(field(gpu, "warmupPending")), activeParkedScenes: count(field(gpu, "parkedScenes")),
-        activeEstimatedGpuBytes: band(field(gpu, "activeBytes"), [1, 32 * MIB, 128 * MIB, 512 * MIB],
-          ["none", "under-32MiB", "32-to-128MiB", "128-to-512MiB", "512MiB-or-more"]),
+        activeEstimatedGpuBytes: band(field(gpu, "activeBytes"), MIBS, MIB_WORDS),
         activeViewWork: gpuWork(kind === "pcb" ? field(gpu, "work") : null)
       },
       performance: {
@@ -313,6 +316,7 @@ globalThis.WaffleRecover = (() => {
       },
       recordedEditorFailures: failures,
       serviceFailures: serviceFailures(),
+      heldInMemory: held(),
       rendererTerminations: counts(field(native, "rendererTerminations"), TERMINATION_FIELDS)
     });
   }

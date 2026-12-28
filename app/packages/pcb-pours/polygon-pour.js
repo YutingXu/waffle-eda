@@ -11182,8 +11182,8 @@ globalThis.WafflePolygonPour=(()=>{
   const liveEnabled=()=>liveMode()==="live"&&editorVisible();
   // As the design rule mirror (drc-view.js sessionFor): the refill worker and its mirror stay warm
   // while live pours are on and a board it can mirror is in view, so the next edit finds each pour's
-  // sessions and solved components (held as typed arrays). Otherwise its idle timer retires it.
-  const keepRefillWorker=()=>{
+  // sessions and solved components (held as typed arrays). Otherwise it goes by the rule of WaffleHoldings.
+  const refillWorkerNeeded=()=>{
     const H=live.host,doc=H?.doc?.();
     return liveEnabled()&&!globalThis.WafflePower?.efficient?.()&&doc?.kind==="pcb"&&canMirrorBoard(doc,H.project?.());
   };
@@ -11202,7 +11202,7 @@ globalThis.WafflePolygonPour=(()=>{
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
     if(live.mode==="live")schedule(true);
-    else{cancelDragSpec("mode",false);if(live.host)WaffleFollow.cancel("refill");live.client?.close();forgetTilePreview();}
+    else{cancelDragSpec("mode",false);if(live.host)WaffleFollow.cancel("refill");live.client?.cancel();forgetTilePreview();}
     return live.mode;
   }
   // Stale polygons that were poured before, cached per document revision.
@@ -11569,7 +11569,7 @@ globalThis.WafflePolygonPour=(()=>{
       else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
     }
     if(!still())throw "moved";
-    const client=live.client??=C.create(undefined,undefined,keepRefillWorker,{...C.REFILL,retried:retryRefill});
+    const client=live.client??=C.create(undefined,undefined,refillWorkerNeeded,{...C.REFILL,retried:retryRefill});
     let r=null,promoted=false;
     const matched=matchSpecState(doc,defs,project,journal);
     if(matched){
@@ -11752,7 +11752,7 @@ globalThis.WafflePolygonPour=(()=>{
   function attachLive(host){
     if(!host)return;
     if(typeof host.derive!=="function")return;
-    if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();}
+    if(live.host!==host){cancelDragSpec("replace",false);live.client?.cancel();}
     live.host=host;
     let owner=host.project?.();
     function bindProject(){
@@ -11760,9 +11760,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(project===owner)return;
       owner=project;
       forgetTilePreview();
+      textDigests.clear();textDigestChars=0;
       stateMemo=new WeakMap();pageSigning=null;live.cache=live.asked=live.inputs=null;live.unplanned=false;
       cancelDragSpec("replace",false);
-      live.client?.close();
+      if(live.client?.running?.())live.client.cancel();else live.client?.close();
       specOnChange();stopRun(pooled?.control);
       known.clear();noteKnown();wakeSettle();
     }
@@ -11789,7 +11790,7 @@ globalThis.WafflePolygonPour=(()=>{
       }
       if(!state.visible||state.efficient)forgetTilePreview();
       if(!state.visible){
-        live.client?.close();
+        live.client?.cancel();
         stopRun(live.running?.control);
       }else if(!wasVisible&&liveEnabled()&&!tiles.off&&!canMirrorBoard(host.doc?.(),host.project?.()))scheduleTileEdit(host);
       wasVisible=state.visible;
@@ -12170,7 +12171,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // (Here, not where the first request is made: they are kept, and would hold its board.)
   const retryRefill=()=>{live.cache=null;schedule(true);};
-  const TILE_SERVICE={source:tileWorkerSource,lost(){tiles.state=null;},
+  const TILE_SERVICE={source:tileWorkerSource,of:()=>(tiles.state||tiles.building)?.project,doc:()=>tiles.state?.doc,needed:()=>!!(tiles.state||tiles.building),lost(){tiles.state=null;},
     retried(){const H=live.host;if(canMirrorBoard(H?.doc?.(),H?.project?.()))warmMirrorTiles(H);else tileSchedule();}};
   const liveClient=()=>globalThis.WaffleLivePourClient||globalThis.WaffleLazy.need("WaffleLivePourClient");
   // Send one message to the tile engine: its worker, or this thread in a host that has none (Node). Resolves with
@@ -12636,7 +12637,7 @@ globalThis.WafflePolygonPour=(()=>{
     if(!polygons(doc).length||!tileUse(doc).kept||(doc.pcbDrawing?.pours||[]).some(r=>r.polygon==null)){tiles.state=null;return;}
     const defs=H.defs(),rev=revisionOf(H),options={project:H.project?.()};
     const J=journalOf(),at=(J?.recordedChanges?.(doc)??J?.changed?.(doc))?.seq,outer=J?.outer?.();
-    const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc};
+    const pours=doc.pcbDrawing?.pours,mirror=canMirrorBoard(doc,options.project),token={doc,project:options.project};
     const draft=H.drag?.()?.before;
     tiles.building=token;
     const ownsBuild=()=>tiles.building===token;
@@ -12712,7 +12713,7 @@ globalThis.WafflePolygonPour=(()=>{
   function forgetTilePreview(){
     // The tile engine's sessions go with the page's state: nothing reads them until the next build.
     tiles.worker?.clear();tiles.engine?.clear();
-    tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;
+    tiles.state=null;tiles.building=null;tiles.recorded=null;tiles.warm=null;tiles.list=tiles.listKey=null;tiles.clipped=new WeakMap();
     if(clearPatches())live.host?.redraw?.();
   }
   function dropTileWorker(){
@@ -13055,5 +13056,5 @@ globalThis.WafflePolygonPour=(()=>{
     copperBases,letterText,showsFields,adoptSourceCopper,adoptRuleTransition,needsScopeTrace,polygonSignatureSteps,polygonSignatures,signatureHolds,basisHolds,savedBases,look,rings,encode,protectStoredLands,svgPath,fromAltium,polygons,adopt,adoptAsync,pendingPlanes,linkStored,repourOne,repourWithin,pourOutcome,unfilled,pourReport,repouredText,
     boolean:booleanMm,union,difference,intersection,defaultNet,
     orientPositive,polylineSelfIntersects,pointInPoly,slicePolygonPoints,slicePolygons,combinePolygons,subtractPolygons,
-    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,keepRefillWorker,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
+    mainSolve,_internal:{keptState:()=>({REUSE,SPEC,live,tiles}),freedSessions:()=>freedSessions,logJob,boundSessions,follow,heldRules,signedKept,sameIslands,fastHasher,contentWord,areaArcValues,areaSameArcs,areaInputs,areaSameInput,areaShapeTouches,areaWinding,stickySolveSource,repourParallel,runItemsByLayer,itemsByLayer,refillWorkerNeeded,narrowScopes,scopeTable,scopeTouched,mirrorBoard,forwardMarkPrerequisites,MAIN,interacting,liveWorkerSteps,yieldTurn,scopedWorkerSnapshot,itemBox,overlaySignature,pool:solvePool,discTemplate,morphOf,rounded,ringScratch:RING_SCRATCH,arcList,overlayInt,pointInRing,area2,core:CORE,prepare,prepareSteps,finish,finishSteps,PourCore,PourTiles,offsetRing,jobWords,clipRing,stage2Steps,finalize,solveStages,CLIP_MM}});
 })();

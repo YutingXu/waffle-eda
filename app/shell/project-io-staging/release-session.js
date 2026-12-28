@@ -64,7 +64,9 @@ globalThis.WaffleReleaseSession = (() => {
     }
   }
   function open() {
-    const copy = WaffleDesignSession.open("The design changed while preparing the release.");
+    const copy = WaffleDesignSession.open("The design changed while preparing the release.", {holding: {id: "release", owner: "app",
+      of: () => WaffleNavHost.project(),
+      bytes: () => 40e6 + 4e3 * (WaffleNavHost.project()?.documents?.reduce((n, d) => n + (d.items?.length || 0), 0) || 0)}});
     let clean = true, checked = false, current = null, closed = false;
     // The next one ends the one before it, and closing ends the last: what the page does for it stops at its next step.
     const begin = body => {

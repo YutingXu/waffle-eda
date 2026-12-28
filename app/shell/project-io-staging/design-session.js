@@ -28,7 +28,7 @@ globalThis.WaffleDesignSession = (() => {
     const now = String(WaffleNavHost.revision()), rows = WaffleNavHost.project().documents.map(d => WaffleJournal.documentVersions(d)), [v] = rows;
     return {project: v ? [v.project, v.parameters, v.library].join() : now, documents: rows.map(v => v ? [v.items, v.outer, v.pours].join() : now)};
   }
-  function open(refusal, {worker, follow = false} = {}) {
+  function open(refusal, {worker, follow = false, holding} = {}) {
     let session = null, told = null, scripts = 0;
     // The page edits on between two parts; half of one design and half of another is no design.
     function* checked(all, stands) {
@@ -63,7 +63,7 @@ globalThis.WaffleDesignSession = (() => {
         const files = WaffleLazy.loadedFiles(), now = state();
         if (session && same(told, now) && !again?.(scripts !== files.length)) return false;
         session?.close();
-        session = WaffleJobHost.open({init: () => parts(files), worker}); told = now; scripts = files.length;
+        session = WaffleJobHost.open({init: () => parts(files), worker, holding}); told = now; scripts = files.length;
         return true;
       },
       run(kind, input) { if (!session) throw Error("The design's worker is closed."); return session.run(kind, input); },

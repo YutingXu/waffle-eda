@@ -3,12 +3,13 @@
 const assert=require("node:assert/strict");
 const messages=[];
 let clock=0, onRun=null, onPost=null, terminated=0, held=null; // held: the replies wait here while it is a list
-// The client's wait before it lets an unused worker go is held here and run by hand: {fn, ms} while it is set.
+// The wait before unused workers are let go (holdings-host.js) is held here and run by hand: {fn, ms} while it is set.
 const wait=globalThis.setTimeout, stop=globalThis.clearTimeout;
 let idleWait=null;
-globalThis.setTimeout=(fn,ms,...rest)=>ms===30000 ? idleWait={fn,ms} : wait(fn,ms,...rest);
+globalThis.setTimeout=(fn,ms,...rest)=>ms>20000 && ms<=30000 ? idleWait={fn,ms} : wait(fn,ms,...rest);
 globalThis.clearTimeout=timer=>{if (timer && timer===idleWait) idleWait=null;else stop(timer);};
-const elapse=()=>{const {fn}=idleWait;idleWait=null;fn();};
+const elapse=()=>{const held=idleWait;idleWait=null;clock+=30000;held?.fn();};
+const shown=(listeners,project={})=>{WaffleHoldings.shown(project);listeners.replace();};   // as the editor shows another project
 Object.defineProperty(globalThis,"performance",{configurable:true,value:{now:()=>clock+=4}});
 globalThis.WaffleWorkerPool={start: file => WaffleWorkerPool.script(file), script() {
   return {terminate() {terminated++;},postMessage(packet) {
@@ -240,36 +241,40 @@ require("../support/async-suite.cjs")(async()=>{
   }
   // A worker nobody has asked for 30 s is let go with its copy of the design; the next request sends it all again.
   {
+    elapse();   // (those of the hosts above)
     const h=host();
     await run(h);
     messages.length=0;terminated=0;
-    assert.ok(idleWait,"the wait starts when the last request ends");
+    assert.ok(idleWait,"somebody waits");
     const again=run(h);
-    assert.equal(idleWait,null,"a request ends the wait");
+    elapse();
+    assert.equal(terminated,0,"one that was asked something stays");
     await again;
     assert.deepEqual(messages.map(m=>m.type),["run"]);
+    clock+=20000;
+    await run(h);
+    clock+=20000;WaffleHoldings.look(clock);
+    assert.equal(terminated,0,"the time counts from the last request");
+    messages.length=0;
     elapse();
     assert.equal(terminated,1);
     messages.length=0;
     await run(h);
     assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
-    // The wait starts with the last of several requests, and not for a worker that is already gone.
+    // The time starts with the last of several requests. Another project shown lets go at once.
     const gone=new AbortController(), cancelled=stopped(run(h,gone)), kept=run(h);
     gone.abort();
-    assert.equal(idleWait,null);
     await kept;
     assert.equal(await cancelled,"AbortError");
-    assert.ok(idleWait);
     const listeners={}, replaced=Object.assign(host(),{on:(name,fn)=>{listeners[name]=fn;}});
-    idleWait=null;
     const lost=stopped(run(replaced));
-    listeners.replace();
+    shown(listeners,h.project());
     assert.equal(await lost,"AbortError");
-    assert.equal(idleWait,null);
     await run(replaced);
-    listeners.replace();
-    assert.equal(idleWait,null,"nor after the project closed");
-    await run(h);
+    terminated=0;
+    shown(listeners,h.project());
+    assert.equal(terminated,1);
+    assert.deepEqual(WaffleHoldings.list().map(x=>x.id),["design-worker"],"that of the project shown stays");
     // A palette warm that waits for its delay keeps the worker it is about to use.
     terminated=0;
     const doc=Object.assign(h.project().documents[0],{kind:"pcb"});
@@ -277,7 +282,7 @@ require("../support/async-suite.cjs")(async()=>{
     WaffleDesignWorker.warm(h,"doc",{delayMs:5000});
     elapse();
     assert.equal(terminated,0);
-    assert.ok(idleWait,"the wait starts again");
+    assert.ok(idleWait,"somebody waits still");
     WaffleDesignWorker.cancelWarm(h);
     elapse();
     assert.equal(terminated,1);
@@ -295,12 +300,12 @@ require("../support/async-suite.cjs")(async()=>{
     const dropped=new AbortController(), unsent=stopped(run(h,dropped));
     dropped.abort();
     assert.equal(await unsent,"AbortError");
-    if (idleWait) elapse();
+    elapse();
     assert.equal(await run(h),first,"also after a worker that never had the whole design");
     elapse();revision=2;
     const second=await run(h);
     assert.ok(second>first);
-    elapse();listeners.replace();
+    elapse();shown(listeners);
     assert.ok(await run(h)>second);
     // What is kept for that lets a closed project go. (Node alone can collect at will.)
     const gc=(()=>{try {require("v8").setFlagsFromString("--expose-gc");return require("vm").runInNewContext("gc");} catch {return null;}})();

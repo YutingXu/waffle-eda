@@ -1010,6 +1010,8 @@ declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium read
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
 declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleHoldings: WaffleGen<"WaffleHoldings">; // app/kernel/holdings/holdings.js
+declare var WaffleHoldingsHost: WaffleGen<"WaffleHoldingsHost">; // app/shell/loader-workers/holdings-host.js
 declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
 declare var WaffleFollow: WaffleGen<"WaffleFollow">; // app/kernel/jobs/follow.js
 declare var WaffleFollowHost: WaffleGen<"WaffleFollowHost">; // app/shell/workbench/follow-host.js

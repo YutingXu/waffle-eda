@@ -673,13 +673,13 @@ async function main() {
   }
   // The refill worker stays warm between edits while live pours are on and its board is in view
   // (the client's idle timer asks; tests/checks/drc-worker-mirror.cjs covers the timer).
-  assert.equal(P._internal.keepRefillWorker(),true,"live pours on a mirrored board keep the refill worker");
+  assert.equal(P._internal.refillWorkerNeeded(),true,"live pours on a mirrored board keep the refill worker");
   {
     const power = globalThis.WafflePower;
     globalThis.WafflePower = {...power, efficient:() => true};
-    assert.equal(P._internal.keepRefillWorker(),false,"energy saving lets it retire");
+    assert.equal(P._internal.refillWorkerNeeded(),false,"energy saving lets it retire");
     globalThis.WafflePower = {...power, visible:() => false};
-    assert.equal(P._internal.keepRefillWorker(),false,"a hidden editor lets it retire");
+    assert.equal(P._internal.refillWorkerNeeded(),false,"a hidden editor lets it retire");
     globalThis.WafflePower = power;
   }
 

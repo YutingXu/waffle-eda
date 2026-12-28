@@ -1,16 +1,18 @@
 "use strict";
 if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
 if (!globalThis.WaffleFaults && typeof require === "function") require("../../kernel/faults/faults.js");
+if (!globalThis.WaffleHoldingsHost && typeof require === "function") require("./holdings-host.js");
 // Runs a job of WaffleJobs for the page: a worker of its own, used for all its requests. The page itself never
 // computes a request; when no worker can start or it dies twice, the job fails and says so.
 //   run(kind, input, {key, cause, revision}) -> {id, done, cancel(), subscribe(fn(progress)) -> stop()}
 //   done resolves to {value, revision}, the revision being the one given at the start; error.cancelled marks a cancel
 //   ask(kind, input, {signal, progress(detail)}) -> the value of one run, which signal cancels. progress hears what
 //   the worker says; what it throws ends the run
-//   open({init, worker}) -> {run, fresh(), close()}   a session, in the kinds' own worker unless one is given: its runs share one worker, which is kept between them. A run
+//   open({init, worker, holding}) -> {run, fresh(), close()}   a session, in the kinds' own worker unless one is given: its runs share one worker, which is kept between them. A run
 //   ends the one before it. init() gives the parts of what every run reads (an iterable), sent to each new worker of
 //   the session before its first request; it hears how long, in ms, sending the last part took. fresh() ends the kept
-//   worker, so that the next run starts a new one; close() ends the session, its run too.
+//   worker, so that the next run starts a new one; close() ends the session, its run too. holding: {id, owner, of,
+//   bytes}, for WaffleHoldings.
 // A kind's worker is {source() -> text or nothing, file}, one of the two at least, or {make() -> a worker that is not the
 // page's own, such as an extension's in its sandbox}, and may say for all kinds that have it:
 //   most        how many run at once (all): the next jobs wait their turn. Read whenever one begins or ends
@@ -26,13 +28,9 @@ if (!globalThis.WaffleFaults && typeof require === "function") require("../../ke
 // an input that is large and can be had again, give a function() -> {job, transfer}, or a promise of it: it is called for
 // each ask, and what it throws ends the job. The page then holds no copy while the worker works.
 //   lasting({service, start, restore, ...})   the one worker of a service that holds state: below
-//   lastings() -> [{id, owner, recovery, state, holds, running, used, letGo()}]   those that were used and not closed.
-//   holds: it has a worker, or one is starting. used: when it was last asked something or answered (Date.now()).
-//   letGo() ends a worker at rest and says whether it did: one that runs is left alone, and so is a "replay" one, whose
-//   owner would have to give it everything again. The next request starts another; a failed service stays failed
 // A job's error has code "worker-not-started", "worker-lost" (twice) or "worker-silent" when that is why it failed.
 globalThis.WaffleJobHost = (() => {
-  const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace;
+  const J = globalThis.WaffleJobs, T = globalThis.WaffleTrace, {hold} = globalThis.WaffleHoldingsHost, now = () => globalThis.performance.now();
   const SECOND_WAY = 4000, GIVE_UP = 15000; // ms: when to try the packaged file beside a silent start, and when to stop waiting
   const stopped = (run, why) => "The " + run.words.name + " stopped: its background worker " + why + ". Nothing was changed. Try again.";
   // homes: where the runs of one worker, or of one session, get their workers. idle: each kept one and its timer.
@@ -225,8 +223,8 @@ globalThis.WaffleJobHost = (() => {
     catch (error) { throw fault || (error.cancelled ? cancelled() : error); }
     finally { signal?.removeEventListener("abort", job.cancel); }
   }
-  function open({init, worker} = {}) {
-    const own = home({idleMs: Infinity}, init);
+  function open({init, worker, holding} = {}) {
+    const own = home({idleMs: Infinity}, init), held = holding && hold({...holding, busy: () => !!own.busy});
     let current = null;
     const fresh = () => { for (const worker of own.idle.keys()) letGo(own, worker); };
     return Object.freeze({
@@ -237,7 +235,7 @@ globalThis.WaffleJobHost = (() => {
         return mine;
       },
       fresh,
-      close() { own.idleMs = 0; current?.cancel(); fresh(); }
+      close() { own.idleMs = 0; current?.cancel(); fresh(); held?.end(); }
     });
   }
   /** Work of the page around its jobs, under the one handle that a dialog shows: the same as run() gives. Cancel ends
@@ -267,7 +265,6 @@ globalThis.WaffleJobHost = (() => {
       subscribe(fn) { if (over) return () => {}; watching.add(fn); if (progress) fn(progress); return () => watching.delete(fn); }
     });
   }
-  const lastings = new Set();
   /** One worker that is kept for what it holds, and replaced when it is lost: a service of WaffleFaults, which says
    *  whether it is started again. What waited is asked again then, each request alone, so that one which loses its worker
    *  again is known: it is given up, and the others go on.
@@ -286,26 +283,34 @@ globalThis.WaffleJobHost = (() => {
    *    told(...args)    this request only tells the worker what its owner knows: lost, it is done
    *    silenceMs(begun, ...args)   how long this request may go without an answer (0: for ever). Then it fails, and is
    *                 not asked again: it would most likely hang again
-   *    idleMs, keep()   a worker that nothing was asked of for so long is let go, unless keep() says no
+   *    holding      what it holds, for WaffleHoldings: {of(), bytes(), needed()}. By its rule it is let go, and the next
+   *                 request starts another. One that is replayed is not: its owner would have to give it everything again
    *    busy()       it works on something its owner sent beside the requests, and says with used() when that has ended
    *    revision()   the design's, for the record of failures
    *  -> {run(...args) -> promise with drop(error), which gives the request up; open() starts the worker ahead of its
    *      first request; close(error) ends it with all that waits: the next request begins anew; retry(); used(); state} */
-  function lasting({service, subject, start, restore = () => null, told = () => false, silenceMs = () => 0, idleMs = Infinity, keep = () => false, busy = () => false, revision}) {
+  function lasting({service, subject, start, restore = () => null, told = () => false, silenceMs = () => 0, holding, busy = () => false, revision}) {
     const F = globalThis.WaffleFaults, requests = new Set(), coded = (text, code, cause) => Object.assign(Error(text, {cause}), {code});
-    let key = 0, io = null, stands = null, started = 0, renewing = null, idle = 0, why = null, next = null, dropped = null, asks = 0, at = 0;   // why, next, dropped: the last loss, what was decided, and the request given up then
+    let key = 0, io = null, stands = null, started = 0, renewing = null, held = null, cold = 0, why = null, next = null, dropped = null, asks = 0;   // why, next, dropped: the last loss, what was decided, and the request given up then
     const running = () => !!requests.size || !!renewing || busy();
-    const row = Object.freeze({id: service.id, owner: service.owner, recovery: service.recovery, get state() { return state(); },
-      get holds() { return !!io || !!renewing; }, get running() { return running(); }, get used() { return at; },
-      letGo() {
-        if (!io || running() || service.recovery === "replay") return false;
-        clearTimeout(idle); idle = 0; letGo();
-        return true;
-      }});
-    const state = () => key ? F.state(key) : "ready", used = () => { at = Date.now(); };
-    function begin() { used(); if (!key) { key = F.service(service); lastings.add(row); } }
-    function left(request) { clearTimeout(request.timer); const waited = requests.delete(request); if (waited) used(); rest(); return waited; }
-    function done(request, value) { if (left(request)) request.resolve(value); }
+    // It holds something from the start of a worker to its end. The first answer says what it takes to have it.
+    function stand(worker) {
+      if (io) held.end();
+      io = worker; stands = null;
+      if (!io) return;
+      cold = now();
+      held = hold({id: service.id, owner: service.owner, ...holding, busy: running, ...(service.recovery !== "replay" && {letGo})});
+    }
+    function letGo(why) { if (why === "left") close(); else end(); }
+    function end(error) { const was = io; stand(null); was?.close(error); }
+    const state = () => key ? F.state(key) : "ready", used = () => { if (io) held.used(); };
+    function begin() { key ||= F.service(service); }
+    function left(request) { clearTimeout(request.timer); const waited = requests.delete(request); if (waited) used(); return waited; }
+    function done(request, value) {
+      if (!left(request)) return;
+      if (io && cold) { held.built(now() - cold); cold = 0; }
+      request.resolve(value);
+    }
     function fail(request, error) { if (left(request)) request.reject(error); }
     const refused = request => coded(F.refused(key, request.id) + (why ? " " + why.message : ""), "service-failed", why);
     // (What a worker says counts for itself alone: one that was replaced may still have a word on its way.)
@@ -321,7 +326,7 @@ globalThis.WaffleJobHost = (() => {
     function gone(was, kind, error, silent) {
       if (was !== io) return;
       const asked = silent ? [silent] : renewing ? undefined : [...requests].filter(request => request.asked === was);
-      io = stands = null; why = error;
+      stand(null); why = error;
       next = F.lost(key, kind, revision?.(), asked);   // (before it is closed: what it held says which revision)
       dropped = next.do === "drop" ? asked[0] : null;
       for (const request of requests) {
@@ -351,8 +356,7 @@ globalThis.WaffleJobHost = (() => {
     }
     function send() {
       if (renewing || F.state(key) === "failed") return;
-      if (!requests.size) { rest(); return; }
-      clearTimeout(idle); idle = 0;
+      if (!requests.size) return;
       if (!stands) { renew(); return; }
       const alone = [...requests].some(request => F.suspect(key, request.id));
       for (const request of requests) {
@@ -381,7 +385,7 @@ globalThis.WaffleJobHost = (() => {
         fresh ||= launch();
         if (fresh.then) fresh = await fresh;
         if (renewing !== mine) { fresh?.close(); return; }
-        io = fresh;
+        if (io !== fresh) stand(fresh);
         const given = restore(io, started - 1), holds = given?.then ? await given : given;
         if (renewing !== mine) return;
         stands = holds || (() => null);
@@ -389,22 +393,23 @@ globalThis.WaffleJobHost = (() => {
       } catch (error) {
         if (renewing !== mine) return;
         if (io || !fresh?.run) next = F.lost(key, error?.code === "worker-lost" ? "crash" : "start", revision?.());   // (else gone has said so)
-        io = stands = null; why = error; fresh?.close?.();
+        stand(null); why = error; fresh?.close?.();
         for (const request of requests)
           if (told(...request.args)) done(request, true); else fail(request, next.do === "fail" ? refused(request) : error);
       }
       renewing = null;
       send();
     }
-    function rest() {
-      if (!io || idle || renewing || requests.size || idleMs === Infinity) return;
-      idle = setTimeout(() => { idle = 0; if (busy() || keep()) rest(); else letGo(); }, idleMs);
-      idle.unref?.();
+    function close(error = Object.assign(Error("The " + service.name + " was closed."), {name: "AbortError", cancelled: true})) {
+      renewing = null;
+      for (const request of requests) fail(request, error);
+      end(error);
+      if (key) F.close(key);
+      key = 0;
     }
-    function letGo(error) { const was = io; io = stands = null; was?.close(error); }
     return Object.freeze({
       get state() { return state(); }, used,
-      open() { if (!io) { begin(); io = launch(); } },
+      open() { if (!io) { begin(); stand(launch()); } },
       run(...args) {
         begin();
         const request = {args, ...(subject?.(...args) || {id: ++asks}), asked: null, timer: 0};
@@ -418,18 +423,10 @@ globalThis.WaffleJobHost = (() => {
           send();
         }});
       },
-      retry() { if (key) F.retry(key); },
-      close(error) {
-        renewing = null;
-        for (const request of requests) fail(request, error);
-        letGo(error);
-        clearTimeout(idle); idle = 0;   // (last: the end of a request starts it)
-        if (key) F.close(key);
-        key = 0; lastings.delete(row);
-      }
+      retry() { if (key) F.retry(key); }, close
     });
   }
   // Follow WaffleFaults from diagnostics even if job-host loaded before worker-pool.
   globalThis.WaffleDiagnostics?.follow?.(globalThis.WaffleFaults);
-  return Object.freeze({run, ask, open, task, lasting, lastings: () => [...lastings]});
+  return Object.freeze({run, ask, open, task, lasting});
 })();

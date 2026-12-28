@@ -11,14 +11,14 @@ globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleFaultNo
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lostError = () => Object.assign(Error("Out of memory"), {code: "worker-lost"});
-const said = promise => Promise.race([promise.then(value => value, error => error.code || error.message), pause(3000).then(() => "never ended")]);
+const said = promise => Promise.race([promise.then(value => value, error => error.code || error.name === "AbortError" && error.name || error.message), pause(3000).then(() => "never ended")]);
 
 // faults: what the next requests meet, in order: "dies" (with all that was asked), "hangs", "outdated", or an error's text.
 function make({recovery = "rebuild", restarts = 1, ...options} = {}) {
   const log = [], faults = [], ios = [];
   let blocked = 0, retried = 0;
   const service = {id: "test", owner: "test", recovery, restarts, name: "test check", says: "Tests stopped.", retried: () => retried++};
-  const worker = H.lasting({service, start(heard, lost) {
+  const worker = H.lasting({service, holding: {bytes: () => 1e6}, start(heard, lost) {
     if (blocked) { blocked--; throw Error("Workers are blocked."); }
     const n = ios.length + 1, waiting = new Set(), io = {alive: true, heard, lost, waiting,
       die() { io.alive = false; for (const reject of [...waiting]) reject(lostError()); waiting.clear(); },
@@ -88,7 +88,7 @@ require("../support/async-suite.cjs")(async () => {
     // itself is never asked twice, and what still waited is whole.
     for (const recovery of ["rebuild", "discard"]) {
       const got = [], rebuild = recovery === "rebuild"; let left = 1;
-      const worker = H.lasting({service: {id: "bytes", owner: "test", recovery, restarts: 1, name: "test check", says: "Stopped."}, start: () => ({close() {},
+      const worker = H.lasting({service: {id: "bytes", owner: "test", recovery, restarts: 1, name: "test check", says: "Stopped."}, holding: {bytes: () => 1e6}, start: () => ({close() {},
         async run(bytes) {
           const message = rebuild ? bytes.slice() : bytes, there = structuredClone(message, {transfer: [message.buffer]});
           got.push(there.join()); assert.equal(message.length, 0);
@@ -208,22 +208,26 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(alive(), 0);
     assert.equal(await said(worker.run("e")), "e!", "after a close the next request begins anew"); worker.close();
   }
-  { // An idle worker is let go after idleMs, unless something keeps it; the next request starts another.
-    let kept = true;
-    const {worker, ios, alive} = make({idleMs: 20, keep: () => kept});
-    await worker.run("a"); await pause(60);
-    assert.equal(alive(), 1); kept = false; await pause(60);
-    assert.equal(alive(), 0); assert.equal(worker.state, "ready");
-    assert.equal(await said(worker.run("b")), "b!"); assert.equal(ios.length, 2); worker.close();
-  }
-  { // Closed with a request under way, it leaves no idle timer: one would hold on to what the service was made for.
-    let asked = 0;
-    const {worker, faults} = make({idleMs: 20, keep: () => ++asked});
-    await worker.run("a"); faults.push("hangs");
-    const b = said(worker.run("b"));
-    await tick(); worker.close(Error("not wanted"));
-    assert.equal(await b, "not wanted"); await pause(60);
-    assert.equal(asked, 0);
+  { // What a worker holds is in the record of holdings for as long as it has one, and goes by its rule: never while
+    // something is asked of it or its owner says it is busy. That says nothing about failures; the next request starts another.
+    let busy = false, needed = true;
+    const one = {}, R = WaffleHoldings, {worker, faults, ios, alive} = make({busy: () => busy, holding: {bytes: () => 7, needed: () => needed, of: () => one}});
+    const list = () => R.list().map(x => [x.id, x.bytes, x.state].join()), later = () => { R.look(performance.now() + R.WARM); return alive(); };
+    assert.deepEqual(list(), []);
+    const a = worker.run("a"); assert.deepEqual(list(), ["test,7,busy"]); await a;
+    assert.deepEqual([list(), later()], [["test,7,needed"], 1]);
+    needed = false; busy = true; assert.deepEqual([list(), later()], [["test,7,busy"], 1]);
+    busy = false; const b = worker.run("b"); assert.equal(later(), 1, "one that was asked something stays"); await b;
+    assert.deepEqual([later(), list(), worker.state], [0, [], "ready"]);
+    faults.push("dies", "dies"); assert.equal(await said(worker.run("b")), "worker-stopped"); assert.equal(await said(worker.run("c")), "c!");
+    assert.deepEqual(list(), ["test,7,idle"], "a lost worker is not listed, the one that took its place is");
+    // Another project is shown: it goes with what waits. The next request begins anew.
+    faults.push("hangs"); const d = said(worker.run("d")), was = ios.length; await tick();
+    R.shown(one); assert.equal(alive(), 1); R.shown({}); assert.deepEqual([alive(), list(), await d], [0, [], "AbortError"]);
+    assert.equal(await said(worker.run("e")), "e!"); assert.equal(ios.length, was + 1); worker.close(); assert.deepEqual(list(), []);
+    // One that is replayed is listed, and only its owner ends it.
+    const kept = make({recovery: "replay", restarts: Infinity, holding: {bytes: () => 7, of: () => one}}); await kept.worker.run("a");
+    R.shown({}); R.look(1e12, 0); assert.deepEqual([kept.alive(), list()], [1, ["test,7,idle"]]); kept.worker.close(); assert.deepEqual(list(), []);
   }
   { // Asked alone after a loss and then given up, a request lets the next one be asked.
     const t = make(), {worker, log, faults} = t;
@@ -248,25 +252,6 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await Promise.race([b, pause(400).then(() => "still waiting")]), "worker-lost");
     } finally { stop = true; clearTimeout(timer); }
     await a; worker.close();
-  }
-  { // What holds a worker is listed, and one at rest can be let go from outside. That says nothing about failures.
-    let busy = false;
-    const {worker, faults, ios, alive} = make({busy: () => busy}), list = () => H.lastings().map(x => [x.id, x.owner, x.recovery, x.state, x.holds, x.running]);
-    assert.deepEqual(list(), [], "one that was never asked, or was closed, is not listed");
-    const from = Date.now(), a = worker.run("a"), [row] = H.lastings();
-    assert.deepEqual(list(), [["test", "test", "rebuild", "ready", true, true]]); assert.equal(row.letGo(), false, "one that runs is left alone");
-    await a; assert.ok(row.used >= from && row.used <= Date.now());
-    busy = true; assert.deepEqual([row.running, row.letGo(), alive()], [true, false, 1]);
-    busy = false; assert.deepEqual([row.running, row.letGo(), row.letGo(), row.holds, alive()], [false, true, false, false, 0]);
-    faults.push("dies", null, "dies"); assert.deepEqual(await Promise.all(["b", "b"].map(x => said(worker.run(x)))), ["worker-stopped", "b!"]);
-    faults.push("dies", null, "dies", "dies"); assert.deepEqual(await Promise.all(["b", "b"].map(x => said(worker.run(x)))), ["worker-stopped", "service-failed"]);
-    assert.deepEqual([row.letGo(), row.state, H.lastings().length], [false, "failed", 1]);
-    worker.close(); assert.deepEqual(list(), []);
-    faults.push("dies"); assert.equal(await said(worker.run("c")), "c!");
-    assert.equal(ios.length, 8);
-    const kept = make({recovery: "replay", restarts: Infinity}); await kept.worker.run("a");
-    assert.deepEqual(H.lastings().map(x => [x.recovery, x.letGo()]), [["rebuild", true], ["replay", false]]);
-    kept.worker.close(); worker.close();
   }
   console.warn = warn;
   console.log("lasting-worker: ok");
