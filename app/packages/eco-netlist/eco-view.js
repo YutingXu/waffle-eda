@@ -191,7 +191,10 @@ globalThis.WaffleECOView = (() => {
     const [arrangeLabel,arrangeBox]=check("Arrange new parts inside the board",pref("arrange",false),"After Execute, packs the added footprints inside the board outline (Tools › Component placement › Arrange within board), in the same undo step. Off: they wait beside the board, grouped by sheet.");
     if(!globalThis.WaffleArrange&&globalThis.WaffleLazy?.need)WaffleLazy.need("WaffleArrange").catch(()=>{});
     const bar=node("div",null,"eco-bar");
-    const route=node("span",null,"eco-route");route.append(source,node("span","→","eco-arrow"),target);
+    const route=node("span",null,"eco-route"),arrow=node("span","→","eco-arrow");
+    // The two lists stand in the direction of the update: what it reads, then what it changes.
+    const orderRoute=()=>{const [from,to]=direction==="pcb"?[source,target]:[target,source];if(route.firstChild!==from)route.append(from,arrow,to);};
+    orderRoute();
     // The direction is the tool's title; Swap direction turns it round.
     const swap=K.button("Swap direction",{variant:"quiet",size:"sm",run:()=>{direction=direction==="pcb"?"sch":"pcb";executed=false;compare();}});
     bar.append(route,swap);
@@ -635,6 +638,7 @@ globalThis.WaffleECOView = (() => {
     function draw(){
       const b=boards.find(x=>x.id===boardId);
       const nextTitle=settings?"Sync settings":direction==="sch"?"Update schematics from PCB":"Update PCB from schematics";
+      orderRoute();
       if(sctx){
         sctx.setTitle(nextTitle);
         sctx.setFooterHidden(settings);
