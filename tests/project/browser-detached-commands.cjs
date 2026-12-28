@@ -169,7 +169,7 @@ async function chosenThere(t, w) {
       await w.page.getByRole("menuitem", {name: /^Present from here/}).click();
     }],
     ["pptx.exportSlides", undefined, async () => {
-      await panel.getByRole("button", {name: "Export…", exact: true}).click();
+      await panel.getByRole("button", {name: "Export", exact: true}).click();
       await w.page.getByRole("menuitem", {name: "Export PowerPoint (.pptx)…"}).click();
     }],
     ["pptx.exportSlides", undefined, () => w.page.evaluate(() => [...document.querySelectorAll('.menubar .ext-menuitem')].find(b => b.textContent.startsWith("Slides (PowerPoint)")).click())],
