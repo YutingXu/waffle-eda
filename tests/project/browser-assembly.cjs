@@ -111,27 +111,46 @@ require("../support/async-suite.cjs")(async () => {
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.doc?.()?.kind === "pcb");
 
-    // ------------------------------------------------------------------ 1. Publish Interface without opening Assembly tab
+    // ------------------------------------------------------------------ 1. Publish Interface without opening Assembly tab (+ Blocker 3 regression: preserves original allContacts indices)
     const pubResult = await page.evaluate(async () => {
       const h = WaffleNavHost;
+      await WaffleLazy.need(["WaffleAssembly", "WaffleAssemblyDialogs"]);
+      const doc = h.doc();
+      const allContacts = WaffleAssembly.contacts(h.project(), doc.id, null);
+      // Pick a component whose pads are NOT at index 0 of allContacts to verify Blocker 3 fix!
+      const refs = [...new Set(allContacts.map(c => c.ref).filter(Boolean))];
+      const targetRef = refs.length > 1 ? refs[1] : refs[0];
+      const targetOwnerId = allContacts.find(c => c.ref === targetRef)?.ownerId;
+      const origSelected = h.selectedItems;
+      if (targetOwnerId) h.selectedItems = () => [{id: targetOwnerId}];
       const beforeKeys = Object.keys(h.project()).filter(k => k.startsWith("interface.")).length;
-      const p = WaffleLazy.need("WaffleAssemblyDialogs").then(D => D.publish(h));
+      const p = WaffleAssemblyDialogs.publish(h);
       await new Promise(r => setTimeout(r, 80));
       const dlg = document.querySelector("dialog[open]");
+      const nameVal = dlg?.querySelector("input[aria-label='Interface name']")?.value || "";
+      const hasSearch = !!dlg?.querySelector("input[type=search]");
       const okBtn = dlg?.querySelector("[data-variant=primary], footer button:last-child");
       const hasDlg = !!dlg;
       okBtn?.click();
       await p;
-      const afterKeys = Object.keys(h.project()).filter(k => k.startsWith("interface.")).length;
+      h.selectedItems = origSelected;
+      const afterKeyNames = Object.keys(h.project()).filter(k => k.startsWith("interface."));
+      const addedRow = h.project()[afterKeyNames[afterKeyNames.length - 1]];
+      const pickedOwners = [...new Set((addedRow?.contacts || []).map(c => c.ownerId))];
       h.act("undo");
       const undoneKeys = Object.keys(h.project()).filter(k => k.startsWith("interface.")).length;
-      return {hasDlg, beforeKeys, afterKeys, undoneKeys, tabOpen: globalThis.WaffleDocViews?.isOpen?.("assembly") || false};
+      return {hasDlg, beforeKeys, afterKeys: afterKeyNames.length, undoneKeys, tabOpen: globalThis.WaffleDocViews?.isOpen?.("assembly") || false, targetRef, targetOwnerId, nameVal, hasSearch, pickedOwners};
     });
     assert.equal(pubResult.hasDlg, true, "Publish interface dialog opened");
     assert.equal(pubResult.afterKeys, pubResult.beforeKeys + 1, "Publish interface added one interface row");
     assert.equal(pubResult.undoneKeys, pubResult.beforeKeys, "Undo reverted Publish interface in 1 step");
     assert.equal(pubResult.tabOpen, false, "Assembly tab did not open for Publish interface");
-    console.log("PASS 1. Publish Interface works from board editor in 1 undo step without opening Assembly tab");
+    assert.equal(pubResult.hasSearch, true, "Publish interface has pad search field");
+    if (pubResult.targetOwnerId) {
+      assert.equal(pubResult.nameVal, pubResult.targetRef, "Publish interface defaults name to selected component designator");
+      assert.deepEqual(pubResult.pickedOwners, [pubResult.targetOwnerId], "Publish interface pre-selected ONLY the selected component's pads (not index 0..k-1)");
+    }
+    console.log("PASS 1. Publish Interface preserves selected component pad indices, defaults name, has search/filter, and undoes in 1 step");
 
     // Install stand-in desktop WaffleHost exercising real WaffleAssemblySource + folderOpenChild + Format-2 worker decoding
     await page.evaluate(() => {
@@ -327,18 +346,22 @@ require("../support/async-suite.cjs")(async () => {
       const aside = document.querySelector(".asm-3d aside");
       const canvas = document.querySelector(".asm-3d canvas");
       return det.includes("Fit") && det.includes("Position")
-        && document.querySelectorAll(".asm-3d > .ui-toolbar").length === 1
+        && document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length === 1
         && aside && aside.style.display !== "none" && (aside.textContent || "").includes("No position")
         && canvas && canvas.width > 0;
     });
     const d3Check649 = await page.evaluate(() => ({
       toolbars: document.querySelectorAll(".asm-page[data-view='3d'] .ui-toolbar").length,
+      hoisted: document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length,
+      hasApart: !!document.querySelector(".asm-page[data-view='3d'] input[aria-label='Apart']"),
       canvas: !!document.querySelector(".asm-3d canvas"),
       noPosList: (document.querySelector(".asm-3d aside")?.textContent || "").includes("No position"),
       hasFitSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Fit"),
       hasPosSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Position")
     }));
     assert.equal(d3Check649.toolbars, 1, "Single unified 3D toolbar (no duplicate Clearance toolbar)");
+    assert.equal(d3Check649.hoisted, 1, "3D toolbar is hoisted into .asm-page[data-view='3d'] top row");
+    assert.equal(d3Check649.hasApart, true, "3D toolbar includes Apart exploded-view slider");
     assert.equal(d3Check649.canvas, true, "3D canvas rendered");
     assert.equal(d3Check649.noPosList, true, "Unplaced cards listed under No position");
     assert.equal(d3Check649.hasFitSection, true, "WaffleAssembly3D.sections Fit section mounted");
@@ -649,6 +672,45 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(undoCheck.after, "Renamed Bay");
     assert.equal(undoCheck.undone, undoCheck.orig, "Edit reverted in 1 undo step");
 
+    // P1-8 Regression: Cancelling Save ZIP in Release dialog MUST abort cleanly without freezing, pinning, or recording release!
+    await page.evaluate(() => {
+      window.__savedExportFn = WaffleNavHost.exportFile;
+      WaffleNavHost.exportFile = async () => false;
+    });
+    const cancelRelRun = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
+    cancelRelRun.catch(() => {});
+    await page.waitForSelector("dialog[open]");
+    await page.waitForFunction(() => {
+      const dlg = document.querySelector("dialog[open]");
+      return dlg && !(dlg.textContent || "").includes("Checking…");
+    });
+    // Expand progressive-disclosure "Pass with a reason…" inputs if present
+    const passBtnsCancel = page.locator("dialog[open] button", {hasText: "Pass with a reason…"});
+    while (await passBtnsCancel.count() > 0) await passBtnsCancel.first().click();
+    const cancelReasonInputs = page.locator("dialog[open] .asm-reason input");
+    for (let i = 0; i < await cancelReasonInputs.count(); i++) await cancelReasonInputs.nth(i).fill("Cancel test");
+    await page.waitForFunction(() => {
+      const btn = document.querySelector("dialog[open] [data-variant=primary]");
+      return btn && !btn.disabled && /Release/i.test(btn.textContent || "");
+    });
+    await page.locator("dialog[open] [data-variant=primary]").click();
+    await page.waitForTimeout(250);
+    const afterSaveCancel = await page.evaluate(() => {
+      WaffleNavHost.exportFile = window.__savedExportFn;
+      const p = WaffleNavHost.project();
+      return {
+        dlgStillOpen: !!document.querySelector("dialog[open]"),
+        releases: (p.releases || []).length,
+        locked: WaffleRevisionRecord.locked(p),
+        waivers: (p.waivers?.list || []).length
+      };
+    });
+    if (afterSaveCancel.dlgStillOpen) await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+    await cancelRelRun;
+    assert.equal(afterSaveCancel.releases, 0, "Cancelling Save ZIP did NOT record a release");
+    assert.equal(afterSaveCancel.locked, false, "Cancelling Save ZIP did NOT freeze the revision");
+    assert.equal(afterSaveCancel.waivers, 0, "Cancelling Save ZIP did NOT persist draft waivers");
+
     // Test real Release execution on Draft 649 WITH a real Format-2 host.designFiles(override)
     // (shared findings + draft waivers before freeze + finish + apply + checkWorkingRelease + .zip with .step)
     await page.evaluate(() => {
@@ -669,6 +731,8 @@ require("../support/async-suite.cjs")(async () => {
       const dlg = document.querySelector("dialog[open]");
       return dlg && !(dlg.textContent || "").includes("Checking…");
     });
+    const passBtns649 = page.locator("dialog[open] button", {hasText: "Pass with a reason…"});
+    while (await passBtns649.count() > 0) await passBtns649.first().click();
     const reasonInputs = page.locator("dialog[open] .asm-reason input");
     const reasonCount = await reasonInputs.count();
     for (let i = 0; i < reasonCount; i++) await reasonInputs.nth(i).fill("Verified spacing for prototype build");
@@ -745,9 +809,11 @@ require("../support/async-suite.cjs")(async () => {
       const dlg = document.querySelector("dialog[open]");
       return dlg && !(dlg.textContent || "").includes("Checking…") && (dlg.textContent || "").includes("Obsolete revisions");
     });
+    const obsPassBtns = page.locator("dialog[open] button", {hasText: "Pass with a reason…"});
+    while (await obsPassBtns.count() > 0) await obsPassBtns.first().click();
     const obsReasonInputs = page.locator("dialog[open] .asm-reason input");
     const obsReasonCount = await obsReasonInputs.count();
-    assert.ok(obsReasonCount >= 1, "Obsolete uninstalled child gate rendered waiver reason input");
+    assert.ok(obsReasonCount >= 1, "Obsolete uninstalled child gate rendered waiver reason input after clicking Pass with a reason…");
     for (let i = 0; i < obsReasonCount; i++) await obsReasonInputs.nth(i).fill("Obsolete uninstalled child accepted for Rev A");
     await page.waitForFunction(() => {
       const btn = document.querySelector("dialog[open] [data-variant=primary]");
@@ -911,10 +977,30 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(qtySeg2.text, "This build", "Second ArrowRight wrapped focus back to This build in Quantities");
     assert.equal(qtySeg2.checked, "true");
     assert.equal(qtySeg2.tabIndex, 0);
+
+    // Blocker 4 regression: Quantities -> Change numbers… opens lightweight Build numbers dialog (NOT Release) and updates tab.state.build!
+    {
+      await page.locator(".asm button", {hasText: "Change numbers…"}).click();
+      await page.waitForSelector("dialog[open]");
+      const bnTitle = await page.evaluate(() => document.querySelector("dialog[open] .ui-dialog-title, dialog[open] h2")?.textContent?.trim() || "");
+      assert.equal(bnTitle, "Build numbers", "Change numbers… opens lightweight Build numbers dialog instead of Release");
+      await page.locator("dialog[open] button[aria-label^='Increase ']").first().click();
+      await page.locator("dialog[open] [data-variant=primary]").click();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      const updatedBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
+      assert.ok(Array.isArray(updatedBuild) && updatedBuild.some(b => b.quantity === 2), "Build numbers updated tab.state.build directly: " + JSON.stringify(updatedBuild));
+      // Restore count back to 1 for clean screenshots
+      await page.evaluate(() => {
+        const tab = WaffleAssemblyUI.current();
+        tab.set({build: tab.state.productVariants.map(v => ({variant: v.id, quantity: 1}))});
+      });
+      await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities != null);
+    }
+
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 
-    // Select a ribbon cable (W1) -> verify laid-flat strip SVG renders inside compact 2-column .ui-cad-well & Edit… works (P1.4 & P1.5 & P3.2)
+    // Select a ribbon cable (W1) -> verify laid-flat strip SVG renders inside compact 2-column .ui-cad-well & Edit… works + Blocker 2 live cable preview!
     await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
     await page.locator(".asm .asm-side .ui-row", {hasText: "W1"}).click();
     await page.waitForSelector(".asm .asm-detail .asm-svg");
@@ -923,10 +1009,24 @@ require("../support/async-suite.cjs")(async () => {
       const wellW = well ? well.getBoundingClientRect().width : 0;
       const editBtn = [...document.querySelectorAll(".asm .asm-detail button")].find(b => b.textContent.trim() === "Edit…");
       editBtn?.click();
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setTimeout(r, 250));
       const dlg = document.querySelector("dialog[open]");
-      const alongVals = [...(dlg?.querySelectorAll("input[aria-label='Along']") || [])].map(i => i.value);
+      const lenVal = dlg?.querySelector("input[aria-label='Length']")?.value || "";
       const endConns = [...(dlg?.querySelectorAll("select[aria-label$='connector']") || [])].map(s => [...s.options].map(o => o.textContent));
+      const svgBefore = dlg?.querySelector(".asm-strip-well svg")?.textContent || "";
+      // Blocker 2: flip Pin 1 to "Other edge" and wait for real WaffleAssemblyCable live preview to update pin order & highlight faults!
+      const otherEdgeBtn = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "Other edge");
+      otherEdgeBtn?.click();
+      for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 30));
+        if ((dlg?.querySelector(".asm-strip-well svg")?.textContent || "") !== svgBefore) break;
+      }
+      const svgAfter = dlg?.querySelector(".asm-strip-well svg")?.textContent || "";
+      const faultLinesAfter = dlg?.querySelectorAll(".asm-strip-well svg [data-state='fault']").length || 0;
+      // Restore Pin 1 to "Marked edge" before saving rename
+      const markedEdgeBtn = [...(dlg?.querySelectorAll(".ui-segment") || [])].find(b => b.textContent.trim() === "Marked edge");
+      markedEdgeBtn?.click();
+      await new Promise(r => setTimeout(r, 80));
       const nameIn = dlg?.querySelector("input[aria-label='Run name']");
       if (nameIn) { nameIn.value = "W1-Edited"; nameIn.dispatchEvent(new Event("input", {bubbles: true})); }
       const saveBtn = dlg?.querySelector("[data-variant=primary]");
@@ -938,10 +1038,12 @@ require("../support/async-suite.cjs")(async () => {
       const cable = run ? tab.state.model.cables.get(run.cable) : null;
       const endsKept = cable?.ends?.map(e => ({along: e.along, face: e.face, stripe: e.stripe})) || [];
       WaffleNavHost.act("undo");
-      return {wellW, alongVals, endConns, closed, renamed: !!run, endsKept};
+      return {wellW, lenVal, endConns, svgBefore, svgAfter, faultLinesAfter, closed, renamed: !!run, endsKept};
     });
     assert.ok(stripAndEditCheck.wellW > 0 && stripAndEditCheck.wellW <= 400, "Cable strip well is compact (width=" + stripAndEditCheck.wellW + ")");
-    assert.ok(stripAndEditCheck.alongVals.every(v => v !== ""), "Edit cable run pre-populated Along values: " + JSON.stringify(stripAndEditCheck.alongVals));
+    assert.notEqual(stripAndEditCheck.lenVal, "", "Edit 2-end cable run pre-populated Length value");
+    assert.notEqual(stripAndEditCheck.svgAfter, stripAndEditCheck.svgBefore, "Blocker 2: flipping Pin 1 immediately updated live cable preview pin order");
+    assert.ok(stripAndEditCheck.faultLinesAfter > 0, "Blocker 2: flipped cable highlighted mismatches in red (faultLines=" + stripAndEditCheck.faultLinesAfter + ")");
     assert.ok(stripAndEditCheck.endConns.every(opts => opts.length > 0), "Sub-product connector selects populated in Edit connection: " + JSON.stringify(stripAndEditCheck.endConns));
     assert.equal(stripAndEditCheck.closed, true, "Editing cable run saved cleanly and closed dialog");
     assert.equal(stripAndEditCheck.renamed, true, "Cable run renamed cleanly via set_cable + connect_cable");
@@ -1029,6 +1131,10 @@ require("../support/async-suite.cjs")(async () => {
       const dlg = document.querySelector("dialog[open]");
       const text = dlg?.textContent || "";
       const orphanOpts = dlg ? dlg.querySelectorAll('[role="option"]').length : 0;
+      const checkDots = [...(dlg?.querySelectorAll(".asm-checks-list [role=listitem] .ui-dot") || [])].map(d => d.dataset.tone);
+      const firstWarnIdx = checkDots.indexOf("warning"), lastDangerIdx = checkDots.lastIndexOf("danger");
+      const hasPassBtn = [...(dlg?.querySelectorAll("button") || [])].some(b => b.textContent.trim() === "Pass with a reason…");
+      const hasProjectIcon = !!dlg?.querySelector("use[href='#i-project']");
       // Step all variant counts down to 0 -> primary Release button must be disabled with "Choose at least one product to build."
       for (const dec of dlg?.querySelectorAll("button[aria-label^='Decrease ']") || []) dec.click();
       await new Promise(r => setTimeout(r, 100));
@@ -1044,13 +1150,16 @@ require("../support/async-suite.cjs")(async () => {
       const labelAfter = dlg?.querySelector("[data-variant=primary]")?.textContent?.trim();
       const cancel = [...(dlg?.querySelectorAll("button") || [])].find(b => b.textContent.trim() === "Cancel");
       cancel?.click();
-      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build"), orphanOpts, zeroDisabled, zeroStatus, hadFreeze: !!freezeCb, labelBefore, labelAfter};
+      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build"), orphanOpts, firstWarnIdx, lastDangerIdx, hasPassBtn, hasProjectIcon, zeroDisabled, zeroStatus, hadFreeze: !!freezeCb, labelBefore, labelAfter};
     });
     await relPromise;
     assert.equal(releaseCheck.opened, true, "Release dialog opened on nested product");
     assert.equal(releaseCheck.hasWhole, true, "Release dialog shows Whole product tree");
     assert.equal(releaseCheck.hasBuild, true, "Release dialog shows Build steppers");
     assert.equal(releaseCheck.orphanOpts, 0, "Release dialog has zero bare role=option outside listbox");
+    assert.ok(releaseCheck.lastDangerIdx < 0 || releaseCheck.firstWarnIdx < 0 || releaseCheck.lastDangerIdx < releaseCheck.firstWarnIdx, "Blocker 4: blocking checks sort BEFORE warnings (" + JSON.stringify(releaseCheck) + ")");
+    assert.equal(releaseCheck.hasPassBtn, true, "Blocker 4: overridable failures use progressive disclosure Pass with a reason…");
+    assert.equal(releaseCheck.hasProjectIcon, true, "Blocker 4: Whole product tree uses project icon for sub-products");
     assert.equal(releaseCheck.zeroDisabled, true, "Release button disabled for 0-product build");
     assert.match(releaseCheck.zeroStatus, /at least one product/i, "0-product status prompts user");
     if (releaseCheck.hadFreeze) assert.notEqual(releaseCheck.labelBefore, releaseCheck.labelAfter, "Freeze checkbox updates primary Release label");
@@ -1107,19 +1216,28 @@ require("../support/async-suite.cjs")(async () => {
     await setTheme(page, "light");
     await shot(page, "18-narrow-overview-light");
     const narrowRects = await page.evaluate(() => {
+      const stage = document.querySelector(".asm-page[data-view=overview] .asm-stage")?.getBoundingClientRect();
       const det = document.querySelector(".asm-page[data-view=overview] .asm-detail")?.getBoundingClientRect();
       const side = document.querySelector(".asm .asm-side")?.getBoundingClientRect();
       const foot = document.querySelector(".asm .asm-foot")?.getBoundingClientRect();
-      const main = document.querySelector(".asm .asm-main")?.getBoundingClientRect();
+      const noticeH = document.querySelector(".asm .asm-notice")?.getBoundingClientRect()?.height || 0;
       return {
-        detBottom: det?.bottom || 0, sideTop: side?.top || 0, footTop: foot?.top || 0, mainBottom: main?.bottom || 0
+        stageH: stage?.height || 0, detBottom: det?.bottom || 0, sideTop: side?.top || 0, footTop: foot?.top || 0, noticeH
       };
     });
+    assert.ok(narrowRects.stageH >= 150, `Blocker 1: Narrow Overview stage height (${narrowRects.stageH}) stays usable (>= 150 px)`);
+    assert.equal(narrowRects.noticeH, 0, "Blocker 1 / M2: No persistent diagnostic banner stealing vertical height");
     assert.ok(narrowRects.detBottom <= narrowRects.sideTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-side top (${narrowRects.sideTop})`);
     assert.ok(narrowRects.detBottom <= narrowRects.footTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-foot top (${narrowRects.footTop})`);
     await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
     await page.waitForSelector(".asm-3d canvas");
     await page.waitForTimeout(150);
+    const narrow3DRects = await page.evaluate(() => ({
+      canvasH: document.querySelector(".asm-3d canvas")?.getBoundingClientRect()?.height || 0,
+      hoistedBar: document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length
+    }));
+    assert.ok(narrow3DRects.canvasH >= 150, `Blocker 1: Narrow 3D viewport height (${narrow3DRects.canvasH}) stays usable (>= 150 px)`);
+    assert.equal(narrow3DRects.hoistedBar, 1, "Blocker 1: 3D toolbar is hoisted above .asm-over");
     await setTheme(page, "dark");
     await shot(page, "19-narrow-3d-dark");
 

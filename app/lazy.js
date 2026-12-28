@@ -492,8 +492,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
   register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleUIKit", "WaffleAssemblyJobs"]});
   register("WaffleAssemblyVariantsView", {scripts: ["packages/assemblies/assembly-variants-view.js"], deps: ["WaffleUIKit"]});
-  register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleUIKit"]}, ["publish-interface"]);
-  register("WaffleAssemblyUI", {scripts: ["packages/assemblies/assembly-view.js", "packages/assemblies/assembly-ui.js"], css: ["packages/assemblies/assembly.css"], deps: ["WaffleAssemblySource", "WaffleAssemblyFace", "WaffleDocViews", "WaffleUIKit"]},
+  register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-release-dialog.js", "packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleUIKit"]}, ["publish-interface"]);
+  register("WaffleAssemblyUI", {scripts: ["packages/assemblies/assembly-overview.js", "packages/assemblies/assembly-view.js", "packages/assemblies/assembly-ui.js"], css: ["packages/assemblies/assembly.css"], deps: ["WaffleAssemblySource", "WaffleAssemblyFace", "WaffleDocViews", "WaffleUIKit"]},
     ["assembly", "assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"]);
   register("WaffleRevisionsUI", {scripts: ["packages/history-diff-merge/revisions-ui.js"], css: ["packages/history-diff-merge/revisions.css"], deps: ["WaffleRevisions", "WaffleVariants"]}, ["revisions", "revision-new", "revision-release", "revision-compare"]);
   on(["WaffleAutorouter"], "autoroute", "autoroute-all", "autoroute-area", "autoroute-component", "autoroute-connection", "autoroute-net", "fanout");

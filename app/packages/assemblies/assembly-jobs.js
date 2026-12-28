@@ -215,6 +215,81 @@ globalThis.WaffleAssemblyJobs = (() => {
     return {learned, kept, attached, failed};
   }
 
+  function boardSizeOf(doc) {
+    const pts = [];
+    if (Array.isArray(doc?.outline) && doc.outline.length >= 3) {
+      for (const p of doc.outline) if (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) pts.push([p[0], p[1]]);
+    }
+    if (pts.length < 3) {
+      for (const item of doc?.items || []) {
+        if (Number.isFinite(item?.x) && Number.isFinite(item?.y)) pts.push([item.x, item.y]);
+        else if (Array.isArray(item?.at) && Number.isFinite(item.at[0]) && Number.isFinite(item.at[1])) pts.push([item.at[0], item.at[1]]);
+      }
+    }
+    if (!pts.length) return {minX: 0, minY: 0, w: 60, h: 40, outline: null};
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const [x, y] of pts) {
+      if (x < minX) minX = x; if (y < minY) minY = y;
+      if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+    }
+    const pad = Array.isArray(doc?.outline) && doc.outline.length >= 3 ? 0 : 6;
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    const w = Math.max(8, Math.round((maxX - minX) * 100) / 100), h = Math.max(8, Math.round((maxY - minY) * 100) / 100);
+    const outline = Array.isArray(doc?.outline) && doc.outline.length >= 3
+      ? doc.outline.filter(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 64)
+        .map(([x, y]) => [Math.round((x - minX) * 100) / 100, Math.round((y - minY) * 100) / 100])
+      : null;
+    return {minX, minY, w, h, outline};
+  }
+  function boardGeom(project, pcbId, interfaces, contactsView, stated) {
+    const doc = project?.documents?.find(d => d.kind === "pcb" && d.id === pcbId);
+    const {minX, minY, w, h, outline} = boardSizeOf(doc);
+    const mask = doc?.stackup?.layers?.find?.(l => l?.type === "Solder Mask" && l.color)?.color || null;
+    const connectors = [];
+    for (const f of interfaces || []) {
+      const pads = [];
+      for (const c of f.contacts || []) {
+        const hits = contactsView?.of?.(c.ownerId) || [];
+        const match = c.terminal !== undefined ? hits.find(p => p.terminal === c.terminal) : hits[0];
+        if (match && Array.isArray(match.at) && Number.isFinite(match.at[0]) && Number.isFinite(match.at[1])) {
+          pads.push([Math.round((match.at[0] - minX) * 100) / 100, Math.round((match.at[1] - minY) * 100) / 100]);
+        }
+      }
+      if (!pads.length) { connectors.push({id: f.id, name: f.name, at: [w / 2, h], pads: []}); continue; }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [px, py] of pads) { if (px < x0) x0 = px; if (py < y0) y0 = py; if (px > x1) x1 = px; if (py > y1) y1 = py; }
+      connectors.push({id: f.id, name: f.name, at: [Math.round(((x0 + x1) / 2) * 100) / 100, Math.round(((y0 + y1) / 2) * 100) / 100], box: [x0, y0, x1, y1], pads: pads.slice(0, 48)});
+    }
+    const joints = {};
+    for (const s of stated || []) {
+      if (s?.statement?.kind === "joint" && s.face && Array.isArray(s.statement.states)) {
+        const [opens, at, play] = s.statement.states;
+        joints[s.face] = {opens, at, play};
+      }
+    }
+    return {size: [w, h], outline, mask, connectors, joints};
+  }
+  function reportLinks(view, report) {
+    const out = [];
+    for (const m of view.mates.values()) {
+      const mRows = (report?.rows || []).filter(r => r.mate === m.id);
+      const open = mRows.some(r => r.state === "open"), unk = mRows.some(r => r.state === "unknown");
+      out.push({kind: "mate", id: m.id, name: m.name, ends: [m.from, m.to], style: m.harness ? "harness" : "direct", via: m.harness?.name || "", pins: m.pins.length, state: open ? "open" : unk ? "unknown" : "joined", fault: open, internal: m.id.includes("/")});
+    }
+    for (const run of view.runs.values()) {
+      const c = view.cables.get(run.cable), wires = (report?.wires || []).filter(w => w.run === run.id);
+      const open = wires.some(w => w.state === "open"), unk = wires.some(w => w.state === "unknown");
+      out.push({kind: "run", id: run.id, name: run.name, ends: run.plugs.map(p => p.on), style: c?.kind || "ribbon", ways: c?.ways || 0, state: open ? "open" : unk ? "unknown" : "joined", fault: open, internal: run.id.includes("/")});
+    }
+    for (const l of view.loose || []) {
+      if (l.type === "run") {
+        const c = view.cables.get(l.row?.cable);
+        out.push({kind: "run", id: l.path, name: l.name, ends: (l.row?.plugs || []).map(p => p.on), style: c?.kind || "ribbon", ways: c?.ways || 0, state: "open", fault: true, loose: true, because: l.because, internal: l.path.includes("/")});
+      }
+    }
+    return out;
+  }
+
   const WORKS = {
     // ---- the children
     "assembly.begin": input => {
@@ -249,17 +324,38 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.choices": input => {
       const owner = childOf(input.key).owner, d = input.revision && design(input);
       return {...brief(owner), revisions: (owner.revisions || []).map(({id, root, letter, status, released, date}) => ({id, root, letter, status, released, date})),
-        ...(d && {boards: d.documents.filter(b => b.kind === "pcb").map(brief), variants: G.Waffle.variants.list(d).map(brief)})};
+        ...(d && {boards: d.documents.filter(b => b.kind === "pcb").map(b => { const g = boardSizeOf(b); return {...brief(b), size: [g.w, g.h], outline: g.outline}; }), variants: G.Waffle.variants.list(d).map(brief)})};
     },
     // {key, revision, pcb, variant} -> the contacts a board can publish (WaffleAssembly.contacts), also for the connector face
     "assembly.contacts": input => S().contacts(design(input), input.pcb, input.variant),
     // ---- the rows
     // variant, everywhere: of the product, null for the base design
-    // {product, variant} -> {report, missing, boards: [{instance: path, child: key, revision, variant, interfaces}]}
+    // {product, variant} -> {report, links, missing, boards: [{instance: path, child: key, revision, variant, interfaces, size, outline, mask, connectors, joints}]}
     "assembly.report": ({product, variant}) => {
       const view = S().open(product, children, {variant}), {selected, missing, flat: {model}} = view;
-      return {report: S().report(product, children, {variant}, view), missing, boards: [...selected.values()].map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key, pcb: s.board,
-        revision: s.revision && {id: s.revision.id, root: s.revision.root, letter: s.revision.letter}, variant: brief(s.variant), interfaces: s.interfaces}))};
+      const report = S().report(product, children, {variant}, view);
+      return {report, links: reportLinks(view, report), missing, boards: [...selected.values()].map(s => {
+        const inst = model.instances.get(s.path[0]), srcStated = inst ? view.faces.get(inst.source)?.stated : null;
+        const geom = boardGeom(s.project, s.board, s.interfaces, s.contacts, srcStated);
+        return {instance: s.path[0], child: model.places.get(s.path[0]).key, pcb: s.board,
+          revision: s.revision && {id: s.revision.id, root: s.revision.root, letter: s.revision.letter}, variant: brief(s.variant), interfaces: s.interfaces, ...geom};
+      })};
+    },
+    // {product, variant, edits} -> live preview of speculative connection/cable edits through real WaffleAssembly + WaffleAssemblyCable
+    "assembly.preview": ({product, variant, edits}) => {
+      const next = {...product};
+      const made = (edits || []).map(e => S().edit(next, e, children));
+      const report = S().report(next, children, {variant: variant ?? null});
+      const targetIds = new Set([
+        ...made.flatMap(m => m.keys || []).map(k => k.replace(/^assembly\./, "")),
+        ...(edits || []).flatMap(e => [e?.id, typeof e?.cable === "string" ? e.cable : null]).filter(Boolean)
+      ]);
+      for (const c of report.cables || []) if (targetIds.has(c.cable)) targetIds.add(c.run);
+      const wires = (report.wires || []).filter(w => targetIds.has(w.run));
+      const rows = (report.rows || []).filter(r => targetIds.has(r.mate));
+      const cables = (report.cables || []).filter(c => targetIds.has(c.run));
+      const findings = (report.findings || []).filter(f => targetIds.has(f.meta?.run) || targetIds.has(f.meta?.mate) || targetIds.has(f.meta?.cable) || (f.ends || []).some(e => targetIds.has(e?.run) || targetIds.has(e?.mate)));
+      return {wires, rows, cables, findings};
     },
     // {product, all} -> what each variant has of its own (WaffleAssemblyTree.table)
     "assembly.variants": ({product, all}) => tree().table(product, children, {all}),
@@ -287,6 +383,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // ---- where the boards stand
     "assembly.poses": ({product, variant}) => fit().poses(product, children, {variant}),
     "assembly.seat": ({product, variant, mate, instance, height}) => fit().seat(product, children, mate, {instance, height, variant}),
+    "assembly.proposeJoint": ({product, variant, end}) => fit().proposeJoint(product, children, end, {variant}),
     "assembly.clearance": ({product, variant}) => fit().clearance(product, children, {variant}),
     // {product, child, pcb, variant: of that board}
     "assembly.meshes": ({product, child, pcb, variant}) => fit().meshes(product, children, {child, pcb, variant}),
@@ -307,7 +404,7 @@ globalThis.WaffleAssemblyJobs = (() => {
   };
   function hold(keys, child) { children = tree().beside(children, keys.map(key => [key, child])); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
-  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes", "assembly.cableMeshes", "assembly.files"], STEP_WORK = ["assembly.step"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
+  const FIT = ["assembly.poses", "assembly.seat", "assembly.proposeJoint", "assembly.clearance", "assembly.meshes", "assembly.cableMeshes", "assembly.files"], STEP_WORK = ["assembly.step"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
   const needs = (work, input) => work === "assembly.wanted" ? [input?.use === "release" ? "assembly-release" : "assembly-fit"]
     : FIT.includes(work) ? ["assembly-fit"] : STEP_WORK.includes(work) ? ["assembly-step"] : BUILD.includes(work) ? ["assembly-release"] : [];
   function take({language, messages}) {

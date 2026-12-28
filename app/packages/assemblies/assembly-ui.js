@@ -175,7 +175,7 @@ globalThis.WaffleAssemblyUI = (() => {
       const p = host.project(), product = Jobs.given(p), variant = state.variant?.id ?? null, gen = modelGen;
       const ans = await reader.ask("assembly.report", {product, variant}, {signal: life.signal});
       if (life.signal.aborted || seq !== refreshSeq) return null;
-      put({report: ans.report, boards: ans.boards || [], missing: ans.missing || [], readAt: Date.now(), error: null});
+      put({report: ans.report, links: ans.links || [], boards: ans.boards || [], missing: ans.missing || [], readAt: Date.now(), error: null});
       await publishLive(ans.report, null, gen);
       if (life.signal.aborted || seq !== refreshSeq) return ans;
       if (state.view === "variants") void fetch("variants");
@@ -384,6 +384,7 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly-contacts": async tab => (await D()).contacts(tab, sourceId(tab)),
     "assembly-publish-connector": async tab => (await D()).contacts(tab, null),
     "assembly-locate": async tab => (await D()).locate(tab, sourceId(tab)),
+    "assembly-build-numbers": async tab => (await D()).changeBuildNumbers(tab),
     "assembly-release": async tab => (await D()).release(tab),
     "assembly-releases": async tab => (await D()).releases(tab)
   };

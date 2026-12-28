@@ -690,11 +690,12 @@ globalThis.WaffleAssemblyRelease = (() => {
     for (const {row} of cablesOf(reads)) (row.supply === "drawing" ? [{comment: Sheet.describe(row) + ", to drawing"}] : partsOf(row)).forEach((p, i) => put(row.name, i, p));
     return [...out.values()];
   }
-  // unchanged(): whether the product and every child are still what the release was made from. write(files) stores them. apply(edit) is the
-  // host's one edit, which calls apply below. Until then nothing of the project has changed. A build that was not written is never recorded.
+  // unchanged(): whether the product and every child are still what the release was made from. write(files) stores them
+  // (returning false cancels cleanly without recording). apply(edit) is the host's one edit, which calls apply below.
+  // Until then nothing of the project has changed. A build that was not written is never recorded.
   async function finish({files, edit}, {unchanged, write, apply}) {
     if (await unchanged() !== true) fail("The product or one of its boards changed while the release was made. Nothing was written. Release it again.");
-    await write(files);
+    if (await write(files) === false) return false;
     return apply(edit);
   }
   // The rows of the product that take a revision up, its draft waivers, its new revision, and the record. On a released revision there is only the record,

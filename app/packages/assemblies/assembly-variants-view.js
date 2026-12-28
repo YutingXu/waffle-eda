@@ -55,6 +55,45 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     return list;
   }
 
+  const revKeyOf = src => !src ? "" : src.revision === "working" ? "working" : (src.revision?.id || "");
+  const cacheKeyOf = src => src ? src.id + "@" + revKeyOf(src) : "";
+  const revLabel = s => !s ? "" : s.revision === "working" ? t("assembly.variants.working") : t("assembly.variants.rev", {letter: s.revision.letter || "?"});
+  const cleanCellText = text => typeof text === "string" && text.startsWith("Installed, ") ? text.slice("Installed, ".length) : text;
+
+  function buildDiffRows(row, rowData, variantId, model, vList) {
+    const stored = row.choices && Object.hasOwn(row.choices, variantId) ? row.choices[variantId] : null;
+    if (!stored) return [K.statusLine(t("assembly.variants.same"))];
+    const items = [];
+    if (Object.hasOwn(stored, "installed")) {
+      const baseInst = row.installed === false ? t("assembly.variants.not_installed") : t("assembly.variants.installed");
+      const nextInst = stored.installed === false ? t("assembly.variants.not_installed") : t("assembly.variants.installed");
+      items.push(K.propRow(t("assembly.variants.installed"), K.diff(baseInst, nextInst)));
+    }
+    if (Object.hasOwn(stored, "source")) {
+      const baseSrc = model.sources.get(row.source), nextSrc = model.sources.get(stored.source);
+      items.push(K.propRow(t("assembly.variants.revision"), K.diff(revLabel(baseSrc), revLabel(nextSrc))));
+    }
+    if (Object.hasOwn(stored, "variant")) {
+      const nameOf = vid => !vid ? t("assembly.variants.base") : (vList.find(v => v.id === vid)?.name || rowData.cells[variantId] || vid);
+      items.push(K.propRow(t("assembly.variants.variant"), K.diff(nameOf(row.variant), nameOf(stored.variant))));
+    }
+    if (Object.hasOwn(stored, "cable")) {
+      const bCab = model.cables.get(row.cable)?.name || "–", nCab = model.cables.get(stored.cable)?.name || "–";
+      items.push(K.propRow(t("assembly.variants.cable"), K.diff(bCab, nCab)));
+    }
+    if (Object.hasOwn(stored, "part")) {
+      const fmt = p => [p?.comment, p?.mpn].filter(Boolean).join(" ") || "–";
+      items.push(K.propRow(t("assembly.variants.part"), K.diff(fmt(row.part), fmt(stored.part))));
+    }
+    if (Object.hasOwn(stored, "quantity")) {
+      items.push(K.propRow(t("assembly.variants.quantity"), K.diff(String(row.quantity || 1), String(stored.quantity || 1))));
+    }
+    if (!items.length && rowData.cells[variantId] !== undefined) {
+      items.push(K.propRow(rowData.name, K.diff(rowData.base || t("assembly.variants.not_installed"), cleanCellText(rowData.cells[variantId]))));
+    }
+    return items.length ? items : [K.statusLine(t("assembly.variants.same"))];
+  }
+
   function buildDetail(tab, tableData, sel, choiceCache, loadChoicesFor) {
     const model = tab.state.model, rowData = tableData.rows.find(r => r.id === sel?.id);
     if (!rowData) return [K.statusLine(t("assembly.variants.pick"))];
@@ -77,39 +116,55 @@ globalThis.WaffleAssemblyVariantsView = (() => {
 
     const actions = stored && !readOnly ? [K.button(t("assembly.variants.as_base"), {size: "sm", variant: "quiet", run: () => chooseEdit(null)})] : [];
     const controls = [];
+    let vList = [];
 
     // Touching mates cannot be left out independently; everything else can.
     if (rowData.type !== "mate" || row.harness) {
-      const cb = K.checkbox(t("assembly.variants.installed"), {
+      const sw = K.switchRow(t("assembly.variants.installed"), {
         checked: isInstalled,
         disabled: readOnly,
+        hideLabel: true,
         onChange: checked => chooseEdit({installed: checked})
       });
-      controls.push(K.propRow(t("assembly.variants.installed"), cb));
+      controls.push(K.propRow(t("assembly.variants.installed"), sw));
     }
 
     if (rowData.type === "instance" && isInstalled) {
-      const src = model.sources.get(settled.source), choices = choiceCache.get(src?.id);
-      if (src && !choices) void loadChoicesFor(row.id);
-      const vList = choices?.variants || childVariants(tab, row);
-      const baseVarName = row.variant ? (vList.find(v => v.id === row.variant)?.name || row.variant) : t("assembly.variants.no_variant");
-      const opts = [["@base", t("assembly.variants.as_base_of", {name: baseVarName})], ["@none", t("assembly.variants.no_variant")], ...vList.map(v => [v.id, v.name])];
+      const src = model.sources.get(settled.source), cKey = cacheKeyOf(src), choices = choiceCache.get(cKey);
+      if (src && !choices) void loadChoicesFor(row.id, src);
+      vList = choices?.variants || childVariants(tab, row);
+      const baseVarName = row.variant ? (vList.find(v => v.id === row.variant)?.name || row.variant) : null;
+      const baseOptLabel = baseVarName ? t("assembly.variants.as_base_of", {name: baseVarName}) : t("assembly.variants.as_base");
+      const opts = [["@base", baseOptLabel], ["@none", t("assembly.variants.no_variant")], ...vList.map(v => [v.id, v.name])];
       const curVal = stored && Object.hasOwn(stored, "variant") ? (stored.variant === null ? "@none" : stored.variant) : "@base";
-      if (curVal !== "@base" && curVal !== "@none" && !opts.some(o => o[0] === curVal)) opts.push([curVal, rowData.cells[variantId] || curVal]);
+      if (curVal !== "@base" && curVal !== "@none" && !opts.some(o => o[0] === curVal)) opts.push([curVal, cleanCellText(rowData.cells[variantId]) || curVal]);
       const varSel = K.select(opts, {
         value: curVal, disabled: readOnly, label: t("assembly.variants.variant"),
         onChange: v => v === "@base" ? chooseEdit(undefined, ["variant"]) : chooseEdit({variant: v === "@none" ? null : v})
       });
       varSel.dataset.key = "var-sel";
       controls.push(K.propRow(t("assembly.variants.variant"), varSel));
-      const alts = sourcesFor(model, row);
-      if (alts.length > 1) {
-        const revLabel = s => s.revision === "working" ? t("assembly.variants.working") : t("assembly.variants.rev", {letter: s.revision.letter || "?"});
-        const revOpts = [["@base", t("assembly.variants.as_base_of", {name: revLabel(model.sources.get(row.source))})], ...alts.map(s => [s.id, revLabel(s)])];
-        const curRev = stored && Object.hasOwn(stored, "source") ? stored.source : "@base";
+      const alts = sourcesFor(model, row), childRevs = choices?.revisions || [];
+      if (alts.length > 1 || childRevs.length > 1) {
+        const revOpts = [["@base", t("assembly.variants.as_base_of", {name: revLabel(model.sources.get(row.source))})]];
+        if (alts.length > 1) {
+          for (const s of alts) revOpts.push(["src:" + s.id, revLabel(s)]);
+        } else {
+          for (const r of childRevs) revOpts.push(["rev:" + r.id, t("assembly.variants.rev", {letter: r.letter || "?"})]);
+          revOpts.push(["rev:working", t("assembly.variants.working")]);
+        }
+        const curRev = stored && Object.hasOwn(stored, "source")
+          ? (alts.length > 1 ? "src:" + stored.source : "rev:" + revKeyOf(model.sources.get(stored.source)))
+          : "@base";
         const revSel = K.select(revOpts, {
           value: curRev, disabled: readOnly, label: t("assembly.variants.revision"),
-          onChange: v => v === "@base" ? chooseEdit(undefined, ["source"]) : chooseEdit({source: v})
+          onChange: v => {
+            if (v === "@base") return void chooseEdit(undefined, ["source"]);
+            if (v.startsWith("src:")) return void chooseEdit({source: v.slice(4)});
+            const rid = v.slice(4);
+            const target = rid === "working" ? "working" : childRevs.find(r => r.id === rid);
+            if (target) void chooseEdit({revision: target === "working" ? "working" : {id: target.id, root: target.root, letter: target.letter}});
+          }
         });
         revSel.dataset.key = "rev-sel";
         controls.push(K.propRow(t("assembly.variants.revision"), revSel));
@@ -139,9 +194,7 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     }
 
     const left = K.section(title, {actions}, ...controls);
-    const cellText = rowData.cells[variantId];
-    const right = K.section(t("assembly.variants.against"), {},
-      cellText === undefined ? K.statusLine(t("assembly.variants.same")) : K.propRow(rowData.name, K.diff(rowData.base || t("assembly.variants.not_installed"), cellText)));
+    const right = K.section(t("assembly.variants.against"), {}, ...buildDiffRows(row, rowData, variantId, model, vList));
     const cols = K.el("div", "asm-cols");
     cols.append(left, right);
     return [cols];
@@ -164,21 +217,23 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     root.append(bar, split);
     el.append(root);
 
-    let mode = "all", sel = null;
+    let mode = "all", sel = null, lastReadAt = tab.state.readAt;
     const choiceCache = new Map(), choiceInflight = new Set();
     const keepDetail = G.WaffleEditorKeys.handsBack(detail);
 
-    async function loadChoicesFor(instId) {
-      const inst = tab.state.model.instances.get(instId), src = inst && tab.state.model.sources.get(inst.source);
-      if (!src || choiceCache.has(src.id) || choiceInflight.has(src.id)) return;
-      const key = tab.state.boards.find(x => x.instance === instId)?.child || tab.sourceKey(src);
+    async function loadChoicesFor(instId, explicitSrc = null) {
+      const inst = tab.state.model.instances.get(instId);
+      const src = explicitSrc || (inst && tab.state.model.sources.get(inst.source));
+      const cKey = cacheKeyOf(src);
+      if (!src || choiceCache.has(cKey) || choiceInflight.has(cKey)) return;
+      const key = tab.sourceKey(src) || tab.state.boards.find(x => x.instance === instId)?.child;
       if (!key) return;
-      choiceInflight.add(src.id);
+      choiceInflight.add(cKey);
       try {
         const res = await tab.reader.ask("assembly.choices", {key, revision: src.revision}, {signal: tab.signal});
-        if (!tab.signal.aborted) { choiceCache.set(src.id, res); paintDetail(); }
+        if (!tab.signal.aborted) { choiceCache.set(cKey, res); paintDetail(); }
       } catch { /* silent: probe */ }
-      finally { choiceInflight.delete(src.id); }
+      finally { choiceInflight.delete(cKey); }
     }
 
     function paintDetail() {
@@ -193,11 +248,17 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     function selectCell(rowData, variantId) {
       sel = {id: rowData.id, variant: variantId};
       tab.choose({kind: rowData.type, id: rowData.id});
-      if (rowData.type === "instance") void loadChoicesFor(rowData.id);
+      if (rowData.type === "instance") {
+        const row = tab.state.model.instances.get(rowData.id);
+        const settled = row && variantId ? tab.rows.settled(row, variantId) : row;
+        const src = settled ? tab.state.model.sources.get(settled.source) : null;
+        void loadChoicesFor(rowData.id, src);
+      }
       paint();
     }
 
     function paint() {
+      if (tab.state.readAt !== lastReadAt) { lastReadAt = tab.state.readAt; choiceCache.clear(); }
       const data = tab.state.variants;
       if (!data) {
         bar.replaceChildren(K.statusLine(t("assembly.variants.loading")));
@@ -225,11 +286,13 @@ globalThis.WaffleAssemblyVariantsView = (() => {
           tr.append(K.el("td", null, rowData.name));
           varCols.forEach((vid, colIdx) => {
             const isBase = vid === null;
-            const val = isBase ? (rowData.base || t("assembly.variants.not_installed")) : (rowData.cells[vid] ?? "");
+            const rawVal = isBase ? (rowData.base || t("assembly.variants.not_installed")) : (rowData.cells[vid] ?? "");
+            const val = isBase ? rawVal : cleanCellText(rawVal);
             const cls = isBase
               ? (rowData.base === t("assembly.variants.not_installed") ? "asm-base-out" : null)
               : (rowData.cells[vid] === t("assembly.variants.not_installed") ? "asm-out-cell" : null);
             const td = K.el("td", cls, val);
+            if (val) td.title = val;
             const isSel = sel?.id === rowData.id && sel?.variant === vid;
             const isDefaultFocus = !hasSelInRows && rowIdx === 0 && colIdx === 0;
             td.tabIndex = isSel || isDefaultFocus ? 0 : -1;
@@ -271,7 +334,7 @@ globalThis.WaffleAssemblyVariantsView = (() => {
     }
 
     const stop = tab.on(names => {
-      if (names.has("variants") || names.has("model") || names.has("boards") || names.has("variant")) paint();
+      if (names.has("variants") || names.has("model") || names.has("boards") || names.has("variant") || names.has("readAt")) paint();
     });
     paint();
     if (!tab.state.variants) void tab.ensure("variants");

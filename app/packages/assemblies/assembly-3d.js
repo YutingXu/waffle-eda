@@ -12,6 +12,7 @@ globalThis.WaffleAssembly3D = (() => {
     "assembly.3d.toolbar": "3D view",
     "assembly.3d.top": "Top",
     "assembly.3d.bottom": "Bottom",
+    "assembly.3d.apart": "Apart",
     "assembly.3d.clearance": "Clearance",
     "assembly.3d.clearanceUnit": "mm",
     "assembly.3d.severity": "Clearance severity",
@@ -174,7 +175,7 @@ globalThis.WaffleAssembly3D = (() => {
     return out;
   }
 
-  // Filter raw fit findings through cached WaffleChecks findings (falling back to WaffleWaivers when run standalone).
+  // Filter raw fit findings through cached WaffleChecks findings (falling back when run standalone in unit tests).
   function activeFitFindings(tab) {
     const rawList = tab.state.fit?.findings || [];
     if (!rawList.length) return [];
@@ -185,15 +186,7 @@ globalThis.WaffleAssembly3D = (() => {
       if (rawList.every(f => activeKeys.has(f.key) || waivedKeys.has(f.key))) {
         return rawList.filter(f => activeKeys.has(f.key));
       }
-    }
-    const project = tab.host?.project?.(), W = G.WaffleWaivers, AF = G.WaffleAssemblyFindings;
-    if (W && AF && project) {
-      const adapted = [], byFinding = new Map(), rest = [];
-      for (const raw of rawList) {
-        const v = AF.finding(raw);
-        if (v) { adapted.push(v); byFinding.set(v, raw); } else rest.push(raw);
-      }
-      if (adapted.length) return [...W.match(project, adapted).active.map(v => byFinding.get(v)), ...rest];
+      if (waivedKeys.size) return rawList.filter(f => !waivedKeys.has(f.key));
     }
     return rawList;
   }
@@ -260,7 +253,7 @@ globalThis.WaffleAssembly3D = (() => {
   async function loadCablesAndParts(tab, product, variant) {
     let parts = [];
     try {
-      const res = await tab.reader.ask("assembly.cableMeshes", {product, variant});
+      const res = await tab.reader.ask("assembly.cableMeshes", {product, variant}, {signal: tab.signal});
       if (Array.isArray(res?.parts)) parts = res.parts;
     } catch { parts = []; } // silent: probe. Older stand-in reader without cableMeshes falls back cleanly.
     const hasHarness = [...(tab.state.model?.mates?.values() || [])].some(m => m.harness);
@@ -312,12 +305,13 @@ globalThis.WaffleAssembly3D = (() => {
       const onName = pose.on ? (model.instances.get(pose.on.instance)?.name || pose.on.instance) : t("assembly.3d.origin");
       rows.push(K.propRow(t("assembly.3d.on"), onName));
       const numRow = (label, vec, unit, key) => {
-        const wrap = K.el("div"); wrap.style.display = "flex"; wrap.style.gap = "4px";
+        const wrap = K.el("div", "asm-vec3");
         vec.forEach((v, idx) => {
           const axis = ["X", "Y", "Z"][idx];
-          const f = K.field({type: "number", value: String(v ?? 0), unit, disabled: readOnly, label: label + " " + axis});
+          const f = K.field({type: "number", value: String(v ?? 0), unit: idx === 2 ? unit : undefined, disabled: readOnly, label: label + " " + axis});
           const inp = f.querySelector("input") || f;
           inp.dataset.key = `${key}-${axis}`;
+          inp.placeholder = axis;
           inp.addEventListener("change", () => {
             const val = Number(inp.value);
             if (!Number.isFinite(val)) return;
@@ -338,16 +332,17 @@ globalThis.WaffleAssembly3D = (() => {
       const hField = K.field({type: "number", value: "", unit: "mm", placeholder: "0", disabled: readOnly, label: t("assembly.3d.height"), onInput: v => { seatHeight = v; }});
       const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: async () => {
         try {
+          const session = G.WaffleProjectSession.capture(tab.host, {revision: true});
           const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
           const h = seatHeight.trim() === "" ? undefined : Number(seatHeight);
           const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(Number.isFinite(h) && {height: h})}, {signal: tab.signal});
-          if (tab.signal?.aborted) return;
+          if (tab.signal?.aborted || !session()) return;
           await applyPose(nextPose);
         } catch (err) {
           if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err));
         }
       }});
-      const seatBox = K.el("div"); seatBox.style.display = "flex"; seatBox.style.gap = "4px"; seatBox.style.alignItems = "center";
+      const seatBox = K.el("div", "asm-seat-row");
       seatBox.append(sel, hField, seatBtn);
       rows.push(K.propRow(t("assembly.3d.seatFrom"), seatBox));
     }
@@ -356,10 +351,11 @@ globalThis.WaffleAssembly3D = (() => {
 
   function sections(tab, instance) {
     if (!tab || !instance) return [];
-    const K = G.WaffleUIKit, out = [fitSection(K, tab, instance)];
-    const pos = positionSection(K, tab, instance);
-    if (pos) out.push(pos);
-    return out;
+    const K = G.WaffleUIKit, fit = fitSection(K, tab, instance), pos = positionSection(K, tab, instance);
+    if (!pos) return [fit];
+    const cols = K.el("div", "asm-cols");
+    cols.append(pos, fit);
+    return [cols];
   }
 
   // ------------------------------------------------------------------ viewer helpers
@@ -379,13 +375,16 @@ globalThis.WaffleAssembly3D = (() => {
       ["fatal", t("assembly.3d.sev.fatal")], ["error", t("assembly.3d.sev.error")], ["warning", t("assembly.3d.sev.warning")],
       ["hint", t("assembly.3d.sev.hint")], ["off", t("assembly.3d.sev.off")]
     ], {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
+    const apartCtrl = K.slider({value: 0, min: 0, max: 100, step: 2, label: t("assembly.3d.apart"), onInput: v => actions.apart?.(v / 100)});
+    apartCtrl.classList?.add("asm-apart-slider");
     const statusBadge = K.el("span"); statusBadge.style.display = "flex"; statusBadge.style.gap = "6px"; statusBadge.style.alignItems = "center";
     const clearanceCtrl = K.toolbarField ? [K.toolbarField(t("assembly.3d.clearance"), gapField)] : [K.el("span", null, t("assembly.3d.clearance")), gapField];
+    const apartField = K.toolbarField ? [K.toolbarField(t("assembly.3d.apart"), apartCtrl)] : [K.el("span", null, t("assembly.3d.apart")), apartCtrl];
     const bar = K.toolbar([
       K.button(t("assembly.3d.fit"), {variant: "quiet", size: "sm", run: actions.fit}),
       K.button(t("assembly.3d.top"), {variant: "quiet", size: "sm", run: actions.top}),
       K.button(t("assembly.3d.bottom"), {variant: "quiet", size: "sm", run: actions.bottom}),
-      "|", ...clearanceCtrl, sevSelect, "->", statusBadge
+      "|", ...apartField, "|", ...clearanceCtrl, sevSelect, "->", statusBadge
     ], {label: t("assembly.3d.toolbar")});
     function sync() {
       const r = clearanceRuleOf(tab), ro = !!tab.state.model?.readOnly;
@@ -397,13 +396,26 @@ globalThis.WaffleAssembly3D = (() => {
   }
 
   function bindCanvasInput(canvas, stage, M, state) {
-    let stopDrag = null;
+    let stopDrag = null, pinch = null;
+    const pointers = new Map();
+    const pinchMetrics = () => {
+      const pts = [...pointers.values()];
+      if (pts.length < 2) return null;
+      const dx = pts[1].x - pts[0].x, dy = pts[1].y - pts[0].y;
+      return {dist: Math.max(1, Math.hypot(dx, dy)), cx: (pts[0].x + pts[1].x) / 2, cy: (pts[0].y + pts[1].y) / 2};
+    };
     canvas.addEventListener("pointerdown", down => {
+      if (down.pointerType === "touch") {
+        pointers.set(down.pointerId, {x: down.clientX, y: down.clientY});
+        if (pointers.size === 2) { stopDrag?.(); stopDrag = null; pinch = pinchMetrics(); return; }
+        if (pointers.size > 2) return;
+      }
       if (down.button !== 0 && down.button !== 1 && down.button !== 2) return;
       stopDrag?.();
       const drag = {x: down.clientX, y: down.clientY, startX: down.clientX, startY: down.clientY, pan: down.shiftKey || down.button !== 0, moved: false};
       stopDrag = G.WafflePointerDrag.follow(canvas, down, {
         move(e) {
+          if (pointers.size >= 2) return;
           const cam = state.cam();
           if (!cam) return;
           const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -413,10 +425,26 @@ globalThis.WaffleAssembly3D = (() => {
         },
         end(e) {
           stopDrag = null;
-          if (e?.type === "pointerup" && !drag.moved && down.button === 0) state.click(e.clientX, e.clientY);
+          if (e?.type === "pointerup" && !drag.moved && down.button === 0 && pointers.size <= 1) state.click(e.clientX, e.clientY);
         }
       });
     });
+    canvas.addEventListener("pointermove", e => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      if (pointers.size === 2 && pinch) {
+        const next = pinchMetrics(), cam = state.cam();
+        if (next && cam) {
+          let c = M.zoomAt(cam, null, pinch.dist / next.dist);
+          c = M.pan(c, next.cx - pinch.cx, next.cy - pinch.cy, stage.clientHeight || 400);
+          state.setCam(c);
+        }
+        pinch = next;
+      }
+    });
+    const endTouch = e => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; };
+    canvas.addEventListener("pointerup", endTouch);
+    canvas.addEventListener("pointercancel", endTouch);
     canvas.addEventListener("wheel", e => {
       const cam = state.cam();
       if (!cam) return;
@@ -424,10 +452,20 @@ globalThis.WaffleAssembly3D = (() => {
       state.setCam(M.zoomAt(cam, null, Math.pow(1.0015, e.deltaY)));
     }, {passive: false});
     canvas.addEventListener("keydown", e => {
-      if (e.key === "Escape") state.clear();
+      const cam = state.cam();
+      if (e.key === "Escape") { state.clear(); return; }
+      if (!cam) return;
+      const step = e.shiftKey ? 20 : 18;
+      if (e.key === "ArrowLeft") { e.preventDefault(); state.setCam(e.shiftKey ? M.pan(cam, step, 0, stage.clientHeight || 400) : M.orbit(cam, -step, 0)); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); state.setCam(e.shiftKey ? M.pan(cam, -step, 0, stage.clientHeight || 400) : M.orbit(cam, step, 0)); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); state.setCam(e.shiftKey ? M.pan(cam, 0, step, stage.clientHeight || 400) : M.orbit(cam, 0, -step)); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); state.setCam(e.shiftKey ? M.pan(cam, 0, -step, stage.clientHeight || 400) : M.orbit(cam, 0, step)); }
+      else if (e.key === "PageUp") { e.preventDefault(); state.setCam(M.zoomAt(cam, null, 0.85)); }
+      else if (e.key === "PageDown") { e.preventDefault(); state.setCam(M.zoomAt(cam, null, 1 / 0.85)); }
+      else if (e.key === "Home") { e.preventDefault(); state.fit?.(); }
     });
     canvas.addEventListener("contextmenu", e => e.preventDefault());
-    return () => { stopDrag?.(); stopDrag = null; };
+    return () => { stopDrag?.(); stopDrag = null; pointers.clear(); pinch = null; };
   }
 
   function boardEntriesOf(tab) {
@@ -437,11 +475,30 @@ globalThis.WaffleAssembly3D = (() => {
       return {instance: b.instance, child: b.child, pcb, variant: vid, name: names.get(b.instance) || inst?.name || b.instance, meshKey: JSON.stringify([b.child, pcb, vid])};
     });
     if (fromBoards.length) return fromBoards;
+    // Wait for pending variant report instead of falling back to base top-level instances (prevents 3D race on variant switch).
+    if (tab.state.report === null && tab.state.variant) return [];
     return [...(model?.instances?.values() || [])].map(inst => {
       const src = model.sources.get(inst.source), vid = inst.variant ?? null;
       const child = src ? G.WaffleAssemblyTree.keyOf(src) : inst.source;
       return {instance: inst.id, child, pcb: src?.pcb ?? null, variant: vid, name: inst.name, meshKey: JSON.stringify([child, src?.pcb ?? null, vid])};
     });
+  }
+
+  function explodeMatrices(matrices, factor) {
+    if (!(factor > 0) || !matrices?.size) return matrices;
+    const pts = [...matrices.values()].map(m => [m[12], m[13], m[14]]);
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    const cz = pts.reduce((s, p) => s + p[2], 0) / pts.length;
+    const out = new Map();
+    for (const [id, m] of matrices) {
+      const copy = Float32Array.from(m);
+      copy[12] += (m[12] - cx) * factor * 0.85;
+      copy[13] += (m[13] - cy) * factor * 0.85;
+      copy[14] += (m[14] - cz) * factor * 1.4;
+      out.set(id, copy);
+    }
+    return out;
   }
 
   function applySceneColors(root, tab, scene, renderer, toolbar, harnessNote, matrices = null) {
@@ -456,7 +513,8 @@ globalThis.WaffleAssembly3D = (() => {
         const tone = tones.get(x.id);
         if (tone === "danger") c = mixRgb(c, danger, 0.45);
         else if (tone === "warning") c = mixRgb(c, warn, 0.35);
-        if (selected.has(x.id)) c = mixRgb(c, focus, 0.48);
+        // Keep real solder-mask colour intact: use a crisp outline in the overlay + subtle 12% rim lift.
+        if (selected.has(x.id)) c = mixRgb(c, focus, 0.12);
         x.rgba = [c[0], c[1], c[2], isEnc ? (x.opacity ?? 0.35) : 1];
       }
       if (renderer && b.gl) renderer.instances(b, b.instances);
@@ -468,10 +526,56 @@ globalThis.WaffleAssembly3D = (() => {
     return pins;
   }
 
-  function renderPinLayer(K, M, tab, pinLayer, pins, vp, w, h) {
+  function renderPinLayer(K, M, tab, pinLayer, pins, vp, w, h, scene, boards) {
     pinLayer.replaceChildren();
-    if (!vp || !pins.length) return;
-    for (const pin of pins) {
+    if (!vp) return;
+    const selected = highlightedIds(tab), boardNames = new Map((boards || []).map(b => [b.instance, b.name]));
+    const boxesById = new Map();
+    if (scene?.batches?.length) {
+      for (const b of scene.batches) {
+        if (b.kind === "enclosure") continue;
+        for (const x of b.instances) {
+          if (!x.id || !x.box) continue;
+          const prev = boxesById.get(x.id);
+          if (!prev) boxesById.set(x.id, [...x.box]);
+          else for (let k = 0; k < 3; k++) { prev[k] = Math.min(prev[k], x.box[k]); prev[k + 3] = Math.max(prev[k + 3], x.box[k + 3]); }
+        }
+      }
+    }
+    const placedLabels = [];
+    const orderedIds = [...boxesById.keys()].sort((a, b) => Number(selected.has(b)) - Number(selected.has(a)));
+    for (const id of orderedIds) {
+      const box = boxesById.get(id), isSel = selected.has(id);
+      if (isSel) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let ix = 0; ix < 2; ix++) for (let iy = 0; iy < 2; iy++) for (let iz = 0; iz < 2; iz++) {
+          const p = M.project(vp, [box[ix ? 3 : 0], box[iy ? 4 : 1], box[iz ? 5 : 2]], w, h);
+          if (!p) continue;
+          if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+          if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+        }
+        if (Number.isFinite(minX) && maxX > 0 && minX < w && maxY > 0 && minY < h) {
+          const frame = K.el("div", "asm-3d-outline");
+          frame.style.left = Math.round(Math.max(2, minX - 3)) + "px";
+          frame.style.top = Math.round(Math.max(2, minY - 3)) + "px";
+          frame.style.width = Math.round(Math.min(w - 4, maxX - minX + 6)) + "px";
+          frame.style.height = Math.round(Math.min(h - 4, maxY - minY + 6)) + "px";
+          pinLayer.append(frame);
+        }
+      }
+      const name = boardNames.get(id);
+      if (!name) continue;
+      const xy = M.project(vp, [(box[0] + box[3]) / 2, (box[1] + box[4]) / 2, box[5]], w, h);
+      if (!xy || xy[0] < 16 || xy[0] > w - 16 || xy[1] < 14 || xy[1] > h - 14) continue;
+      const lx = Math.round(xy[0]), ly = Math.round(xy[1] - 12);
+      if (!isSel && placedLabels.some(([px, py]) => Math.abs(px - lx) < 68 && Math.abs(py - ly) < 20)) continue;
+      placedLabels.push([lx, ly]);
+      const tag = K.el("span", "ui-overlay-label asm-3d-tag", name);
+      if (isSel) tag.dataset.selected = "true";
+      tag.style.left = lx + "px"; tag.style.top = ly + "px";
+      pinLayer.append(tag);
+    }
+    for (const pin of pins || []) {
       const xy = M.project(vp, pin.at, w, h);
       if (!xy || xy[0] < 0 || xy[0] > w || xy[1] < 0 || xy[1] > h) continue;
       const btn = K.button("", {variant: "quiet", size: "sm", run: () => { if (pin.target) tab.choose(pin.target); }});
@@ -495,13 +599,28 @@ globalThis.WaffleAssembly3D = (() => {
     stage.style.display = "block"; emptyBox.style.display = "none";
     if (!unplaced.length) { unplacedBox.style.display = "none"; unplacedBox.replaceChildren(); return; }
     unplacedBox.style.display = "block";
+    const mates = [...(tab.state.model?.mates?.values() || [])].filter(m => !m.harness);
     const rows = unplaced.map(b => {
+      const rowActs = [];
+      if (!b.instance.includes("/") && !readOnly) {
+        const directMate = mates.find(m => (m.from[0] === b.instance && placedIds.has(m.to[0])) || (m.to[0] === b.instance && placedIds.has(m.from[0])));
+        if (directMate) {
+          rowActs.push(K.button(t("assembly.3d.seat"), {variant: "quiet", size: "sm", run: async () => {
+            try {
+              const session = G.WaffleProjectSession.capture(tab.host, {revision: true});
+              const pose = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, mate: directMate.id, instance: b.instance}, {signal: tab.signal});
+              if (!tab.signal?.aborted && session()) await tab.edit([{op: "place", instance: b.instance, pose}]);
+            } catch (err) { if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err)); }
+          }}));
+        }
+        rowActs.push(K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
+          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])}));
+      }
       const r = K.row({
         title: b.name || b.instance,
         selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
         reveal: false,
-        actions: !b.instance.includes("/") && !readOnly ? [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
-          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : []
+        actions: rowActs
       });
       r.dataset.key = "unplaced:" + b.instance;
       r.addEventListener("click", ev => {
@@ -514,13 +633,13 @@ globalThis.WaffleAssembly3D = (() => {
   }
 
   // ------------------------------------------------------------------ interactive viewer
-  function open(el, tab) {
+  function open(el, tab, opts = {}) {
     const V = G.Waffle3D, M = V.math, K = G.WaffleUIKit;
     const root = K.el("div", "asm-3d");
     root.style.display = "flex"; root.style.flexDirection = "column"; root.style.flex = "1 1 auto"; root.style.minHeight = "0"; root.style.position = "relative";
 
-    let closed = false, visible = true, scene = null, cam = null, renderer = null, rafId = 0, loadSeq = 0;
-    let lastMatrices = new Map(), lastBoards = [], lastPins = [], lastHarnessNote = "", firstFrame = true;
+    let closed = false, visible = true, scene = null, cam = null, renderer = null, rafId = 0, loadSeq = 0, apartFactor = 0;
+    let rawMatrices = new Map(), lastMatrices = new Map(), lastBoards = [], lastExtraParts = [], lastPins = [], lastHarnessNote = "", firstFrame = true;
     const meshCache = new Map();
 
     const body = K.el("div"); body.style.display = "flex"; body.style.flex = "1 1 auto"; body.style.minHeight = "0"; body.style.position = "relative";
@@ -528,15 +647,28 @@ globalThis.WaffleAssembly3D = (() => {
     const canvas = K.el("canvas"); canvas.tabIndex = 0; canvas.style.display = "block"; canvas.style.width = "100%"; canvas.style.height = "100%";
     const pinLayer = K.el("div"); pinLayer.style.position = "absolute"; pinLayer.style.inset = "0"; pinLayer.style.pointerEvents = "none"; pinLayer.style.overflow = "hidden";
     const emptyBox = K.el("div"); emptyBox.style.display = "none"; emptyBox.style.flex = "1 1 auto"; emptyBox.style.alignItems = "center"; emptyBox.style.justifyContent = "center";
-    const unplacedBox = K.el("aside"); unplacedBox.style.display = "none"; unplacedBox.style.width = "220px"; unplacedBox.style.overflow = "auto"; unplacedBox.style.padding = "8px";
+    const unplacedBox = K.el("aside", "asm-3d-unplaced"); unplacedBox.style.display = "none";
     stage.append(canvas, pinLayer); body.append(stage, emptyBox, unplacedBox);
     const panes = {stage, emptyBox, unplacedBox};
 
     const aspect = () => Math.max(1, stage.clientWidth || canvas.width || 640) / Math.max(1, stage.clientHeight || canvas.height || 400);
     const fitCamera = angles => { if (scene && Number.isFinite(scene.box[0])) { cam = M.cameraFor(scene.box, aspect(), angles || (cam ? {yaw: cam.yaw, pitch: cam.pitch} : M.HOME), 30); invalidate(); } };
     const setAngles = angles => { if (!cam) fitCamera(angles); else { cam = {...cam, yaw: angles.yaw, pitch: angles.pitch}; invalidate(); } };
-    const toolbar = createToolbar(K, tab, {fit: () => fitCamera(), top: () => setAngles(M.TOP), bottom: () => setAngles(M.BOTTOM)});
-    root.append(toolbar.bar, body); el.append(root);
+    function rebuildDisplayScene() {
+      lastMatrices = explodeMatrices(rawMatrices, apartFactor);
+      const allParts = buildAssemblyParts(lastBoards, lastMatrices, meshCache, apartFactor > 0 ? [] : lastExtraParts);
+      scene = allParts.length ? V.buildScene({parts: allParts}) : null;
+      if (renderer) { if (scene) renderer.upload(scene); else renderer.release(); }
+      if (scene) lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote, lastMatrices);
+      invalidate();
+    }
+    const toolbar = createToolbar(K, tab, {
+      fit: () => fitCamera(), top: () => setAngles(M.TOP), bottom: () => setAngles(M.BOTTOM),
+      apart: factor => { apartFactor = factor; if (rawMatrices.size) rebuildDisplayScene(); }
+    });
+    if (opts.toolbarHost) opts.toolbarHost.replaceChildren(...toolbar.bar.childNodes);
+    else root.append(toolbar.bar);
+    root.append(body); el.append(root);
 
     try { renderer = V.createRenderer(canvas); } catch { renderer = null; } // silent: probe. The notice below reports WebGL unavailability.
     if (!renderer) {
@@ -551,7 +683,7 @@ globalThis.WaffleAssembly3D = (() => {
       const w = Math.max(1, stage.clientWidth || 640), h = Math.max(1, stage.clientHeight || 400), dpr = Math.min(2, globalThis.devicePixelRatio || 1);
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
       const m = M.matrices(cam, w / h, scene.sphere, M.clearanceOf(M.frame(cam).eye, scene.batches, () => true));
-      renderPinLayer(K, M, tab, pinLayer, lastPins, m.vp, w, h);
+      renderPinLayer(K, M, tab, pinLayer, lastPins, m.vp, w, h, scene, lastBoards);
       if (!renderer) return;
       const l = [0, 1, 2].map(i => m.back[i] - 0.45 * m.right[i] + 0.55 * m.up[i]), nl = Math.hypot(...l) || 1;
       renderer.draw({w: canvas.width, h: canvas.height, bg: cssRgb(root, "--canvas-bg", FALLBACK_BG), m, shade: null,
@@ -572,7 +704,8 @@ globalThis.WaffleAssembly3D = (() => {
         const poseRes = await tab.reader.ask("assembly.poses", {product, variant}, {signal: tab.signal});
         if (closed || seq !== loadSeq) return;
         const boards = boardEntriesOf(tab), matrices = poseRes?.matrices || new Map();
-        lastMatrices = matrices; lastBoards = boards;
+        if (!boards.length && tab.state.report === null && tab.state.variant) return;
+        rawMatrices = matrices; lastMatrices = explodeMatrices(matrices, apartFactor); lastBoards = boards;
         const neededKeys = new Map();
         for (const b of boards) if (matrices.has(b.instance) && !meshCache.has(b.meshKey)) neededKeys.set(b.meshKey, b);
         for (const [key, b] of neededKeys) {
@@ -582,8 +715,8 @@ globalThis.WaffleAssembly3D = (() => {
         }
         const {parts: extraParts, harnessNote} = await loadCablesAndParts(tab, product, variant);
         if (closed || seq !== loadSeq) return;
-        lastHarnessNote = harnessNote;
-        const allParts = buildAssemblyParts(boards, matrices, meshCache, extraParts);
+        lastExtraParts = extraParts; lastHarnessNote = harnessNote;
+        const allParts = buildAssemblyParts(boards, lastMatrices, meshCache, apartFactor > 0 ? [] : extraParts);
         scene = allParts.length ? V.buildScene({parts: allParts}) : null;
         if (renderer) { if (scene) renderer.upload(scene); else renderer.release(); }
         renderUnplacedPanel(K, tab, panes, boards, new Set(matrices.keys()), !!scene?.batches?.length);

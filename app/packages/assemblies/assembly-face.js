@@ -137,21 +137,21 @@ globalThis.WaffleAssemblyFace = (() => {
     const plugs = what?.plugs || [], wires = what?.wires || [], kind = what?.kind || "ribbon";
     const ways = Math.max(wires.length, what?.ways || 0, 1);
     const cols = Math.max(plugs.length, 2), chosen = what?.chosen ?? null;
-    const rowH = 16, topPad = 38, botPad = 24, leftPad = 86, rightPad = 86, colGap = cols > 2 ? 116 : 168;
+    const rowH = ways > 12 ? 14 : 16, topPad = 36, botPad = 22, leftPad = 86, rightPad = 86, colGap = cols > 2 ? 144 : 168;
     const W = leftPad + rightPad + (cols - 1) * colGap;
     const H = topPad + ways * rowH + botPad;
     const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || t("assembly.face.strip_label")});
 
     const xs = Array.from({length: cols}, (_, i) => leftPad + i * colGap);
-    if (kind === "ribbon") svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: 14, "text-anchor": "middle"}, t("assembly.face.marked_edge")));
+    if (kind === "ribbon") svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: 13, "text-anchor": "middle"}, t("assembly.face.marked_edge")));
 
     // Plug headers and socket rectangles
     plugs.forEach((p, i) => {
       const x = xs[i];
-      svg.append(svgEl(doc, "text", {x, y: 26, "text-anchor": "middle"}, clip(p.title || t("assembly.face.end_n", {n: i + 1}), 16)));
+      svg.append(svgEl(doc, "text", {x, y: 25, "text-anchor": "middle"}, clip(p.title || t("assembly.face.end_n", {n: i + 1}), 16)));
       const sub = p.face === "back" ? t("assembly.face.other_face") : p.face === "front" ? t("assembly.face.this_face") : p.face || "";
-      if (sub) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x, y: H - 8, "text-anchor": "middle"}, sub));
-      svg.append(svgEl(doc, "rect", {class: "asm-svg-socket", x: x - 14, y: topPad - 6, width: 28, height: ways * rowH + 6, rx: 3, "data-face": p.face === "back" ? "back" : "front"}));
+      if (sub) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x, y: H - 6, "text-anchor": "middle"}, sub));
+      svg.append(svgEl(doc, "rect", {class: "asm-svg-socket", x: x - 14, y: topPad - 5, width: 28, height: ways * rowH + 5, rx: 3, "data-face": p.face === "back" ? "back" : "front"}));
     });
 
     // Conductor lines
@@ -173,8 +173,11 @@ globalThis.WaffleAssemblyFace = (() => {
         const end = wire.ends?.[i], x = xs[i];
         const pinLabel = end?.name ?? end?.terminal ?? String(w + 1);
         g.append(svgEl(doc, "text", {x, y: y + 4, "text-anchor": "middle", class: st === "fault" ? "asm-svg-fault" : isChosen ? "asm-svg-chosen" : null}, clip(pinLabel, 4)));
-        if (i === 0 && end?.net) g.append(svgEl(doc, "text", {x: x - 20, y: y + 4, "text-anchor": "end", class: st === "fault" ? "asm-svg-fault" : "asm-svg-muted"}, clip(end.net, 11)));
-        if (i === cols - 1 && end?.net) g.append(svgEl(doc, "text", {x: x + 20, y: y + 4, "text-anchor": "start", class: st === "fault" ? "asm-svg-fault" : "asm-svg-muted"}, clip(end.net, 11)));
+        if (end?.net) {
+          if (i === 0) g.append(svgEl(doc, "text", {x: x - 20, y: y + 4, "text-anchor": "end", class: st === "fault" ? "asm-svg-fault" : "asm-svg-muted"}, clip(end.net, 11)));
+          else if (i === cols - 1) g.append(svgEl(doc, "text", {x: x + 20, y: y + 4, "text-anchor": "start", class: st === "fault" ? "asm-svg-fault" : "asm-svg-muted"}, clip(end.net, 11)));
+          else g.append(svgEl(doc, "text", {x: x + 18, y: y + 4, "text-anchor": "start", class: st === "fault" ? "asm-svg-fault" : "asm-svg-muted"}, clip(end.net, 8)));
+        }
       });
       if (on?.choose) {
         g.append(svgEl(doc, "rect", {class: "asm-svg-hit", x: 0, y: y - rowH / 2, width: W, height: rowH}));
@@ -203,12 +206,19 @@ globalThis.WaffleAssemblyFace = (() => {
 
   function renderBoard(doc, what) {
     const W = 216, H = 152, [bw, bh] = Array.isArray(what?.size) && what.size[0] > 0 && what.size[1] > 0 ? what.size : [100, 60];
-    const scale = Math.min((W - 40) / bw, (H - 52) / bh);
+    const scale = Math.min((W - 40) / bw, (H - 56) / bh);
     const rw = bw * scale, rh = bh * scale, ox = (W - rw) / 2, oy = (H - rh) / 2 + 4;
     const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || what?.title || t("assembly.face.board")});
-    svg.append(svgEl(doc, "rect", {class: "asm-svg-board", x: ox, y: oy, width: rw, height: rh, rx: 4}));
-    svg.append(svgEl(doc, "text", {x: W / 2, y: 18, "text-anchor": "middle"}, clip(what?.title || "", 26)));
-    if (what?.subtitle) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: H - 8, "text-anchor": "middle"}, clip(what.subtitle, 30)));
+    if (Array.isArray(what?.outline) && what.outline.length >= 3) {
+      const pts = what.outline.map(([x, y]) => `${(ox + x * scale).toFixed(1)},${(oy + y * scale).toFixed(1)}`).join(" ");
+      svg.append(svgEl(doc, "polygon", {class: "asm-svg-board", points: pts}));
+    } else {
+      svg.append(svgEl(doc, "rect", {class: "asm-svg-board", x: ox, y: oy, width: rw, height: rh, rx: 4}));
+    }
+    svg.append(svgEl(doc, "text", {x: W / 2, y: 17, "text-anchor": "middle"}, clip(what?.title || "", 26)));
+    const dimText = Array.isArray(what?.size) && what.size[0] > 0 && what.size[1] > 0 ? `${Math.round(bw)}×${Math.round(bh)} mm` : "";
+    const sub = [what?.subtitle, dimText].filter(Boolean).join(" · ");
+    if (sub) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: H - 7, "text-anchor": "middle"}, clip(sub, 34)));
     const contacts = what?.contacts || [], highlights = new Set(what?.highlights || []), missing = new Set(what?.missing || []);
     const pts = contacts.filter(c => Array.isArray(c.at) && Number.isFinite(c.at[0]) && Number.isFinite(c.at[1]));
     let minX = 0, maxX = bw, minY = 0, maxY = bh;
@@ -217,7 +227,7 @@ globalThis.WaffleAssemblyFace = (() => {
       minY = Math.min(0, ...pts.map(c => c.at[1])); maxY = Math.max(bh, ...pts.map(c => c.at[1]));
     }
     const sx = x => ox + ((x - minX) / Math.max(1, maxX - minX)) * rw;
-    const sy = y => oy + rh - ((y - minY) / Math.max(1, maxY - minY)) * rh;
+    const sy = y => oy + ((y - minY) / Math.max(1, maxY - minY)) * rh;
     for (const c of pts.slice(0, 120)) {
       const px = sx(c.at[0]), py = sy(c.at[1]);
       const hi = highlights.has(c.id) || highlights.has(c.name), gone = missing.has(c.id) || c.fitted === false;
