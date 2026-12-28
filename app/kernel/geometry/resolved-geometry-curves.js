@@ -319,6 +319,7 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
       .map(({outline, holes}) => ({outer: loopOf(outline), holes: holes.map(loopOf)}));
   }
 
+  globalThis.WaffleResolvedLand?.setFlatten?.(flatten);
   return Object.freeze({flatten, project, strokeOutline, strokePieces, arcEdge, arcEndAngle, pathEdges, pathPoints, lineEdges,
     artworkInk, artworkFrame, artworkPolarity, placeEdge, flashFrame, placeArea, edgeBounds, arcRuns,
     roundProjection: Object.freeze(round), roundProjectionSource: () => "(" + createRoundProjection.toString() + ")()",

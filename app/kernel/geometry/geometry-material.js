@@ -1,5 +1,6 @@
 "use strict";
 if (typeof require === "function") {
+  if (!globalThis.WaffleResolvedLand) require("./resolved-land.js");
   if (!globalThis.WaffleGeometryCurves) require("./resolved-geometry-curves.js");
   if (!globalThis.WaffleBoardShape) require("./board-shape-core.js");
   if (!globalThis.WaffleStackup) require("../../packages/pcb-stackup/stackup.js");
@@ -10,7 +11,7 @@ if (typeof require === "function") {
 
 globalThis.WaffleGeometryMaterial = (() => {
   const G = globalThis, TOL = .001, EPS = 1e-8;
-  const pcb = () => G.WafflePCBAppearance;
+  const pcb = () => G.WaffleResolvedLand;
   const curves = () => G.WaffleGeometryCurves;
   const line = (a, b) => ({kind: "line", a, b});
   const arc = (center, radius, start, sweep) => ({kind: "arc", center, radius, start, sweep});

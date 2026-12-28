@@ -127,13 +127,14 @@ MODULES = ModuleTable({
     "altium-records": _app("shared/parsers/altium-records", "geometry"),
     "kicad-records": _app("shared/parsers/kicad-records"),
     "altium-rules": _app("packages/drc/altium-rules", "altium-records"),
-    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "geometry-curves", "layers"),
+    "resolved-land": _app("kernel/geometry/resolved-land", "geometry", "model", "layers"),
+    "pcb-appearance": _app("packages/pcb-editing/pcb-appearance", "resolved-land", "geometry-curves", "layers"),
     "geometry": _app("shared/geometry-graphics/geometry"),
-    "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
+    "land-contours": _app("kernel/geometry/land-contours", "geometry", "resolved-land", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary"),
-    "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-overlay", "stackup", "viastack", "spatial"),
-    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
+    "geometry-material": _app("kernel/geometry/geometry-material", "resolved-land", "geometry-curves", "polygon-overlay", "stackup", "viastack", "spatial"),
+    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "resolved-land", "geometry-material", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
     # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
@@ -166,7 +167,7 @@ MODULES = ModuleTable({
     "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
     "stackup-materials": _app("packages/pcb-stackup/stackup-materials"),
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
-    "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
+    "mask-openings": _app("kernel/geometry/mask-openings", "resolved-land", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
     "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "polygon-pour", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
                         "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings

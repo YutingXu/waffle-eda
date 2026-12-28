@@ -97,14 +97,14 @@ globalThis.WaffleEditSummary = (() => {
   }
   // A part's lands are those of the footprint it is placed with (one of several, by its footprintName).
   const padsOf = (item, doc, defs) => item.kind === "part" ?
-    (G.WafflePCBAppearance?.readDefinition?.(defs, item.def, doc, item) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
+    (G.WaffleResolvedLand?.readDefinition?.(defs, item.def, doc, item) ?? defs?.get?.(item.def))?.footprint?.pads || [] : [item];
   // Its lands, each with its search radius (land-contours.js), and its strokes. placed: the lands, when the caller
   // holds them (placedCopper of each).
   function copperBox(item, doc, defs, copper, placed) {
     const {kind} = item;
     if (doc.kind === "pcb" && (kind === "via" || kind === "pad" || kind === "part")) {
       const C = G.WaffleLandContours, part = kind === "part" ? item : null;
-      if (!C || !G.WafflePCBAppearance) return null;
+      if (!C || !G.WaffleResolvedLand) return null;
       let b = null;
       if (placed) for (const q of placed) b = union(b, C.contactBox(q));
       else for (const p of padsOf(item, doc, defs)) for (const q of C.placedCopper(p, part, copper)) b = union(b, C.contactBox(q));

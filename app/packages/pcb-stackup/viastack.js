@@ -1309,6 +1309,7 @@ globalThis.WaffleViaStack = (() => {
   }
   const maskWord = m => m.diameter === 0 && m.source === "inner" ? "none" : m.open === null ? "per output" : m.open ? "open" : "tented";
 
+  globalThis.WaffleResolvedLand?.setViaLandProvider?.(padOn);
   return Object.freeze({MODES, SHAPES, IPC, BUILTIN, MICRO_DRILL, copperIndex, spanOf, spanKind, inSpan, keysOf, modeOf, padOn, diameterOn, minDiameter, extremes,
     display, sync, setMode, backdrillsOf, setBackdrillSide, patchBackdrillSide, defaultBackdrillStop, backdrilled, covered, ipcCode, maskOpening, implications, isMicrovia, drillSpans, backdrillStop, physical, measure, ringRule, validate, check,
     cleanTemplate, applyTemplate, fromVia, cleanLibrary, readLibrary, library, templates, find, addTemplate, updateTemplate, duplicateTemplate, removeTemplate,

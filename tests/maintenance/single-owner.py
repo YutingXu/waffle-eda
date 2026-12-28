@@ -11,7 +11,7 @@ CURVES = "app/kernel/geometry/resolved-geometry-curves.js"
 MODEL = "app/kernel/model/model.js"
 FAB = "app/packages/fab-outputs/fab-outputs.js"
 KICAD = "app/packages/import-export-kicad/import-kicad.js"
-APPEARANCE = "app/packages/pcb-editing/pcb-appearance.js"
+RESOLVED_LAND = "app/kernel/geometry/resolved-land.js"
 LAYERS = "app/kernel/model/layers.js"
 CONNECTIVITY = "app/packages/connectivity/connectivity.js"
 G02 = {
@@ -96,7 +96,7 @@ ROWS = {
     "G01": {MODEL: "", "app/packages/pcb-routing/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/packages/drc/rules.js": ""},
     "G02": dict.fromkeys((CURVES, *G02), ""),
     "G03": G03,
-    "G05": dict.fromkeys((APPEARANCE, *DELEGATES["G05"]), ""),
+    "G05": dict.fromkeys((RESOLVED_LAND, *DELEGATES["G05"]), ""),
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
     "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
             "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
@@ -511,13 +511,13 @@ KIT_FAMILIES = {
         "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1, "packages/drc/z-clearance.js": 1,
         "packages/fab-outputs/fab-outputs.js": 1, "packages/fab-outputs/gerber-parse.js": 2, "packages/insights/insights-pcb.js": 1,
         "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
-        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
+        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2,
         "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
         "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 5,
         "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
         "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
         "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
-        "shared/geometry-graphics/geometry.js": 1, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
+        "shared/geometry-graphics/geometry.js": 1, "shared/geometry-graphics/polygon-overlay.js": 2, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
         "shell/navigation/sync-status.js": 1,
     }),
     "KIT02": ("disjoint-set find loop", "WaffleGeometry.unionFind / keyedUnionFind", re.compile(r'\b(\w+)\[\w+\]\s*=\s*\1\[\1\[\w+\]\]|while\s*\(\s*(\w+)\[(\w+)\]\s*!==?\s*\3\s*\)|while\s*\(\s*\w+\.has\(\w+\)\)\s*\w+\s*=\s*\w+\.get\('), {

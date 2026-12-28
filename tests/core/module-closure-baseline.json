@@ -70,7 +70,6 @@
   "packages/pcb-editing/board-shape-ui.js|WaffleDXF": 1,
   "packages/pcb-editing/component-classes.js|WaffleDesignQuery": 1,
   "packages/pcb-editing/component-classes.js|WaffleDesignQueryRecord": 1,
-  "packages/pcb-editing/pcb-appearance.js|WaffleGeometryCurves": 1,
   "packages/pcb-editing/pcb-draw-ui.js|WaffleBoardShapeEditing": 5,
   "packages/pcb-editing/pcb-draw-ui.js|WaffleNumericFields": 4,
   "packages/pcb-editing/pcb-text.js|WaffleVectorize": 1,
